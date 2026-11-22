@@ -1,5 +1,11 @@
 # Progress Log
 
+## 2026-11-22 — Linux Nearby network recovery backport
+
+Nearby now reads the live LAN IPv4 address while the tab is visible. It shows the current address and Flash port before any peer appears, and the offline panel exposes **Connect by IP**. The Linux packaging baseline had not wired desktop network availability to Nearby.
+
+The targeted desktop and shared Nearby suites passed on the Windows build host (13 desktop and 12 shared tests). The unchanged production JVM subnet reader detected address assignment, reassignment and link loss in one Linux WSL JVM, including the virtual-adapter setting. See NEARBY-NET-02 for the installed Linux package and physical link acceptance.
+
 ## 2026-11-09 (latest) - Fixed Linux packaged runtime missing jdk.security.auth and empty chat list (ERROR-1020)
 
 ### Worked on

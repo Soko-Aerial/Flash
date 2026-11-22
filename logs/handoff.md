@@ -1,5 +1,7 @@
 # Current Handoff
 
+> **2026-11-22 — Nearby network recovery on local `codex/nearby-linux`.** Based on the Linux packaging baseline `067e9572`. The desktop shell follows the live LAN address, shows it and the Flash port before peers appear, and leaves manual IP entry available offline. The targeted desktop and shared Nearby JVM suites passed 25 tests on the Windows host. The production JVM subnet reader passed address-transition checks in Linux WSL. The installed-package test is NEARBY-NET-02.
+
 > **2026-11-05 (latest) — LINUX BLUETOOTH: LIVE SCANNING, AUTOMATED AGENT PAIRING & USER-SPACE RFCOMM IMPLEMENTED.**
 > Following user feedback regarding static scan results and pairing takeover:
 > 1. **Live Discovery:** Replaced static BlueZ cache checks in `LinuxRadioDiscovery.scan` with active real-time discovery (`stdbuf -oL bluetoothctl scan on`), streaming nearby devices immediately as they broadcast (`[NEW]` and `[CHG]`).

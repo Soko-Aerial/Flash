@@ -393,6 +393,20 @@ public fun DesktopShell(
     // that structural rather than remembered — there is no enclosing `val` left to capture. The body
     // lives in `nearbyUiStateOf` below; being pure, its invariant is unit-tested
     // (DesktopNearbyStateTest) instead of being checked by eye in a live run.
+    val nearbyVisible = nav.current.destination == FlashDestination.NearbyDevices
+    var localLanAddress by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(engine, nearbyVisible) {
+        if (!nearbyVisible) return@LaunchedEffect
+        while (true) {
+            localLanAddress = withContext(Dispatchers.IO) {
+                com.transfer.flash.core.network.sweep.JvmLocalSubnets
+                    .lanSubnets(includeVirtual = engine.settings.value.includeVirtualAdapters)
+                    .firstOrNull()?.address
+            }
+            delay(4_000L)
+        }
+    }
+
     val nearby by remember(engine, engine.discovery, activeSessions) {
         derivedStateOf {
             nearbyUiStateOf(
@@ -407,6 +421,7 @@ public fun DesktopShell(
                 scan = sweepState.toNearbyScan(),
                 isOrgPeer = { peerId -> engine.hasAuthenticatedOrgSession(peerId) },
                 orgName = engine.enterpriseTrustStore.getCredentials()?.hubName,
+                localAddressLabel = localLanAddress,
             )
         }
     }
@@ -2709,6 +2724,7 @@ internal fun nearbyUiStateOf(
     scan: NearbyNetworkScan = NearbyNetworkScan.Idle,
     isOrgPeer: (String) -> Boolean = { false },
     orgName: String? = null,
+    localAddressLabel: String? = null,
 ): NearbyUiState {
     val trustedIds = trusted.mapTo(HashSet()) { it.id }
     // Every discovered peer as a row, BEFORE the trusted filter — the join in `withDeviceKinds`
@@ -2731,8 +2747,10 @@ internal fun nearbyUiStateOf(
             displayName = localFriendlyName,
             deviceIdShort = localDeviceId.take(8).ifBlank { "00000000" },
             port = discoveryState.advertisedPort,
+            localAddressLabel = localAddressLabel,
         ),
         isScanning = discoveryState.isDiscovering,
+        radiosAvailable = !ready || localAddressLabel != null || discovered.isNotEmpty() || liveSessions > 0,
         isLoading = !ready,
         peers = discoveredRows.filter { it.id !in trustedIds },
         trustedPeers = FlashNearbyMath.withDeviceKinds(

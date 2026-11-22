@@ -257,6 +257,16 @@ merge added `CHATUI-01..16` after that snapshot: 2 PASS, 1 PARTIAL, 13 TODO; liv
   - No flaps in the screen-off runs.
 - **Status:** TODO
 
+## Nearby network changes
+
+### NEARBY-NET-02 — Linux detects a late network connection
+
+- **Setup:** A Linux package with the Nearby backport, a Wi-Fi or Ethernet LAN, and a second Flash peer.
+- **Steps:** Start Flash offline. Keep Nearby visible while joining the LAN, switching to a network with a different IP, and disconnecting. Open a second Flash device after the address-only checks. Try **Connect by IP** from the offline panel.
+- **Pass:** The status and displayed IPv4 address update without restarting. The second peer can be discovered. The offline action opens the manual dialog and a reachable address and port follow the normal pairing flow.
+- **Source:** `ERROR-1043` on `dev` and this branch's progress log.
+- **Status:** TODO.
+
 ## 4. Older device checks still owed
 
 From `logs/errors.md` entries whose status still says a device check is owed. Several may have been covered

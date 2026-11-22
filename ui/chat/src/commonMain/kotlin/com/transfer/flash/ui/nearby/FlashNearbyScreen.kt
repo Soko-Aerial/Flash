@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,6 +90,7 @@ data class NearbyIdentityUi(
     val displayName: String,
     val deviceIdShort: String,
     val port: Int,
+    val localAddressLabel: String? = null,
 )
 
 data class NearbyPeerUi(
@@ -232,7 +234,13 @@ object FlashNearbyMath {
             .sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
 
     fun identitySubtitle(identity: NearbyIdentityUi): String =
-        "id ${identity.deviceIdShort.take(8)} · port ${identity.port}"
+        "id ${identity.deviceIdShort.take(8)} · " +
+            (identityAddressLine(identity) ?: "port ${identity.port}")
+
+    fun identityAddressLine(identity: NearbyIdentityUi): String? {
+        val address = identity.localAddressLabel ?: return null
+        return if (identity.port > 0) "IP $address · port ${identity.port}" else "IP $address"
+    }
 
     /**
      * Fills in each trusted row's [NearbyTrustedPeerUi.deviceKind] from the peer's CURRENT
@@ -304,12 +312,13 @@ fun FlashNearbyScreen(
                 label = "nearbyPageState",
             ) { page ->
                 when (page) {
-                    NearbyPageState.RadiosOff -> RadiosOffPanel(Modifier.fillMaxSize())
+                    NearbyPageState.RadiosOff -> RadiosOffPanel(Modifier.fillMaxSize(), onManualConnectClick)
                     NearbyPageState.Loading -> LoadingRows(Modifier.fillMaxSize())
                     NearbyPageState.Empty ->
                         ScanningEmptyPanel(
                             modifier = Modifier.fillMaxSize(),
                             active = state.isScanning,
+                            localAddressLine = FlashNearbyMath.identityAddressLine(state.identity),
                             scan = state.scan,
                             onManualConnectClick = onManualConnectClick,
                             onScanNetworkClick = onScanNetwork,
@@ -883,21 +892,47 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun RadiosOffPanel(modifier: Modifier) {
+private fun RadiosOffPanel(modifier: Modifier, onManualConnectClick: (() -> Unit)?) {
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(horizontal = FlashSpacing.space32, vertical = FlashSpacing.space40),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         FlashText(
-            text = "No radios available",
+            text = "No local network",
             style = FlashTheme.typography.headingSmall,
             color = FlashTheme.colors.textPrimary,
         )
         Spacer(Modifier.height(FlashSpacing.space4))
         FlashText(
-            text = "Turn on Wi-Fi (or enable Wi-Fi Direct) so Flash can find nearby devices.",
+            text = "Turn on Wi-Fi or connect Ethernet so Flash can find nearby devices.",
             style = FlashTheme.typography.metadataDefault,
             color = FlashTheme.colors.textSecondary,
+            textAlign = TextAlign.Center,
+        )
+        if (onManualConnectClick != null) {
+            Spacer(Modifier.height(FlashSpacing.space16))
+            ManualConnectButton(onManualConnectClick)
+        }
+    }
+}
+
+@Composable
+private fun ManualConnectButton(onClick: () -> Unit) {
+    val colors = FlashTheme.colors
+    Box(
+        Modifier
+            .heightIn(min = FlashDimensions.minTouchTarget)
+            .clip(FlashShapes.bubbleGrouped)
+            .background(colors.accentFill)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = FlashSpacing.space16),
+        contentAlignment = Alignment.Center,
+    ) {
+        FlashText(
+            text = "Connect by IP",
+            style = FlashTheme.typography.captionEmphasis,
+            color = colors.onAccentFill,
         )
     }
 }
@@ -906,6 +941,7 @@ private fun RadiosOffPanel(modifier: Modifier) {
 private fun ScanningEmptyPanel(
     modifier: Modifier,
     active: Boolean,
+    localAddressLine: String?,
     scan: NearbyNetworkScan = NearbyNetworkScan.Idle,
     onManualConnectClick: (() -> Unit)? = null,
     onScanNetworkClick: (() -> Unit)? = null,
@@ -927,24 +963,20 @@ private fun ScanningEmptyPanel(
             text = "Keep both devices on the same network with Flash open.",
             style = FlashTheme.typography.metadataDefault,
             color = FlashTheme.colors.textSecondary,
+            textAlign = TextAlign.Center,
         )
+        if (localAddressLine != null) {
+            Spacer(Modifier.height(FlashSpacing.space8))
+            FlashText(
+                text = localAddressLine,
+                style = FlashTheme.typography.metadataDefault,
+                color = FlashTheme.colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (onManualConnectClick != null) {
             Spacer(Modifier.height(FlashSpacing.space16))
-            Box(
-                Modifier
-                    .heightIn(min = FlashDimensions.minTouchTarget)
-                    .clip(FlashShapes.bubbleGrouped)
-                    .background(FlashTheme.colors.accentFill)
-                    .clickable(onClick = onManualConnectClick)
-                    .padding(horizontal = FlashSpacing.space16),
-                contentAlignment = Alignment.Center,
-            ) {
-                FlashText(
-                    text = "Connect by IP",
-                    style = FlashTheme.typography.captionEmphasis,
-                    color = FlashTheme.colors.onAccentFill,
-                )
-            }
+            ManualConnectButton(onManualConnectClick)
         }
         if (onScanNetworkClick != null) {
             val running = scan is NearbyNetworkScan.Running
