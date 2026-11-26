@@ -22,6 +22,14 @@ class FlashGroupInviteJoinMathTest {
         val chatText = "Hey join our group: $sampleInvite see you there!"
         assertEquals(sampleInvite, FlashGroupInviteJoinMath.extractInviteUrl(chatText))
         assertNull(FlashGroupInviteJoinMath.extractInviteUrl("Hello world no link here"))
+
+        val wrappedHub = com.transfer.flash.core.common.protocol.InviteAppLink.wrap(
+            "hub.example.org",
+            com.transfer.flash.core.common.protocol.InviteAppLink.hubGroupInvite("Tok_XYZ")!!,
+        )!!
+        assertTrue(FlashGroupInviteJoinMath.isInviteUrl(wrappedHub))
+        assertTrue(FlashGroupInviteJoinMath.isHubGroupInvite(wrappedHub))
+        assertEquals(wrappedHub, FlashGroupInviteJoinMath.extractInviteUrl("Join via $wrappedHub"))
     }
 
     @Test

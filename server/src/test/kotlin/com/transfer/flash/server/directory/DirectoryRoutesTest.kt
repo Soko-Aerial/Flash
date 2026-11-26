@@ -560,31 +560,29 @@ class DirectoryRoutesTest {
             assertEquals(1, links.listLinks("grp-approval").single { it.linkId == approvalLinkId }.useCount)
             assertEquals(HttpStatusCode.NotFound, client.postAs("/api/v1/groups/join-links/resolve", m3, approvalTok).status)
 
-            // 4. Unseen REJECTED requester (SQLite-backed) does not burn maxUses during resolve, still surfaces decline on /join-request.
-            if (useDatabase) {
-                assertEquals(
-                    HttpStatusCode.OK,
-                    client.postAs("/api/v1/groups/join-requests/decision", admin, JoinDecisionBody(reqId1, approve = false)).status,
-                )
-                val freshApprovalTok = HubRestCodec.decode<GroupJoinLinkToken>(
-                    client.postAs("/api/v1/groups/join-links", admin, CreateGroupJoinLinkBody("grp-approval", maxUses = 1)).bodyAsText(),
-                )
-                val freshLinkId = links.linkIdOf(freshApprovalTok.token)!!
+            // 4. Unseen REJECTED requester (both in-memory and SQLite-backed) does not burn maxUses during resolve, still surfaces decline on /join-request.
+            assertEquals(
+                HttpStatusCode.OK,
+                client.postAs("/api/v1/groups/join-requests/decision", admin, JoinDecisionBody(reqId1, approve = false)).status,
+            )
+            val freshApprovalTok = HubRestCodec.decode<GroupJoinLinkToken>(
+                client.postAs("/api/v1/groups/join-links", admin, CreateGroupJoinLinkBody("grp-approval", maxUses = 1)).bodyAsText(),
+            )
+            val freshLinkId = links.linkIdOf(freshApprovalTok.token)!!
 
-                assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m1, freshApprovalTok).status)
-                assertEquals(0, links.listLinks("grp-approval").single { it.linkId == freshLinkId }.useCount)
+            assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m1, freshApprovalTok).status)
+            assertEquals(0, links.listLinks("grp-approval").single { it.linkId == freshLinkId }.useCount)
 
-                val declined = client.postAs("/api/v1/groups/join-request", m1, JoinRequestBody("grp-approval"))
-                assertEquals(HttpStatusCode.Forbidden, declined.status)
-                val declinedBody = HubRestCodec.decode<JoinResponse>(declined.bodyAsText())
-                assertEquals("REJECTED", declinedBody.status)
-                assertEquals("An administrator declined this request.", declinedBody.reason)
+            val declined = client.postAs("/api/v1/groups/join-request", m1, JoinRequestBody("grp-approval"))
+            assertEquals(HttpStatusCode.Forbidden, declined.status)
+            val declinedBody = HubRestCodec.decode<JoinResponse>(declined.bodyAsText())
+            assertEquals("REJECTED", declinedBody.status)
+            assertEquals("An administrator declined this request.", declinedBody.reason)
 
-                // The preserved single-use token is still available to member-03.
-                assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m3, freshApprovalTok).status)
-                assertEquals(1, links.listLinks("grp-approval").single { it.linkId == freshLinkId }.useCount)
-                assertEquals(HttpStatusCode.NotFound, client.postAs("/api/v1/groups/join-links/resolve", m1, freshApprovalTok).status)
-            }
+            // The preserved single-use token is still available to member-03.
+            assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m3, freshApprovalTok).status)
+            assertEquals(1, links.listLinks("grp-approval").single { it.linkId == freshLinkId }.useCount)
+            assertEquals(HttpStatusCode.NotFound, client.postAs("/api/v1/groups/join-links/resolve", m1, freshApprovalTok).status)
         }
 
         verifyParity(useDatabase = false)

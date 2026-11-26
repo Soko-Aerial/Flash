@@ -877,6 +877,8 @@ public class RealFlashChatRepository(
     private val pendingInviteGroupNames = SyncMap<String, String>()
     /** GM-8: Groups whose hints have exhausted or timed out without establishing a session. */
     private val hintsExhausted = SyncSet<String>()
+    /** GM-8: `(groupId, inviterId)` pairs with an active `dialHintsInOrder` attempt. */
+    private val hintDialsInFlight = SyncSet<Pair<String, String>>()
     /** Verified charters received in GsRosterPreview or GsJoinDecision before joining (L-IF-28). */
     private val previewChartersByGroup = SyncMap<String, GroupCharter>()
     /** Signed join decisions relayed through a non-admin member waiting for subjectId to reconnect (L-IF-21/22). */
@@ -993,20 +995,28 @@ public class RealFlashChatRepository(
             if (frame.decidedBy == charter.ownerId) {
                 GroupCanonical.decode(charter.ownerKey)
             } else {
-                val adminRow = groupMemberDao?.member(frame.groupId, frame.decidedBy)
-                    ?.takeIf { it.isActive && (it.role == MemberCert.ROLE_OWNER || it.role == MemberCert.ROLE_ADMIN) }
-                if (adminRow != null) {
-                    adminRow.subjectKey?.let { GroupCanonical.decode(it) }
+                val memberRow = groupMemberDao?.member(frame.groupId, frame.decidedBy)
+                if (memberRow != null) {
+                    if (memberRow.isActive && (memberRow.role == MemberCert.ROLE_OWNER || memberRow.role == MemberCert.ROLE_ADMIN)) {
+                        memberRow.subjectKey?.let { GroupCanonical.decode(it) }
+                    } else {
+                        null
+                    }
                 } else {
-                    val cert = frame.adminCert
-                    val certValid = cert != null &&
-                        cert.groupId == frame.groupId &&
-                        cert.active &&
-                        cert.role == MemberCert.ROLE_ADMIN &&
-                        cert.subjectId == frame.decidedBy &&
-                        cert.issuerId == charter.ownerId &&
-                        signedGroups?.checkMemberCert(charter, cert) == null
-                    if (!certValid) null else GroupCanonical.decode(cert!!.subjectKey)
+                    val hasLocalRoster = groupMemberDao?.allMembers(frame.groupId)?.isNotEmpty() == true
+                    if (hasLocalRoster) {
+                        null
+                    } else {
+                        val cert = frame.adminCert
+                        val certValid = cert != null &&
+                            cert.groupId == frame.groupId &&
+                            cert.active &&
+                            cert.role == MemberCert.ROLE_ADMIN &&
+                            cert.subjectId == frame.decidedBy &&
+                            cert.issuerId == charter.ownerId &&
+                            signedGroups?.checkMemberCert(charter, cert) == null
+                        if (!certValid) null else GroupCanonical.decode(cert!!.subjectKey)
+                    }
                 }
             }
         } else if (frame.subjectId == localDeviceId && invite != null && frame.decidedBy == invite.inviterId) {
@@ -2634,45 +2644,54 @@ public class RealFlashChatRepository(
             hintsExhausted.add(groupId)
             return
         }
-        val deadline = timeSource.nowMs() + HINT_DIAL_TIMEOUT_MS
-        for (hint in hints) {
-            if (timeSource.nowMs() >= deadline) {
-                FlashLog.i("GROUP", "Hint dial deadline reached (30s) for $groupId; waiting for discovery (M-03)")
-                break
-            }
-            if (isPeerOnline(inviterId)) {
-                FlashLog.i("GROUP", "Session already established to inviter $inviterId in group $groupId")
-                triggerProofForPendingInvites(inviterId)
-                return
-            }
-            FlashLog.i("GROUP", "Dialing address hint $hint for inviter $inviterId in group $groupId")
-            val success = if (onConnectPeerHint != null) {
-                onConnectPeerHint.invoke(inviterId, hint)
-            } else if (onConnectPeerWithHints != null) {
-                onConnectPeerWithHints.invoke(inviterId, listOf(hint))
-                // Async hint dialers update onlinePeerIds out-of-band; wait briefly rather than racing synchronously.
-                withTimeoutOrNull(HINT_ASYNC_SETTLE_MS) {
-                    @Suppress("UNCHECKED_CAST")
-                    val flow = onlinePeerIds as? StateFlow<Set<String>>
-                    while (!isPeerOnline(inviterId) && !(flow?.value?.contains(inviterId) ?: false)) {
-                        delay(25L)
-                    }
-                    true
-                } == true
-            } else {
-                false
-            }
-            if (success || isPeerOnline(inviterId)) {
-                FlashLog.i("GROUP", "Address hint $hint succeeded for inviter $inviterId in group $groupId")
-                triggerProofForPendingInvites(inviterId)
-                return
-            }
+        val dialKey = groupId to inviterId
+        if (!hintDialsInFlight.add(dialKey)) {
+            FlashLog.i("GROUP", "Hint dial already in flight for group=$groupId inviter=$inviterId")
+            return
         }
-        if (onConnectPeerHint != null || onConnectPeerWithHints == null || timeSource.nowMs() >= deadline) {
-            FlashLog.i("GROUP", "Hints exhausted for group $groupId; waiting for discovery (M-03)")
-            hintsExhausted.add(groupId)
-        } else {
-            FlashLog.i("GROUP", "Async hint dial dispatched for group $groupId; waiting up to deadline for session")
+        try {
+            val deadline = timeSource.nowMs() + HINT_DIAL_TIMEOUT_MS
+            for (hint in hints) {
+                if (timeSource.nowMs() >= deadline) {
+                    FlashLog.i("GROUP", "Hint dial deadline reached (30s) for $groupId; waiting for discovery (M-03)")
+                    break
+                }
+                if (isPeerOnline(inviterId)) {
+                    FlashLog.i("GROUP", "Session already established to inviter $inviterId in group $groupId")
+                    triggerProofForPendingInvites(inviterId)
+                    return
+                }
+                FlashLog.i("GROUP", "Dialing address hint $hint for inviter $inviterId in group $groupId")
+                val success = if (onConnectPeerHint != null) {
+                    onConnectPeerHint.invoke(inviterId, hint)
+                } else if (onConnectPeerWithHints != null) {
+                    onConnectPeerWithHints.invoke(inviterId, listOf(hint))
+                    // Async hint dialers update onlinePeerIds out-of-band; wait briefly rather than racing synchronously.
+                    withTimeoutOrNull(HINT_ASYNC_SETTLE_MS) {
+                        @Suppress("UNCHECKED_CAST")
+                        val flow = onlinePeerIds as? StateFlow<Set<String>>
+                        while (!isPeerOnline(inviterId) && !(flow?.value?.contains(inviterId) ?: false)) {
+                            delay(25L)
+                        }
+                        true
+                    } == true
+                } else {
+                    false
+                }
+                if (success || isPeerOnline(inviterId)) {
+                    FlashLog.i("GROUP", "Address hint $hint succeeded for inviter $inviterId in group $groupId")
+                    triggerProofForPendingInvites(inviterId)
+                    return
+                }
+            }
+            if (onConnectPeerHint != null || onConnectPeerWithHints == null || timeSource.nowMs() >= deadline) {
+                FlashLog.i("GROUP", "Hints exhausted for group $groupId; waiting for discovery (M-03)")
+                hintsExhausted.add(groupId)
+            } else {
+                FlashLog.i("GROUP", "Async hint dial dispatched for group $groupId; waiting up to deadline for session")
+            }
+        } finally {
+            hintDialsInFlight.remove(dialKey)
         }
     }
 
@@ -2861,8 +2880,25 @@ public class RealFlashChatRepository(
     override suspend fun cancelPendingInvite(groupId: String): FlashResult<Unit> =
         withContext(ioDispatcher) {
             val invite = groupInviteDao?.getByGroupId(groupId)
-                ?: return@withContext FlashResult.Failure(FlashError.Unknown("No invite found for group"))
-            groupInviteDao?.updateState(groupId, "ABANDONED")
+            val hasHubPendingJoin = enterpriseTrustStore?.pendingJoins?.value?.containsKey(groupId) == true
+            if (invite == null && !hasHubPendingJoin) {
+                return@withContext FlashResult.Failure(FlashError.Unknown("No invite found for group"))
+            }
+            if (hasHubPendingJoin) {
+                enterpriseTrustStore?.setPendingJoin(groupId, null)
+            }
+            if (invite != null) {
+                groupInviteDao?.updateState(groupId, "ABANDONED")
+                acceptedInviteGroupIds.remove(groupId)
+                pendingInviteHints.remove(groupId)
+                pendingInviteGroupNames.remove(groupId)
+                hintsExhausted.remove(groupId)
+                val isActiveMember = groupMemberDao?.member(groupId, localDeviceId)?.isActive == true
+                if (!isActiveMember) {
+                    groupVouching?.revoke(invite.inviterId, groupId)
+                    groupSecretStore?.forget(groupId)
+                }
+            }
             touchConversationRefresh()
             FlashResult.Success(Unit)
         }

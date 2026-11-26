@@ -122,7 +122,12 @@ public fun FlashJoinGroupDialog(
                         textAlign = TextAlign.Center,
                     )
                     if (onUseAnotherLink != null) {
-                        TextButton(onClick = onUseAnotherLink) {
+                        TextButton(
+                            onClick = {
+                                inputUrl = ""
+                                onUseAnotherLink()
+                            },
+                        ) {
                             androidx.compose.material3.Text("Use another link", color = colors.textLink)
                         }
                     }

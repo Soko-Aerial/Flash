@@ -152,6 +152,10 @@ class AppEngine @Inject constructor(
     fun peerFeatures(peerId: String): Set<String> =
         network?.activeSessions?.value?.get(com.transfer.flash.core.common.model.FlashDeviceId(peerId))?.peer?.features.orEmpty()
 
+    /** Ensures a live LAN session exists with [deviceId] within the bounded urgent-dial budget. */
+    suspend fun ensurePeerSession(deviceId: String): Boolean =
+        DiscoveryEngineHolder.ensurePeerSession(deviceId)
+
     // Local identity is read from the same persisted store the holder advertises with, so the
     // Nearby "this device" card matches what peers actually see.
     //

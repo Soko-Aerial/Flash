@@ -1187,6 +1187,12 @@ class OrganizationDirectory(
         joinRequests.values.filter { it.groupId == groupId && it.status == JoinRequestStatus.PENDING }
     }
 
+    fun hasUnseenRejectedJoinRequest(groupId: String, deviceId: String): Boolean = lock.read {
+        joinRequests.values.any {
+            it.groupId == groupId && it.deviceId == deviceId && it.status == JoinRequestStatus.REJECTED
+        }
+    }
+
     fun getJoinRequest(requestId: String): JoinRequest? = lock.read { joinRequests[requestId] }
 
     /** All pending requests across groups [actor] manages (the admin console's inbox). */

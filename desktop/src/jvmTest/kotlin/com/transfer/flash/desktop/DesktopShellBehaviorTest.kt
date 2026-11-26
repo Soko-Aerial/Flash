@@ -712,6 +712,23 @@ class DesktopShellBehaviorTest {
         )
     }
 
+    @Test
+    fun `isDesktopGroupInviteLink accepts both direct and https-wrapped group invites`() {
+        val peerInvite = "flash://g/1/AbCdEf_123"
+        val hubInvite = "flash://g/2/Tok_XYZ"
+        val enrollInvite = "flash://enroll?server=https%3A%2F%2Fhub.example.org&token=tok"
+        val wrappedPeer = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("join.example.org", peerInvite)!!
+        val wrappedHub = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("hub.example.org", hubInvite)!!
+        val wrappedEnroll = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("hub.example.org", enrollInvite)!!
+
+        assertTrue(isDesktopGroupInviteLink(peerInvite))
+        assertTrue(isDesktopGroupInviteLink(hubInvite))
+        assertTrue(isDesktopGroupInviteLink(wrappedPeer))
+        assertTrue(isDesktopGroupInviteLink(wrappedHub))
+        assertFalse(isDesktopGroupInviteLink(enrollInvite))
+        assertFalse(isDesktopGroupInviteLink(wrappedEnroll))
+    }
+
     private fun desktopSource(name: String): String {
         val dir = sequenceOf(
             File("src/jvmMain/kotlin/com/transfer/flash/desktop"),

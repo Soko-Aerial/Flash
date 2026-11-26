@@ -608,6 +608,9 @@ public class DesktopEngine(
     public fun peerFeatures(peerId: String): Set<String> =
         networkImpl?.activeSessions?.value?.get(FlashDeviceId(peerId))?.peer?.features.orEmpty()
 
+    public suspend fun ensurePeerSession(deviceId: String): Boolean =
+        autoConnector?.ensureSession(deviceId) ?: false
+
     /**
      * Sends group file [messageId] through the hub for [recipients], the members the direct pipeline could not reach
      * (ADR-217). Returns the hub transfer id, or null when the hub cannot carry it now.

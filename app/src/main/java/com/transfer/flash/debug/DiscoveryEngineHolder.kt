@@ -602,6 +602,9 @@ object DiscoveryEngineHolder {
         return swarmBinding?.prepareOrigin(groupId, messageId, fileName, mimeType, sizeBytes, uri)
     }
 
+    suspend fun ensurePeerSession(deviceId: String): Boolean =
+        autoConnector?.ensureSession(deviceId) ?: false
+
     /**
      * Voice-call quiet flag: true while a call is ACTIVE, driven by the [CallCoordinator.activeCall]
      * collector next to the ringer wiring. While set, the auto-connect sweep is skipped and

@@ -269,7 +269,7 @@ class HubGroupJoinLinks(
             if (alreadyMember || alreadyPending) {
                 return isLinkActive(linkId, group.id, revision, now, deviceId, requireAvailableUse = false)
             }
-            if (hasUnseenRejectedRequest(group.id, deviceId)) {
+            if (directory.hasUnseenRejectedJoinRequest(group.id, deviceId)) {
                 return isLinkActive(linkId, group.id, revision, now, deviceId, requireAvailableUse = true)
             }
         }
@@ -333,18 +333,6 @@ class HubGroupJoinLinks(
             }
             return true
         }
-    }
-
-    private fun hasUnseenRejectedRequest(groupId: String, deviceId: String): Boolean {
-        val db = database ?: return false
-        return runCatching {
-            db.withConnection { conn ->
-                conn.query(
-                    "SELECT 1 FROM dir_join_requests WHERE group_id = ? AND device_id = ? AND status = 'REJECTED' LIMIT 1",
-                    groupId, deviceId,
-                ) { true }.isNotEmpty()
-            }
-        }.getOrDefault(false)
     }
 
     private fun consumeLink(

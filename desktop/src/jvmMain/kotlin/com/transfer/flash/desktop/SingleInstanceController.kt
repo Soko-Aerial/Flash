@@ -126,14 +126,27 @@ public object SingleInstanceController {
                 "flash://enroll?" + clean.substring("flash://enroll?".length)
             clean.startsWith("https://", ignoreCase = true) -> {
                 val httpsNormalized = "https://" + clean.substring("https://".length)
-                com.transfer.flash.core.common.protocol.InviteAppLink.unwrap(httpsNormalized) ?: return null
+                val unwrapped = com.transfer.flash.core.common.protocol.InviteAppLink.unwrapWithOrigin(httpsNormalized)
+                    ?: return null
+                if (com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(unwrapped.invite)) {
+                    val fragment = httpsNormalized.substringAfter('#')
+                    "https://${unwrapped.originHost}${com.transfer.flash.core.common.protocol.InviteAppLink.GROUP_PATH}#$fragment"
+                } else {
+                    unwrapped.invite
+                }
             }
             else -> return null
         }
         return normalized.takeIf {
             it.length <= MAX_LINE_CHARS &&
                 it.none { char -> char.isWhitespace() || char.isISOControl() || char == '"' } &&
-                (com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(it) || it.startsWith("flash://enroll?"))
+                (
+                    com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(it) ||
+                        com.transfer.flash.core.common.protocol.InviteAppLink.unwrap(it)?.let(
+                            com.transfer.flash.core.common.protocol.InviteAppLink::isGroupInvite,
+                        ) == true ||
+                        it.startsWith("flash://enroll?")
+                    )
         }
     }
 

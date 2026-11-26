@@ -693,4 +693,254 @@ class GroupInviteAuditFixesTest {
         assertEquals(FlashNetworkTransport.Lan, lanLiveHeader.transport)
         assertEquals(FlashPeerPresence.Online, lanLiveHeader.presence)
     }
+
+    @Test
+    fun demotedAndRemovedAdminCannotUseStaleAdminCertToForgeJoinDecision() = runBlocking {
+        pair("dev-a", "dev-b")
+        pair("dev-a", "dev-d")
+        val a = node("dev-a")
+        val b = node("dev-b")
+        val c = node("dev-c")
+        val d = node("dev-d")
+
+        val groupId = (a.repo.createGroup("Stale Cert Guard", setOf("dev-b", "dev-d")) as FlashResult.Success).value
+        connect("dev-a", "dev-b")
+        connect("dev-a", "dev-d")
+        settle(cycles = 10)
+
+        // Promote Bo to admin and capture the owner-signed admin certificate before demotion/removal.
+        assertTrue(a.repo.promoteAdmin(groupId, "dev-b") is FlashResult.Success)
+        settle(cycles = 10)
+        val boAdminRow = a.memberDao.member(groupId, "dev-b")!!
+        val staleAdminCert = com.transfer.flash.core.messaging.protocol.MemberCert(
+            groupId = boAdminRow.groupId,
+            subjectId = boAdminRow.deviceId,
+            subjectKey = boAdminRow.subjectKey!!,
+            label = boAdminRow.displayName,
+            role = boAdminRow.role,
+            seq = boAdminRow.membershipVersion,
+            opId = boAdminRow.operationId,
+            active = boAdminRow.isActive,
+            issuerId = boAdminRow.issuerId!!,
+            sig = boAdminRow.certSig!!,
+        )
+        val conv = a.conversationDao.get(groupId)!!
+        val charter = com.transfer.flash.core.messaging.protocol.GroupCharter(
+            groupId = groupId,
+            name = conv.title,
+            ownerId = conv.groupCreatedBy!!,
+            ownerKey = conv.groupOwnerKey!!,
+            createdAt = conv.groupCreatedAt!!,
+            nonce = conv.groupNonce!!,
+            proto = conv.groupProto,
+            sig = conv.groupCharterSig!!,
+        )
+
+        val inviteUrl = (a.repo.inviteFor(groupId) as FlashResult.Success).value
+        assertTrue(c.repo.acceptInvite(inviteUrl) is FlashResult.Success)
+
+        // Connect Cy to Di (non-admin) so Di holds a PENDING join request for Cy.
+        connect("dev-c", "dev-d")
+        settle(cycles = 10)
+        assertEquals("PENDING", d.joinRequestDao.getAllForGroup(groupId).firstOrNull { it.subjectId == "dev-c" }?.state)
+
+        // 1. Demote Bo back to member; Di receives the updated roster.
+        assertTrue(a.repo.demoteAdmin(groupId, "dev-b") is FlashResult.Success)
+        settle(cycles = 10)
+        assertEquals("member", d.memberDao.member(groupId, "dev-b")?.role)
+
+        // Demoted Bo signs a GsJoinDecision approving Cy and attaches the old adminCert -> Di must reject it!
+        val now = 3_000_000L
+        val decBytes1 = GroupCanonical.joinDecisionBytes(groupId, "dev-c", true, "approved", "dev-b", now)!!
+        val boSig1 = GroupCanonical.encode(cryptos.getValue("dev-b").sign(decBytes1))
+        d.repo.onInboundGroupWireFrame(
+            "dev-b",
+            GroupWireFrame.GsJoinDecision(
+                groupId = groupId,
+                from = "dev-b",
+                subjectId = "dev-c",
+                approved = true,
+                reason = "approved",
+                decidedBy = "dev-b",
+                decidedAtMs = now,
+                signature = boSig1,
+                charter = charter,
+                adminCert = staleAdminCert,
+            ),
+        )
+        settle(cycles = 4)
+        assertEquals("PENDING", d.joinRequestDao.getAllForGroup(groupId).firstOrNull { it.subjectId == "dev-c" }?.state)
+        assertNull(c.memberDao.member(groupId, "dev-c"))
+
+        // 2. Remove Bo from the group; Di has Bo as inactive. Bo presenting staleAdminCert is still rejected.
+        assertTrue(a.repo.removeGroupMember(groupId, "dev-b") is FlashResult.Success)
+        settle(cycles = 10)
+        assertFalse(d.memberDao.member(groupId, "dev-b")?.isActive ?: true)
+
+        val now2 = 3_100_000L
+        val decBytes2 = GroupCanonical.joinDecisionBytes(groupId, "dev-c", false, "forged-refuse", "dev-b", now2)!!
+        val boSig2 = GroupCanonical.encode(cryptos.getValue("dev-b").sign(decBytes2))
+        d.repo.onInboundGroupWireFrame(
+            "dev-b",
+            GroupWireFrame.GsJoinDecision(
+                groupId = groupId,
+                from = "dev-b",
+                subjectId = "dev-c",
+                approved = false,
+                reason = "forged-refuse",
+                decidedBy = "dev-b",
+                decidedAtMs = now2,
+                signature = boSig2,
+                charter = charter,
+                adminCert = staleAdminCert,
+            ),
+        )
+        // Also simulate Cy having a local inactive roster row for Bo and receiving Bo's stale adminCert directly.
+        c.memberDao.upsert(a.memberDao.member(groupId, "dev-b")!!)
+        c.repo.onInboundGroupWireFrame(
+            "dev-b",
+            GroupWireFrame.GsJoinDecision(
+                groupId = groupId,
+                from = "dev-b",
+                subjectId = "dev-c",
+                approved = false,
+                reason = "forged-refuse",
+                decidedBy = "dev-b",
+                decidedAtMs = now2,
+                signature = boSig2,
+                charter = charter,
+                adminCert = staleAdminCert,
+            ),
+        )
+        settle(cycles = 4)
+        assertEquals("PENDING", d.joinRequestDao.getAllForGroup(groupId).firstOrNull { it.subjectId == "dev-c" }?.state)
+        assertEquals("PENDING_APPROVAL", c.inviteDao.getByGroupId(groupId)?.state)
+        assertNotNull(c.secretStore.current(groupId))
+    }
+
+    @Test
+    fun cancelPendingInviteCleansLocalAndHubPendingState() = runBlocking {
+        // Part A: Local invite cancellation cleans invite state, secret (when not active member), and group vouch without breaking paired peers
+        val a = node("dev-a")
+        val c = node("dev-c")
+        val groupId = (a.repo.createGroupForInvite("Cancel Local") as FlashResult.Success).value
+        val inviteUrl = (a.repo.inviteFor(groupId) as FlashResult.Success).value
+
+        assertTrue(c.repo.acceptInvite(inviteUrl) is FlashResult.Success)
+        assertNotNull(c.secretStore.current(groupId))
+        assertTrue(groupId in c.vouching.groupsOf("dev-a"))
+        assertEquals("PENDING_CONTACT", c.inviteDao.getByGroupId(groupId)?.state)
+
+        // Cancelling clears local state and marks ABANDONED
+        assertTrue(c.repo.cancelPendingInvite(groupId) is FlashResult.Success)
+        assertEquals("ABANDONED", c.inviteDao.getByGroupId(groupId)?.state)
+        assertNull(c.secretStore.current(groupId))
+        assertFalse(groupId in c.vouching.groupsOf("dev-a"))
+        assertEquals("Cancelled", c.repo.inviteStatusSentence(groupId))
+
+        // Paired peer's pin survives vouch revocation on cancel
+        pair("dev-b", "dev-c")
+        val b = node("dev-b")
+        val g2 = (b.repo.createGroupForInvite("Cancel Paired") as FlashResult.Success).value
+        val invite2 = (b.repo.inviteFor(g2) as FlashResult.Success).value
+        assertTrue(c.repo.acceptInvite(invite2) is FlashResult.Success)
+        assertTrue(c.repo.cancelPendingInvite(g2) is FlashResult.Success)
+        assertEquals(pinOf("dev-b"), c.vouching.pinOf("dev-b"))
+
+        // If already an active member, cancelPendingInvite must NOT wipe the active group's secret
+        c.memberDao.upsert(GroupMemberEntity(groupId, "dev-c", "Cy", "member", 1L, 1L, "op-1", true))
+        c.secretStore.put(
+            com.transfer.flash.core.messaging.group.StoredGroupSecret(
+                groupId = groupId,
+                epoch = 1L,
+                secret = com.transfer.flash.core.security.group.GroupSecret.fromBytes(ByteArray(32) { 7 }),
+                source = com.transfer.flash.core.messaging.group.GroupSecretSource.INVITE,
+                receivedAtMs = 1L,
+            ),
+        )
+        assertTrue(c.repo.cancelPendingInvite(groupId) is FlashResult.Success)
+        assertNotNull(c.secretStore.current(groupId))
+
+        // Part B: Hub pending join cancellation clears enterpriseTrustStore + observable pendingEnterpriseJoins
+        val trustStore = MemoryEnterpriseTrustStore()
+        trustStore.setPendingJoin("hub-pending-1", "Ops Team")
+        val scope = CoroutineScope(dispatcher + SupervisorJob())
+        repoScopes += scope
+        val hubRepo = RealFlashChatRepository(
+            localDeviceId = "dev-c",
+            localDisplayName = "Cy",
+            messageDao = InMemoryMessageDao(),
+            conversationDao = InMemoryConversationDao(),
+            outboxDao = InMemoryOutboxDao(),
+            receiptDao = NoopReceiptDao(),
+            draftDao = NoopDraftDao(),
+            recentSearchDao = NoopRecentSearchDao(),
+            reactionDao = NoopReactionDao(),
+            groupMemberDao = InMemoryGroupMemberDao(),
+            groupInviteDao = InMemoryGroupInviteDao(),
+            enterpriseTrustStore = trustStore,
+            scope = scope,
+            ioDispatcher = dispatcher,
+        )
+
+        assertEquals("Ops Team", hubRepo.pendingEnterpriseJoins.value["hub-pending-1"])
+        assertTrue(hubRepo.inviteStatusSentence("hub-pending-1")?.contains("Ops Team") == true)
+        assertTrue(hubRepo.cancelPendingInvite("hub-pending-1") is FlashResult.Success)
+        assertNull(trustStore.pendingJoins.value["hub-pending-1"])
+        assertNull(hubRepo.pendingEnterpriseJoins.value["hub-pending-1"])
+        assertNull(hubRepo.inviteStatusSentence("hub-pending-1"))
+        assertTrue(hubRepo.cancelPendingInvite("unknown-group") is FlashResult.Failure)
+    }
+
+    @Test
+    fun concurrentAcceptAndNetworkRetryDeduplicateInFlightHintDials() = runBlocking {
+        val a = node("dev-a")
+        val groupId = (a.repo.createGroupForInvite("Hint Dedup") as FlashResult.Success).value
+        val inviteUrl = (a.repo.inviteFor(groupId) as FlashResult.Success).value
+
+        val dialCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val scope = CoroutineScope(dispatcher + SupervisorJob())
+        repoScopes += scope
+        val repo = RealFlashChatRepository(
+            localDeviceId = "dev-c",
+            localDisplayName = "Cy",
+            messageDao = InMemoryMessageDao(),
+            conversationDao = InMemoryConversationDao(),
+            outboxDao = InMemoryOutboxDao(),
+            receiptDao = NoopReceiptDao(),
+            draftDao = NoopDraftDao(),
+            recentSearchDao = NoopRecentSearchDao(),
+            reactionDao = NoopReactionDao(),
+            groupMemberDao = InMemoryGroupMemberDao(),
+            groupDeliveryDao = InMemoryGroupDeliveryDao(),
+            readCursorDao = InMemoryReadCursorDao(),
+            groupInviteDao = InMemoryGroupInviteDao(),
+            groupJoinRequestDao = InMemoryGroupJoinRequestDao(),
+            groupSecretStore = InMemoryGroupSecretStore(),
+            groupRotationDao = InMemoryGroupRotationDao(),
+            peerFeatures = { setOf("gs1") },
+            isTrustedPeer = { false },
+            groupTransportSink = GroupTransportSink { _, _ -> false },
+            transportSink = MessageTransportSink { _, _ -> true },
+            scope = scope,
+            ioDispatcher = dispatcher,
+            groupCrypto = cryptos.getValue("dev-c"),
+            pinnedFingerprint = { null },
+            peerGroupProtocol = { GroupPolicy.V2_PROTOCOL },
+            peerIdentityKey = { cryptos[it]?.publicKey },
+            onConnectPeerHint = { _, _ ->
+                dialCount.incrementAndGet()
+                Thread.sleep(250L)
+                false
+            },
+        )
+
+        assertTrue(repo.acceptInvite(inviteUrl) is FlashResult.Success)
+        delay(40L)
+        repo.retryPendingInviteHints()
+        repo.onNetworkChanged()
+        delay(350L)
+
+        assertEquals("Concurrent accept + retry must dial each hint only once while in flight", 1, dialCount.get())
+    }
 }

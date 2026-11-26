@@ -374,7 +374,7 @@ public fun DesktopShell(
     LaunchedEffect(ready, activationInvite) {
         val invite = activationInvite ?: return@LaunchedEffect
         if (!ready) return@LaunchedEffect
-        if (com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(invite)) {
+        if (isDesktopGroupInviteLink(invite)) {
             openGroupJoinInvite(invite)
         } else {
             activeEnrollLink = invite
@@ -969,6 +969,7 @@ public fun DesktopShell(
                 idFactory = { java.util.UUID.randomUUID().toString() },
                 isV2Group = { groupId -> chatRepository.isV2Group(groupId) },
                 peerFeatures = { peerId -> engine.peerFeatures(peerId) },
+                ensureSession = { peerId -> engine.ensurePeerSession(peerId) },
                 prepareSwarmOrigin = { groupId, messageId, fileName, mimeType, sizeBytes, uri ->
                     engine.prepareSwarmOrigin(groupId, messageId, fileName, mimeType, sizeBytes, uri)
                 },
@@ -1482,6 +1483,8 @@ public fun DesktopShell(
             onNewGroupClick = { showCreateGroup = true },
             onJoinWithLinkClick = {
                 activeJoinLink = null
+                pendingJoinGroupId = null
+                pendingJoinStatusSentence = null
                 joinGroupError = null
                 showJoinGroupDialog = true
             },
@@ -2702,13 +2705,21 @@ public fun DesktopShell(
                 onCancelPendingJoin = pendingJoinGroupId?.let { gid ->
                     {
                         scope.launch {
-                            chatRepository.cancelPendingInvite(gid)
-                            pendingJoinGroupId = null
-                            pendingJoinStatusSentence = null
-                            showJoinGroupDialog = false
-                            activeJoinLink = null
-                            joinGroupError = null
-                            snackbarHostState.showSnackbar("Join request cancelled", duration = SnackbarDuration.Short)
+                            when (val cancelResult = chatRepository.cancelPendingInvite(gid)) {
+                                is com.transfer.flash.core.common.result.FlashResult.Success -> {
+                                    pendingJoinGroupId = null
+                                    pendingJoinStatusSentence = null
+                                    showJoinGroupDialog = false
+                                    activeJoinLink = null
+                                    joinGroupError = null
+                                    snackbarHostState.showSnackbar("Join request cancelled", duration = SnackbarDuration.Short)
+                                }
+                                is com.transfer.flash.core.common.result.FlashResult.Failure -> {
+                                    val err = com.transfer.flash.ui.chat.joinGroupErrorMessage(cancelResult.error)
+                                    joinGroupError = err
+                                    snackbarHostState.showSnackbar(err, duration = SnackbarDuration.Short)
+                                }
+                            }
                         }
                     }
                 },
@@ -3943,3 +3954,9 @@ private fun DesktopSettingsDestination(
         bottomInset = tabBottomInset,
     )
 }
+
+internal fun isDesktopGroupInviteLink(invite: String): Boolean =
+    com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(invite) ||
+        com.transfer.flash.core.common.protocol.InviteAppLink.unwrap(invite)?.let(
+            com.transfer.flash.core.common.protocol.InviteAppLink::isGroupInvite,
+        ) == true

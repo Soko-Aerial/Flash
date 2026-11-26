@@ -176,8 +176,10 @@ class SingleInstanceControllerTest {
         )
 
         val wrappedGroup = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("join.example.org", group)!!
+        val wrappedHubGroup = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("hub-b.example.org", hubGroup)!!
         val wrappedEnroll = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("hub.example.org", enroll)!!
-        assertEquals(group, SingleInstanceController.parseInviteArg(arrayOf("--open-invite", wrappedGroup)))
+        assertEquals(wrappedGroup, SingleInstanceController.parseInviteArg(arrayOf("--open-invite", wrappedGroup)))
+        assertEquals(wrappedHubGroup, SingleInstanceController.parseInviteArg(arrayOf("--open-invite", wrappedHubGroup)))
         assertEquals(enroll, SingleInstanceController.parseInviteArg(arrayOf(wrappedEnroll)))
     }
 
