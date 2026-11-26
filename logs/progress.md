@@ -1,5 +1,65 @@
 # Progress Log
 
+## 2026-11-26 — Group Relayed stickiness, local/Hub invite edge cases, and Desktop invite handoff fixed (`9eadbe2e`..`c2952dbd`)
+
+Completed a multi-agent audit (74 independent IF cases across local/hybrid and Hub/deep-link group
+invites) and landed five verified product commits on local `dev` (`9eadbe2e`, `e1483934`, `37b6ea70`,
+`6597cda3`, `c2952dbd`):
+
+### Changed
+- **Server Hub join-link `maxUses` idempotency (`9eadbe2e`, `c2952dbd`):**
+  - `HubGroupJoinLinks` Migration 2 (`dir_group_join_link_uses`) + in-memory `memoryUses` track
+    per-device resolution idempotently; active members, existing `PENDING` requesters, and callers
+    with an unseen `REJECTED` request (`OrganizationDirectory.hasUnseenRejectedJoinRequest`) resolve
+    `200 OK` without burning a remaining `maxUses` slot.
+- **Relayed group stickiness & host LAN dialing (`e1483934`, `c2952dbd`):**
+  - Added bounded `autoConnector?.ensureSession(targetDeviceId)` dial-on-demand in `groupTransportSink`
+    and `GroupFileSender.ensureSession` across Android (`DiscoveryEngineHolder`, `MainActivity`),
+    Desktop (`DesktopEngine`, `DesktopShell`), and SDK (`Flash.kt`).
+  - Preserved LAN `reachable` alongside `hubOnline` in `PresenceHold.withHubOnline`; expired stale
+    `EnterpriseHub.hubOnlinePeerIds` after 2 consecutive failed poll rounds.
+  - Extended `EcoLinkSelector` (`priorityPeers`, `discoverForPendingInvite`) so active group members
+    and pending local invite targets dial beyond the 3-neighbor ECO cap.
+  - Wired truthful `Boolean` `onConnectPeerHint` and host `onNetworkChanged()` callbacks across
+    Android, Desktop, and SDK.
+- **Local/hybrid group invite state machine & security (`37b6ea70`, `c2952dbd`):**
+  - Authenticated inbound `GsJoinDecision` (`verifyJoinDecisionSignature`), never falling back to a
+    stale `frame.adminCert` when local roster state exists for the decider/group (`L-IF-28`).
+  - Fixed `dialHintsInOrder` false-exhausted race + added `hintDialsInFlight` deduplication; probed
+    all currently connected `gs1` peers in `acceptInvite`; initialized epoch-1 group secrets in
+    `createV2GroupLocked` (`L-IF-04`); allowed re-admitted active members to receive future rotated
+    secrets (`L-IF-42`); fixed non-admin forwarded approve/refuse relay (`L-IF-21`/`22`); prevented
+    `PENDING_APPROVAL` regression on re-accept (`L-IF-36`); cleared `pendingJoins` immediately in
+    `projectHubRosters()` (`H-IF-28`); enforced HTTPS origin mismatch check on `acceptHubGroupInvite`
+    (`H-IF-19`); persisted pending invite `groupName` and `addressHints` in Room schema v24
+    (`FlashSchemaSteps`, `FlashMigrations`, `24.json`, `L-IF-35`); fixed `cancelPendingInvite` for
+    both local and Hub pending joins.
+- **Desktop invite handoff & Android/Desktop UI (`6597cda3`, `c2952dbd`):**
+  - Fixed `SingleInstanceController.parseInviteArg` / `normalizeInviteLink` to trim/unquote args,
+    accept `--open-invite <url>`, `--open-invite=<url>`, case-insensitive `flash://`,
+    `flash://enroll/?`, and `https://<host>/invite/(group|enroll)#...` (preserving `originHost` for
+    wrapped group links), invoke `onActivate` on `COMMAND_INVITE`, queue consecutive invites, and
+    surface `COMMAND_INVITE_ERROR` feedback instead of silently focusing the window.
+  - Rendered deep-linked `FlashEnrollDialog` at `DesktopShell` root so already-enrolled Desktop
+    never auto-closes it (`H-IF-12`); gated Android cold-start deep links on `ready == true`
+    (`H-IF-10`); surfaced `FlashError.NetworkUnavailable` and other typed errors in
+    `FlashJoinGroupDialog` (`H-IF-21`); keyed `FlashPendingJoinRow` by `groupId` (`H-IF-28`); wired
+    live pending join status & cancellation in `FlashJoinGroupDialog` (`L-IF-15`).
+
+### Verification
+- Independent verifier diff review + combined cross-module gate (`tools\flash-gradle.cmd --no-daemon
+  --max-workers=1`): **105 suites, 902 tests — 902 passed, 0 failed, 0 errors, 0 skipped** across
+  `:core:common`, `:core:persistence` (v24 migrations), `:core:network`, `:core:enterprise`,
+  `:core:engine` (including `SwarmInteropTest` & `GroupFileSenderTest`), `:core:messaging`,
+  `:ui:chat`, `:desktop`, `:app:testDebugUnitTest`, `:app:compileDebugKotlin`, and `:server:test`
+  (`DirectoryRoutesTest` & `AdminApiTest`). Earlier per-author runs also verified full `:server:test`
+  (730/730) and full `:core:messaging` + `:core:security` + `:core:persistence` (1,469/1,469).
+
+### Remaining
+- Physical device & installed desktop checks added to `docs/testing/TEST-BACKLOG.md` (`GRP-RELAY-01`,
+  `GRP-INV-01`, `GRP-INV-02`, `DESK-INV-01`), plus pushing `dev` and redeploying `myserver` test Hub
+  if desired.
+
 ## 2026-11-26 — Test Hub updated on `myserver` (`bb2166b6` / `0956d26d`)
 
 Built `:server:installDist` (`2.3.0-beta.1`, `server-2.3.0-beta.1.jar` SHA-256

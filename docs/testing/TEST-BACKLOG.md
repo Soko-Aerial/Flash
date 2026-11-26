@@ -9001,3 +9001,37 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Pass:** Revocation applies to a link in the authorised group. Only authorised resolutions consume uses. The normal join and approval flows still work.
 - **Source:** ERROR-1054.
 - **Status:** TODO (server fix and host regressions passed 2026-11-26 across 77 suites / 729 `:server:test` cases; live isolated-Hub verification owed before publishing the Hub beta).
+
+## 2026-11-26 — Group Relayed stickiness, invite IF fixes, and Desktop invite handoff
+
+### GRP-RELAY-01 — Group recovers from Relayed to LAN on local network
+
+- **Setup:** Two or more Hub-enrolled devices in a shared group on the same LAN (including ECO mode and after idle/sleep).
+- **Steps:** Open the group chat while no LAN WebSocket is yet open, send a message and a file/media attachment, and observe the transport badge and delivery path. Disconnect Hub momentarily and confirm stale Hub presence clears after two failed polls.
+- **Pass:** Group dials LAN on demand (not stuck on `Relayed`), uses LAN/swarm for files when peers are local, and reflects LAN availability accurately without stale `Relayed` state.
+- **Source:** Commits `e1483934`, `37b6ea70`, `c2952dbd`.
+- **Status:** TODO.
+
+### GRP-INV-01 — Local group invite joins without hanging on "Waiting for a member"
+
+- **Setup:** Two or three local devices on the same LAN (including ECO mode, unpaired invitee, and non-admin forwarder + admin topology).
+- **Steps:** Create a fresh group, share a local `flash://g/1/...` invite (including from a non-admin member), accept on a local invitee, test app restart while pending, test cancelling a pending join, and test approval/refusal via a non-admin forwarder when the admin is not directly connected to the invitee.
+- **Pass:** Hint dialing and discovery complete without premature `Waiting for a member` hang; pending status and Cancel work cleanly in the dialog; restart preserves group name and hints; forwarded approval/refusal completes cleanly.
+- **Source:** Commits `e1483934`, `37b6ea70`, `6597cda3`, `c2952dbd`.
+- **Status:** TODO.
+
+### GRP-INV-02 — Hub group invite `maxUses`, wrong-Hub origin, and pending-row cleanup
+
+- **Setup:** Updated test Hub (`9eadbe2e` + `c2952dbd`) and two enrolled clients (plus a link pointing to a different Hub origin and a `maxUses = 1` link).
+- **Steps:** Resolve a `maxUses = 1` link twice from the same device, once from an already-member, and once from a second distinct device. Open an `https://<other-hub>/invite/group#...` link from an enrolled client (Android and Desktop). Request to join a `REQUEST_APPROVAL` group and approve from the console while the requester is online.
+- **Pass:** Same-device retry and already-member resolve succeed without consuming extra uses while the 2nd distinct device gets `404`; wrong-Hub HTTPS link shows a Hub-mismatch message (not generic `404`); pending approval row disappears immediately on `DIR_SYNC` without waiting 60 s.
+- **Source:** Commits `9eadbe2e`, `37b6ea70`, `6597cda3`, `c2952dbd`.
+- **Status:** TODO.
+
+### DESK-INV-01 — Opening an invite with Flash on Windows/Linux Desktop
+
+- **Setup:** Installed Desktop build (already running and minimized/backgrounded, plus cold start) and an already-enrolled Desktop profile.
+- **Steps:** Click **Open in Flash** from browser landing pages for `flash://g/1/...`, `flash://g/2/...`, `flash://enroll/?...`, and `https://<host>/invite/group#...` (both quoted and `--open-invite=...` forms), plus an invalid `--open-invite` URL.
+- **Pass:** Flash comes to the foreground AND opens `FlashJoinGroupDialog` or root `FlashEnrollDialog` (not auto-closed when already enrolled); invalid `--open-invite` shows a clear snackbar error instead of silently focusing the window.
+- **Source:** Commits `6597cda3`, `c2952dbd`.
+- **Status:** TODO.
