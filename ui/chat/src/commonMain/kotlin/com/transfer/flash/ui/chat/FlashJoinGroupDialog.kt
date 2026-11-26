@@ -52,6 +52,9 @@ public fun FlashJoinGroupDialog(
     initialInviteUrl: String? = null,
     pendingStatusSentence: String? = null,
     onCancelPendingJoin: (() -> Unit)? = null,
+    onUseAnotherLink: (() -> Unit)? = null,
+    isJoining: Boolean = false,
+    joinError: String? = null,
     /** The name this device knows the inviter by, or null when it is a stranger (the dialog then says so). */
     resolveInviterName: (com.transfer.flash.core.security.group.GroupInvite) -> String? = { null },
 ) {
@@ -118,6 +121,11 @@ public fun FlashJoinGroupDialog(
                         color = colors.textPrimary,
                         textAlign = TextAlign.Center,
                     )
+                    if (onUseAnotherLink != null) {
+                        TextButton(onClick = onUseAnotherLink) {
+                            androidx.compose.material3.Text("Use another link", color = colors.textLink)
+                        }
+                    }
                 } else if (parsedInvite != null) {
                     // Decoded preview state
                     FlashAvatar(
@@ -240,6 +248,30 @@ public fun FlashJoinGroupDialog(
                         )
                     }
                 }
+                if (!joinError.isNullOrBlank() && pendingStatusSentence == null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(FlashShapes.chip)
+                            .background(colors.backgroundSurfaceSubtle)
+                            .padding(FlashSpacing.space12),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+                    ) {
+                        FlashIcon(
+                            icon = FlashIcons.Failed,
+                            contentDescription = null,
+                            tint = colors.textError,
+                            size = FlashDimensions.iconSm,
+                        )
+                        FlashText(
+                            text = joinError,
+                            style = FlashTheme.typography.metadataEmphasis,
+                            color = colors.textError,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -250,8 +282,14 @@ public fun FlashJoinGroupDialog(
                     }
                 }
             } else if (parsedInvite != null || hubInvite) {
-                TextButton(onClick = { onJoin(inputUrl) }) {
-                    androidx.compose.material3.Text("Join group", color = colors.textLink)
+                TextButton(
+                    enabled = !isJoining,
+                    onClick = { onJoin(inputUrl) },
+                ) {
+                    androidx.compose.material3.Text(
+                        if (isJoining) "Joining..." else "Join group",
+                        color = if (isJoining) colors.textTertiary else colors.textLink,
+                    )
                 }
             }
         },
@@ -261,4 +299,28 @@ public fun FlashJoinGroupDialog(
             }
         },
     )
+}
+
+/** Maps a [com.transfer.flash.core.common.result.FlashError] from joining a group invite to a user-readable message. */
+public fun joinGroupErrorMessage(error: com.transfer.flash.core.common.result.FlashError): String = when (error) {
+    is com.transfer.flash.core.common.result.FlashError.NetworkUnavailable ->
+        error.message?.takeIf { it.isNotBlank() } ?: "Couldn't reach the Hub. Check your connection and try again."
+    is com.transfer.flash.core.common.result.FlashError.ConnectionTimeout ->
+        error.message?.takeIf { it.isNotBlank() } ?: "Connection timed out. Try again."
+    is com.transfer.flash.core.common.result.FlashError.PeerUnavailable ->
+        error.message?.takeIf { it.isNotBlank() } ?: "Peer unavailable. Try again when a member is online."
+    is com.transfer.flash.core.common.result.FlashError.Domain ->
+        error.message.ifBlank { "Couldn't join group" }
+    is com.transfer.flash.core.common.result.FlashError.Unknown ->
+        error.message.ifBlank { "Couldn't join group" }
+    is com.transfer.flash.core.common.result.FlashError.TransferFailed ->
+        error.reason.ifBlank { "Couldn't join group" }
+    is com.transfer.flash.core.common.result.FlashError.StorageError ->
+        error.message.ifBlank { "Couldn't join group" }
+    is com.transfer.flash.core.common.result.FlashError.Cancelled ->
+        error.reason?.takeIf { it.isNotBlank() } ?: "Join request cancelled."
+    is com.transfer.flash.core.common.result.FlashError.ProtocolMismatch ->
+        "Incompatible Flash version (expected ${error.expected}, got ${error.actual})."
+    is com.transfer.flash.core.common.result.FlashError.VerificationFailed ->
+        "Invite verification failed."
 }

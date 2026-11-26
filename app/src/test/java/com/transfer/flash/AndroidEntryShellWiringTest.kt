@@ -287,5 +287,14 @@ class AndroidEntryShellWiringTest {
 
         val xferReceiver = repoFile("app/src/main/java/com/transfer/flash/notifications/FlashTransferActionReceiver.kt")
         assertTrue(xferReceiver.contains("withTimeoutOrNull(ACTION_TIMEOUT_MS)"))
+
+        val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
+        val joinEffect = main.substringAfter("LaunchedEffect(ready, initialJoinLink)").substringBefore("LaunchedEffect(showJoinGroupDialog")
+        assertTrue(joinEffect.contains("if (!ready) return@LaunchedEffect"))
+        val enrollEffect = main.substringAfter("LaunchedEffect(ready, initialEnrollLink)").substringBefore("val onEnrollDeviceAction")
+        assertTrue(enrollEffect.contains("if (!ready) return@LaunchedEffect"))
+        assertTrue(main.contains("joinGroupErrorMessage(result.error)"))
+        assertTrue(main.contains("pendingApprovals = hubPendingJoins.entries.map"))
+        assertTrue(main.contains("chatRepository.cancelPendingInvite("))
     }
 }

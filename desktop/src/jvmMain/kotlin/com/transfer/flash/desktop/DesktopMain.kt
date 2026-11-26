@@ -160,7 +160,7 @@ public fun main(args: Array<String> = emptyArray()) {
 
     // UI-058 H9: `--hub-route=hub/person/<id>` on the command line opens that Hub page once the app is ready.
     val pendingHubRoute = remember {
-        val route = if (args.firstOrNull() == SingleInstanceController.OPEN_INVITE_ARGUMENT) null else
+        val route = if (SingleInstanceController.hasExplicitInviteArg(args)) null else
             com.transfer.flash.ui.hub.FlashHubMath.routeFromArgs(args)
         kotlinx.coroutines.flow.MutableStateFlow(route)
     }
@@ -208,8 +208,9 @@ public fun main(args: Array<String> = emptyArray()) {
     val trayState = rememberTrayState()
     val ready by engine.ready.collectAsState()
     val activationInvite by SingleInstanceController.invites.collectAsState()
-    LaunchedEffect(activationInvite) {
-        if (activationInvite != null) {
+    val activationInviteError by SingleInstanceController.inviteErrors.collectAsState()
+    LaunchedEffect(activationInvite, activationInviteError) {
+        if (activationInvite != null || activationInviteError != null) {
             launchSplash.skip()
             launchSplash.finish()
             bringWindowToFront()

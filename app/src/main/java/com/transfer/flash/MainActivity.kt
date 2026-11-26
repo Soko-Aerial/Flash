@@ -1485,12 +1485,70 @@ private fun FlashShell(
     val initialJoinLink by pendingJoinLink.collectAsState()
     var showJoinGroupDialog by remember { mutableStateOf(false) }
     var activeJoinLink by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(initialJoinLink) {
+    var pendingJoinGroupId by remember { mutableStateOf<String?>(null) }
+    var pendingJoinStatusSentence by remember { mutableStateOf<String?>(null) }
+    var isJoiningGroup by remember { mutableStateOf(false) }
+    var joinGroupError by remember { mutableStateOf<String?>(null) }
+
+    val toastContext = LocalContext.current
+    val shellScope = rememberCoroutineScope()
+
+    val openGroupJoinInvite: (String) -> Unit = { inviteUrl ->
+        activeJoinLink = inviteUrl
+        joinGroupError = null
+        val decodedGroupId = com.transfer.flash.ui.chat.FlashGroupInviteJoinMath.parseInviteUrl(inviteUrl)?.groupId
+        if (decodedGroupId == null) {
+            pendingJoinGroupId = null
+            pendingJoinStatusSentence = null
+            showJoinGroupDialog = true
+        } else {
+            shellScope.launch {
+                val existingStatus = chatRepository.inviteStatusSentence(decodedGroupId)
+                if (existingStatus == "Joined") {
+                    chatRepository.openConversation(decodedGroupId)
+                    selectedChatConversationId = decodedGroupId
+                    nav.navigate(FlashDestination.Conversation, conversationId = decodedGroupId)
+                } else {
+                    if (existingStatus != null && existingStatus != "Cancelled") {
+                        pendingJoinGroupId = decodedGroupId
+                        pendingJoinStatusSentence = existingStatus
+                    } else {
+                        pendingJoinGroupId = null
+                        pendingJoinStatusSentence = null
+                    }
+                    showJoinGroupDialog = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(ready, initialJoinLink) {
+        if (!ready) return@LaunchedEffect
         val link = initialJoinLink
         if (!link.isNullOrBlank()) {
-            activeJoinLink = link
-            showJoinGroupDialog = true
+            openGroupJoinInvite(link)
             pendingJoinLink.value = null
+        }
+    }
+    LaunchedEffect(showJoinGroupDialog, pendingJoinGroupId) {
+        val gid = pendingJoinGroupId ?: return@LaunchedEffect
+        if (!showJoinGroupDialog) return@LaunchedEffect
+        while (showJoinGroupDialog && pendingJoinGroupId == gid) {
+            val sentence = chatRepository.inviteStatusSentence(gid)
+            if (sentence == "Joined") {
+                showJoinGroupDialog = false
+                activeJoinLink = null
+                pendingJoinGroupId = null
+                pendingJoinStatusSentence = null
+                joinGroupError = null
+                chatRepository.openConversation(gid)
+                selectedChatConversationId = gid
+                nav.navigate(FlashDestination.Conversation, conversationId = gid)
+                break
+            } else if (sentence != null) {
+                pendingJoinStatusSentence = sentence
+            }
+            kotlinx.coroutines.delay(1_000L)
         }
     }
 
@@ -1500,7 +1558,8 @@ private fun FlashShell(
     var isEnrollingDevice by remember { mutableStateOf(false) }
     var enrollDeviceError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(initialEnrollLink) {
+    LaunchedEffect(ready, initialEnrollLink) {
+        if (!ready) return@LaunchedEffect
         val link = initialEnrollLink
         if (!link.isNullOrBlank()) {
             activeEnrollLink = link
@@ -1509,9 +1568,6 @@ private fun FlashShell(
             pendingEnrollLink.value = null
         }
     }
-
-    val toastContext = LocalContext.current
-    val shellScope = rememberCoroutineScope()
 
     val onEnrollDeviceAction: (String) -> Unit = { link ->
         val invite = com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite.parseOrNull(link)
@@ -3138,10 +3194,7 @@ private fun FlashShell(
                             com.transfer.flash.core.common.protocol.InviteAppLink.wrap(host, invite) ?: invite
                     }
             },
-            onJoinInviteGroup = { inviteUrl ->
-                activeJoinLink = inviteUrl
-                showJoinGroupDialog = true
-            },
+            onJoinInviteGroup = openGroupJoinInvite,
             isEnterpriseEnrolled = settings.isEnterpriseEnrolled &&
                 (hubGroupPolicy.allowPersonalHubLink || (conversationId != null && chatRepository.isHubGroup(conversationId))),
             isLinkedToHub = conversationId?.let { engine.enterpriseTrustStore?.isGroupLinkedToHub(it) } ?: false,
@@ -3671,6 +3724,7 @@ private fun FlashShell(
             onNewGroupClick = { showCreateGroup = true },
             onJoinWithLinkClick = {
                 activeJoinLink = null
+                joinGroupError = null
                 showJoinGroupDialog = true
             },
             // UI-058: enrolled devices browse department groups from the Hub tab and open Transfers
@@ -3680,7 +3734,7 @@ private fun FlashShell(
             transfersActiveCount = if (nav.hubEnrolled) {
                 domainTransfers.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) }
             } else 0,
-            pendingApprovalGroupNames = hubPendingJoins.values.toList(),
+            pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
             modifier = Modifier.fillMaxSize(),
             listState = chatListScroll,
             bottomInset = tabBottomInset,
@@ -4011,34 +4065,71 @@ private fun FlashShell(
         if (showJoinGroupDialog) {
             com.transfer.flash.ui.chat.FlashJoinGroupDialog(
                 initialInviteUrl = activeJoinLink,
+                pendingStatusSentence = pendingJoinStatusSentence,
+                isJoining = isJoiningGroup,
+                joinError = joinGroupError,
                 resolveInviterName = { invite -> chatRepository.inviterDisplayName(invite.inviterDeviceId) },
+                onCancelPendingJoin = pendingJoinGroupId?.let { gid ->
+                    {
+                        scope.launch {
+                            chatRepository.cancelPendingInvite(gid)
+                            pendingJoinGroupId = null
+                            pendingJoinStatusSentence = null
+                            showJoinGroupDialog = false
+                            activeJoinLink = null
+                            joinGroupError = null
+                            Toast.makeText(toastContext, "Join request cancelled", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onUseAnotherLink = if (pendingJoinGroupId != null) {
+                    {
+                        pendingJoinGroupId = null
+                        pendingJoinStatusSentence = null
+                        activeJoinLink = null
+                        joinGroupError = null
+                    }
+                } else {
+                    null
+                },
                 onDismiss = {
+                    val pendingMsg = pendingJoinStatusSentence
                     showJoinGroupDialog = false
-                    activeJoinLink = null
+                    isJoiningGroup = false
+                    joinGroupError = null
+                    if (pendingJoinGroupId == null) {
+                        activeJoinLink = null
+                    } else if (!pendingMsg.isNullOrBlank()) {
+                        Toast.makeText(toastContext, pendingMsg, Toast.LENGTH_LONG).show()
+                    }
                 },
                 onJoin = { inviteUrl ->
+                    isJoiningGroup = true
+                    joinGroupError = null
                     scope.launch {
                         val result = chatRepository.acceptInvite(inviteUrl)
+                        isJoiningGroup = false
                         when (result) {
                             is com.transfer.flash.core.common.result.FlashResult.Success -> {
-                                showJoinGroupDialog = false
-                                activeJoinLink = null
-                                // A group this device has not joined yet has no conversation row: opening it would show
-                                // an empty chat titled with the raw group id. The group appears in the list once the
-                                // admin approves; until then say where the request stands.
-                                val status = chatRepository.inviteStatusSentence(result.value)
+                                val groupId = result.value
+                                val status = chatRepository.inviteStatusSentence(groupId)
                                 if (status == "Joined") {
-                                    chatRepository.openConversation(result.value)
-                                    selectedChatConversationId = result.value
-                                    nav.navigate(FlashDestination.Conversation, conversationId = result.value)
+                                    showJoinGroupDialog = false
+                                    activeJoinLink = null
+                                    pendingJoinGroupId = null
+                                    pendingJoinStatusSentence = null
+                                    joinGroupError = null
+                                    chatRepository.openConversation(groupId)
+                                    selectedChatConversationId = groupId
+                                    nav.navigate(FlashDestination.Conversation, conversationId = groupId)
                                 } else {
-                                    val message = status ?: "Join request sent"
-                                    Toast.makeText(toastContext, message, Toast.LENGTH_LONG).show()
+                                    pendingJoinGroupId = groupId
+                                    pendingJoinStatusSentence = status ?: "Join request sent"
                                 }
                             }
                             is com.transfer.flash.core.common.result.FlashResult.Failure -> {
-                                val err = (result.error as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
-                                    ?: "Couldn't join group"
+                                val err = com.transfer.flash.ui.chat.joinGroupErrorMessage(result.error)
+                                joinGroupError = err
                                 Toast.makeText(toastContext, err, Toast.LENGTH_SHORT).show()
                             }
                         }

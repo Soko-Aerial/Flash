@@ -416,6 +416,12 @@ class DesktopShellBehaviorTest {
         assertTrue(desktopShell.contains("onFindDevicesClick = { selectDesktopShellTab(FlashDestination.NearbyDevices) }"))
         assertTrue(desktopShell.contains("localDeviceId = engine.localDeviceId"))
         assertTrue(desktopShell.contains("isVerifying = state == DomainState.Verifying"))
+        assertTrue(desktopShell.contains("SingleInstanceController.inviteErrors.collectAsState()"))
+        assertTrue(desktopShell.contains("if (showDeepLinkEnrollDialog)"))
+        assertTrue(desktopShell.contains("joinGroupErrorMessage(result.error)"))
+        assertTrue(desktopShell.contains("pendingApprovals = hubPendingJoins.entries.map"))
+        assertTrue(desktopShell.contains("chatRepository.cancelPendingInvite("))
+        assertTrue(desktopMain.contains("SingleInstanceController.inviteErrors.collectAsState()"))
     }
 
     @Test

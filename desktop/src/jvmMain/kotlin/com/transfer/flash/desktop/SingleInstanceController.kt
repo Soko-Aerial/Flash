@@ -36,7 +36,9 @@ public object SingleInstanceController {
     private const val COMMAND_ACTIVATE = "ACTIVATE"
     private const val COMMAND_SEND = "SEND"
     private const val COMMAND_INVITE = "INVITE"
+    private const val COMMAND_INVITE_ERROR = "INVITE_ERROR"
     internal const val OPEN_INVITE_ARGUMENT = "--open-invite"
+    internal const val INVALID_INVITE_MESSAGE = "That invitation link is invalid or unsupported."
     private const val END_OF_TRANSMISSION = "END_SEND"
     private const val RESPONSE_OK = "OK"
 
@@ -47,23 +49,97 @@ public object SingleInstanceController {
     private var portFile: File? = null
 
     private val pendingInitialFiles = java.util.Collections.synchronizedList(mutableListOf<File>())
+    private val inviteLock = Any()
+    private val inviteQueue = ArrayDeque<String>()
     private val pendingInvite = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     internal val invites: kotlinx.coroutines.flow.StateFlow<String?> get() = pendingInvite
+    private val pendingInviteError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    internal val inviteErrors: kotlinx.coroutines.flow.StateFlow<String?> get() = pendingInviteError
+
+    internal fun enqueueInvite(invite: String) {
+        synchronized(inviteLock) {
+            if (pendingInvite.value != invite && invite !in inviteQueue) {
+                inviteQueue.addLast(invite)
+            }
+            if (pendingInvite.value == null && inviteQueue.isNotEmpty()) {
+                pendingInvite.value = inviteQueue.removeFirst()
+            }
+        }
+    }
 
     internal fun consumeInvite(invite: String) {
-        pendingInvite.compareAndSet(invite, null)
+        synchronized(inviteLock) {
+            if (pendingInvite.value == invite) {
+                pendingInvite.value = if (inviteQueue.isNotEmpty()) inviteQueue.removeFirst() else null
+            } else {
+                inviteQueue.remove(invite)
+            }
+        }
+    }
+
+    internal fun consumeInviteError(message: String) {
+        pendingInviteError.compareAndSet(message, null)
+    }
+
+    internal fun hasExplicitInviteArg(args: Array<String>): Boolean =
+        extractInviteCandidate(args).first
+
+    /**
+     * Extracts `(isExplicitInviteAttempt, rawCandidate)` from CLI arguments.
+     * Supports `--open-invite <url>`, `--open-invite=<url>`, single-arg `<url>` (ignoring benign `-` flags),
+     * and treats any `flash://` positional arg as an explicit invite attempt so invalid links report an error.
+     */
+    private fun extractInviteCandidate(args: Array<String>): Pair<Boolean, String?> {
+        for (i in args.indices) {
+            val arg = args[i].trim()
+            if (arg == OPEN_INVITE_ARGUMENT) {
+                val next = args.getOrNull(i + 1)?.trim()?.takeUnless { it.startsWith("-") }
+                return true to next
+            }
+            if (arg.startsWith("$OPEN_INVITE_ARGUMENT=")) {
+                val value = arg.substringAfter('=').trim()
+                return true to value.takeIf { it.isNotEmpty() }
+            }
+        }
+        val positional = args.map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("-") }
+        if (positional.size == 1) {
+            val single = positional.single()
+            val cleaned = single.removeSurrounding("\"").trim()
+            val looksLikeFlashScheme = cleaned.startsWith("flash://", ignoreCase = true)
+            return looksLikeFlashScheme to single
+        }
+        return false to null
+    }
+
+    private fun normalizeInviteLink(raw: String): String? {
+        val clean = raw.trim().removeSurrounding("\"").trim()
+        if (clean.isEmpty() || clean.length > MAX_LINE_CHARS) return null
+        if (clean.any { char -> char.isWhitespace() || char.isISOControl() || char == '"' }) return null
+        val normalized = when {
+            clean.startsWith("flash://g/1/", ignoreCase = true) ->
+                "flash://g/1/" + clean.substring("flash://g/1/".length)
+            clean.startsWith("flash://g/2/", ignoreCase = true) ->
+                "flash://g/2/" + clean.substring("flash://g/2/".length)
+            clean.startsWith("flash://enroll/?", ignoreCase = true) ->
+                "flash://enroll?" + clean.substring("flash://enroll/?".length)
+            clean.startsWith("flash://enroll?", ignoreCase = true) ->
+                "flash://enroll?" + clean.substring("flash://enroll?".length)
+            clean.startsWith("https://", ignoreCase = true) -> {
+                val httpsNormalized = "https://" + clean.substring("https://".length)
+                com.transfer.flash.core.common.protocol.InviteAppLink.unwrap(httpsNormalized) ?: return null
+            }
+            else -> return null
+        }
+        return normalized.takeIf {
+            it.length <= MAX_LINE_CHARS &&
+                it.none { char -> char.isWhitespace() || char.isISOControl() || char == '"' } &&
+                (com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(it) || it.startsWith("flash://enroll?"))
+        }
     }
 
     internal fun parseInviteArg(args: Array<String>): String? {
-        val link = when {
-            args.size == 2 && args[0] == OPEN_INVITE_ARGUMENT -> args[1]
-            args.size == 1 -> args[0]
-            else -> return null
-        }
-        return link.takeIf {
-            it.length <= MAX_LINE_CHARS && it.none { char -> char.isWhitespace() || char.isISOControl() || char == '"' } &&
-                (com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(it) || it.startsWith("flash://enroll?"))
-        }
+        val (_, raw) = extractInviteCandidate(args)
+        return raw?.let(::normalizeInviteLink)
     }
 
     @Volatile
@@ -117,21 +193,27 @@ public object SingleInstanceController {
         lockFile = File(baseDir, "app.lock")
         portFile = File(baseDir, "app.port")
 
-        val invite = parseInviteArg(args)
-        val files = if (invite == null && args.firstOrNull() != OPEN_INVITE_ARGUMENT) parseFilesFromArgs(args) else emptyList()
+        val (explicitInviteAttempt, rawCandidate) = extractInviteCandidate(args)
+        val invite = rawCandidate?.let(::normalizeInviteLink)
+        val hasInvalidInvite = explicitInviteAttempt && invite == null
+        val files = if (invite == null && !explicitInviteAttempt) parseFilesFromArgs(args) else emptyList()
 
         val acquired = tryAcquireLock()
         if (acquired) {
             if (files.isNotEmpty()) {
                 pendingInitialFiles.addAll(files)
             }
-            pendingInvite.value = invite
+            if (invite != null) {
+                enqueueInvite(invite)
+            } else if (hasInvalidInvite) {
+                pendingInviteError.value = INVALID_INVITE_MESSAGE
+            }
             startActivationServer()
             return true
         }
 
         // Another instance is already running; ping it to bring its window to front or transfer files
-        notifyRunningInstance(files, invite)
+        notifyRunningInstance(files, invite, hasInvalidInvite)
         return false
     }
 
@@ -209,11 +291,25 @@ public object SingleInstanceController {
                             } else if (trimmed == COMMAND_INVITE) {
                                 val invite = readBoundedLine(reader)?.let { parseInviteArg(arrayOf(it)) }
                                 if (invite != null) {
-                                    pendingInvite.value = invite
-                                    client.getOutputStream().bufferedWriter().apply {
-                                        write(RESPONSE_OK + "\n")
-                                        flush()
-                                    }
+                                    enqueueInvite(invite)
+                                } else {
+                                    pendingInviteError.value = INVALID_INVITE_MESSAGE
+                                }
+                                javax.swing.SwingUtilities.invokeLater {
+                                    onActivate?.invoke()
+                                }
+                                client.getOutputStream().bufferedWriter().apply {
+                                    write(RESPONSE_OK + "\n")
+                                    flush()
+                                }
+                            } else if (trimmed == COMMAND_INVITE_ERROR) {
+                                pendingInviteError.value = INVALID_INVITE_MESSAGE
+                                javax.swing.SwingUtilities.invokeLater {
+                                    onActivate?.invoke()
+                                }
+                                client.getOutputStream().bufferedWriter().apply {
+                                    write(RESPONSE_OK + "\n")
+                                    flush()
                                 }
                             } else if (trimmed.startsWith(COMMAND_ACTIVATE)) {
                                 FlashLog.i(TAG, "Received activation ping from duplicate instance; focusing window.")
@@ -237,7 +333,11 @@ public object SingleInstanceController {
         }
     }
 
-    private fun notifyRunningInstance(files: List<File> = emptyList(), invite: String? = null) {
+    private fun notifyRunningInstance(
+        files: List<File> = emptyList(),
+        invite: String? = null,
+        hasInvalidInvite: Boolean = false,
+    ) {
         try {
             val lines = awaitPortFileLines()
             val port = lines.getOrNull(0)?.trim()?.toIntOrNull()
@@ -251,6 +351,8 @@ public object SingleInstanceController {
                         if (invite != null) {
                             write(COMMAND_INVITE + "\n")
                             write(invite + "\n")
+                        } else if (hasInvalidInvite) {
+                            write(COMMAND_INVITE_ERROR + "\n")
                         } else if (files.isNotEmpty()) {
                             write(COMMAND_SEND + "\n")
                             for (f in files) {
@@ -340,7 +442,11 @@ public object SingleInstanceController {
      * Releases locks and sockets on app termination.
      */
     public fun release() {
-        pendingInvite.value = null
+        synchronized(inviteLock) {
+            inviteQueue.clear()
+            pendingInvite.value = null
+        }
+        pendingInviteError.value = null
         try {
             serverSocket?.close()
         } catch (_: Throwable) {}

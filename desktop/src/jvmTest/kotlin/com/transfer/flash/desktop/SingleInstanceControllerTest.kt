@@ -141,8 +141,84 @@ class SingleInstanceControllerTest {
         assertEquals(group, SingleInstanceController.invites.value)
         SingleInstanceController.consumeInvite(group)
         assertEquals(null, SingleInstanceController.invites.value)
+
+        val activateLatch = CountDownLatch(1)
+        SingleInstanceController.onActivate = { activateLatch.countDown() }
         assertFalse(SingleInstanceController.acquireOrActivate(state, arrayOf("--open-invite", enroll)))
         assertEquals(enroll, SingleInstanceController.invites.value)
+        assertTrue("onActivate must fire on COMMAND_INVITE", activateLatch.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun parseInviteArgHandlesBrowserNormalizationQuotesEqualsAndHttpsWrappers() {
+        val group = "flash://g/1/AbCdEf_123"
+        val hubGroup = "flash://g/2/Tok_XYZ"
+        val enroll = "flash://enroll?server=https%3A%2F%2Fhub.example.org&token=synthetic&root=AABB"
+
+        // Trailing slash after enroll authority + uppercase scheme (preserving payload/query case)
+        assertEquals(
+            enroll,
+            SingleInstanceController.parseInviteArg(
+                arrayOf("--open-invite", "FLASH://ENROLL/?server=https%3A%2F%2Fhub.example.org&token=synthetic&root=AABB"),
+            ),
+        )
+        assertEquals(
+            group,
+            SingleInstanceController.parseInviteArg(arrayOf("--open-invite", "  \"FLASH://G/1/AbCdEf_123\"  ")),
+        )
+        assertEquals(
+            hubGroup,
+            SingleInstanceController.parseInviteArg(arrayOf("--open-invite=$hubGroup")),
+        )
+        assertEquals(
+            group,
+            SingleInstanceController.parseInviteArg(arrayOf("--some-flag", "--open-invite", group, "--extra")),
+        )
+
+        val wrappedGroup = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("join.example.org", group)!!
+        val wrappedEnroll = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("hub.example.org", enroll)!!
+        assertEquals(group, SingleInstanceController.parseInviteArg(arrayOf("--open-invite", wrappedGroup)))
+        assertEquals(enroll, SingleInstanceController.parseInviteArg(arrayOf(wrappedEnroll)))
+    }
+
+    @Test
+    fun consecutiveDistinctInvitesQueueWithoutDropping() {
+        val state = tempFolder.newFolder("single_inst_queue")
+        val first = "flash://g/1/firstInvite"
+        val second = "flash://g/2/secondInvite"
+
+        assertTrue(SingleInstanceController.acquireOrActivate(state, arrayOf("--open-invite", first)))
+        assertFalse(SingleInstanceController.acquireOrActivate(state, arrayOf("--open-invite", second)))
+
+        assertEquals(first, SingleInstanceController.invites.value)
+        SingleInstanceController.consumeInvite(first)
+        assertEquals(second, SingleInstanceController.invites.value)
+        SingleInstanceController.consumeInvite(second)
+        assertEquals(null, SingleInstanceController.invites.value)
+    }
+
+    @Test
+    fun invalidExplicitInviteSurfacesErrorAndFocusesPrimaryInstance() {
+        val state = tempFolder.newFolder("single_inst_invalid_invite")
+        assertTrue(SingleInstanceController.acquireOrActivate(state))
+        val latch = CountDownLatch(1)
+        SingleInstanceController.onActivate = { latch.countDown() }
+
+        assertFalse(SingleInstanceController.acquireOrActivate(state, arrayOf("--open-invite", "not-a-valid-invite")))
+        assertTrue("onActivate must fire on invalid explicit invite", latch.await(3, TimeUnit.SECONDS))
+        assertEquals(null, SingleInstanceController.invites.value)
+        val err = SingleInstanceController.inviteErrors.value
+        assertEquals(SingleInstanceController.INVALID_INVITE_MESSAGE, err)
+        SingleInstanceController.consumeInviteError(err!!)
+        assertEquals(null, SingleInstanceController.inviteErrors.value)
+    }
+
+    @Test
+    fun invalidExplicitInviteAtColdLaunchSurfacesError() {
+        val state = tempFolder.newFolder("single_inst_cold_invalid")
+        assertTrue(SingleInstanceController.acquireOrActivate(state, arrayOf("--open-invite")))
+        assertEquals(null, SingleInstanceController.invites.value)
+        assertEquals(SingleInstanceController.INVALID_INVITE_MESSAGE, SingleInstanceController.inviteErrors.value)
     }
 
     @Test

@@ -140,6 +140,11 @@ fun FlashChatListScreen(
      * "Waiting for approval" row at the top; the row becomes a normal chat once an admin approves.
      */
     pendingApprovalGroupNames: List<String> = emptyList(),
+    /**
+     * Keyed pending approvals `(groupId, groupName)` so two groups with identical display names never
+     * collide in the LazyColumn key space. Takes precedence over [pendingApprovalGroupNames] when non-empty.
+     */
+    pendingApprovals: List<Pair<String, String>> = emptyList(),
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
@@ -189,7 +194,10 @@ fun FlashChatListScreen(
         FlashSearchResultMath.scopeCount(searchScope, titleMatchedChats, visibleSearchResults)
     }
     val showRecents = isSearching && !searchActive && recentSearches.isNotEmpty()
-    val showPending = pendingApprovalGroupNames.isNotEmpty() && !viewingArchived && !isSearching
+    val pendingEntries = remember(pendingApprovals, pendingApprovalGroupNames) {
+        resolvePendingApprovalItems(pendingApprovals, pendingApprovalGroupNames)
+    }
+    val showPending = pendingEntries.isNotEmpty() && !viewingArchived && !isSearching
     val showEmptyState = !isLoading && errorMessage == null && activeItems.isEmpty() && !isSearching && !showPending
 
     Scaffold(
@@ -289,11 +297,11 @@ fun FlashChatListScreen(
                         contentPadding = PaddingValues(bottom = bottomInset),
                     ) {
                         if (showPending) {
-                            itemsIndexed(
-                                items = pendingApprovalGroupNames,
-                                key = { _, name -> "flash-pending-join-$name" },
-                                contentType = { _, _ -> "pending_join" },
-                            ) { _, name -> FlashPendingJoinRow(name) }
+                            items(
+                                items = pendingEntries,
+                                key = { it.key },
+                                contentType = { "pending_join" },
+                            ) { entry -> FlashPendingJoinRow(entry.groupName) }
                         }
                         if (showRecents) {
                             item(key = "flash-recent-searches") {
@@ -526,6 +534,22 @@ fun FlashChatListScreen(
                 }
             },
         )
+    }
+}
+
+/** Keyed entry for [FlashPendingJoinRow] so duplicate group names never collide in LazyColumn. */
+internal data class PendingApprovalItem(val key: String, val groupName: String)
+
+internal fun resolvePendingApprovalItems(
+    pendingApprovals: List<Pair<String, String>>,
+    pendingApprovalGroupNames: List<String>,
+): List<PendingApprovalItem> = if (pendingApprovals.isNotEmpty()) {
+    pendingApprovals.map { (groupId, name) ->
+        PendingApprovalItem(key = "flash-pending-join-id-$groupId", groupName = name)
+    }
+} else {
+    pendingApprovalGroupNames.mapIndexed { index, name ->
+        PendingApprovalItem(key = "flash-pending-join-$index-$name", groupName = name)
     }
 }
 

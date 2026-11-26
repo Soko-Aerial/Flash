@@ -326,20 +326,83 @@ public fun DesktopShell(
     var showBrowseOrgGroups by remember { mutableStateOf(false) }
     var showJoinGroupDialog by remember { mutableStateOf(false) }
     var activeJoinLink by remember { mutableStateOf<String?>(null) }
-    var pendingEnrollmentLink by remember { mutableStateOf<String?>(null) }
+    var pendingJoinGroupId by remember { mutableStateOf<String?>(null) }
+    var pendingJoinStatusSentence by remember { mutableStateOf<String?>(null) }
+    var isJoiningGroup by remember { mutableStateOf(false) }
+    var joinGroupError by remember { mutableStateOf<String?>(null) }
+    var showDeepLinkEnrollDialog by remember { mutableStateOf(false) }
+    var activeEnrollLink by remember { mutableStateOf("") }
+    var isEnrollingDevice by remember { mutableStateOf(false) }
+    var enrollDeviceError by remember { mutableStateOf<String?>(null) }
+
+    val openGroupJoinInvite: (String) -> Unit = { inviteUrl ->
+        activeJoinLink = inviteUrl
+        joinGroupError = null
+        val decodedGroupId = com.transfer.flash.ui.chat.FlashGroupInviteJoinMath.parseInviteUrl(inviteUrl)?.groupId
+        if (decodedGroupId == null) {
+            pendingJoinGroupId = null
+            pendingJoinStatusSentence = null
+            showJoinGroupDialog = true
+        } else {
+            scope.launch {
+                val existingStatus = chatRepository.inviteStatusSentence(decodedGroupId)
+                if (existingStatus == "Joined") {
+                    chatRepository.openConversation(decodedGroupId)
+                    selectedChatConversationId = decodedGroupId
+                    nav.navigate(FlashDestination.Conversation, conversationId = decodedGroupId)
+                } else {
+                    if (existingStatus != null && existingStatus != "Cancelled") {
+                        pendingJoinGroupId = decodedGroupId
+                        pendingJoinStatusSentence = existingStatus
+                    } else {
+                        pendingJoinGroupId = null
+                        pendingJoinStatusSentence = null
+                    }
+                    showJoinGroupDialog = true
+                }
+            }
+        }
+    }
+
     val activationInvite by SingleInstanceController.invites.collectAsState()
+    val activationInviteError by SingleInstanceController.inviteErrors.collectAsState()
+    LaunchedEffect(activationInviteError) {
+        val err = activationInviteError ?: return@LaunchedEffect
+        SingleInstanceController.consumeInviteError(err)
+        snackbarHostState.showSnackbar(err, duration = SnackbarDuration.Long)
+    }
     LaunchedEffect(ready, activationInvite) {
         val invite = activationInvite ?: return@LaunchedEffect
         if (!ready) return@LaunchedEffect
         if (com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(invite)) {
-            activeJoinLink = invite
-            showJoinGroupDialog = true
+            openGroupJoinInvite(invite)
         } else {
-            showRadioGateway = false
-            pendingEnrollmentLink = invite
-            nav.selectTab(FlashDestination.Settings)
+            activeEnrollLink = invite
+            enrollDeviceError = null
+            showDeepLinkEnrollDialog = true
         }
         SingleInstanceController.consumeInvite(invite)
+    }
+    LaunchedEffect(showJoinGroupDialog, pendingJoinGroupId) {
+        val gid = pendingJoinGroupId ?: return@LaunchedEffect
+        if (!showJoinGroupDialog) return@LaunchedEffect
+        while (showJoinGroupDialog && pendingJoinGroupId == gid) {
+            val sentence = chatRepository.inviteStatusSentence(gid)
+            if (sentence == "Joined") {
+                showJoinGroupDialog = false
+                activeJoinLink = null
+                pendingJoinGroupId = null
+                pendingJoinStatusSentence = null
+                joinGroupError = null
+                chatRepository.openConversation(gid)
+                selectedChatConversationId = gid
+                nav.navigate(FlashDestination.Conversation, conversationId = gid)
+                break
+            } else if (sentence != null) {
+                pendingJoinStatusSentence = sentence
+            }
+            delay(1_000L)
+        }
     }
 
     // ── Calls, 33a: the shared coordinator behind the shared overlay ──
@@ -1419,6 +1482,7 @@ public fun DesktopShell(
             onNewGroupClick = { showCreateGroup = true },
             onJoinWithLinkClick = {
                 activeJoinLink = null
+                joinGroupError = null
                 showJoinGroupDialog = true
             },
             // UI-058: an enrolled device browses department groups from the Hub tab and opens Transfers
@@ -1428,7 +1492,7 @@ public fun DesktopShell(
             transfersActiveCount = if (nav.hubEnrolled) {
                 domainTransfers.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) }
             } else 0,
-            pendingApprovalGroupNames = hubPendingJoins.values.toList(),
+            pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
             modifier = Modifier.fillMaxSize(),
             listState = chatListScroll,
             bottomInset = tabBottomInset,
@@ -1967,10 +2031,7 @@ public fun DesktopShell(
                         com.transfer.flash.core.common.protocol.InviteAppLink.wrap(host, invite) ?: invite
                     }
             },
-            onJoinInviteGroup = { inviteUrl ->
-                activeJoinLink = inviteUrl
-                showJoinGroupDialog = true
-            },
+            onJoinInviteGroup = openGroupJoinInvite,
             isEnterpriseEnrolled = enterpriseCredentials != null &&
                 (hubGroupPolicy.allowPersonalHubLink || (convId != null && chatRepository.isHubGroup(convId))),
             isLinkedToHub = convId?.let { chatRepository.isGroupLinkedToHub(it) } ?: false,
@@ -2312,8 +2373,6 @@ public fun DesktopShell(
                         showRadioGateway = showRadioGateway,
                         onOpenRadioGateway = { showRadioGateway = true },
                         onCloseRadioGateway = { showRadioGateway = false },
-                        pendingEnrollmentLink = pendingEnrollmentLink,
-                        onEnrollmentLinkHandled = { pendingEnrollmentLink = null },
                     )
                     }
                 }
@@ -2636,39 +2695,118 @@ public fun DesktopShell(
         if (showJoinGroupDialog) {
             com.transfer.flash.ui.chat.FlashJoinGroupDialog(
                 initialInviteUrl = activeJoinLink,
+                pendingStatusSentence = pendingJoinStatusSentence,
+                isJoining = isJoiningGroup,
+                joinError = joinGroupError,
                 resolveInviterName = { invite -> chatRepository.inviterDisplayName(invite.inviterDeviceId) },
+                onCancelPendingJoin = pendingJoinGroupId?.let { gid ->
+                    {
+                        scope.launch {
+                            chatRepository.cancelPendingInvite(gid)
+                            pendingJoinGroupId = null
+                            pendingJoinStatusSentence = null
+                            showJoinGroupDialog = false
+                            activeJoinLink = null
+                            joinGroupError = null
+                            snackbarHostState.showSnackbar("Join request cancelled", duration = SnackbarDuration.Short)
+                        }
+                    }
+                },
+                onUseAnotherLink = if (pendingJoinGroupId != null) {
+                    {
+                        pendingJoinGroupId = null
+                        pendingJoinStatusSentence = null
+                        activeJoinLink = null
+                        joinGroupError = null
+                    }
+                } else {
+                    null
+                },
                 onDismiss = {
+                    val pendingMsg = pendingJoinStatusSentence
                     showJoinGroupDialog = false
-                    activeJoinLink = null
+                    isJoiningGroup = false
+                    joinGroupError = null
+                    if (pendingJoinGroupId == null) {
+                        activeJoinLink = null
+                    } else if (!pendingMsg.isNullOrBlank()) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(pendingMsg, duration = SnackbarDuration.Long)
+                        }
+                    }
                 },
                 onJoin = { inviteUrl ->
+                    isJoiningGroup = true
+                    joinGroupError = null
                     scope.launch {
                         val result = chatRepository.acceptInvite(inviteUrl)
+                        isJoiningGroup = false
                         when (result) {
                             is com.transfer.flash.core.common.result.FlashResult.Success -> {
-                                showJoinGroupDialog = false
-                                activeJoinLink = null
-                                // A group this device has not joined yet has no conversation row: opening it would show
-                                // an empty chat titled with the raw group id. The group appears in the list once the
-                                // admin approves; until then say where the request stands.
-                                val status = chatRepository.inviteStatusSentence(result.value)
+                                val groupId = result.value
+                                val status = chatRepository.inviteStatusSentence(groupId)
                                 if (status == "Joined") {
-                                    chatRepository.openConversation(result.value)
-                                    selectedChatConversationId = result.value
-                                    nav.navigate(FlashDestination.Conversation, conversationId = result.value)
+                                    showJoinGroupDialog = false
+                                    activeJoinLink = null
+                                    pendingJoinGroupId = null
+                                    pendingJoinStatusSentence = null
+                                    joinGroupError = null
+                                    chatRepository.openConversation(groupId)
+                                    selectedChatConversationId = groupId
+                                    nav.navigate(FlashDestination.Conversation, conversationId = groupId)
                                 } else {
-                                    val message = status ?: "Join request sent"
-                                    snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Long)
+                                    pendingJoinGroupId = groupId
+                                    pendingJoinStatusSentence = status ?: "Join request sent"
                                 }
                             }
                             is com.transfer.flash.core.common.result.FlashResult.Failure -> {
-                                val err = (result.error as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
-                                    ?: "Couldn't join group"
+                                val err = com.transfer.flash.ui.chat.joinGroupErrorMessage(result.error)
+                                joinGroupError = err
                                 snackbarHostState.showSnackbar(err, duration = SnackbarDuration.Short)
                             }
                         }
                     }
                 },
+            )
+        }
+        if (showDeepLinkEnrollDialog) {
+            com.transfer.flash.ui.settings.FlashEnrollDialog(
+                initialLink = activeEnrollLink,
+                onDismiss = {
+                    showDeepLinkEnrollDialog = false
+                    enrollDeviceError = null
+                },
+                onEnroll = { link ->
+                    val invite = com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite.parseOrNull(link)
+                    val hub = engine.enterpriseHub
+                    if (invite == null) {
+                        enrollDeviceError = "That is not an organisation link. Ask your administrator for a new one."
+                    } else if (hub == null) {
+                        enrollDeviceError = "Flash is still starting. Try again in a moment."
+                    } else {
+                        isEnrollingDevice = true
+                        enrollDeviceError = null
+                        scope.launch {
+                            val outcome = hub.enroll(invite)
+                            isEnrollingDevice = false
+                            when (outcome) {
+                                is com.transfer.flash.core.enterprise.EnrollmentOutcome.Enrolled -> {
+                                    enrollDeviceError = null
+                                    showDeepLinkEnrollDialog = false
+                                    snackbarHostState.showSnackbar(
+                                        "You joined ${outcome.credentials.hubName.ifBlank { "your organisation" }}",
+                                        duration = SnackbarDuration.Long,
+                                    )
+                                }
+                                is com.transfer.flash.core.enterprise.EnrollmentOutcome.Failed -> {
+                                    enrollDeviceError = com.transfer.flash.ui.settings.FlashHubStatusMath.enrollFailureText(outcome.reason)
+                                }
+                            }
+                        }
+                    }
+                },
+                isEnrolling = isEnrollingDevice,
+                enrollError = enrollDeviceError,
             )
         }
         val currentDesktopShare = pendingDesktopShare
@@ -3544,8 +3682,6 @@ private fun DesktopSettingsDestination(
     showRadioGateway: Boolean,
     onOpenRadioGateway: () -> Unit,
     onCloseRadioGateway: () -> Unit,
-    pendingEnrollmentLink: String?,
-    onEnrollmentLinkHandled: () -> Unit,
 ) {
     if (showRadioGateway) {
         com.transfer.flash.ui.radio.FlashRadioGatewayScreen(
@@ -3768,8 +3904,6 @@ private fun DesktopSettingsDestination(
             }
         },
         onEnrollDevice = onEnrollDeviceAction,
-        pendingEnrollmentLink = pendingEnrollmentLink,
-        onEnrollmentLinkHandled = onEnrollmentLinkHandled,
         onDisconnectEnterprise = {
             scope.launch {
                 val result = engine.enterpriseHub?.unenrol()
