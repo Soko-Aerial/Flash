@@ -470,7 +470,7 @@ fun Route.directoryRoutes(
                 )
                 val body = call.receiveBody<GroupJoinLinkToken>() ?: return@post
                 val actor = principal.toActor()
-                val group = links.resolve(body.token, directory) { candidate ->
+                val group = links.resolve(body.token, directory, callerDeviceId = principal.deviceId) { candidate ->
                     directory.canSee(candidate, actor) && DirectoryVisibility.canSeeGroup(candidate, actor, directory)
                 }
                 if (group == null) {

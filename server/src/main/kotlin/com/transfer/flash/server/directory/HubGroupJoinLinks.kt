@@ -40,6 +40,7 @@ class HubGroupJoinLinks(
     private val database: ServerDatabase? = null,
 ) {
     private val memoryLinks = ConcurrentHashMap<String, JoinLinkRecord>()
+    private val memoryUses = HashSet<Pair<String, String>>()
     private val memoryLock = Any()
 
     init {
@@ -161,6 +162,7 @@ class HubGroupJoinLinks(
     fun resolve(
         token: String,
         directory: OrganizationDirectory,
+        callerDeviceId: String? = null,
         canResolve: (GroupCharter) -> Boolean = { true },
     ): GroupCharter? {
         val opened = openToken(token) ?: return null
@@ -176,7 +178,8 @@ class HubGroupJoinLinks(
 
         if (opened.version == TokenFormat.V3) {
             val linkId = opened.linkId ?: return null
-            if (!consumeLink(linkId, group.id, opened.revision, now)) return null
+            val deviceId = callerDeviceId?.takeIf { it.isNotBlank() }
+            if (!resolveV3Link(linkId, group, opened.revision, now, deviceId, directory)) return null
         }
         return group
     }
@@ -251,10 +254,135 @@ class HubGroupJoinLinks(
         }
     }
 
-    private fun consumeLink(linkId: String, groupId: String, revision: Long, now: Long): Boolean {
+    private fun resolveV3Link(
+        linkId: String,
+        group: GroupCharter,
+        revision: Long,
+        now: Long,
+        deviceId: String?,
+        directory: OrganizationDirectory,
+    ): Boolean {
+        if (deviceId != null) {
+            val alreadyMember = group.hasMember(deviceId)
+            val alreadyPending = !alreadyMember &&
+                directory.listPendingJoinRequests(group.id).any { it.deviceId == deviceId }
+            if (alreadyMember || alreadyPending) {
+                return isLinkActive(linkId, group.id, revision, now, deviceId, requireAvailableUse = false)
+            }
+            if (hasUnseenRejectedRequest(group.id, deviceId)) {
+                return isLinkActive(linkId, group.id, revision, now, deviceId, requireAvailableUse = true)
+            }
+        }
+        return consumeLink(linkId, group.id, revision, now, deviceId)
+    }
+
+    private fun isLinkActive(
+        linkId: String,
+        groupId: String,
+        revision: Long,
+        now: Long,
+        deviceId: String,
+        requireAvailableUse: Boolean,
+    ): Boolean {
+        val db = database
+        if (db != null) {
+            return db.withConnection { conn ->
+                val sql = if (requireAvailableUse) {
+                    """
+                    SELECT 1 FROM dir_group_join_links l
+                    WHERE l.link_id = ?
+                      AND l.group_id = ?
+                      AND l.link_revision = ?
+                      AND l.revoked_at IS NULL
+                      AND l.expires_at > ?
+                      AND (
+                        l.max_uses IS NULL
+                        OR l.use_count < l.max_uses
+                        OR EXISTS (
+                            SELECT 1 FROM dir_group_join_link_uses u
+                            WHERE u.link_id = l.link_id AND u.device_id = ?
+                        )
+                      )
+                    LIMIT 1
+                    """.trimIndent()
+                } else {
+                    """
+                    SELECT 1 FROM dir_group_join_links l
+                    WHERE l.link_id = ?
+                      AND l.group_id = ?
+                      AND l.link_revision = ?
+                      AND l.revoked_at IS NULL
+                      AND l.expires_at > ?
+                    LIMIT 1
+                    """.trimIndent()
+                }
+                val found = if (requireAvailableUse) {
+                    conn.query(sql, linkId, groupId, revision, now, deviceId) { true }
+                } else {
+                    conn.query(sql, linkId, groupId, revision, now) { true }
+                }
+                found.isNotEmpty()
+            }
+        }
+        synchronized(memoryLock) {
+            val rec = memoryLinks[linkId] ?: return false
+            if (rec.groupId != groupId || rec.linkRevision != revision) return false
+            if (rec.revokedAt != null || rec.expiresAt <= now) return false
+            if (requireAvailableUse && rec.maxUses != null && rec.useCount >= rec.maxUses) {
+                return (linkId to deviceId) in memoryUses
+            }
+            return true
+        }
+    }
+
+    private fun hasUnseenRejectedRequest(groupId: String, deviceId: String): Boolean {
+        val db = database ?: return false
+        return runCatching {
+            db.withConnection { conn ->
+                conn.query(
+                    "SELECT 1 FROM dir_join_requests WHERE group_id = ? AND device_id = ? AND status = 'REJECTED' LIMIT 1",
+                    groupId, deviceId,
+                ) { true }.isNotEmpty()
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun consumeLink(
+        linkId: String,
+        groupId: String,
+        revision: Long,
+        now: Long,
+        deviceId: String? = null,
+    ): Boolean {
         val db = database
         if (db != null) {
             return db.immediate { conn ->
+                val active = conn.query(
+                    """
+                    SELECT max_uses, use_count FROM dir_group_join_links
+                    WHERE link_id = ?
+                      AND group_id = ?
+                      AND link_revision = ?
+                      AND revoked_at IS NULL
+                      AND expires_at > ?
+                    LIMIT 1
+                    """.trimIndent(),
+                    linkId, groupId, revision, now,
+                ) { rs ->
+                    rs.getObject("max_uses")?.let { (it as Number).toInt() } to rs.getInt("use_count")
+                }.firstOrNull() ?: return@immediate false
+
+                if (deviceId != null) {
+                    val alreadyUsed = conn.query(
+                        "SELECT 1 FROM dir_group_join_link_uses WHERE link_id = ? AND device_id = ? LIMIT 1",
+                        linkId, deviceId,
+                    ) { true }.isNotEmpty()
+                    if (alreadyUsed) return@immediate true
+                }
+
+                val (maxUses, useCount) = active
+                if (maxUses != null && useCount >= maxUses) return@immediate false
+
                 val updated = conn.update(
                     """
                     UPDATE dir_group_join_links
@@ -268,6 +396,12 @@ class HubGroupJoinLinks(
                     """.trimIndent(),
                     linkId, groupId, revision, now,
                 )
+                if (updated == 1 && deviceId != null) {
+                    conn.update(
+                        "INSERT OR IGNORE INTO dir_group_join_link_uses(link_id, device_id, used_at) VALUES (?, ?, ?)",
+                        linkId, deviceId, now,
+                    )
+                }
                 updated == 1
             }
         }
@@ -275,8 +409,10 @@ class HubGroupJoinLinks(
             val rec = memoryLinks[linkId] ?: return false
             if (rec.groupId != groupId || rec.linkRevision != revision) return false
             if (rec.revokedAt != null || rec.expiresAt <= now) return false
+            if (deviceId != null && (linkId to deviceId) in memoryUses) return true
             if (rec.maxUses != null && rec.useCount >= rec.maxUses) return false
             memoryLinks[linkId] = rec.copy(useCount = rec.useCount + 1)
+            if (deviceId != null) memoryUses += (linkId to deviceId)
             return true
         }
     }
@@ -323,6 +459,20 @@ class HubGroupJoinLinks(
                         """.trimIndent(),
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_dir_group_join_links_group ON dir_group_join_links(group_id, revoked_at)")
+                }
+            },
+            Migration(2, "group_join_links: per-device idempotent use tracking") { conn ->
+                conn.createStatement().use { st ->
+                    st.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS dir_group_join_link_uses (
+                            link_id TEXT NOT NULL,
+                            device_id TEXT NOT NULL,
+                            used_at INTEGER NOT NULL,
+                            PRIMARY KEY (link_id, device_id)
+                        )
+                        """.trimIndent(),
+                    )
                 }
             },
         )

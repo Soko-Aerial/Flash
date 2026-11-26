@@ -507,4 +507,87 @@ class DirectoryRoutesTest {
         assertEquals(HttpStatusCode.NotFound, client.postAs("/api/v1/groups/join-links/resolve", ghMember1, approvalToken).status)
         assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", ngOutsider, orgToken).status)
     }
+
+    @Test
+    fun joinLinkResolveIsIdempotentPerDeviceAndPreservesMaxUsesForMembersPendingAndRejected() = testApplication {
+        suspend fun verifyParity(useDatabase: Boolean) = testApplication {
+            val w = World()
+            w.dir.addDepartmentMember("dept-gh", "member-03", "Private Boateng")
+            val links = HubGroupJoinLinks(
+                secrets = SecretBox.ofKey(ByteArray(32) { 17 }),
+                clock = { 1_000L },
+                database = if (useDatabase) w.db else null,
+            )
+            mount(w, links)
+
+            val admin = w.token("dadmin-01", DeviceCert.ROLE_DEPT_ADMIN, dept = "dept-gh")
+            val m1 = w.token("member-01")
+            val m2 = w.token("member-02")
+            val m3 = w.token("member-03")
+
+            // 1. Already-member does not burn maxUses on grp-public.
+            w.dir.addMemberToGroup("grp-public", "member-01", callerDeviceId = "dadmin-01", isOrgAdmin = true)
+            val openTok = HubRestCodec.decode<GroupJoinLinkToken>(
+                client.postAs("/api/v1/groups/join-links", admin, CreateGroupJoinLinkBody("grp-public", maxUses = 1)).bodyAsText(),
+            )
+            val openLinkId = links.linkIdOf(openTok.token)!!
+            assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m1, openTok).status)
+            assertEquals(0, links.listLinks("grp-public").single { it.linkId == openLinkId }.useCount)
+
+            // 2. Same-device retry on maxUses=1 succeeds idempotently without consuming a second use; distinct 2nd device gets 404.
+            assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m2, openTok).status)
+            assertEquals(1, links.listLinks("grp-public").single { it.linkId == openLinkId }.useCount)
+            assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m2, openTok).status)
+            assertEquals(1, links.listLinks("grp-public").single { it.linkId == openLinkId }.useCount)
+            assertEquals(HttpStatusCode.NotFound, client.postAs("/api/v1/groups/join-links/resolve", m3, openTok).status)
+
+            // Existing active member can still resolve even after maxUses was exhausted by another device.
+            assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m1, openTok).status)
+            assertEquals(1, links.listLinks("grp-public").single { it.linkId == openLinkId }.useCount)
+
+            // 3. Already-PENDING requester on grp-approval does not consume maxUses, preserving the slot for member-02.
+            val pendingResp = client.postAs("/api/v1/groups/join-request", m1, JoinRequestBody("grp-approval"))
+            assertEquals(HttpStatusCode.Accepted, pendingResp.status)
+            val reqId1 = HubRestCodec.decode<JoinResponse>(pendingResp.bodyAsText()).requestId!!
+
+            val approvalTok = HubRestCodec.decode<GroupJoinLinkToken>(
+                client.postAs("/api/v1/groups/join-links", admin, CreateGroupJoinLinkBody("grp-approval", maxUses = 1)).bodyAsText(),
+            )
+            val approvalLinkId = links.linkIdOf(approvalTok.token)!!
+            assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m1, approvalTok).status)
+            assertEquals(0, links.listLinks("grp-approval").single { it.linkId == approvalLinkId }.useCount)
+            assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m2, approvalTok).status)
+            assertEquals(1, links.listLinks("grp-approval").single { it.linkId == approvalLinkId }.useCount)
+            assertEquals(HttpStatusCode.NotFound, client.postAs("/api/v1/groups/join-links/resolve", m3, approvalTok).status)
+
+            // 4. Unseen REJECTED requester (SQLite-backed) does not burn maxUses during resolve, still surfaces decline on /join-request.
+            if (useDatabase) {
+                assertEquals(
+                    HttpStatusCode.OK,
+                    client.postAs("/api/v1/groups/join-requests/decision", admin, JoinDecisionBody(reqId1, approve = false)).status,
+                )
+                val freshApprovalTok = HubRestCodec.decode<GroupJoinLinkToken>(
+                    client.postAs("/api/v1/groups/join-links", admin, CreateGroupJoinLinkBody("grp-approval", maxUses = 1)).bodyAsText(),
+                )
+                val freshLinkId = links.linkIdOf(freshApprovalTok.token)!!
+
+                assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m1, freshApprovalTok).status)
+                assertEquals(0, links.listLinks("grp-approval").single { it.linkId == freshLinkId }.useCount)
+
+                val declined = client.postAs("/api/v1/groups/join-request", m1, JoinRequestBody("grp-approval"))
+                assertEquals(HttpStatusCode.Forbidden, declined.status)
+                val declinedBody = HubRestCodec.decode<JoinResponse>(declined.bodyAsText())
+                assertEquals("REJECTED", declinedBody.status)
+                assertEquals("An administrator declined this request.", declinedBody.reason)
+
+                // The preserved single-use token is still available to member-03.
+                assertEquals(HttpStatusCode.OK, client.postAs("/api/v1/groups/join-links/resolve", m3, freshApprovalTok).status)
+                assertEquals(1, links.listLinks("grp-approval").single { it.linkId == freshLinkId }.useCount)
+                assertEquals(HttpStatusCode.NotFound, client.postAs("/api/v1/groups/join-links/resolve", m1, freshApprovalTok).status)
+            }
+        }
+
+        verifyParity(useDatabase = false)
+        verifyParity(useDatabase = true)
+    }
 }
