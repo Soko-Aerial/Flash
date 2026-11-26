@@ -163,6 +163,7 @@ import com.transfer.flash.core.messaging.group.GroupSecretSource
 import com.transfer.flash.core.messaging.group.StoredGroupSecret
 import com.transfer.flash.core.messaging.protocol.GroupCanonical
 import com.transfer.flash.core.messaging.protocol.GroupCharter
+import com.transfer.flash.core.messaging.protocol.MemberCert
 import com.transfer.flash.core.persistence.db.dao.OutboxDao
 import com.transfer.flash.core.persistence.db.dao.ReadCursorDao
 import com.transfer.flash.core.persistence.db.dao.ReactionDao
@@ -876,6 +877,160 @@ public class RealFlashChatRepository(
     private val pendingInviteGroupNames = SyncMap<String, String>()
     /** GM-8: Groups whose hints have exhausted or timed out without establishing a session. */
     private val hintsExhausted = SyncSet<String>()
+    /** Verified charters received in GsRosterPreview or GsJoinDecision before joining (L-IF-28). */
+    private val previewChartersByGroup = SyncMap<String, GroupCharter>()
+    /** Signed join decisions relayed through a non-admin member waiting for subjectId to reconnect (L-IF-21/22). */
+    private val pendingRelayedDecisions = SyncMap<Pair<String, String>, GroupWireFrame.GsJoinDecision>()
+    /** Snapshot of raw LAN discovery sightings before withHubOnline subtracts hubOnline (H-IF-27). */
+    private val lanReachableNow = MutableStateFlow<Set<String>>(emptySet())
+
+    private fun rawLanReachableSnapshot(): Set<String> =
+        @Suppress("UNCHECKED_CAST")
+        (reachablePeerIds as? StateFlow<Set<String>>)?.value ?: lanReachableNow.value
+
+    private fun encodeAddressHintsJson(hints: List<String>): String? {
+        if (hints.isEmpty()) return null
+        return hints.joinToString(prefix = "[", postfix = "]", separator = ",") { hint ->
+            val escaped = hint.replace("\\", "\\\\").replace("\"", "\\\"")
+            "\"$escaped\""
+        }
+    }
+
+    private fun decodeAddressHintsJson(raw: String?): List<String> {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        if (!text.startsWith("[") || !text.endsWith("]")) return emptyList()
+        val body = text.substring(1, text.length - 1).trim()
+        if (body.isEmpty()) return emptyList()
+        val result = ArrayList<String>()
+        var i = 0
+        while (i < body.length) {
+            while (i < body.length && (body[i] == ',' || body[i].isWhitespace())) i++
+            if (i >= body.length) break
+            if (body[i] != '"') return emptyList()
+            i++
+            val sb = StringBuilder()
+            var closed = false
+            while (i < body.length) {
+                val ch = body[i++]
+                if (ch == '\\' && i < body.length) {
+                    sb.append(body[i++])
+                } else if (ch == '"') {
+                    closed = true
+                    break
+                } else {
+                    sb.append(ch)
+                }
+            }
+            if (!closed) return emptyList()
+            val item = sb.toString().trim()
+            if (item.isNotEmpty()) result.add(item)
+        }
+        return result
+    }
+
+    private fun extractAuthorityHost(url: String): String? {
+        val trimmed = url.trim()
+        val afterScheme = trimmed.substringAfter("://", "").takeIf { it.isNotEmpty() } ?: return null
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#').trim().lowercase()
+        if (authority.isEmpty()) return null
+        return if (trimmed.startsWith("https://", ignoreCase = true)) {
+            authority.removeSuffix(":443")
+        } else {
+            authority
+        }
+    }
+
+    private fun normalizeDefaultHttpsPort(hostPort: String): String =
+        hostPort.trim().lowercase().removeSuffix(":443")
+
+    private suspend fun verifyJoinDecisionSignature(
+        peerDeviceId: String,
+        frame: GroupWireFrame.GsJoinDecision,
+        invite: GroupInviteEntity?,
+    ): Boolean {
+        val crypto = groupCrypto ?: return false
+        val sigBytes = GroupCanonical.decode(frame.signature)?.takeIf { it.isNotEmpty() } ?: return false
+        val decBytes = GroupCanonical.joinDecisionBytes(
+            frame.groupId,
+            frame.subjectId,
+            frame.approved,
+            frame.reason,
+            frame.decidedBy,
+            frame.decidedAtMs,
+        ) ?: return false
+
+        val storedCharter = signedGroups?.charterFor(frame.groupId)
+        val cachedCharter = previewChartersByGroup[frame.groupId]
+        val frameCharter = frame.charter?.takeIf { it.groupId == frame.groupId }
+        val charter = when {
+            storedCharter != null -> {
+                if (frameCharter != null && frameCharter.ownerKey != storedCharter.ownerKey) {
+                    FlashLog.w("CHAT", "SECURITY: GsJoinDecision rejected: charter mismatch from $peerDeviceId for ${frame.groupId}")
+                    return false
+                }
+                storedCharter
+            }
+            cachedCharter != null -> {
+                if (frameCharter != null && frameCharter.ownerKey != cachedCharter.ownerKey) {
+                    FlashLog.w("CHAT", "SECURITY: GsJoinDecision rejected: preview charter mismatch from $peerDeviceId for ${frame.groupId}")
+                    return false
+                }
+                cachedCharter
+            }
+            frameCharter != null -> {
+                val err = signedGroups?.checkCharter(frameCharter)
+                if (err != null) {
+                    FlashLog.w("CHAT", "SECURITY: GsJoinDecision rejected: invalid charter ($err) from $peerDeviceId for ${frame.groupId}")
+                    return false
+                }
+                previewChartersByGroup[frame.groupId] = frameCharter
+                frameCharter
+            }
+            else -> null
+        }
+
+        val signerKey: ByteArray? = if (charter != null) {
+            if (frame.decidedBy == charter.ownerId) {
+                GroupCanonical.decode(charter.ownerKey)
+            } else {
+                val adminRow = groupMemberDao?.member(frame.groupId, frame.decidedBy)
+                    ?.takeIf { it.isActive && (it.role == MemberCert.ROLE_OWNER || it.role == MemberCert.ROLE_ADMIN) }
+                if (adminRow != null) {
+                    adminRow.subjectKey?.let { GroupCanonical.decode(it) }
+                } else {
+                    val cert = frame.adminCert
+                    val certValid = cert != null &&
+                        cert.groupId == frame.groupId &&
+                        cert.active &&
+                        cert.role == MemberCert.ROLE_ADMIN &&
+                        cert.subjectId == frame.decidedBy &&
+                        cert.issuerId == charter.ownerId &&
+                        signedGroups?.checkMemberCert(charter, cert) == null
+                    if (!certValid) null else GroupCanonical.decode(cert!!.subjectKey)
+                }
+            }
+        } else if (frame.subjectId == localDeviceId && invite != null && frame.decidedBy == invite.inviterId) {
+            val inviterKey = peerIdentityKey(frame.decidedBy)?.takeIf { it.isNotEmpty() }
+            val expectedFp = invite.inviterFingerprint.replace(":", "").replace(" ", "").uppercase()
+            if (inviterKey != null && GroupCanonical.fingerprintHex(crypto, inviterKey) == expectedFp) {
+                inviterKey
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        if (signerKey == null || signerKey.isEmpty()) {
+            FlashLog.w("CHAT", "SECURITY: GsJoinDecision rejected: unauthorized decider=${frame.decidedBy} from=$peerDeviceId for ${frame.groupId}")
+            return false
+        }
+        val valid = crypto.verify(sigBytes, decBytes, signerKey)
+        if (!valid) {
+            FlashLog.w("CHAT", "SECURITY: GsJoinDecision rejected: invalid signature decider=${frame.decidedBy} from=$peerDeviceId for ${frame.groupId}")
+        }
+        return valid
+    }
 
     /** (peer, group) pairs whose invite proof is running now: a second trigger for the same pair is skipped. */
     private val inviteProofsInFlight = SyncSet<Pair<String, String>>()
@@ -1297,12 +1452,24 @@ public class RealFlashChatRepository(
                 hubOnlinePeerIds.collect { hubOnlineNow.value = it }
             }
         }
+        if (reachablePeerIds !is StateFlow<*>) {
+            scope.launch(ioDispatcher) {
+                reachablePeerIds.collect { lanReachableNow.value = it }
+            }
+        }
 
-        // GM-4: Load accepted invite group IDs to restore charter trust roots.
+        // GM-4: Load accepted invite group IDs to restore charter trust roots and persisted hints/names (L-IF-35).
         scope.launch(ioDispatcher) {
             groupInviteDao?.getAll()?.forEach { entity ->
                 if (entity.state != "REFUSED" && entity.state != "ABANDONED" && entity.state != "STALE") {
                     acceptedInviteGroupIds.add(entity.groupId)
+                    entity.groupName?.takeIf { it.isNotBlank() }?.let {
+                        pendingInviteGroupNames[entity.groupId] = it
+                    }
+                    val hints = decodeAddressHintsJson(entity.addressHintsJson)
+                    if (hints.isNotEmpty()) {
+                        pendingInviteHints[entity.groupId] = hints
+                    }
                 }
             }
         }
@@ -1850,9 +2017,13 @@ public class RealFlashChatRepository(
                     val members = groupMemberDao?.activeMembers(conversationId).orEmpty()
                     val selfMembership = selfMembershipOf(groupMemberDao?.member(conversationId, localDeviceId))
                     val memberIds = members.mapTo(HashSet()) { it.deviceId }
-                    val onlineMembers = members.count { it.deviceId in peers.online || it.deviceId in peers.hubOnline }
-                    val onlineMemberIds = members.filter { it.deviceId in peers.online || it.deviceId in peers.hubOnline }.mapTo(HashSet()) { it.deviceId }
-                    val anyLanOnline = members.any { it.deviceId in peers.online }
+                    val otherMembers = members.filter { it.deviceId != localDeviceId }
+                    val lanReachable = rawLanReachableSnapshot()
+                    val onlineMembers = otherMembers.count { it.deviceId in peers.online || it.deviceId in peers.hubOnline }
+                    val onlineMemberIds = otherMembers.filter { it.deviceId in peers.online || it.deviceId in peers.hubOnline }.mapTo(HashSet()) { it.deviceId }
+                    val anyLanOnline = otherMembers.any { it.deviceId in peers.online }
+                    val anyLanConnecting = otherMembers.any { it.deviceId in peers.connecting }
+                    val anyLanReachable = otherMembers.any { it.deviceId in peers.reachable || it.deviceId in lanReachable }
                     val activeTypingMembers = typingStates[conversationId]?.toMap().orEmpty()
                     val activeTypingNames = if (onlineMembers > 0) {
                         activeTypingMembers.filter { (memberId, _) ->
@@ -1888,10 +2059,18 @@ public class RealFlashChatRepository(
                         header = FlashChatHeaderUiState(
                             title = title,
                             avatarInitials = computeInitials(title),
-                            presence = if (onlineMembers > 0) FlashPeerPresence.Online else FlashPeerPresence.Offline,
+                            presence = when {
+                                anyLanOnline -> FlashPeerPresence.Online
+                                anyLanConnecting -> FlashPeerPresence.Connecting
+                                anyLanReachable -> FlashPeerPresence.Reachable
+                                onlineMembers > 0 -> FlashPeerPresence.Online
+                                else -> FlashPeerPresence.Offline
+                            },
                             // Group members share our LAN/WS mesh when any of them is online.
+                            // Avoid sticking on Relay while locally discovered/connecting on LAN (H-IF-27).
                             transport = when {
                                 anyLanOnline -> FlashNetworkTransport.Lan
+                                anyLanConnecting || anyLanReachable -> FlashNetworkTransport.Unknown
                                 onlineMembers > 0 -> FlashNetworkTransport.Relay
                                 else -> FlashNetworkTransport.Unknown
                             },
@@ -2340,11 +2519,20 @@ public class RealFlashChatRepository(
         }
     }
 
-    private suspend fun acceptHubGroupInvite(token: String): FlashResult<String> {
+    private suspend fun acceptHubGroupInvite(token: String, originHost: String? = null): FlashResult<String> {
         val client = enterpriseDirectoryClient
             ?: return FlashResult.Failure(FlashError.Unknown("Hub group invitations are unavailable."))
         val enrolled = enterpriseTrustStore?.getCredentials()
             ?: return FlashResult.Failure(FlashError.Unknown("Enroll in the organization that issued this link first."))
+        if (originHost != null) {
+            val enrolledHost = extractAuthorityHost(enrolled.hubUrl)
+            val linkHost = normalizeDefaultHttpsPort(originHost)
+            if (enrolledHost != null && !enrolledHost.equals(linkHost, ignoreCase = true)) {
+                return FlashResult.Failure(
+                    FlashError.Unknown("This invite belongs to a different Hub ($originHost)."),
+                )
+            }
+        }
         val target = when (val result = client.resolveGroupJoinLink(enrolled.hubUrl, token)) {
             is FlashResult.Failure -> return result
             is FlashResult.Success -> result.value
@@ -2365,8 +2553,12 @@ public class RealFlashChatRepository(
 
     override suspend fun acceptInvite(inviteUri: String): FlashResult<String> =
         withContext(ioDispatcher) {
-            val hubToken = InviteAppLink.hubGroupJoinToken(inviteUri.trim())
-            if (hubToken != null) return@withContext acceptHubGroupInvite(hubToken)
+            val trimmedUri = inviteUri.trim()
+            val unwrapped = InviteAppLink.unwrapWithOrigin(trimmedUri)
+            val hubToken = InviteAppLink.hubGroupJoinToken(trimmedUri)
+            if (hubToken != null) {
+                return@withContext acceptHubGroupInvite(hubToken, originHost = unwrapped?.originHost)
+            }
             val invite = GroupInviteCodec.decode(inviteUri)
                 ?: return@withContext FlashResult.Failure(FlashError.Unknown(GroupMembershipStatusText.INVALID_INVITE))
             val members = groupMemberDao
@@ -2376,17 +2568,27 @@ public class RealFlashChatRepository(
                 return@withContext FlashResult.Success(invite.groupId)
             }
             val now = timeSource.nowMs()
+            val existingInvite = groupInviteDao?.getByGroupId(invite.groupId)
+            val preservedState = if (existingInvite?.state == "PENDING_APPROVAL" || existingInvite?.state == "APPROVED") {
+                existingInvite.state
+            } else {
+                "PENDING_CONTACT"
+            }
+            val groupName = invite.groupName.takeIf { it.isNotBlank() } ?: existingInvite?.groupName
+            val hintsJson = encodeAddressHintsJson(invite.addressHints) ?: existingInvite?.addressHintsJson
             val inviteEntity = GroupInviteEntity(
                 groupId = invite.groupId,
                 inviterId = invite.inviterDeviceId,
                 inviterFingerprint = invite.inviterFingerprintHex.uppercase(),
-                acceptedAtMs = now,
-                state = "PENDING_CONTACT",
+                acceptedAtMs = if (preservedState == existingInvite?.state) existingInvite.acceptedAtMs else now,
+                state = preservedState,
+                groupName = groupName,
+                addressHintsJson = hintsJson,
             )
             groupInviteDao?.upsert(inviteEntity)
             acceptedInviteGroupIds.add(invite.groupId)
             pendingInviteHints[invite.groupId] = invite.addressHints
-            pendingInviteGroupNames[invite.groupId] = invite.groupName
+            pendingInviteGroupNames[invite.groupId] = groupName ?: invite.groupName
             hintsExhausted.remove(invite.groupId)
             groupSecretStore?.put(
                 StoredGroupSecret(
@@ -2407,12 +2609,19 @@ public class RealFlashChatRepository(
             scope.launch(ioDispatcher) {
                 dialHintsInOrder(invite.groupId, invite.inviterDeviceId, invite.addressHints)
             }
-            // If already connected to the inviter, start the proof now. In the background: it waits for the peer's
-            // answers (up to the proof timeout), and the caller (the Join button) must not wait with it.
-            if (isPeerOnline(invite.inviterDeviceId)) {
-                scope.launch(ioDispatcher) { triggerProofForPendingInvites(invite.inviterDeviceId) }
+            // Probe all currently connected gs1 peers so both the inviter and any already-connected group member
+            // can verify the secret immediately (L-IF-19).
+            @Suppress("UNCHECKED_CAST")
+            val flowOnline = (onlinePeerIds as? StateFlow<Set<String>>)?.value.orEmpty()
+            val connectedPeers = currentConnectedPeers.toSet() + flowOnline
+            if (connectedPeers.isNotEmpty()) {
+                scope.launch(ioDispatcher) {
+                    for (peerId in connectedPeers) {
+                        triggerProofForPendingInvites(peerId)
+                    }
+                }
             }
-            FlashLog.i("GROUP", "Invite accepted: group=${invite.groupId} inviter=${invite.inviterDeviceId} hints=${invite.addressHints.size} inviterOnline=${isPeerOnline(invite.inviterDeviceId)}")
+            FlashLog.i("GROUP", "Invite accepted: group=${invite.groupId} inviter=${invite.inviterDeviceId} hints=${invite.addressHints.size} inviterOnline=${isPeerOnline(invite.inviterDeviceId)} connectedPeers=${connectedPeers.size}")
             FlashResult.Success(invite.groupId)
         }
 
@@ -2441,7 +2650,15 @@ public class RealFlashChatRepository(
                 onConnectPeerHint.invoke(inviterId, hint)
             } else if (onConnectPeerWithHints != null) {
                 onConnectPeerWithHints.invoke(inviterId, listOf(hint))
-                isPeerOnline(inviterId)
+                // Async hint dialers update onlinePeerIds out-of-band; wait briefly rather than racing synchronously.
+                withTimeoutOrNull(HINT_ASYNC_SETTLE_MS) {
+                    @Suppress("UNCHECKED_CAST")
+                    val flow = onlinePeerIds as? StateFlow<Set<String>>
+                    while (!isPeerOnline(inviterId) && !(flow?.value?.contains(inviterId) ?: false)) {
+                        delay(25L)
+                    }
+                    true
+                } == true
             } else {
                 false
             }
@@ -2451,8 +2668,12 @@ public class RealFlashChatRepository(
                 return
             }
         }
-        FlashLog.i("GROUP", "Hints exhausted for group $groupId; waiting for discovery (M-03)")
-        hintsExhausted.add(groupId)
+        if (onConnectPeerHint != null || onConnectPeerWithHints == null || timeSource.nowMs() >= deadline) {
+            FlashLog.i("GROUP", "Hints exhausted for group $groupId; waiting for discovery (M-03)")
+            hintsExhausted.add(groupId)
+        } else {
+            FlashLog.i("GROUP", "Async hint dial dispatched for group $groupId; waiting up to deadline for session")
+        }
     }
 
     override fun inviterDisplayName(deviceId: String): String? =
@@ -2547,7 +2768,10 @@ public class RealFlashChatRepository(
                     groupTransportSink?.send(member.deviceId, added.changed)
                 }
             }
-            // Send decision
+            val charter = signed.charterFor(groupId)
+            val adminCert = signed.activeAdminCert(groupId, localDeviceId)
+            // Send decision to subject and, when forwarded via a non-admin member, to the forwarder so it can
+            // update its pending row and relay both decision + bundle if the admin has no direct link (L-IF-21).
             val decBytes = GroupCanonical.joinDecisionBytes(groupId, subjectId, true, "approved", localDeviceId, now)
             val decSig = GroupCanonical.encode(groupCrypto?.sign(decBytes) ?: ByteArray(0))
             val decision = GroupWireFrame.GsJoinDecision(
@@ -2559,8 +2783,14 @@ public class RealFlashChatRepository(
                 decidedBy = localDeviceId,
                 decidedAtMs = now,
                 signature = decSig,
+                charter = charter,
+                adminCert = adminCert,
             )
             groupTransportSink?.send(subjectId, decision)
+            val forwarderId = req.viaPeerId?.takeIf { it != localDeviceId && it != subjectId }
+            if (forwarderId != null) {
+                groupTransportSink?.send(forwarderId, decision)
+            }
             FlashResult.Success(Unit)
         }
 
@@ -2585,6 +2815,8 @@ public class RealFlashChatRepository(
         touchConversationRefresh()
         val decBytes = GroupCanonical.joinDecisionBytes(groupId, subjectId, false, reason, localDeviceId, now)
         val decSig = GroupCanonical.encode(groupCrypto?.sign(decBytes) ?: ByteArray(0))
+        val charter = signedGroups?.charterFor(groupId)
+        val adminCert = signedGroups?.activeAdminCert(groupId, localDeviceId)
         val decision = GroupWireFrame.GsJoinDecision(
             groupId = groupId,
             from = localDeviceId,
@@ -2594,8 +2826,14 @@ public class RealFlashChatRepository(
             decidedBy = localDeviceId,
             decidedAtMs = now,
             signature = decSig,
+            charter = charter,
+            adminCert = adminCert,
         )
         groupTransportSink?.send(subjectId, decision)
+        val forwarderId = req.viaPeerId?.takeIf { it != localDeviceId && it != subjectId }
+        if (forwarderId != null) {
+            groupTransportSink?.send(forwarderId, decision)
+        }
         FlashResult.Success(Unit)
     }
 
@@ -2996,8 +3234,15 @@ public class RealFlashChatRepository(
             ?: return FlashResult.Failure(FlashError.Unknown(V2_KEY_UNAVAILABLE))
         val created = signed.create(groupName, keys) { peerNameResolver(it) ?: it }
         groupTitleCache[created.groupId] = groupName
-        FlashLog.i("CHAT", "Group v2 created: group=${created.groupId} members=${memberIds.size + 1}")
-        memberIds.forEach { groupTransportSink?.send(it, created.bundle) }
+        // Initialize epoch-1 secret & rotation notice immediately so permitted non-admin members can
+        // share invite links right away without waiting for an admin to open or generate one first (L-IF-04).
+        val rot = signed.upgradeGroupSecret(created.groupId)
+        val initialBundle = if (rot != null) signed.bundleFor(created.groupId) ?: created.bundle else created.bundle
+        FlashLog.i("CHAT", "Group v2 created: group=${created.groupId} members=${memberIds.size + 1} epoch=${rot?.newEpoch ?: 0}")
+        memberIds.forEach { groupTransportSink?.send(it, initialBundle) }
+        if (rot != null) {
+            broadcastRotation(created.groupId, rot)
+        }
         return FlashResult.Success(created.groupId)
     }
 
@@ -4147,6 +4392,34 @@ public class RealFlashChatRepository(
                     if (outcome.reRotated != null) {
                         broadcastRotation(frame.groupId, outcome.reRotated)
                     }
+                    // L-IF-21: If this device forwarded a join request and an admin's bundle now marks that
+                    // subject active, mark the pending forwarded row approved and relay the full bundle if connected.
+                    val pendingRows = groupJoinRequestDao?.getAllForGroup(frame.groupId)
+                        ?.filter { it.state == "PENDING" }
+                        .orEmpty()
+                    if (pendingRows.isNotEmpty()) {
+                        val now = timeSource.nowMs()
+                        var relayedBundle: GroupWireFrame.Bundle? = null
+                        for (req in pendingRows) {
+                            val member = groupMemberDao?.member(frame.groupId, req.subjectId)
+                            if (member?.isActive == true) {
+                                groupJoinRequestDao?.updateDecision(
+                                    frame.groupId,
+                                    req.subjectId,
+                                    req.subjectKey,
+                                    "APPROVED",
+                                    frame.from,
+                                    now,
+                                )
+                                if (req.subjectId != localDeviceId && isPeerOnline(req.subjectId)) {
+                                    val bundle = relayedBundle ?: signed.bundleFor(frame.groupId)?.also { relayedBundle = it }
+                                    if (bundle != null) {
+                                        groupTransportSink?.send(req.subjectId, bundle)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             is GroupWireFrame.Sync -> {
@@ -4449,13 +4722,20 @@ public class RealFlashChatRepository(
             return
         }
 
-        // SW-0 (2026-10-04, security 10.2): never to a device id named in removedIds of any rotation notice held
-        val rotations = groupRotationDao?.getAllForGroup(frame.groupId).orEmpty()
-        val isRemoved = rotations.any { rot ->
-            rot.removedIds.split(',').map { it.trim() }.contains(peerDeviceId)
+        // L-IF-42: Allow an active current member (including one re-admitted after an earlier removal) to receive
+        // the current secret; refuse inactive peers and stale historical epochs from which they were excluded.
+        val activeMember = groupMemberDao?.member(frame.groupId, peerDeviceId)?.takeIf { it.isActive }
+        if (activeMember == null) {
+            FlashLog.w("CHAT", "SECURITY: GsSecretRequest refused: peer $peerDeviceId is not an active member of ${frame.groupId}")
+            return
         }
-        if (isRemoved) {
-            FlashLog.w("CHAT", "SECURITY: GsSecretRequest refused: peer $peerDeviceId is in removedIds for group=${frame.groupId}")
+        val rotations = groupRotationDao?.getAllForGroup(frame.groupId).orEmpty()
+        val latestEpoch = rotations.maxOfOrNull { it.newEpoch }
+        val excludedFromStaleEpoch = latestEpoch != null && frame.epoch < latestEpoch && rotations.any { rot ->
+            rot.newEpoch == frame.epoch && rot.removedIds.split(',').map { it.trim() }.contains(peerDeviceId)
+        }
+        if (excludedFromStaleEpoch) {
+            FlashLog.w("CHAT", "SECURITY: GsSecretRequest refused: peer $peerDeviceId was excluded from stale epoch ${frame.epoch} of ${frame.groupId}")
             return
         }
 
@@ -4572,6 +4852,48 @@ public class RealFlashChatRepository(
             }
             return
         }
+        val self = members.member(frame.groupId, localDeviceId)?.takeIf { it.isActive }
+        val isOwner = conversationDao.get(frame.groupId)?.groupCreatedBy == localDeviceId
+        val isAdmin = isOwner || self?.role == "admin"
+
+        // Do not overwrite an already-decided identical join request back to PENDING on reconnect/re-forward (L-IF-22).
+        val existingReq = groupJoinRequestDao?.get(frame.groupId, frame.subjectId, frame.subjectKey)
+        if (existingReq != null && existingReq.requestedAtMs == frame.requestedAtMs) {
+            if (existingReq.state == "REFUSED") {
+                if (isAdmin) {
+                    val decAt = existingReq.decidedAtMs ?: timeSource.nowMs()
+                    val decBy = existingReq.decidedBy ?: localDeviceId
+                    val decBytes = GroupCanonical.joinDecisionBytes(frame.groupId, frame.subjectId, false, "refused", decBy, decAt)
+                    val decSig = if (decBy == localDeviceId && decBytes != null) {
+                        GroupCanonical.encode(crypto.sign(decBytes))
+                    } else {
+                        ""
+                    }
+                    if (decSig.isNotEmpty()) {
+                        val refusal = GroupWireFrame.GsJoinDecision(
+                            groupId = frame.groupId,
+                            from = localDeviceId,
+                            subjectId = frame.subjectId,
+                            approved = false,
+                            reason = "refused",
+                            decidedBy = decBy,
+                            decidedAtMs = decAt,
+                            signature = decSig,
+                            charter = signedGroups?.charterFor(frame.groupId),
+                            adminCert = signedGroups?.activeAdminCert(frame.groupId, localDeviceId),
+                        )
+                        groupTransportSink?.send(peerDeviceId, refusal)
+                    }
+                }
+                return
+            }
+            if (existingReq.state == "APPROVED") {
+                if (!isDirect && isAdmin) {
+                    signedGroups?.bundleFor(frame.groupId)?.let { groupTransportSink?.send(peerDeviceId, it) }
+                }
+                return
+            }
+        }
         FlashLog.i("GROUP", "Join request accepted for review: group=${frame.groupId} subject=${frame.subjectId} direct=$isDirect via=$peerDeviceId")
 
         // 5. Reply GsRosterPreview to joiner if direct
@@ -4616,9 +4938,6 @@ public class RealFlashChatRepository(
         groupJoinRequestDao?.upsert(entity)
 
         // 7. Check if this device is admin/owner
-        val self = members.member(frame.groupId, localDeviceId)?.takeIf { it.isActive }
-        val isOwner = conversationDao.get(frame.groupId)?.groupCreatedBy == localDeviceId
-        val isAdmin = isOwner || self?.role == "admin"
         if (isAdmin) {
             // Under policy "open", auto-approve UNLESS tombstoned (GINV-5) or group is full
             val isTombstoned = members.member(frame.groupId, frame.subjectId)?.let {
@@ -4642,24 +4961,66 @@ public class RealFlashChatRepository(
     }
 
     private suspend fun handleInboundJoinDecision(peerDeviceId: String, frame: GroupWireFrame.GsJoinDecision) {
-        if (frame.subjectId != localDeviceId) return
-        val invite = groupInviteDao?.getByGroupId(frame.groupId)
-        if (invite == null) {
-            FlashLog.w("CHAT", "Group join decision ignored: no invite stored for ${frame.groupId} (from $peerDeviceId)")
+        if (frame.subjectId == localDeviceId) {
+            val invite = groupInviteDao?.getByGroupId(frame.groupId)
+            if (invite == null) {
+                FlashLog.w("CHAT", "Group join decision ignored: no invite stored for ${frame.groupId} (from $peerDeviceId)")
+                return
+            }
+            if (!verifyJoinDecisionSignature(peerDeviceId, frame, invite)) {
+                return
+            }
+            if (!frame.approved) {
+                groupInviteDao.updateState(frame.groupId, "REFUSED")
+                acceptedInviteGroupIds.remove(frame.groupId)
+                groupVouching?.revoke(invite.inviterId, frame.groupId)
+                groupSecretStore?.forget(frame.groupId)
+                pendingInviteHints.remove(frame.groupId)
+                hintsExhausted.remove(frame.groupId)
+                FlashLog.i("CHAT", "Group join request refused: ${frame.reason} for ${frame.groupId}")
+                touchConversationRefresh()
+            } else {
+                if (invite.state != "REFUSED" && invite.state != "ABANDONED") {
+                    groupInviteDao.updateState(frame.groupId, "APPROVED")
+                }
+                FlashLog.i("CHAT", "Group join request approved for ${frame.groupId}")
+            }
             return
         }
-        if (!frame.approved) {
-            groupInviteDao.updateState(frame.groupId, "REFUSED")
-            acceptedInviteGroupIds.remove(frame.groupId)
-            groupVouching?.revoke(invite.inviterId, frame.groupId)
-            groupSecretStore?.forget(frame.groupId)
-            pendingInviteHints.remove(frame.groupId)
-            hintsExhausted.remove(frame.groupId)
-            FlashLog.i("CHAT", "Group join request refused: ${frame.reason} for ${frame.groupId}")
-        } else {
-            groupInviteDao.updateState(frame.groupId, "APPROVED")
-            FlashLog.i("CHAT", "Group join request approved for ${frame.groupId}")
+
+        // L-IF-21 / L-IF-22: Non-admin forwarding member relays authenticated admin decision to subjectId.
+        val selfActive = groupMemberDao?.member(frame.groupId, localDeviceId)?.isActive == true
+        if (!selfActive) return
+        if (!verifyJoinDecisionSignature(peerDeviceId, frame, invite = null)) {
+            return
         }
+        val targetState = if (frame.approved) "APPROVED" else "REFUSED"
+        val matchingRequests = groupJoinRequestDao?.getAllForGroup(frame.groupId)
+            ?.filter { it.subjectId == frame.subjectId && it.state == "PENDING" }
+            .orEmpty()
+        for (req in matchingRequests) {
+            groupJoinRequestDao?.updateDecision(
+                frame.groupId,
+                req.subjectId,
+                req.subjectKey,
+                targetState,
+                frame.decidedBy,
+                frame.decidedAtMs,
+            )
+        }
+        val relayed = frame.copy(from = localDeviceId)
+        val sentDecision = groupTransportSink?.send(frame.subjectId, relayed) == true
+        if (frame.approved) {
+            signedGroups?.bundleFor(frame.groupId)?.let { bundle ->
+                groupTransportSink?.send(frame.subjectId, bundle)
+            }
+        }
+        if (!sentDecision) {
+            pendingRelayedDecisions[frame.subjectId to frame.groupId] = relayed
+        } else {
+            pendingRelayedDecisions.remove(frame.subjectId to frame.groupId)
+        }
+        FlashLog.i("GROUP", "Relayed GsJoinDecision for group=${frame.groupId} subject=${frame.subjectId} approved=${frame.approved} delivered=$sentDecision")
     }
 
     private suspend fun handleInboundRosterPreview(peerDeviceId: String, frame: GroupWireFrame.GsRosterPreview) {
@@ -4671,12 +5032,26 @@ public class RealFlashChatRepository(
             FlashLog.w("CHAT", "SECURITY: GsRosterPreview charter invalid: $err from $peerDeviceId")
             return
         }
+        previewChartersByGroup[frame.groupId] = frame.charter
         FlashLog.i("CHAT", "Received GsRosterPreview for ${frame.groupId}: ${frame.memberCount} members")
     }
 
     private suspend fun onPeerSessionUp(peerId: String) {
         offerHubRostersTo(peerId)
         triggerProofForPendingInvites(peerId)
+        // Deliver any relayed join decisions queued for this subject while disconnected (L-IF-21/22).
+        val queuedDecisionKeys = pendingRelayedDecisions.toMap().keys.filter { it.first == peerId }
+        for (key in queuedDecisionKeys) {
+            val decision = pendingRelayedDecisions[key] ?: continue
+            if (decision.approved) {
+                signedGroups?.bundleFor(decision.groupId)?.let { bundle ->
+                    groupTransportSink?.send(peerId, bundle)
+                }
+            }
+            if (groupTransportSink?.send(peerId, decision) == true) {
+                pendingRelayedDecisions.remove(key)
+            }
+        }
         // Forward any pending join requests where peerId is an admin in that group
         val pendingRequests = groupJoinRequestDao?.getAll()?.filter { it.state == "PENDING" } ?: emptyList()
         val members = groupMemberDao ?: return
@@ -4821,9 +5196,10 @@ public class RealFlashChatRepository(
         val members = groupMemberDao ?: return
         val active = members.activeMembers(req.groupId)
         val adminIds = active.filter { it.role == "owner" || it.role == "admin" }.map { it.deviceId }
+        val forwarded = req.copy(from = localDeviceId)
         for (adminId in adminIds) {
             if (adminId != localDeviceId) {
-                groupTransportSink?.send(adminId, req)
+                groupTransportSink?.send(adminId, forwarded)
             }
         }
     }
@@ -6200,6 +6576,9 @@ public class RealFlashChatRepository(
                 FlashProbe.emit("org.roster.conversation", "group" to FlashProbe.short(groupId))
             }
             if (!trust.isGroupLinkedToHub(groupId)) continue
+            if (localDeviceId in roster.memberDeviceIds) {
+                trust.setPendingJoin(groupId, null)
+            }
             val existing = members.allMembers(groupId).associateBy { it.deviceId }
             val op = "$HUB_ROSTER_OP_PREFIX${roster.version}"
             val writes = ArrayList<GroupMemberEntity>()
@@ -7945,6 +8324,8 @@ public class RealFlashChatRepository(
 
         /** GM-8: Default timeout for address hint dialing before falling back to discovery (M-03). */
         const val HINT_DIAL_TIMEOUT_MS: Long = 30_000L
+        /** Brief async dial settle wait before avoiding premature hintsExhausted on Unit dialers (L-IF-19). */
+        const val HINT_ASYNC_SETTLE_MS: Long = 250L
         const val INVITE_PROOF_MAX_RETRIES: Int = 3
 
         /** One "you were added but cannot join" notice per group per ten minutes, however often the bundle is resent. */

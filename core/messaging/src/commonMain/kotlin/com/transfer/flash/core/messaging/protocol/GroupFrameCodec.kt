@@ -231,7 +231,33 @@ public object GroupFrameCodec {
                 "decBy" to frame.decidedBy,
                 "decAt" to frame.decidedAtMs.toString(),
                 "sig" to frame.signature,
-            )
+            ) + (
+                frame.charter?.let { c ->
+                    listOf(
+                        "cName" to c.name,
+                        "cOwner" to c.ownerId,
+                        "cOwnerKey" to c.ownerKey,
+                        "cCreated" to c.createdAt.toString(),
+                        "cNonce" to c.nonce,
+                        "cProto" to c.proto.toString(),
+                        "cSig" to c.sig,
+                    )
+                } ?: emptyList()
+                ) + (
+                frame.adminCert?.let { ac ->
+                    listOf(
+                        "acSub" to ac.subjectId,
+                        "acKey" to ac.subjectKey,
+                        "acLbl" to ac.label,
+                        "acRole" to ac.role,
+                        "acSeq" to ac.seq.toString(),
+                        "acOp" to ac.opId,
+                        "acAct" to ac.active.toString(),
+                        "acIss" to ac.issuerId,
+                        "acSig" to ac.sig,
+                    )
+                } ?: emptyList()
+                )
             is GroupWireFrame.GsRosterPreview -> MEMBERSHIP_PREFIX to listOf(
                 "op" to "roster_prev",
                 "groupId" to frame.groupId,
@@ -505,7 +531,37 @@ public object GroupFrameCodec {
                     if (decAt <= 0L) return null
                     val sig = fields.required("sig") ?: return null
                     if (sig.length > 128) return null
-                    GroupWireFrame.GsJoinDecision(groupId, from, subId, approved, reason, decBy, decAt, sig)
+                    val charter = if (fields.containsKey("cName")) {
+                        GroupCharter(
+                            groupId = groupId,
+                            name = fields.required("cName") ?: return null,
+                            ownerId = fields.required("cOwner") ?: return null,
+                            ownerKey = fields.required("cOwnerKey") ?: return null,
+                            createdAt = fields.long("cCreated") ?: return null,
+                            nonce = fields.required("cNonce") ?: return null,
+                            proto = fields.int("cProto") ?: return null,
+                            sig = fields.required("cSig") ?: return null,
+                        )
+                    } else {
+                        null
+                    }
+                    val adminCert = if (fields.containsKey("acSub")) {
+                        MemberCert(
+                            groupId = groupId,
+                            subjectId = fields.required("acSub") ?: return null,
+                            subjectKey = fields.required("acKey") ?: return null,
+                            label = fields.required("acLbl") ?: return null,
+                            role = fields.required("acRole") ?: return null,
+                            seq = fields.long("acSeq") ?: return null,
+                            opId = fields.required("acOp") ?: return null,
+                            active = fields["acAct"]?.toBooleanStrictOrNull() ?: return null,
+                            issuerId = fields.required("acIss") ?: return null,
+                            sig = fields.required("acSig") ?: return null,
+                        )
+                    } else {
+                        null
+                    }
+                    GroupWireFrame.GsJoinDecision(groupId, from, subId, approved, reason, decBy, decAt, sig, charter, adminCert)
                 }
                 "roster_prev" -> {
                     val charter = GroupCharter(

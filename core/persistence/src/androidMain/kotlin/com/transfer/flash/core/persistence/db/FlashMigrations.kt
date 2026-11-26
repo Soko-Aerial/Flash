@@ -82,6 +82,9 @@ public object FlashMigrations {
     /** v22 -> v23: source identity for a verified resume (ADR-352). */
     public val MIGRATION_22_23: Migration = SupportSqlMigration(FlashSchemaSteps.STEP_22_23)
 
+    /** v23 -> v24: persist invite group name and dial hints across restarts (L-IF-35). */
+    public val MIGRATION_23_24: Migration = SupportSqlMigration(FlashSchemaSteps.STEP_23_24)
+
     /** Every migration, in order, for the open path. */
     public val ALL: Array<Migration> = FlashSchemaSteps.ALL.map { SupportSqlMigration(it) }.toTypedArray()
 }

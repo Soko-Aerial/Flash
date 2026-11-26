@@ -52,6 +52,7 @@ class FlashMigrationsChainTest {
                 FlashMigrations.MIGRATION_20_21,
                 FlashMigrations.MIGRATION_21_22,
                 FlashMigrations.MIGRATION_22_23,
+                FlashMigrations.MIGRATION_23_24,
             ).map { it.startVersion to it.endVersion },
             FlashSchemaSteps.ALL.map { it.from to it.to },
         )

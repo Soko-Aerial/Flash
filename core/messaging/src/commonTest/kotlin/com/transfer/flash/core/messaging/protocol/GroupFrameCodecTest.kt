@@ -371,4 +371,44 @@ class GroupFrameCodecTest {
         assertNull(GroupFrameCodec.decode("FLASH_GHUBR groupId=g from=a chain=W10="), "a missing statement")
         assertNull(GroupFrameCodec.decode("FLASH_GHUBR groupId=g from=a st= chain=W10="), "an empty statement")
     }
+
+    @Test
+    fun joinDecision_roundTripsWithAndWithoutOptionalCharterAndAdminCert() {
+        val base = GroupWireFrame.GsJoinDecision(
+            groupId = "g2-crew",
+            from = "dev-a",
+            subjectId = "dev-c",
+            approved = false,
+            reason = "declined",
+            decidedBy = "dev-a",
+            decidedAtMs = 123456L,
+            signature = "sigBase",
+        )
+        assertEquals(base, GroupFrameCodec.decode(GroupFrameCodec.encode(base)))
+
+        val charter = GroupCharter(
+            groupId = "g2-crew",
+            name = "Crew",
+            ownerId = "dev-owner",
+            ownerKey = "ownerKey",
+            createdAt = 100L,
+            nonce = "nonce",
+            proto = 2,
+            sig = "cSig",
+        )
+        val adminCert = MemberCert(
+            groupId = "g2-crew",
+            subjectId = "dev-a",
+            subjectKey = "adminKey",
+            label = "Ada",
+            role = MemberCert.ROLE_ADMIN,
+            seq = 2L,
+            opId = "op-2",
+            active = true,
+            issuerId = "dev-owner",
+            sig = "acSig",
+        )
+        val extended = base.copy(approved = true, reason = "approved", charter = charter, adminCert = adminCert)
+        assertEquals(extended, GroupFrameCodec.decode(GroupFrameCodec.encode(extended)))
+    }
 }

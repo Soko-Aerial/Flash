@@ -178,7 +178,11 @@ class GroupUpgradeTest {
         assertTrue("create must succeed: $result", result is FlashResult.Success)
         settle()
         val groupId = (result as FlashResult.Success).value
-        // Ensure no secrets or rotation notices were seeded: simulates pre-GM group
+        // Clear auto-seeded epoch-1 secrets/rotations from L-IF-04 to simulate a pre-GM group before upgrade
+        (listOf(owner) + invitees.toList()).forEach { id: String ->
+            node(id).secretStore?.forget(groupId)
+            node(id).rotationDao?.deleteForGroup(groupId)
+        }
         (listOf(owner) + invitees.toList()).forEach { id: String ->
             node(id).secretStore?.let { store ->
                 assertNull(store.current(groupId))

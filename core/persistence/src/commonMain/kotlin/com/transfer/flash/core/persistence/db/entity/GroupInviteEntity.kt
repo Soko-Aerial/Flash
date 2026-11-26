@@ -23,4 +23,6 @@ public data class GroupInviteEntity(
     val inviterFingerprint: String,
     val acceptedAtMs: Long,
     val state: String,
+    val groupName: String? = null,
+    val addressHintsJson: String? = null,
 )

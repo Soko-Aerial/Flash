@@ -491,8 +491,20 @@ internal object FlashSchemaSteps {
         ),
     )
 
+    /**
+     * v23 -> v24: persist the invite group display name and dial hints across process restarts (L-IF-35).
+     */
+    val STEP_23_24: FlashSchemaStep = FlashSchemaStep(
+        from = 23,
+        to = 24,
+        statements = listOf(
+            "ALTER TABLE `group_invite` ADD COLUMN `groupName` TEXT",
+            "ALTER TABLE `group_invite` ADD COLUMN `addressHintsJson` TEXT",
+        ),
+    )
+
     /** Every step, in order, from version 1 to `FlashDatabase.DATABASE_VERSION`. */
     val ALL: List<FlashSchemaStep> = listOf(
-        STEP_1_2, STEP_2_3, STEP_3_4, STEP_4_5, STEP_5_6, STEP_6_7, STEP_7_8, STEP_8_9, STEP_9_10, STEP_10_11, STEP_11_12, STEP_12_13, STEP_13_14, STEP_14_15, STEP_15_16, STEP_16_17, STEP_17_18, STEP_18_19, STEP_19_20, STEP_20_21, STEP_21_22, STEP_22_23
+        STEP_1_2, STEP_2_3, STEP_3_4, STEP_4_5, STEP_5_6, STEP_6_7, STEP_7_8, STEP_8_9, STEP_9_10, STEP_10_11, STEP_11_12, STEP_12_13, STEP_13_14, STEP_14_15, STEP_15_16, STEP_16_17, STEP_17_18, STEP_18_19, STEP_19_20, STEP_20_21, STEP_21_22, STEP_22_23, STEP_23_24
     )
 }

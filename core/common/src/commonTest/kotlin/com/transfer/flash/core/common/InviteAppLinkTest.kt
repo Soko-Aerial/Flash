@@ -30,4 +30,24 @@ class InviteAppLinkTest {
         assertNull(InviteAppLink.wrap("hub.example.org", "javascript:alert(1)"))
         assertNull(InviteAppLink.wrap("hub.example.org", invite + "\n"))
     }
+
+    @Test
+    fun supportsEnrollWithSlashAndCaseInsensitiveFlashSchemeAndOriginExtraction() {
+        val slashEnroll = "FLASH://enroll/?server=https%3A%2F%2Fhub.example.org&token=abc"
+        val wrappedEnroll = assertNotNull(InviteAppLink.wrap("hub.example.org", slashEnroll))
+        assertEquals("hub.example.org", InviteAppLink.extractOriginHost(wrappedEnroll))
+        assertEquals(
+            "flash://enroll/?server=https%3A%2F%2Fhub.example.org&token=abc",
+            InviteAppLink.unwrap(wrappedEnroll),
+        )
+
+        val upperGroup = "FLASH://g/2/TokenWithCase_123"
+        val wrappedGroup = assertNotNull(InviteAppLink.wrap("Join.Example.ORG:8443", upperGroup))
+        val unwrapped = assertNotNull(InviteAppLink.unwrapWithOrigin(wrappedGroup))
+        assertEquals("join.example.org:8443", unwrapped.originHost)
+        assertEquals("flash://g/2/TokenWithCase_123", unwrapped.invite)
+        assertEquals("TokenWithCase_123", InviteAppLink.hubGroupJoinToken(wrappedGroup))
+        assertEquals("TokenWithCase_123", InviteAppLink.hubGroupJoinToken(upperGroup))
+        assertNull(InviteAppLink.extractOriginHost(upperGroup))
+    }
 }

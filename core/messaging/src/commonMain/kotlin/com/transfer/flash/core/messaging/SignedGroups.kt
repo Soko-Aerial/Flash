@@ -206,6 +206,16 @@ internal class SignedGroups(
 
     fun checkCharter(charter: GroupCharter): String? = rules.checkCharter(charter)
 
+    fun checkMemberCert(charter: GroupCharter, cert: MemberCert): String? =
+        rules.checkCert(charter, cert, knownKey = null)
+
+    suspend fun charterFor(groupId: String): GroupCharter? = storedCharter(groupId)
+
+    suspend fun activeAdminCert(groupId: String, deviceId: String): MemberCert? =
+        members.member(groupId, deviceId)
+            ?.takeIf { it.isActive && it.role == MemberCert.ROLE_ADMIN }
+            ?.toCert()
+
     /**
      * True when [key] is [deviceId]'s key according to the trust store's pin, i.e. the pin is the
      * SHA-256 of exactly these bytes. An owner refuses to certify a key the pin does not vouch for.

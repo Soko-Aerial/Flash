@@ -337,6 +337,11 @@ class GroupRotationTest {
     fun `crash between tombstone and rotation is recovered on start`() = runBlocking {
         mesh("dev-a", "dev-b")
         val groupId = createGroup("dev-a", "Squad", "dev-b")
+        // Clear initial L-IF-04 epoch-1 secret/rotation to simulate a pre-rotation state before crash recovery
+        listOf("dev-a", "dev-b").forEach { id ->
+            node(id).rotationDao.deleteForGroup(groupId)
+            node(id).secretStore.forget(groupId)
+        }
 
         // Simulate crash: tombstone for dev-b written by dev-a, but rotation notice NOT written
         val currentMember = node("dev-a").memberDao.member(groupId, "dev-b")!!

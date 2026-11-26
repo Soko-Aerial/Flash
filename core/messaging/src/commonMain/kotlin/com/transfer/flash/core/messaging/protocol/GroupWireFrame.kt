@@ -348,6 +348,8 @@ public sealed interface GroupWireFrame : ChatWireFrame {
         val decidedBy: String,
         val decidedAtMs: Long,
         val signature: String,
+        val charter: GroupCharter? = null,
+        val adminCert: MemberCert? = null,
     ) : GroupWireFrame
 
     /**

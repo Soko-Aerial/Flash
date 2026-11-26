@@ -551,6 +551,28 @@ class FlashJvmMigrationsTest {
     }
 
     @Test
+    fun `migration from 23 to 24 adds nullable groupName and addressHintsJson columns and keeps group_invite rows`() {
+        helper.createDatabase(23).use { v23 ->
+            v23.execSQL(
+                "INSERT INTO group_invite (groupId, inviterId, inviterFingerprint, acceptedAtMs, state) " +
+                    "VALUES ('g-23', 'peer-1', 'AA:BB', 1000, 'PENDING_CONTACT')",
+            )
+        }
+
+        helper.runMigrationsAndValidate(FlashDatabase.DATABASE_VERSION, FlashJvmMigrations.ALL.toList()).use { upgraded ->
+            upgraded.prepare(
+                "SELECT groupId, state, groupName, addressHintsJson FROM group_invite WHERE groupId = 'g-23'",
+            ).use { row ->
+                assertTrue(row.step(), "group_invite row must survive migration 23->24")
+                assertEquals("g-23", row.getText(0))
+                assertEquals("PENDING_CONTACT", row.getText(1))
+                assertTrue(row.isNull(2), "groupName must be null for a row written before schema 24")
+                assertTrue(row.isNull(3), "addressHintsJson must be null for a row written before schema 24")
+            }
+        }
+    }
+
+    @Test
     fun `the public desktop opener upgrades an older file instead of failing`() = runBlocking {
         helper.createDatabase(3).use { v3 -> insertMessage(v3, version = 3) }
 
