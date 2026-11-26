@@ -9,6 +9,10 @@ package com.transfer.flash.core.network.mode
  * @property activity every registered session, keyed by peer id.
  * @property busy peers in an active call (transfers show up as user traffic in [activity]).
  * @property nearbyOpen the Nearby screen is on screen, so unpaired peers may be dialed for pairing.
+ * @property priorityPeers peers for the currently open group chat or pending local invites; always kept
+ *   when available in ECO mode instead of being excluded by the 3-neighbour ring cap.
+ * @property discoverForPendingInvite true while a local group invite is waiting for a nearby group
+ *   member (`PENDING_CONTACT` / `INVALID`), allowing ECO to dial discovered peers to attempt proof.
  */
 public class LinkView(
     public val available: Set<String>,
@@ -16,6 +20,8 @@ public class LinkView(
     public val activity: Map<String, LinkActivity>,
     public val busy: Set<String>,
     public val nearbyOpen: Boolean,
+    public val priorityPeers: Set<String> = emptySet(),
+    public val discoverForPendingInvite: Boolean = false,
 )
 
 /**
@@ -65,7 +71,7 @@ public object EcoLinkSelector {
         return out
     }
 
-    /** The peers ECO wants a session with right now: rules 1–4 above. Never contains [localDeviceId]. */
+    /** The peers ECO wants a session with right now: rules 1–4 above plus active priority/invite targets. Never contains [localDeviceId]. */
     public fun wanted(localDeviceId: String, view: LinkView): Set<String> {
         val out = HashSet<String>()
         out += neighbours(localDeviceId, view.contacts.filterTo(HashSet()) { it in view.available })
@@ -73,7 +79,10 @@ public object EcoLinkSelector {
             if (activity.userIdleMs < ConnectionModePolicy.ECO_ACTIVE_WINDOW_MS) out += peer
         }
         out += view.busy
-        if (view.nearbyOpen) view.available.filterTo(out) { it !in view.contacts }
+        view.priorityPeers.filterTo(out) { it in view.available }
+        if (view.nearbyOpen || view.discoverForPendingInvite) {
+            view.available.filterTo(out) { it !in view.contacts }
+        }
         out -= localDeviceId
         return out
     }

@@ -29,10 +29,11 @@ internal data class PresenceSnapshot(
      */
     val reachable: Set<String> = emptySet(),
     /**
-     * Peer ids the organisation hub reports as online (a live relay session there), in neither set
-     * above. The peer is reachable — the hub is holding its socket — so the header may say "Online"
-     * and name the relay as the transport; it is disjoint from [reachable] (which claims no
-     * transport at all).
+     * Peer ids the organisation hub reports as online (a live relay session there), in neither
+     * [online] nor [connecting]. The peer is reachable through the hub relay even without a direct
+     * LAN session. Note that a peer may appear in BOTH [reachable] (seen locally on LAN) and
+     * [hubOnline] (holding a hub relay socket): 1:1 headers prefer [hubOnline], while group chats
+     * and Hub reachability checks inspect [reachable] to see that a local LAN path is available.
      */
     val hubOnline: Set<String> = emptySet(),
     /**
@@ -55,13 +56,15 @@ internal fun Flow<PresenceSnapshot>.withReachable(reachablePeerIds: Flow<Set<Str
  *
  * Presentation only, like the grace and the discovery set: a send still goes through the hub only
  * when the hub actually carries it (`HubChatBridge`), so a stale "Online" here can never invent a
- * delivery. A hub-online peer leaves [PresenceSnapshot.reachable], because the hub *is* a named
- * transport for it and "seen by discovery, no link" would understate what we know.
+ * delivery. Local LAN [PresenceSnapshot.reachable] is preserved alongside [PresenceSnapshot.hubOnline]
+ * so group headers and Hub peer reachability do not lose LAN availability while a colleague also
+ * keeps a Hub socket; 1:1 [directLinkUi] still evaluates [PresenceSnapshot.hubOnline] ahead of
+ * [PresenceSnapshot.reachable].
  */
 internal fun Flow<PresenceSnapshot>.withHubOnline(hubOnlinePeerIds: Flow<Set<String>>): Flow<PresenceSnapshot> =
     combine(this, hubOnlinePeerIds.distinctUntilChanged()) { snapshot, reported ->
         val online = reported - snapshot.online - snapshot.connecting
-        snapshot.copy(reachable = snapshot.reachable - reported, hubOnline = online)
+        snapshot.copy(hubOnline = online)
     }.distinctUntilChanged()
 
 /**

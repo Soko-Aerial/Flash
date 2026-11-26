@@ -82,6 +82,11 @@ public class GroupFileSender(
         sizeBytes: Long,
         recipients: List<String>,
     ) -> String?)? = null,
+    /**
+     * Optional bounded LAN dial-on-demand hook invoked before reading [peerFeatures] when a member
+     * does not currently have a live session, avoiding premature fallback to legacy push or Hub.
+     */
+    private val ensureSession: (suspend (peerId: String) -> Boolean)? = null,
 ) {
     public constructor(
         localDeviceId: () -> String,
@@ -166,7 +171,11 @@ public class GroupFileSender(
         val unreached = mutableListOf<String>()
         for (member in members) {
             val recipientTransferId = idFactory()
-            val features = peerFeatures?.invoke(member.id).orEmpty()
+            var features = peerFeatures?.invoke(member.id).orEmpty()
+            if (features.isEmpty() && ensureSession != null) {
+                ensureSession.invoke(member.id)
+                features = peerFeatures?.invoke(member.id).orEmpty()
+            }
             val useSwarmForPeer = swarmOrigin != null && "sw1" in features
             // Whole-file route ownership binds the wire ID to one recipient.
             val wireFileId = swarmWireFileId?.takeIf { useSwarmForPeer } ?: idFactory()

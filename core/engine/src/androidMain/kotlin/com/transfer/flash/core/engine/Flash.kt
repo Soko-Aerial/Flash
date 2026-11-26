@@ -28,6 +28,7 @@ import com.transfer.flash.core.messaging.protocol.ChatTextFrameCodec
 import com.transfer.flash.core.security.crypto.E2eFrameCodec
 import com.transfer.flash.core.messaging.protocol.DirectMessageActionCodec
 import com.transfer.flash.core.messaging.protocol.GroupFrameCodec
+import com.transfer.flash.core.messaging.protocol.GroupWireFrame
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.network.bridge.DiscoveryRouteBinder
 import com.transfer.flash.core.network.mode.ConnectionModeController
@@ -250,6 +251,20 @@ private class Wiring(
     private fun connectionPolicy(engine: CompositeDiscovery): ConnectionModePolicy =
         ConnectionModePolicy.of(engine.discoveryMode.value, FlashPerformanceMode.HIGH)
 
+    private suspend fun dialPeerHint(
+        network: WsFlashNetwork,
+        peerId: String,
+        hint: String,
+    ): Boolean {
+        if (network.hasLiveSession(peerId)) return true
+        val sep = hint.lastIndexOf(':')
+        val host = if (sep > 0) hint.substring(0, sep) else hint
+        val port = (if (sep > 0) hint.substring(sep + 1).toIntOrNull() else null)
+            ?: com.transfer.flash.core.network.ws.WsTransferServer.PREFERRED_PORT
+        val res = network.connectManual(host, port, peerId)
+        return res is FlashResult.Success || network.hasLiveSession(peerId)
+    }
+
     fun build(): FlashEngine {
         val stored = AndroidPreferencesIdentityStore(appContext).getIdentity()
         val identity = FlashAdvertisedIdentity(
@@ -308,6 +323,8 @@ private class Wiring(
         var networkRestartJob: Job? = null
         var currentFriendlyName = identity.friendlyName
         var currentIdentity = identity
+        var presenceChat: RealFlashChatRepository? = null
+        var autoConnectorRef: AutoConnector? = null
         val networkImpl = WsFlashNetwork(
             context = appContext,
             localDeviceId = localId,
@@ -323,12 +340,15 @@ private class Wiring(
             }
         }, // cv1 = FEATURE_VIDEO_UPGRADE (ADR-078); pr1 = PAIR_REVOKE (ADR-351)
             onUsableNetwork = {
+                presenceChat?.onNetworkChanged()
                 networkRestartJob?.cancel()
                 networkRestartJob = scope.launch {
                     engine.restartDiscovery()
                     if (boundServerPort > 0) {
                         engine.startAdvertising(boundServerPort)
                     }
+                    modeRef?.refresh()
+                    autoConnectorRef?.sweepNow()
                 }
             },
         )
@@ -404,7 +424,6 @@ private class Wiring(
         transferRef = transferImpl
         // PC4 (ADR-046): presence sharing, the same wiring as the app holder. Built before the
         // repository, whose Online set it feeds; the repository is handed back for group rosters.
-        var presenceChat: RealFlashChatRepository? = null
         val presence = PresenceExchange(
             scope = scope,
             localDeviceId = localId,
@@ -443,16 +462,28 @@ private class Wiring(
             policy = { connectionPolicy(engine) },
             snapshot = {
                 val sessions = networkImpl.activeSessions.value.keys.mapTo(HashSet()) { it.value }
+                val openGroupPeers = (presenceChat?.conversationState?.value
+                    ?.takeIf { it.header.isGroup }
+                    ?.members
+                    ?.mapTo(HashSet()) { it.id }
+                    .orEmpty()) - localId
+                val pendingInvites = runCatching { db.groupInviteDao().getAll() }
+                    .getOrDefault(emptyList())
+                    .filter { it.state == "PENDING_CONTACT" || it.state == "PENDING_APPROVAL" || it.state == "INVALID" }
+                val pendingInviterIds = pendingInvites.mapTo(HashSet()) { it.inviterId }
                 LinkView(
                     available = engine.discoveredEndpoints.value.mapTo(HashSet()) { it.deviceId.value } +
                         presence.reachablePeerIds.value + sessions,
                     contacts = trustStore.getTrustedPeers().keys.mapTo(HashSet()) { it.value } +
                         presenceChat?.activeGroupRosters().orEmpty().flatten() +
-                        presenceChat?.orgDialCandidates().orEmpty(),
+                        presenceChat?.orgDialCandidates().orEmpty() +
+                        pendingInviterIds,
                     activity = networkImpl.linkActivity(),
                     busy = (facade as? DefaultFlashEngine)?.busyCallPeerIds().orEmpty(),
                     // No Nearby screen of its own: a consumer pairs through its own UI.
                     nearbyOpen = false,
+                    priorityPeers = openGroupPeers + pendingInviterIds,
+                    discoverForPendingInvite = pendingInvites.any { it.state == "PENDING_CONTACT" || it.state == "INVALID" },
                 )
             },
             send = { peerId, text ->
@@ -517,6 +548,7 @@ private class Wiring(
             allowed = { modes.dialFilter.value },
             log = { Log.i(TAG, it) },
         )
+        autoConnectorRef = autoConnector
         val verifier = com.transfer.flash.core.security.enterprise.FlashCryptoEcdsaVerifier(crypto)
         val hubRevocations = HubRevocationCache(
             directory = File(appContext.noBackupFilesDir, "hub-revocations").path,
@@ -630,6 +662,9 @@ private class Wiring(
                 sendChatFrame(networkImpl, targetDeviceId, wireFrame)
             },
             groupTransportSink = { targetDeviceId, wireFrame ->
+                if (wireFrame !is GroupWireFrame.Receipt && wireFrame !is GroupWireFrame.Read) {
+                    autoConnector.ensureSession(targetDeviceId)
+                }
                 val session = networkImpl.activeSessions.value[FlashDeviceId(targetDeviceId)] as? WsSession
                 if (session == null) {
                     Log.w(TAG, "Group frame dropped: no active session for $targetDeviceId")
@@ -655,15 +690,14 @@ private class Wiring(
                     emptyList()
                 }
             },
+            onConnectPeerHint = { peerId, hint ->
+                modes.refresh()
+                dialPeerHint(networkImpl, peerId, hint)
+            },
             onConnectPeerWithHints = { peerId, hints ->
+                modes.refresh()
                 for (hint in hints) {
-                    if (networkImpl.hasLiveSession(peerId)) break
-                    val parts = hint.split(":")
-                    val host = parts[0]
-                    val port = parts.getOrNull(1)?.toIntOrNull()
-                        ?: com.transfer.flash.core.network.ws.WsTransferServer.PREFERRED_PORT
-                    val res = networkImpl.connectManual(host, port, peerId)
-                    if (res is com.transfer.flash.core.common.result.FlashResult.Success) break
+                    if (dialPeerHint(networkImpl, peerId, hint)) break
                 }
             },
         )
@@ -914,7 +948,14 @@ private class Wiring(
             remembered.start()
             autoConnector.start(edges = merge(engine.discoveredEndpoints, presence.tips, modes.dialFilter, remembered.changes))
             presence.start(edges = merge(networkImpl.activeSessions, engine.discoveredEndpoints, engine.discoveryMode))
-            modes.start(edges = merge(engine.discoveryMode, networkImpl.activeSessions, engine.discoveredEndpoints))
+            modes.start(
+                edges = merge(
+                    engine.discoveryMode,
+                    networkImpl.activeSessions,
+                    engine.discoveredEndpoints,
+                    chatImpl.conversationState.map { it.header.isGroup to it.members.map { m -> m.id } }.distinctUntilChanged(),
+                ),
+            )
         }
 
         val facade = DefaultFlashEngine(

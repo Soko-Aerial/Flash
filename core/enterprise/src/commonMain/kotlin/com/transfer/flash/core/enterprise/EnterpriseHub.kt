@@ -113,6 +113,8 @@ public class EnterpriseHub(
     private val callIceRetryInitialMs: Long = 2_000L,
     /** Maximum retry backoff when `/api/v1/calls/ice-config` stays unavailable or disabled. */
     private val callIceRetryMaxMs: Long = 60_000L,
+    /** Consecutive unreadable Hub presence polls before clearing cached [hubOnlinePeerIds]. */
+    private val maxConsecutivePresenceFailures: Int = DEFAULT_MAX_PRESENCE_FAILURES,
 ) {
     public val session: HubSession = if (reauthJitterMs == null) {
         HubSession(httpClient, { trustStore.credentials.value }, crypto, trustStore, ioDispatcher, clock, allowCleartext)
@@ -313,17 +315,30 @@ public class EnterpriseHub(
     }
 
     /**
-     * Keeps [hubOnlinePeerIds] fresh: ask the hub, keep the previous answer when the round fails, sleep, repeat. Stops
-     * while unenrolled (and clears, so a signed-out device claims nobody is online through an organisation it left).
+     * Keeps [hubOnlinePeerIds] fresh: ask the hub, tolerate brief transient failures without blinking
+     * colleagues offline, and clear stale Hub presence after [maxConsecutivePresenceFailures]
+     * consecutive failed rounds. Stops while unenrolled (and clears, so a signed-out device claims
+     * nobody is online through an organisation it left).
      */
     private suspend fun pollHubPresence() {
+        var consecutiveFailures = 0
+        val failureLimit = maxConsecutivePresenceFailures.coerceAtLeast(1)
         while (currentCoroutineContext().isActive) {
             val credentials = trustStore.credentials.value
             if (credentials == null) {
+                consecutiveFailures = 0
                 if (hubOnline.value.isNotEmpty()) hubOnline.value = emptySet()
             } else {
                 val ids = hubOnlineDeviceIds(directory, credentials.hubUrl)
-                if (ids != null && ids != hubOnline.value) hubOnline.value = ids
+                if (ids != null) {
+                    consecutiveFailures = 0
+                    if (ids != hubOnline.value) hubOnline.value = ids
+                } else {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= failureLimit && hubOnline.value.isNotEmpty()) {
+                        hubOnline.value = emptySet()
+                    }
+                }
                 // ADR-229: path selection now prefers the radio over a mailbox deposit, so a log has to show
                 // whether the hub named anybody online at all (it does not say so anywhere else).
                 FlashProbe.emit(
@@ -573,6 +588,11 @@ public class EnterpriseHub(
                 nowMs = clock(),
             ),
         )
+    }
+
+    public companion object {
+        /** Clears cached [hubOnlinePeerIds] after two consecutive unreadable Hub presence polls. */
+        public const val DEFAULT_MAX_PRESENCE_FAILURES: Int = 2
     }
 }
 

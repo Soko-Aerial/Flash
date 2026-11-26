@@ -44,6 +44,7 @@ import com.transfer.flash.core.security.crypto.E2eFrameCodec
 import com.transfer.flash.core.messaging.protocol.DirectChatFamily
 import com.transfer.flash.core.messaging.protocol.DirectMessageActionCodec
 import com.transfer.flash.core.messaging.protocol.GroupFrameCodec
+import com.transfer.flash.core.messaging.protocol.GroupWireFrame
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.ptt.floor.PttFloorState
 import com.transfer.flash.core.ptt.protocol.PttAudioFrame
@@ -900,8 +901,23 @@ public class DesktopEngine(
             autoConnector?.sweepNow()
             presenceExchange?.refresh()
             modeController?.refresh()
+            (chats as? RealFlashChatRepository)?.onNetworkChanged()
         }
         return true
+    }
+
+    private suspend fun dialPeerHint(
+        network: JvmWsFlashNetwork,
+        peerId: String,
+        hint: String,
+    ): Boolean {
+        if (network.hasLiveSession(peerId)) return true
+        val sep = hint.lastIndexOf(':')
+        val host = if (sep > 0) hint.substring(0, sep) else hint
+        val port = (if (sep > 0) hint.substring(sep + 1).toIntOrNull() else null)
+            ?: WsTransferServer.PREFERRED_PORT
+        val res = network.connectManual(host, port, peerId)
+        return res is FlashResult.Success || network.hasLiveSession(peerId)
     }
 
     /**
@@ -1556,15 +1572,27 @@ public class DesktopEngine(
             policy = ::connectionPolicy,
             snapshot = {
                 val sessions = network.activeSessions.value.keys.mapTo(HashSet()) { it.value }
+                val openGroupPeers = (chatImpl?.conversationState?.value
+                    ?.takeIf { it.header.isGroup }
+                    ?.members
+                    ?.mapTo(HashSet()) { it.id }
+                    .orEmpty()) - localId
+                val pendingInvites = runCatching { db?.groupInviteDao()?.getAll().orEmpty() }
+                    .getOrDefault(emptyList())
+                    .filter { it.state == "PENDING_CONTACT" || it.state == "PENDING_APPROVAL" || it.state == "INVALID" }
+                val pendingInviterIds = pendingInvites.mapTo(HashSet()) { it.inviterId }
                 LinkView(
                     available = discovery.discoveredEndpoints.value.mapTo(HashSet()) { it.deviceId.value } +
                         presence.reachablePeerIds.value + sessions,
                     contacts = trustStore.getTrustedPeers().keys.mapTo(HashSet()) { it.value } +
                         chatImpl?.activeGroupRosters().orEmpty().flatten() +
-                        chatImpl?.orgDialCandidates().orEmpty(),
+                        chatImpl?.orgDialCandidates().orEmpty() +
+                        pendingInviterIds,
                     activity = network.linkActivity(),
                     busy = callsImpl?.activeCall?.value?.busyPeerIds.orEmpty(),
                     nearbyOpen = _nearbyVisible.value,
+                    priorityPeers = openGroupPeers + pendingInviterIds,
+                    discoverForPendingInvite = pendingInvites.any { it.state == "PENDING_CONTACT" || it.state == "INVALID" },
                 )
             },
             send = { peerId, text ->
@@ -1877,6 +1905,9 @@ public class DesktopEngine(
                     sendChatFrame(network, targetDeviceId, wireFrame)
                 },
                 groupTransportSink = { targetDeviceId, wireFrame ->
+                    if (wireFrame !is GroupWireFrame.Receipt && wireFrame !is GroupWireFrame.Read) {
+                        autoConnector?.ensureSession(targetDeviceId)
+                    }
                     val session = network.activeSessions.value[FlashDeviceId(targetDeviceId)] as? WsSession
                     if (session == null) {
                         FlashLog.w(TAG_WS, "Group frame dropped: no active session for $targetDeviceId")
@@ -1903,14 +1934,14 @@ public class DesktopEngine(
                         emptyList()
                     }
                 },
+                onConnectPeerHint = { peerId, hint ->
+                    modeController?.refresh()
+                    dialPeerHint(network, peerId, hint)
+                },
                 onConnectPeerWithHints = { peerId, hints ->
+                    modeController?.refresh()
                     for (hint in hints) {
-                        if (network.hasLiveSession(peerId)) break
-                        val parts = hint.split(":")
-                        val host = parts[0]
-                        val port = parts.getOrNull(1)?.toIntOrNull() ?: 4433
-                        val res = network.connectManual(host, port, peerId)
-                        if (res is com.transfer.flash.core.common.result.FlashResult.Success) break
+                        if (dialPeerHint(network, peerId, hint)) break
                     }
                 },
                 onInboundTextMessage = { conversationId, senderName, text ->
@@ -2380,7 +2411,14 @@ public class DesktopEngine(
         presence.start(edges = merge(network.activeSessions, discovery.discoveredEndpoints, discovery.discoveryMode, _discoveryMode))
         // `_settings` wakes it on a performance-tier change too; the controller acts only when the
         // resulting policy actually differs.
-        modes.start(edges = merge(_discoveryMode, _settings, network.activeSessions, discovery.discoveredEndpoints, _nearbyVisible))
+        val modeBaseEdges = merge(_discoveryMode, _settings, network.activeSessions, discovery.discoveredEndpoints, _nearbyVisible)
+        val modeEdges = chatImpl?.let { chat ->
+            merge(
+                modeBaseEdges,
+                chat.conversationState.map { it.header.isGroup to it.members.map { m -> m.id } }.distinctUntilChanged(),
+            )
+        } ?: modeBaseEdges
+        modes.start(edges = modeEdges)
         boot("dial triggers armed (discovery edge + ${AutoConnector.DEFAULT_SWEEP_INTERVAL_MS}ms sweep)")
 
         // The endpoint roster itself: which device id each discovered row carries, and at which

@@ -15,7 +15,9 @@ class EcoLinkSelectorTest {
         activity: Map<String, LinkActivity> = emptyMap(),
         busy: Set<String> = emptySet(),
         nearbyOpen: Boolean = false,
-    ) = LinkView(available, contacts, activity, busy, nearbyOpen)
+        priorityPeers: Set<String> = emptySet(),
+        discoverForPendingInvite: Boolean = false,
+    ) = LinkView(available, contacts, activity, busy, nearbyOpen, priorityPeers, discoverForPendingInvite)
 
     @Test
     fun `neighbours are the nearest successors and predecessors on the sorted ring`() {
@@ -104,5 +106,37 @@ class EcoLinkSelectorTest {
         // A neighbour is never parked, however idle.
         val n = neighbours.first()
         assertEquals(emptySet(), EcoLinkSelector.parkCandidates("p0", view(contacts, contacts, mapOf(n to idle))))
+    }
+
+    @Test
+    fun `priorityPeers keep open group members and pending inviters beyond the neighbour cap`() {
+        val roster = (1..10).map { "m" + it.toString().padStart(2, '0') }.toSet()
+        val groupChatMembers = setOf("m05", "m06", "m07")
+        val pendingInviter = "stranger-inviter"
+        val v = view(
+            available = (roster - "m01") + pendingInviter,
+            contacts = roster,
+            priorityPeers = groupChatMembers + pendingInviter,
+        )
+
+        val wanted = EcoLinkSelector.wanted("m01", v)
+
+        assertTrue(wanted.containsAll(groupChatMembers), "open group members must bypass 3-neighbour cap: $wanted")
+        assertTrue(pendingInviter in wanted, "pending inviter must be dialed even if unpaired: $wanted")
+        assertTrue(wanted.size > ConnectionModePolicy.ECO_NEIGHBOURS)
+    }
+
+    @Test
+    fun `discoverForPendingInvite allows dialing unpaired nearby members even with Nearby closed`() {
+        val v = view(
+            available = setOf("group-member-b", "paired-a"),
+            contacts = setOf("paired-a"),
+            nearbyOpen = false,
+            discoverForPendingInvite = true,
+        )
+
+        val wanted = EcoLinkSelector.wanted("self", v)
+
+        assertEquals(setOf("paired-a", "group-member-b"), wanted)
     }
 }

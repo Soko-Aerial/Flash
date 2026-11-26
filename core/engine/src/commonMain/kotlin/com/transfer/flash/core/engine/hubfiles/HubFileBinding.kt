@@ -515,6 +515,11 @@ public class HubFileBinding(
 
     private suspend fun tryHandoverOutToLan(transferId: String): Boolean {
         val row = dao.get(transferId) ?: return false
+        // Group uploads (claimGroup, ADR-217) intentionally stay on the Hub route here:
+        // claimGroup stores `peerId = groupId` and a comma-separated recipient list for the subset of
+        // members that lacked a LAN link, whereas resumeHubSendOnLan assumes a single 1:1 `peerId`.
+        // Local group members must therefore be dialed before claimGroup (via GroupFileSender /
+        // groupTransportSink dial-on-demand).
         if (row.direction != HubFileStates.OUT || row.groupId != null) return false
         if (row.state != HubFileStates.UPLOADING && row.state != HubFileStates.FAILED) return false
         if (!isDirectlyReachable(row.peerId)) return false

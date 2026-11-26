@@ -21,6 +21,8 @@ class ConnectionModeControllerTest {
         var activity: Map<String, LinkActivity> = emptyMap()
         var busy: Set<String> = emptySet()
         var nearbyOpen = false
+        var priorityPeers: Set<String> = emptySet()
+        var discoverForPendingInvite = false
         /** Answers link frames; false models an old client that drops the prefix. */
         var understandsLink = true
         val released = ArrayList<String>()
@@ -30,7 +32,15 @@ class ConnectionModeControllerTest {
         val logs = ArrayList<String>()
         lateinit var controller: ConnectionModeController
 
-        fun view() = LinkView(available, contacts, activity, busy, nearbyOpen)
+        fun view() = LinkView(
+            available = available,
+            contacts = contacts,
+            activity = activity,
+            busy = busy,
+            nearbyOpen = nearbyOpen,
+            priorityPeers = priorityPeers,
+            discoverForPendingInvite = discoverForPendingInvite,
+        )
     }
 
     private val idleMs = ConnectionModePolicy.ECO_IDLE_PARK_MS
@@ -279,5 +289,23 @@ class ConnectionModeControllerTest {
         assertNull(LinkCodec.decode("FLASH_LINK v=2 t=park"))
         assertNull(LinkCodec.decode("FLASH_LINK v=1 t=close"))
         assertNull(LinkCodec.decode("FLASH_MSG v=1 t=park"))
+    }
+
+    @Test
+    fun `ECO includes open group priorityPeers and unpaired invite discovery targets`() = runTest {
+        val h = Host("a", ConnectionStrategy.ECO).apply {
+            contacts = setOf("b", "c", "d", "e", "f")
+            available = contacts + "nearby-member"
+        }
+        wire(h)
+        runCurrent()
+        assertEquals(setOf("b", "f", "c"), h.controller.dialFilter.value)
+
+        // Opening a group with non-neighbour member "d" and pending invite elevates both into dialFilter.
+        h.priorityPeers = setOf("d")
+        h.discoverForPendingInvite = true
+        h.controller.refresh()
+        runCurrent()
+        assertEquals(setOf("b", "f", "c", "d", "nearby-member"), h.controller.dialFilter.value)
     }
 }

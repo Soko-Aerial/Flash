@@ -171,4 +171,63 @@ class GroupFileSenderTest {
         assertEquals(800L, groupAttachment.voiceDurationMs)
         assertEquals(listOf(2, 5), groupAttachment.voiceAmplitudes)
     }
+
+    @Test
+    @OptIn(FlashInternalApi::class)
+    fun `ensureSession dials un-sessioned member before reading peerFeatures so swarm succeeds without hub fallback`() = runTest {
+        val dialed = mutableListOf<String>()
+        val hubCalls = mutableListOf<List<String>>()
+        val announcedSwarm = mutableListOf<Pair<String, Int?>>()
+        var peerConnected = false
+
+        val members = listOf(
+            FlashGroupMemberUi(id = "self", name = "Me", initials = "M", role = FlashMemberRole.Owner),
+            FlashGroupMemberUi(id = "peer-local", name = "Alice", initials = "A", role = FlashMemberRole.Member),
+        )
+        val manifest = com.transfer.flash.core.swarm.model.ManifestBuilder(
+            com.transfer.flash.core.swarm.model.PieceMath.MIN_PIECE_SIZE,
+        ).apply {
+            addBlock(ByteArray(1024 * 1024) { 1 })
+        }.build()
+
+        var idCounter = 1
+        val sender = GroupFileSender(
+            localDeviceId = { "self" },
+            groupMembers = { members },
+            deviceFor = { memberId, memberName ->
+                FlashDevice(FlashDeviceId(memberId), memberName, FlashTransportType.LAN)
+            },
+            announce = { _, recipientId, _, _, _, _, _, _, _, _, swarm, _ ->
+                announcedSwarm += recipientId to swarm
+                peerConnected
+            },
+            sendFile = { _, _, _, _, _, _ -> },
+            sendGroupAttachment = { _, _, _, _, _, _, _, _, _ -> },
+            idFactory = { "id-${idCounter++}" },
+            isV2Group = { true },
+            peerFeatures = { peerId -> if (peerConnected && peerId == "peer-local") setOf("sw1") else emptySet() },
+            prepareSwarmOrigin = { _, _, _, _, _, _ -> manifest to "sig" },
+            hubGroupFile = { _, _, _, _, _, _, recipients ->
+                hubCalls += recipients
+                "hub-1"
+            },
+            ensureSession = { peerId ->
+                dialed += peerId
+                peerConnected = true
+                true
+            },
+        )
+
+        sender.send(
+            groupId = "group-1",
+            uri = "content://file/big.bin",
+            displayName = "big.bin",
+            sizeBytes = 1024L * 1024L,
+            mimeType = "application/octet-stream",
+        )
+
+        assertEquals(listOf("peer-local"), dialed)
+        assertEquals(listOf("peer-local" to (1 as Int?)), announcedSwarm)
+        assertTrue(hubCalls.isEmpty(), "locally dialed peer must not fall back to Hub: $hubCalls")
+    }
 }

@@ -435,4 +435,97 @@ class EnterpriseHubTest {
         scope.advanceTimeBy(100L)
         scope.runCurrent()
     }
+
+    @Test
+    fun hubPresenceToleratesOneTransientFailureAndClearsAfterConsecutiveFailures() = hubTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(dispatcher)
+        val org = TestOrg()
+        val device = TestCrypto()
+        val fake = FakeHub()
+        var now = TestOrg.T0
+        val transport = ScriptedRelayTransport { now }
+        var pollRound = 0
+
+        fake.on("GET", FakeHub.CHALLENGE) { HttpStatusCode.OK to FakeHub.challenge(org.fingerprint) }
+        fake.on("POST", FakeHub.VERIFY) { HttpStatusCode.OK to FakeHub.verified("dev-1", "tok-1") }
+        fake.on("GET", HubContract.PATH_DIRECTORY_PEOPLE) {
+            pollRound++
+            when (pollRound) {
+                1, 5 -> HttpStatusCode.OK to HubRestCodec.encode(
+                    com.transfer.flash.core.hubprotocol.rest.PeoplePageDto(
+                        people = listOf(
+                            com.transfer.flash.core.hubprotocol.rest.PersonDto(
+                                deviceId = "colleague-1",
+                                displayName = "Alice",
+                                departmentId = "",
+                                departmentName = "",
+                                role = "member",
+                                online = true,
+                            ),
+                        ),
+                        nextCursor = null,
+                    ),
+                )
+                else -> HttpStatusCode.ServiceUnavailable to """{"code":"ERR_INTERNAL","message":"down"}"""
+            }
+        }
+
+        val store = MemoryEnterpriseTrustStore()
+        store.saveCredentials(org.credentialsFor("dev-1", device, validTo = TestOrg.T0 + 30 * TestOrg.DAY))
+        val hub = EnterpriseHub(
+            deviceId = "dev-1",
+            friendlyName = "Phone",
+            crypto = device,
+            trustStore = store,
+            scope = scope,
+            httpClient = fake.client(),
+            clock = { now },
+            ioDispatcher = dispatcher,
+            reauthJitterMs = { 0L },
+            relayFactory = { idp ->
+                FlashRelayClient(
+                    deviceId = "dev-1",
+                    friendlyName = "Phone",
+                    hubUrl = "",
+                    identityProvider = idp,
+                    transport = transport,
+                    timeSource = object : FlashTimeSource { override fun nowMs(): Long = now },
+                    ioDispatcher = dispatcher,
+                    scope = CoroutineScope(dispatcher),
+                    jitter = { it },
+                )
+            },
+            hubPresencePollMs = 1_000L,
+            tickMs = 60_000L,
+            maxConsecutivePresenceFailures = 2,
+        )
+
+        hub.start()
+        runCurrent()
+        // Round 1 succeeds -> colleague-1 reported online
+        assertEquals(setOf("colleague-1"), hub.hubOnlinePeerIds.value)
+
+        // Round 2 fails transiently (failure 1 < 2) -> retained to avoid blinking
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(setOf("colleague-1"), hub.hubOnlinePeerIds.value)
+
+        // Round 3 fails consecutively (failure 2 >= 2) -> cleared instead of stuck on Relayed forever
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(emptySet(), hub.hubOnlinePeerIds.value)
+
+        // Round 4 also fails -> stays cleared; Round 5 succeeds -> recovers
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(emptySet(), hub.hubOnlinePeerIds.value)
+
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(setOf("colleague-1"), hub.hubOnlinePeerIds.value)
+
+        hub.shutdown()
+        scope.cancel()
+    }
 }

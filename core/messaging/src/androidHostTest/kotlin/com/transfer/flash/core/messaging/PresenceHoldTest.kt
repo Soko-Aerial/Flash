@@ -146,22 +146,25 @@ class PresenceHoldTest {
         }
 
         awaitUntil(seen) { it.hubOnline == setOf("peer", "remote") }
-        // "Seen by discovery, no link" would understate what we know: the hub named a transport.
-        assertTrue("a hub-online peer must leave reachable: ${seen.last()}", seen.last().reachable.isEmpty())
+        // Local LAN reachability stays visible alongside hub presence so group headers know
+        // LAN recovery is possible, while 1:1 directLinkUi still names the relay ahead of discovery.
+        assertEquals(setOf("peer"), seen.last().reachable)
+        val direct = directLinkUi("peer", seen.last(), typingNames = emptyList())
+        assertEquals(com.transfer.flash.core.common.model.FlashPeerPresence.Online, direct.presence)
+        assertEquals(com.transfer.flash.core.messaging.model.FlashNetworkTransport.Relay, direct.transport)
 
         // The same peer with a live LAN session is Online on the LAN path, not on the hub path.
         sessions.value = setOf("peer")
-        awaitUntil(seen) { it.online == setOf("peer") && it.hubOnline == setOf("remote") }
+        awaitUntil(seen) { it.online == setOf("peer") && it.hubOnline == setOf("remote") && it.reachable.isEmpty() }
 
         // The hub goes quiet: the peer that was only hub-online is no longer claimed.
         reported.value = emptySet()
         awaitUntil(seen) { it.hubOnline.isEmpty() && it.online == setOf("peer") }
 
-        // No snapshot ever claims the same peer on two paths at once.
+        // No snapshot ever claims the same peer has both a live LAN session and hub-only presence.
         synchronized(seen) {
             seen.forEach {
                 assertTrue("paths must be disjoint: $it", (it.online intersect it.hubOnline).isEmpty())
-                assertTrue("paths must be disjoint: $it", (it.reachable intersect it.hubOnline).isEmpty())
             }
         }
         collector.cancel()
