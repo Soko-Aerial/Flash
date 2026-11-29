@@ -6,6 +6,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,7 +31,9 @@ import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashMotion
 import com.shepeliev.webrtckmp.WebRtc
 import dev.onvoid.webrtc.logging.Logging
+import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.TrayState
 import androidx.compose.ui.window.rememberTrayState
 import com.transfer.flash.ui.navigation.FlashDestination
 import com.transfer.flash.ui.navigation.FlashNavigationState
@@ -207,19 +210,15 @@ public fun main(args: Array<String> = emptyArray()) {
 
     val trayState = rememberTrayState()
     val ready by engine.ready.collectAsState()
-    val activationInvite by SingleInstanceController.invites.collectAsState()
-    val activationInviteError by SingleInstanceController.inviteErrors.collectAsState()
-    LaunchedEffect(activationInvite, activationInviteError) {
-        if (activationInvite != null || activationInviteError != null) {
-            launchSplash.skip()
-            launchSplash.finish()
-            bringWindowToFront()
-        }
-    }
+    DesktopMainActivationEffect(
+        launchSplash = launchSplash,
+        onBringWindowToFront = ::bringWindowToFront,
+    )
     val enterpriseCredentials by engine.enterpriseTrustStore.credentials.collectAsState()
     val desktopSettings by engine.settings.collectAsState()
-    val toastCards by notificationManager.toastCards.collectAsState()
     var toastActionError by remember { mutableStateOf<String?>(null) }
+    // OPT-O24-08: Cross-platform OS reduce-motion probe (Windows SPI, Linux GNOME/KDE, macOS defaults)
+    // collected off the UI thread.
     val osReduceMotion by DesktopOsReduceMotion.preferences.collectAsState(initial = false)
     var trayNavTick by remember { mutableStateOf(0) }
 
@@ -238,74 +237,33 @@ public fun main(args: Array<String> = emptyArray()) {
         BitmapPainter(DesktopTaskbarBadgeManager.renderIcon(64, badgeCount = 0).toComposeImageBitmap())
     }
 
-    // System Tray
+    // System Tray (scoped in its own composable so discoveryMode updates do not recompose the window)
     if (SystemTray.isSupported()) {
-        val currentMode by engine.discoveryMode.collectAsState()
-        val modeLabel = FlashSettingsMath.discoveryModeShortLabel(currentMode.name)
-        val trayTooltip = if (ready) "Flash - Online ($modeLabel)" else "Flash - Connecting..."
-        val trayNavItems = desktopTrayNavItems(nav.hubEnrolled)
-
-        Tray(
-            icon = appIconPainter,
-            state = trayState,
-            tooltip = trayTooltip,
-            onAction = {
-                bringWindowToFront()
-            },
-            menu = {
-                Item(
-                    text = if (isWindowVisible) "Hide Flash" else "Open Flash",
-                    onClick = {
-                        if (isWindowVisible) {
-                            isWindowVisible = false
-                        } else {
-                            bringWindowToFront()
-                        }
-                    },
-                )
-                Separator()
-                CheckboxItem(
-                    text = "Discoverable",
-                    checked = currentMode != FlashDiscoveryMode.GHOST,
-                    onCheckedChange = { isDiscoverable ->
-                        engine.setDiscoveryMode(
-                            if (isDiscoverable) FlashDiscoveryMode.STANDARD else FlashDiscoveryMode.GHOST
-                        )
-                    },
-                )
-                Item(
-                    text = "Mode: $modeLabel (Switch)",
-                    onClick = {
-                        val next = when (currentMode) {
-                            FlashDiscoveryMode.STANDARD -> FlashDiscoveryMode.GHOST
-                            FlashDiscoveryMode.GHOST -> FlashDiscoveryMode.ECO
-                            FlashDiscoveryMode.ECO -> FlashDiscoveryMode.BOOST
-                            FlashDiscoveryMode.BOOST, FlashDiscoveryMode.RECEIVE_KIOSK -> FlashDiscoveryMode.STANDARD
-                        }
-                        engine.setDiscoveryMode(next)
-                    },
-                )
-                Separator()
-                trayNavItems.forEach { navItem ->
-                    Item(
-                        text = navItem.label,
-                        onClick = {
-                            bringWindowToFront()
-                            trayNavTick++
-                            if (navItem.destination == FlashDestination.Transfers) {
-                                nav.openTransfers()
-                            } else {
-                                nav.selectTab(navItem.destination)
-                            }
-                        },
-                    )
+        DesktopTrayHost(
+            engine = engine,
+            ready = ready,
+            appIconPainter = appIconPainter,
+            trayState = trayState,
+            isWindowVisible = isWindowVisible,
+            trayNavItems = desktopTrayNavItems(nav.hubEnrolled),
+            onToggleVisible = {
+                if (isWindowVisible) {
+                    isWindowVisible = false
+                } else {
+                    bringWindowToFront()
                 }
-                Separator()
-                Item(
-                    text = "Quit Flash",
-                    onClick = ::exitApplication,
-                )
             },
+            onBringToFront = ::bringWindowToFront,
+            onNavigateFromTray = { destination ->
+                bringWindowToFront()
+                trayNavTick++
+                if (destination == FlashDestination.Transfers) {
+                    nav.openTransfers()
+                } else {
+                    nav.selectTab(destination)
+                }
+            },
+            onExit = ::exitApplication,
         )
     }
 
@@ -427,60 +385,20 @@ public fun main(args: Array<String> = emptyArray()) {
     }
 
     // Phase 3: Desktop Unified Custom Notification Center and OS Balloon Retirement.
-    // All notifications (offers, completions, failures, chat pings, calls, pairing) route into DesktopTransferToastWindow.
-    run {
-        val toastDark = FlashSettingsMath.resolveDarkTheme(mode = desktopSettings.themeMode, systemDark = isSystemInDarkTheme())
-        val toastPerformance = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
-        val toastBaseDensity = androidx.compose.ui.platform.LocalDensity.current
-        val toastEffectiveDensity = remember(toastBaseDensity, desktopSettings.uiScale) {
-            androidx.compose.ui.unit.Density(
-                density = toastBaseDensity.density * desktopSettings.uiScale.coerceIn(0.75f, 1.5f),
-                fontScale = toastBaseDensity.fontScale,
-            )
-        }
-        CompositionLocalProvider(
-            androidx.compose.ui.platform.LocalDensity provides toastEffectiveDensity,
-        ) {
-            FlashMaterialTheme(darkTheme = toastDark, dynamicColor = desktopSettings.dynamicAccent) {
-                FlashTheme(
-                    darkTheme = toastDark,
-                    dynamicAccent = desktopSettings.dynamicAccent,
-                    hapticsEnabled = false,
-                    minimalChrome = toastPerformance.minimalChrome,
-                    ultraLowUi = toastPerformance.ultraLowUi,
-                    motion = rememberFlashMotion(toastPerformance.reduceMotion || osReduceMotion),
-                ) {
-                    DesktopTransferToastWindow(
-                        cards = if (desktopSettings.showNotifications) toastCards else emptyList(),
-                        appInForeground = isWindowVisible && isWindowFocused && !windowState.isMinimized,
-                        onAction = { action, card ->
-                            notificationManager.handleToastAction(
-                                action = action,
-                                card = card,
-                                onReviewPairing = { javax.swing.SwingUtilities.invokeLater { bringWindowToFront() } },
-                                onActionFailed = { error ->
-                                    javax.swing.SwingUtilities.invokeLater {
-                                        toastActionError = error
-                                        bringWindowToFront()
-                                    }
-                                },
-                                onOpenConversation = { convId ->
-                                    javax.swing.SwingUtilities.invokeLater {
-                                        isWindowVisible = true
-                                        bringWindowToFront()
-                                        nav.navigate(FlashDestination.Conversation, conversationId = convId)
-                                    }
-                                },
-                            )
-                        },
-                        onDismiss = { id ->
-                            notificationManager.dismissToast(id)
-                        },
-                    )
-                }
-            }
-        }
-    }
+    // Isolated in its own composable so toastCard emissions do not recompose the main Window or Tray.
+    DesktopToastWindowHost(
+        notificationManager = notificationManager,
+        desktopSettings = desktopSettings,
+        osReduceMotion = osReduceMotion,
+        appInForeground = isWindowVisible && isWindowFocused && !windowState.isMinimized,
+        onBringToFront = ::bringWindowToFront,
+        onActionFailed = { error -> toastActionError = error },
+        onOpenConversation = { convId ->
+            isWindowVisible = true
+            bringWindowToFront()
+            nav.navigate(FlashDestination.Conversation, conversationId = convId)
+        },
+    )
 
     // Teardown, in a `DisposableEffect` and NOT as a bare statement — this one line is why pairing
     // worked in the harness and not in the app (2026-09-14).
@@ -520,6 +438,149 @@ public fun main(args: Array<String> = emptyArray()) {
             engine.stop()
         }
     }
+    }
+}
+
+@Composable
+private fun DesktopMainActivationEffect(
+    launchSplash: FlashLaunchSplashGate,
+    onBringWindowToFront: () -> Unit,
+) {
+    val activationInvite by SingleInstanceController.invites.collectAsState()
+    val activationInviteError by SingleInstanceController.inviteErrors.collectAsState()
+    LaunchedEffect(activationInvite, activationInviteError) {
+        if (activationInvite != null || activationInviteError != null) {
+            launchSplash.skip()
+            launchSplash.finish()
+            onBringWindowToFront()
+        }
+    }
+}
+
+@Composable
+private fun ApplicationScope.DesktopTrayHost(
+    engine: DesktopEngine,
+    ready: Boolean,
+    appIconPainter: BitmapPainter,
+    trayState: TrayState,
+    isWindowVisible: Boolean,
+    trayNavItems: List<DesktopTrayNavItem>,
+    onToggleVisible: () -> Unit,
+    onBringToFront: () -> Unit,
+    onNavigateFromTray: (FlashDestination) -> Unit,
+    onExit: () -> Unit,
+) {
+    val currentMode by engine.discoveryMode.collectAsState()
+    val modeLabel = FlashSettingsMath.discoveryModeShortLabel(currentMode.name)
+    val trayTooltip = if (ready) "Flash - Online ($modeLabel)" else "Flash - Connecting..."
+
+    Tray(
+        icon = appIconPainter,
+        state = trayState,
+        tooltip = trayTooltip,
+        onAction = onBringToFront,
+        menu = {
+            Item(
+                text = if (isWindowVisible) "Hide Flash" else "Open Flash",
+                onClick = onToggleVisible,
+            )
+            Separator()
+            CheckboxItem(
+                text = "Discoverable",
+                checked = currentMode != FlashDiscoveryMode.GHOST,
+                onCheckedChange = { isDiscoverable ->
+                    engine.setDiscoveryMode(
+                        if (isDiscoverable) FlashDiscoveryMode.STANDARD else FlashDiscoveryMode.GHOST
+                    )
+                },
+            )
+            Item(
+                text = "Mode: $modeLabel (Switch)",
+                onClick = {
+                    val next = when (currentMode) {
+                        FlashDiscoveryMode.STANDARD -> FlashDiscoveryMode.GHOST
+                        FlashDiscoveryMode.GHOST -> FlashDiscoveryMode.ECO
+                        FlashDiscoveryMode.ECO -> FlashDiscoveryMode.BOOST
+                        FlashDiscoveryMode.BOOST, FlashDiscoveryMode.RECEIVE_KIOSK -> FlashDiscoveryMode.STANDARD
+                    }
+                    engine.setDiscoveryMode(next)
+                },
+            )
+            Separator()
+            trayNavItems.forEach { navItem ->
+                Item(
+                    text = navItem.label,
+                    onClick = { onNavigateFromTray(navItem.destination) },
+                )
+            }
+            Separator()
+            Item(
+                text = "Quit Flash",
+                onClick = onExit,
+            )
+        },
+    )
+}
+
+@Composable
+private fun DesktopToastWindowHost(
+    notificationManager: DesktopNotificationManager,
+    desktopSettings: DesktopSettings,
+    osReduceMotion: Boolean,
+    appInForeground: Boolean,
+    onBringToFront: () -> Unit,
+    onActionFailed: (String) -> Unit,
+    onOpenConversation: (String) -> Unit,
+) {
+    val toastCards by notificationManager.toastCards.collectAsState()
+    val toastDark = FlashSettingsMath.resolveDarkTheme(mode = desktopSettings.themeMode, systemDark = isSystemInDarkTheme())
+    val toastPerformance = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
+    val toastBaseDensity = androidx.compose.ui.platform.LocalDensity.current
+    val toastEffectiveDensity = remember(toastBaseDensity, desktopSettings.uiScale) {
+        androidx.compose.ui.unit.Density(
+            density = toastBaseDensity.density * desktopSettings.uiScale.coerceIn(0.75f, 1.5f),
+            fontScale = toastBaseDensity.fontScale,
+        )
+    }
+    CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides toastEffectiveDensity,
+    ) {
+        FlashMaterialTheme(darkTheme = toastDark, dynamicColor = desktopSettings.dynamicAccent) {
+            FlashTheme(
+                darkTheme = toastDark,
+                dynamicAccent = desktopSettings.dynamicAccent,
+                hapticsEnabled = false,
+                minimalChrome = toastPerformance.minimalChrome,
+                ultraLowUi = toastPerformance.ultraLowUi,
+                motion = rememberFlashMotion(toastPerformance.reduceMotion || osReduceMotion),
+            ) {
+                DesktopTransferToastWindow(
+                    cards = if (desktopSettings.showNotifications) toastCards else emptyList(),
+                    appInForeground = appInForeground,
+                    onAction = { action, card ->
+                        notificationManager.handleToastAction(
+                            action = action,
+                            card = card,
+                            onReviewPairing = { javax.swing.SwingUtilities.invokeLater { onBringToFront() } },
+                            onActionFailed = { error ->
+                                javax.swing.SwingUtilities.invokeLater {
+                                    onActionFailed(error)
+                                    onBringToFront()
+                                }
+                            },
+                            onOpenConversation = { convId ->
+                                javax.swing.SwingUtilities.invokeLater {
+                                    onOpenConversation(convId)
+                                }
+                            },
+                        )
+                    },
+                    onDismiss = { id ->
+                        notificationManager.dismissToast(id)
+                    },
+                )
+            }
+        }
     }
 }
 

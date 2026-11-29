@@ -20,10 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -149,8 +151,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
@@ -202,8 +207,7 @@ public fun DesktopShell(
 
     val ready by engine.ready.collectAsState()
     val startError by engine.startError.collectAsState()
-    // The display name is observed, not read: a rename has to reach Settings, the sidebar and Nearby at once.
-    val localFriendlyName by engine.localFriendlyNameState.collectAsState()
+    val enterpriseCredentials by engine.enterpriseTrustStore.credentials.collectAsState()
 
     // One snackbar surface for the whole window. Declared here, above the collectors that raise
     // messages, so nothing depends on declaration order.
@@ -217,8 +221,10 @@ public fun DesktopShell(
     val sizeClass = rememberFlashDesktopWindowSize(window)
     val useNavRail = sizeClass != FlashWindowSizeClass.Compact
     val twoPane = FlashAdaptiveMath.isTwoPaneAllowed(sizeClass)
-    var selectedTransferId by remember { mutableStateOf<String?>(null) }
-    var selectedNearbyPeerId by remember { mutableStateOf<String?>(null) }
+    val selectedTransferIdState = remember { mutableStateOf<String?>(null) }
+    var selectedTransferId by selectedTransferIdState
+    val selectedNearbyPeerIdState = remember { mutableStateOf<String?>(null) }
+    var selectedNearbyPeerId by selectedNearbyPeerIdState
     var selectedChatConversationId by remember { mutableStateOf<String?>(null) }
     var showRadioGateway by remember { mutableStateOf(false) }
 
@@ -277,52 +283,13 @@ public fun DesktopShell(
         }
         lastOpenConversationEntry = openConversationEntry
     }
-    val chatListState by chatRepository.chatListState.collectAsState()
-    val totalUnreadCount = remember(chatListState.items) {
-        chatListState.items.sumOf { it.unreadCount }
-    }
-    // The conversation screen's whole state. Before boot the repository is still the honest
-    // empty stand-in, so the screen renders its empty state rather than nothing.
-    val repositoryConversation by chatRepository.conversationState.collectAsState()
 
-    // ── Search state (Item 1) ──
-    var isSearching by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var messageBodyMatches by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var colleagueMatchIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    // UI-024 upgrade: structured hits + active scope, plus the persisted recent-search chips. The
-    // flow is remembered so the collection is not restarted on every recomposition.
-    var searchResults by remember { mutableStateOf(FlashChatSearchResultsUi.Empty) }
-    var searchScope by remember { mutableStateOf(FlashSearchScope.All) }
-    val recentSearchesFlow = remember(chatRepository) { chatRepository.observeRecentSearches(8) }
-    val recentSearches by recentSearchesFlow.collectAsState(initial = emptyList())
-    LaunchedEffect(searchQuery, isSearching) {
-        val q = searchQuery.trim()
-        if (!isSearching || q.isEmpty()) {
-            messageBodyMatches = emptySet()
-            searchResults = FlashChatSearchResultsUi.Empty
-            colleagueMatchIds = emptySet()
-            return@LaunchedEffect
-        }
-        delay(200)
-        val structured = chatRepository.searchChats(q)
-        searchResults = structured
-        messageBodyMatches = structured.conversationIds
-        colleagueMatchIds = chatRepository.searchColleagues(q)
-    }
+    // Search state lives inside a dedicated holder so typing/clearing search only recomposes the
+    // chat list pane, not root DesktopShell or the conversation/sidebar panes.
+    val searchController = remember { DesktopChatSearchController() }
 
-    // ── Group creation (Item 3) ──
-    val enterpriseCredentials by engine.enterpriseTrustStore.credentials.collectAsState()
+    // ── Group creation & invite dialog state ──
     var showCreateGroup by remember { mutableStateOf(false) }
-    val hubGroupPolicy by engine.hubGroupPolicy.collectAsState()
-    var canCreateHubGroup by remember { mutableStateOf(false) }
-    LaunchedEffect(showCreateGroup, enterpriseCredentials) {
-        canCreateHubGroup = if (showCreateGroup && enterpriseCredentials != null) {
-            chatRepository.canCreateHubGroup()
-        } else {
-            false
-        }
-    }
     var showBrowseOrgGroups by remember { mutableStateOf(false) }
     var showJoinGroupDialog by remember { mutableStateOf(false) }
     var activeJoinLink by remember { mutableStateOf<String?>(null) }
@@ -364,25 +331,17 @@ public fun DesktopShell(
         }
     }
 
-    val activationInvite by SingleInstanceController.invites.collectAsState()
-    val activationInviteError by SingleInstanceController.inviteErrors.collectAsState()
-    LaunchedEffect(activationInviteError) {
-        val err = activationInviteError ?: return@LaunchedEffect
-        SingleInstanceController.consumeInviteError(err)
-        snackbarHostState.showSnackbar(err, duration = SnackbarDuration.Long)
-    }
-    LaunchedEffect(ready, activationInvite) {
-        val invite = activationInvite ?: return@LaunchedEffect
-        if (!ready) return@LaunchedEffect
-        if (isDesktopGroupInviteLink(invite)) {
-            openGroupJoinInvite(invite)
-        } else {
+    DesktopActivationInviteEffect(
+        ready = ready,
+        snackbarHostState = snackbarHostState,
+        onGroupInvite = openGroupJoinInvite,
+        onEnrollInvite = { invite ->
             activeEnrollLink = invite
             enrollDeviceError = null
             showDeepLinkEnrollDialog = true
-        }
-        SingleInstanceController.consumeInvite(invite)
-    }
+        },
+    )
+
     LaunchedEffect(showJoinGroupDialog, pendingJoinGroupId) {
         val gid = pendingJoinGroupId ?: return@LaunchedEffect
         if (!showJoinGroupDialog) return@LaunchedEffect
@@ -405,43 +364,16 @@ public fun DesktopShell(
         }
     }
 
-    // ── Calls, 33a: the shared coordinator behind the shared overlay ──
-    // `calls` is null until assemble builds it; the empty flow keeps this collect
-    // unconditional (same slot-table reasoning as the chats line above).
+    // ── Calls, 33a & Push-to-talk (UI-051 addendum A): handles only; flows collected in leaves ──
     val calls = remember(engine, ready) { engine.calls }
-    val activeCall by remember(calls) {
-        calls?.activeCall ?: MutableStateFlow(null)
-    }.collectAsState()
     var dismissedEndedCallId by remember { mutableStateOf<String?>(null) }
-    val currentCall = activeCall
-    LaunchedEffect(currentCall?.callId, currentCall?.state) {
-        if (currentCall == null ||
-            currentCall.callId != dismissedEndedCallId ||
-            currentCall.state != com.transfer.flash.core.calling.model.FlashCallState.ENDED
-        ) {
-            dismissedEndedCallId = null
-        }
-    }
-    val ringingCall = currentCall?.takeUnless {
-        it.state == com.transfer.flash.core.calling.model.FlashCallState.ENDED &&
-            it.callId == dismissedEndedCallId
-    }
-    // ── Push-to-talk (UI-051 addendum A, ADR-058) ──
-    // `engine.ptt` is null until assemble builds it, so it is keyed on `ready` like `calls`. The state
-    // flow is read here only for "is a session live"; the card reads it again for role and name.
+    val callKeyRef = remember { CallOverlayKeyRef() }
     val ptt = remember(engine, ready) { engine.ptt }
-    val pttState by remember(ptt) {
-        ptt?.state ?: MutableStateFlow<PttFloorState>(PttFloorState.Idle)
-    }.collectAsState()
-    val pttActive = pttState !is PttFloorState.Idle
     LaunchedEffect(ptt, snackbarHostState) {
-        // Same `collectLatest` reasoning as the pairing messages below: newest notice wins.
         ptt?.notices?.collectLatest { notice ->
             snackbarHostState.showSnackbar(message = notice, duration = SnackbarDuration.Short)
         }
     }
-    // One entry for the rail button, the compact floating button and Ctrl+Shift+T: toggle the floor and
-    // say why when the engine refuses.
     val onPttToggle: () -> Unit = {
         val message = if (ptt == null) {
             "Flash is starting — try again"
@@ -452,407 +384,41 @@ public fun DesktopShell(
             scope.launch { snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short) }
         }
     }
-    val ongoingGroupCalls by (calls?.ongoingGroupCalls
-        ?: remember { MutableStateFlow(emptyMap<String, com.transfer.flash.core.calling.model.OngoingGroupCallUi>()) }
-        ).collectAsState()
+
     val fallbackTransfers = remember { MutableStateFlow(emptyList<FlashTransfer>()) }
-    val transfersSource = engine.transfers?.activeTransfers ?: fallbackTransfers
+    val transfersSource = remember(engine, ready) { engine.transfers?.activeTransfers ?: fallbackTransfers }
     val pacedTransfers = remember(transfersSource) {
         transfersSource.throttleLatestDesktop(FLASH_TRANSFERS_THROTTLE_MS)
     }
-    val domainTransfers by pacedTransfers.collectAsState(initial = transfersSource.value)
     val transfersReady = ready && engine.transfers != null
-    val transfersUi by remember(pacedTransfers, transfersReady) {
-        derivedStateOf {
-            TransfersUiState.fromDomain(
-                transfers = domainTransfers,
-                isLoading = !transfersReady && startError == null,
-                isError = startError != null,
-            )
-        }
-    }
-    val selectedTransferItem = resolveSelectedTransferItem(selectedTransferId, transfersUi)
-    LaunchedEffect(transfersUi.isLoading, selectedTransferId, selectedTransferItem) {
-        if (!transfersUi.isLoading && selectedTransferId != null && selectedTransferItem == null) {
-            selectedTransferId = null
-        }
-    }
 
-    // ── Nearby: discovery endpoints + trust store + the Phase 26-3 pairing dialog ──
-    // Never touch a synchronized lazy from composition before boot has warmed it.
+    // ── Nearby: pairing handle only (readyPairing avoids touching lazy before boot) ──
     val pairing = remember(engine, ready) { engine.readyPairing }
-    val pairingUi by remember(pairing) {
-        pairing?.pairing ?: MutableStateFlow<FlashPairingCoordinator.PairingUi?>(null)
-    }.collectAsState()
     var lastPairingPeer by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastPairingFailureMessage by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(pairing, snackbarHostState) {
-        pairing?.messages?.collectLatest { message ->
-            FlashLog.i(TAG_PAIRING, message)
-            if (message.startsWith("The other device is running") ||
-                message.startsWith("Pairing stopped:") ||
-                message.startsWith("Too many pairing attempts")
-            ) {
-                lastPairingFailureMessage = message
-            }
-            snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
-        }
-    }
-    LaunchedEffect(pairingUi?.phase) {
-        val mapped = pairingPhaseOf(pairingUi?.phase)
-        if (mapped != FlashPairingPhase.Failed) {
-            lastPairingFailureMessage = null
-        }
-    }
-    // The pairing DIALOG is driven entirely by this one value, so when it fails to appear there is
-    // otherwise no way to tell "the engine never published a phase" from "the shell never re-read
-    // it" — and that ambiguity is the whole of the 2026-09-14 report ("the request shows on the
-    // phone, no dialog on the PC"). Printed on every change, like the dial lines: the next report
-    // is a log line instead of an absence.
-    LaunchedEffect(pairing) {
-        pairing?.pairing?.collect { ui ->
-            // FlashLog, not println: this must land in `~/.flash/desktop.log`, which is the artifact
-            // that survives a Gradle console rewrite.
-            com.transfer.flash.core.common.logging.FlashLog.i(
-                "PAIRING",
-                "[shell] engine pairing state: phase=${ui?.phase} code=${ui?.numericCode} " +
-                    "secondsLeft=${ui?.secondsLeft}",
-            )
-        }
-    }
-
-    // Pairing UI phase mapping (the app's PairingUiMapper, re-stated here because :app is not a
-    // dependency of :desktop). It is a FUNCTION, called INSIDE the `derivedStateOf` below, and that
-    // is load-bearing rather than stylistic — see the comment at its call site.
-    val fallbackEndpoints = remember { MutableStateFlow(emptyList<FlashDiscoveredEndpoint>()) }
-    val fallbackDiscoveryState = remember { MutableStateFlow(FlashDiscoveryState()) }
-    val discoveredEndpoints by (engine.discovery?.discoveredEndpoints ?: fallbackEndpoints).collectAsState()
-    val discoveryState by (engine.discovery?.state ?: fallbackDiscoveryState).collectAsState()
-    val fallbackActiveSessions = remember { MutableStateFlow(emptyMap<com.transfer.flash.core.common.model.FlashDeviceId, com.transfer.flash.core.network.FlashSession>()) }
-    val activeSessions by (engine.network?.activeSessions ?: fallbackActiveSessions).collectAsState()
-    // DR3: the manual "Scan network" outcome, read by the `nearby` derivation below.
-    val sweepState by engine.sweepState.collectAsState()
-    // From the pairing coordinator's flow, NOT a `derivedStateOf` over the trust store: that store
-    // is a plain ConcurrentHashMap with no snapshot state, so a derivation read none of it — it
-    // computed once at first composition and never invalidated, leaving a just-paired peer showing
-    // Pair (and a revoked one showing Chat) for the life of the window.
-    // Mapped at this edge: the coordinator is now shared (`:core:security`) and publishes its own
-    // `FlashTrustedPeer`, so a Compose-era UI type must not be part of its published API. A plain
-    // map rather than a `derivedStateOf` — it is a short list built from an already-collected state,
-    // and the extra state object would only add a way to go stale.
-    val trustedPeersByCoordinator by remember(pairing) {
-        pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
-    }.collectAsState()
-
-    // ── Every input is read HERE, in the lambda, and passed in ────────────────────────────────────
-    // The body is a call to a pure function so that this cannot go wrong a third time. It has gone
-    // wrong twice on this screen, the same way both times:
-    //
-    //  - `pairingPhase` was a plain `val` computed above this `derivedStateOf` and captured by value,
-    //    so it froze at the composition that CREATED the remembered derived state. The dialog was
-    //    handed a fresh request and a permanently `Idle` phase, and rendered nothing. Measured:
-    //    `[pairing-diag] dialog body: request=true phase=Idle visible=false` next to
-    //    `[shell] engine pairing state: phase=RequestReceived code=856950`.
-    //  - the trusted ROW list was the same mistake, and it hid a peer outright. `trustedIds` was read
-    //    inside (tracked, live) while the rows were captured (frozen, empty) — so a peer whose id had
-    //    just entered `trustedIds` was filtered OUT of `peers` and was simultaneously absent from
-    //    `trustedPeers`. The device left both lists at once, which is the "trusted peer doesn't
-    //    appear after accepting" report.
-    //
-    // The rule: a `derivedStateOf` tracks snapshot state, and a plain `val` computed above it is a
-    // CONSTANT from the derived state's point of view. Passing every argument at the call site makes
-    // that structural rather than remembered — there is no enclosing `val` left to capture. The body
-    // lives in `nearbyUiStateOf` below; being pure, its invariant is unit-tested
-    // (DesktopNearbyStateTest) instead of being checked by eye in a live run.
-    val nearbyVisible = nav.current.destination == FlashDestination.NearbyDevices
-    var localLanAddresses by remember { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(engine, nearbyVisible) {
-        if (!nearbyVisible) return@LaunchedEffect
-        while (true) {
-            localLanAddresses = withContext(Dispatchers.IO) {
-                com.transfer.flash.core.network.sweep.JvmLocalSubnets
-                    .lanSubnets(includeVirtual = engine.settings.value.includeVirtualAdapters)
-                    .map { it.address }.distinct().sorted()
-            }
-            delay(4_000L)
-        }
-    }
-
-    val nearby by remember(engine, engine.discovery, activeSessions) {
-        derivedStateOf {
-            nearbyUiStateOf(
-                trusted = trustedPeersByCoordinator,
-                discovered = discoveredEndpoints,
-                discoveryState = discoveryState,
-                ui = pairingUi,
-                ready = ready,
-                localFriendlyName = localFriendlyName,
-                localDeviceId = engine.localDeviceId,
-                liveSessions = activeSessions.size,
-                activeSessionPeerIds = activeSessions.keys.mapTo(HashSet()) { it.value },
-                scan = sweepState.toNearbyScan(),
-                isOrgPeer = { peerId -> engine.hasAuthenticatedOrgSession(peerId) },
-                orgName = engine.enterpriseTrustStore.getCredentials()?.hubName,
-                localAddresses = localLanAddresses,
-                failureReason = lastPairingFailureMessage,
-            )
-        }
-    }
-
-    // ── Conversation header: derived from what the desktop actually knows about the peer ──
-    // Declared HERE, after the Nearby section, because it reads the trust list and the discovery
-    // roster. The repository's own header cannot know the desktop's trust names, so opening
-    // a chat from Nearby would show a blank name and no online dot for a peer whose name the
-    // desktop is holding in its trust store the whole time. See `desktopConversationHeader` for exactly what is filled in and why the call
-    // actions stay hidden.
-    // Trust is a plain lookup against the list the Nearby rows use, so the two screens cannot
-    // disagree about whether a peer is paired.
-    val trustedPeerRoster = remember(trustedPeersByCoordinator) {
-        trustedPeersByCoordinator.map { trusted ->
-            val initials = trusted.name.trim().split("\\s+".toRegex())
-                .filter { it.isNotEmpty() }
-                .take(2)
-                .map { it.first().uppercaseChar().toString() }
-                .joinToString("")
-                .ifBlank { "?" }
-            FlashCreateGroupPeerUi(
-                id = trusted.id,
-                name = trusted.name,
-                initials = initials,
-            )
-        }
-    }
+    DesktopPairingSideEffects(
+        pairing = pairing,
+        snackbarHostState = snackbarHostState,
+        onFailureMessage = { lastPairingFailureMessage = it },
+    )
 
     var pendingDesktopShare by remember { mutableStateOf<FlashSharePayloadUi?>(null) }
     var pendingDesktopShareRecipient by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isPairingForDesktopShare by remember { mutableStateOf(false) }
     var showDesktopShareManualConnect by remember { mutableStateOf(false) }
 
-    LaunchedEffect(externalShareFiles) {
-        if (externalShareFiles.isNotEmpty()) {
-            val shareItems = externalShareFiles.flatMap { file ->
-                if (file.isDirectory) {
-                    file.walkTopDown().filter { it.isFile }.map { f ->
-                        FlashShareItemUi(
-                            uri = f.toURI().toString(),
-                            name = file.name + "/" + f.relativeTo(file).path.replace('\\', '/'),
-                            sizeBytes = f.length(),
-                            mimeType = DesktopHelpers.guessMimeType(f.name),
-                        )
-                    }.toList()
-                } else {
-                    listOf(
-                        FlashShareItemUi(
-                            uri = file.toURI().toString(),
-                            name = file.name,
-                            sizeBytes = file.length(),
-                            mimeType = DesktopHelpers.guessMimeType(file.name),
-                        )
-                    )
-                }
-            }
-            if (shareItems.isNotEmpty()) {
-                val existing = pendingDesktopShare?.items ?: emptyList()
-                pendingDesktopShare = FlashSharePayloadUi(
-                    items = (existing + shareItems).distinctBy { it.uri },
-                    text = null,
-                )
-            } else {
-                scope.launch {
-                    snackbarHostState.showSnackbar(
-                        message = EMPTY_FOLDER_SHARE_MESSAGE,
-                        duration = SnackbarDuration.Short,
-                    )
-                }
-            }
-            onClearExternalShareFiles()
-        }
-    }
-
-    val desktopPairedRecipients = remember(trustedPeersByCoordinator, discoveredEndpoints, activeSessions) {
-        val discoveredMap = discoveredEndpoints.associateBy { it.deviceId.value }
-        val sessionPeerIds = activeSessions.keys.map { it.value }.toSet()
-        trustedPeersByCoordinator.map { trusted ->
-            val endpoint = discoveredMap[trusted.id]
-            val isOnline = endpoint != null || sessionPeerIds.contains(trusted.id)
-            FlashShareRecipientUi(
-                id = trusted.id,
-                name = trusted.name,
-                initials = FlashShareTargetMath.initialsFor(trusted.name),
-                isOnline = isOnline,
-                isGroup = false,
-                isPaired = true,
-                transport = endpoint?.transportType?.toDesktopTransport() ?: FlashNetworkTransport.Lan,
-                deviceKind = FlashDeviceKind.UNKNOWN,
-                subtitle = if (isOnline) null else "Offline",
-            )
-        }
-    }
-
-    val desktopNearbyRecipients = remember(discoveredEndpoints, trustedPeersByCoordinator) {
-        val trustedIds = trustedPeersByCoordinator.mapTo(HashSet()) { it.id }
-        discoveredEndpoints
-            .filterNot { ep -> trustedIds.contains(ep.deviceId.value) }
-            .map { ep ->
-                FlashShareRecipientUi(
-                    id = ep.deviceId.value,
-                    name = ep.friendlyName,
-                    initials = FlashShareTargetMath.initialsFor(ep.friendlyName),
-                    isOnline = true,
-                    isGroup = false,
-                    isPaired = false,
-                    transport = ep.transportType.toDesktopTransport(),
-                    deviceKind = ep.deviceKind,
-                    subtitle = "Available nearby",
-                )
-            }
-            .distinctBy { it.id }
-    }
-
-    val desktopRecentChatRecipients = remember(chatListState.items) {
-        chatListState.items.take(5).map { chat ->
-            FlashShareRecipientUi(
-                id = chat.id,
-                name = chat.title,
-                initials = chat.avatarInitials,
-                isOnline = chat.presence == FlashPeerPresence.Online,
-                isGroup = chat.isGroup,
-                isPaired = true,
-                transport = FlashNetworkTransport.Lan,
-                deviceKind = FlashDeviceKind.UNKNOWN,
-                subtitle = if (chat.isGroup) "Group chat" else null,
-            )
-        }
-    }
-
-    // ── Conversation header: derived from what the desktop actually knows about the peer ──
-    // Declared HERE, after the Nearby section, because it reads the trust list and the discovery
-    // roster. The repository's own header cannot know the desktop's trust names, so opening
-    // a chat from Nearby would show a blank name and no online dot for a peer whose name the
-    // desktop is holding in its trust store the whole time. See `desktopConversationHeader` for exactly what is filled in and why the call
-    // actions stay hidden.
-    // Trust is a plain lookup against the list the Nearby rows use, so the two screens cannot
-    // disagree about whether a peer is paired.
     val activeConversationId = openConversationEntry
-    val trustedConversationPeer = trustedPeersByCoordinator.firstOrNull { it.id == activeConversationId }
-    val conversationIdIsTrusted = trustedConversationPeer != null
-    val conversationIdIsVerified = trustedConversationPeer?.verified == true
-
-    val conversationState = remember(
-        repositoryConversation,
-        activeConversationId,
-        trustedPeersByCoordinator,
-        discoveredEndpoints,
-        ongoingGroupCalls,
-        activeSessions,
-    ) {
-        val convId = activeConversationId
-        val base = repositoryConversation
-        if (convId == null) {
-            base
-        } else if (base.header.isGroup) {
-            val ongoing = ongoingGroupCalls[convId]
-            if (ongoing != null) {
-                base.copy(
-                    ongoingCall = com.transfer.flash.core.messaging.model.FlashActiveGroupCallBarUi(
-                        callId = ongoing.callId,
-                        callerName = ongoing.initiatorId,
-                        video = ongoing.video,
-                        participantCount = ongoing.participantCount,
-                    ),
-                )
-            } else {
-                base
-            }
-        } else {
-            // ERROR-035: Direct chat presence & transport MUST come from the repository's live session
-            // tracking (RealFlashChatRepository.displayedPresence), NOT from whether an mDNS beacon exists
-            // in discovery. A peer with an mDNS endpoint but no active WebSocket session is offline in chat.
-            // When an active session is established with the peer, presence resolves to Online.
-            val isDirectPeerOnline = activeSessions.containsKey(com.transfer.flash.core.common.model.FlashDeviceId(convId))
-            val isEncrypted = base.header.isEncrypted || (engine.trust.getSessionKey(convId) != null)
-            val isColleague = engine.isKnownColleague(convId) || engine.isOrgPeer(convId)
-            val fallback = desktopConversationHeader(
-                conversationId = convId,
-                trusted = trustedPeersByCoordinator,
-                discovered = discoveredEndpoints,
-                isEncrypted = isEncrypted,
-                presence = base.header.presence,
-                transport = base.header.transport,
-                hasActiveSession = isDirectPeerOnline,
-                isColleague = isColleague,
-                orgName = engine.enterpriseTrustStore.getCredentials()?.hubName,
-            )
-            val resolvedTitle = if (base.header.title.isNotBlank() && base.header.title != convId && base.header.title != "Select a conversation") {
-                base.header.title
-            } else {
-                fallback?.title ?: base.header.title
-            }
-            val resolvedInitials = if (base.header.avatarInitials.isNotBlank() && base.header.avatarInitials != "—") {
-                base.header.avatarInitials
-            } else {
-                fallback?.avatarInitials ?: base.header.avatarInitials
-            }
-            val resolvedPresence = when {
-                base.header.presence == FlashPeerPresence.Typing -> FlashPeerPresence.Typing
-                base.header.presence == FlashPeerPresence.Online -> FlashPeerPresence.Online
-                isDirectPeerOnline -> FlashPeerPresence.Online
-                base.header.presence == FlashPeerPresence.Connecting -> FlashPeerPresence.Connecting
-                else -> fallback?.presence ?: base.header.presence
-            }
-            val resolvedTransport = if (isDirectPeerOnline && base.header.transport == FlashNetworkTransport.Unknown) {
-                FlashNetworkTransport.Lan
-            } else if (base.header.transport != FlashNetworkTransport.Unknown) {
-                base.header.transport
-            } else {
-                fallback?.transport ?: base.header.transport
-            }
-            val isColleaguePeer = base.header.isColleague || (fallback?.isColleague == true)
-            val isPeerRevoked = engine.trust.isRevoked(FlashDeviceId(convId))
-            val offLanCallReady = engine.enterpriseHub?.let { hub ->
-                val cfg = hub.validCallIceConfig()
-                CallRouteCapabilities(
-                    isDirectLanReachable = isDirectPeerOnline,
-                    isHubConnected = hub.relay.state.value.canSend,
-                    hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
-                    peerSupportsOffLanCalling = isColleaguePeer || convId in hub.hubOnlinePeerIds.value,
-                    isPeerRevoked = isPeerRevoked,
-                    mediaPolicy = parseCallMediaPathPolicy(cfg?.mediaPolicy),
-                    iceServers = cfg?.iceServers.orEmpty()
-                        .filter { it.urls.isNotEmpty() }
-                        .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-                ).evaluateOffLanEligibility() is OffLanCallEligibility.Supported
-            } == true
-            val canShowCallActions = !isPeerRevoked &&
-                base.header.showCallActions &&
-                (isDirectPeerOnline || (!isColleaguePeer && resolvedTransport != FlashNetworkTransport.Relay) || offLanCallReady)
-            val header = base.header.copy(
-                title = resolvedTitle,
-                avatarInitials = resolvedInitials,
-                avatarSeed = resolvedTitle,
-                // Truthful presence & transport from RealFlashChatRepository joined with live active sessions
-                presence = resolvedPresence,
-                transport = resolvedTransport,
-                typingMemberNames = base.header.typingMemberNames,
-                isEncrypted = isEncrypted,
-                showCallActions = canShowCallActions,
-                isColleague = isColleaguePeer,
-                orgName = base.header.orgName ?: fallback?.orgName,
-            )
-            base.copy(header = header)
-        }
-    }
+    val activeConversationHeaderRef = remember { ActiveConversationHeaderRef() }
 
     fun placeVoiceCall(
         peerId: String,
         peerName: String,
-        isGroup: Boolean = conversationState.header.isGroup,
+        isGroup: Boolean,
+        knownMemberIds: List<String> = emptyList(),
     ) {
         scope.launch {
             val ok = if (isGroup) {
-                val memberIds = if (conversationState.members.isNotEmpty()) {
-                    conversationState.members.map { it.id }
-                } else {
+                val memberIds = knownMemberIds.ifEmpty {
                     chatRepository.groupMembers(peerId).map { it.id }
                 }
                 calls?.startGroupCall(
@@ -876,13 +442,12 @@ public fun DesktopShell(
     fun placeVideoCall(
         peerId: String,
         peerName: String,
-        isGroup: Boolean = conversationState.header.isGroup,
+        isGroup: Boolean,
+        knownMemberIds: List<String> = emptyList(),
     ) {
         scope.launch {
             val ok = if (isGroup) {
-                val memberIds = if (conversationState.members.isNotEmpty()) {
-                    conversationState.members.map { it.id }
-                } else {
+                val memberIds = knownMemberIds.ifEmpty {
                     chatRepository.groupMembers(peerId).map { it.id }
                 }
                 calls?.startGroupCall(
@@ -915,12 +480,13 @@ public fun DesktopShell(
         voiceAmplitudes: List<Int> = emptyList(),
     ) {
         val transfers = engine.transfers ?: return
+        val currentDiscovered = engine.discovery?.discoveredEndpoints?.value.orEmpty()
         if (isGroup) {
             val groupFileSender = GroupFileSender(
                 localDeviceId = { engine.localDeviceId },
                 groupMembers = { groupId -> chatRepository.groupMembers(groupId) },
                 deviceFor = { memberId, memberName ->
-                    val endpoint = discoveredEndpoints.firstOrNull { it.deviceId.value == memberId }
+                    val endpoint = currentDiscovered.firstOrNull { it.deviceId.value == memberId }
                     FlashDevice(
                         id = FlashDeviceId(memberId),
                         friendlyName = memberName,
@@ -968,16 +534,16 @@ public fun DesktopShell(
                 },
                 idFactory = { java.util.UUID.randomUUID().toString() },
                 isV2Group = { groupId -> chatRepository.isV2Group(groupId) },
-                peerFeatures = { peerId -> engine.peerFeatures(peerId) },
-                ensureSession = { peerId -> engine.ensurePeerSession(peerId) },
-                prepareSwarmOrigin = { groupId, messageId, fileName, mimeType, sizeBytes, uri ->
-                    engine.prepareSwarmOrigin(groupId, messageId, fileName, mimeType, sizeBytes, uri)
+                peerFeatures = { id -> engine.peerFeatures(id) },
+                ensureSession = { id -> engine.ensurePeerSession(id) },
+                prepareSwarmOrigin = { groupId, messageId, fileName, mime, sizeBytes, fileUri ->
+                    engine.prepareSwarmOrigin(groupId, messageId, fileName, mime, sizeBytes, fileUri)
                 },
                 recordSwarmOffer = { messageId, root, pieceSize, rootSig ->
                     chatRepository.recordSwarmOffer(messageId, root, pieceSize, rootSig)
                 },
-                hubGroupFile = { groupId, messageId, uri, fileName, _, sizeBytes, recipients ->
-                    engine.sendGroupFileThroughHub(groupId, messageId, uri, fileName, sizeBytes, recipients)
+                hubGroupFile = { groupId, messageId, fileUri, fileName, _, sizeBytes, recipients ->
+                    engine.sendGroupFileThroughHub(groupId, messageId, fileUri, fileName, sizeBytes, recipients)
                 },
             )
             scope.launch(Dispatchers.IO) {
@@ -992,7 +558,7 @@ public fun DesktopShell(
                 )
             }
         } else {
-            val endpoint = discoveredEndpoints.firstOrNull { it.deviceId.value == peerId }
+            val endpoint = currentDiscovered.firstOrNull { it.deviceId.value == peerId }
             val targetDevice = FlashDevice(
                 id = FlashDeviceId(peerId),
                 friendlyName = peerName,
@@ -1016,15 +582,12 @@ public fun DesktopShell(
         }
     }
 
-    // Forward a message to one or more chats. Every target is addressed by its own id (groups go through
-    // the group sender, paired peers get a direct transfer, text goes to the target chat, not to the open
-    // one) and nothing navigates, so several targets all receive it. Pairing is interactive and cannot be
-    // run once per target, so an unpaired one is skipped and named.
     fun forwardToChats(targets: List<FlashShareRecipientUi>, payload: FlashSharePayloadUi) {
-        val (ready, unpaired) = targets.distinctBy { it.id }.partition { target ->
-            target.isGroup || trustedPeersByCoordinator.any { it.id == target.id }
+        val trustedPeersNow = pairing?.trustedPeers?.value.orEmpty()
+        val (readyTargets, unpaired) = targets.distinctBy { it.id }.partition { target ->
+            target.isGroup || trustedPeersNow.any { it.id == target.id }
         }
-        ready.forEach { target ->
+        readyTargets.forEach { target ->
             payload.items.forEach { item ->
                 sendFileToPeer(
                     peerId = target.id,
@@ -1057,43 +620,80 @@ public fun DesktopShell(
         }
     }
 
-    LaunchedEffect(nearby.pairingPhase, trustedPeersByCoordinator) {
-        val target = pendingDesktopShareRecipient ?: return@LaunchedEffect
-        val (targetDeviceId, targetDeviceName) = target
-        val isNowTrusted = trustedPeersByCoordinator.any { it.id == targetDeviceId }
-        val isPairedPhase = nearby.pairingPhase == FlashPairingPhase.Paired
+    if (pendingDesktopShareRecipient != null) {
+        DesktopSharePairingEffect(
+            pairing = pairing,
+            pendingRecipient = pendingDesktopShareRecipient,
+            onPaired = { targetDeviceId, targetDeviceName ->
+                pendingDesktopShareRecipient = null
+                isPairingForDesktopShare = false
+                val share = pendingDesktopShare
+                if (share != null) {
+                    pendingDesktopShare = null
+                    selectedChatConversationId = targetDeviceId
+                    chatRepository.openConversation(targetDeviceId)
+                    nav.navigate(FlashDestination.Conversation, conversationId = targetDeviceId)
+                    share.items.forEach { item ->
+                        sendFileToPeer(
+                            peerId = targetDeviceId,
+                            peerName = targetDeviceName,
+                            isGroup = false,
+                            uri = item.uri,
+                            displayName = item.name,
+                            size = item.sizeBytes,
+                            mimeType = item.mimeType,
+                        )
+                    }
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = if (share.items.size == 1) "Paired! Sending ${share.items[0].name} to $targetDeviceName" else "Paired! Sending ${share.items.size} files to $targetDeviceName",
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                }
+            },
+        )
+    }
 
-        if (isNowTrusted || isPairedPhase) {
-            pendingDesktopShareRecipient = null
-            isPairingForDesktopShare = false
-            val share = pendingDesktopShare
-            if (share != null) {
-                pendingDesktopShare = null
-                selectedChatConversationId = targetDeviceId
-                chatRepository.openConversation(targetDeviceId)
-                nav.navigate(FlashDestination.Conversation, conversationId = targetDeviceId)
-                share.items.forEach { item ->
-                    sendFileToPeer(
-                        peerId = targetDeviceId,
-                        peerName = targetDeviceName,
-                        isGroup = false,
-                        uri = item.uri,
-                        displayName = item.name,
-                        size = item.sizeBytes,
-                        mimeType = item.mimeType,
+    LaunchedEffect(externalShareFiles) {
+        if (externalShareFiles.isNotEmpty()) {
+            val shareItems = externalShareFiles.flatMap { file ->
+                if (file.isDirectory) {
+                    file.walkTopDown().filter { it.isFile }.map { f ->
+                        FlashShareItemUi(
+                            uri = f.toURI().toString(),
+                            name = file.name + "/" + f.relativeTo(file).path.replace('\\', '/'),
+                            sizeBytes = f.length(),
+                            mimeType = DesktopHelpers.guessMimeType(f.name),
+                        )
+                    }.toList()
+                } else {
+                    listOf(
+                        FlashShareItemUi(
+                            uri = file.toURI().toString(),
+                            name = file.name,
+                            sizeBytes = file.length(),
+                            mimeType = DesktopHelpers.guessMimeType(file.name),
+                        )
                     )
                 }
+            }
+            if (shareItems.isNotEmpty()) {
+                val existing = pendingDesktopShare?.items ?: emptyList()
+                pendingDesktopShare = FlashSharePayloadUi(
+                    items = (existing + shareItems).distinctBy { it.uri },
+                    text = null,
+                )
+            } else {
                 scope.launch {
                     snackbarHostState.showSnackbar(
-                        message = if (share.items.size == 1) "Paired! Sending ${share.items[0].name} to $targetDeviceName" else "Paired! Sending ${share.items.size} files to $targetDeviceName",
+                        message = EMPTY_FOLDER_SHARE_MESSAGE,
                         duration = SnackbarDuration.Short,
                     )
                 }
             }
+            onClearExternalShareFiles()
         }
-        // Preserve pendingDesktopShare and pendingDesktopShareRecipient across Declined/Expired/Failed
-        // so tapping "Try again" in FlashPairingDialog delivers the share if retry succeeds. They are
-        // cleared only when pairing succeeds or the user explicitly closes/declines the pairing dialog.
     }
 
     val generalFilePicker = rememberFlashFilePickerLauncher { picked ->
@@ -1101,8 +701,8 @@ public fun DesktopShell(
         if (peerId != null) {
             sendFileToPeer(
                 peerId = peerId,
-                peerName = conversationState.header.title,
-                isGroup = conversationState.header.isGroup,
+                peerName = activeConversationHeaderRef.title,
+                isGroup = activeConversationHeaderRef.isGroup,
                 uri = picked.uri,
                 displayName = picked.name,
                 size = picked.size,
@@ -1132,13 +732,10 @@ public fun DesktopShell(
     // Drag-and-drop: dropping files or folders onto the window sends them to the active peer only
     // when that conversation pane is actually visible; otherwise it opens FlashShareTargetSheet.
     // OPT-O19-01: Key DropTarget registration strictly on window lifecycle, decoupling dynamic nav and
-    // header state via rememberUpdatedState to avoid recursive teardown/re-registration on every tab switch or typing tick.
+    // header state via rememberUpdatedState + ActiveConversationHeaderRef.
     val currentNav by rememberUpdatedState(nav.current)
-    val currentConversationHeader by rememberUpdatedState(conversationState.header)
     val currentTwoPane by rememberUpdatedState(twoPane)
     val currentSelectedChatId by rememberUpdatedState(selectedChatConversationId)
-    // The sender captures the repository selected at this composition (empty before boot).
-    // Update the whole callback, not only its navigation/header arguments.
     val currentDropSender by rememberUpdatedState(::sendFileToPeer)
 
     DisposableEffect(window) {
@@ -1205,11 +802,13 @@ public fun DesktopShell(
                                 return
                             }
                             if (activePeerId != null) {
+                                val targetTitle = activeConversationHeaderRef.title
+                                val targetIsGroup = activeConversationHeaderRef.isGroup
                                 allFiles.forEach { (file, relPath) ->
                                     currentDropSender(
                                         activePeerId,
-                                        currentConversationHeader.title,
-                                        currentConversationHeader.isGroup,
+                                        targetTitle,
+                                        targetIsGroup,
                                         file.toURI().toString(),
                                         relPath,
                                         file.length(),
@@ -1218,7 +817,7 @@ public fun DesktopShell(
                                         emptyList(),
                                     )
                                 }
-                                val targetName = currentConversationHeader.title.takeIf { it.isNotBlank() }
+                                val targetName = targetTitle.takeIf { it.isNotBlank() }
                                 scope.launch {
                                     val fileLabel = if (allFiles.size == 1) allFiles[0].first.name else "${allFiles.size} files"
                                     val msg = if (targetName != null) "Sending $fileLabel to $targetName" else "Sending $fileLabel"
@@ -1289,23 +888,13 @@ public fun DesktopShell(
         }
     }
 
-    // ── Settings: no persisted DataStore on desktop until 09B-3; honest defaults ──
-    //
-    // `receivedFilesBytes` IS live, unlike the settings tier: it is a filesystem fact, not a
-    // preference, so it needs no DataStore. It is load-bearing rather than cosmetic — the storage
-    // card enables its Clear control only for a scan that returned a positive total
-    // (`FlashStorageMath.canClearReceivedFiles`), so leaving this null left that control
-    // permanently disabled and the confirmation dialog unreachable on desktop. Null is still the
-    // honest initial value (the scan has not run yet) and resolves to a real 0 on an empty folder.
-    val desktopSettings by engine.settings.collectAsState()
+    // ── Settings & Hub coordination ──
     var showRenameDialog by remember { mutableStateOf(false) }
     var showEncryptionSheet by remember { mutableStateOf(false) }
-    // The organisation hub (ADR-120): live status for the hub destination.
     val hubObject = remember(ready) { engine.enterpriseHub }
     val hubStatusFlow = remember(hubObject) {
         hubObject?.status ?: kotlinx.coroutines.flow.MutableStateFlow<com.transfer.flash.core.enterprise.HubStatus?>(null)
     }
-    val hubStatus by hubStatusFlow.collectAsState(initial = null)
 
     // UI-046: per-tab scroll state, like the app shell.
     val chatListScroll = rememberLazyListState()
@@ -1321,28 +910,15 @@ public fun DesktopShell(
     val showBar = FlashNavigationMath.showsBottomBar(nav.current.destination, nav.hubEnrolled, railMode = useNavRail)
     val tabBottomInset = if (useNavRail) 0.dp else FLASH_BOTTOM_NAV_INSET
 
-    // UI-058 H9: a route waits until enrolment is known (engine ready), opens the Hub when enrolled, else lands on Chats
-    // with a one-line notice. The Hub reports it consumed.
-    val hubRoute by pendingHubRoute.collectAsState()
-    LaunchedEffect(hubRoute, ready, enterpriseCredentials != null) {
-        if (hubRoute == null) return@LaunchedEffect
-        when (com.transfer.flash.ui.hub.FlashHubMath.routeDecision(hubRoute, enrolmentKnown = ready, enrolled = enterpriseCredentials != null)) {
-            com.transfer.flash.ui.hub.FlashHubMath.RouteDecision.Wait -> Unit
-            com.transfer.flash.ui.hub.FlashHubMath.RouteDecision.Drop -> pendingHubRoute.value = null
-            is com.transfer.flash.ui.hub.FlashHubMath.RouteDecision.OpenHub -> {
-                nav.updateHubEnrolled(true)
-                nav.selectTab(FlashDestination.Hub)
-            }
-            com.transfer.flash.ui.hub.FlashHubMath.RouteDecision.NotEnrolled -> {
-                nav.selectTab(FlashDestination.ChatList)
-                pendingHubRoute.value = null
-                snackbarHostState.showSnackbar(com.transfer.flash.ui.hub.FlashHubCopy.ROUTE_NOT_ENROLLED, duration = SnackbarDuration.Short)
-            }
-        }
-    }
-    val hubUnread by chatRepository.hubUnreadAnnouncementCount.collectAsState(initial = 0)
+    DesktopPendingHubRouteEffect(
+        pendingHubRoute = pendingHubRoute,
+        ready = ready,
+        enrolled = enterpriseCredentials != null,
+        nav = nav,
+        snackbarHostState = snackbarHostState,
+    )
+
     val hubPrefs = remember { DesktopHubUiPrefs() }
-    // Unsent announcement drafts belong to the organisation: forget them once enrolment is known to have ended (never on the cold-start default).
     LaunchedEffect(ready, enterpriseCredentials != null) {
         if (ready && enterpriseCredentials == null) hubPrefs.clearDrafts()
     }
@@ -1358,17 +934,15 @@ public fun DesktopShell(
         }
     }
 
-    val hubPendingJoins by chatRepository.pendingEnterpriseJoins.collectAsState()
     // UI-024 upgrade: a structured hit opens the conversation AT that message. Search closes first
     // so Escape/back from the chat returns to the list rather than a stale overlay.
     val openSearchHit: (String, String) -> Unit = { conversationId, messageId ->
-        val q = searchQuery.trim()
+        val q = searchController.searchQuery.trim()
         if (q.isNotEmpty()) scope.launch { chatRepository.recordRecentSearch(q) }
         selectedChatConversationId = conversationId
         chatRepository.openConversation(conversationId)
         chatRepository.clearListSelection()
-        isSearching = false
-        searchQuery = ""
+        searchController.reset()
         nav.navigate(
             FlashDestination.Conversation,
             conversationId = conversationId,
@@ -1386,120 +960,6 @@ public fun DesktopShell(
                 nav.back()
             }
         }
-    }
-    // Chat list content shared by listPaneContent in both single-pane and two-pane modes.
-    val chatListPaneContent: @Composable () -> Unit = {
-        FlashChatListScreen(
-            state = chatListState,
-            activeConversationId = if (twoPane) (nav.current.conversationId ?: selectedChatConversationId) else null,
-            onConversationClick = { id ->
-                selectedChatConversationId = id
-                chatRepository.openConversation(id)
-                chatRepository.clearListSelection()
-                nav.navigate(FlashDestination.Conversation, conversationId = id)
-            },
-            onSearchClick = { isSearching = true },
-            onFindDevicesClick = { nav.selectTab(FlashDestination.NearbyDevices) },
-            onLanClick = { nav.selectTab(FlashDestination.NearbyDevices) },
-            onNewChatClick = { nav.selectTab(FlashDestination.NearbyDevices) },
-            isSearching = isSearching,
-            searchQuery = searchQuery,
-            onSearchQueryChanged = { searchQuery = it },
-            onCloseSearch = {
-                isSearching = false
-                searchQuery = ""
-                // A scope chosen for one search ("Files") must not hide the chat rows of the next one.
-                searchScope = FlashSearchScope.All
-            },
-            messageBodyMatches = messageBodyMatches,
-            colleagueMatchIds = colleagueMatchIds,
-            searchResults = searchResults,
-            searchScope = searchScope,
-            onSearchScopeChanged = { searchScope = it },
-            onSearchMessageClick = openSearchHit,
-            onSearchFileClick = openSearchHit,
-            onSearchSubmit = {
-                val q = searchQuery.trim()
-                if (q.isNotEmpty()) scope.launch { chatRepository.recordRecentSearch(q) }
-            },
-            recentSearches = recentSearches,
-            onRecentSearchClick = { recent ->
-                isSearching = true
-                searchQuery = recent
-                scope.launch { chatRepository.recordRecentSearch(recent) }
-            },
-            onClearRecentSearches = { scope.launch { chatRepository.clearRecentSearches() } },
-            onConversationLongClick = chatRepository::enterListSelectionMode,
-            onToggleSelection = chatRepository::toggleListSelection,
-            onArchiveConversation = chatRepository::archiveConversation,
-            onUnarchiveConversation = chatRepository::unarchiveConversation,
-            onPinConversation = { id, pinned ->
-                chatRepository.setConversationsPinned(setOf(id), pinned)
-            },
-            onMuteConversation = { id, muted ->
-                chatRepository.setConversationsMuted(setOf(id), muted)
-            },
-            onMarkConversationRead = { id ->
-                chatRepository.markConversationsRead(setOf(id))
-            },
-            onDeleteConversation = { id ->
-                chatRepository.deleteConversations(setOf(id))
-                closeDeletedConversationIfActive(setOf(id))
-            },
-            onCloseSelection = chatRepository::clearListSelection,
-            onPinSelected = {
-                val selectedItems = (chatListState.items + chatListState.archivedItems)
-                    .filter { it.id in chatListState.selectedIds }
-                val nextPinned = selectedItems.isEmpty() || !selectedItems.all { it.isPinned }
-                chatRepository.setConversationsPinned(chatListState.selectedIds, nextPinned)
-            },
-            onMuteSelected = {
-                val selectedItems = (chatListState.items + chatListState.archivedItems)
-                    .filter { it.id in chatListState.selectedIds }
-                val nextMuted = selectedItems.isEmpty() || !selectedItems.all { it.isMuted }
-                chatRepository.setConversationsMuted(chatListState.selectedIds, nextMuted)
-            },
-            onMarkSelectedRead = {
-                chatRepository.markConversationsRead(chatListState.selectedIds)
-            },
-            onArchiveSelected = {
-                chatRepository.archiveConversations(chatListState.selectedIds)
-            },
-            onUnarchiveSelected = {
-                chatRepository.unarchiveConversations(chatListState.selectedIds)
-            },
-            onDeleteSelected = {
-                val deletedIds = chatListState.selectedIds
-                chatRepository.deleteConversations(deletedIds)
-                closeDeletedConversationIfActive(deletedIds)
-            },
-            isLoading = (!ready || !chatListState.hasLoaded) && startError == null,
-            errorMessage = startError?.let { error ->
-                error.message?.takeIf { it.isNotBlank() }
-                    ?: error::class.simpleName
-                    ?: "Unknown startup failure"
-            },
-            onRetryLoad = { engine.start() },
-            onNewGroupClick = { showCreateGroup = true },
-            onJoinWithLinkClick = {
-                activeJoinLink = null
-                pendingJoinGroupId = null
-                pendingJoinStatusSentence = null
-                joinGroupError = null
-                showJoinGroupDialog = true
-            },
-            // UI-058: an enrolled device browses department groups from the Hub tab and opens Transfers
-            // from this bar; an unenrolled device keeps the bar it always had.
-            onBrowseOrgGroupsClick = null,
-            onTransfersClick = if (nav.hubEnrolled) { { nav.openTransfers() } } else null,
-            transfersActiveCount = if (nav.hubEnrolled) {
-                domainTransfers.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) }
-            } else 0,
-            pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
-            modifier = Modifier.fillMaxSize(),
-            listState = chatListScroll,
-            bottomInset = tabBottomInset,
-        )
     }
 
     // Active conversation content. In two-pane mode, onBack/leave/clear returns to Hub or ChatList without pushing duplicates.
@@ -1539,7 +999,7 @@ public fun DesktopShell(
 
     fun startPeerPairing(peerId: String, peerName: String) {
         lastPairingPeer = peerId to peerName
-        val endpoint = discoveredEndpoints.firstOrNull { it.deviceId.value == peerId }
+        val endpoint = engine.discovery?.discoveredEndpoints?.value?.firstOrNull { it.deviceId.value == peerId }
         val net = engine.network
         if (endpoint != null && net != null) {
             scope.launch {
@@ -1586,812 +1046,252 @@ public fun DesktopShell(
         }
     }
 
-    val conversationPaneBody: @Composable () -> Unit = {
-        // The chat this composition belongs to: its draft is saved under this id when the screen leaves, after Back has
-        // already closed the repository's active conversation (or the next chat was opened).
-        val convId = activeConversationId
-        val draftOwnerId = convId
-        FlashConversationScreen(
-            state = conversationState,
-            chatWallpaper = desktopSettings.chatWallpaper,
-            chatWallpaperCustom = desktopSettings.chatWallpaperCustom,
-            onSetChatWallpaper = { wallpaper ->
-                engine.updateSettings { it.copy(chatWallpaper = wallpaper) }
-            },
-            onSetChatWallpaperCustom = { hex ->
-                engine.updateSettings { it.copy(chatWallpaperCustom = hex) }
-            },
-            onBack = { closeActiveConversation() },
-            onRetryConnection = { engine.reconnectNow() },
-            // Task 3.1: the in-app Forward sheet. Without these the conversation screen had no
-            // recipients and Forward did nothing on desktop.
-            forwardRecipients = (desktopRecentChatRecipients + desktopPairedRecipients).distinctBy { it.id },
-            forwardRecentChats = desktopRecentChatRecipients,
-            forwardPairedDevices = desktopPairedRecipients,
-            onForwardToRecipients = { targets, payload -> forwardToChats(targets, payload) },
-            // Whether this peer is in the trust store, from the same list the Nearby
-            // screen's rows and this screen's header already read.
-            isPeerTrusted = conversationIdIsTrusted,
-            onRevokePeerTrust = if (conversationIdIsTrusted) {
-                {
-                    convId?.let { id ->
-                        scope.launch {
-                            engine.trust.revokeTrust(
-                                com.transfer.flash.core.common.model.FlashDeviceId(id),
-                            )
-                        }
-                    }
-                }
-            } else {
-                null
-            },
-            onVerifySecurityCodes = {
-                convId?.let { id ->
-                    startPeerPairing(id, conversationState.header.title)
-                }
-            },
-            localFingerprint = pairing?.localFingerprintHex,
-            peerFingerprint = convId?.let { id ->
-                pairing?.getPeerFingerprint(id)
-            },
-            onSendText = { chatRepository.sendText(it) },
-            onSendReply = { text, replyToId, replyToPreview ->
-                chatRepository.sendReply(text, replyToId, replyToPreview)
-            },
-            onPersistDraft = { text -> draftOwnerId?.let { chatRepository.saveDraft(it, text) } },
-            onSetMessagePinned = chatRepository::setMessagePinned,
-            onToggleReaction = { messageId, emoji ->
-                chatRepository.toggleReaction(messageId, emoji)
-            },
-            onTypingChanged = chatRepository::setTyping,
-            onSetRadioPolicy = { policy -> convId?.let { chatRepository.setRadioPolicy(it, policy) } },
-            // Voice & video calls from the conversation header (Phase 33a/33c).
-            onStartCall = {
-                convId?.let { id ->
-                    placeVoiceCall(id, conversationState.header.title)
-                }
-            },
-            onStartVideoCall = {
-                convId?.let { id ->
-                    placeVideoCall(id, conversationState.header.title)
-                }
-            },
-            showVideoCallAction = true,
-            // Offer accept/decline/retry/open, parity with the Transfers tab (which
-            // calls the same repository methods): the chat bubble params default to
-            // no-ops, and leaving them unwired is exactly the "accept in chat does
-            // nothing" report (ERROR-062 follow-up). acceptIncoming emits ACTION_ACCEPT,
-            // which the engine collector turns into sink-then-RESUME like a tab accept.
-            onAcceptOffer = { tid ->
-                engine.transfers?.let { repo ->
-                    scope.launch {
-                        repo.acceptIncoming(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
-                    }
-                }
-            },
-            onDeclineOffer = { tid ->
-                engine.transfers?.let { repo ->
-                    scope.launch {
-                        repo.declineIncoming(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
-                    }
-                }
-            },
-            onRetryTransfer = { tid ->
-                engine.transfers?.let { repo ->
-                    scope.launch {
-                        val recipientIds = chatRepository.getRecipientTransferIds(tid)
-                        if (recipientIds.isNotEmpty()) {
-                            recipientIds.forEach { subId ->
-                                repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(subId))
-                            }
-                        } else {
-                            repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
-                        }
-                    }
-                }
-            },
-            onRetryMessage = { messageId ->
-                chatRepository.retryMessage(messageId)
-            },
-            onStopRadioRetry = { messageId ->
-                chatRepository.stopRadioRetry(messageId)
-            },
-            onPauseTransfer = { tid ->
-                engine.transfers?.let { repo ->
-                    scope.launch {
-                        val recipientIds = chatRepository.getRecipientTransferIds(tid)
-                        if (recipientIds.isNotEmpty()) {
-                            recipientIds.forEach { subId ->
-                                repo.pauseTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(subId))
-                            }
-                        } else {
-                            repo.pauseTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
-                        }
-                    }
-                }
-            },
-            onResumeTransfer = { tid ->
-                engine.transfers?.let { repo ->
-                    scope.launch {
-                        val recipientIds = chatRepository.getRecipientTransferIds(tid)
-                        if (recipientIds.isNotEmpty()) {
-                            recipientIds.forEach { subId ->
-                                repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(subId))
-                            }
-                        } else {
-                            repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
-                        }
-                    }
-                }
-            },
-            onCancelTransfer = { tid ->
-                engine.transfers?.let { repo ->
-                    scope.launch {
-                        val recipientIds = chatRepository.getRecipientTransferIds(tid)
-                        if (recipientIds.isNotEmpty()) {
-                            recipientIds.forEach { subId ->
-                                repo.cancelTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(subId))
-                            }
-                        } else {
-                            repo.cancelTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
-                        }
-                    }
-                }
-            },
-            onOpenAttachment = { path, mime, _ ->
-                DesktopHelpers.openAttachment(path, mime)
-            },
-            onAttachmentClick = {
-                generalFilePicker.launch(listOf("*/*"))
-            },
-            onSendFile = { uri, displayName, size ->
-                val peerId = convId
-                if (peerId != null) {
-                    sendFileToPeer(
-                        peerId = peerId,
-                        peerName = conversationState.header.title,
-                        isGroup = conversationState.header.isGroup,
-                        uri = uri,
-                        displayName = displayName,
-                        size = size,
-                        mimeType = DesktopHelpers.guessMimeType(displayName),
-                    )
-                }
-            },
-            onDeleteMessage = { ids -> chatRepository.deleteMessages(ids) },
-            onDeleteMessageForEveryone = chatRepository::deleteMessageForEveryone,
-            // Both helpers already existed and were never called, so the media viewer's
-            // Save and Share were silently inert. Save writes a copy next to the
-            // original under the received root; Share hands the file to the OS.
-            onSaveImage = { uri, mime -> DesktopHelpers.saveImageToGallery(uri, mime) },
-            onShareImage = { uri, mime -> DesktopHelpers.shareImageUri(uri, mime) },
-            onVoiceRecordingStarting = {
-                if (calls?.activeCall?.value != null) null else java.util.UUID.randomUUID().toString()
-            },
-            onVoiceRecordingStopped = { _ -> },
-            onSendVoiceMessage = { localPath, durationMs, amplitudes ->
-                val peerId = convId
-                if (peerId != null && engine.transfers != null) {
-                    val fileName = "Voice message.wav"
-                    val peerName = conversationState.header.title
-                    val isGroup = conversationState.header.isGroup
-                    scope.launch {
-                        val file = withContext(Dispatchers.IO) {
-                            runCatching { engine.persistVoiceRecording(localPath, fileName) }.getOrNull()
-                        }
-                        if (file == null) {
-                            snackbarHostState.showSnackbar("Couldn’t save the voice message. Try recording again.")
-                            return@launch
-                        }
-                        sendFileToPeer(
-                            peerId = peerId,
-                            peerName = peerName,
-                            isGroup = isGroup,
-                            uri = file.toURI().toString(),
-                            displayName = fileName,
-                            size = file.length(),
-                            mimeType = "audio/wav",
-                            voiceDurationMs = durationMs,
-                            voiceAmplitudes = amplitudes,
-                        )
-                    }
-                }
-            },
-            conversationId = convId,
-            // UI-024 upgrade: open at the message a global search result pointed to.
-            targetMessageId = nav.current.targetMessageId,
-            targetNonce = nav.current.targetNonce,
-            addablePeers = trustedPeerRoster.filter { candidate ->
-                conversationState.members.none { it.id == candidate.id }
-            },
-            onAddGroupMembers = { groupId, memberIds ->
-                scope.launch {
-                    // The result used to be dropped, so a refused add looked like success.
-                    val note = when (val added = chatRepository.addGroupMembers(groupId, memberIds)) {
-                        is com.transfer.flash.core.common.result.FlashResult.Success ->
-                            chatRepository.addGroupMembersAdvice(groupId, memberIds)
-                        is com.transfer.flash.core.common.result.FlashResult.Failure ->
-                            (added.error as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
-                                ?: "Couldn't add members"
-                    }
-                    if (note != null) {
-                        snackbarHostState.showSnackbar(message = note, duration = SnackbarDuration.Long)
-                    }
-                }
-            },
-            onLeaveGroup = { groupId ->
-                scope.launch {
-                    val left = chatRepository.leaveGroup(groupId)
-                    if (left is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        closeActiveConversation()
-                    } else {
-                        snackbarHostState.showSnackbar(
-                            message = "Couldn't leave the group — try again",
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                }
-            },
-            onLeaveGroupWithSuccessor = { groupId, successorId ->
-                scope.launch {
-                    val left = chatRepository.leaveGroup(groupId, successorId)
-                    if (left is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        closeActiveConversation()
-                    } else {
-                        snackbarHostState.showSnackbar(
-                            message = "Couldn't leave the group — try again",
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                }
-            },
-            onContinueInNewGroup = { groupId ->
-                scope.launch {
-                    val result = chatRepository.continueInNewGroup(groupId)
-                    when (result) {
-                        is com.transfer.flash.core.common.result.FlashResult.Success -> {
-                            selectedChatConversationId = result.value
-                            chatRepository.openConversation(result.value)
-                            nav.navigate(FlashDestination.Conversation, conversationId = result.value)
-                        }
-                        is com.transfer.flash.core.common.result.FlashResult.Failure -> {
-                            val errMessage = (result.error as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
-                                ?: "Couldn't continue in new group"
-                            snackbarHostState.showSnackbar(
-                                message = errMessage,
-                                duration = SnackbarDuration.Short,
-                            )
-                        }
-                    }
-                }
-            },
-            // ADR-044 V2: a member the group owner introduced is verified by ordinary pairing, like Nearby's Pair.
-            onVerifyGroupMember = { memberId, memberName ->
-                val endpoint = discoveredEndpoints.firstOrNull { it.deviceId.value == memberId }
-                val net = engine.network
-                if (endpoint != null && net != null) {
-                    scope.launch {
-                        net.connectManual(endpoint.hostAddress, endpoint.port)
-                        engine.pairing.beginPair(memberId, memberName)
-                    }
-                } else {
-                    engine.pairing.beginPair(memberId, memberName)
-                }
-            },
-            // ADR-044 V2 (E5): only offered to the owner of a v2 group (conversation state canRemoveMembers).
-            onRemoveGroupMember = { groupId, memberId, memberName ->
-                scope.launch {
-                    val removed = chatRepository.removeGroupMember(groupId, memberId)
-                    if (removed !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar(
-                            message = "Couldn't remove $memberName — try again",
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                }
-            },
-            // ADR-063: Promote a member to admin in a v2 group (owner only).
-            onPromoteGroupAdmin = { groupId, memberId ->
-                scope.launch {
-                    val res = chatRepository.promoteAdmin(groupId, memberId)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar(
-                            message = "Couldn't promote to admin — try again",
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                }
-            },
-            // ADR-063: Demote an admin to regular member in a v2 group (owner only).
-            onDemoteGroupAdmin = { groupId, memberId ->
-                scope.launch {
-                    val res = chatRepository.demoteAdmin(groupId, memberId)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar(
-                            message = "Couldn't demote admin — try again",
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                }
-            },
-            // UI-051: Message Info for a group message this device sent (who read / got / has not yet got it).
-            observeMessageInfo = chatRepository::observeMessageInfo,
-            onClearConversation = { id ->
-                chatRepository.deleteConversations(setOf(id))
-                closeActiveConversation()
-            },
-            onMarkUnread = chatRepository::markConversationUnread,
-            onJoinGroupCall = { callId, video ->
-                val peerId = convId
-                if (peerId != null) {
-                    scope.launch(Dispatchers.IO) {
-                        val memberIds = if (conversationState.members.isNotEmpty()) {
-                            conversationState.members.map { it.id }
-                        } else {
-                            chatRepository.groupMembers(peerId).map { it.id }
-                        }
-                        calls?.joinGroupCall(
-                            groupId = peerId,
-                            callId = callId,
-                            memberIds = memberIds,
-                            video = video,
-                        )
-                    }
-                }
-            },
-            onApproveJoinRequest = { gid, subjectId ->
-                scope.launch {
-                    val res = chatRepository.approveJoinRequest(gid, subjectId)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't approve join request", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onRefuseJoinRequest = { gid, subjectId ->
-                scope.launch {
-                    val res = chatRepository.refuseJoinRequest(gid, subjectId)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't refuse join request", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onUpdateGroupSettings = { gid, joinPolicy, inviteSharers, maxMembers, swarmServing, membersMayAdd ->
-                scope.launch {
-                    val res = chatRepository.updateGroupSettings(
-                        groupId = gid,
-                        joinPolicy = joinPolicy,
-                        inviteSharers = inviteSharers,
-                        maxMembers = maxMembers,
-                        swarmServing = swarmServing,
-                        membersMayAdd = membersMayAdd,
-                    )
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't update settings", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onUpdateGroupPreferences = { gid, serveToGroup, serveWifiOnly, batteryThreshold, keepDays ->
-                scope.launch {
-                    val res = chatRepository.updateGroupLocalPreferences(
-                        groupId = gid,
-                        serveToGroup = serveToGroup,
-                        serveWifiOnly = serveWifiOnly,
-                        batteryThresholdPercent = batteryThreshold,
-                        keepAvailableDays = keepDays,
-                    )
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't update preferences", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onChangeGroupCode = { gid ->
-                scope.launch {
-                    val res = chatRepository.changeGroupCode(gid)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't change group code", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onChooseGroupHistory = { gid, windowMs, includeFiles ->
-                scope.launch {
-                    val res = chatRepository.chooseGroupHistory(gid, windowMs, includeFiles)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't load earlier history", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onConfirmHubKeyChange = { peerId, fingerprint ->
-                scope.launch { chatRepository.confirmHubKeyChange(peerId, fingerprint) }
-            },
-            onSkipGroupHistory = { gid ->
-                scope.launch {
-                    val res = chatRepository.skipGroupHistory(gid)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't save your choice", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onLoadOlderGroupHistory = { gid, windowMs ->
-                scope.launch {
-                    val res = chatRepository.loadOlderGroupHistory(gid, windowMs)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't load older messages", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onSetGroupHistoryCeiling = { gid, ceiling ->
-                scope.launch {
-                    val res = chatRepository.updateGroupSettings(groupId = gid, historyCeiling = ceiling)
-                    if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
-                        snackbarHostState.showSnackbar("Couldn't update the history limit", duration = SnackbarDuration.Short)
-                    }
-                }
-            },
-            onRequestInviteLink = { gid ->
-                (chatRepository.inviteFor(gid) as? com.transfer.flash.core.common.result.FlashResult.Success)?.value
-                    ?.let { invite ->
-                        val host = System.getProperty("flash.inviteLinkHost").orEmpty()
-                        com.transfer.flash.core.common.protocol.InviteAppLink.wrap(host, invite) ?: invite
-                    }
-            },
-            onJoinInviteGroup = openGroupJoinInvite,
-            isEnterpriseEnrolled = enterpriseCredentials != null &&
-                (hubGroupPolicy.allowPersonalHubLink || (convId != null && chatRepository.isHubGroup(convId))),
-            isLinkedToHub = convId?.let { chatRepository.isGroupLinkedToHub(it) } ?: false,
-            onToggleLinkToHub = { link ->
-                convId?.let { gid ->
-                    scope.launch {
-                        if (link) {
-                            chatRepository.linkGroupToHub(gid)
-                        } else {
-                            chatRepository.unlinkGroupFromHub(gid)
-                        }
-                    }
-                }
-            },
-            isPeerVerified = conversationIdIsVerified,
-            onVerifyPeerTrust = convId?.let { id ->
-                { startPeerPairing(id, conversationState.header.title) }
-            },
-            connectionTransport = conversationState.header.transport,
-            onFindDevicesClick = { selectDesktopShellTab(FlashDestination.NearbyDevices) },
-            localDeviceId = engine.localDeviceId,
+    // One live screen instance per conversationId, movable between single-pane and two-pane detail
+    // when the window resizes across 840dp so composer text, focus, and scroll survive resize.
+    val movableConversationPane = remember {
+        movableContentOf<DesktopConversationPaneArgs> { args ->
+            key(args.conversationId) {
+                DesktopConversationPane(args)
+            }
+        }
+    }
+
+    val renderConversationPane: @Composable (String?) -> Unit = { convId ->
+        movableConversationPane(
+            DesktopConversationPaneArgs(
+                engine = engine,
+                ready = ready,
+                chatRepository = chatRepository,
+                calls = calls,
+                pairing = pairing,
+                conversationId = convId,
+                targetMessageId = nav.current.targetMessageId,
+                targetNonce = nav.current.targetNonce,
+                enterpriseCredentials = enterpriseCredentials,
+                snackbarHostState = snackbarHostState,
+                scope = scope,
+                activeHeaderRef = activeConversationHeaderRef,
+                onBack = { closeActiveConversation() },
+                onAttachmentClick = { generalFilePicker.launch(listOf("*/*")) },
+                onStartCall = { id, title, isGroup, members ->
+                    placeVoiceCall(id, title, isGroup = isGroup, knownMemberIds = members)
+                },
+                onStartVideoCall = { id, title, isGroup, members ->
+                    placeVideoCall(id, title, isGroup = isGroup, knownMemberIds = members)
+                },
+                onSendFileToPeer = ::sendFileToPeer,
+                onForwardToChats = ::forwardToChats,
+                onStartPeerPairing = ::startPeerPairing,
+                onSelectConversation = { newId ->
+                    selectedChatConversationId = newId
+                    chatRepository.openConversation(newId)
+                    nav.navigate(FlashDestination.Conversation, conversationId = newId)
+                },
+                onOpenGroupJoinInvite = openGroupJoinInvite,
+                onFindDevicesClick = { selectDesktopShellTab(FlashDestination.NearbyDevices) },
+            ),
         )
     }
 
-    // One screen instance per conversation (see MainActivity.conversationScreenContent): no state may leak between chats.
-    val conversationPaneContent: @Composable () -> Unit = {
-        key(activeConversationId) { conversationPaneBody() }
-    }
-
-    // The tab content, shared by both window layouts. In two-pane mode the transfers/nearby
-    // screens additionally drive the detail pane through the selection state. When twoPane is
-    // active and the user is in a conversation, the list pane remains on ChatList.
-    val listPaneContent: @Composable () -> Unit = {
-        Box(Modifier.fillMaxSize()) {
-            val chatFromHub = twoPane && nav.current.destination == FlashDestination.Conversation && nav.conversationOpenedFromHub
-            if (twoPane && nav.current.destination == FlashDestination.Conversation && !chatFromHub) {
-                chatListPaneContent()
+    // Retained list/primary pane, movable across Compact/Medium/Expanded window resizes and full-width
+    // Settings transitions so visited tabs stay warm in memory without losing scroll or state.
+    val movableListPane = remember {
+        movableContentOf<DesktopListPaneArgs> { args ->
+            val chatFromHub = args.twoPane &&
+                args.navCurrent.destination == FlashDestination.Conversation &&
+                args.conversationOpenedFromHub
+            val listEntry = if (args.twoPane && args.navCurrent.destination == FlashDestination.Conversation) {
+                FlashBackStackState(if (chatFromHub) FlashDestination.Hub else FlashDestination.ChatList)
             } else {
-                // H-16: a chat opened from the Hub keeps the Hub as the list pane (a constant Hub entry, so no transition plays
-                // while the chat beside it changes); anything else shows the current entry as before.
-                val listEntry = if (chatFromHub) FlashBackStackState(FlashDestination.Hub) else nav.current
-                FlashAnimatedScreen(targetState = listEntry, hubEnrolled = nav.hubEnrolled) { entry ->
-                    when (entry.destination) {
-                        FlashDestination.ChatList -> chatListPaneContent()
-                        // UI-058 (H7/H8/H9): the Hub tab. Everything it reads and writes goes through the repository.
-                        FlashDestination.Hub -> {
-                            val hubHost = remember(chatRepository, hubStatus?.hubHost, calls, hubRoute) {
-                                com.transfer.flash.ui.hub.FlashHubHost(
-                                    onOpenConversation = { id ->
-                                        selectedChatConversationId = id
-                                        chatRepository.openConversation(id)
-                                        nav.navigate(FlashDestination.Conversation, conversationId = id)
-                                    },
-                                    onOpenGroup = { groupId ->
-                                        selectedChatConversationId = groupId
-                                        chatRepository.openConversation(groupId)
-                                        nav.navigate(FlashDestination.Conversation, conversationId = groupId)
-                                    },
-                                    onOpenLink = { url -> runCatching { hubUriHandler.openUri(url) } },
-                                    onSignOut = {
-                                        scope.launch {
-                                            val result = engine.enterpriseHub?.unenrol()
-                                            snackbarHostState.showSnackbar(
-                                                if (result == null) "Flash is still starting. Try again in a moment."
-                                                else com.transfer.flash.ui.settings.FlashHubStatusMath.unenrolText(result),
-                                                duration = SnackbarDuration.Short,
-                                            )
-                                        }
-                                    },
-                                    onCall = hubCall.takeIf { calls != null },
-                                    onPairColleague = { id ->
-                                        scope.launch {
-                                            val result = chatRepository.pairColleagueFromDirectory(id)
-                                            snackbarHostState.showSnackbar(
-                                                when (result) {
-                                                    is com.transfer.flash.core.common.result.FlashResult.Success -> "Paired."
-                                                    is com.transfer.flash.core.common.result.FlashResult.Failure ->
-                                                        (result.error as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message ?: "Pairing failed."
-                                                },
-                                                duration = SnackbarDuration.Short,
-                                            )
-                                        }
-                                    },
-                                    orgHost = hubStatus?.hubHost?.takeIf { it.isNotBlank() },
-                                    onManageGroupRequests = { showBrowseOrgGroups = true },
-                                    pendingRoute = hubRoute,
-                                    onRouteConsumed = { pendingHubRoute.value = null },
-                                    prefs = hubPrefs,
-                                    drafts = hubPrefs,
-                                )
-                            }
-                            com.transfer.flash.ui.hub.FlashHubRoute(
-                                repository = chatRepository,
-                                link = hubStatus?.state ?: com.transfer.flash.core.enterprise.HubLinkState.NOT_ENROLLED,
-                                host = hubHost,
-                                modifier = Modifier.fillMaxSize(),
-                                reselectSignal = hubReselectTick,
-                                bottomInset = tabBottomInset,
-                            )
-                        }
-                        FlashDestination.Conversation -> conversationPaneContent()
-                        FlashDestination.Transfers -> Column(Modifier.fillMaxSize()) {
-                            if (nav.hubEnrolled && nav.stackSize > 1) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .heightIn(min = FlashDimensions.minTouchTarget)
-                                            .clip(RoundedCornerShape(FlashShapes.radius8))
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .clickable(role = Role.Button, onClickLabel = "Back") {
-                                                selectedTransferId = null
-                                                nav.back()
-                                            }
-                                            .padding(horizontal = FlashSpacing.space8),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        FlashIcon(
-                                            icon = FlashIcons.Back,
-                                            contentDescription = null,
-                                            tint = FlashTheme.colors.accentFill,
-                                            size = FlashDimensions.iconSm,
-                                        )
-                                        Spacer(Modifier.width(FlashSpacing.space4))
-                                        FlashText(
-                                            text = "Back",
-                                            style = FlashTheme.typography.bodyEmphasis,
-                                            color = FlashTheme.colors.accentFill,
-                                        )
-                                    }
-                                }
-                            }
-                            FlashTransfersScreen(
-                                state = transfersUi,
-                                onPauseResumeClick = { item ->
-                                    engine.transfers?.let { repo ->
-                                        val id = com.transfer.flash.core.transfer.model.FlashTransferId(item.id)
-                                        scope.launch {
-                                            if (item.state == FlashTransferState.Paused) repo.resumeTransfer(id)
-                                            else repo.pauseTransfer(id)
-                                        }
-                                    }
-                                },
-                                onCancelClick = { item ->
-                                    engine.transfers?.let { repo ->
-                                        scope.launch {
-                                            repo.cancelTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
-                                        }
-                                    }
-                                },
-                                onRetryClick = { item ->
-                                    engine.transfers?.let { repo ->
-                                        scope.launch {
-                                            repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
-                                        }
-                                    }
-                                },
-                                onAcceptOffer = { item ->
-                                    engine.transfers?.let { repo ->
-                                        scope.launch {
-                                            repo.acceptIncoming(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
-                                        }
-                                    }
-                                },
-                                onDeclineOffer = { item ->
-                                    engine.transfers?.let { repo ->
-                                        scope.launch {
-                                            repo.declineIncoming(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
-                                        }
-                                    }
-                                },
-                                onHistoryOpen = { item ->
-                                    // Two-pane: show details alongside. Single-pane: open the completed file.
-                                    if (twoPane) {
-                                        selectedTransferId = item.id
-                                    } else {
-                                        DesktopHelpers.openAttachment(item.localPath, DesktopHelpers.guessMimeType(item.fileName))
-                                    }
-                                },
-                                onHistoryShare = { item -> DesktopHelpers.shareTransferredFile(item) },
-                                onFindDevices = { nav.selectTab(FlashDestination.NearbyDevices) },
-                                // Plan 1.2: the screen only draws "Clear history" when a host passes this.
-                                onClearHistory = {
-                                    selectedTransferId = null
-                                    engine.transfers?.clearFinishedHistory()
-                                },
-                                // C-10: a Failed or Cancelled row can be dismissed one by one or all at once.
-                                onDismissItem = { item ->
-                                    if (selectedTransferId == item.id) selectedTransferId = null
-                                    engine.transfers?.dismissTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
-                                },
-                                onClearFailed = {
-                                    val failedIds = transfersUi.failed.filter { it.retryable }.map { it.id }
-                                    if (selectedTransferId in failedIds) selectedTransferId = null
-                                    engine.transfers?.let { repo ->
-                                        failedIds.forEach { id ->
-                                            repo.dismissTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(id))
-                                        }
-                                    }
-                                },
-                                onClearCancelled = {
-                                    val cancelledIds = transfersUi.failed.filterNot { it.retryable }.map { it.id }
-                                    if (selectedTransferId in cancelledIds) selectedTransferId = null
-                                    engine.transfers?.let { repo ->
-                                        cancelledIds.forEach { id ->
-                                            repo.dismissTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(id))
-                                        }
-                                    }
-                                },
-                                onItemClick = { item -> selectedTransferId = item.id },
-                                onRetryLoad = { engine.start() },
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                listState = transfersScroll,
-                                bottomInset = tabBottomInset,
-                            )
-                        }
-                    FlashDestination.NearbyDevices -> {
-                    // PC5: ECO dials unpaired peers only while this screen is shown, so they can be paired.
-                    DisposableEffect(engine) {
-                        engine.setNearbyVisible(true)
-                        onDispose { engine.setNearbyVisible(false) }
-                    }
-                    // The one boundary that is otherwise invisible: the engine's flow is proven to
-                    // carry a pairing state (the collector above logs it), and the dialog renders iff
-                    // `state.pairingRequest != null`. This logs what the SCREEN is actually handed, so
-                    // "the engine published nothing" and "the screen was handed nothing" stop looking
-                    // identical — which is the whole of the 2026-09-14 "no dialog on the PC" report.
-                    val requestForLog = nearby.pairingRequest
-                    val phaseForLog = nearby.pairingPhase
-                    // The peer counts are logged alongside, because the OTHER failure on this screen
-                    // was a disappearing device, not a disappearing dialog: a trusted peer used to be
-                    // filtered out of `peers` while the trusted rows lagged, so it left both lists at
-                    // once. With these numbers a live run answers "where did it go" directly —
-                    // `trusted=1 peers=0` either way, and the ids say which list holds it.
-                    val trustedForLog = nearby.trustedPeers.map { it.id }
-                    val peersForLog = nearby.peers.map { it.id }
-                    androidx.compose.runtime.LaunchedEffect(
-                        requestForLog,
-                        phaseForLog,
-                        trustedForLog,
-                        peersForLog,
-                    ) {
-                        com.transfer.flash.core.common.logging.FlashLog.i(
-                            "PAIRING",
-                            "[shell] Nearby screen state: requestPresent=${requestForLog != null} " +
-                                "phase=$phaseForLog reqCode=${requestForLog?.numericCode} " +
-                                "trusted=$trustedForLog peers=$peersForLog",
-                        )
-                    }
-                    val activeNearbyRetryTarget = nearby.pairingRequest?.let { req ->
-                        resolveDesktopPairingRetryTarget(
-                            peerDeviceId = req.peerDeviceId ?: pairingUi?.peerDeviceId,
-                            peerName = req.peerName,
-                            lastPairingPeer = lastPairingPeer,
-                            discoveredEndpoints = discoveredEndpoints,
-                            trustedPeers = trustedPeersByCoordinator,
-                        )
-                    }
-                    FlashNearbyScreen(
-                        state = nearby,
-                        onPairClick = { peer ->
-                            startPeerPairing(peer.id, peer.name)
-                            // Two-pane: show live details for this peer while pairing progresses.
-                            if (twoPane) selectedNearbyPeerId = peer.id
+                args.navCurrent
+            }
+            DesktopRetainedTabHost(
+                activeEntry = listEntry,
+                hubEnrolled = args.hubEnrolled,
+                modifier = Modifier.fillMaxSize(),
+            ) { entry, isActive ->
+                when (entry.destination) {
+                    FlashDestination.ChatList -> DesktopChatListPane(
+                        engine = engine,
+                        ready = args.ready,
+                        isActive = isActive,
+                        startError = args.startError,
+                        chatRepository = args.chatRepository,
+                        transfersSource = transfersSource,
+                        hubEnrolled = args.hubEnrolled,
+                        activeConversationId = if (args.twoPane) {
+                            args.navCurrent.conversationId ?: args.selectedChatConversationId
+                        } else {
+                            null
                         },
-                        onAcceptPairing = { engine.pairing.acceptLocal() },
-                        onDeclinePairing = {
-                            clearPendingDesktopSharePairing()
-                            engine.pairing.declineLocal()
+                        searchController = searchController,
+                        chatListScroll = chatListScroll,
+                        tabBottomInset = args.tabBottomInset,
+                        scope = scope,
+                        onOpenConversation = { id ->
+                            selectedChatConversationId = id
+                            args.chatRepository.openConversation(id)
+                            args.chatRepository.clearListSelection()
+                            nav.navigate(FlashDestination.Conversation, conversationId = id)
                         },
-                        onChatClick = { peer ->
-                            openPeerChat(peer.id, isColleague = peer.isColleague, isTrusted = peer.isTrusted)
+                        onOpenSearchHit = openSearchHit,
+                        onSelectNearbyTab = { nav.selectTab(FlashDestination.NearbyDevices) },
+                        onOpenTransfers = { nav.openTransfers() },
+                        onOpenCreateGroup = { showCreateGroup = true },
+                        onOpenJoinGroup = {
+                            activeJoinLink = null
+                            pendingJoinGroupId = null
+                            pendingJoinStatusSentence = null
+                            joinGroupError = null
+                            showJoinGroupDialog = true
                         },
-                        onRevokeClick = { trusted ->
-                            if (selectedNearbyPeerId == trusted.id && nearby.peers.none { it.id == trusted.id }) {
-                                selectedNearbyPeerId = null
-                            }
-                            engine.pairing.revoke(trusted.id)
-                        },
-                        onChatTrustedClick = { trusted ->
-                            openPeerChat(trusted.id, isColleague = false, isTrusted = true)
-                        },
-                        // ADR-042: re-run pairing (v2) with a peer paired under the forceable v1 code.
-                        onVerifyTrustedClick = { trusted ->
-                            startPeerPairing(trusted.id, trusted.name)
-                            if (twoPane) selectedNearbyPeerId = trusted.id
-                        },
-                        onManualConnectSuspend = { host, port ->
-                            val net = engine.network
-                            if (net == null) {
-                                "Flash is still starting up. Try again in a moment."
-                            } else {
-                                val result = net.connectManual(host, port)
-                                if (result is com.transfer.flash.core.common.result.FlashResult.Success) {
-                                    val peerDevice = result.value.peer
-                                    lastPairingPeer = peerDevice.id.value to peerDevice.friendlyName
-                                    engine.pairing.beginPair(peerDevice.id.value, peerDevice.friendlyName)
-                                    if (twoPane) selectedNearbyPeerId = peerDevice.id.value
-                                    null
-                                } else {
-                                    "Couldn't connect to $host:$port. Check that Flash is open on the same network."
-                                }
-                            }
-                        },
-                        onScanNetwork = { engine.scanNetwork() },
-                        onRetryPairing = activeNearbyRetryTarget?.let { target ->
-                            { _ -> retryPairingWithTarget(target) }
-                        },
-                        onPeerClick = { peer -> selectedNearbyPeerId = peer.id },
-                        onTrustedPeerClick = { trusted -> selectedNearbyPeerId = trusted.id },
-                        modifier = Modifier.fillMaxSize(),
-                        listState = nearbyScroll,
-                        bottomInset = tabBottomInset,
+                        onCloseDeletedConversations = closeDeletedConversationIfActive,
                     )
+                    // UI-058 (H7/H8/H9): the Hub tab. Scoped inside DesktopHubDestinationScope so
+                    // hubStatusFlow / pendingHubRoute emissions do not invalidate sibling tabs or root.
+                    FlashDestination.Hub -> DesktopHubDestinationScope(
+                        isActive = isActive,
+                        hubStatusFlow = hubStatusFlow,
+                        pendingHubRoute = pendingHubRoute,
+                    ) { hubStatus, hubRoute ->
+                        val hubHost = remember(args.chatRepository, hubStatus?.hubHost, calls, hubRoute) {
+                            com.transfer.flash.ui.hub.FlashHubHost(
+                                onOpenConversation = { id ->
+                                    selectedChatConversationId = id
+                                    args.chatRepository.openConversation(id)
+                                    nav.navigate(FlashDestination.Conversation, conversationId = id)
+                                },
+                                onOpenGroup = { groupId ->
+                                    selectedChatConversationId = groupId
+                                    args.chatRepository.openConversation(groupId)
+                                    nav.navigate(FlashDestination.Conversation, conversationId = groupId)
+                                },
+                                onOpenLink = { url -> runCatching { hubUriHandler.openUri(url) } },
+                                onSignOut = {
+                                    scope.launch {
+                                        val result = engine.enterpriseHub?.unenrol()
+                                        snackbarHostState.showSnackbar(
+                                            if (result == null) "Flash is still starting. Try again in a moment."
+                                            else com.transfer.flash.ui.settings.FlashHubStatusMath.unenrolText(result),
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                    }
+                                },
+                                onCall = hubCall.takeIf { calls != null },
+                                onPairColleague = { id ->
+                                    scope.launch {
+                                        val result = args.chatRepository.pairColleagueFromDirectory(id)
+                                        snackbarHostState.showSnackbar(
+                                            when (result) {
+                                                is com.transfer.flash.core.common.result.FlashResult.Success -> "Paired."
+                                                is com.transfer.flash.core.common.result.FlashResult.Failure ->
+                                                    (result.error as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message ?: "Pairing failed."
+                                            },
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                    }
+                                },
+                                orgHost = hubStatus?.hubHost?.takeIf { it.isNotBlank() },
+                                onManageGroupRequests = { showBrowseOrgGroups = true },
+                                pendingRoute = hubRoute,
+                                onRouteConsumed = { pendingHubRoute.value = null },
+                                prefs = hubPrefs,
+                                drafts = hubPrefs,
+                            )
+                        }
+                        @Suppress("NAME_SHADOWING")
+                        val tabBottomInset = args.tabBottomInset
+                        com.transfer.flash.ui.hub.FlashHubRoute(
+                            repository = args.chatRepository,
+                            link = hubStatus?.state ?: com.transfer.flash.core.enterprise.HubLinkState.NOT_ENROLLED,
+                            host = hubHost,
+                            modifier = Modifier.fillMaxSize(),
+                            reselectSignal = args.hubReselectTick,
+                            bottomInset = tabBottomInset,
+                        )
                     }
+                    FlashDestination.Conversation -> renderConversationPane(entry.conversationId)
+                    FlashDestination.Transfers -> DesktopTransfersTabPane(
+                        engine = engine,
+                        isActive = isActive,
+                        transfersSource = transfersSource,
+                        pacedTransfers = pacedTransfers,
+                        transfersReady = transfersReady,
+                        startError = args.startError,
+                        twoPane = args.twoPane,
+                        hubEnrolled = args.hubEnrolled,
+                        stackSize = args.stackSize,
+                        selectedTransferIdState = selectedTransferIdState,
+                        onBack = {
+                            selectedTransferId = null
+                            nav.back()
+                        },
+                        onSelectNearbyTab = { nav.selectTab(FlashDestination.NearbyDevices) },
+                        transfersScroll = transfersScroll,
+                        tabBottomInset = args.tabBottomInset,
+                        scope = scope,
+                    )
+                    FlashDestination.NearbyDevices -> DesktopNearbyTabPane(
+                        engine = engine,
+                        ready = args.ready,
+                        isActive = isActive,
+                        pairing = pairing,
+                        twoPane = args.twoPane,
+                        lastPairingPeer = lastPairingPeer,
+                        onLastPairingPeer = { lastPairingPeer = it },
+                        lastPairingFailureMessage = lastPairingFailureMessage,
+                        selectedNearbyPeerIdState = selectedNearbyPeerIdState,
+                        onStartPeerPairing = ::startPeerPairing,
+                        onRetryPairingWithTarget = ::retryPairingWithTarget,
+                        onClearPendingSharePairing = ::clearPendingDesktopSharePairing,
+                        onOpenPeerChat = ::openPeerChat,
+                        nearbyScroll = nearbyScroll,
+                        tabBottomInset = args.tabBottomInset,
+                    )
                     FlashDestination.Settings -> DesktopSettingsDestination(
                         engine = engine,
-                        ready = ready,
-                        themeMode = themeMode,
+                        ready = args.ready,
+                        isActive = isActive,
+                        themeMode = args.themeMode,
                         onThemeModeSelected = onThemeModeSelected,
-                        localFriendlyName = localFriendlyName,
-                        trustedPeersCount = trustedPeersByCoordinator.size,
-                        enterpriseCredentials = enterpriseCredentials,
-                        desktopSettings = desktopSettings,
-                        hubStatus = hubStatus,
+                        enterpriseCredentials = args.enterpriseCredentials,
+                        hubStatusFlow = hubStatusFlow,
                         onEditDisplayName = { showRenameDialog = true },
                         onOpenEncryption = { showEncryptionSheet = true },
                         onOpenTrustedPeers = { nav.selectTab(FlashDestination.NearbyDevices) },
                         snackbarHostState = snackbarHostState,
                         scope = scope,
                         settingsScroll = settingsScroll,
-                        tabBottomInset = tabBottomInset,
+                        tabBottomInset = args.tabBottomInset,
                         window = window,
                         radioGatewayController = radioGatewayController,
-                        showRadioGateway = showRadioGateway,
+                        showRadioGateway = args.showRadioGateway,
                         onOpenRadioGateway = { showRadioGateway = true },
                         onCloseRadioGateway = { showRadioGateway = false },
                     )
-                    }
                 }
             }
         }
     }
 
-    val selectedNearbyPeer = remember(selectedNearbyPeerId, nearby, discoveredEndpoints, activeSessions, enterpriseCredentials) {
-        resolveSelectedNearbyPeer(
-            peerId = selectedNearbyPeerId,
-            nearby = nearby,
-            discovered = discoveredEndpoints,
-            orgName = enterpriseCredentials?.hubName,
-            isOrgPeer = { peerId -> engine.hasAuthenticatedOrgSession(peerId) },
-            activeSessions = activeSessions,
-        )
+    val listPaneArgs = DesktopListPaneArgs(
+        navCurrent = nav.current,
+        hubEnrolled = nav.hubEnrolled,
+        stackSize = nav.stackSize,
+        conversationOpenedFromHub = nav.conversationOpenedFromHub,
+        twoPane = twoPane,
+        ready = ready,
+        startError = startError,
+        chatRepository = chatRepository,
+        themeMode = themeMode,
+        enterpriseCredentials = enterpriseCredentials,
+        selectedChatConversationId = selectedChatConversationId,
+        showRadioGateway = showRadioGateway,
+        hubReselectTick = hubReselectTick,
+        tabBottomInset = tabBottomInset,
+    )
+    val listPaneContent: @Composable () -> Unit = {
+        movableListPane(listPaneArgs)
     }
 
     val renderTransferDetail: @Composable (FlashTransferItemUi) -> Unit = { item ->
@@ -2474,14 +1374,40 @@ public fun DesktopShell(
     val detailPaneContent: @Composable () -> Unit = {
         val detailConvId = activeConversationId
         when {
-            detailConvId != null -> {
-                conversationPaneContent()
+            detailConvId != null -> renderConversationPane(detailConvId)
+            nav.current.destination == FlashDestination.Transfers && selectedTransferId != null -> {
+                DesktopTransferDetailHost(
+                    selectedTransferId = selectedTransferId,
+                    transfersSource = transfersSource,
+                    pacedTransfers = pacedTransfers,
+                    transfersReady = transfersReady,
+                    startError = startError,
+                    onClearSelection = { selectedTransferId = null },
+                    renderDetail = renderTransferDetail,
+                    fallback = {
+                        PlaceholderDetailPane(
+                            onFindDevices = { nav.selectTab(FlashDestination.NearbyDevices) },
+                            destination = nav.current.destination,
+                        )
+                    },
+                )
             }
-            nav.current.destination == FlashDestination.Transfers && selectedTransferItem != null -> {
-                renderTransferDetail(selectedTransferItem)
-            }
-            nav.current.destination == FlashDestination.NearbyDevices && selectedNearbyPeer != null -> {
-                renderNearbyDetail(selectedNearbyPeer, false)
+            nav.current.destination == FlashDestination.NearbyDevices && selectedNearbyPeerId != null -> {
+                DesktopNearbyDetailHost(
+                    engine = engine,
+                    ready = ready,
+                    pairing = pairing,
+                    selectedNearbyPeerId = selectedNearbyPeerId,
+                    enterpriseCredentials = enterpriseCredentials,
+                    lastPairingFailureMessage = lastPairingFailureMessage,
+                    renderDetail = { peer -> renderNearbyDetail(peer, false) },
+                    fallback = {
+                        PlaceholderDetailPane(
+                            onFindDevices = null,
+                            destination = nav.current.destination,
+                        )
+                    },
+                )
             }
             nav.current.destination == FlashDestination.Hub ->
                 com.transfer.flash.ui.adaptive.FlashPlaceholderDetailPane(
@@ -2503,25 +1429,31 @@ public fun DesktopShell(
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
                     val isModifierPressed = event.isCtrlPressed || event.isMetaPressed
+                    val activeCallForKey = callKeyRef.ringingCall
                     if (event.key == Key.Escape) {
+                        val pttLive = ptt?.state?.value?.let { it !is PttFloorState.Idle } == true
+                        val hasSelectedTransferNow = selectedTransferId != null &&
+                            nav.current.destination == FlashDestination.Transfers
+                        val hasSelectedNearbyNow = selectedNearbyPeerId != null &&
+                            nav.current.destination == FlashDestination.NearbyDevices
                         when (
                             resolveDesktopEscapeAction(
-                                pttActive = pttActive,
-                                isSearching = isSearching,
+                                pttActive = pttLive,
+                                isSearching = searchController.isSearching,
                                 destination = nav.current.destination,
                                 hubEnrolled = nav.hubEnrolled,
                                 stackSize = nav.stackSize,
                                 twoPane = twoPane,
                                 selectedChatConversationId = selectedChatConversationId,
-                                hasSelectedTransferItem = selectedTransferItem != null,
-                                hasSelectedNearbyPeer = selectedNearbyPeer != null,
-                                hasEndedCallOverlay = ringingCall?.state == com.transfer.flash.core.calling.model.FlashCallState.ENDED,
-                                hasActiveCallOverlay = ringingCall != null && ringingCall.state != com.transfer.flash.core.calling.model.FlashCallState.ENDED,
+                                hasSelectedTransferItem = hasSelectedTransferNow,
+                                hasSelectedNearbyPeer = hasSelectedNearbyNow,
+                                hasEndedCallOverlay = activeCallForKey?.state == com.transfer.flash.core.calling.model.FlashCallState.ENDED,
+                                hasActiveCallOverlay = activeCallForKey != null && activeCallForKey.state != com.transfer.flash.core.calling.model.FlashCallState.ENDED,
                                 showRadioGateway = showRadioGateway,
                             )
                         ) {
                             DesktopEscapeAction.DismissEndedCall -> {
-                                ringingCall?.let { dismissedEndedCallId = it.callId }
+                                activeCallForKey?.let { dismissedEndedCallId = it.callId }
                                 true
                             }
                             DesktopEscapeAction.ConsumeInCall -> true
@@ -2534,9 +1466,7 @@ public fun DesktopShell(
                                 true
                             }
                             DesktopEscapeAction.CloseSearch -> {
-                                isSearching = false
-                                searchQuery = ""
-                                searchScope = FlashSearchScope.All
+                                searchController.reset()
                                 true
                             }
                             DesktopEscapeAction.ClearTransferDetail -> {
@@ -2563,7 +1493,7 @@ public fun DesktopShell(
                             key = event.key,
                             shiftPressed = event.isShiftPressed,
                             hubEnrolled = nav.hubEnrolled,
-                            hasActiveCall = ringingCall != null,
+                            hasActiveCall = activeCallForKey != null,
                             hasPendingShare = pendingDesktopShare != null,
                         )
                         when (action) {
@@ -2573,7 +1503,7 @@ public fun DesktopShell(
                                 ) {
                                     nav.selectChatsTab(if (twoPane) selectedChatConversationId else null)
                                 }
-                                isSearching = true
+                                searchController.isSearching = true
                                 true
                             }
                             is DesktopShortcutAction.SelectTab -> {
@@ -2599,12 +1529,10 @@ public fun DesktopShell(
             },
     ) {
 
-        // Rename this device. `DesktopIdentityStore.updateFriendlyName` has always worked and
-        // persisted; the row that would call it was wired to nothing, so every desktop install was
-        // named "Flash Desktop" forever.
         if (showRenameDialog) {
+            val currentDisplayName by engine.localFriendlyNameState.collectAsState()
             FlashDisplayNameDialog(
-                initial = localFriendlyName,
+                initial = currentDisplayName,
                 onDismiss = { showRenameDialog = false },
                 onConfirm = { name ->
                     showRenameDialog = false
@@ -2613,8 +1541,11 @@ public fun DesktopShell(
             )
         }
         if (showEncryptionSheet) {
+            val trustedPeers by remember(pairing) {
+                pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
+            }.collectAsState()
             FlashEncryptionSheet(
-                state = if (trustedPeersByCoordinator.any { it.verified }) {
+                state = if (trustedPeers.any { it.verified }) {
                     FlashEncryptionBadgeState.EncryptedTrusted
                 } else {
                     FlashEncryptionBadgeState.EncryptedUnverified
@@ -2627,57 +1558,30 @@ public fun DesktopShell(
             )
         }
         if (showCreateGroup) {
-            FlashCreateGroupSheet(
-                peers = trustedPeerRoster,
+            DesktopCreateGroupDialogHost(
+                engine = engine,
+                chatRepository = chatRepository,
+                pairing = pairing,
+                enterpriseCredentials = enterpriseCredentials,
+                snackbarHostState = snackbarHostState,
+                scope = scope,
                 onDismiss = { showCreateGroup = false },
-                isEnterpriseEnrolled = enterpriseCredentials != null,
-                allowPersonalHubLink = hubGroupPolicy.allowPersonalHubLink,
-                canCreateHubGroup = canCreateHubGroup,
-                onCreateHubGroup = { title, memberIds, requestId ->
-                    val result = chatRepository.createHubGroupForRequest(title, memberIds, requestId)
-                    val groupId = result.getOrNull()
-                    if (groupId != null) {
-                        selectedChatConversationId = groupId
-                        chatRepository.openConversation(groupId)
-                        nav.navigate(FlashDestination.Conversation, conversationId = groupId)
-                        showCreateGroup = false
-                    } else {
-                        val reason = ((result as? com.transfer.flash.core.common.result.FlashResult.Failure)?.error
-                            as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
-                        snackbarHostState.showSnackbar(
-                            message = reason ?: "Couldn't create the Hub group",
-                            duration = SnackbarDuration.Long,
-                        )
-                    }
+                onOpenGroup = { groupId ->
+                    selectedChatConversationId = groupId
+                    chatRepository.openConversation(groupId)
+                    nav.navigate(FlashDestination.Conversation, conversationId = groupId)
                 },
-                onFindDevicesClick = {
+                onFindDevices = {
                     showCreateGroup = false
                     nav.selectTab(FlashDestination.NearbyDevices)
-                },
-                onCreatePersonalGroup = { title, memberIds, linkToHub ->
-                    val result = chatRepository.createGroup(title, memberIds)
-                    val groupId = result.getOrNull()
-                    if (groupId != null) {
-                        if (linkToHub) {
-                            chatRepository.linkGroupToHub(groupId)
-                        }
-                        showCreateGroup = false
-                        selectedChatConversationId = groupId
-                        chatRepository.openConversation(groupId)
-                        nav.navigate(FlashDestination.Conversation, conversationId = groupId)
-                    } else {
-                        val reason = ((result as? com.transfer.flash.core.common.result.FlashResult.Failure)?.error
-                            as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
-                        snackbarHostState.showSnackbar(
-                            message = reason ?: "Couldn't create the group — check that every member is paired",
-                            duration = SnackbarDuration.Long,
-                        )
-                    }
                 },
             )
         }
         if (showBrowseOrgGroups) {
             val pendingJoins by chatRepository.pendingEnterpriseJoins.collectAsState()
+            val chatItems by remember(chatRepository) {
+                chatRepository.chatListState.map { it.items }
+            }.collectAsState(initial = emptyList())
             FlashBrowseOrgGroupsSheet(
                 departmentName = enterpriseCredentials?.department.orEmpty(),
                 onDismiss = { showBrowseOrgGroups = false },
@@ -2689,7 +1593,7 @@ public fun DesktopShell(
                     chatRepository.openConversation(group.groupId)
                     nav.navigate(FlashDestination.Conversation, conversationId = group.groupId)
                 },
-                joinedGroupIds = chatListState.items.map { it.id }.toSet(),
+                joinedGroupIds = chatItems.map { it.id }.toSet(),
                 pendingGroupIds = pendingJoins.keys,
                 onLoadJoinRequests = { groupId -> chatRepository.fetchEnterpriseJoinRequests(groupId) },
                 onDecideJoinRequest = { request, approve -> chatRepository.decideEnterpriseJoinRequest(request.requestId, approve) },
@@ -2820,152 +1724,71 @@ public fun DesktopShell(
                 enrollError = enrollDeviceError,
             )
         }
+
         val currentDesktopShare = pendingDesktopShare
         if (currentDesktopShare != null && !isPairingForDesktopShare) {
-            FlashShareTargetSheet(
+            DesktopShareTargetSheetHost(
+                engine = engine,
+                chatRepository = chatRepository,
+                pairing = pairing,
                 payload = currentDesktopShare,
-                pairedDevices = desktopPairedRecipients,
-                nearbyDevices = desktopNearbyRecipients,
-                recentChats = desktopRecentChatRecipients,
-                isScanning = nearby.isScanning,
-                onSelectRecipient = { recipient ->
-                    val trustedIds = trustedPeersByCoordinator.mapTo(HashSet()) { it.id }
-                    if (canDeliverDesktopShareDirectly(recipient, trustedIds)) {
-                        pendingDesktopShare = null
-                        selectedChatConversationId = recipient.id
-                        chatRepository.openConversation(recipient.id)
-                        nav.navigate(FlashDestination.Conversation, conversationId = recipient.id)
-                        currentDesktopShare.items.forEach { item ->
-                            sendFileToPeer(
-                                peerId = recipient.id,
-                                peerName = recipient.name,
-                                isGroup = recipient.isGroup,
-                                uri = item.uri,
-                                displayName = item.name,
-                                size = item.sizeBytes,
-                                mimeType = item.mimeType.takeIf { it.isNotBlank() && it != "*/*" }
-                                    ?: DesktopHelpers.guessMimeType(item.name),
-                            )
-                        }
-                        currentDesktopShare.text?.takeIf { it.isNotBlank() }?.let {
-                            chatRepository.sendTextTo(recipient.id, it)
-                        }
-                        val summary = FlashShareTargetMath.formatItemSummary(currentDesktopShare)
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                message = "Sending $summary to ${recipient.name}",
-                                duration = SnackbarDuration.Short,
-                            )
-                        }
-                    } else {
-                        isPairingForDesktopShare = true
-                        pendingDesktopShareRecipient = Pair(recipient.id, recipient.name)
-                        lastPairingPeer = recipient.id to recipient.name
-                        val endpoint = discoveredEndpoints.firstOrNull { it.deviceId.value == recipient.id }
-                        val net = engine.network
-                        if (endpoint != null && net != null) {
-                            scope.launch {
-                                net.connectManual(endpoint.hostAddress, endpoint.port)
-                                engine.pairing.beginPair(recipient.id, recipient.name)
-                            }
-                        } else {
-                            engine.pairing.beginPair(recipient.id, recipient.name)
-                        }
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                message = "Initiating pairing with ${recipient.name}...",
-                                duration = SnackbarDuration.Short,
-                            )
-                        }
-                    }
+                snackbarHostState = snackbarHostState,
+                scope = scope,
+                onOpenConversation = { id ->
+                    selectedChatConversationId = id
+                    chatRepository.openConversation(id)
+                    nav.navigate(FlashDestination.Conversation, conversationId = id)
+                },
+                onSendFileToPeer = ::sendFileToPeer,
+                onClearShare = { pendingDesktopShare = null },
+                onStartPairing = { id, name ->
+                    isPairingForDesktopShare = true
+                    pendingDesktopShareRecipient = Pair(id, name)
+                    lastPairingPeer = id to name
                 },
                 onDismiss = {
                     pendingDesktopShare = null
                     pendingDesktopShareRecipient = null
                     isPairingForDesktopShare = false
                 },
-                onManualConnect = {
-                    showDesktopShareManualConnect = true
-                },
+                onManualConnect = { showDesktopShareManualConnect = true },
             )
         }
 
-        var shareManualConnecting by remember { mutableStateOf(false) }
-        var shareManualError by remember { mutableStateOf<String?>(null) }
         if (showDesktopShareManualConnect) {
-            FlashManualConnectDialog(
-                onDismiss = {
-                    if (!shareManualConnecting) {
-                        shareManualError = null
-                        showDesktopShareManualConnect = false
-                    }
+            DesktopShareManualConnectDialogHost(
+                engine = engine,
+                chatRepository = chatRepository,
+                pairing = pairing,
+                pendingDesktopShare = pendingDesktopShare,
+                snackbarHostState = snackbarHostState,
+                scope = scope,
+                onDismiss = { showDesktopShareManualConnect = false },
+                onShareDelivered = { peerId ->
+                    pendingDesktopShare = null
+                    selectedChatConversationId = peerId
+                    chatRepository.openConversation(peerId)
+                    nav.navigate(FlashDestination.Conversation, conversationId = peerId)
                 },
-                onConnect = { host, port ->
-                    shareManualConnecting = true
-                    shareManualError = null
-                    scope.launch {
-                        val net = engine.network
-                        if (net == null) {
-                            shareManualConnecting = false
-                            shareManualError = "Flash is still starting up. Try again in a moment."
-                            return@launch
-                        }
-                        val result = net.connectManual(host, port)
-                        shareManualConnecting = false
-                        if (result is com.transfer.flash.core.common.result.FlashResult.Success) {
-                            showDesktopShareManualConnect = false
-                            val peerDevice = result.value.peer
-                            val peerId = peerDevice.id.value
-                            val peerName = peerDevice.friendlyName
-                            val isTrusted = trustedPeersByCoordinator.any { it.id == peerId }
-                            if (isTrusted) {
-                                val share = pendingDesktopShare
-                                pendingDesktopShare = null
-                                selectedChatConversationId = peerId
-                                chatRepository.openConversation(peerId)
-                                nav.navigate(FlashDestination.Conversation, conversationId = peerId)
-                                share?.items?.forEach { item ->
-                                    sendFileToPeer(
-                                        peerId = peerId,
-                                        peerName = peerName,
-                                        isGroup = false,
-                                        uri = item.uri,
-                                        displayName = item.name,
-                                        size = item.sizeBytes,
-                                        mimeType = item.mimeType,
-                                    )
-                                }
-                            } else {
-                                isPairingForDesktopShare = true
-                                pendingDesktopShareRecipient = Pair(peerId, peerName)
-                                lastPairingPeer = peerId to peerName
-                                engine.pairing.beginPair(peerId, peerName)
-                                snackbarHostState.showSnackbar(
-                                    message = "Connected to $host:$port. Initiating pairing with $peerName...",
-                                    duration = SnackbarDuration.Short,
-                                )
-                            }
-                        } else {
-                            shareManualError = "Couldn't connect to $host:$port. Check that Flash is open on the same network."
-                        }
-                    }
+                onStartPairing = { peerId, peerName ->
+                    isPairingForDesktopShare = true
+                    pendingDesktopShareRecipient = Pair(peerId, peerName)
+                    lastPairingPeer = peerId to peerName
                 },
-                isConnecting = shareManualConnecting,
-                errorMessage = shareManualError,
-                onClearError = { shareManualError = null },
+                onSendFileToPeer = ::sendFileToPeer,
             )
         }
 
         if (useNavRail) {
             // Medium (600..839dp) & Expanded (>= 840dp): sidebar on the left edge, matching Android.
             Row(Modifier.fillMaxSize()) {
-                DesktopSideBar(
-                    tabs = desktopSideTabs(nav.hubEnrolled),
-                    hubBadge = hubUnread,
+                DesktopSideBarSlot(
+                    engine = engine,
+                    chatRepository = chatRepository,
+                    ptt = ptt,
+                    hubEnrolled = nav.hubEnrolled,
                     selectedTab = nav.shellTab,
                     onTabSelected = ::selectDesktopShellTab,
-                    unreadCount = totalUnreadCount,
-                    localDisplayName = localFriendlyName,
                     onProfileClick = {
                         selectedChatConversationId = null
                         selectedTransferId = null
@@ -2973,7 +1796,7 @@ public fun DesktopShell(
                         showRadioGateway = false
                         nav.selectTab(FlashDestination.Settings)
                     },
-                    footer = { DesktopPttButton(active = pttActive, onClick = onPttToggle) },
+                    onPttToggle = onPttToggle,
                 )
                 val paneLayoutPrefs = remember { DesktopPaneLayoutPrefs() }
                 if (twoPane && !isFullWidthDesktopDestination(nav.current.destination)) {
@@ -2995,161 +1818,80 @@ public fun DesktopShell(
             // Compact (< 600dp): single-pane layout with the hanging bottom nav.
             listPaneContent()
             if (showBar) {
-                Box(Modifier.align(Alignment.BottomCenter)) {
-                    FlashBottomNav(
-                        items = desktopBottomTabs(nav.hubEnrolled, hubUnread),
-                        selectedTab = nav.shellTab,
-                        onTabSelected = ::selectDesktopShellTab,
-                        onTabReselected = { destination ->
-                            if (!FlashNavigationMath.isTabRoot(nav.current.destination, nav.hubEnrolled)) {
-                                nav.selectTab(destination)
-                                return@FlashBottomNav
-                            }
-                            if (destination == FlashDestination.Hub) {
-                                hubReselectTick++
-                                return@FlashBottomNav
-                            }
-                            val listState = when (destination) {
-                                FlashDestination.ChatList -> chatListScroll
-                                FlashDestination.Transfers -> transfersScroll
-                                FlashDestination.NearbyDevices -> nearbyScroll
-                                FlashDestination.Settings -> settingsScroll
-                                else -> null
-                            }
-                            listState?.let { state ->
-                                scope.launch { state.animateScrollToItem(0) }
-                            }
-                        },
-                    )
-                }
-                // No rail in this layout, so the push-to-talk button floats above the hanging nav on the
-                // tab roots (and pushed Transfers for enrolled devices).
-                DesktopPttButton(
-                    active = pttActive,
-                    onClick = onPttToggle,
-                    modifier = Modifier
+                DesktopCompactBottomBarSlot(
+                    chatRepository = chatRepository,
+                    ptt = ptt,
+                    nav = nav,
+                    tabBottomInset = tabBottomInset,
+                    chatListScroll = chatListScroll,
+                    transfersScroll = transfersScroll,
+                    nearbyScroll = nearbyScroll,
+                    settingsScroll = settingsScroll,
+                    scope = scope,
+                    onTabSelected = ::selectDesktopShellTab,
+                    onHubReselect = { hubReselectTick++ },
+                    onPttToggle = onPttToggle,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    pttModifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 16.dp, bottom = tabBottomInset + 12.dp),
                 )
             }
         }
 
-        // Push-to-talk session card (UI-051): derived from the floor state, so it cannot outlive the
-        // session. Before the call overlay in z-order, so an incoming call paints above it (a call
-        // tears the session down anyway). The scrim swallows taps so nothing behind the card is hit.
-        if (ptt != null && pttActive) {
-            PttSessionOverlayContent(
-                engine = ptt,
-                state = pttState,
-                animateLevels = (desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH) != FlashPerformanceMode.LOW,
-                scrimModifier = Modifier.pointerInput(Unit) { detectTapGestures { } },
-            )
-        }
+        DesktopPttOverlayHost(
+            engine = engine,
+            ptt = ptt,
+        )
 
-        // Voice/video calls, 33a: the shared screen as a topmost overlay, mirroring Android's
-        // `if (activeCall != null) FlashCallScreen(...)`. Last sibling so it paints above the
-        // layout (same z-order rule as the snackbar host above). No permission gates (desktop
-        // has no runtime grants) and no audio router (no AudioManager; the webrtc-java ADM
-        // default output stands). Camera toggles pass through; the screen gates them on the
-        // call's video flag, and 33a only ever places audio calls. Dismiss minimizes — the
-        // call continues, the coordinator keeps state (the screen's own contract).
-        if (ringingCall != null) {
-            FlashCallScreen(
-                state = ringingCall,
-                session = calls?.media,
-                onAccept = { scope.launch { calls?.accept() } },
-                onDecline = { scope.launch { calls?.decline() } },
-                onHangUp = { scope.launch { calls?.hangUp() } },
-                onToggleMute = { calls?.toggleMute() },
-                onToggleSpeaker = {
-                    val next = !(calls?.activeCall?.value?.speakerOn ?: false)
-                    calls?.setSpeaker(next)
-                },
-                onToggleCamera = { calls?.toggleCamera() },
-                onSwitchCamera = { scope.launch { calls?.switchCamera() } },
-                onDismiss = {
-                    if (ringingCall.state == com.transfer.flash.core.calling.model.FlashCallState.ENDED) {
-                        dismissedEndedCallId = ringingCall.callId
-                    }
-                },
-                onVideoFocus = { peerId -> calls?.setVideoFocus(peerId) },
-                onShowFewerVideos = { on -> calls?.setShowFewerVideos(on) },
-                onSendSmallerVideo = {
-                    scope.launch { engine.updateSettings { it.copy(smallerVideoForMany = true) } }
-                },
-                // ADR-067 / UI-050f. No audio routes (the desktop has no router: the speaker toggle stays) and no
-                // picture-in-picture; the rest is the same as the phone.
-                peerVerified = !ringingCall.isGroup && trustedPeersByCoordinator.any { it.id == ringingCall.peerId },
-                onSetHandRaised = { raised -> calls?.setHandRaised(raised) },
-                onSendReaction = { kind -> calls?.sendReaction(kind) ?: false },
-                onSetDataSaver = { on -> calls?.setDataSaver(on) },
-                // ADR-078: no permission gate on the desktop; a camera that will not open shows its own banner.
-                onUpgradeToVideo = { scope.launch { calls?.upgradeToVideo() } },
-                // ADR-102: the desktop can present a screen or a window; the phones can only watch.
-                share = calls?.let { c ->
-                    FlashCallShareHost(
-                        listSources = { c.listShareSources() },
-                        usesSystemPicker = c.shareUsesSystemPicker,
-                        onStart = { source, quality, takeOver -> scope.launch { c.startScreenShare(source, quality, takeOver) } },
-                        onStop = { scope.launch { c.stopScreenShare() } },
-                        onSetQuality = { quality -> c.setShareQuality(quality) },
-                        onDismissNotice = { c.dismissShareNotice() },
-                    )
-                },
-            )
-        }
+        DesktopCallOverlayHost(
+            engine = engine,
+            calls = calls,
+            pairing = pairing,
+            dismissedEndedCallId = dismissedEndedCallId,
+            onDismissedEndedCallIdChange = { dismissedEndedCallId = it },
+            callKeyRef = callKeyRef,
+            scope = scope,
+        )
 
         // Single-pane (!twoPane) modal inspection for Transfers and Nearby Devices.
-        if (!twoPane && nav.current.destination == FlashDestination.Transfers && selectedTransferItem != null) {
-            FlashSheetHost(
+        if (!twoPane && nav.current.destination == FlashDestination.Transfers && selectedTransferId != null) {
+            DesktopTransferDetailSheetHost(
+                selectedTransferId = selectedTransferId,
+                transfersSource = transfersSource,
+                pacedTransfers = pacedTransfers,
+                transfersReady = transfersReady,
+                startError = startError,
                 onDismiss = { selectedTransferId = null },
-                containerColor = FlashTheme.colors.backgroundSurface,
-            ) {
-                renderTransferDetail(selectedTransferItem)
-            }
+                renderDetail = renderTransferDetail,
+            )
         }
-        if (!twoPane && nav.current.destination == FlashDestination.NearbyDevices && selectedNearbyPeer != null) {
-            FlashSheetHost(
+        if (!twoPane && nav.current.destination == FlashDestination.NearbyDevices && selectedNearbyPeerId != null) {
+            DesktopNearbyDetailSheetHost(
+                engine = engine,
+                ready = ready,
+                pairing = pairing,
+                selectedNearbyPeerId = selectedNearbyPeerId,
+                enterpriseCredentials = enterpriseCredentials,
+                lastPairingFailureMessage = lastPairingFailureMessage,
                 onDismiss = { selectedNearbyPeerId = null },
-                containerColor = FlashTheme.colors.backgroundSurface,
-            ) {
-                renderNearbyDetail(selectedNearbyPeer, true)
-            }
+                renderDetail = { peer -> renderNearbyDetail(peer, true) },
+            )
         }
 
-        // RVW22 (owner report, desktop): these two used to be emitted BEFORE the layout, and Compose paints siblings in
-        // emission order, so an error message and the "verify this device" pairing card were painted behind the sidebar
-        // and the chat panes, out of reach (the pairing card is not shown on the Nearby tab, where it is part of the
-        // screen). They are the LAST siblings now: above the layout, the push-to-talk card and the call screen.
-        // The pairing card sits below the snackbar so a message can still be read while it is open.
         if (nav.current.destination != FlashDestination.NearbyDevices) {
-            nearby.pairingRequest?.let { request ->
-                val retryTarget = resolveDesktopPairingRetryTarget(
-                    peerDeviceId = request.peerDeviceId ?: pairingUi?.peerDeviceId,
-                    peerName = request.peerName,
-                    lastPairingPeer = lastPairingPeer,
-                    discoveredEndpoints = discoveredEndpoints,
-                    trustedPeers = trustedPeersByCoordinator,
-                )
-                FlashPairingDialog(
-                    request = request,
-                    phase = nearby.pairingPhase,
-                    secondsLeft = nearby.pairingSecondsLeft,
-                    onAccept = { engine.pairing.acceptLocal() },
-                    onDecline = {
-                        clearPendingDesktopSharePairing()
-                        engine.pairing.declineLocal()
-                    },
-                    onDismiss = {
-                        clearPendingDesktopSharePairing()
-                        engine.pairing.declineLocal()
-                    },
-                    onRetry = retryTarget?.let { target ->
-                        { retryPairingWithTarget(target) }
-                    },
-                )
-            }
+            DesktopPairingDialogHost(
+                engine = engine,
+                ready = ready,
+                pairing = pairing,
+                lastPairingPeer = lastPairingPeer,
+                lastPairingFailureMessage = lastPairingFailureMessage,
+                enterpriseCredentials = enterpriseCredentials,
+                onClearPendingSharePairing = ::clearPendingDesktopSharePairing,
+                onRetryPairingWithTarget = ::retryPairingWithTarget,
+            )
         }
+
         // `tabBottomInset` lifts the snackbar clear of the hanging bottom nav in the compact layout; in two-pane there
         // is no nav and the inset is zero.
         Box(
@@ -3667,6 +2409,2057 @@ private fun desktopTabBesideConversation(destination: FlashDestination): Boolean
 internal fun isFullWidthDesktopDestination(destination: FlashDestination): Boolean =
     destination == FlashDestination.Settings
 
+private class DesktopChatSearchController {
+    var isSearching by mutableStateOf(false)
+    var searchQuery by mutableStateOf("")
+    var searchScope by mutableStateOf(FlashSearchScope.All)
+
+    fun reset() {
+        isSearching = false
+        searchQuery = ""
+        searchScope = FlashSearchScope.All
+    }
+}
+
+private class ActiveConversationHeaderRef {
+    var title: String = ""
+    var isGroup: Boolean = false
+}
+
+private class CallOverlayKeyRef {
+    var ringingCall: com.transfer.flash.core.calling.model.FlashCallUiState? = null
+}
+
+private data class DesktopListPaneArgs(
+    val navCurrent: FlashBackStackState,
+    val hubEnrolled: Boolean,
+    val stackSize: Int,
+    val conversationOpenedFromHub: Boolean,
+    val twoPane: Boolean,
+    val ready: Boolean,
+    val startError: Throwable?,
+    val chatRepository: com.transfer.flash.core.messaging.FlashChatRepository,
+    val themeMode: FlashThemeMode,
+    val enterpriseCredentials: com.transfer.flash.core.security.enterprise.EnrollmentCredentials?,
+    val selectedChatConversationId: String?,
+    val showRadioGateway: Boolean,
+    val hubReselectTick: Int,
+    val tabBottomInset: androidx.compose.ui.unit.Dp,
+)
+
+private data class DesktopConversationPaneArgs(
+    val engine: DesktopEngine,
+    val ready: Boolean,
+    val chatRepository: com.transfer.flash.core.messaging.FlashChatRepository,
+    val calls: com.transfer.flash.core.calling.FlashCalling?,
+    val pairing: com.transfer.flash.core.security.pairing.FlashPairingCoordinator?,
+    val conversationId: String?,
+    val targetMessageId: String?,
+    val targetNonce: Int,
+    val enterpriseCredentials: com.transfer.flash.core.security.enterprise.EnrollmentCredentials?,
+    val snackbarHostState: SnackbarHostState,
+    val scope: kotlinx.coroutines.CoroutineScope,
+    val activeHeaderRef: ActiveConversationHeaderRef,
+    val onBack: () -> Unit,
+    val onAttachmentClick: () -> Unit,
+    val onStartCall: (peerId: String, title: String, isGroup: Boolean, memberIds: List<String>) -> Unit,
+    val onStartVideoCall: (peerId: String, title: String, isGroup: Boolean, memberIds: List<String>) -> Unit,
+    val onSendFileToPeer: (
+        peerId: String,
+        peerName: String,
+        isGroup: Boolean,
+        uri: String,
+        displayName: String,
+        size: Long,
+        mimeType: String,
+        voiceDurationMs: Long,
+        voiceAmplitudes: List<Int>,
+    ) -> Unit,
+    val onForwardToChats: (List<FlashShareRecipientUi>, FlashSharePayloadUi) -> Unit,
+    val onStartPeerPairing: (peerId: String, peerName: String) -> Unit,
+    val onSelectConversation: (String) -> Unit,
+    val onOpenGroupJoinInvite: (String) -> Unit,
+    val onFindDevicesClick: () -> Unit,
+)
+
+@Composable
+private fun DesktopActivationInviteEffect(
+    ready: Boolean,
+    snackbarHostState: SnackbarHostState,
+    onGroupInvite: (String) -> Unit,
+    onEnrollInvite: (String) -> Unit,
+) {
+    val activationInvite by SingleInstanceController.invites.collectAsState()
+    val activationInviteError by SingleInstanceController.inviteErrors.collectAsState()
+    LaunchedEffect(activationInviteError) {
+        val err = activationInviteError ?: return@LaunchedEffect
+        SingleInstanceController.consumeInviteError(err)
+        snackbarHostState.showSnackbar(err, duration = SnackbarDuration.Long)
+    }
+    LaunchedEffect(ready, activationInvite) {
+        val invite = activationInvite ?: return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
+        if (isDesktopGroupInviteLink(invite)) {
+            onGroupInvite(invite)
+        } else {
+            onEnrollInvite(invite)
+        }
+        SingleInstanceController.consumeInvite(invite)
+    }
+}
+
+@Composable
+private fun DesktopPendingHubRouteEffect(
+    pendingHubRoute: MutableStateFlow<String?>,
+    ready: Boolean,
+    enrolled: Boolean,
+    nav: FlashNavigationState,
+    snackbarHostState: SnackbarHostState,
+) {
+    val hubRoute by pendingHubRoute.collectAsState()
+    LaunchedEffect(hubRoute, ready, enrolled) {
+        if (hubRoute == null) return@LaunchedEffect
+        when (com.transfer.flash.ui.hub.FlashHubMath.routeDecision(hubRoute, enrolmentKnown = ready, enrolled = enrolled)) {
+            com.transfer.flash.ui.hub.FlashHubMath.RouteDecision.Wait -> Unit
+            com.transfer.flash.ui.hub.FlashHubMath.RouteDecision.Drop -> pendingHubRoute.value = null
+            is com.transfer.flash.ui.hub.FlashHubMath.RouteDecision.OpenHub -> {
+                nav.updateHubEnrolled(true)
+                nav.selectTab(FlashDestination.Hub)
+            }
+            com.transfer.flash.ui.hub.FlashHubMath.RouteDecision.NotEnrolled -> {
+                nav.selectTab(FlashDestination.ChatList)
+                pendingHubRoute.value = null
+                snackbarHostState.showSnackbar(com.transfer.flash.ui.hub.FlashHubCopy.ROUTE_NOT_ENROLLED, duration = SnackbarDuration.Short)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopPairingSideEffects(
+    pairing: FlashPairingCoordinator?,
+    snackbarHostState: SnackbarHostState,
+    onFailureMessage: (String?) -> Unit,
+) {
+    LaunchedEffect(pairing, snackbarHostState) {
+        pairing?.messages?.collectLatest { message ->
+            FlashLog.i(TAG_PAIRING, message)
+            if (message.startsWith("The other device is running") ||
+                message.startsWith("Pairing stopped:") ||
+                message.startsWith("Too many pairing attempts")
+            ) {
+                onFailureMessage(message)
+            }
+            snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+        }
+    }
+    LaunchedEffect(pairing) {
+        pairing?.pairing?.collect { ui ->
+            FlashLog.i(
+                "PAIRING",
+                "[shell] engine pairing state: phase=${ui?.phase} code=${ui?.numericCode} " +
+                    "secondsLeft=${ui?.secondsLeft}",
+            )
+            if (pairingPhaseOf(ui?.phase) != FlashPairingPhase.Failed) {
+                onFailureMessage(null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopSharePairingEffect(
+    pairing: FlashPairingCoordinator?,
+    pendingRecipient: Pair<String, String>?,
+    onPaired: (targetDeviceId: String, targetDeviceName: String) -> Unit,
+) {
+    val pairingUi by remember(pairing) {
+        pairing?.pairing ?: MutableStateFlow<FlashPairingCoordinator.PairingUi?>(null)
+    }.collectAsState()
+    val trustedPeers by remember(pairing) {
+        pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
+    }.collectAsState()
+    val pairingPhase = pairingPhaseOf(pairingUi?.phase)
+    LaunchedEffect(pendingRecipient, pairingPhase, trustedPeers) {
+        val target = pendingRecipient ?: return@LaunchedEffect
+        val (targetDeviceId, targetDeviceName) = target
+        val isNowTrusted = trustedPeers.any { it.id == targetDeviceId }
+        val isPairedPhase = pairingPhase == FlashPairingPhase.Paired
+        if (isNowTrusted || isPairedPhase) {
+            onPaired(targetDeviceId, targetDeviceName)
+        }
+    }
+}
+
+@Composable
+private fun DesktopSideBarSlot(
+    engine: DesktopEngine,
+    chatRepository: com.transfer.flash.core.messaging.FlashChatRepository,
+    ptt: com.transfer.flash.core.ptt.FlashPtt?,
+    hubEnrolled: Boolean,
+    selectedTab: FlashDestination,
+    onTabSelected: (FlashDestination) -> Unit,
+    onProfileClick: () -> Unit,
+    onPttToggle: () -> Unit,
+) {
+    val totalUnreadCount by remember(chatRepository) {
+        chatRepository.chatListState
+            .map { state -> state.items.sumOf { it.unreadCount } }
+            .distinctUntilChanged()
+    }.collectAsState(initial = 0)
+    val hubUnread by remember(chatRepository) {
+        chatRepository.hubUnreadAnnouncementCount
+    }.collectAsState(initial = 0)
+    val localFriendlyName by engine.localFriendlyNameState.collectAsState()
+    val pttActive by remember(ptt) {
+        (ptt?.state ?: MutableStateFlow<PttFloorState>(PttFloorState.Idle))
+            .map { it !is PttFloorState.Idle }
+            .distinctUntilChanged()
+    }.collectAsState(initial = false)
+
+    DesktopSideBar(
+        tabs = desktopSideTabs(hubEnrolled),
+        hubBadge = hubUnread,
+        selectedTab = selectedTab,
+        onTabSelected = onTabSelected,
+        unreadCount = totalUnreadCount,
+        localDisplayName = localFriendlyName,
+        onProfileClick = onProfileClick,
+        footer = { DesktopPttButton(active = pttActive, onClick = onPttToggle) },
+    )
+}
+
+@Composable
+private fun DesktopCompactBottomBarSlot(
+    chatRepository: com.transfer.flash.core.messaging.FlashChatRepository,
+    ptt: com.transfer.flash.core.ptt.FlashPtt?,
+    nav: FlashNavigationState,
+    tabBottomInset: androidx.compose.ui.unit.Dp,
+    chatListScroll: androidx.compose.foundation.lazy.LazyListState,
+    transfersScroll: androidx.compose.foundation.lazy.LazyListState,
+    nearbyScroll: androidx.compose.foundation.lazy.LazyListState,
+    settingsScroll: androidx.compose.foundation.lazy.LazyListState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onTabSelected: (FlashDestination) -> Unit,
+    onHubReselect: () -> Unit,
+    onPttToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    pttModifier: Modifier = Modifier,
+) {
+    val hubUnread by remember(chatRepository) {
+        chatRepository.hubUnreadAnnouncementCount
+    }.collectAsState(initial = 0)
+    val pttActive by remember(ptt) {
+        (ptt?.state ?: MutableStateFlow<PttFloorState>(PttFloorState.Idle))
+            .map { it !is PttFloorState.Idle }
+            .distinctUntilChanged()
+    }.collectAsState(initial = false)
+
+    Box(modifier) {
+        FlashBottomNav(
+            items = desktopBottomTabs(nav.hubEnrolled, hubUnread),
+            selectedTab = nav.shellTab,
+            onTabSelected = onTabSelected,
+            onTabReselected = { destination ->
+                if (!FlashNavigationMath.isTabRoot(nav.current.destination, nav.hubEnrolled)) {
+                    nav.selectTab(destination)
+                    return@FlashBottomNav
+                }
+                if (destination == FlashDestination.Hub) {
+                    onHubReselect()
+                    return@FlashBottomNav
+                }
+                val listState = when (destination) {
+                    FlashDestination.ChatList -> chatListScroll
+                    FlashDestination.Transfers -> transfersScroll
+                    FlashDestination.NearbyDevices -> nearbyScroll
+                    FlashDestination.Settings -> settingsScroll
+                    else -> null
+                }
+                listState?.let { state ->
+                    scope.launch { state.animateScrollToItem(0) }
+                }
+            },
+        )
+    }
+    DesktopPttButton(
+        active = pttActive,
+        onClick = onPttToggle,
+        modifier = pttModifier,
+    )
+}
+
+@Composable
+private fun DesktopHubDestinationScope(
+    isActive: Boolean,
+    hubStatusFlow: kotlinx.coroutines.flow.StateFlow<com.transfer.flash.core.enterprise.HubStatus?>,
+    pendingHubRoute: MutableStateFlow<String?>,
+    content: @Composable (hubStatus: com.transfer.flash.core.enterprise.HubStatus?, hubRoute: String?) -> Unit,
+) {
+    val hubStatus by remember(hubStatusFlow, isActive) {
+        if (isActive) hubStatusFlow else flowOf(hubStatusFlow.value)
+    }.collectAsState(initial = hubStatusFlow.value)
+    val hubRoute by remember(pendingHubRoute, isActive) {
+        if (isActive) pendingHubRoute else flowOf(pendingHubRoute.value)
+    }.collectAsState(initial = pendingHubRoute.value)
+    content(hubStatus, hubRoute)
+}
+
+@Composable
+private fun DesktopChatListPane(
+    engine: DesktopEngine,
+    ready: Boolean,
+    isActive: Boolean,
+    startError: Throwable?,
+    chatRepository: com.transfer.flash.core.messaging.FlashChatRepository,
+    transfersSource: kotlinx.coroutines.flow.StateFlow<List<FlashTransfer>>,
+    hubEnrolled: Boolean,
+    activeConversationId: String?,
+    searchController: DesktopChatSearchController,
+    chatListScroll: androidx.compose.foundation.lazy.LazyListState,
+    tabBottomInset: androidx.compose.ui.unit.Dp,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onOpenConversation: (String) -> Unit,
+    onOpenSearchHit: (String, String) -> Unit,
+    onSelectNearbyTab: () -> Unit,
+    onOpenTransfers: () -> Unit,
+    onOpenCreateGroup: () -> Unit,
+    onOpenJoinGroup: () -> Unit,
+    onCloseDeletedConversations: (Set<String>) -> Unit,
+) {
+    val chatListState by remember(chatRepository, isActive) {
+        if (isActive) chatRepository.chatListState else flowOf(chatRepository.chatListState.value)
+    }.collectAsState(initial = chatRepository.chatListState.value)
+    val recentSearchesFlow = remember(chatRepository, isActive) {
+        if (isActive) chatRepository.observeRecentSearches(8) else flowOf(emptyList())
+    }
+    val recentSearches by recentSearchesFlow.collectAsState(initial = emptyList())
+    val hubPendingJoins by remember(chatRepository, isActive) {
+        if (isActive) chatRepository.pendingEnterpriseJoins else flowOf(chatRepository.pendingEnterpriseJoins.value)
+    }.collectAsState(initial = chatRepository.pendingEnterpriseJoins.value)
+    val transfersActiveCount by remember(transfersSource, hubEnrolled, isActive) {
+        if (hubEnrolled && isActive) {
+            transfersSource
+                .map { list -> list.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) } }
+                .distinctUntilChanged()
+        } else {
+            flowOf(
+                if (hubEnrolled) {
+                    transfersSource.value.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) }
+                } else 0,
+            )
+        }
+    }.collectAsState(
+        initial = if (hubEnrolled) {
+            transfersSource.value.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) }
+        } else 0,
+    )
+
+    var messageBodyMatches by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var colleagueMatchIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var searchResults by remember { mutableStateOf(FlashChatSearchResultsUi.Empty) }
+    LaunchedEffect(chatRepository, searchController.searchQuery, searchController.isSearching) {
+        val q = searchController.searchQuery.trim()
+        if (!searchController.isSearching || q.isEmpty()) {
+            messageBodyMatches = emptySet()
+            searchResults = FlashChatSearchResultsUi.Empty
+            colleagueMatchIds = emptySet()
+            return@LaunchedEffect
+        }
+        delay(200)
+        val structured = chatRepository.searchChats(q)
+        searchResults = structured
+        messageBodyMatches = structured.conversationIds
+        colleagueMatchIds = chatRepository.searchColleagues(q)
+    }
+
+    FlashChatListScreen(
+        state = chatListState,
+        activeConversationId = activeConversationId,
+        onConversationClick = onOpenConversation,
+        onSearchClick = { searchController.isSearching = true },
+        onFindDevicesClick = onSelectNearbyTab,
+        onLanClick = onSelectNearbyTab,
+        onNewChatClick = onSelectNearbyTab,
+        isSearching = searchController.isSearching,
+        searchQuery = searchController.searchQuery,
+        onSearchQueryChanged = { searchController.searchQuery = it },
+        onCloseSearch = { searchController.reset() },
+        messageBodyMatches = messageBodyMatches,
+        colleagueMatchIds = colleagueMatchIds,
+        searchResults = searchResults,
+        searchScope = searchController.searchScope,
+        onSearchScopeChanged = { searchController.searchScope = it },
+        onSearchMessageClick = onOpenSearchHit,
+        onSearchFileClick = onOpenSearchHit,
+        onSearchSubmit = {
+            val q = searchController.searchQuery.trim()
+            if (q.isNotEmpty()) scope.launch { chatRepository.recordRecentSearch(q) }
+        },
+        recentSearches = recentSearches,
+        onRecentSearchClick = { recent ->
+            searchController.isSearching = true
+            searchController.searchQuery = recent
+            scope.launch { chatRepository.recordRecentSearch(recent) }
+        },
+        onClearRecentSearches = { scope.launch { chatRepository.clearRecentSearches() } },
+        onConversationLongClick = chatRepository::enterListSelectionMode,
+        onToggleSelection = chatRepository::toggleListSelection,
+        onArchiveConversation = chatRepository::archiveConversation,
+        onUnarchiveConversation = chatRepository::unarchiveConversation,
+        onPinConversation = { id, pinned ->
+            chatRepository.setConversationsPinned(setOf(id), pinned)
+        },
+        onMuteConversation = { id, muted ->
+            chatRepository.setConversationsMuted(setOf(id), muted)
+        },
+        onMarkConversationRead = { id ->
+            chatRepository.markConversationsRead(setOf(id))
+        },
+        onDeleteConversation = { id ->
+            chatRepository.deleteConversations(setOf(id))
+            onCloseDeletedConversations(setOf(id))
+        },
+        onCloseSelection = chatRepository::clearListSelection,
+        onPinSelected = {
+            val selectedItems = (chatListState.items + chatListState.archivedItems)
+                .filter { it.id in chatListState.selectedIds }
+            val nextPinned = selectedItems.isEmpty() || !selectedItems.all { it.isPinned }
+            chatRepository.setConversationsPinned(chatListState.selectedIds, nextPinned)
+        },
+        onMuteSelected = {
+            val selectedItems = (chatListState.items + chatListState.archivedItems)
+                .filter { it.id in chatListState.selectedIds }
+            val nextMuted = selectedItems.isEmpty() || !selectedItems.all { it.isMuted }
+            chatRepository.setConversationsMuted(chatListState.selectedIds, nextMuted)
+        },
+        onMarkSelectedRead = {
+            chatRepository.markConversationsRead(chatListState.selectedIds)
+        },
+        onArchiveSelected = {
+            chatRepository.archiveConversations(chatListState.selectedIds)
+        },
+        onUnarchiveSelected = {
+            chatRepository.unarchiveConversations(chatListState.selectedIds)
+        },
+        onDeleteSelected = {
+            val deletedIds = chatListState.selectedIds
+            chatRepository.deleteConversations(deletedIds)
+            onCloseDeletedConversations(deletedIds)
+        },
+        isLoading = (!ready || !chatListState.hasLoaded) && startError == null,
+        errorMessage = startError?.let { error ->
+            error.message?.takeIf { it.isNotBlank() }
+                ?: error::class.simpleName
+                ?: "Unknown startup failure"
+        },
+        onRetryLoad = { engine.start() },
+        onNewGroupClick = onOpenCreateGroup,
+        onJoinWithLinkClick = onOpenJoinGroup,
+        onBrowseOrgGroupsClick = null,
+        onTransfersClick = if (hubEnrolled) onOpenTransfers else null,
+        transfersActiveCount = transfersActiveCount,
+        pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
+        modifier = Modifier.fillMaxSize(),
+        listState = chatListScroll,
+        bottomInset = tabBottomInset,
+    )
+}
+
+@Composable
+private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
+    val engine = args.engine
+    val chatRepository = args.chatRepository
+    val calls = args.calls
+    val pairing = args.pairing
+    val convId = args.conversationId
+    val scope = args.scope
+
+    val repositoryConversation by chatRepository.conversationState.collectAsState()
+    val trustedPeersByCoordinator by remember(pairing) {
+        pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
+    }.collectAsState()
+    val fallbackEndpoints = remember { MutableStateFlow(emptyList<FlashDiscoveredEndpoint>()) }
+    val discoveredEndpoints by (engine.discovery?.discoveredEndpoints ?: fallbackEndpoints).collectAsState()
+    val fallbackActiveSessions = remember {
+        MutableStateFlow(emptyMap<FlashDeviceId, FlashSession>())
+    }
+    val activeSessions by (engine.network?.activeSessions ?: fallbackActiveSessions).collectAsState()
+    val ongoingGroupCalls by remember(calls) {
+        calls?.ongoingGroupCalls ?: MutableStateFlow(emptyMap<String, com.transfer.flash.core.calling.model.OngoingGroupCallUi>())
+    }.collectAsState()
+    val wallpaperPair by remember(engine) {
+        engine.settings
+            .map { it.chatWallpaper to it.chatWallpaperCustom }
+            .distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.chatWallpaper to engine.settings.value.chatWallpaperCustom)
+    val hubGroupPolicy by engine.hubGroupPolicy.collectAsState()
+    val recentChatItems by remember(chatRepository) {
+        chatRepository.chatListState
+            .map { it.items.take(5) }
+            .distinctUntilChanged()
+    }.collectAsState(initial = emptyList())
+
+    val trustedConversationPeer = trustedPeersByCoordinator.firstOrNull { it.id == convId }
+    val conversationIdIsTrusted = trustedConversationPeer != null
+    val conversationIdIsVerified = trustedConversationPeer?.verified == true
+
+    val conversationState = remember(
+        repositoryConversation,
+        convId,
+        trustedPeersByCoordinator,
+        discoveredEndpoints,
+        ongoingGroupCalls,
+        activeSessions,
+    ) {
+        val base = repositoryConversation
+        if (convId == null) {
+            base
+        } else if (base.header.isGroup) {
+            val ongoing = ongoingGroupCalls[convId]
+            if (ongoing != null) {
+                base.copy(
+                    ongoingCall = com.transfer.flash.core.messaging.model.FlashActiveGroupCallBarUi(
+                        callId = ongoing.callId,
+                        callerName = ongoing.initiatorId,
+                        video = ongoing.video,
+                        participantCount = ongoing.participantCount,
+                    ),
+                )
+            } else {
+                base
+            }
+        } else {
+            val isDirectPeerOnline = activeSessions.containsKey(FlashDeviceId(convId))
+            val isEncrypted = base.header.isEncrypted || (engine.trust.getSessionKey(convId) != null)
+            val isColleague = engine.isKnownColleague(convId) || engine.isOrgPeer(convId)
+            val fallback = desktopConversationHeader(
+                conversationId = convId,
+                trusted = trustedPeersByCoordinator,
+                discovered = discoveredEndpoints,
+                isEncrypted = isEncrypted,
+                presence = base.header.presence,
+                transport = base.header.transport,
+                hasActiveSession = isDirectPeerOnline,
+                isColleague = isColleague,
+                orgName = engine.enterpriseTrustStore.getCredentials()?.hubName,
+            )
+            val resolvedTitle = if (base.header.title.isNotBlank() && base.header.title != convId && base.header.title != "Select a conversation") {
+                base.header.title
+            } else {
+                fallback?.title ?: base.header.title
+            }
+            val resolvedInitials = if (base.header.avatarInitials.isNotBlank() && base.header.avatarInitials != "—") {
+                base.header.avatarInitials
+            } else {
+                fallback?.avatarInitials ?: base.header.avatarInitials
+            }
+            val resolvedPresence = when {
+                base.header.presence == FlashPeerPresence.Typing -> FlashPeerPresence.Typing
+                base.header.presence == FlashPeerPresence.Online -> FlashPeerPresence.Online
+                isDirectPeerOnline -> FlashPeerPresence.Online
+                base.header.presence == FlashPeerPresence.Connecting -> FlashPeerPresence.Connecting
+                else -> fallback?.presence ?: base.header.presence
+            }
+            val resolvedTransport = if (isDirectPeerOnline && base.header.transport == FlashNetworkTransport.Unknown) {
+                FlashNetworkTransport.Lan
+            } else if (base.header.transport != FlashNetworkTransport.Unknown) {
+                base.header.transport
+            } else {
+                fallback?.transport ?: base.header.transport
+            }
+            val isColleaguePeer = base.header.isColleague || (fallback?.isColleague == true)
+            val isPeerRevoked = engine.trust.isRevoked(FlashDeviceId(convId))
+            val offLanCallReady = engine.enterpriseHub?.let { hub ->
+                val cfg = hub.validCallIceConfig()
+                CallRouteCapabilities(
+                    isDirectLanReachable = isDirectPeerOnline,
+                    isHubConnected = hub.relay.state.value.canSend,
+                    hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
+                    peerSupportsOffLanCalling = isColleaguePeer || convId in hub.hubOnlinePeerIds.value,
+                    isPeerRevoked = isPeerRevoked,
+                    mediaPolicy = parseCallMediaPathPolicy(cfg?.mediaPolicy),
+                    iceServers = cfg?.iceServers.orEmpty()
+                        .filter { it.urls.isNotEmpty() }
+                        .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+                ).evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+            } == true
+            val canShowCallActions = !isPeerRevoked &&
+                base.header.showCallActions &&
+                (isDirectPeerOnline || (!isColleaguePeer && resolvedTransport != FlashNetworkTransport.Relay) || offLanCallReady)
+            val header = base.header.copy(
+                title = resolvedTitle,
+                avatarInitials = resolvedInitials,
+                avatarSeed = resolvedTitle,
+                presence = resolvedPresence,
+                transport = resolvedTransport,
+                typingMemberNames = base.header.typingMemberNames,
+                isEncrypted = isEncrypted,
+                showCallActions = canShowCallActions,
+                isColleague = isColleaguePeer,
+                orgName = base.header.orgName ?: fallback?.orgName,
+            )
+            base.copy(header = header)
+        }
+    }
+
+    SideEffect {
+        args.activeHeaderRef.title = conversationState.header.title
+        args.activeHeaderRef.isGroup = conversationState.header.isGroup
+    }
+
+    val trustedPeerRoster = remember(trustedPeersByCoordinator) {
+        buildTrustedPeerRoster(trustedPeersByCoordinator)
+    }
+    val desktopPairedRecipients = remember(trustedPeersByCoordinator, discoveredEndpoints, activeSessions) {
+        buildDesktopPairedRecipients(trustedPeersByCoordinator, discoveredEndpoints, activeSessions)
+    }
+    val desktopRecentChatRecipients = remember(recentChatItems) {
+        buildDesktopRecentChatRecipients(recentChatItems)
+    }
+
+    FlashConversationScreen(
+        state = conversationState,
+        chatWallpaper = wallpaperPair.first,
+        chatWallpaperCustom = wallpaperPair.second,
+        onSetChatWallpaper = { wallpaper ->
+            engine.updateSettings { it.copy(chatWallpaper = wallpaper) }
+        },
+        onSetChatWallpaperCustom = { hex ->
+            engine.updateSettings { it.copy(chatWallpaperCustom = hex) }
+        },
+        onBack = args.onBack,
+        onRetryConnection = { engine.reconnectNow() },
+        forwardRecipients = (desktopRecentChatRecipients + desktopPairedRecipients).distinctBy { it.id },
+        forwardRecentChats = desktopRecentChatRecipients,
+        forwardPairedDevices = desktopPairedRecipients,
+        onForwardToRecipients = args.onForwardToChats,
+        isPeerTrusted = conversationIdIsTrusted,
+        onRevokePeerTrust = if (conversationIdIsTrusted) {
+            {
+                convId?.let { id ->
+                    scope.launch {
+                        engine.trust.revokeTrust(FlashDeviceId(id))
+                    }
+                }
+            }
+        } else {
+            null
+        },
+        onVerifySecurityCodes = {
+            convId?.let { id ->
+                args.onStartPeerPairing(id, conversationState.header.title)
+            }
+        },
+        localFingerprint = pairing?.localFingerprintHex,
+        peerFingerprint = convId?.let { id ->
+            pairing?.getPeerFingerprint(id)
+        },
+        onSendText = { chatRepository.sendText(it) },
+        onSendReply = { text, replyToId, replyToPreview ->
+            chatRepository.sendReply(text, replyToId, replyToPreview)
+        },
+        onPersistDraft = { text -> convId?.let { chatRepository.saveDraft(it, text) } },
+        onSetMessagePinned = chatRepository::setMessagePinned,
+        onToggleReaction = { messageId, emoji ->
+            chatRepository.toggleReaction(messageId, emoji)
+        },
+        onTypingChanged = chatRepository::setTyping,
+        onSetRadioPolicy = { policy -> convId?.let { chatRepository.setRadioPolicy(it, policy) } },
+        onStartCall = {
+            convId?.let { id ->
+                args.onStartCall(
+                    id,
+                    conversationState.header.title,
+                    conversationState.header.isGroup,
+                    conversationState.members.map { it.id },
+                )
+            }
+        },
+        onStartVideoCall = {
+            convId?.let { id ->
+                args.onStartVideoCall(
+                    id,
+                    conversationState.header.title,
+                    conversationState.header.isGroup,
+                    conversationState.members.map { it.id },
+                )
+            }
+        },
+        showVideoCallAction = true,
+        onAcceptOffer = { tid ->
+            engine.transfers?.let { repo ->
+                scope.launch {
+                    repo.acceptIncoming(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
+                }
+            }
+        },
+        onDeclineOffer = { tid ->
+            engine.transfers?.let { repo ->
+                scope.launch {
+                    repo.declineIncoming(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
+                }
+            }
+        },
+        onRetryTransfer = { tid ->
+            engine.transfers?.let { repo ->
+                scope.launch {
+                    val recipientIds = chatRepository.getRecipientTransferIds(tid)
+                    if (recipientIds.isNotEmpty()) {
+                        recipientIds.forEach { subId ->
+                            repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(subId))
+                        }
+                    } else {
+                        repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
+                    }
+                }
+            }
+        },
+        onRetryMessage = { messageId -> chatRepository.retryMessage(messageId) },
+        onStopRadioRetry = { messageId -> chatRepository.stopRadioRetry(messageId) },
+        onPauseTransfer = { tid ->
+            engine.transfers?.let { repo ->
+                scope.launch {
+                    val recipientIds = chatRepository.getRecipientTransferIds(tid)
+                    if (recipientIds.isNotEmpty()) {
+                        recipientIds.forEach { subId ->
+                            repo.pauseTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(subId))
+                        }
+                    } else {
+                        repo.pauseTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
+                    }
+                }
+            }
+        },
+        onResumeTransfer = { tid ->
+            engine.transfers?.let { repo ->
+                scope.launch {
+                    val recipientIds = chatRepository.getRecipientTransferIds(tid)
+                    if (recipientIds.isNotEmpty()) {
+                        recipientIds.forEach { subId ->
+                            repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(subId))
+                        }
+                    } else {
+                        repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
+                    }
+                }
+            }
+        },
+        onCancelTransfer = { tid ->
+            engine.transfers?.let { repo ->
+                scope.launch {
+                    val recipientIds = chatRepository.getRecipientTransferIds(tid)
+                    if (recipientIds.isNotEmpty()) {
+                        recipientIds.forEach { subId ->
+                            repo.cancelTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(subId))
+                        }
+                    } else {
+                        repo.cancelTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(tid))
+                    }
+                }
+            }
+        },
+        onOpenAttachment = { path, mime, _ ->
+            DesktopHelpers.openAttachment(path, mime)
+        },
+        onAttachmentClick = args.onAttachmentClick,
+        onSendFile = { uri, displayName, size ->
+            val peerId = convId
+            if (peerId != null) {
+                args.onSendFileToPeer(
+                    peerId,
+                    conversationState.header.title,
+                    conversationState.header.isGroup,
+                    uri,
+                    displayName,
+                    size,
+                    DesktopHelpers.guessMimeType(displayName),
+                    0L,
+                    emptyList(),
+                )
+            }
+        },
+        onDeleteMessage = { ids -> chatRepository.deleteMessages(ids) },
+        onDeleteMessageForEveryone = chatRepository::deleteMessageForEveryone,
+        onSaveImage = { uri, mime -> DesktopHelpers.saveImageToGallery(uri, mime) },
+        onShareImage = { uri, mime -> DesktopHelpers.shareImageUri(uri, mime) },
+        onVoiceRecordingStarting = {
+            if (calls?.activeCall?.value != null) null else java.util.UUID.randomUUID().toString()
+        },
+        onVoiceRecordingStopped = { _ -> },
+        onSendVoiceMessage = { localPath, durationMs, amplitudes ->
+            val peerId = convId
+            if (peerId != null && engine.transfers != null) {
+                val fileName = "Voice message.wav"
+                val peerName = conversationState.header.title
+                val isGroup = conversationState.header.isGroup
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        runCatching { engine.persistVoiceRecording(localPath, fileName) }.getOrNull()
+                    }
+                    if (file == null) {
+                        args.snackbarHostState.showSnackbar("Couldn’t save the voice message. Try recording again.")
+                        return@launch
+                    }
+                    args.onSendFileToPeer(
+                        peerId,
+                        peerName,
+                        isGroup,
+                        file.toURI().toString(),
+                        fileName,
+                        file.length(),
+                        "audio/wav",
+                        durationMs,
+                        amplitudes,
+                    )
+                }
+            }
+        },
+        conversationId = convId,
+        targetMessageId = args.targetMessageId,
+        targetNonce = args.targetNonce,
+        addablePeers = trustedPeerRoster.filter { candidate ->
+            conversationState.members.none { it.id == candidate.id }
+        },
+        onAddGroupMembers = { groupId, memberIds ->
+            scope.launch {
+                val note = when (val added = chatRepository.addGroupMembers(groupId, memberIds)) {
+                    is com.transfer.flash.core.common.result.FlashResult.Success ->
+                        chatRepository.addGroupMembersAdvice(groupId, memberIds)
+                    is com.transfer.flash.core.common.result.FlashResult.Failure ->
+                        (added.error as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
+                            ?: "Couldn't add members"
+                }
+                if (note != null) {
+                    args.snackbarHostState.showSnackbar(message = note, duration = SnackbarDuration.Long)
+                }
+            }
+        },
+        onLeaveGroup = { groupId ->
+            scope.launch {
+                val left = chatRepository.leaveGroup(groupId)
+                if (left is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.onBack()
+                } else {
+                    args.snackbarHostState.showSnackbar(
+                        message = "Couldn't leave the group — try again",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        },
+        onLeaveGroupWithSuccessor = { groupId, successorId ->
+            scope.launch {
+                val left = chatRepository.leaveGroup(groupId, successorId)
+                if (left is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.onBack()
+                } else {
+                    args.snackbarHostState.showSnackbar(
+                        message = "Couldn't leave the group — try again",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        },
+        onContinueInNewGroup = { groupId ->
+            scope.launch {
+                val result = chatRepository.continueInNewGroup(groupId)
+                when (result) {
+                    is com.transfer.flash.core.common.result.FlashResult.Success -> {
+                        args.onSelectConversation(result.value)
+                    }
+                    is com.transfer.flash.core.common.result.FlashResult.Failure -> {
+                        val errMessage = (result.error as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
+                            ?: "Couldn't continue in new group"
+                        args.snackbarHostState.showSnackbar(
+                            message = errMessage,
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                }
+            }
+        },
+        onVerifyGroupMember = { memberId, memberName ->
+            val endpoint = engine.discovery?.discoveredEndpoints?.value?.firstOrNull { it.deviceId.value == memberId }
+            val net = engine.network
+            if (endpoint != null && net != null) {
+                scope.launch {
+                    net.connectManual(endpoint.hostAddress, endpoint.port)
+                    engine.pairing.beginPair(memberId, memberName)
+                }
+            } else {
+                engine.pairing.beginPair(memberId, memberName)
+            }
+        },
+        onRemoveGroupMember = { groupId, memberId, memberName ->
+            scope.launch {
+                val removed = chatRepository.removeGroupMember(groupId, memberId)
+                if (removed !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar(
+                        message = "Couldn't remove $memberName — try again",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        },
+        onPromoteGroupAdmin = { groupId, memberId ->
+            scope.launch {
+                val res = chatRepository.promoteAdmin(groupId, memberId)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar(
+                        message = "Couldn't promote to admin — try again",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        },
+        onDemoteGroupAdmin = { groupId, memberId ->
+            scope.launch {
+                val res = chatRepository.demoteAdmin(groupId, memberId)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar(
+                        message = "Couldn't demote admin — try again",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        },
+        observeMessageInfo = chatRepository::observeMessageInfo,
+        onClearConversation = { id ->
+            chatRepository.deleteConversations(setOf(id))
+            args.onBack()
+        },
+        onMarkUnread = chatRepository::markConversationUnread,
+        onJoinGroupCall = { callId, video ->
+            val peerId = convId
+            if (peerId != null) {
+                scope.launch(Dispatchers.IO) {
+                    val memberIds = if (conversationState.members.isNotEmpty()) {
+                        conversationState.members.map { it.id }
+                    } else {
+                        chatRepository.groupMembers(peerId).map { it.id }
+                    }
+                    calls?.joinGroupCall(
+                        groupId = peerId,
+                        callId = callId,
+                        memberIds = memberIds,
+                        video = video,
+                    )
+                }
+            }
+        },
+        onApproveJoinRequest = { gid, subjectId ->
+            scope.launch {
+                val res = chatRepository.approveJoinRequest(gid, subjectId)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't approve join request", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onRefuseJoinRequest = { gid, subjectId ->
+            scope.launch {
+                val res = chatRepository.refuseJoinRequest(gid, subjectId)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't refuse join request", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onUpdateGroupSettings = { gid, joinPolicy, inviteSharers, maxMembers, swarmServing, membersMayAdd ->
+            scope.launch {
+                val res = chatRepository.updateGroupSettings(
+                    groupId = gid,
+                    joinPolicy = joinPolicy,
+                    inviteSharers = inviteSharers,
+                    maxMembers = maxMembers,
+                    swarmServing = swarmServing,
+                    membersMayAdd = membersMayAdd,
+                )
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't update settings", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onUpdateGroupPreferences = { gid, serveToGroup, serveWifiOnly, batteryThreshold, keepDays ->
+            scope.launch {
+                val res = chatRepository.updateGroupLocalPreferences(
+                    groupId = gid,
+                    serveToGroup = serveToGroup,
+                    serveWifiOnly = serveWifiOnly,
+                    batteryThresholdPercent = batteryThreshold,
+                    keepAvailableDays = keepDays,
+                )
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't update preferences", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onChangeGroupCode = { gid ->
+            scope.launch {
+                val res = chatRepository.changeGroupCode(gid)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't change group code", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onChooseGroupHistory = { gid, windowMs, includeFiles ->
+            scope.launch {
+                val res = chatRepository.chooseGroupHistory(gid, windowMs, includeFiles)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't load earlier history", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onConfirmHubKeyChange = { peerId, fingerprint ->
+            scope.launch { chatRepository.confirmHubKeyChange(peerId, fingerprint) }
+        },
+        onSkipGroupHistory = { gid ->
+            scope.launch {
+                val res = chatRepository.skipGroupHistory(gid)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't save your choice", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onLoadOlderGroupHistory = { gid, windowMs ->
+            scope.launch {
+                val res = chatRepository.loadOlderGroupHistory(gid, windowMs)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't load older messages", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onSetGroupHistoryCeiling = { gid, ceiling ->
+            scope.launch {
+                val res = chatRepository.updateGroupSettings(groupId = gid, historyCeiling = ceiling)
+                if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    args.snackbarHostState.showSnackbar("Couldn't update the history limit", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        onRequestInviteLink = { gid ->
+            (chatRepository.inviteFor(gid) as? com.transfer.flash.core.common.result.FlashResult.Success)?.value
+                ?.let { invite ->
+                    val host = System.getProperty("flash.inviteLinkHost").orEmpty()
+                    com.transfer.flash.core.common.protocol.InviteAppLink.wrap(host, invite) ?: invite
+                }
+        },
+        onJoinInviteGroup = args.onOpenGroupJoinInvite,
+        isEnterpriseEnrolled = args.enterpriseCredentials != null &&
+            (hubGroupPolicy.allowPersonalHubLink || (convId != null && chatRepository.isHubGroup(convId))),
+        isLinkedToHub = convId?.let { chatRepository.isGroupLinkedToHub(it) } ?: false,
+        onToggleLinkToHub = { link ->
+            convId?.let { gid ->
+                scope.launch {
+                    if (link) {
+                        chatRepository.linkGroupToHub(gid)
+                    } else {
+                        chatRepository.unlinkGroupFromHub(gid)
+                    }
+                }
+            }
+        },
+        isPeerVerified = conversationIdIsVerified,
+        onVerifyPeerTrust = convId?.let { id ->
+            { args.onStartPeerPairing(id, conversationState.header.title) }
+        },
+        connectionTransport = conversationState.header.transport,
+        onFindDevicesClick = args.onFindDevicesClick,
+        localDeviceId = engine.localDeviceId,
+    )
+}
+
+@Composable
+private fun DesktopTransfersTabPane(
+    engine: DesktopEngine,
+    isActive: Boolean,
+    transfersSource: kotlinx.coroutines.flow.StateFlow<List<FlashTransfer>>,
+    pacedTransfers: Flow<List<FlashTransfer>>,
+    transfersReady: Boolean,
+    startError: Throwable?,
+    twoPane: Boolean,
+    hubEnrolled: Boolean,
+    stackSize: Int,
+    selectedTransferIdState: androidx.compose.runtime.MutableState<String?>,
+    onBack: () -> Unit,
+    onSelectNearbyTab: () -> Unit,
+    transfersScroll: androidx.compose.foundation.lazy.LazyListState,
+    tabBottomInset: androidx.compose.ui.unit.Dp,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    var selectedTransferId by selectedTransferIdState
+    val domainTransfers by remember(pacedTransfers, isActive) {
+        if (isActive) pacedTransfers else flowOf(transfersSource.value)
+    }.collectAsState(initial = transfersSource.value)
+    val transfersUi by remember(isActive, transfersReady, startError) {
+        derivedStateOf {
+            TransfersUiState.fromDomain(
+                transfers = domainTransfers,
+                isLoading = !transfersReady && startError == null,
+                isError = startError != null,
+            )
+        }
+    }
+    val selectedTransferItem = resolveSelectedTransferItem(selectedTransferId, transfersUi)
+    LaunchedEffect(transfersUi.isLoading, selectedTransferId, selectedTransferItem) {
+        if (!transfersUi.isLoading && selectedTransferId != null && selectedTransferItem == null) {
+            selectedTransferId = null
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (hubEnrolled && stackSize > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = FlashDimensions.minTouchTarget)
+                        .clip(RoundedCornerShape(FlashShapes.radius8))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(role = Role.Button, onClickLabel = "Back") {
+                            onBack()
+                        }
+                        .padding(horizontal = FlashSpacing.space8),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FlashIcon(
+                        icon = FlashIcons.Back,
+                        contentDescription = null,
+                        tint = FlashTheme.colors.accentFill,
+                        size = FlashDimensions.iconSm,
+                    )
+                    Spacer(Modifier.width(FlashSpacing.space4))
+                    FlashText(
+                        text = "Back",
+                        style = FlashTheme.typography.bodyEmphasis,
+                        color = FlashTheme.colors.accentFill,
+                    )
+                }
+            }
+        }
+        FlashTransfersScreen(
+            state = transfersUi,
+            onPauseResumeClick = { item ->
+                engine.transfers?.let { repo ->
+                    val id = com.transfer.flash.core.transfer.model.FlashTransferId(item.id)
+                    scope.launch {
+                        if (item.state == FlashTransferState.Paused) repo.resumeTransfer(id)
+                        else repo.pauseTransfer(id)
+                    }
+                }
+            },
+            onCancelClick = { item ->
+                engine.transfers?.let { repo ->
+                    scope.launch {
+                        repo.cancelTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
+                    }
+                }
+            },
+            onRetryClick = { item ->
+                engine.transfers?.let { repo ->
+                    scope.launch {
+                        repo.resumeTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
+                    }
+                }
+            },
+            onAcceptOffer = { item ->
+                engine.transfers?.let { repo ->
+                    scope.launch {
+                        repo.acceptIncoming(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
+                    }
+                }
+            },
+            onDeclineOffer = { item ->
+                engine.transfers?.let { repo ->
+                    scope.launch {
+                        repo.declineIncoming(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
+                    }
+                }
+            },
+            onHistoryOpen = { item ->
+                if (twoPane) {
+                    selectedTransferId = item.id
+                } else {
+                    DesktopHelpers.openAttachment(item.localPath, DesktopHelpers.guessMimeType(item.fileName))
+                }
+            },
+            onHistoryShare = { item -> DesktopHelpers.shareTransferredFile(item) },
+            onFindDevices = onSelectNearbyTab,
+            onClearHistory = {
+                selectedTransferId = null
+                engine.transfers?.clearFinishedHistory()
+            },
+            onDismissItem = { item ->
+                if (selectedTransferId == item.id) selectedTransferId = null
+                engine.transfers?.dismissTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(item.id))
+            },
+            onClearFailed = {
+                val failedIds = transfersUi.failed.filter { it.retryable }.map { it.id }
+                if (selectedTransferId in failedIds) selectedTransferId = null
+                engine.transfers?.let { repo ->
+                    failedIds.forEach { id ->
+                        repo.dismissTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(id))
+                    }
+                }
+            },
+            onClearCancelled = {
+                val cancelledIds = transfersUi.failed.filterNot { it.retryable }.map { it.id }
+                if (selectedTransferId in cancelledIds) selectedTransferId = null
+                engine.transfers?.let { repo ->
+                    cancelledIds.forEach { id ->
+                        repo.dismissTransfer(com.transfer.flash.core.transfer.model.FlashTransferId(id))
+                    }
+                }
+            },
+            onItemClick = { item -> selectedTransferId = item.id },
+            onRetryLoad = { engine.start() },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            listState = transfersScroll,
+            bottomInset = tabBottomInset,
+        )
+    }
+}
+
+@Composable
+private fun DesktopTransferDetailHost(
+    selectedTransferId: String?,
+    transfersSource: kotlinx.coroutines.flow.StateFlow<List<FlashTransfer>>,
+    pacedTransfers: Flow<List<FlashTransfer>>,
+    transfersReady: Boolean,
+    startError: Throwable?,
+    onClearSelection: () -> Unit,
+    renderDetail: @Composable (FlashTransferItemUi) -> Unit,
+    fallback: @Composable () -> Unit,
+) {
+    val domainTransfers by pacedTransfers.collectAsState(initial = transfersSource.value)
+    val transfersUi = remember(domainTransfers, transfersReady, startError) {
+        TransfersUiState.fromDomain(
+            transfers = domainTransfers,
+            isLoading = !transfersReady && startError == null,
+            isError = startError != null,
+        )
+    }
+    val item = resolveSelectedTransferItem(selectedTransferId, transfersUi)
+    LaunchedEffect(transfersUi.isLoading, selectedTransferId, item) {
+        if (!transfersUi.isLoading && selectedTransferId != null && item == null) {
+            onClearSelection()
+        }
+    }
+    if (item != null) renderDetail(item) else fallback()
+}
+
+@Composable
+private fun DesktopTransferDetailSheetHost(
+    selectedTransferId: String?,
+    transfersSource: kotlinx.coroutines.flow.StateFlow<List<FlashTransfer>>,
+    pacedTransfers: Flow<List<FlashTransfer>>,
+    transfersReady: Boolean,
+    startError: Throwable?,
+    onDismiss: () -> Unit,
+    renderDetail: @Composable (FlashTransferItemUi) -> Unit,
+) {
+    val domainTransfers by pacedTransfers.collectAsState(initial = transfersSource.value)
+    val transfersUi = remember(domainTransfers, transfersReady, startError) {
+        TransfersUiState.fromDomain(
+            transfers = domainTransfers,
+            isLoading = !transfersReady && startError == null,
+            isError = startError != null,
+        )
+    }
+    val item = resolveSelectedTransferItem(selectedTransferId, transfersUi)
+    LaunchedEffect(transfersUi.isLoading, selectedTransferId, item) {
+        if (!transfersUi.isLoading && selectedTransferId != null && item == null) {
+            onDismiss()
+        }
+    }
+    if (item != null) {
+        FlashSheetHost(
+            onDismiss = onDismiss,
+            containerColor = FlashTheme.colors.backgroundSurface,
+        ) {
+            renderDetail(item)
+        }
+    }
+}
+
+@Composable
+private fun DesktopNearbyTabPane(
+    engine: DesktopEngine,
+    ready: Boolean,
+    isActive: Boolean,
+    pairing: FlashPairingCoordinator?,
+    twoPane: Boolean,
+    lastPairingPeer: Pair<String, String>?,
+    onLastPairingPeer: (Pair<String, String>) -> Unit,
+    lastPairingFailureMessage: String?,
+    selectedNearbyPeerIdState: androidx.compose.runtime.MutableState<String?>,
+    onStartPeerPairing: (String, String) -> Unit,
+    onRetryPairingWithTarget: (Pair<String, String>) -> Unit,
+    onClearPendingSharePairing: () -> Unit,
+    onOpenPeerChat: (peerId: String, isColleague: Boolean, isTrusted: Boolean) -> Unit,
+    nearbyScroll: androidx.compose.foundation.lazy.LazyListState,
+    tabBottomInset: androidx.compose.ui.unit.Dp,
+) {
+    var selectedNearbyPeerId by selectedNearbyPeerIdState
+    // PC5: ECO dials unpaired peers ONLY while Nearby is actively shown (critical with retained slots).
+    DisposableEffect(engine, isActive) {
+        if (isActive) {
+            engine.setNearbyVisible(true)
+            onDispose { engine.setNearbyVisible(false) }
+        } else {
+            onDispose {}
+        }
+    }
+
+    var localLanAddresses by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(engine, isActive) {
+        if (!isActive) return@LaunchedEffect
+        while (true) {
+            localLanAddresses = withContext(Dispatchers.IO) {
+                com.transfer.flash.core.network.sweep.JvmLocalSubnets
+                    .lanSubnets(includeVirtual = engine.settings.value.includeVirtualAdapters)
+                    .map { it.address }.distinct().sorted()
+            }
+            delay(4_000L)
+        }
+    }
+
+    val fallbackEndpoints = remember { MutableStateFlow(emptyList<FlashDiscoveredEndpoint>()) }
+    val fallbackDiscoveryState = remember { MutableStateFlow(FlashDiscoveryState()) }
+    val fallbackSessions = remember { MutableStateFlow(emptyMap<FlashDeviceId, FlashSession>()) }
+    val fallbackPairing = remember { MutableStateFlow<FlashPairingCoordinator.PairingUi?>(null) }
+    val fallbackTrusted = remember { MutableStateFlow<List<FlashTrustedPeer>>(emptyList()) }
+
+    val endpointsSource = engine.discovery?.discoveredEndpoints ?: fallbackEndpoints
+    val discoveryStateSource = engine.discovery?.state ?: fallbackDiscoveryState
+    val sessionsSource = engine.network?.activeSessions ?: fallbackSessions
+    val pairingSource = pairing?.pairing ?: fallbackPairing
+    val trustedSource = pairing?.trustedPeers ?: fallbackTrusted
+
+    val discoveredEndpoints by remember(endpointsSource, isActive) {
+        if (isActive) endpointsSource else flowOf(endpointsSource.value)
+    }.collectAsState(initial = endpointsSource.value)
+    val discoveryState by remember(discoveryStateSource, isActive) {
+        if (isActive) discoveryStateSource else flowOf(discoveryStateSource.value)
+    }.collectAsState(initial = discoveryStateSource.value)
+    val activeSessions by remember(sessionsSource, isActive) {
+        if (isActive) sessionsSource else flowOf(sessionsSource.value)
+    }.collectAsState(initial = sessionsSource.value)
+    val sweepState by remember(engine, isActive) {
+        if (isActive) engine.sweepState else flowOf(engine.sweepState.value)
+    }.collectAsState(initial = engine.sweepState.value)
+    val pairingUi by remember(pairingSource, isActive) {
+        if (isActive) pairingSource else flowOf(pairingSource.value)
+    }.collectAsState(initial = pairingSource.value)
+    val trustedPeersByCoordinator by remember(trustedSource, isActive) {
+        if (isActive) trustedSource else flowOf(trustedSource.value)
+    }.collectAsState(initial = trustedSource.value)
+    val localFriendlyName by remember(engine, isActive) {
+        if (isActive) engine.localFriendlyNameState else flowOf(engine.localFriendlyNameState.value)
+    }.collectAsState(initial = engine.localFriendlyNameState.value)
+
+    val nearby by remember(engine, engine.discovery, isActive) {
+        derivedStateOf {
+            nearbyUiStateOf(
+                trusted = trustedPeersByCoordinator,
+                discovered = discoveredEndpoints,
+                discoveryState = discoveryState,
+                ui = pairingUi,
+                ready = ready,
+                localFriendlyName = localFriendlyName,
+                localDeviceId = engine.localDeviceId,
+                liveSessions = activeSessions.size,
+                activeSessionPeerIds = activeSessions.keys.mapTo(HashSet()) { it.value },
+                scan = sweepState.toNearbyScan(),
+                isOrgPeer = { peerId -> engine.hasAuthenticatedOrgSession(peerId) },
+                orgName = engine.enterpriseTrustStore.getCredentials()?.hubName,
+                localAddresses = localLanAddresses,
+                failureReason = lastPairingFailureMessage,
+            )
+        }
+    }
+
+    if (isActive) {
+        val requestForLog = nearby.pairingRequest
+        val phaseForLog = nearby.pairingPhase
+        val trustedForLog = nearby.trustedPeers.map { it.id }
+        val peersForLog = nearby.peers.map { it.id }
+        LaunchedEffect(requestForLog, phaseForLog, trustedForLog, peersForLog) {
+            FlashLog.i(
+                "PAIRING",
+                "[shell] Nearby screen state: requestPresent=${requestForLog != null} " +
+                    "phase=$phaseForLog reqCode=${requestForLog?.numericCode} " +
+                    "trusted=$trustedForLog peers=$peersForLog",
+            )
+        }
+    }
+
+    val activeNearbyRetryTarget = nearby.pairingRequest?.let { req ->
+        resolveDesktopPairingRetryTarget(
+            peerDeviceId = req.peerDeviceId ?: pairingUi?.peerDeviceId,
+            peerName = req.peerName,
+            lastPairingPeer = lastPairingPeer,
+            discoveredEndpoints = discoveredEndpoints,
+            trustedPeers = trustedPeersByCoordinator,
+        )
+    }
+
+    FlashNearbyScreen(
+        state = nearby,
+        onPairClick = { peer ->
+            onStartPeerPairing(peer.id, peer.name)
+            if (twoPane) selectedNearbyPeerId = peer.id
+        },
+        onAcceptPairing = { engine.pairing.acceptLocal() },
+        onDeclinePairing = {
+            onClearPendingSharePairing()
+            engine.pairing.declineLocal()
+        },
+        onChatClick = { peer ->
+            onOpenPeerChat(peer.id, peer.isColleague, peer.isTrusted)
+        },
+        onRevokeClick = { trusted ->
+            if (selectedNearbyPeerId == trusted.id && nearby.peers.none { it.id == trusted.id }) {
+                selectedNearbyPeerId = null
+            }
+            engine.pairing.revoke(trusted.id)
+        },
+        onChatTrustedClick = { trusted ->
+            onOpenPeerChat(trusted.id, false, true)
+        },
+        onVerifyTrustedClick = { trusted ->
+            onStartPeerPairing(trusted.id, trusted.name)
+            if (twoPane) selectedNearbyPeerId = trusted.id
+        },
+        onManualConnectSuspend = { host, port ->
+            val net = engine.network
+            if (net == null) {
+                "Flash is still starting up. Try again in a moment."
+            } else {
+                val result = net.connectManual(host, port)
+                if (result is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    val peerDevice = result.value.peer
+                    onLastPairingPeer(peerDevice.id.value to peerDevice.friendlyName)
+                    engine.pairing.beginPair(peerDevice.id.value, peerDevice.friendlyName)
+                    if (twoPane) selectedNearbyPeerId = peerDevice.id.value
+                    null
+                } else {
+                    "Couldn't connect to $host:$port. Check that Flash is open on the same network."
+                }
+            }
+        },
+        onScanNetwork = { engine.scanNetwork() },
+        onRetryPairing = activeNearbyRetryTarget?.let { target ->
+            { _ -> onRetryPairingWithTarget(target) }
+        },
+        onPeerClick = { peer -> selectedNearbyPeerId = peer.id },
+        onTrustedPeerClick = { trusted -> selectedNearbyPeerId = trusted.id },
+        modifier = Modifier.fillMaxSize(),
+        listState = nearbyScroll,
+        bottomInset = tabBottomInset,
+    )
+}
+
+@Composable
+private fun DesktopNearbyDetailHost(
+    engine: DesktopEngine,
+    ready: Boolean,
+    pairing: FlashPairingCoordinator?,
+    selectedNearbyPeerId: String?,
+    enterpriseCredentials: com.transfer.flash.core.security.enterprise.EnrollmentCredentials?,
+    lastPairingFailureMessage: String?,
+    renderDetail: @Composable (NearbyPeerUi) -> Unit,
+    fallback: @Composable () -> Unit,
+) {
+    val fallbackEndpoints = remember { MutableStateFlow(emptyList<FlashDiscoveredEndpoint>()) }
+    val fallbackDiscoveryState = remember { MutableStateFlow(FlashDiscoveryState()) }
+    val fallbackSessions = remember { MutableStateFlow(emptyMap<FlashDeviceId, FlashSession>()) }
+    val discoveredEndpoints by (engine.discovery?.discoveredEndpoints ?: fallbackEndpoints).collectAsState()
+    val discoveryState by (engine.discovery?.state ?: fallbackDiscoveryState).collectAsState()
+    val activeSessions by (engine.network?.activeSessions ?: fallbackSessions).collectAsState()
+    val sweepState by engine.sweepState.collectAsState()
+    val pairingUi by remember(pairing) {
+        pairing?.pairing ?: MutableStateFlow<FlashPairingCoordinator.PairingUi?>(null)
+    }.collectAsState()
+    val trustedPeers by remember(pairing) {
+        pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
+    }.collectAsState()
+    val localFriendlyName by engine.localFriendlyNameState.collectAsState()
+
+    val nearby = remember(
+        trustedPeers, discoveredEndpoints, discoveryState, pairingUi, ready,
+        localFriendlyName, activeSessions, sweepState, lastPairingFailureMessage,
+    ) {
+        nearbyUiStateOf(
+            trusted = trustedPeers,
+            discovered = discoveredEndpoints,
+            discoveryState = discoveryState,
+            ui = pairingUi,
+            ready = ready,
+            localFriendlyName = localFriendlyName,
+            localDeviceId = engine.localDeviceId,
+            liveSessions = activeSessions.size,
+            activeSessionPeerIds = activeSessions.keys.mapTo(HashSet()) { it.value },
+            scan = sweepState.toNearbyScan(),
+            isOrgPeer = { peerId -> engine.hasAuthenticatedOrgSession(peerId) },
+            orgName = enterpriseCredentials?.hubName,
+            failureReason = lastPairingFailureMessage,
+        )
+    }
+    val selectedPeer = remember(selectedNearbyPeerId, nearby, discoveredEndpoints, activeSessions, enterpriseCredentials) {
+        resolveSelectedNearbyPeer(
+            peerId = selectedNearbyPeerId,
+            nearby = nearby,
+            discovered = discoveredEndpoints,
+            orgName = enterpriseCredentials?.hubName,
+            isOrgPeer = { peerId -> engine.hasAuthenticatedOrgSession(peerId) },
+            activeSessions = activeSessions,
+        )
+    }
+    if (selectedPeer != null) renderDetail(selectedPeer) else fallback()
+}
+
+@Composable
+private fun DesktopNearbyDetailSheetHost(
+    engine: DesktopEngine,
+    ready: Boolean,
+    pairing: FlashPairingCoordinator?,
+    selectedNearbyPeerId: String?,
+    enterpriseCredentials: com.transfer.flash.core.security.enterprise.EnrollmentCredentials?,
+    lastPairingFailureMessage: String?,
+    onDismiss: () -> Unit,
+    renderDetail: @Composable (NearbyPeerUi) -> Unit,
+) {
+    DesktopNearbyDetailHost(
+        engine = engine,
+        ready = ready,
+        pairing = pairing,
+        selectedNearbyPeerId = selectedNearbyPeerId,
+        enterpriseCredentials = enterpriseCredentials,
+        lastPairingFailureMessage = lastPairingFailureMessage,
+        renderDetail = { peer ->
+            FlashSheetHost(
+                onDismiss = onDismiss,
+                containerColor = FlashTheme.colors.backgroundSurface,
+            ) {
+                renderDetail(peer)
+            }
+        },
+        fallback = {},
+    )
+}
+
+@Composable
+private fun DesktopPttOverlayHost(
+    engine: DesktopEngine,
+    ptt: com.transfer.flash.core.ptt.FlashPtt?,
+) {
+    val pttState by remember(ptt) {
+        ptt?.state ?: MutableStateFlow<PttFloorState>(PttFloorState.Idle)
+    }.collectAsState()
+    if (ptt != null && pttState !is PttFloorState.Idle) {
+        val performanceMode by remember(engine) {
+            engine.settings.map { it.performanceMode ?: FlashPerformanceMode.HIGH }.distinctUntilChanged()
+        }.collectAsState(initial = engine.settings.value.performanceMode ?: FlashPerformanceMode.HIGH)
+        PttSessionOverlayContent(
+            engine = ptt,
+            state = pttState,
+            animateLevels = performanceMode != FlashPerformanceMode.LOW,
+            scrimModifier = Modifier.pointerInput(Unit) { detectTapGestures { } },
+        )
+    }
+}
+
+@Composable
+private fun DesktopCallOverlayHost(
+    engine: DesktopEngine,
+    calls: com.transfer.flash.core.calling.FlashCalling?,
+    pairing: FlashPairingCoordinator?,
+    dismissedEndedCallId: String?,
+    onDismissedEndedCallIdChange: (String?) -> Unit,
+    callKeyRef: CallOverlayKeyRef,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    val activeCall by remember(calls) {
+        calls?.activeCall ?: MutableStateFlow(null)
+    }.collectAsState()
+    LaunchedEffect(activeCall?.callId, activeCall?.state) {
+        if (activeCall == null ||
+            activeCall?.callId != dismissedEndedCallId ||
+            activeCall?.state != com.transfer.flash.core.calling.model.FlashCallState.ENDED
+        ) {
+            onDismissedEndedCallIdChange(null)
+        }
+    }
+    val ringingCall = activeCall?.takeUnless {
+        it.state == com.transfer.flash.core.calling.model.FlashCallState.ENDED &&
+            it.callId == dismissedEndedCallId
+    }
+    SideEffect {
+        callKeyRef.ringingCall = ringingCall
+    }
+    if (ringingCall != null) {
+        val peerVerified by remember(pairing, ringingCall.isGroup, ringingCall.peerId) {
+            if (ringingCall.isGroup || pairing == null) {
+                flowOf(false)
+            } else {
+                pairing.trustedPeers
+                    .map { peers -> peers.any { it.id == ringingCall.peerId } }
+                    .distinctUntilChanged()
+            }
+        }.collectAsState(initial = false)
+        FlashCallScreen(
+            state = ringingCall,
+            session = calls?.media,
+            onAccept = { scope.launch { calls?.accept() } },
+            onDecline = { scope.launch { calls?.decline() } },
+            onHangUp = { scope.launch { calls?.hangUp() } },
+            onToggleMute = { calls?.toggleMute() },
+            onToggleSpeaker = {
+                val next = !(calls?.activeCall?.value?.speakerOn ?: false)
+                calls?.setSpeaker(next)
+            },
+            onToggleCamera = { calls?.toggleCamera() },
+            onSwitchCamera = { scope.launch { calls?.switchCamera() } },
+            onDismiss = {
+                if (ringingCall.state == com.transfer.flash.core.calling.model.FlashCallState.ENDED) {
+                    onDismissedEndedCallIdChange(ringingCall.callId)
+                }
+            },
+            onVideoFocus = { peerId -> calls?.setVideoFocus(peerId) },
+            onShowFewerVideos = { on -> calls?.setShowFewerVideos(on) },
+            onSendSmallerVideo = {
+                scope.launch { engine.updateSettings { it.copy(smallerVideoForMany = true) } }
+            },
+            peerVerified = peerVerified,
+            onSetHandRaised = { raised -> calls?.setHandRaised(raised) },
+            onSendReaction = { kind -> calls?.sendReaction(kind) ?: false },
+            onSetDataSaver = { on -> calls?.setDataSaver(on) },
+            onUpgradeToVideo = { scope.launch { calls?.upgradeToVideo() } },
+            share = calls?.let { c ->
+                FlashCallShareHost(
+                    listSources = { c.listShareSources() },
+                    usesSystemPicker = c.shareUsesSystemPicker,
+                    onStart = { source, quality, takeOver -> scope.launch { c.startScreenShare(source, quality, takeOver) } },
+                    onStop = { scope.launch { c.stopScreenShare() } },
+                    onSetQuality = { quality -> c.setShareQuality(quality) },
+                    onDismissNotice = { c.dismissShareNotice() },
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun DesktopPairingDialogHost(
+    engine: DesktopEngine,
+    ready: Boolean,
+    pairing: FlashPairingCoordinator?,
+    lastPairingPeer: Pair<String, String>?,
+    lastPairingFailureMessage: String?,
+    enterpriseCredentials: com.transfer.flash.core.security.enterprise.EnrollmentCredentials?,
+    onClearPendingSharePairing: () -> Unit,
+    onRetryPairingWithTarget: (Pair<String, String>) -> Unit,
+) {
+    val pairingUi by remember(pairing) {
+        pairing?.pairing ?: MutableStateFlow<FlashPairingCoordinator.PairingUi?>(null)
+    }.collectAsState()
+    val currentPairing = pairingUi ?: return
+    val fallbackEndpoints = remember { MutableStateFlow(emptyList<FlashDiscoveredEndpoint>()) }
+    val discoveredEndpoints by (engine.discovery?.discoveredEndpoints ?: fallbackEndpoints).collectAsState()
+    val trustedPeers by remember(pairing) {
+        pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
+    }.collectAsState()
+    val phase = pairingPhaseOf(currentPairing.phase)
+    val resolvedTransport = (
+        currentPairing.peerDeviceId?.let { pid ->
+            discoveredEndpoints.firstOrNull { it.deviceId.value == pid }
+        } ?: discoveredEndpoints.firstOrNull { it.friendlyName == currentPairing.peerName }
+        )?.transportType?.toDesktopTransport() ?: FlashNetworkTransport.Unknown
+    val request = FlashPairingRequestUi(
+        peerName = currentPairing.peerName,
+        peerInitials = currentPairing.peerName.trim().split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "?" },
+        numericCode = currentPairing.numericCode,
+        transport = resolvedTransport,
+        expiresInSeconds = currentPairing.secondsLeft,
+        failureReason = lastPairingFailureMessage,
+        peerDeviceId = currentPairing.peerDeviceId,
+    )
+    val retryTarget = resolveDesktopPairingRetryTarget(
+        peerDeviceId = request.peerDeviceId ?: currentPairing.peerDeviceId,
+        peerName = request.peerName,
+        lastPairingPeer = lastPairingPeer,
+        discoveredEndpoints = discoveredEndpoints,
+        trustedPeers = trustedPeers,
+    )
+    FlashPairingDialog(
+        request = request,
+        phase = phase,
+        secondsLeft = currentPairing.secondsLeft,
+        onAccept = { engine.pairing.acceptLocal() },
+        onDecline = {
+            onClearPendingSharePairing()
+            engine.pairing.declineLocal()
+        },
+        onDismiss = {
+            onClearPendingSharePairing()
+            engine.pairing.declineLocal()
+        },
+        onRetry = retryTarget?.let { target ->
+            { onRetryPairingWithTarget(target) }
+        },
+    )
+}
+
+@Composable
+private fun DesktopCreateGroupDialogHost(
+    engine: DesktopEngine,
+    chatRepository: com.transfer.flash.core.messaging.FlashChatRepository,
+    pairing: FlashPairingCoordinator?,
+    enterpriseCredentials: com.transfer.flash.core.security.enterprise.EnrollmentCredentials?,
+    snackbarHostState: SnackbarHostState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onDismiss: () -> Unit,
+    onOpenGroup: (String) -> Unit,
+    onFindDevices: () -> Unit,
+) {
+    val trustedPeers by remember(pairing) {
+        pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
+    }.collectAsState()
+    val hubGroupPolicy by engine.hubGroupPolicy.collectAsState()
+    var canCreateHubGroup by remember { mutableStateOf(false) }
+    LaunchedEffect(enterpriseCredentials) {
+        canCreateHubGroup = if (enterpriseCredentials != null) {
+            chatRepository.canCreateHubGroup()
+        } else {
+            false
+        }
+    }
+    val trustedPeerRoster = remember(trustedPeers) { buildTrustedPeerRoster(trustedPeers) }
+    FlashCreateGroupSheet(
+        peers = trustedPeerRoster,
+        onDismiss = onDismiss,
+        isEnterpriseEnrolled = enterpriseCredentials != null,
+        allowPersonalHubLink = hubGroupPolicy.allowPersonalHubLink,
+        canCreateHubGroup = canCreateHubGroup,
+        onCreateHubGroup = { title, memberIds, requestId ->
+            val result = chatRepository.createHubGroupForRequest(title, memberIds, requestId)
+            val groupId = result.getOrNull()
+            if (groupId != null) {
+                onOpenGroup(groupId)
+                onDismiss()
+            } else {
+                val reason = ((result as? com.transfer.flash.core.common.result.FlashResult.Failure)?.error
+                    as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
+                snackbarHostState.showSnackbar(
+                    message = reason ?: "Couldn't create the Hub group",
+                    duration = SnackbarDuration.Long,
+                )
+            }
+        },
+        onFindDevicesClick = onFindDevices,
+        onCreatePersonalGroup = { title, memberIds, linkToHub ->
+            val result = chatRepository.createGroup(title, memberIds)
+            val groupId = result.getOrNull()
+            if (groupId != null) {
+                if (linkToHub) {
+                    chatRepository.linkGroupToHub(groupId)
+                }
+                onDismiss()
+                onOpenGroup(groupId)
+            } else {
+                val reason = ((result as? com.transfer.flash.core.common.result.FlashResult.Failure)?.error
+                    as? com.transfer.flash.core.common.result.FlashError.Unknown)?.message
+                snackbarHostState.showSnackbar(
+                    message = reason ?: "Couldn't create the group — check that every member is paired",
+                    duration = SnackbarDuration.Long,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun DesktopShareTargetSheetHost(
+    engine: DesktopEngine,
+    chatRepository: com.transfer.flash.core.messaging.FlashChatRepository,
+    pairing: FlashPairingCoordinator?,
+    payload: FlashSharePayloadUi,
+    snackbarHostState: SnackbarHostState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onOpenConversation: (String) -> Unit,
+    onSendFileToPeer: (
+        peerId: String,
+        peerName: String,
+        isGroup: Boolean,
+        uri: String,
+        displayName: String,
+        size: Long,
+        mimeType: String,
+        voiceDurationMs: Long,
+        voiceAmplitudes: List<Int>,
+    ) -> Unit,
+    onClearShare: () -> Unit,
+    onStartPairing: (id: String, name: String) -> Unit,
+    onDismiss: () -> Unit,
+    onManualConnect: () -> Unit,
+) {
+    val trustedPeers by remember(pairing) {
+        pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
+    }.collectAsState()
+    val fallbackEndpoints = remember { MutableStateFlow(emptyList<FlashDiscoveredEndpoint>()) }
+    val fallbackDiscoveryState = remember { MutableStateFlow(FlashDiscoveryState()) }
+    val fallbackSessions = remember { MutableStateFlow(emptyMap<FlashDeviceId, FlashSession>()) }
+    val discoveredEndpoints by (engine.discovery?.discoveredEndpoints ?: fallbackEndpoints).collectAsState()
+    val discoveryState by (engine.discovery?.state ?: fallbackDiscoveryState).collectAsState()
+    val activeSessions by (engine.network?.activeSessions ?: fallbackSessions).collectAsState()
+    val recentChatItems by remember(chatRepository) {
+        chatRepository.chatListState.map { it.items.take(5) }.distinctUntilChanged()
+    }.collectAsState(initial = emptyList())
+
+    val pairedRecipients = remember(trustedPeers, discoveredEndpoints, activeSessions) {
+        buildDesktopPairedRecipients(trustedPeers, discoveredEndpoints, activeSessions)
+    }
+    val nearbyRecipients = remember(discoveredEndpoints, trustedPeers) {
+        buildDesktopNearbyRecipients(discoveredEndpoints, trustedPeers)
+    }
+    val recentRecipients = remember(recentChatItems) {
+        buildDesktopRecentChatRecipients(recentChatItems)
+    }
+
+    FlashShareTargetSheet(
+        payload = payload,
+        pairedDevices = pairedRecipients,
+        nearbyDevices = nearbyRecipients,
+        recentChats = recentRecipients,
+        isScanning = discoveryState.isDiscovering,
+        onSelectRecipient = { recipient ->
+            val trustedIds = trustedPeers.mapTo(HashSet()) { it.id }
+            if (canDeliverDesktopShareDirectly(recipient, trustedIds)) {
+                onClearShare()
+                onOpenConversation(recipient.id)
+                payload.items.forEach { item ->
+                    onSendFileToPeer(
+                        recipient.id,
+                        recipient.name,
+                        recipient.isGroup,
+                        item.uri,
+                        item.name,
+                        item.sizeBytes,
+                        item.mimeType.takeIf { it.isNotBlank() && it != "*/*" }
+                            ?: DesktopHelpers.guessMimeType(item.name),
+                        0L,
+                        emptyList(),
+                    )
+                }
+                payload.text?.takeIf { it.isNotBlank() }?.let {
+                    chatRepository.sendTextTo(recipient.id, it)
+                }
+                val summary = FlashShareTargetMath.formatItemSummary(payload)
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Sending $summary to ${recipient.name}",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            } else {
+                onStartPairing(recipient.id, recipient.name)
+                val endpoint = discoveredEndpoints.firstOrNull { it.deviceId.value == recipient.id }
+                val net = engine.network
+                if (endpoint != null && net != null) {
+                    scope.launch {
+                        net.connectManual(endpoint.hostAddress, endpoint.port)
+                        engine.pairing.beginPair(recipient.id, recipient.name)
+                    }
+                } else {
+                    engine.pairing.beginPair(recipient.id, recipient.name)
+                }
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Initiating pairing with ${recipient.name}...",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        },
+        onDismiss = onDismiss,
+        onManualConnect = onManualConnect,
+    )
+}
+
+@Composable
+private fun DesktopShareManualConnectDialogHost(
+    engine: DesktopEngine,
+    chatRepository: com.transfer.flash.core.messaging.FlashChatRepository,
+    pairing: FlashPairingCoordinator?,
+    pendingDesktopShare: FlashSharePayloadUi?,
+    snackbarHostState: SnackbarHostState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onDismiss: () -> Unit,
+    onShareDelivered: (peerId: String) -> Unit,
+    onStartPairing: (peerId: String, peerName: String) -> Unit,
+    onSendFileToPeer: (
+        peerId: String,
+        peerName: String,
+        isGroup: Boolean,
+        uri: String,
+        displayName: String,
+        size: Long,
+        mimeType: String,
+        voiceDurationMs: Long,
+        voiceAmplitudes: List<Int>,
+    ) -> Unit,
+) {
+    val trustedPeers by remember(pairing) {
+        pairing?.trustedPeers ?: MutableStateFlow<List<FlashTrustedPeer>>(emptyList())
+    }.collectAsState()
+    var shareManualConnecting by remember { mutableStateOf(false) }
+    var shareManualError by remember { mutableStateOf<String?>(null) }
+    FlashManualConnectDialog(
+        onDismiss = {
+            if (!shareManualConnecting) {
+                shareManualError = null
+                onDismiss()
+            }
+        },
+        onConnect = { host, port ->
+            shareManualConnecting = true
+            shareManualError = null
+            scope.launch {
+                val net = engine.network
+                if (net == null) {
+                    shareManualConnecting = false
+                    shareManualError = "Flash is still starting up. Try again in a moment."
+                    return@launch
+                }
+                val result = net.connectManual(host, port)
+                shareManualConnecting = false
+                if (result is com.transfer.flash.core.common.result.FlashResult.Success) {
+                    onDismiss()
+                    val peerDevice = result.value.peer
+                    val peerId = peerDevice.id.value
+                    val peerName = peerDevice.friendlyName
+                    val isTrusted = trustedPeers.any { it.id == peerId }
+                    if (isTrusted) {
+                        onShareDelivered(peerId)
+                        pendingDesktopShare?.items?.forEach { item ->
+                            onSendFileToPeer(
+                                peerId,
+                                peerName,
+                                false,
+                                item.uri,
+                                item.name,
+                                item.sizeBytes,
+                                item.mimeType,
+                                0L,
+                                emptyList(),
+                            )
+                        }
+                    } else {
+                        onStartPairing(peerId, peerName)
+                        engine.pairing.beginPair(peerId, peerName)
+                        snackbarHostState.showSnackbar(
+                            message = "Connected to $host:$port. Initiating pairing with $peerName...",
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                } else {
+                    shareManualError = "Couldn't connect to $host:$port. Check that Flash is open on the same network."
+                }
+            }
+        },
+        isConnecting = shareManualConnecting,
+        errorMessage = shareManualError,
+        onClearError = { shareManualError = null },
+    )
+}
+
+private fun buildTrustedPeerRoster(
+    trustedPeers: List<FlashTrustedPeer>,
+): List<FlashCreateGroupPeerUi> = trustedPeers.map { trusted ->
+    val initials = trusted.name.trim().split("\\s+".toRegex())
+        .filter { it.isNotEmpty() }
+        .take(2)
+        .map { it.first().uppercaseChar().toString() }
+        .joinToString("")
+        .ifBlank { "?" }
+    FlashCreateGroupPeerUi(
+        id = trusted.id,
+        name = trusted.name,
+        initials = initials,
+    )
+}
+
+private fun buildDesktopPairedRecipients(
+    trustedPeers: List<FlashTrustedPeer>,
+    discoveredEndpoints: List<FlashDiscoveredEndpoint>,
+    activeSessions: Map<FlashDeviceId, FlashSession>,
+): List<FlashShareRecipientUi> {
+    val discoveredMap = discoveredEndpoints.associateBy { it.deviceId.value }
+    val sessionPeerIds = activeSessions.keys.map { it.value }.toSet()
+    return trustedPeers.map { trusted ->
+        val endpoint = discoveredMap[trusted.id]
+        val isOnline = endpoint != null || sessionPeerIds.contains(trusted.id)
+        FlashShareRecipientUi(
+            id = trusted.id,
+            name = trusted.name,
+            initials = FlashShareTargetMath.initialsFor(trusted.name),
+            isOnline = isOnline,
+            isGroup = false,
+            isPaired = true,
+            transport = endpoint?.transportType?.toDesktopTransport() ?: FlashNetworkTransport.Lan,
+            deviceKind = FlashDeviceKind.UNKNOWN,
+            subtitle = if (isOnline) null else "Offline",
+        )
+    }
+}
+
+private fun buildDesktopNearbyRecipients(
+    discoveredEndpoints: List<FlashDiscoveredEndpoint>,
+    trustedPeers: List<FlashTrustedPeer>,
+): List<FlashShareRecipientUi> {
+    val trustedIds = trustedPeers.mapTo(HashSet()) { it.id }
+    return discoveredEndpoints
+        .filterNot { ep -> trustedIds.contains(ep.deviceId.value) }
+        .map { ep ->
+            FlashShareRecipientUi(
+                id = ep.deviceId.value,
+                name = ep.friendlyName,
+                initials = FlashShareTargetMath.initialsFor(ep.friendlyName),
+                isOnline = true,
+                isGroup = false,
+                isPaired = false,
+                transport = ep.transportType.toDesktopTransport(),
+                deviceKind = ep.deviceKind,
+                subtitle = "Available nearby",
+            )
+        }
+        .distinctBy { it.id }
+}
+
+private fun buildDesktopRecentChatRecipients(
+    items: List<com.transfer.flash.core.messaging.model.FlashChatListItemUi>,
+): List<FlashShareRecipientUi> = items.take(5).map { chat ->
+    FlashShareRecipientUi(
+        id = chat.id,
+        name = chat.title,
+        initials = chat.avatarInitials,
+        isOnline = chat.presence == FlashPeerPresence.Online,
+        isGroup = chat.isGroup,
+        isPaired = true,
+        transport = FlashNetworkTransport.Lan,
+        deviceKind = FlashDeviceKind.UNKNOWN,
+        subtitle = if (chat.isGroup) "Group chat" else null,
+    )
+}
+
 // OPT-O03-10: Dedicated settings destination isolating high-frequency background/telemetry flows
 // (radioUiState at 1-5 Hz, hubDropped, hubSealingKeyState, orgLease, storage usage scan) from
 // root DesktopShell so chats, navigation, and window resizing do not recompose when background flows tick.
@@ -3674,13 +4467,11 @@ internal fun isFullWidthDesktopDestination(destination: FlashDestination): Boole
 private fun DesktopSettingsDestination(
     engine: DesktopEngine,
     ready: Boolean,
+    isActive: Boolean,
     themeMode: FlashThemeMode,
     onThemeModeSelected: (FlashThemeMode) -> Unit,
-    localFriendlyName: String,
-    trustedPeersCount: Int,
     enterpriseCredentials: com.transfer.flash.core.security.enterprise.EnrollmentCredentials?,
-    desktopSettings: DesktopSettings,
-    hubStatus: com.transfer.flash.core.enterprise.HubStatus?,
+    hubStatusFlow: kotlinx.coroutines.flow.StateFlow<com.transfer.flash.core.enterprise.HubStatus?>,
     onEditDisplayName: () -> Unit,
     onOpenEncryption: () -> Unit,
     onOpenTrustedPeers: () -> Unit,
@@ -3702,6 +4493,24 @@ private fun DesktopSettingsDestination(
         )
         return
     }
+    val localFriendlyName by remember(engine, isActive) {
+        if (isActive) engine.localFriendlyNameState else flowOf(engine.localFriendlyNameState.value)
+    }.collectAsState(initial = engine.localFriendlyNameState.value)
+    val desktopSettings by remember(engine, isActive) {
+        if (isActive) engine.settings else flowOf(engine.settings.value)
+    }.collectAsState(initial = engine.settings.value)
+    val pairing = remember(engine, ready) { engine.readyPairing }
+    val trustedPeersCount by remember(pairing, isActive) {
+        val source = pairing?.trustedPeers
+        if (source != null && isActive) {
+            source.map { it.size }.distinctUntilChanged()
+        } else {
+            flowOf(source?.value?.size ?: 0)
+        }
+    }.collectAsState(initial = pairing?.trustedPeers?.value?.size ?: 0)
+    val hubStatus by remember(hubStatusFlow, isActive) {
+        if (isActive) hubStatusFlow else flowOf(hubStatusFlow.value)
+    }.collectAsState(initial = hubStatusFlow.value)
     var receivedBytes by remember { mutableStateOf<Long?>(null) }
     // The organisation hub (ADR-120): live status, previously linked groups and the content opt-in.
     val hubObject = remember(ready) { engine.enterpriseHub }
