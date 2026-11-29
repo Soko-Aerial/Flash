@@ -2778,6 +2778,7 @@ private fun FlashShell(
     }
 
     val transfersScreenContent: @Composable () -> Unit = {
+        @SuppressLint("StateFlowValueCalledInComposition") // `.value` is only the initial seed for `pacedTransfers`.
         val domainTransfers by pacedTransfers.collectAsStateWithLifecycle(initialValue = transfersSource.value)
         val transfersUi by remember(pacedTransfers, transfersReady) {
             derivedStateOf {
@@ -4413,6 +4414,7 @@ private fun TransfersDetailPaneHost(
         )
         return
     }
+    @SuppressLint("StateFlowValueCalledInComposition") // `.value` is only the initial seed for `pacedTransfers`.
     val domainTransfers by pacedTransfers.collectAsStateWithLifecycle(initialValue = transfersSource.value)
     val chatStartError by chatStartErrorFlow.collectAsStateWithLifecycle()
     val transfersUi = remember(domainTransfers, transfersReady, chatStartError) {
@@ -4445,6 +4447,7 @@ private fun TransfersDetailSheetHost(
     onDismiss: () -> Unit,
     transferDetailPaneContent: @Composable (FlashTransferItemUi, Modifier) -> Unit,
 ) {
+    @SuppressLint("StateFlowValueCalledInComposition") // `.value` is only the initial seed for `pacedTransfers`.
     val domainTransfers by pacedTransfers.collectAsStateWithLifecycle(initialValue = transfersSource.value)
     val chatStartError by chatStartErrorFlow.collectAsStateWithLifecycle()
     val transfersUi = remember(domainTransfers, transfersReady, chatStartError) {
