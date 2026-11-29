@@ -88,4 +88,20 @@ class FlashHotScreenLayoutRegressionTest {
             "FlashVoiceMessageCard must observe activePlaybackKey via snapshotFlow only while playing",
         )
     }
+
+    @Test
+    fun `SettingsModeOptions clamps minimum touch bounds and FlashHubScreen seeds initial width`() {
+        val settingsContent = stripComments(uiChatFile("settings/FlashSettingsScreen.kt").readText())
+        assertTrue(
+            settingsContent.contains("minTouchPx.coerceAtMost(constraints.maxWidth)") &&
+                settingsContent.contains("minTouchPx.coerceAtMost(constraints.maxHeight)"),
+            "SettingsModeOptions Layout must clamp minWidth/minHeight against bounded parent constraints",
+        )
+
+        val hubContent = stripComments(uiChatFile("hub/FlashHubScreen.kt").readText())
+        assertTrue(
+            hubContent.contains("LocalWindowInfo.current.containerSize.width"),
+            "FlashHubScreen must seed initial width from LocalWindowInfo before first onSizeChanged",
+        )
+    }
 }

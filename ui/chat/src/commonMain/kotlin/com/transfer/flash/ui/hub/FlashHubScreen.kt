@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -180,9 +181,11 @@ public fun FlashHubScreen(
         FlashHubSegment.GROUPS -> data.groups.isNotEmpty()
     }
     val mode = FlashHubMath.mode(data.state, data.link, hasSectionContent)
-    var containerWidthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    val widthDp = if (containerWidthPx > 0) with(density) { containerWidthPx.toDp().value } else 0f
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    val effectiveWidthPx = if (containerWidthPx > 0) containerWidthPx else windowWidthPx
+    val widthDp = if (effectiveWidthPx > 0) with(density) { effectiveWidthPx.toDp().value } else 0f
     val twoPane = FlashAdaptiveMath.isTwoPaneAllowed(FlashAdaptiveMath.windowSizeForWidth(widthDp))
     Box(
         modifier = modifier

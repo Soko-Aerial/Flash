@@ -1871,6 +1871,8 @@ private fun <T> SettingsModeOptions(
                 val minTouchPx = FlashDimensions.minTouchTarget.roundToPx()
                 val minNeeded = measurables.maxOf { it.maxIntrinsicWidth(constraints.maxHeight) }
                     .coerceAtLeast(minTouchPx)
+                val clampedMinW = minTouchPx.coerceAtMost(constraints.maxWidth)
+                val clampedMinH = minTouchPx.coerceAtMost(constraints.maxHeight)
                 val inline = constraints.hasBoundedWidth &&
                     constraints.maxWidth >= minNeeded * n + gap2Px * (n - 1)
                 if (inline) {
@@ -1881,10 +1883,12 @@ private fun <T> SettingsModeOptions(
                     val placeables = measurables.mapIndexed { index, measurable ->
                         val slotW = baseSlot + if (index < remainder) 1 else 0
                         measurable.measure(
-                            constraints.copy(minWidth = slotW, maxWidth = slotW, minHeight = minTouchPx),
+                            constraints.copy(minWidth = slotW, maxWidth = slotW, minHeight = clampedMinH),
                         )
                     }
-                    val height = placeables.maxOf { it.height }.coerceAtLeast(minTouchPx)
+                    val height = placeables.maxOf { it.height }
+                        .coerceAtLeast(clampedMinH)
+                        .coerceIn(constraints.minHeight, constraints.maxHeight)
                     layout(constraints.maxWidth, height) {
                         var x = 0
                         for (p in placeables) {
@@ -1893,7 +1897,7 @@ private fun <T> SettingsModeOptions(
                         }
                     }
                 } else {
-                    val childConstraints = constraints.copy(minWidth = minTouchPx, minHeight = minTouchPx)
+                    val childConstraints = constraints.copy(minWidth = clampedMinW, minHeight = clampedMinH)
                     val placeables = measurables.map { it.measure(childConstraints) }
                     val maxW = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
                     val rows = mutableListOf<List<Placeable>>()
@@ -1911,8 +1915,10 @@ private fun <T> SettingsModeOptions(
                         }
                     }
                     if (currentRow.isNotEmpty()) rows.add(currentRow)
-                    val totalHeight = rows.sumOf { row -> row.maxOf { it.height } } +
-                        gap8Px * (rows.size - 1).coerceAtLeast(0)
+                    val totalHeight = (
+                        rows.sumOf { row -> row.maxOf { it.height } } +
+                            gap8Px * (rows.size - 1).coerceAtLeast(0)
+                        ).coerceIn(constraints.minHeight, constraints.maxHeight)
                     val layoutWidth = if (constraints.hasBoundedWidth) {
                         constraints.maxWidth
                     } else {

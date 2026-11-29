@@ -826,22 +826,22 @@ private fun FlashMediaPage(
         minimalChrome,
         ultraLowUi,
     ) {
-    val hasAny = withContext(Dispatchers.IO) {
-        decodeMediaViewerProgressive(
-            imageDecoder = imageDecoder,
-            uri = item.image.uri,
-            thumbUri = item.image.thumbUri,
-            isVideo = item.image.isVideo,
-            tileMaxLongEdge = tileMaxLongEdge,
-            viewerMaxLongEdge = viewerMaxLongEdge,
-            tileLowColorDepth = minimalChrome || ultraLowUi,
-            viewerLowColorDepth = minimalChrome,
-            onBitmap = { bitmap -> value = FlashMediaDecodeState(bitmap = bitmap) },
-        )
-    }
-    if (!hasAny) {
-        value = FlashMediaDecodeState(failed = true)
-    }
+        val hasAny = withContext(Dispatchers.IO) {
+            decodeMediaViewerProgressive(
+                imageDecoder = imageDecoder,
+                uri = item.image.uri,
+                thumbUri = item.image.thumbUri,
+                isVideo = item.image.isVideo,
+                tileMaxLongEdge = tileMaxLongEdge,
+                viewerMaxLongEdge = viewerMaxLongEdge,
+                tileLowColorDepth = minimalChrome || ultraLowUi,
+                viewerLowColorDepth = minimalChrome,
+                onBitmap = { bitmap -> value = FlashMediaDecodeState(bitmap = bitmap) },
+            )
+        }
+        if (!hasAny) {
+            value = FlashMediaDecodeState(failed = true)
+        }
     }
 
     val seed = item.image.seedColor
