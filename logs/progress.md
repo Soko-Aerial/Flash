@@ -1,5 +1,42 @@
 # Progress Log
 
+## 2026-11-29 — Telegram Architecture Audit P0 Quick Wins (P0-1 through P0-5)
+
+Implemented all 5 P0 high-ROI wins from `docs/audit/2026-11-23-telegram-full-architecture-review.md` §6 (and `OP-05` from `docs/audit/2026-11-22-telegram-flash-ui-performance-review.md`) on local `dev` (uncommitted working tree atop `a7b12fb7`):
+
+### Changed
+- **P0-1 — Compose compiler stability configuration:**
+  - Audited every class in `com.transfer.flash.core.messaging.model.*` (5 files) and `com.transfer.flash.core.transfer.model.*` (3 files) plus referenced nested types (`RadioDeliveryNote`, `GroupSettings`, `GroupLocalPreferences`, `OrgLease`): confirmed 0 `var` fields, 0 mutable collections, and 0 snapshot state.
+  - Updated `ui/chat/compose_compiler_config.conf` and wired `composeCompiler { stabilityConfigurationFiles.add(...) }` into `:ui:theme`, `:ui:chat`, `:ui:callui`, `:app`, and `:desktop`.
+  - Added opt-in `-PflashComposeCompilerMetrics=true` (emits `*-module.json` metrics cleanly across all 5 modules) and `-PflashComposeCompilerReports=true` (note: Kotlin 2.2.10's `IrSourcePrinterVisitor.printReceiver` throws `NoSuchElementException` inside `saveReportsTo` on `:ui:chat`, so use `-PflashComposeCompilerMetrics=true` for full-build checks).
+- **P0-2 — `androidx.profileinstaller` + `:benchmark` hardening:**
+  - Added `androidx.profileinstaller:profileinstaller:1.4.0` (already verified in `gradle/verification-metadata.xml`) to `gradle/libs.versions.toml` and `:app`.
+  - Added `benchmark` buildType to `:app` (`initWith(release)`, `isProfileable = true`, debug signing, optional `-PflashBenchmarkMinify=false`) and `:benchmark`.
+  - Added `FlashBenchmarkJourneys.kt` and hardened `BaselineProfileGenerator.kt` (startup + baseline profiles) and `StartupBenchmark.kt` (`CompilationMode.None` vs `Partial(Require)`) using semantic `By.descStartsWith("$label tab")` selectors, handling both unenrolled and Hub-enrolled tab sets, bidirectional scroll, and optional seeded conversation verification. No Android device was attached to `adb`, so `app/src/main/baseline-prof.txt` was NOT fabricated and remains owed under `P0-PROF-01`.
+- **P0-3 — WebSocket transfer socket tuning (`tcpNoDelay` + 1 MiB buffers):**
+  - Added `WsSocketTuning.kt` (`SOCKET_BUFFER_BYTES = 1024 * 1024`, mirroring `DataChannelClient`/`DataChannelServer`) in both `core/network` `androidMain` and `jvmMain`, wired into `WsTransferClient.kt` and `WsTransferServer.kt` (pre-bind `ServerSocket.receiveBufferSize`, pre-connect client buffers, post-connect & accepted `tcpNoDelay = true` + 1 MiB buffers before TLS/HTTP upgrade, with per-option `SocketException` isolation).
+  - Added `WsSocketTuningTest.kt` (Android host + JVM) and extended `SecureWsTransferLoopbackTest.kt` for TLS loopback verification.
+- **P0-4 — SQLite `PRAGMA secure_delete = ON`:**
+  - Enabled `PRAGMA secure_delete = ON` on every opened connection across Android SQLCipher (`FlashDatabaseOpener.kt` via `SQLiteDatabaseHook.postKey` for pooled connections + `applyPragmas` `onOpen`) and JVM `sqlite-jdbc-crypt` (`JdbcCipherSQLiteDriver.kt` `SQLiteMCConfig` + explicit `PRAGMA secure_delete = ON;` on every `driver.open()`, plus `JvmFlashDatabaseOpener.kt` `onOpen`).
+  - Added unit tests in `FlashDatabaseOpenSeamTest.kt` (JVM writer/reader + multi-connection driver checks) and `FlashDatabaseInvariantTest.kt` (Android Robolectric).
+- **P0-5 — Android App Icon Customization:**
+  - Added 5 adaptive Flash launcher icon presets (`Default`, `Midnight`, `Signal`, `Amber`, `Mono`) with lightweight vector drawables (`drawable/ic_launcher_*_{background,foreground}.xml`), API 26+ `<adaptive-icon>` XMLs (`mipmap-anydpi-v26/`), and API 24–25 vector fallbacks (`mipmap-anydpi/`).
+  - Updated `app/src/main/AndroidManifest.xml` to keep `.MainActivity` exported with all non-launcher intent filters (`SEND`, `SEND_MULTIPLE`, `QS_TILE_PREFERENCES`, deep links, App Links) intact while moving `MAIN`/`LAUNCHER` + `android.app.shortcuts` onto 5 exported `<activity-alias>` targets (`.LauncherDefault` enabled by default).
+  - Added `FlashLauncherIcon.kt` (`:ui:chat`), `FlashLauncherIconController.kt` (`:app`, enable-before-disable with `DONT_KILL_APP`), Settings picker UI in `FlashSettingsScreen.kt` (default-hidden on Desktop), `MainActivity.kt` wiring, and unit tests (`FlashLauncherIconControllerTest`, `SettingsHostWiringTest`, `FlashLauncherIconSettingsTest`, `FlashAppIconPickerEntryTest`).
+
+### Verification
+- **Library & Desktop gate (`tools\flash-gradle.cmd :core:network:jvmTest :core:network:testAndroidHostTest :core:persistence:jvmTest :core:persistence:testAndroidHostTest :ui:theme:jvmTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :ui:callui:jvmTest :desktop:compileKotlinJvm :desktop:jvmTest -PflashComposeCompilerMetrics=true --no-daemon --max-workers=2`):**
+  - **387 suites, 3,225 tests — 3,222 passed, 0 failed, 0 errors, 3 pre-existing desktop skips** (`:core:network` 95/790, `:core:persistence` 21/152, `:ui:theme` 16/140, `:ui:chat` 174/1,604, `:ui:callui` 27/210, `:desktop` 54/329 with 3 skips).
+  - Compose compiler metrics confirmed `:ui:chat` Android main has **29,350 / 29,668 (98.9%) known-stable arguments** and **217 / 228 (95.2%) effectively stable classes** (`StrongSkipping: true`).
+- **App & Benchmark gate (`tools\flash-gradle.cmd :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleBenchmark :benchmark:compileDebugKotlin :benchmark:compileBenchmarkKotlin -PflashComposeCompilerMetrics=true --no-daemon --max-workers=2`):**
+  - `BUILD SUCCESSFUL` (exit code `0`); `:app:testDebugUnitTest` **21 suites, 131 tests — 131 passed, 0 failed, 0 skips**; `:app:lintDebug` **0 errors** (172 warnings, 1 hint); `:app:assembleDebug`, `:app:assembleBenchmark` (including R8 + `compileBenchmarkArtProfile`), and `:benchmark` debug/benchmark compilation all passed.
+- **Combined total:** **408 suites, 3,356 tests — 3,353 passed, 0 failed, 0 errors, 3 pre-existing skips.**
+- *(Note: running `:core:persistence:testAndroidHostTest` and `:app:lintDebug` in the same Gradle invocation triggers a pre-existing AGP 9 + KSP 2 implicit dependency check on `:core:persistence:generateAndroidHostTestLintModel` vs `kspAndroidHostTest`; running `:app:lintDebug` in its own locked run passes cleanly.)*
+
+### Remaining
+- Physical device checks added to `docs/testing/TEST-BACKLOG.md`: `P0-PROF-01` (generate & commit real `app/src/main/baseline-prof.txt` + A/B Macrobenchmark when an Android device is connected), `P0-ICON-01` (launcher icon switch + shortcuts/shares/deep-links), and `P0-STAB-01` (live UI staleness + LAN WS sanity).
+- Next AI: commit the P0 changes cleanly (if desired) and proceed to P1 items from `docs/audit/2026-11-23-telegram-full-architecture-review.md` (or generate `baseline-prof.txt` once a phone is connected).
+
 ## 2026-11-26 — Group Relayed stickiness, local/Hub invite edge cases, and Desktop invite handoff fixed (`9eadbe2e`..`c2952dbd`)
 
 Completed a multi-agent audit (74 independent IF cases across local/hybrid and Hub/deep-link group

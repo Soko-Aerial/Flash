@@ -9035,3 +9035,32 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Pass:** Flash comes to the foreground AND opens `FlashJoinGroupDialog` or root `FlashEnrollDialog` (not auto-closed when already enrolled); invalid `--open-invite` shows a clear snackbar error instead of silently focusing the window.
 - **Source:** Commits `6597cda3`, `c2952dbd`.
 - **Status:** TODO.
+
+## 2026-11-29 — Telegram Architecture Audit P0 Quick Wins
+
+### P0-PROF-01 — Generate & ship Baseline Profile and measure A/B Macrobenchmark
+
+- **Setup:** Physical Android device (API 29+, unlocked, screen on) or rooted/userdebug emulator connected via `adb`.
+- **Steps:**
+  1. Generate unobfuscated Baseline + Startup profiles: `tools\flash-gradle.cmd :benchmark:connectedBenchmarkAndroidTest -PflashBenchmarkMinify=false -Pandroid.testInstrumentationRunnerArguments.class=com.transfer.flash.benchmark.BaselineProfileGenerator`.
+  2. Copy generated `baseline-prof.txt` / `startup-prof.txt` into `app/src/main/` and rebuild `:app:assembleBenchmark`.
+  3. Run A/B Macrobenchmark (`CompilationMode.None` vs `CompilationMode.Partial(Require)`): `tools\flash-gradle.cmd :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.transfer.flash.benchmark.StartupBenchmark` (optionally passing `-Pandroid.testInstrumentationRunnerArguments.flash.benchmark.conversationTitle=<title>` on a seeded chat).
+- **Pass:** `BaselineProfileGenerator` completes without skipping tabs, `app/src/main/baseline-prof.txt` is packaged into the release/benchmark APK (`assets/dexopt/baseline.prof`), and `StartupBenchmark` shows measurable cold-start and tab-scroll latency improvement over `CompilationMode.None`.
+- **Source:** [2026-11-23 Telegram full architecture review](../audit/2026-11-23-telegram-full-architecture-review.md) P0 #2, [2026-11-22 UI performance review](../audit/2026-11-22-telegram-flash-ui-performance-review.md) OP-05.
+- **Status:** TODO.
+
+### P0-ICON-01 — Android App Icon switching, static shortcuts, shares, and deep links
+
+- **Setup:** Physical Android device (API 26+ adaptive icons and, if available, API 24–25 fallback) upgrading over an existing Flash install or clean install.
+- **Steps:** Open **Settings → Appearance & Feedback → App Icon**, switch through `Midnight`, `Signal`, `Amber`, `Mono`, and back to `Default` (testing Reset to defaults as well). After switching away from `Default`, verify: (a) home-screen / launcher icon updates without force-killing Flash, (b) long-pressing the icon still shows static app shortcuts, (c) sharing a file into Flash (`ACTION_SEND`) and opening a `flash://` / HTTPS invite link still launch `MainActivity`, and (d) tapping a chat/transfer notification opens the right screen. Also confirm the App Icon picker is hidden on Desktop.
+- **Pass:** Only one Flash launcher icon is ever shown in the drawer, icon changes cleanly with `DONT_KILL_APP`, and shortcuts, share targets, deep links, widgets, and notifications remain intact.
+- **Source:** [2026-11-23 Telegram full architecture review](../audit/2026-11-23-telegram-full-architecture-review.md) P0 #5.
+- **Status:** TODO.
+
+### P0-STAB-01 — Compose stability config live-UI staleness & WS throughput sanity check
+
+- **Setup:** Physical Android phone + Desktop host on the same LAN running the build with `ui/chat/compose_compiler_config.conf` wired and `WsTransferClient`/`WsTransferServer` `tcpNoDelay = true` + 1 MiB socket buffers.
+- **Steps:** Exercise rapid message sends, reactions, delivery receipt transitions, attachment progress ticks, typing indicators, transfer cancellations, and small-file/large-file LAN transfers across Chats, Hub, Nearby, and Transfers.
+- **Pass:** Zero stale UI rows or missed recompositions (confirming `kotlin.collections.*` and `core.{messaging,transfer}.model.*` stability promises hold under live mutations), and no latency/stall regressions on small WebSocket control/ACK frames.
+- **Source:** [2026-11-23 Telegram full architecture review](../audit/2026-11-23-telegram-full-architecture-review.md) P0 #1 & P0 #3.
+- **Status:** TODO.
