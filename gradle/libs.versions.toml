@@ -24,6 +24,9 @@ sqliteKtx = "2.6.2"
 datastore = "1.1.7"
 benchmarkMacroJunit4 = "1.3.3"
 uiautomator = "2.3.0"
+# OPT-O01-03 / P0-2: installs bundled Baseline Profiles on Android 7+ without Play Store metadata.
+# Verified hashes for 1.4.0 (aar, module, pom) already exist in gradle/verification-metadata.xml.
+profileinstaller = "1.4.0"
 # ADR-041: periodic background keepalive worker (investigation §1.3 D).
 work = "2.10.1"
 coroutinesTest = "1.10.2"
@@ -147,6 +150,7 @@ sqlite-jdbc-crypt = { group = "io.github.willena", name = "sqlite-jdbc", version
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmarkMacroJunit4" }
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutinesTest" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }

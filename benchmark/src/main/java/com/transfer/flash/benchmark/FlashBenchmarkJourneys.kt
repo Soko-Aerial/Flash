@@ -1,0 +1,138 @@
+package com.transfer.flash.benchmark
+
+import androidx.benchmark.macro.MacrobenchmarkScope
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.Until
+
+/**
+ * Shared, assertion-backed UI journeys for [BaselineProfileGenerator] and [StartupBenchmark]
+ * (OPT-O01-03 / OP-05).
+ *
+ * Targets shell tabs by their semantic content description (`"<Label> tab"` / `"<Label> tab, N unread"`),
+ * matching both `FlashBottomNav` (phones) and `FlashNavigationRail` (tablets/foldables) without
+ * colliding with screen header text. Adapts to both unenrolled (`Chats`, `Transfers`, `Nearby`,
+ * `Settings`) and Hub-enrolled (`Chats`, `Hub`, `Nearby`, `Settings`) tab sets.
+ */
+internal object FlashBenchmarkJourneys {
+    const val PACKAGE_NAME = "com.transfer.flash"
+    const val ARG_CONVERSATION_TITLE = "flash.benchmark.conversationTitle"
+
+    private const val SHELL_READY_TIMEOUT_MS = 10_000L
+    private const val TAB_SWITCH_TIMEOUT_MS = 3_000L
+    private const val CONVERSATION_OPEN_TIMEOUT_MS = 5_000L
+
+    /**
+     * Waits for Flash's process and shell navigation chrome (`Chats tab`) to finish startup and
+     * dismiss the launch splash overlay. Fails loudly instead of silently skipping.
+     */
+    fun MacrobenchmarkScope.waitForShellReady() {
+        check(device.wait(Until.hasObject(By.pkg(PACKAGE_NAME).depth(0)), SHELL_READY_TIMEOUT_MS)) {
+            "Flash package $PACKAGE_NAME did not enter foreground within ${SHELL_READY_TIMEOUT_MS}ms"
+        }
+        check(device.wait(Until.hasObject(By.descStartsWith("Chats tab")), SHELL_READY_TIMEOUT_MS)) {
+            "Flash shell navigation (Chats tab) did not appear within ${SHELL_READY_TIMEOUT_MS}ms"
+        }
+        device.waitForIdle()
+    }
+
+    /**
+     * Resolves the current 2nd top-level shell tab (`"Hub"` when enrolled, `"Transfers"` otherwise)
+     * and visits every shell tab in order, asserting each tab exists and becomes selected.
+     *
+     * Scrolls down and back up on each scrollable tab so `rememberAutoNavVisible` restores the
+     * floating bottom bar before the next tab tap, and asserts `Settings` exposes a scrollable list.
+     */
+    fun MacrobenchmarkScope.navigateAndScrollAllTabs() {
+        val secondTab = when {
+            device.hasObject(By.descStartsWith("Hub tab")) -> "Hub"
+            device.hasObject(By.descStartsWith("Transfers tab")) -> "Transfers"
+            else -> error("Expected either 'Hub tab' (enrolled) or 'Transfers tab' (unenrolled) in Flash shell")
+        }
+
+        val tabs = listOf(secondTab, "Nearby", "Settings", "Chats")
+        for (tabLabel in tabs) {
+            selectTabAndAssert(tabLabel)
+            scrollIfPresent(requireScrollable = tabLabel == "Settings", tabLabel = tabLabel)
+        }
+    }
+
+    /**
+     * Optional seeded conversation journey (OP-05): when instrumentation argument
+     * `flash.benchmark.conversationTitle` is supplied (for example via
+     * `-Pandroid.testInstrumentationRunnerArguments.flash.benchmark.conversationTitle=Alex`),
+     * asserts that the matching conversation opens from Chats, scrolls real message rows, and
+     * returns to the Chats tab.
+     */
+    fun MacrobenchmarkScope.openAndScrollSeededConversationIfConfigured() {
+        val conversationTitle = InstrumentationRegistry.getArguments()
+            .getString(ARG_CONVERSATION_TITLE)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+
+        selectTabAndAssert("Chats")
+        val row = device.wait(Until.findObject(By.text(conversationTitle)), CONVERSATION_OPEN_TIMEOUT_MS)
+        checkNotNull(row) {
+            "Seeded conversation '$conversationTitle' was not found on the Chats tab"
+        }
+        row.click()
+        check(device.wait(Until.hasObject(By.desc("View conversation info")), CONVERSATION_OPEN_TIMEOUT_MS)) {
+            "Conversation '$conversationTitle' did not open (header 'View conversation info' not visible)"
+        }
+        device.waitForIdle()
+
+        val messageList = device.findObject(By.scrollable(true))
+        checkNotNull(messageList) {
+            "Expected scrollable message list inside seeded conversation '$conversationTitle'"
+        }
+        messageList.setGestureMargin(device.displayWidth / 5)
+        messageList.fling(Direction.UP)
+        device.waitForIdle()
+        messageList.fling(Direction.DOWN)
+        device.waitForIdle()
+
+        device.pressBack()
+        check(device.wait(Until.hasObject(By.descStartsWith("Chats tab")), TAB_SWITCH_TIMEOUT_MS)) {
+            "Failed to return to Chats tab from seeded conversation '$conversationTitle'"
+        }
+        device.waitForIdle()
+    }
+
+    private fun MacrobenchmarkScope.selectTabAndAssert(tabLabel: String) {
+        val tabSelector = By.descStartsWith("$tabLabel tab")
+        val tab = device.wait(Until.findObject(tabSelector), TAB_SWITCH_TIMEOUT_MS)
+        checkNotNull(tab) {
+            "Shell navigation tab '$tabLabel' not found (selector descStartsWith='$tabLabel tab')"
+        }
+        tab.click()
+        check(device.wait(Until.hasObject(tabSelector.selected(true)), TAB_SWITCH_TIMEOUT_MS)) {
+            "Shell navigation tab '$tabLabel' did not become selected after click"
+        }
+        device.waitForIdle()
+    }
+
+    private fun MacrobenchmarkScope.scrollIfPresent(
+        requireScrollable: Boolean,
+        tabLabel: String,
+    ) {
+        val scrollable = device.findObject(By.scrollable(true))
+        if (scrollable == null) {
+            check(!requireScrollable) {
+                "Expected a scrollable container on '$tabLabel' tab"
+            }
+            return
+        }
+        scrollable.setGestureMargin(device.displayWidth / 5)
+        scrollable.fling(Direction.DOWN)
+        device.waitForIdle()
+        // Re-query to avoid StaleObjectException after recomposition and return to top so
+        // auto-hiding bottom navigation chrome is visible before the next tab tap.
+        device.findObject(By.scrollable(true))?.let { refreshed ->
+            refreshed.setGestureMargin(device.displayWidth / 5)
+            refreshed.fling(Direction.UP)
+            device.waitForIdle()
+        }
+    }
+}

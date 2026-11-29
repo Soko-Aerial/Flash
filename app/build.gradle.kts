@@ -60,6 +60,21 @@ android {
                 "proguard-rules.pro"
             )
         }
+        create("benchmark") {
+            initWith(buildTypes.getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+            isProfileable = true
+            // BaselineProfileGenerator requires unobfuscated class/method names so R8 can remap
+            // captured rules during release builds. Pass -PflashBenchmarkMinify=false when running
+            // BaselineProfileGenerator; leave default true for StartupBenchmark measurements.
+            if (!providers.gradleProperty("flashBenchmarkMinify").map(String::toBoolean).getOrElse(true)) {
+                optimization {
+                    enable = false
+                }
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -115,6 +130,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.work.runtime.ktx)
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.6.1")
     implementation(libs.androidx.room.runtime)
@@ -158,5 +174,19 @@ val thirdPartyNotices = tasks.register<ThirdPartyNoticesTask>("generateThirdPart
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(thirdPartyNotices, ThirdPartyNoticesTask::outputDir)
+    }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(
+        rootProject.layout.projectDirectory.file("ui/chat/compose_compiler_config.conf"),
+    )
+    val emitReports = providers.gradleProperty("flashComposeCompilerReports").map(String::toBoolean).getOrElse(false)
+    val emitMetrics = emitReports || providers.gradleProperty("flashComposeCompilerMetrics").map(String::toBoolean).getOrElse(false)
+    if (emitMetrics) {
+        metricsDestination.set(layout.buildDirectory.dir("compose_compiler/metrics"))
+    }
+    if (emitReports) {
+        reportsDestination.set(layout.buildDirectory.dir("compose_compiler/reports"))
     }
 }

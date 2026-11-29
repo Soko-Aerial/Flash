@@ -14,6 +14,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildTypes {
+        // Matches `:app`'s non-debuggable, profileable `benchmark` build type so
+        // `:benchmark:connectedBenchmarkAndroidTest` runs against release-like ART compilation.
+        // The default `debug` build type stays enabled so `:benchmark:compileDebugKotlin` continues to work.
+        create("benchmark") {
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+
     targetProjectPath = ":app"
     experimentalProperties["android.experimental.self-instrumenting"] = true
 

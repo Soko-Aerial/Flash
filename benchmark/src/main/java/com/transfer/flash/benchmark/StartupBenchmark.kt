@@ -1,20 +1,23 @@
 package com.transfer.flash.benchmark
 
+import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Direction
-import androidx.test.uiautomator.Until
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.PACKAGE_NAME
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.navigateAndScrollAllTabs
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.openAndScrollSeededConversationIfConfigured
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.waitForShellReady
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * OPT-O01-03 / OPT-O28-01: Macrobenchmark suite measuring Android cold startup and tab/scroll CUJs.
+ * OPT-O01-03 / OPT-O28-01 / OP-05: Macrobenchmark suite comparing Android cold startup and
+ * tab/scroll CUJs with and without Baseline Profile compilation.
  */
 @RunWith(AndroidJUnit4::class)
 class StartupBenchmark {
@@ -22,38 +25,46 @@ class StartupBenchmark {
     val benchmarkRule = MacrobenchmarkRule()
 
     @Test
-    fun startupCold() = benchmarkRule.measureRepeated(
-        packageName = "com.transfer.flash",
+    fun startupColdNoCompilation() = measureColdStartup(CompilationMode.None())
+
+    @Test
+    fun startupColdBaselineProfile() = measureColdStartup(
+        CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
+    )
+
+    @Test
+    fun tabNavigationAndScrollNoCompilation() = measureTabNavigationAndScroll(CompilationMode.None())
+
+    @Test
+    fun tabNavigationAndScrollBaselineProfile() = measureTabNavigationAndScroll(
+        CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
+    )
+
+    private fun measureColdStartup(compilationMode: CompilationMode) = benchmarkRule.measureRepeated(
+        packageName = PACKAGE_NAME,
         metrics = listOf(StartupTimingMetric()),
-        compilationMode = CompilationMode.DEFAULT,
+        compilationMode = compilationMode,
         startupMode = StartupMode.COLD,
         iterations = 5,
     ) {
         pressHome()
         startActivityAndWait()
+        waitForShellReady()
     }
 
-    @Test
-    fun tabNavigationAndScroll() = benchmarkRule.measureRepeated(
-        packageName = "com.transfer.flash",
+    private fun measureTabNavigationAndScroll(compilationMode: CompilationMode) = benchmarkRule.measureRepeated(
+        packageName = PACKAGE_NAME,
         metrics = listOf(FrameTimingMetric()),
-        compilationMode = CompilationMode.DEFAULT,
+        compilationMode = compilationMode,
         startupMode = StartupMode.WARM,
         iterations = 3,
         setupBlock = {
             pressHome()
             startActivityAndWait()
-            device.wait(Until.hasObject(By.pkg(packageName).depth(0)), 5_000)
+            waitForShellReady()
         },
     ) {
-        for (tabLabel in listOf("Transfers", "Nearby", "Settings", "Chats")) {
-            device.findObject(By.text(tabLabel))?.click()
-            device.waitForIdle()
-            device.findObject(By.scrollable(true))?.let { scrollable ->
-                scrollable.setGestureMargin(device.displayWidth / 5)
-                scrollable.fling(Direction.DOWN)
-                device.waitForIdle()
-            }
-        }
+        navigateAndScrollAllTabs()
+        openAndScrollSeededConversationIfConfigured()
     }
 }

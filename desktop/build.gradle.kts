@@ -471,3 +471,17 @@ run {
         exclude("com/transfer/flash/desktop/OpencodeHubShowcaseApp*", "com/transfer/flash/desktop/ComposableSingletons\$OpencodeHubShowcaseApp*")
     }
 }
+
+composeCompiler {
+    stabilityConfigurationFiles.add(
+        rootProject.layout.projectDirectory.file("ui/chat/compose_compiler_config.conf"),
+    )
+    val emitReports = providers.gradleProperty("flashComposeCompilerReports").map(String::toBoolean).getOrElse(false)
+    val emitMetrics = emitReports || providers.gradleProperty("flashComposeCompilerMetrics").map(String::toBoolean).getOrElse(false)
+    if (emitMetrics) {
+        metricsDestination.set(layout.buildDirectory.dir("compose_compiler/metrics"))
+    }
+    if (emitReports) {
+        reportsDestination.set(layout.buildDirectory.dir("compose_compiler/reports"))
+    }
+}
