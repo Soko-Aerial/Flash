@@ -10,7 +10,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +37,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -179,15 +180,25 @@ public fun FlashHubScreen(
         FlashHubSegment.GROUPS -> data.groups.isNotEmpty()
     }
     val mode = FlashHubMath.mode(data.state, data.link, hasSectionContent)
-    BoxWithConstraints(modifier = modifier.fillMaxSize().background(colors.backgroundApp)) {
-        val twoPane = FlashAdaptiveMath.isTwoPaneAllowed(FlashAdaptiveMath.windowSizeForWidth(maxWidth.value))
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val widthDp = if (containerWidthPx > 0) with(density) { containerWidthPx.toDp().value } else 0f
+    val twoPane = FlashAdaptiveMath.isTwoPaneAllowed(FlashAdaptiveMath.windowSizeForWidth(widthDp))
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundApp)
+            .onSizeChanged { size ->
+                if (size.width != containerWidthPx) containerWidthPx = size.width
+            },
+    ) {
         when (mode) {
             FlashHubMode.HIDDEN -> Unit
             FlashHubMode.REVOKED -> FlashHubRevokedView(
                 onSignOut = actions.onSignOut,
                 modifier = Modifier.padding(bottom = if (twoPane) 0.dp else bottomInset),
             )
-            else -> FlashHubBody(mode, data, selection, onSelection, actions, twoPane, maxWidth.value, reselectSignal, bottomInset)
+            else -> FlashHubBody(mode, data, selection, onSelection, actions, twoPane, widthDp, reselectSignal, bottomInset)
         }
     }
 }

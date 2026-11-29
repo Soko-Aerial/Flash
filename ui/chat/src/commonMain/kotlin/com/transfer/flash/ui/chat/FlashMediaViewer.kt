@@ -15,7 +15,6 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -82,6 +81,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -97,6 +97,7 @@ import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.shims.FlashBackHandler
+import com.transfer.flash.ui.shims.FlashImageDecoder
 import com.transfer.flash.ui.shims.rememberFlashImageDecoder
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashMotion
@@ -214,6 +215,59 @@ object FlashMediaViewerMath {
     /** Page scale during dismiss drag: 1 → (1 − [DISMISS_SCALE_DELTA]) across full drag. */
     fun dismissPageScale(dismissProgress: Float): Float =
         1f - DISMISS_SCALE_DELTA * dismissProgress.coerceIn(0f, 1f)
+}
+
+/**
+ * Progressive thumb-first decode for [FlashMediaViewer]: if [thumbUri] is present, decodes and emits
+ * it first (hitting the tile cache immediately when warm) before decoding full-resolution [uri].
+ * Returns `true` if at least one bitmap was emitted, or `false` if both failed/absent.
+ */
+internal inline fun decodeMediaViewerProgressive(
+    imageDecoder: FlashImageDecoder,
+    uri: String?,
+    thumbUri: String?,
+    isVideo: Boolean,
+    tileMaxLongEdge: Int,
+    viewerMaxLongEdge: Int,
+    tileLowColorDepth: Boolean,
+    viewerLowColorDepth: Boolean,
+    onBitmap: (ImageBitmap) -> Unit,
+): Boolean {
+    val cleanThumb = thumbUri?.takeIf { it.isNotBlank() }
+    val cleanFull = uri?.takeIf { it.isNotBlank() }
+    var hasAny = false
+
+    if (cleanThumb != null) {
+        val thumbBitmap = imageDecoder.decode(
+            source = cleanThumb,
+            isVideo = isVideo,
+            maxLongEdge = tileMaxLongEdge,
+            memoize = true,
+            lowColorDepth = tileLowColorDepth,
+            computeInSampleSize = FlashMediaViewerMath::computeInSampleSize,
+        )
+        if (thumbBitmap != null) {
+            onBitmap(thumbBitmap)
+            hasAny = true
+        }
+    }
+
+    if (cleanFull != null) {
+        val fullBitmap = imageDecoder.decode(
+            source = cleanFull,
+            isVideo = isVideo,
+            maxLongEdge = viewerMaxLongEdge,
+            memoize = false,
+            lowColorDepth = viewerLowColorDepth,
+            computeInSampleSize = FlashMediaViewerMath::computeInSampleSize,
+        )
+        if (fullBitmap != null) {
+            onBitmap(fullBitmap)
+            hasAny = true
+        }
+    }
+
+    return hasAny
 }
 
 /**
@@ -663,9 +717,29 @@ fun FlashMediaViewer(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (showActions) BoxWithConstraints(Modifier.fillMaxWidth().padding(top = FlashSpacing.space4)) {
-                    val showLabels = maxWidth / LocalDensity.current.fontScale >= 244.dp
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                if (showActions) {
+                    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+                    var actionsRowWidthPx by remember { mutableIntStateOf(0) }
+                    val effectiveRowWidthDp = with(density) {
+                        val rawPx = if (actionsRowWidthPx > 0) {
+                            actionsRowWidthPx
+                        } else {
+                            (windowWidthPx - (FlashSpacing.space12 * 2 + FlashSpacing.space16 * 2).roundToPx())
+                                .coerceAtLeast(0)
+                                .coerceAtMost(560.dp.roundToPx())
+                        }
+                        rawPx.toDp()
+                    }
+                    val showLabels = effectiveRowWidthDp / density.fontScale >= 244.dp
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = FlashSpacing.space4)
+                            .onSizeChanged { size ->
+                                if (size.width != actionsRowWidthPx) actionsRowWidthPx = size.width
+                            },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         FlashViewerActionButton(
                             icon = FlashIcons.Download,
                             label = "Save",
@@ -718,6 +792,7 @@ private fun FlashMediaPage(
     val imageDecoder = rememberFlashImageDecoder()
     val motion = FlashTheme.motion
     val minimalChrome = FlashTheme.minimalChrome
+    val ultraLowUi = FlashTheme.ultraLowUi
     val viewConfiguration = LocalViewConfiguration.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -732,28 +807,41 @@ private fun FlashMediaPage(
         }
     }
 
+    val tileMaxLongEdge = when {
+        ultraLowUi -> FlashImageDecoder.TILE_LONG_EDGE_ULTRA_LOW_PX
+        minimalChrome -> FlashImageDecoder.TILE_LONG_EDGE_MINIMAL_PX
+        else -> FlashImageDecoder.TILE_LONG_EDGE_PX
+    }
+    val viewerMaxLongEdge = if (minimalChrome) {
+        FlashMediaViewerMath.MAX_DECODE_LONG_EDGE_MINIMAL
+    } else {
+        2048
+    }
+
     val decodeState = produceState(
         FlashMediaDecodeState(),
         item.image.uri,
         item.image.thumbUri,
         item.image.isVideo,
         minimalChrome,
+        ultraLowUi,
     ) {
-        val source = item.image.uri ?: item.image.thumbUri
-        value = withContext(Dispatchers.IO) {
-            imageDecoder.decode(
-                source = source,
-                isVideo = item.image.isVideo,
-                maxLongEdge = if (minimalChrome) {
-                    FlashMediaViewerMath.MAX_DECODE_LONG_EDGE_MINIMAL
-                } else {
-                    2048
-                },
-                memoize = false,
-                lowColorDepth = minimalChrome,
-                computeInSampleSize = FlashMediaViewerMath::computeInSampleSize,
-            )?.let { FlashMediaDecodeState(bitmap = it) } ?: FlashMediaDecodeState(failed = true)
-        }
+    val hasAny = withContext(Dispatchers.IO) {
+        decodeMediaViewerProgressive(
+            imageDecoder = imageDecoder,
+            uri = item.image.uri,
+            thumbUri = item.image.thumbUri,
+            isVideo = item.image.isVideo,
+            tileMaxLongEdge = tileMaxLongEdge,
+            viewerMaxLongEdge = viewerMaxLongEdge,
+            tileLowColorDepth = minimalChrome || ultraLowUi,
+            viewerLowColorDepth = minimalChrome,
+            onBitmap = { bitmap -> value = FlashMediaDecodeState(bitmap = bitmap) },
+        )
+    }
+    if (!hasAny) {
+        value = FlashMediaDecodeState(failed = true)
+    }
     }
 
     val seed = item.image.seedColor
@@ -762,7 +850,7 @@ private fun FlashMediaPage(
         listOf(base, base.copy(alpha = 0.75f), base.copy(alpha = 0.9f))
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             // Tap/double-tap live in their own lightweight scope; taps never consume drags.

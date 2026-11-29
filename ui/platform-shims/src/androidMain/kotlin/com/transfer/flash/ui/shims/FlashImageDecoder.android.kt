@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -118,6 +119,15 @@ internal object FlashMediaDecoder {
         else -> 4
     }
 
+    private class InFlightDecode {
+        val latch = CountDownLatch(1)
+        @Volatile
+        var result: ImageBitmap? = null
+    }
+
+    private val inFlightLock = Any()
+    private val inFlight = HashMap<String, InFlightDecode>()
+
     /**
      * Decodes [source] — a `content://` / `file://` URI or a filesystem path — into an upright,
      * memory-bounded bitmap, or null when there is nothing decodable there: an inbound file still
@@ -147,20 +157,67 @@ internal object FlashMediaDecoder {
         val isUltraLow = maxLongEdge <= TILE_LONG_EDGE_ULTRA_LOW_PX || maxLongEdge <= VIEWER_LONG_EDGE_ULTRA_LOW_PX
         val effectiveLowColorDepth = lowColorDepth || isUltraLow
         val key = "$source|$isVideo|$maxLongEdge|$effectiveLowColorDepth"
+        return decodeDeduplicated(key = key, memoize = memoize) {
+            // Catches Throwable on purpose: a decode can still fail on an OEM codec or a truncated file,
+            // and every caller's contract is "no thumbnail" rather than a crashed composition.
+            runCatching {
+                if (isVideo) {
+                    decodeVideoFrame(context, source, maxLongEdge)
+                } else {
+                    decodeImage(context, source, maxLongEdge, effectiveLowColorDepth, computeInSampleSize)
+                }
+            }.onFailure { e ->
+                android.util.Log.w("FlashMediaDecoder", "Decode failed for source: $source, isVideo: $isVideo", e)
+            }.getOrNull()
+        }
+    }
+
+    internal fun decodeDeduplicated(
+        key: String,
+        memoize: Boolean,
+        decodeBlock: () -> ImageBitmap?,
+    ): ImageBitmap? {
         if (memoize) cache.get(key)?.let { return it }
-        // Catches Throwable on purpose: a decode can still fail on an OEM codec or a truncated file,
-        // and every caller's contract is "no thumbnail" rather than a crashed composition.
-        val decoded = runCatching {
-            if (isVideo) {
-                decodeVideoFrame(context, source, maxLongEdge)
-            } else {
-                decodeImage(context, source, maxLongEdge, effectiveLowColorDepth, computeInSampleSize)
+        var isOwner = false
+        val entry = synchronized(inFlightLock) {
+            if (memoize) {
+                cache.get(key)?.let { return it }
             }
-        }.onFailure { e ->
-            android.util.Log.w("FlashMediaDecoder", "Decode failed for source: $source, isVideo: $isVideo", e)
-        }.getOrNull() ?: return null
-        if (memoize) cache.put(key, decoded)
-        return decoded
+            inFlight[key] ?: InFlightDecode().also {
+                inFlight[key] = it
+                isOwner = true
+            }
+        }
+        if (!isOwner) {
+            try {
+                entry.latch.await()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+            val bitmap = entry.result
+            if (bitmap != null && memoize) {
+                cache.put(key, bitmap)
+            }
+            return bitmap
+        }
+
+        var decoded: ImageBitmap? = null
+        try {
+            decoded = decodeBlock()
+            if (decoded != null && memoize) {
+                cache.put(key, decoded)
+            }
+            entry.result = decoded
+            return decoded
+        } finally {
+            synchronized(inFlightLock) {
+                if (inFlight[key] === entry) {
+                    inFlight.remove(key)
+                }
+            }
+            entry.latch.countDown()
+        }
     }
 
     // SENTINEL: Path traversal guard — canonical normalization & file validation for media decoder sources

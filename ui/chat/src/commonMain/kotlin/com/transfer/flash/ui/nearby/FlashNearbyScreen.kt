@@ -12,12 +12,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +50,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -540,10 +543,22 @@ private fun PopulatedContent(
     val scanFoundZero = state.scan is NearbyNetworkScan.Done && state.scan.answered == 0 && !scanDismissed
     val showQuietHint = (state.discoveryQuiet && quietLongEnough) || scanFoundZero
     val sortedPeers = remember(state.peers) { FlashNearbyMath.sortedPeers(state.peers) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val tileColumns = ((maxWidth - FlashSpacing.space32).value /
-            (360f * LocalDensity.current.fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 3)
-        val pairedRows = remember(state.trustedPeers, tileColumns) { state.trustedPeers.chunked(tileColumns) }
+    val density = LocalDensity.current
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    val effectiveWidthDp = with(density) {
+        (if (containerWidthPx > 0) containerWidthPx else windowWidthPx).toDp()
+    }
+    val tileColumns = ((effectiveWidthDp - FlashSpacing.space32).value /
+        (360f * density.fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 3)
+    val pairedRows = remember(state.trustedPeers, tileColumns) { state.trustedPeers.chunked(tileColumns) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                if (size.width != containerWidthPx) containerWidthPx = size.width
+            },
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
@@ -656,25 +671,42 @@ private fun HeaderBlock(
             ConnectByIpTextAction(showIcon = showConnectIcon, onClick = onManualConnectClick)
         }
     }
+    val density = LocalDensity.current
+    val typography = FlashTheme.typography
+    val measurer = rememberTextMeasurer()
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+    var headerWidthPx by remember { mutableIntStateOf(0) }
+    val maxHeaderWidth = with(density) {
+        if (headerWidthPx > 0) {
+            headerWidthPx.toDp()
+        } else {
+            (windowWidthPx - FlashSpacing.space32.roundToPx()).coerceAtLeast(0).toDp()
+        }
+    }
+    val inlineWidth = remember(scanning, onScanNetworkClick != null, onManualConnectClick != null, typography, density) {
+        with(density) {
+            val title = measurer.measure("Nearby", typography.headingMedium, maxLines = 1).size.width.toDp()
+            val scan = if (onScanNetworkClick != null) {
+                measurer.measure(if (scanning) "Scanning…" else "Scan network", typography.captionEmphasis, maxLines = 1)
+                    .size.width.toDp() + FlashSpacing.space16 + FlashSpacing.space4
+            } else 0.dp
+            val connect = if (onManualConnectClick != null) {
+                measurer.measure("Connect by IP", typography.captionEmphasis, maxLines = 1).size.width.toDp() +
+                    FlashSpacing.space16 + FlashSpacing.space4
+            } else 0.dp
+            title + scan + connect
+        }
+    }
+    val showConnectIcon = maxHeaderWidth >= inlineWidth + FlashDimensions.iconSm + FlashSpacing.space4
     Column(Modifier.fillMaxWidth()) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val measurer = rememberTextMeasurer()
-            val typography = FlashTheme.typography
-            val density = LocalDensity.current
-            val inlineWidth = with(density) {
-                val title = measurer.measure("Nearby", typography.headingMedium, maxLines = 1).size.width.toDp()
-                val scan = if (onScanNetworkClick != null) {
-                    measurer.measure(if (scanning) "Scanning…" else "Scan network", typography.captionEmphasis, maxLines = 1)
-                        .size.width.toDp() + FlashSpacing.space16 + FlashSpacing.space4
-                } else 0.dp
-                val connect = if (onManualConnectClick != null) {
-                    measurer.measure("Connect by IP", typography.captionEmphasis, maxLines = 1).size.width.toDp() +
-                        FlashSpacing.space16 + FlashSpacing.space4
-                } else 0.dp
-                title + scan + connect
-            }
-            val showConnectIcon = maxWidth >= inlineWidth + FlashDimensions.iconSm + FlashSpacing.space4
-            if (inlineWidth > maxWidth) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    if (size.width != headerWidthPx) headerWidthPx = size.width
+                },
+        ) {
+            if (inlineWidth > maxHeaderWidth) {
                 Column(Modifier.fillMaxWidth()) {
                     FlashText(
                         text = "Nearby",
@@ -1041,9 +1073,13 @@ private fun TrustedTile(
             }
         }
     }
-    val actions: @Composable () -> Unit = { PairedTileActions(trusted, onInspect, onChat, onRevoke, onVerify) }
-    BoxWithConstraints(
-        modifier
+    val density = LocalDensity.current
+    val stackByFontScale = density.fontScale >= 1.3f
+    val narrowThresholdPx = with(density) { 250.dp.roundToPx() }
+    val padStartPx = with(density) { FlashSpacing.space12.roundToPx() }
+    val padEndPx = with(density) { FlashSpacing.space4.roundToPx() }
+    Layout(
+        modifier = modifier
             .clip(tileShape)
             .background(colors.backgroundSurface)
             .border(FlashDimensions.borderHairline, colors.borderSubtle, tileShape)
@@ -1059,16 +1095,60 @@ private fun TrustedTile(
                 }
             }
             .padding(start = FlashSpacing.space12, end = FlashSpacing.space4, top = FlashSpacing.space8, bottom = FlashSpacing.space8),
-    ) {
-        if (maxWidth < 250.dp || LocalDensity.current.fontScale >= 1.3f) {
-            Column {
-                identity()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { actions() }
+        content = {
+            Box { identity() }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PairedTileActions(trusted, onInspect, onChat, onRevoke, onVerify)
+            }
+        },
+    ) { measurables, constraints ->
+        val innerMaxW = constraints.maxWidth
+        val stackActions = stackByFontScale ||
+            (constraints.hasBoundedWidth && (innerMaxW + padStartPx + padEndPx) < narrowThresholdPx)
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val actionsPlaceable = measurables[1].measure(loose)
+        if (stackActions) {
+            val identityPlaceable = measurables[0].measure(loose)
+            val layoutWidth = if (constraints.hasBoundedWidth) {
+                innerMaxW
+            } else {
+                maxOf(identityPlaceable.width, actionsPlaceable.width)
+            }
+            val layoutHeight = (identityPlaceable.height + actionsPlaceable.height)
+                .coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(layoutWidth, layoutHeight) {
+                identityPlaceable.placeRelative(0, 0)
+                actionsPlaceable.placeRelative(
+                    (layoutWidth - actionsPlaceable.width).coerceAtLeast(0),
+                    identityPlaceable.height,
+                )
             }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { identity() }
-                actions()
+            val identityWidth = if (constraints.hasBoundedWidth) {
+                (innerMaxW - actionsPlaceable.width).coerceAtLeast(0)
+            } else {
+                constraints.maxWidth
+            }
+            val identityPlaceable = measurables[0].measure(
+                constraints.copy(
+                    minWidth = if (constraints.hasBoundedWidth) identityWidth else 0,
+                    maxWidth = identityWidth,
+                    minHeight = 0,
+                ),
+            )
+            val layoutWidth = if (constraints.hasBoundedWidth) {
+                innerMaxW
+            } else {
+                identityPlaceable.width + actionsPlaceable.width
+            }
+            val layoutHeight = maxOf(identityPlaceable.height, actionsPlaceable.height)
+                .coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(layoutWidth, layoutHeight) {
+                identityPlaceable.placeRelative(0, (layoutHeight - identityPlaceable.height) / 2)
+                actionsPlaceable.placeRelative(
+                    identityPlaceable.width,
+                    (layoutHeight - actionsPlaceable.height) / 2,
+                )
             }
         }
     }

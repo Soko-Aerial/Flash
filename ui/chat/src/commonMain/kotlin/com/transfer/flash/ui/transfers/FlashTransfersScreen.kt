@@ -16,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +57,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -945,52 +945,51 @@ private fun TransferRow(
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val stackActions = maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.3f
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .flashPressScale(interactionSource)
-                .clip(RoundedCornerShape(FlashShapes.radius12))
-                .background(colors.backgroundSurface)
-                .let { base ->
-                    if (onRowClick != null) {
-                        base.clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = if (item.state == FlashTransferState.Completed) "Open" else "Inspect",
-                            onClick = onRowClick,
-                        )
-                    } else {
-                        base
-                    }
+    val density = LocalDensity.current
+    val stackByFontScale = density.fontScale >= 1.3f
+    val narrowThresholdPx = with(density) { 280.dp.roundToPx() }
+    val gapPx = with(density) { FlashSpacing.space8.roundToPx() }
+
+    Layout(
+        modifier = modifier
+            .fillMaxWidth()
+            .flashPressScale(interactionSource)
+            .clip(RoundedCornerShape(FlashShapes.radius12))
+            .background(colors.backgroundSurface)
+            .let { base ->
+                if (onRowClick != null) {
+                    base.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = if (item.state == FlashTransferState.Completed) "Open" else "Inspect",
+                        onClick = onRowClick,
+                    )
+                } else {
+                    base
                 }
-                .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = buildString {
-                        append(item.fileName)
-                        append(", ")
-                        append(when (item.direction) {
-                            FlashTransferDirection.Send -> "Sending"
-                            FlashTransferDirection.Receive -> "Receiving"
-                        })
-                        // The real progress, not the tween: a screen reader should hear where the
-                        // transfer actually is, and reading `item` here (a parameter, not a State) keeps
-                        // the animation from re-running this whole `buildString` in the semantics phase
-                        // on every frame (EXP-013).
-                        append(", ${(FlashTransfersMath.progressFraction(item.bytesDone, item.bytesTotal) * 100).toInt()} percent")
-                        progressSummary?.let { append(", $it") }
-                        append(", ${FlashTransfersMath.statusLine(item)}")
-                    }
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TransferBadge(
-                fileName = item.fileName,
-            )
-            Spacer(Modifier.width(FlashSpacing.space8))
-            Column(Modifier.weight(1f)) {
+            }
+            .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4)
+            .semantics(mergeDescendants = true) {
+                contentDescription = buildString {
+                    append(item.fileName)
+                    append(", ")
+                    append(when (item.direction) {
+                        FlashTransferDirection.Send -> "Sending"
+                        FlashTransferDirection.Receive -> "Receiving"
+                    })
+                    // The real progress, not the tween: a screen reader should hear where the
+                    // transfer actually is, and reading `item` here (a parameter, not a State) keeps
+                    // the animation from re-running this whole `buildString` in the semantics phase
+                    // on every frame (EXP-013).
+                    append(", ${(FlashTransfersMath.progressFraction(item.bytesDone, item.bytesTotal) * 100).toInt()} percent")
+                    progressSummary?.let { append(", $it") }
+                    append(", ${FlashTransfersMath.statusLine(item)}")
+                }
+            },
+        content = {
+            TransferBadge(fileName = item.fileName)
+            Column {
                 FlashText(
                     text = item.fileName,
                     style = FlashTheme.typography.captionEmphasis,
@@ -1035,11 +1034,67 @@ private fun TransferRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.width(FlashSpacing.space8))
+            trailing()
+        },
+    ) { measurables, constraints ->
+        val innerMaxW = constraints.maxWidth
+        val padH = gapPx * 2
+        val stackActions = stackByFontScale ||
+            (constraints.hasBoundedWidth && (innerMaxW + padH) < narrowThresholdPx)
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val badgePlaceable = measurables[0].measure(loose)
+        val trailingMeasurables = if (measurables.size > 2) measurables.subList(2, measurables.size) else emptyList()
+        val trailingPlaceables = trailingMeasurables.map { it.measure(loose) }
+        val trailingWidth = if (trailingPlaceables.isEmpty()) {
+            0
+        } else if (stackActions) {
+            trailingPlaceables.maxOf { it.width }
+        } else {
+            trailingPlaceables.sumOf { it.width }
+        }
+        val trailingHeight = if (trailingPlaceables.isEmpty()) {
+            0
+        } else if (stackActions) {
+            trailingPlaceables.sumOf { it.height }
+        } else {
+            trailingPlaceables.maxOf { it.height }
+        }
+        val bodyMaxW = if (constraints.hasBoundedWidth) {
+            (innerMaxW - badgePlaceable.width - gapPx * 2 - trailingWidth).coerceAtLeast(0)
+        } else {
+            constraints.maxWidth
+        }
+        val bodyPlaceable = measurables[1].measure(
+            constraints.copy(
+                minWidth = if (constraints.hasBoundedWidth) bodyMaxW else 0,
+                maxWidth = bodyMaxW,
+                minHeight = 0,
+            ),
+        )
+        val contentHeight = maxOf(badgePlaceable.height, bodyPlaceable.height, trailingHeight)
+        val layoutWidth = if (constraints.hasBoundedWidth) {
+            innerMaxW
+        } else {
+            badgePlaceable.width + gapPx * 2 + bodyPlaceable.width + trailingWidth
+        }
+        val layoutHeight = contentHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(layoutWidth, layoutHeight) {
+            badgePlaceable.placeRelative(0, (layoutHeight - badgePlaceable.height) / 2)
+            bodyPlaceable.placeRelative(badgePlaceable.width + gapPx, (layoutHeight - bodyPlaceable.height) / 2)
+            val trailingStartX = badgePlaceable.width + gapPx + bodyPlaceable.width + gapPx
             if (stackActions) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) { trailing() }
+                var y = (layoutHeight - trailingHeight) / 2
+                for (p in trailingPlaceables) {
+                    val xOffset = (trailingWidth - p.width) / 2
+                    p.placeRelative(trailingStartX + xOffset, y)
+                    y += p.height
+                }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) { trailing() }
+                var x = trailingStartX
+                for (p in trailingPlaceables) {
+                    p.placeRelative(x, (layoutHeight - p.height) / 2)
+                    x += p.width
+                }
             }
         }
     }

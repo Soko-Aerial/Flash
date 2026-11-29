@@ -3,10 +3,12 @@ package com.transfer.flash.ui.shims
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import java.io.File
 import java.io.InputStream
 import java.net.URI
+import java.util.concurrent.CountDownLatch
 import javax.imageio.ImageIO
 
 /**
@@ -25,6 +27,62 @@ import javax.imageio.ImageIO
 @Composable
 public actual fun rememberFlashImageDecoder(): FlashImageDecoder = remember { JvmImageDecoder }
 
+internal class ByteBoundedBitmapCache(
+    val maxBytes: Long,
+    val maxCount: Int,
+) {
+    private data class Entry(val bitmap: ImageBitmap, val bytes: Long)
+
+    private val map = LinkedHashMap<String, Entry>(maxCount.coerceAtLeast(16), 0.75f, true)
+    private var currentBytes: Long = 0L
+
+    fun get(key: String): ImageBitmap? = synchronized(this) {
+        map[key]?.bitmap
+    }
+
+    fun put(key: String, bitmap: ImageBitmap) {
+        val bytes = bitmapByteSize(bitmap)
+        synchronized(this) {
+            if (bytes > maxBytes || maxCount <= 0) {
+                return
+            }
+            val previous = map.put(key, Entry(bitmap, bytes))
+            if (previous != null) {
+                currentBytes -= previous.bytes
+            }
+            currentBytes += bytes
+            val iterator = map.entries.iterator()
+            while ((currentBytes > maxBytes || map.size > maxCount) && iterator.hasNext()) {
+                val eldest = iterator.next()
+                currentBytes -= eldest.value.bytes
+                iterator.remove()
+            }
+        }
+    }
+
+    fun clear() {
+        synchronized(this) {
+            map.clear()
+            currentBytes = 0L
+        }
+    }
+
+    fun count(): Int = synchronized(this) { map.size }
+
+    fun totalBytes(): Long = synchronized(this) { currentBytes }
+
+    companion object {
+        fun bitmapByteSize(bitmap: ImageBitmap): Long {
+            val bpp = when (bitmap.config) {
+                ImageBitmapConfig.Rgb565, ImageBitmapConfig.Alpha8 -> 2L
+                ImageBitmapConfig.F16 -> 8L
+                else -> 4L
+            }
+            return bitmap.width.toLong().coerceAtLeast(1L) * bitmap.height.toLong().coerceAtLeast(1L) * bpp
+        }
+    }
+}
+
 /**
  * `internal`, not `private`, for one reason: `jvmTest` drives [decode] directly. The public factory is
  * `@Composable`, and the repo has no Compose UI-test harness, so a plain JVM test cannot reach the
@@ -33,31 +91,41 @@ public actual fun rememberFlashImageDecoder(): FlashImageDecoder = remember { Jv
 internal object JvmImageDecoder : FlashImageDecoder {
 
     /**
-     * Bounded by *count*, not bytes — the Android cache sizes itself against `Runtime.maxMemory()/8`
-     * because a phone heap is 100–500 MB, while a desktop JVM's default is a quarter of physical RAM.
-     * 32 sampled tiles is the same order of memory (~2 MB each at a 720 px long edge) without
-     * pretending a desktop heap budget resembles a phone's.
+     * Byte-budgeted LRU cap (16–64 MiB based on `Runtime.maxMemory() / 8`) paired with a 32-item
+     * count guard so large decoded images cannot consume unbounded desktop heap while small icons
+     * cannot bloat entry counts.
      */
     private const val MAX_CACHED = 32
+    private val MAX_CACHED_BYTES: Long =
+        (Runtime.getRuntime().maxMemory() / 8L)
+            .coerceIn(16L * 1024L * 1024L, 64L * 1024L * 1024L)
 
-    private val cache = object : LinkedHashMap<String, ImageBitmap>(MAX_CACHED, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>): Boolean =
-            size > MAX_CACHED
+    private val cache = ByteBoundedBitmapCache(
+        maxBytes = MAX_CACHED_BYTES,
+        maxCount = MAX_CACHED,
+    )
+
+    private class InFlightDecode {
+        val latch = CountDownLatch(1)
+        @Volatile
+        var result: ImageBitmap? = null
     }
+
+    private val inFlightLock = Any()
+    private val inFlight = HashMap<String, InFlightDecode>()
 
     /**
      * O02-08: Clears the in-memory thumbnail cache on memory trim or window idle/minimization.
      */
     fun clear() {
-        synchronized(cache) {
-            cache.clear()
-        }
+        cache.clear()
     }
 
     /** Returns current number of memoized images in the cache. */
-    fun cachedCount(): Int = synchronized(cache) {
-        cache.size
-    }
+    fun cachedCount(): Int = cache.count()
+
+    /** Returns current estimated byte size of memoized images in the cache. */
+    fun cachedBytes(): Long = cache.totalBytes()
 
     override fun decode(
         source: String?,
@@ -69,20 +137,65 @@ internal object JvmImageDecoder : FlashImageDecoder {
     ): ImageBitmap? {
         if (source.isNullOrBlank()) return null
         val key = "$source|$isVideo|$maxLongEdge|$lowColorDepth"
-        if (memoize) {
-            // `LinkedHashMap` is not thread-safe and this runs on `Dispatchers.IO`, so both the
-            // access-order reshuffle on read and the insert have to be guarded.
-            synchronized(cache) { cache[key] }?.let { return it }
+        return decodeDeduplicated(key = key, memoize = memoize) {
+            runCatching {
+                if (isVideo) {
+                    decodeVideo(source, maxLongEdge, computeInSampleSize)
+                } else {
+                    decodeStill(source, maxLongEdge, computeInSampleSize)
+                }
+            }.getOrNull()
         }
-        val decoded = runCatching {
-            if (isVideo) {
-                decodeVideo(source, maxLongEdge, computeInSampleSize)
-            } else {
-                decodeStill(source, maxLongEdge, computeInSampleSize)
+    }
+
+    internal fun decodeDeduplicated(
+        key: String,
+        memoize: Boolean,
+        decodeBlock: () -> ImageBitmap?,
+    ): ImageBitmap? {
+        if (memoize) {
+            cache.get(key)?.let { return it }
+        }
+        var isOwner = false
+        val entry = synchronized(inFlightLock) {
+            if (memoize) {
+                cache.get(key)?.let { return it }
             }
-        }.getOrNull() ?: return null
-        if (memoize) synchronized(cache) { cache[key] = decoded }
-        return decoded
+            inFlight[key] ?: InFlightDecode().also {
+                inFlight[key] = it
+                isOwner = true
+            }
+        }
+        if (!isOwner) {
+            try {
+                entry.latch.await()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+            val bitmap = entry.result
+            if (bitmap != null && memoize) {
+                cache.put(key, bitmap)
+            }
+            return bitmap
+        }
+
+        var decoded: ImageBitmap? = null
+        try {
+            decoded = decodeBlock()
+            if (decoded != null && memoize) {
+                cache.put(key, decoded)
+            }
+            entry.result = decoded
+            return decoded
+        } finally {
+            synchronized(inFlightLock) {
+                if (inFlight[key] === entry) {
+                    inFlight.remove(key)
+                }
+            }
+            entry.latch.countDown()
+        }
     }
 
     /**

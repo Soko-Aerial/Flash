@@ -1,9 +1,15 @@
 package com.transfer.flash.ui.chat
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
+import androidx.compose.ui.graphics.colorspace.ColorSpace
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import com.transfer.flash.core.messaging.model.FlashImageAttachmentUi
+import com.transfer.flash.ui.shims.FlashImageDecoder
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class FlashMediaViewerLogicTest {
@@ -206,5 +212,135 @@ class FlashMediaViewerLogicTest {
         assertTrue(saved != null)
         val restored = FlashMediaViewerItemsSaver.restore(saved!!)
         assertEquals(original, restored)
+    }
+
+    private class FakeViewerBitmap(override val width: Int, override val height: Int) : ImageBitmap {
+        override val config: ImageBitmapConfig = ImageBitmapConfig.Argb8888
+        override val colorSpace: ColorSpace = ColorSpaces.Srgb
+        override val hasAlpha: Boolean = true
+        override fun readPixels(
+            buffer: IntArray,
+            startX: Int,
+            startY: Int,
+            width: Int,
+            height: Int,
+            bufferOffset: Int,
+            stride: Int,
+        ) = Unit
+        override fun prepareToDraw() = Unit
+    }
+
+    private data class DecodeCall(
+        val source: String?,
+        val maxLongEdge: Int,
+        val memoize: Boolean,
+        val lowColorDepth: Boolean,
+    )
+
+    @Test
+    fun `progressive viewer decode emits cached thumbUri before full-res image`() {
+        val thumbBitmap = FakeViewerBitmap(360, 240)
+        val fullBitmap = FakeViewerBitmap(2048, 1365)
+        val calls = mutableListOf<DecodeCall>()
+        val emitted = mutableListOf<ImageBitmap>()
+        val decoder = object : FlashImageDecoder {
+            override fun decode(
+                source: String?,
+                isVideo: Boolean,
+                maxLongEdge: Int,
+                memoize: Boolean,
+                lowColorDepth: Boolean,
+                computeInSampleSize: (width: Int, height: Int, maxLongEdge: Int) -> Int,
+            ): ImageBitmap? {
+                calls += DecodeCall(source, maxLongEdge, memoize, lowColorDepth)
+                return when (source) {
+                    "file://thumb.jpg" -> thumbBitmap
+                    "file://full.jpg" -> fullBitmap
+                    else -> null
+                }
+            }
+        }
+
+        val ok = decodeMediaViewerProgressive(
+            imageDecoder = decoder,
+            uri = "file://full.jpg",
+            thumbUri = "file://thumb.jpg",
+            isVideo = false,
+            tileMaxLongEdge = 720,
+            viewerMaxLongEdge = 2048,
+            tileLowColorDepth = false,
+            viewerLowColorDepth = false,
+            onBitmap = { emitted += it },
+        )
+
+        assertTrue(ok)
+        assertEquals(2, calls.size)
+        assertEquals(DecodeCall("file://thumb.jpg", 720, memoize = true, lowColorDepth = false), calls[0])
+        assertEquals(DecodeCall("file://full.jpg", 2048, memoize = false, lowColorDepth = false), calls[1])
+        assertEquals(2, emitted.size)
+        assertSame(thumbBitmap, emitted[0])
+        assertSame(fullBitmap, emitted[1])
+    }
+
+    @Test
+    fun `progressive viewer decode preserves thumbUri when full-res decode fails`() {
+        val thumbBitmap = FakeViewerBitmap(360, 240)
+        val emitted = mutableListOf<ImageBitmap>()
+        val decoder = object : FlashImageDecoder {
+            override fun decode(
+                source: String?,
+                isVideo: Boolean,
+                maxLongEdge: Int,
+                memoize: Boolean,
+                lowColorDepth: Boolean,
+                computeInSampleSize: (width: Int, height: Int, maxLongEdge: Int) -> Int,
+            ): ImageBitmap? = if (source == "file://thumb.jpg") thumbBitmap else null
+        }
+
+        val ok = decodeMediaViewerProgressive(
+            imageDecoder = decoder,
+            uri = "file://missing-full.jpg",
+            thumbUri = "file://thumb.jpg",
+            isVideo = false,
+            tileMaxLongEdge = 720,
+            viewerMaxLongEdge = 2048,
+            tileLowColorDepth = true,
+            viewerLowColorDepth = false,
+            onBitmap = { emitted += it },
+        )
+
+        assertTrue(ok)
+        assertEquals(1, emitted.size)
+        assertSame(thumbBitmap, emitted[0])
+    }
+
+    @Test
+    fun `progressive viewer decode reports failure only when both thumb and full fail`() {
+        val emitted = mutableListOf<ImageBitmap>()
+        val decoder = object : FlashImageDecoder {
+            override fun decode(
+                source: String?,
+                isVideo: Boolean,
+                maxLongEdge: Int,
+                memoize: Boolean,
+                lowColorDepth: Boolean,
+                computeInSampleSize: (width: Int, height: Int, maxLongEdge: Int) -> Int,
+            ): ImageBitmap? = null
+        }
+
+        val ok = decodeMediaViewerProgressive(
+            imageDecoder = decoder,
+            uri = "file://missing.jpg",
+            thumbUri = null,
+            isVideo = false,
+            tileMaxLongEdge = 720,
+            viewerMaxLongEdge = 2048,
+            tileLowColorDepth = false,
+            viewerLowColorDepth = false,
+            onBitmap = { emitted += it },
+        )
+
+        assertFalse(ok)
+        assertTrue(emitted.isEmpty())
     }
 }

@@ -23,7 +23,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,17 +66,21 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
@@ -1585,7 +1588,15 @@ private fun ThemeModeSegmented(
     val modes = FlashThemeMode.entries
     val selectedIndex = modes.indexOf(selected).coerceAtLeast(0)
 
-    BoxWithConstraints(
+    // Read the animated slot index inside layout { } so the slide is a single-pass
+    // placement pass only — no subcomposition and no recomposition per frame.
+    val indicatorSlot = animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = motion.springSnappySpec(),
+        label = "flashThemeSegment",
+    )
+
+    Box(
         Modifier
             .fillMaxWidth()
             .height(SegmentTrackHeight)
@@ -1593,24 +1604,21 @@ private fun ThemeModeSegmented(
             .background(colors.backgroundSurfaceSubtle)
             .selectableGroup(),
     ) {
-        val segmentWidth = maxWidth / modes.size
-        // Read the animated Dp inside offset { } so the slide is a placement pass only —
-        // no recomposition of the three labels on every frame.
-        val indicatorOffset = animateDpAsState(
-            targetValue = FlashSpacing.space4 + segmentWidth * selectedIndex,
-            animationSpec = motion.springSnappySpec(),
-            label = "flashThemeSegment",
-        )
         Box(
             Modifier
-                .offset {
-                    IntOffset(
-                        indicatorOffset.value.roundToPx(),
-                        FlashSpacing.space4.roundToPx(),
-                    )
+                .layout { measurable, constraints ->
+                    val segCount = modes.size.coerceAtLeast(1)
+                    val segmentWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth / segCount else 0
+                    val pad4Px = FlashSpacing.space4.roundToPx()
+                    val pad8Px = FlashSpacing.space8.roundToPx()
+                    val indicatorWidth = (segmentWidthPx - pad8Px).coerceAtLeast(0)
+                    val indicatorHeight = (constraints.maxHeight - pad8Px).coerceAtLeast(0)
+                    val placeable = measurable.measure(Constraints.fixed(indicatorWidth, indicatorHeight))
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        val x = pad4Px + (segmentWidthPx * indicatorSlot.value).roundToInt()
+                        placeable.placeRelative(x, pad4Px)
+                    }
                 }
-                .width(segmentWidth - FlashSpacing.space8)
-                .height(SegmentTrackHeight - FlashSpacing.space8)
                 .clip(FlashShapes.navBar)
                 .background(colors.accentFill),
         )
@@ -1825,48 +1833,103 @@ private fun <T> SettingsModeOptions(
     val haptics = rememberFlashHaptics()
     Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
         FlashText(title, style = typography.bodyDefault, color = colors.textPrimary)
-        BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-            val measurer = rememberTextMeasurer()
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val minimumWidth = with(density) {
-                options.maxOf {
-                    measurer.measure(labelFor(it), typography.captionEmphasis, maxLines = 1).size.width.toDp()
-                } + FlashSpacing.space16
-            }.coerceAtLeast(FlashDimensions.minTouchTarget)
-            val inline = maxWidth >= minimumWidth * options.size + FlashSpacing.space2 * (options.size - 1)
-            val optionContent: @Composable (T, Modifier) -> Unit = { option, modifier ->
-                val checked = option == selected
-                Box(
-                    modifier = modifier
-                        .heightIn(min = FlashDimensions.minTouchTarget)
-                        .clip(FlashShapes.bubbleGrouped)
-                        .background(if (checked) colors.accentFill else colors.backgroundSurfaceSubtle)
-                        .selectable(selected = checked, role = Role.RadioButton) {
-                            if (!checked) {
-                                haptics(FlashHaptic.Tick)
-                                onSelected(option)
+        Layout(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            content = {
+                options.forEach { option ->
+                    val checked = option == selected
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = FlashDimensions.minTouchTarget)
+                            .clip(FlashShapes.bubbleGrouped)
+                            .background(if (checked) colors.accentFill else colors.backgroundSurfaceSubtle)
+                            .selectable(selected = checked, role = Role.RadioButton) {
+                                if (!checked) {
+                                    haptics(FlashHaptic.Tick)
+                                    onSelected(option)
+                                }
                             }
-                        }
-                        .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    FlashText(
-                        text = labelFor(option),
-                        style = typography.captionEmphasis,
-                        color = if (checked) colors.onAccentFill else colors.textPrimary,
-                    )
+                            .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FlashText(
+                            text = labelFor(option),
+                            style = typography.captionEmphasis,
+                            color = if (checked) colors.onAccentFill else colors.textPrimary,
+                            maxLines = 1,
+                        )
+                    }
                 }
-            }
-            if (inline) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space2)) {
-                    options.forEach { optionContent(it, Modifier.weight(1f)) }
-                }
+            },
+        ) { measurables, constraints ->
+            val n = measurables.size
+            if (n == 0) {
+                layout(0, 0) {}
             } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-                    verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-                ) {
-                    options.forEach { optionContent(it, Modifier.widthIn(min = FlashDimensions.minTouchTarget)) }
+                val gap2Px = FlashSpacing.space2.roundToPx()
+                val gap8Px = FlashSpacing.space8.roundToPx()
+                val minTouchPx = FlashDimensions.minTouchTarget.roundToPx()
+                val minNeeded = measurables.maxOf { it.maxIntrinsicWidth(constraints.maxHeight) }
+                    .coerceAtLeast(minTouchPx)
+                val inline = constraints.hasBoundedWidth &&
+                    constraints.maxWidth >= minNeeded * n + gap2Px * (n - 1)
+                if (inline) {
+                    val totalGap = gap2Px * (n - 1)
+                    val available = (constraints.maxWidth - totalGap).coerceAtLeast(0)
+                    val baseSlot = available / n
+                    val remainder = available % n
+                    val placeables = measurables.mapIndexed { index, measurable ->
+                        val slotW = baseSlot + if (index < remainder) 1 else 0
+                        measurable.measure(
+                            constraints.copy(minWidth = slotW, maxWidth = slotW, minHeight = minTouchPx),
+                        )
+                    }
+                    val height = placeables.maxOf { it.height }.coerceAtLeast(minTouchPx)
+                    layout(constraints.maxWidth, height) {
+                        var x = 0
+                        for (p in placeables) {
+                            p.placeRelative(x, (height - p.height) / 2)
+                            x += p.width + gap2Px
+                        }
+                    }
+                } else {
+                    val childConstraints = constraints.copy(minWidth = minTouchPx, minHeight = minTouchPx)
+                    val placeables = measurables.map { it.measure(childConstraints) }
+                    val maxW = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+                    val rows = mutableListOf<List<Placeable>>()
+                    var currentRow = mutableListOf<Placeable>()
+                    var rowWidth = 0
+                    for (p in placeables) {
+                        val needed = if (currentRow.isEmpty()) p.width else rowWidth + gap8Px + p.width
+                        if (currentRow.isNotEmpty() && needed > maxW) {
+                            rows.add(currentRow)
+                            currentRow = mutableListOf(p)
+                            rowWidth = p.width
+                        } else {
+                            currentRow.add(p)
+                            rowWidth = needed
+                        }
+                    }
+                    if (currentRow.isNotEmpty()) rows.add(currentRow)
+                    val totalHeight = rows.sumOf { row -> row.maxOf { it.height } } +
+                        gap8Px * (rows.size - 1).coerceAtLeast(0)
+                    val layoutWidth = if (constraints.hasBoundedWidth) {
+                        constraints.maxWidth
+                    } else {
+                        rows.maxOf { row -> row.sumOf { it.width } + gap8Px * (row.size - 1).coerceAtLeast(0) }
+                    }
+                    layout(layoutWidth, totalHeight) {
+                        var y = 0
+                        for (row in rows) {
+                            val rowH = row.maxOf { it.height }
+                            var x = 0
+                            for (p in row) {
+                                p.placeRelative(x, y + (rowH - p.height) / 2)
+                                x += p.width + gap8Px
+                            }
+                            y += rowH + gap8Px
+                        }
+                    }
                 }
             }
         }

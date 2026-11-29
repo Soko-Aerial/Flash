@@ -1,6 +1,6 @@
 package com.transfer.flash.ui.chat
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -9,7 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,14 +23,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -69,6 +72,8 @@ import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashHaptics
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
 /** Press scale for bubble tap feedback (UI-005 — see message-bubble.md). */
@@ -334,7 +339,6 @@ private fun FlashMessageBubbleUltraLow(
     // bubble keeps rounded corners instead of the old hard rectangle; the padded content never reaches the corners, and the
     // press ripple (an unclipped overdraw that spilled past the border) is dropped: the long-press haptic is the feedback here.
     val shape = FlashShapes.attachment
-    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .bubbleWidthCap()
@@ -347,7 +351,7 @@ private fun FlashMessageBubbleUltraLow(
                 }
             )
             .combinedClickable(
-                interactionSource = interaction,
+                interactionSource = null,
                 indication = null,
                 onClick = {
                     if (inSelectionMode) {
@@ -541,14 +545,40 @@ private fun FlashBubbleSurface(
     val motion = FlashTheme.motion
     val haptics = rememberFlashHaptics()
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    // BOLT: Keep pressScale as State<Float> and read pressScale.value inside graphicsLayer to defer reads to draw phase and eliminate recomposition jank during press animations
-    val pressScale = animateFloatAsState(
-        targetValue = if (pressed && !motion.reduceMotion) BubblePressScale else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "flashBubblePressScale",
-    )
+    val animatePress = !motion.reduceMotion
+    val interactionSource = remember(animatePress) {
+        if (animatePress) MutableInteractionSource() else null
+    }
+    // Idle rows keep scale == 1f without allocating a per-row float state animator or
+    // graphicsLayer modifier. Only when a press is active or settling back to 1f do we attach
+    // graphicsLayer and read the Animatable value exclusively inside the layer scope.
+    val pressScale = remember(animatePress) { if (animatePress) Animatable(1f) else null }
+    var isPressAnimating by remember(animatePress) { mutableStateOf(false) }
+    val currentPressSpec by rememberUpdatedState(motion.springSnappySpec<Float>())
+    if (interactionSource != null && pressScale != null) {
+        LaunchedEffect(interactionSource, pressScale) {
+            val activePresses = mutableListOf<PressInteraction.Press>()
+            var animJob: Job? = null
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> activePresses.add(interaction)
+                    is PressInteraction.Release -> activePresses.remove(interaction.press)
+                    is PressInteraction.Cancel -> activePresses.remove(interaction.press)
+                }
+                val target = if (activePresses.isNotEmpty()) BubblePressScale else 1f
+                if (pressScale.targetValue != target) {
+                    animJob?.cancel()
+                    isPressAnimating = true
+                    animJob = launch {
+                        pressScale.animateTo(target, currentPressSpec)
+                        if (target == 1f) {
+                            isPressAnimating = false
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     val shape = bubbleShapeFor(message, FlashTheme.minimalChrome)
     // OPT-O03-13: Hoist and memoize BorderStroke instances to avoid allocation on every recomposition.
@@ -563,17 +593,31 @@ private fun FlashBubbleSurface(
         !message.isMine -> incomingBorder
         else -> null
     }
+    val baseBackground = if (message.isMine) colors.chatBgOutgoing else colors.chatBgIncoming
+    val surfaceBackground = when {
+        isHighlighted -> colors.accentPrimary.copy(alpha = 0.24f).compositeOver(baseBackground)
+        isSelected -> colors.accentPrimary.copy(alpha = 0.12f).compositeOver(baseBackground)
+        else -> baseBackground
+    }
+    val currentOnOpenActions by rememberUpdatedState(onOpenActions)
 
-    // Custom bubble surface — no Material Surface; clip + background + optional border stroke.
+    // Custom bubble surface — zero clip() / graphicsLayer() on idle rows; shaped background +
+    // optional border stroke draw the bubble outline directly without an offscreen layer.
     Box(
         modifier = Modifier
             .bubbleWidthCap()
-            .graphicsLayer {
-                scaleX = pressScale.value
-                scaleY = pressScale.value
-            }
-            .clip(shape)
-            .background(if (message.isMine) colors.chatBgOutgoing else colors.chatBgIncoming)
+            .then(
+                if (isPressAnimating && pressScale != null) {
+                    Modifier.graphicsLayer {
+                        val scale = pressScale.value
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .background(surfaceBackground, shape)
             .then(
                 if (selectionBorder != null) {
                     Modifier.border(selectionBorder, shape)
@@ -597,27 +641,26 @@ private fun FlashBubbleSurface(
                     onOpenActions()
                 },
             )
-            .pointerInput(onOpenActions) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        if (event.type == PointerEventType.Press) {
-                            if (event.buttons.isSecondaryPressed) {
-                                event.changes.forEach { it.consume() }
-                                haptics(FlashHaptic.Confirm)
-                                onOpenActions()
+            .then(
+                if (isDesktopChatPlatform) {
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                if (event.type == PointerEventType.Press) {
+                                    if (event.buttons.isSecondaryPressed) {
+                                        event.changes.forEach { it.consume() }
+                                        haptics(FlashHaptic.Confirm)
+                                        currentOnOpenActions()
+                                    }
+                                }
                             }
                         }
                     }
+                } else {
+                    Modifier
                 }
-            }
-            .drawBehind {
-                if (isHighlighted) {
-                    drawRect(color = colors.accentPrimary.copy(alpha = 0.24f))
-                } else if (isSelected) {
-                    drawRect(color = colors.accentPrimary.copy(alpha = 0.12f))
-                }
-            }
+            )
             // UI-038: selection/search highlight is color+border only — expose it as state.
             .semantics(mergeDescendants = true) {
                 if (isHighlighted || isSelected) {

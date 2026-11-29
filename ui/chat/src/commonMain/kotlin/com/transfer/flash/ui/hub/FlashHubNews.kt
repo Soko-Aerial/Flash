@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.model.HubAnnouncementUi
 import com.transfer.flash.core.messaging.model.HubPostingRights
@@ -218,23 +221,37 @@ internal fun FlashAnnouncementCard(
         animationSpec = FlashTheme.motion.tweenNormalSpec(),
         label = "hubCardEdge",
     )
-    Row(
+    Box(
         modifier = modifier
             .padding(horizontal = FlashSpacing.space16, vertical = FlashSpacing.space4)
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
             .clip(HubShapes.card)
             .background(colors.backgroundSurface)
             .border(FlashDimensions.borderHairline, if (a.pinned) colors.accentFill.copy(alpha = 0.55f) else colors.borderSubtle, HubShapes.card)
             .hubClickable(onClick = onOpen)
+            .drawBehind {
+                val stripeWidth = 1.dp.toPx()
+                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - stripeWidth else 0f
+                drawRect(
+                    color = edge,
+                    topLeft = Offset(x, 0f),
+                    size = Size(stripeWidth, size.height),
+                )
+            }
             .semantics(mergeDescendants = true) {
                 contentDescription = spoken
                 if (hasMenu) customActions = listOf(CustomAccessibilityAction("More actions") { onMenu(); true })
             },
     ) {
-        Box(Modifier.width(1.dp).fillMaxHeight().background(edge))
         Column(
-            modifier = Modifier.weight(1f).padding(FlashSpacing.space16),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 1.dp + FlashSpacing.space16,
+                    top = FlashSpacing.space16,
+                    end = FlashSpacing.space16,
+                    bottom = FlashSpacing.space16,
+                ),
             verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space12)) {

@@ -1,9 +1,15 @@
 package com.transfer.flash.ui.shims
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -244,5 +250,152 @@ class FlashImageDecoderJvmTest {
         // A video decode for the same source must not return the cached still bitmap.
         val video = decode(file.absolutePath, isVideo = true, memoize = true)
         assertNull(video)
+    }
+
+    private fun testBitmap(width: Int, height: Int): ImageBitmap =
+        BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB).toComposeImageBitmap()
+
+    @Test
+    fun `byte-bounded cache evicts least-recently-used entries when byte budget is exceeded`() {
+        // Each 100x100 ARGB bitmap is 40,000 bytes. Budget of 90,000 allows at most 2 entries.
+        val cache = ByteBoundedBitmapCache(maxBytes = 90_000L, maxCount = 32)
+        val b1 = testBitmap(100, 100)
+        val b2 = testBitmap(100, 100)
+        val b3 = testBitmap(100, 100)
+
+        cache.put("k1", b1)
+        cache.put("k2", b2)
+        assertEquals(2, cache.count())
+        assertEquals(80_000L, cache.totalBytes())
+
+        // Touch k1 so k2 becomes the eldest entry.
+        assertSame(b1, cache.get("k1"))
+
+        cache.put("k3", b3)
+        assertEquals(2, cache.count())
+        assertEquals(80_000L, cache.totalBytes())
+        assertSame(b1, cache.get("k1"))
+        assertNull(cache.get("k2"))
+        assertSame(b3, cache.get("k3"))
+    }
+
+    @Test
+    fun `byte-bounded cache enforces count guard even when total bytes stay under budget`() {
+        val cache = ByteBoundedBitmapCache(maxBytes = 10_000_000L, maxCount = 2)
+        val b1 = testBitmap(10, 10)
+        val b2 = testBitmap(10, 10)
+        val b3 = testBitmap(10, 10)
+
+        cache.put("k1", b1)
+        cache.put("k2", b2)
+        cache.put("k3", b3)
+
+        assertEquals(2, cache.count())
+        assertNull(cache.get("k1"))
+        assertSame(b2, cache.get("k2"))
+        assertSame(b3, cache.get("k3"))
+    }
+
+    @Test
+    fun `byte-bounded cache ignores single entry larger than total byte budget without evicting existing entries`() {
+        val cache = ByteBoundedBitmapCache(maxBytes = 50_000L, maxCount = 32)
+        val small = testBitmap(50, 50) // 10,000 bytes
+        val huge = testBitmap(200, 200) // 160,000 bytes > 50,000 budget
+
+        cache.put("small", small)
+        cache.put("huge", huge)
+
+        assertEquals(1, cache.count())
+        assertEquals(10_000L, cache.totalBytes())
+        assertSame(small, cache.get("small"))
+        assertNull(cache.get("huge"))
+    }
+
+    @Test
+    fun `concurrent decodes for the same key share one in-flight job and clean up after completion`() {
+        val file = writePng("concurrent.png", width = 400, height = 400)
+        val decodeStarted = CountDownLatch(1)
+        val allowFinish = CountDownLatch(1)
+        val invocations = AtomicInteger(0)
+
+        var first: ImageBitmap? = null
+        var second: ImageBitmap? = null
+
+        val t1 = thread {
+            first = JvmImageDecoder.decode(
+                source = file.absolutePath,
+                isVideo = false,
+                maxLongEdge = 200,
+                memoize = false,
+                lowColorDepth = false,
+            ) { w, h, max ->
+                invocations.incrementAndGet()
+                decodeStarted.countDown()
+                assertTrue(allowFinish.await(5, TimeUnit.SECONDS))
+                sampleSize(w, h, max)
+            }
+        }
+        assertTrue(decodeStarted.await(5, TimeUnit.SECONDS))
+
+        val t2 = thread {
+            second = JvmImageDecoder.decode(
+                source = file.absolutePath,
+                isVideo = false,
+                maxLongEdge = 200,
+                memoize = false,
+                lowColorDepth = false,
+            ) { w, h, max ->
+                invocations.incrementAndGet()
+                sampleSize(w, h, max)
+            }
+        }
+
+        // Give t2 a moment to block on the in-flight latch before releasing t1.
+        Thread.sleep(60)
+        allowFinish.countDown()
+        t1.join(5_000)
+        t2.join(5_000)
+
+        assertEquals(1, invocations.get())
+        assertNotNull(first)
+        assertSame(first, second)
+
+        // Verify the in-flight entry was removed so a subsequent unmemoized decode runs fresh.
+        val third = decode(file.absolutePath, maxLongEdge = 200, memoize = false)
+        assertNotNull(third)
+        assertNotSame(first, third)
+    }
+
+    @Test
+    fun `failed in-flight decode cleans up entry and unblocks followers`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val key = "fail-key-${System.nanoTime()}"
+        var followerResult: ImageBitmap? = testBitmap(8, 8)
+
+        val owner = thread {
+            runCatching {
+                JvmImageDecoder.decodeDeduplicated(key, memoize = false) {
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    error("boom")
+                }
+            }
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        val follower = thread {
+            followerResult = JvmImageDecoder.decodeDeduplicated(key, memoize = false) {
+                testBitmap(8, 8)
+            }
+        }
+        Thread.sleep(50)
+        release.countDown()
+        owner.join(5_000)
+        follower.join(5_000)
+
+        assertNull(followerResult)
+        val retryBitmap = testBitmap(8, 8)
+        val retried = JvmImageDecoder.decodeDeduplicated(key, memoize = false) { retryBitmap }
+        assertSame(retryBitmap, retried)
     }
 }

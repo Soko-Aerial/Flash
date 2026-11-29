@@ -138,4 +138,42 @@ class FlashVoiceLogicTest {
         FlashVoicePlaybackCoordinator.release("card-b")
         assertEquals(null, FlashVoicePlaybackCoordinator.activePlaybackKey)
     }
+
+    @Test
+    fun `trailing display second key stays stable across sub-second ticks and matches trailingLabel`() {
+        val durationMs = 23_000L
+        // Untouched & finished encode total duration sentinel identically.
+        assertEquals(
+            FlashVoiceMath.trailingDisplaySecondKey(0L, durationMs, hasStarted = false),
+            FlashVoiceMath.trailingDisplaySecondKey(durationMs, durationMs, hasStarted = true),
+        )
+        assertEquals(
+            FlashVoiceMath.trailingLabel(0L, durationMs, hasStarted = false),
+            FlashVoiceMath.formatTrailingKey(FlashVoiceMath.trailingDisplaySecondKey(0L, durationMs, hasStarted = false)),
+        )
+
+        // Sub-second 100ms ticks inside remaining 22s (elapsed 100..1000ms) yield the exact same key.
+        val keyAt100 = FlashVoiceMath.trailingDisplaySecondKey(100L, durationMs, hasStarted = true)
+        val keyAt500 = FlashVoiceMath.trailingDisplaySecondKey(500L, durationMs, hasStarted = true)
+        val keyAt1000 = FlashVoiceMath.trailingDisplaySecondKey(1_000L, durationMs, hasStarted = true)
+        assertEquals(keyAt100, keyAt500)
+        assertEquals(keyAt100, keyAt1000)
+        assertEquals("-0:22", FlashVoiceMath.formatTrailingKey(keyAt100))
+
+        // Crossing into the next whole second (1100ms -> remaining 21.9s) changes the key.
+        val keyAt1100 = FlashVoiceMath.trailingDisplaySecondKey(1_100L, durationMs, hasStarted = true)
+        assertEquals(21L, keyAt1100)
+        assertEquals("-0:21", FlashVoiceMath.formatTrailingKey(keyAt1100))
+
+        // Verify parity with trailingLabel across every 100ms tick of a 5-second clip.
+        for (elapsed in 0L..5_500L step 100L) {
+            for (started in listOf(false, true)) {
+                val expected = FlashVoiceMath.trailingLabel(elapsed, 5_000L, started)
+                val actual = FlashVoiceMath.formatTrailingKey(
+                    FlashVoiceMath.trailingDisplaySecondKey(elapsed, 5_000L, started),
+                )
+                assertEquals(expected, actual, "Mismatch at elapsed=$elapsed started=$started")
+            }
+        }
+    }
 }

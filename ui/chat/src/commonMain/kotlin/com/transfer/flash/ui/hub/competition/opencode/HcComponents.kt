@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -63,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.transfer.flash.ui.theme.FlashDimensions
@@ -869,11 +869,41 @@ internal fun HcStepRail(steps: List<HcEnrollmentStep>, modifier: Modifier = Modi
                 HcStepState.FAILED -> HcTone.DANGER
             }
             val t = hcTone(tone)
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                Box(Modifier.width(34.dp).fillMaxHeight()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (!last) {
+                            Modifier.drawBehind {
+                                val lineWidth = (FlashDimensions.borderHairline * 2).toPx()
+                                val trackWidth = 34.dp.toPx()
+                                val topOffset = 30.dp.toPx()
+                                val centerX = if (layoutDirection == LayoutDirection.Rtl) {
+                                    size.width - trackWidth / 2f
+                                } else {
+                                    trackWidth / 2f
+                                }
+                                if (size.height > topOffset) {
+                                    drawRect(
+                                        color = colors.borderSubtle,
+                                        topLeft = Offset(centerX - lineWidth / 2f, topOffset),
+                                        size = Size(lineWidth, size.height - topOffset),
+                                    )
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    ),
+            ) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .width(34.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                     Box(
                         Modifier
-                            .align(Alignment.TopCenter)
                             .size(26.dp)
                             .clip(CircleShape)
                             .background(t.soft)
@@ -889,19 +919,11 @@ internal fun HcStepRail(steps: List<HcEnrollmentStep>, modifier: Modifier = Modi
                             )
                         }
                     }
-                    if (!last) {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 30.dp)
-                                .width(FlashDimensions.borderHairline * 2)
-                                .fillMaxHeight()
-                                .background(colors.borderSubtle),
-                        )
-                    }
                 }
                 Column(
-                    Modifier.weight(1f).padding(start = FlashSpacing.space8, bottom = FlashSpacing.space16),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 34.dp + FlashSpacing.space8, bottom = FlashSpacing.space16),
                     verticalArrangement = Arrangement.spacedBy(FlashSpacing.space2),
                 ) {
                     FlashText(step.title, style = FlashTheme.typography.bodyEmphasis, color = colors.textPrimary)
