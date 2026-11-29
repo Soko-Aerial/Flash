@@ -57,12 +57,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -360,6 +365,8 @@ object FlashSettingsMath {
     }
 
     internal val themeRowTerms = listOf("Theme", "System", "Light", "Dark", "Appearance")
+    internal fun appIconRowTerms(iconLabels: List<String> = emptyList()): List<String> =
+        listOf("App icon", "Launcher icon", "Home screen icon") + iconLabels
     internal val dynamicAccentRowTerms = listOf("Dynamic accent", "Tint Flash with your wallpaper colors where supported", "Wallpaper")
     internal val hapticsRowTerms = listOf("Haptics", "Subtle vibration feedback on actions", "Vibration")
     internal val launchAnimationRowTerms = listOf(
@@ -443,6 +450,12 @@ object FlashSettingsMath {
         return texts.any { it.contains(q, ignoreCase = true) }
     }
 
+    /** True when the host supplies at least one launcher icon preset and a selection handler (Android-only). */
+    fun isAppIconPickerAvailable(
+        appIcons: List<FlashLauncherIconOption>,
+        hasSelectHandler: Boolean,
+    ): Boolean = appIcons.isNotEmpty() && hasSelectHandler
+
     /** Whether the section card shows at all for [query]: at least one row is visible and either the section or a visible row matches. */
     fun sectionVisible(
         query: String,
@@ -450,6 +463,8 @@ object FlashSettingsMath {
         showRadioGateway: Boolean = true,
         showWindowsContextMenu: Boolean = true,
         showHaptics: Boolean = true,
+        showAppIcon: Boolean = false,
+        appIconLabels: List<String> = emptyList(),
         showBattery: Boolean = true,
         showSaveLocation: Boolean = true,
         showEncryption: Boolean = true,
@@ -474,6 +489,7 @@ object FlashSettingsMath {
         val rowTermGroups: List<List<String>> = when (section) {
             Section.APPEARANCE -> buildList {
                 add(themeRowTerms)
+                if (showAppIcon) add(appIconRowTerms(appIconLabels))
                 add(dynamicAccentRowTerms)
                 if (showHaptics) add(hapticsRowTerms)
                 add(launchAnimationRowTerms)
@@ -536,9 +552,15 @@ object FlashSettingsMath {
      * Identity (display name), save location, trusted peers and read-only values are never reset.
      * [FlashSettingsModel.windowsContextMenu] only counts where the host shows that row.
      */
-    fun isAtDefaults(model: FlashSettingsModel, showHaptics: Boolean = true): Boolean {
+    fun isAtDefaults(
+        model: FlashSettingsModel,
+        showHaptics: Boolean = true,
+        showAppIcon: Boolean = false,
+        selectedAppIconId: String = FlashLauncherIconPresets.DEFAULT_ID,
+    ): Boolean {
         val d = FlashSettingsModel()
         return model.themeMode == d.themeMode &&
+            (!showAppIcon || selectedAppIconId.equals(FlashLauncherIconPresets.DEFAULT_ID, ignoreCase = true)) &&
             model.dynamicAccent == d.dynamicAccent &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
@@ -662,6 +684,12 @@ fun FlashSettingsScreen(
     showSaveLocation: Boolean = onPickSaveLocation != null || !model.saveLocationLabel.isNullOrBlank(),
     showEncryption: Boolean = onOpenEncryption != null,
     showTrustedPeers: Boolean = onOpenTrustedPeers != null,
+    /** Selectable launcher icon presets (Android-only; empty hides the App Icon picker). */
+    appIcons: List<FlashLauncherIconOption> = emptyList(),
+    /** Currently active launcher icon preset ID (matches [FlashLauncherIconOption.id]). */
+    selectedAppIconId: String = FlashLauncherIconPresets.DEFAULT_ID,
+    /** Called when the user picks a different launcher icon. Null hides the App Icon picker. */
+    onSelectAppIcon: ((String) -> Unit)? = null,
 ) {
     var query by remember { mutableStateOf("") }
     var showRadioGateway by remember { mutableStateOf(false) }
@@ -723,6 +751,12 @@ fun FlashSettingsScreen(
                 val d = FlashSettingsModel()
                 // Only calls a setter whose value differs, so an untouched preference is never rewritten.
                 if (model.themeMode != d.themeMode) onThemeModeSelected(d.themeMode)
+                if (
+                    FlashSettingsMath.isAppIconPickerAvailable(appIcons, onSelectAppIcon != null) &&
+                    !selectedAppIconId.equals(FlashLauncherIconPresets.DEFAULT_ID, ignoreCase = true)
+                ) {
+                    onSelectAppIcon?.invoke(FlashLauncherIconPresets.DEFAULT_ID)
+                }
                 if (model.dynamicAccent != d.dynamicAccent) onDynamicAccentChanged(d.dynamicAccent)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
                     onHapticsChanged(d.hapticsEnabled)
@@ -837,6 +871,11 @@ fun FlashSettingsScreen(
         ?: model.orgTrustState?.let { FlashHubStatusMath.orgTrustBanner(it) }
     val showRelinkOffer = model.isEnterpriseEnrolled && model.hubRelinkableGroups > 0 && onRestoreHubGroups != null && onForgetHubGroups != null
     val showHapticsRow = showHapticsToggle && onHapticsChanged != null
+    val showAppIconRow = FlashSettingsMath.isAppIconPickerAvailable(
+        appIcons = appIcons,
+        hasSelectHandler = onSelectAppIcon != null,
+    )
+    val appIconLabels = remember(appIcons) { appIcons.map { it.label } }
     val showBatteryRow = showBatteryOptimization && onOpenBatterySettings != null
     val showEncryptionRow = showEncryption && onOpenEncryption != null
     val showTrustedPeersRow = showTrustedPeers
@@ -844,6 +883,8 @@ fun FlashSettingsScreen(
         query,
         FlashSettingsMath.Section.APPEARANCE,
         showHaptics = showHapticsRow,
+        showAppIcon = showAppIconRow,
+        appIconLabels = appIconLabels,
     )
     val showStorageSection = FlashSettingsMath.sectionVisible(
         query,
@@ -944,6 +985,14 @@ fun FlashSettingsScreen(
                         ThemeModeSegmented(
                             selected = model.themeMode,
                             onSelected = onThemeModeSelected,
+                        )
+                    }
+                    val appIconTerms = FlashSettingsMath.appIconRowTerms(appIconLabels)
+                    if (showAppIconRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *appIconTerms.toTypedArray())) SettingsCard {
+                        AppIconPicker(
+                            icons = appIcons,
+                            selectedId = selectedAppIconId,
+                            onSelected = onSelectAppIcon!!,
                         )
                     }
                     if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.dynamicAccentRowTerms.toTypedArray())) SwitchRow(
@@ -1312,7 +1361,12 @@ fun FlashSettingsScreen(
             item(key = "reset-defaults", contentType = "reset_defaults") {
                 StaggerIn(9) {
                     ResetDefaultsRow(
-                        enabled = !FlashSettingsMath.isAtDefaults(model, showHaptics = showHapticsRow),
+                        enabled = !FlashSettingsMath.isAtDefaults(
+                            model,
+                            showHaptics = showHapticsRow,
+                            showAppIcon = showAppIconRow,
+                            selectedAppIconId = selectedAppIconId,
+                        ),
                         onClick = { showResetConfirmation = true },
                     )
                 }
@@ -1592,6 +1646,140 @@ private fun ThemeModeSegmented(
 }
 
 private val SegmentTrackHeight = FlashDimensions.minTouchTarget
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun AppIconPicker(
+    icons: List<FlashLauncherIconOption>,
+    selectedId: String,
+    onSelected: (String) -> Unit,
+) {
+    val colors = FlashTheme.colors
+    val typography = FlashTheme.typography
+    val haptics = rememberFlashHaptics()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("app_icon_picker"),
+        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space2)) {
+            FlashText(
+                text = "App icon",
+                style = typography.bodyDefault,
+                color = colors.textPrimary,
+            )
+            FlashText(
+                text = "Choose the Flash icon shown on your home screen",
+                style = typography.metadataDefault,
+                color = colors.textSecondary,
+            )
+        }
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+            verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+        ) {
+            icons.forEach { icon ->
+                val isSelected = icon.id.equals(selectedId, ignoreCase = true)
+                val interactionSource = remember { MutableInteractionSource() }
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 68.dp)
+                        .heightIn(min = FlashDimensions.minTouchTarget)
+                        .flashPressScale(interactionSource)
+                        .clip(FlashShapes.button)
+                        .background(
+                            if (isSelected) {
+                                colors.accentFill.copy(alpha = 0.14f)
+                            } else {
+                                colors.backgroundSurfaceSubtle
+                            },
+                        )
+                        .border(
+                            width = if (isSelected) 2.dp else FlashDimensions.borderHairline,
+                            color = if (isSelected) colors.accentFill else colors.borderSubtle.copy(alpha = 0.5f),
+                            shape = FlashShapes.button,
+                        )
+                        .selectable(
+                            selected = isSelected,
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.RadioButton,
+                            onClick = {
+                                if (!isSelected) {
+                                    haptics(FlashHaptic.Tick)
+                                    onSelected(icon.id)
+                                }
+                            },
+                        )
+                        .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space8)
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "${icon.label} app icon"
+                            stateDescription = if (isSelected) "Selected" else "Not selected"
+                        }
+                        .testTag("app_icon_option_${icon.id}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(FlashSpacing.space4),
+                ) {
+                    AppIconPreviewBadge(icon = icon)
+                    FlashText(
+                        text = icon.label,
+                        style = if (isSelected) typography.captionEmphasis else typography.captionDefault,
+                        color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIconPreviewBadge(icon: FlashLauncherIconOption) {
+    val bgStart = Color(icon.backgroundStartArgb)
+    val bgEnd = Color(icon.backgroundEndArgb)
+    val boltStart = Color(icon.boltStartArgb)
+    val boltEnd = Color(icon.boltEndArgb)
+    Box(
+        modifier = Modifier
+            .size(FlashSpacing.space44)
+            .clip(FlashShapes.button)
+            .background(Brush.verticalGradient(listOf(bgStart, bgEnd)))
+            .border(
+                width = FlashDimensions.borderHairline,
+                color = Color.White.copy(alpha = 0.16f),
+                shape = FlashShapes.button,
+            )
+            .drawWithCache {
+                val scale = minOf(size.width, size.height) * 0.68f / 24f
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                fun px(x: Float): Float = cx + (x - 12f) * scale
+                fun py(y: Float): Float = cy + (y - 12f) * scale
+                val boltPath = Path().apply {
+                    moveTo(px(13.6f), py(2.2f))
+                    lineTo(px(4.2f), py(13.9f))
+                    lineTo(px(10.8f), py(13.9f))
+                    lineTo(px(9.4f), py(21.8f))
+                    lineTo(px(19.8f), py(9.7f))
+                    lineTo(px(13.2f), py(9.7f))
+                    close()
+                }
+                val boltBrush = Brush.linearGradient(
+                    colors = listOf(boltStart, boltEnd),
+                    start = Offset(px(4.2f), py(2.2f)),
+                    end = Offset(px(19.8f), py(21.8f)),
+                )
+                onDrawBehind {
+                    drawPath(path = boltPath, brush = boltBrush)
+                }
+            },
+    )
+}
 
 @Composable
 private fun PerformanceModeSegmented(

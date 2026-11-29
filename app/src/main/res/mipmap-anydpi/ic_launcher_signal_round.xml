@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- API 24-25 round fallback for Signal launcher icon. -->
+    <path android:pathData="M54,8 C79.41,8 100,28.59 100,54 C100,79.41 79.41,100 54,100 C28.59,100 8,79.41 8,54 C8,28.59 28.59,8 54,8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="8"
+                android:endX="54"
+                android:endY="100">
+                <item android:offset="0.0" android:color="#FF0B3D2E" />
+                <item android:offset="1.0" android:color="#FF06231B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <group
+        android:translateX="54"
+        android:translateY="54"
+        android:scaleX="2.9"
+        android:scaleY="2.9"
+        android:pivotX="0"
+        android:pivotY="0">
+        <group android:translateX="-12" android:translateY="-12">
+            <path android:pathData="M13.6,2.2 L4.2,13.9 L10.8,13.9 L9.4,21.8 L19.8,9.7 L13.2,9.7 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="linear"
+                        android:startX="4.2"
+                        android:startY="2.2"
+                        android:endX="19.8"
+                        android:endY="21.8">
+                        <item android:offset="0.0" android:color="#FFF0FDFA" />
+                        <item android:offset="0.5" android:color="#FF5EEAD4" />
+                        <item android:offset="1.0" android:color="#FF10B981" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+        </group>
+    </group>
+</vector>

@@ -161,6 +161,8 @@ import com.transfer.flash.pairing.PairingUiModel
 import com.transfer.flash.ui.calling.FlashCallScreen
 import com.transfer.flash.ui.calling.FlashCallShareHost
 import com.transfer.flash.ui.settings.FlashDisplayNameDialog
+import com.transfer.flash.ui.settings.FlashLauncherIconOption
+import com.transfer.flash.ui.settings.FlashLauncherIconPresets
 import com.transfer.flash.ui.settings.FlashSettingsModel
 import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.settings.FlashSettingsScreen
@@ -1158,6 +1160,18 @@ fun FlashApp(
     // Captured here (composable scope) so the non-composable lambda below can construct an
     // AndroidPreferencesIdentityStore when the display name changes.
     val settingsContext = LocalContext.current.applicationContext
+    val launcherIconController = remember(settingsContext) { FlashLauncherIconController(settingsContext) }
+    var activeAppIconId by remember(launcherIconController) { mutableStateOf(launcherIconController.currentIconId()) }
+    val onSelectAppIcon: (String) -> Unit = { iconId ->
+        val changed = launcherIconController.selectIcon(iconId)
+        activeAppIconId = launcherIconController.currentIconId()
+        if (changed) {
+            val label = launcherIconController.options.firstOrNull { it.id == activeAppIconId }?.label
+            if (label != null) {
+                Toast.makeText(settingsContext, "App icon set to $label", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val onSettingsChange: (FlashSettingsModel) -> Unit = { updated ->
         persistScope.launch {
             if (updated.themeMode != settings.themeMode) {
@@ -1239,6 +1253,9 @@ fun FlashApp(
                     engine = engine,
                     settings = settings,
                     onSettingsChange = onSettingsChange,
+                    appIcons = launcherIconController.options,
+                    selectedAppIconId = activeAppIconId,
+                    onSelectAppIcon = onSelectAppIcon,
                     chatWallpaper = chatWallpaper,
                     chatWallpaperCustom = chatWallpaperCustom,
                     onSetChatWallpaper = { wallpaper -> persistScope.launch { store.setChatWallpaper(wallpaper) } },
@@ -1306,6 +1323,9 @@ private fun FlashShell(
     engine: AppEngine,
     settings: FlashSettingsModel,
     onSettingsChange: (FlashSettingsModel) -> Unit,
+    appIcons: List<FlashLauncherIconOption> = emptyList(),
+    selectedAppIconId: String = FlashLauncherIconPresets.DEFAULT_ID,
+    onSelectAppIcon: ((String) -> Unit)? = null,
     chatWallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
     chatWallpaperCustom: String = FlashChatWallpaper.DefaultCustomColour,
     onSetChatWallpaper: ((FlashChatWallpaper) -> Unit)? = null,
@@ -3533,6 +3553,9 @@ private fun FlashShell(
             isEnrollingDevice = isEnrollingDevice,
             enrollDeviceError = enrollDeviceError,
             radioGatewayController = radioGatewayController,
+            appIcons = appIcons,
+            selectedAppIconId = selectedAppIconId,
+            onSelectAppIcon = onSelectAppIcon,
             modifier = Modifier.fillMaxSize(),
             listState = settingsScroll,
             bottomInset = tabBottomInset,
