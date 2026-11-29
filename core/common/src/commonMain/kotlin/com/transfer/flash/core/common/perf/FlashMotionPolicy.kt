@@ -10,14 +10,13 @@ package com.transfer.flash.core.common.perf
  * - the user's **motion preference**, which is an accessibility control;
  * - the **platform** accessibility setting (`ANIMATOR_DURATION_SCALE == 0` and friends).
  *
- * ## Why the tier wins
+ * ## Why constrained tiers win
  *
- * [FlashPerformanceMode.reduceMotion] is a floor: a device on [FlashPerformanceMode.LOW] or
- * [FlashPerformanceMode.MEDIUM] does not animate even if the user's motion preference says
- * "allow motion". That looks like the app overriding a user choice, and it would be, except that
- * the tier is *itself* the escape hatch — a user who wants animation on constrained hardware pins
- * the performance mode to [FlashPerformanceMode.HIGH], which is a truthful statement of intent
- * ("spend this device's cores on the UI") rather than a toggle that silently degrades calls too.
+ * [FlashPerformanceMode.reduceMotion] is a floor: a device on [FlashPerformanceMode.ULTRA_LOW] or
+ * [FlashPerformanceMode.LOW] does not animate even if the user's motion preference says
+ * "allow motion". On [FlashPerformanceMode.MEDIUM] and [FlashPerformanceMode.HIGH], lightweight
+ * GPU-composited motion follows the user's override or the platform setting, while heavy decorative
+ * chrome remains gated on [FlashPerformanceMode.minimalChrome] (`!= HIGH`).
  *
  * Making the motion toggle a second, partial escape hatch would give two controls with
  * overlapping authority and no obvious winner, which is how a setting screen becomes a bug

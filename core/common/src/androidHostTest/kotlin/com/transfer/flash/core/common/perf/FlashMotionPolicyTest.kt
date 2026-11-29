@@ -20,8 +20,16 @@ class FlashMotionPolicyTest {
     }
 
     @Test
+    fun medium_tier_allows_lightweight_motion_and_follows_user_or_platform() {
+        assertFalse(resolve(FlashPerformanceMode.MEDIUM, null, systemReduceMotion = false))
+        assertTrue(resolve(FlashPerformanceMode.MEDIUM, null, systemReduceMotion = true))
+        assertTrue(resolve(FlashPerformanceMode.MEDIUM, true, systemReduceMotion = false))
+        assertFalse(resolve(FlashPerformanceMode.MEDIUM, false, systemReduceMotion = true))
+    }
+
+    @Test
     fun constrained_tiers_never_animate_whatever_anyone_asks() {
-        listOf(FlashPerformanceMode.LOW, FlashPerformanceMode.MEDIUM).forEach { mode ->
+        listOf(FlashPerformanceMode.ULTRA_LOW, FlashPerformanceMode.LOW).forEach { mode ->
             assertTrue("$mode + allow-motion", resolve(mode, false, systemReduceMotion = false))
             assertTrue("$mode + platform off", resolve(mode, null, systemReduceMotion = false))
         }

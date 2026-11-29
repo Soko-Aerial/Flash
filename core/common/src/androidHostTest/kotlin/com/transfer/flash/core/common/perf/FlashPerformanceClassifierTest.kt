@@ -174,10 +174,16 @@ class FlashPerformanceClassifierTest {
     // ----------------------------------------------------------------- profile invariants
 
     @Test
-    fun only_high_animates() {
+    fun low_and_ultra_low_reduce_motion_while_medium_keeps_minimal_chrome() {
+        assertTrue(FlashPerformanceMode.ULTRA_LOW.reduceMotion)
         assertTrue(FlashPerformanceMode.LOW.reduceMotion)
-        assertTrue(FlashPerformanceMode.MEDIUM.reduceMotion)
+        assertFalse(FlashPerformanceMode.MEDIUM.reduceMotion)
         assertFalse(FlashPerformanceMode.HIGH.reduceMotion)
+
+        assertTrue(FlashPerformanceMode.ULTRA_LOW.minimalChrome)
+        assertTrue(FlashPerformanceMode.LOW.minimalChrome)
+        assertTrue(FlashPerformanceMode.MEDIUM.minimalChrome)
+        assertFalse(FlashPerformanceMode.HIGH.minimalChrome)
     }
 
     /** The field report's headline requirement: 540p at MEDIUM and below it at LOW. */

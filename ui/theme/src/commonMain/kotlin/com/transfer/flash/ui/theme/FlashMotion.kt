@@ -47,6 +47,12 @@ class FlashMotion internal constructor(
     val emphasisMillis: Int
         get() = if (reduceMotion) 0 else EmphasisMillis
 
+    val pressMillis: Int
+        get() = if (reduceMotion) 0 else PressMillis
+
+    val releaseMillis: Int
+        get() = if (reduceMotion) 0 else ReleaseMillis
+
     /** Header status, metadata, small state swaps. */
     fun statusCrossfade(): ContentTransform {
         if (reduceMotion) {
@@ -190,8 +196,8 @@ class FlashMotion internal constructor(
         }
         val baseSign = if (towardEnd) 1f else -1f
         val sign = if (isRtl) -baseSign else baseSign
-        return fadeIn(tween(normalMillis, easing = Decelerate)) +
-            slideInHorizontally(tween(normalMillis, easing = Standard)) { w -> (w * TabSlide * sign).toInt() }
+        return fadeIn(tween(slowMillis, easing = Decelerate)) +
+            slideInHorizontally(tween(slowMillis, easing = Standard)) { w -> (w * TabSlide * sign).toInt() }
     }
 
     fun tabExit(towardEnd: Boolean): ExitTransition = tabExit(towardEnd = towardEnd, isRtl = false)
@@ -203,7 +209,7 @@ class FlashMotion internal constructor(
         val baseSign = if (towardEnd) -1f else 1f
         val sign = if (isRtl) -baseSign else baseSign
         return fadeOut(tween(fastMillis, easing = Accelerate)) +
-            slideOutHorizontally(tween(normalMillis, easing = Accelerate)) { w -> (w * TabSlide * sign).toInt() }
+            slideOutHorizontally(tween(slowMillis, easing = Accelerate)) { w -> (w * TabSlide * sign).toInt() }
     }
 
     /** Full-window overlay (Dev Console) rising from the bottom edge. */
@@ -384,6 +390,22 @@ class FlashMotion internal constructor(
     fun <T> tweenNormalSpec(): androidx.compose.animation.core.TweenSpec<T> =
         tween(normalMillis, easing = Standard)
 
+    /** Fast press onset (BT-02: goes down faster than it comes back). */
+    fun <T> pressSpec(): FiniteAnimationSpec<T> =
+        if (reduceMotion) snap() else tween(pressMillis, easing = Decelerate)
+
+    /** Interruptible release return after press. */
+    fun <T> releaseSpec(): FiniteAnimationSpec<T> =
+        if (reduceMotion) {
+            snap()
+        } else {
+            tween(releaseMillis, easing = Decelerate)
+        }
+
+    /** Asymmetric press/release spec selector for pressed-state animations. */
+    fun <T> pressReleaseSpec(pressed: Boolean): FiniteAnimationSpec<T> =
+        if (pressed) pressSpec() else releaseSpec()
+
     /**
      * 0 → 1 entrance progress for the [index]-th item of a page that just came on screen, used
      * as alpha + a small rise inside `graphicsLayer { }` so the stagger costs a render pass and
@@ -414,8 +436,10 @@ class FlashMotion internal constructor(
     companion object {
         const val FastMillis = 120
         const val NormalMillis = 200
-        const val SlowMillis = 320
+        const val SlowMillis = 180
         const val EmphasisMillis = 400
+        const val PressMillis = 65
+        const val ReleaseMillis = 280
 
         /** Per-item delay of [rememberStaggerProgress], and how many items still get one. */
         const val StaggerStepMillis = 24

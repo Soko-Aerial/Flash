@@ -1,20 +1,36 @@
 package com.transfer.flash.ui.navigation
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.zIndex
+import com.transfer.flash.core.common.perf.UiScrollGovernor
+import com.transfer.flash.ui.theme.FlashMotion
 import com.transfer.flash.ui.theme.FlashTheme
 
 /** Top-level destinations of the Flash showcase app (UI-033). */
@@ -480,69 +496,465 @@ fun rememberFlashNavigationState(): FlashNavigationState =
     rememberSaveable(saver = FlashNavigationStateSaver) { FlashNavigationState() }
 
 /**
- * Screen-level transition host (UI-033) over foundation `AnimatedContent`, driven exclusively by
- * UI-037 motion tokens and by [FlashNavigationMath.transitionFor]:
+ * Bounded LRU key tracker for retaining recent conversation state (such as `LazyListState` inside
+ * a `SaveableStateHolder`) without unbounded memory growth.
+ */
+class FlashRecentKeyCache(
+    val maxEntries: Int = DEFAULT_MAX_RECENT_CONVERSATIONS,
+) {
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
+    private val order = ArrayDeque<String>()
+
+    /**
+     * Marks [key] as most-recently used and returns the oldest evicted key when capacity is
+     * exceeded, or null otherwise.
+     */
+    fun touch(key: String): String? {
+        order.remove(key)
+        order.addLast(key)
+        return if (order.size > maxEntries) order.removeFirst() else null
+    }
+
+    /** Removes [key] if present (e.g., when a conversation is deleted). */
+    fun remove(key: String): Boolean = order.remove(key)
+
+    /** Ordered oldest-to-newest snapshot for diagnostics and testing. */
+    fun snapshot(): List<String> = order.toList()
+
+    companion object {
+        const val DEFAULT_MAX_RECENT_CONVERSATIONS = 8
+    }
+}
+
+/** GPU-composited layer transform produced by [FlashScreenTransitionMath]. */
+data class FlashLayerTransform(
+    val translationXFraction: Float = 0f,
+    val alpha: Float = 1f,
+    val zIndex: Float = 0f,
+)
+
+/** Pure transition geometry and alpha math for [FlashAnimatedScreen] (unit-testable without Compose). */
+object FlashScreenTransitionMath {
+
+    fun layerTransform(
+        transition: FlashScreenTransition,
+        fraction: Float,
+        isIncoming: Boolean,
+        isRtl: Boolean,
+        reduceMotion: Boolean,
+    ): FlashLayerTransform {
+        val p = fraction.coerceIn(0f, 1f)
+        if (reduceMotion || transition == FlashScreenTransition.None) {
+            return if (isIncoming) {
+                FlashLayerTransform(translationXFraction = 0f, alpha = 1f, zIndex = 1f)
+            } else {
+                FlashLayerTransform(translationXFraction = 0f, alpha = 0f, zIndex = 0f)
+            }
+        }
+        val rtlSign = if (isRtl) -1f else 1f
+        return when (transition) {
+            FlashScreenTransition.Push -> {
+                if (isIncoming) {
+                    val easedSlide = FlashMotion.Standard.transform(p)
+                    val easedFade = FlashMotion.Decelerate.transform(p)
+                    FlashLayerTransform(
+                        translationXFraction = FlashMotion.ScreenSlide * rtlSign * (1f - easedSlide),
+                        alpha = easedFade,
+                        zIndex = 1f,
+                    )
+                } else {
+                    val easedExit = FlashMotion.Accelerate.transform(p)
+                    FlashLayerTransform(
+                        translationXFraction = -FlashMotion.ScreenSlide * rtlSign * easedExit,
+                        alpha = 1f - easedExit,
+                        zIndex = 0f,
+                    )
+                }
+            }
+            FlashScreenTransition.Pop -> {
+                if (isIncoming) {
+                    val easedSlide = FlashMotion.Standard.transform(p)
+                    val easedFade = FlashMotion.Decelerate.transform(p)
+                    FlashLayerTransform(
+                        translationXFraction = -FlashMotion.ScreenSlide * rtlSign * (1f - easedSlide),
+                        alpha = easedFade,
+                        zIndex = 0f,
+                    )
+                } else {
+                    val easedExit = FlashMotion.Accelerate.transform(p)
+                    FlashLayerTransform(
+                        translationXFraction = FlashMotion.ScreenSlide * rtlSign * easedExit,
+                        alpha = 1f - easedExit,
+                        zIndex = 1f,
+                    )
+                }
+            }
+            FlashScreenTransition.TabForward, FlashScreenTransition.TabBackward -> {
+                val dir = if (transition == FlashScreenTransition.TabForward) 1f else -1f
+                if (isIncoming) {
+                    val easedSlide = FlashMotion.Standard.transform(p)
+                    val easedFade = FlashMotion.Decelerate.transform(p)
+                    FlashLayerTransform(
+                        translationXFraction = FlashMotion.TabSlide * dir * rtlSign * (1f - easedSlide),
+                        alpha = easedFade,
+                        zIndex = 1f,
+                    )
+                } else {
+                    val easedSlide = FlashMotion.Accelerate.transform(p)
+                    val fadeP = (p / 0.67f).coerceIn(0f, 1f)
+                    val easedFade = FlashMotion.Accelerate.transform(fadeP)
+                    FlashLayerTransform(
+                        translationXFraction = -FlashMotion.TabSlide * dir * rtlSign * easedSlide,
+                        alpha = 1f - easedFade,
+                        zIndex = 0f,
+                    )
+                }
+            }
+            FlashScreenTransition.None -> FlashLayerTransform(0f, if (isIncoming) 1f else 0f, 0f)
+        }
+    }
+
+    fun predictiveBackTransform(
+        backProgress: Float,
+        isForeground: Boolean,
+        isRtl: Boolean,
+        reduceMotion: Boolean,
+    ): FlashLayerTransform {
+        val p = backProgress.coerceIn(0f, 1f)
+        if (reduceMotion || p <= 0f) {
+            return if (isForeground) {
+                FlashLayerTransform(translationXFraction = 0f, alpha = 1f, zIndex = 1f)
+            } else {
+                FlashLayerTransform(translationXFraction = 0f, alpha = 0f, zIndex = 0f)
+            }
+        }
+        val rtlSign = if (isRtl) -1f else 1f
+        return if (isForeground) {
+            FlashLayerTransform(
+                translationXFraction = FlashMotion.ScreenSlide * rtlSign * p,
+                alpha = (1f - 0.18f * p).coerceIn(0f, 1f),
+                zIndex = 1f,
+            )
+        } else {
+            FlashLayerTransform(
+                translationXFraction = -FlashMotion.ScreenSlide * 0.4f * rtlSign * (1f - p),
+                alpha = (0.75f + 0.25f * p).coerceIn(0f, 1f),
+                zIndex = 0f,
+            )
+        }
+    }
+}
+
+private fun Modifier.flashScreenLayer(
+    ultraLowUi: Boolean,
+    transformProvider: () -> FlashLayerTransform,
+): Modifier = if (ultraLowUi) {
+    this
+} else {
+    this.graphicsLayer {
+        val t = transformProvider()
+        translationX = size.width * t.translationXFraction
+        alpha = t.alpha
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+    }
+}
+
+private fun Modifier.flashInactiveIsolation(isolated: Boolean): Modifier =
+    if (!isolated) {
+        this
+    } else {
+        this
+            .semantics { hideFromAccessibility() }
+            .focusProperties { canFocus = false }
+    }
+
+/**
+ * Screen-level transition host (UI-033 / P1-2) that keeps visited root tabs alive in memory
+ * instead of tearing down outgoing tabs on every switch, while playing GPU-composited slide/fade
+ * transitions driven by UI-037 motion tokens and [FlashNavigationMath.transitionFor].
  *
- * - Push (→ Conversation): incoming slides in from the trailing edge, above the outgoing screen.
- * - Pop (Conversation →): mirrored, and the *outgoing* screen rides on top as it leaves.
- * - Tab hop: short lateral slide in the direction of the tab-index delta, like a pager.
- *
- * `sizeTransform = null` because every page fills the window — animating the container size would
- * only add a needless relayout per frame.
+ * - Visited root tabs stay mounted in retained slots with [SaveableStateProvider], lifecycle
+ *   pausing when inactive ([FlashRetainedSlotLifecycle]), zero layout/draw cost when settled off
+ *   screen, and accessibility/focus isolation (`hideFromAccessibility` + `canFocus = false`).
+ * - Non-tab pushed screens (e.g. Conversation) ride above the tab layer without disposing the
+ *   underlying tabs and support optional interactive [predictiveBackProgress] previewing
+ *   [backPreviewState].
  */
 @Composable
 fun FlashAnimatedScreen(
     targetState: FlashBackStackState,
     modifier: Modifier = Modifier,
     hubEnrolled: Boolean = false,
+    backPreviewState: FlashBackStackState? = null,
+    predictiveBackProgress: Float = 0f,
     content: @Composable (FlashBackStackState) -> Unit,
 ) {
     val motion = FlashTheme.motion
+    val ultraLowUi = FlashTheme.ultraLowUi
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val saveableStateHolder = rememberSaveableStateHolder()
-    AnimatedContent(
-        targetState = targetState,
-        modifier = modifier,
-        transitionSpec = {
-            when (FlashNavigationMath.transitionFor(initialState, targetState, hubEnrolled)) {
-                FlashScreenTransition.Push -> ContentTransform(
-                    targetContentEnter = motion.screenPushEnter(isRtl = isRtl),
-                    initialContentExit = motion.screenPushExit(isRtl = isRtl),
-                    targetContentZIndex = 1f,
-                    sizeTransform = null,
-                )
-                FlashScreenTransition.Pop -> ContentTransform(
-                    targetContentEnter = motion.screenPopEnter(isRtl = isRtl),
-                    initialContentExit = motion.screenPopExit(isRtl = isRtl),
-                    targetContentZIndex = 0f,
-                    sizeTransform = null,
-                )
-                FlashScreenTransition.TabForward -> ContentTransform(
-                    targetContentEnter = motion.tabEnter(towardEnd = true, isRtl = isRtl),
-                    initialContentExit = motion.tabExit(towardEnd = true, isRtl = isRtl),
-                    sizeTransform = null,
-                )
-                FlashScreenTransition.TabBackward -> ContentTransform(
-                    targetContentEnter = motion.tabEnter(towardEnd = false, isRtl = isRtl),
-                    initialContentExit = motion.tabExit(towardEnd = false, isRtl = isRtl),
-                    sizeTransform = null,
-                )
-                FlashScreenTransition.None -> ContentTransform(
-                    targetContentEnter = EnterTransition.None,
-                    initialContentExit = ExitTransition.None,
-                    sizeTransform = null,
-                )
-            }
-        },
-        label = "flashNavigation",
-    ) { page ->
-        // AnimatedContent discards the page it leaves, and `rememberSaveable` state (the Hub's open announcement, search,
-        // People filter, list scroll) goes with it. A tab page therefore keeps its saveable state under its destination.
-        // A conversation is deliberately NOT kept: it must open fresh, not with the last visit's composer or search.
-        if (page.destination == FlashDestination.Conversation) {
-            content(page)
+
+    var previousTarget by remember { mutableStateOf(targetState) }
+    var animatingTarget by remember { mutableStateOf(targetState) }
+    val progress = remember { Animatable(1f) }
+    var lastDragProgress by remember { mutableFloatStateOf(0f) }
+
+    val clampedDrag = predictiveBackProgress.coerceIn(0f, 1f)
+    if (clampedDrag > 0f && !motion.reduceMotion) {
+        lastDragProgress = clampedDrag
+    }
+
+    val pendingTransition = remember(previousTarget, targetState, hubEnrolled) {
+        FlashNavigationMath.transitionFor(previousTarget, targetState, hubEnrolled)
+    }
+    val hasActiveTransition = previousTarget != targetState &&
+        !motion.reduceMotion &&
+        pendingTransition != FlashScreenTransition.None
+
+    val startPForPending = remember(targetState, pendingTransition) {
+        if (pendingTransition == FlashScreenTransition.Pop && lastDragProgress > 0f) {
+            lastDragProgress.coerceIn(0f, 0.95f)
         } else {
-            saveableStateHolder.SaveableStateProvider(page.destination.name) { content(page) }
+            0f
+        }
+    }
+
+    LaunchedEffect(targetState, hubEnrolled, motion.reduceMotion) {
+        if (targetState == previousTarget) return@LaunchedEffect
+        val transition = FlashNavigationMath.transitionFor(previousTarget, targetState, hubEnrolled)
+        if (motion.reduceMotion || transition == FlashScreenTransition.None) {
+            previousTarget = targetState
+            animatingTarget = targetState
+            lastDragProgress = 0f
+            progress.snapTo(1f)
+            UiScrollGovernor.onTransitionChanged(false)
+            return@LaunchedEffect
+        }
+        val startP = startPForPending
+        lastDragProgress = 0f
+        val remainingDuration = ((1f - startP) * motion.slowMillis).toInt().coerceAtLeast(1)
+        UiScrollGovernor.onTransitionChanged(true)
+        try {
+            progress.snapTo(startP)
+            animatingTarget = targetState
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = remainingDuration, easing = LinearEasing),
+            )
+            previousTarget = targetState
+        } finally {
+            previousTarget = targetState
+            animatingTarget = targetState
+            UiScrollGovernor.onTransitionChanged(false)
+        }
+    }
+
+    val draggingBack = !hasActiveTransition &&
+        clampedDrag > 0f &&
+        !motion.reduceMotion &&
+        backPreviewState != null &&
+        backPreviewState != targetState
+
+    LaunchedEffect(draggingBack) {
+        if (draggingBack) {
+            UiScrollGovernor.onTransitionChanged(true)
+        } else if (!hasActiveTransition) {
+            UiScrollGovernor.onTransitionChanged(false)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { UiScrollGovernor.onTransitionChanged(false) }
+    }
+
+    val tabOrder = remember(hubEnrolled) { FlashNavigationMath.tabOrder(hubEnrolled) }
+    val tabSet = remember(tabOrder) { tabOrder.toSet() }
+
+    var retainedTabs by remember {
+        mutableStateOf(
+            if (targetState.destination in tabSet) setOf(targetState.destination) else emptySet(),
+        )
+    }
+
+    val outgoingState = if (hasActiveTransition) previousTarget else null
+    val previewEntry = if (draggingBack) backPreviewState else null
+
+    val effectiveRetainedTabs = remember(
+        retainedTabs,
+        tabSet,
+        targetState.destination,
+        outgoingState?.destination,
+        previewEntry?.destination,
+    ) {
+        buildSet {
+            addAll(retainedTabs.intersect(tabSet))
+            if (targetState.destination in tabSet) add(targetState.destination)
+            outgoingState?.destination?.let { if (it in tabSet) add(it) }
+            previewEntry?.destination?.let { if (it in tabSet) add(it) }
+        }
+    }
+    SideEffect {
+        if (retainedTabs != effectiveRetainedTabs) {
+            retainedTabs = effectiveRetainedTabs
+        }
+    }
+
+    fun currentFraction(): Float =
+        if (animatingTarget == targetState) progress.value else startPForPending
+
+    Box(modifier = modifier) {
+        // 1. Retained root tab slots — stay alive in composition memory across switches and pushes.
+        tabOrder.forEach { tab ->
+            if (tab !in effectiveRetainedTabs) return@forEach
+            key(tab) {
+                val isIncoming = targetState.destination == tab
+                val isOutgoing = outgoingState?.destination == tab
+                val isBackPreview = previewEntry?.destination == tab
+                val isVisible = isIncoming || isOutgoing || isBackPreview
+                val isActiveTarget = isIncoming && !hasActiveTransition && !draggingBack
+
+                val slotEntry = when {
+                    isIncoming -> targetState
+                    isOutgoing -> outgoingState!!
+                    isBackPreview -> previewEntry!!
+                    else -> FlashBackStackState(tab)
+                }
+
+                val slotZIndex = when {
+                    isVisible && hasActiveTransition -> FlashScreenTransitionMath.layerTransform(
+                        transition = pendingTransition,
+                        fraction = currentFraction(),
+                        isIncoming = isIncoming,
+                        isRtl = isRtl,
+                        reduceMotion = motion.reduceMotion,
+                    ).zIndex
+                    isVisible && draggingBack -> FlashScreenTransitionMath.predictiveBackTransform(
+                        backProgress = clampedDrag,
+                        isForeground = isIncoming,
+                        isRtl = isRtl,
+                        reduceMotion = motion.reduceMotion,
+                    ).zIndex
+                    isIncoming -> 1f
+                    else -> 0f
+                }
+
+                val slotModifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(slotZIndex)
+                    .then(
+                        if (!isVisible) {
+                            Modifier.layout { _, _ -> layout(0, 0) {} }
+                        } else if (hasActiveTransition) {
+                            Modifier.flashScreenLayer(ultraLowUi) {
+                                FlashScreenTransitionMath.layerTransform(
+                                    transition = pendingTransition,
+                                    fraction = currentFraction(),
+                                    isIncoming = isIncoming,
+                                    isRtl = isRtl,
+                                    reduceMotion = motion.reduceMotion,
+                                )
+                            }
+                        } else if (draggingBack) {
+                            Modifier.flashScreenLayer(ultraLowUi) {
+                                FlashScreenTransitionMath.predictiveBackTransform(
+                                    backProgress = clampedDrag,
+                                    isForeground = isIncoming,
+                                    isRtl = isRtl,
+                                    reduceMotion = motion.reduceMotion,
+                                )
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .flashInactiveIsolation(isolated = !isActiveTarget)
+
+                Box(modifier = slotModifier) {
+                    FlashRetainedSlotLifecycle(active = isIncoming) {
+                        saveableStateHolder.SaveableStateProvider(tab.name) {
+                            content(slotEntry)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Non-tab pushed screens (e.g. Conversation, or Transfers when enrolled).
+        val pushedEntries = remember(targetState, outgoingState, previewEntry, tabSet) {
+            buildList {
+                if (outgoingState != null && outgoingState.destination !in tabSet) {
+                    add(outgoingState to false)
+                }
+                if (previewEntry != null && previewEntry.destination !in tabSet && previewEntry != targetState) {
+                    add(previewEntry to false)
+                }
+                if (targetState.destination !in tabSet) {
+                    add(targetState to true)
+                }
+            }
+        }
+
+        pushedEntries.forEach { (entry, isTarget) ->
+            val slotKey = "${entry.destination.name}|${entry.conversationId ?: ""}"
+            key(slotKey) {
+                val isIncoming = isTarget
+                val isActiveTarget = isIncoming && !hasActiveTransition && !draggingBack
+                val slotZIndex = when {
+                    hasActiveTransition -> FlashScreenTransitionMath.layerTransform(
+                        transition = pendingTransition,
+                        fraction = currentFraction(),
+                        isIncoming = isIncoming,
+                        isRtl = isRtl,
+                        reduceMotion = motion.reduceMotion,
+                    ).zIndex
+                    draggingBack -> FlashScreenTransitionMath.predictiveBackTransform(
+                        backProgress = clampedDrag,
+                        isForeground = isIncoming,
+                        isRtl = isRtl,
+                        reduceMotion = motion.reduceMotion,
+                    ).zIndex
+                    isIncoming -> 1f
+                    else -> 0f
+                }
+
+                val pushedModifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(slotZIndex)
+                    .then(
+                        if (hasActiveTransition) {
+                            Modifier.flashScreenLayer(ultraLowUi) {
+                                FlashScreenTransitionMath.layerTransform(
+                                    transition = pendingTransition,
+                                    fraction = currentFraction(),
+                                    isIncoming = isIncoming,
+                                    isRtl = isRtl,
+                                    reduceMotion = motion.reduceMotion,
+                                )
+                            }
+                        } else if (draggingBack) {
+                            Modifier.flashScreenLayer(ultraLowUi) {
+                                FlashScreenTransitionMath.predictiveBackTransform(
+                                    backProgress = clampedDrag,
+                                    isForeground = isIncoming,
+                                    isRtl = isRtl,
+                                    reduceMotion = motion.reduceMotion,
+                                )
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .flashInactiveIsolation(isolated = !isActiveTarget)
+
+                Box(modifier = pushedModifier) {
+                    FlashRetainedSlotLifecycle(active = isIncoming) {
+                        content(entry)
+                    }
+                }
+            }
         }
     }
 }

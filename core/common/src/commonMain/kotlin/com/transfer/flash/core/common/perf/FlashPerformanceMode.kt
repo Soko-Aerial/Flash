@@ -25,13 +25,12 @@ package com.transfer.flash.core.common.perf
  * governor's job (`CallQualityGovernor`), which operates *inside* the envelope a tier defines.
  * Keeping the two separate is what stops a device from oscillating between two control loops.
  *
- * ## Why [LOW] and [MEDIUM] share the UI treatment
+ * ## Why [ULTRA_LOW] and [LOW] share reduced-motion UI treatment, while [MEDIUM] allows light transitions
  *
- * Both disable animation outright (see [reduceMotion]). The threshold for "can this device
- * animate" is far higher than the threshold for "can this device encode video": a 2.4 GHz
- * handset that manages 540p perfectly well still drops frames scrolling a message list,
- * because Compose animation and the encoder want the same cores. So the UI tiering is binary
- * where the media tiering is graded.
+ * [ULTRA_LOW] and [LOW] disable animation outright (see [reduceMotion]). On [MEDIUM] hardware,
+ * lightweight GPU-composited slides and fades are enabled (`reduceMotion == false`), while costly
+ * decorative chrome (drop-shadows, blur layers, gradient washes, staggered list entry) stays
+ * disabled via [minimalChrome] (`this != HIGH`) so composition and fill-rate remain bounded.
  *
  * Pure Kotlin, no platform types: this is `commonMain` so `:ui:theme`, `:core:calling` and
  * `:core:network` can all speak the same vocabulary without depending on each other.
@@ -52,9 +51,9 @@ public enum class FlashPerformanceMode {
     LOW,
 
     /**
-     * Mid-range and older flagship hardware. Animation still off — the cores are needed
-     * elsewhere — but media is only capped, not stripped: 540p at 24 fps and ordinary 20 ms
-     * voice packets.
+     * Mid-range and older flagship hardware. Lightweight GPU-composited slides/fades are allowed
+     * (`reduceMotion == false`), while heavy decorative chrome stays off (`minimalChrome == true`)
+     * and media is capped at 540p @ 24 fps with ordinary 20 ms voice packets.
      */
     MEDIUM,
 
@@ -72,8 +71,11 @@ public enum class FlashPerformanceMode {
      * Whether the UI must render without animation — the same switch the accessibility
      * reduce-motion setting drives, reused rather than duplicated so all existing
      * `FlashMotion` consumers are covered at once.
+     *
+     * [ULTRA_LOW] and [LOW] force reduced motion; [MEDIUM] and [HIGH] allow lightweight
+     * GPU-composited transitions unless disabled by user or platform preference.
      */
-    public val reduceMotion: Boolean get() = this != HIGH
+    public val reduceMotion: Boolean get() = this == LOW || this == ULTRA_LOW
 
     /**
      * Whether to drop decorative-but-costly chrome beyond animation: gradient washes, blur

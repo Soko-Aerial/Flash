@@ -473,4 +473,91 @@ class FlashNavigationLogicTest {
         assertEquals("conv-1", legacy?.conversationId)
         assertNull(legacy?.targetMessageId)
     }
+
+    @Test
+    fun `recent key cache bounds entries in LRU order and supports removal`() {
+        val cache = FlashRecentKeyCache(maxEntries = 3)
+        assertNull(cache.touch("conv-1"))
+        assertNull(cache.touch("conv-2"))
+        assertNull(cache.touch("conv-3"))
+        assertEquals(listOf("conv-1", "conv-2", "conv-3"), cache.snapshot())
+
+        // Touching conv-1 promotes it to MRU so conv-2 becomes the LRU victim.
+        assertNull(cache.touch("conv-1"))
+        assertEquals("conv-2", cache.touch("conv-4"))
+        assertEquals(listOf("conv-3", "conv-1", "conv-4"), cache.snapshot())
+
+        assertTrue(cache.remove("conv-1"))
+        assertFalse(cache.remove("conv-1"))
+        assertEquals(listOf("conv-3", "conv-4"), cache.snapshot())
+    }
+
+    @Test
+    fun `transition math computes push, pop, tab, reduceMotion, and predictiveBack layers`() {
+        val pushInStart = FlashScreenTransitionMath.layerTransform(
+            FlashScreenTransition.Push,
+            fraction = 0f,
+            isIncoming = true,
+            isRtl = false,
+            reduceMotion = false,
+        )
+        assertTrue(pushInStart.translationXFraction > 0f)
+        assertEquals(0f, pushInStart.alpha, 0.001f)
+        assertEquals(1f, pushInStart.zIndex)
+
+        val pushInEnd = FlashScreenTransitionMath.layerTransform(
+            FlashScreenTransition.Push,
+            fraction = 1f,
+            isIncoming = true,
+            isRtl = false,
+            reduceMotion = false,
+        )
+        assertEquals(0f, pushInEnd.translationXFraction, 0.001f)
+        assertEquals(1f, pushInEnd.alpha, 0.001f)
+
+        val popOutMid = FlashScreenTransitionMath.layerTransform(
+            FlashScreenTransition.Pop,
+            fraction = 0.5f,
+            isIncoming = false,
+            isRtl = false,
+            reduceMotion = false,
+        )
+        assertTrue(popOutMid.translationXFraction > 0f)
+        assertEquals(1f, popOutMid.zIndex)
+
+        val rtlPushStart = FlashScreenTransitionMath.layerTransform(
+            FlashScreenTransition.Push,
+            fraction = 0f,
+            isIncoming = true,
+            isRtl = true,
+            reduceMotion = false,
+        )
+        assertTrue(rtlPushStart.translationXFraction < 0f)
+
+        val reduced = FlashScreenTransitionMath.layerTransform(
+            FlashScreenTransition.Push,
+            fraction = 0.25f,
+            isIncoming = true,
+            isRtl = false,
+            reduceMotion = true,
+        )
+        assertEquals(0f, reduced.translationXFraction)
+        assertEquals(1f, reduced.alpha)
+
+        val backFg = FlashScreenTransitionMath.predictiveBackTransform(
+            backProgress = 0.5f,
+            isForeground = true,
+            isRtl = false,
+            reduceMotion = false,
+        )
+        val backBg = FlashScreenTransitionMath.predictiveBackTransform(
+            backProgress = 0.5f,
+            isForeground = false,
+            isRtl = false,
+            reduceMotion = false,
+        )
+        assertTrue(backFg.translationXFraction > 0f)
+        assertTrue(backBg.translationXFraction < 0f)
+        assertTrue(backFg.zIndex > backBg.zIndex)
+    }
 }
