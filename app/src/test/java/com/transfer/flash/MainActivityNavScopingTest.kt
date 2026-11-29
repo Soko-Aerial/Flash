@@ -82,4 +82,17 @@ class MainActivityNavScopingTest {
         assertTrue(nearbyBlock.contains("LaunchedEffect(nearbyActive, networkRefresh, lifecycle)"))
         assertTrue(nearbyBlock.contains("if (!nearbyActive) return@LaunchedEffect"))
     }
+
+    @Test
+    fun `MainActivity wires conversationId and loadMoreHistory into FlashConversationScreen`() {
+        val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
+        val convEntryBlock = main.substringAfter("val conversationScreenForEntry:")
+            .substringBefore("val conversationScreenContent:")
+        assertTrue(convEntryBlock.contains("val loadMoreHistory = remember(chatRepository, conversationId)"))
+        assertTrue(convEntryBlock.contains("chatRepository.loadMoreHistory("))
+
+        val convCallBlock = convEntryBlock.substringAfter("FlashConversationScreen(")
+        assertTrue(convCallBlock.contains("conversationId = conversationId"))
+        assertTrue(convCallBlock.contains("onLoadMoreHistory = loadMoreHistory"))
+    }
 }

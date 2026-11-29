@@ -3017,6 +3017,11 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     val desktopRecentChatRecipients = remember(recentChatItems) {
         buildDesktopRecentChatRecipients(recentChatItems)
     }
+    val loadMoreHistory = remember(chatRepository, convId) {
+        convId?.let { cid ->
+            { chatRepository.loadMoreHistory(cid) }
+        }
+    }
 
     FlashConversationScreen(
         state = conversationState,
@@ -3465,6 +3470,7 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         connectionTransport = conversationState.header.transport,
         onFindDevicesClick = args.onFindDevicesClick,
         localDeviceId = engine.localDeviceId,
+        onLoadMoreHistory = loadMoreHistory,
     )
 }
 

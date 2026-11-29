@@ -2207,6 +2207,11 @@ private fun FlashShell(
         // The chat this composition belongs to: the draft is saved under it when the screen leaves, after Back has already
         // closed the repository's active conversation (or, in two-pane, after the next chat was opened).
         val draftOwnerId = conversationId ?: selectedChatConversationId
+        val loadMoreHistory = remember(chatRepository, conversationId) {
+            conversationId?.let { cid ->
+                { chatRepository.loadMoreHistory(cid) }
+            }
+        }
         conversationStateHolder.SaveableStateProvider(convKey) {
         FlashConversationScreen(
             state = conversationState,
@@ -2761,6 +2766,7 @@ private fun FlashShell(
             } ?: conversationState.header.transport,
             onFindDevicesClick = { nav.selectTab(FlashDestination.NearbyDevices) },
             localDeviceId = engine.localDeviceId.takeIf { it.isNotBlank() },
+            onLoadMoreHistory = loadMoreHistory,
         )
         }
     }

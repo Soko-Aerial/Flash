@@ -152,4 +152,20 @@ class DesktopRetainedTabsTest {
         assertTrue(shell.contains("movableContentOf<DesktopListPaneArgs>"))
         assertTrue(shell.contains("DisposableEffect(engine, isActive)"))
     }
+
+    @Test
+    fun `DesktopShell wires conversationId and loadMoreHistory into FlashConversationScreen`() {
+        val base = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+            .first { File(it, "desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt").isFile }
+        val shell = File(base, "desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt").readText()
+        val convPaneBlock = shell.substringAfter("private fun DesktopConversationPane(")
+            .substringBefore("private fun DesktopTransfersTabPane(")
+
+        assertTrue(convPaneBlock.contains("val loadMoreHistory = remember(chatRepository, convId)"))
+        assertTrue(convPaneBlock.contains("chatRepository.loadMoreHistory("))
+
+        val convCallBlock = convPaneBlock.substringAfter("FlashConversationScreen(")
+        assertTrue(convCallBlock.contains("conversationId = convId"))
+        assertTrue(convCallBlock.contains("onLoadMoreHistory = loadMoreHistory"))
+    }
 }
