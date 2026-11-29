@@ -11,7 +11,9 @@ import com.transfer.flash.core.persistence.db.entity.ReadCursorEntity
 import com.transfer.flash.core.persistence.db.entity.ReceiptEntity
 import com.transfer.flash.core.persistence.db.entity.TransferChunkEntity
 import com.transfer.flash.core.persistence.db.entity.TransferEntity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -527,5 +529,13 @@ class FlashDatabaseInvariantTest {
         // Direct rows keep null provenance.
         dao.upsert(ConversationEntity(id = "peer-1", title = "Alex", isGroup = false))
         assertNull(dao.get("peer-1")!!.groupCreatedBy)
+    }
+
+    @Test
+    fun openedDatabaseEnablesSecureDeletePragma() = runBlocking(Dispatchers.IO) {
+        db.openHelper.writableDatabase.query("PRAGMA secure_delete;").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
+        }
     }
 }

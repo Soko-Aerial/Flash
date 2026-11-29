@@ -1,5 +1,7 @@
 package com.transfer.flash.core.persistence.db
 
+import androidx.room.useReaderConnection
+import androidx.room.useWriterConnection
 import com.transfer.flash.core.persistence.db.entity.ConversationEntity
 import com.transfer.flash.core.persistence.db.entity.TrustedPeerEntity
 import java.io.File
@@ -102,6 +104,43 @@ class FlashDatabaseOpenSeamTest {
         dao.upsert(conversation("c1", "One"))
         dao.upsert(conversation("c1", "Two"))
         assertEquals("Two", dao.get("c1")!!.title)
+    }
+
+    @Test
+    fun `opened encrypted connections enable PRAGMA secure_delete`() = runBlocking {
+        val file = tempDatabaseFile()
+        open = openEncryptedFlashDatabase(file, KEY)
+        val db = open!!
+
+        val writerSecureDelete = db.useWriterConnection { writer ->
+            writer.usePrepared("PRAGMA secure_delete") { stmt ->
+                assertTrue(stmt.step(), "PRAGMA secure_delete should return a row on writer")
+                stmt.getLong(0)
+            }
+        }
+        assertEquals(1L, writerSecureDelete, "writer connection must have secure_delete = ON")
+
+        val readerSecureDelete = db.useReaderConnection { reader ->
+            reader.usePrepared("PRAGMA secure_delete") { stmt ->
+                assertTrue(stmt.step(), "PRAGMA secure_delete should return a row on reader")
+                stmt.getLong(0)
+            }
+        }
+        assertEquals(1L, readerSecureDelete, "reader connection must have secure_delete = ON")
+    }
+
+    @Test
+    fun `every connection opened by JdbcCipherSQLiteDriver enables PRAGMA secure_delete`() {
+        val file = tempDatabaseFile()
+        val driver = JdbcCipherSQLiteDriver(KEY)
+        repeat(2) { index ->
+            driver.open(file.absolutePath).use { conn ->
+                conn.prepare("PRAGMA secure_delete").use { stmt ->
+                    assertTrue(stmt.step(), "PRAGMA secure_delete should return a row on connection #$index")
+                    assertEquals(1L, stmt.getLong(0), "connection #$index must have secure_delete = ON")
+                }
+            }
+        }
     }
 
     private fun conversation(id: String, title: String) = ConversationEntity(

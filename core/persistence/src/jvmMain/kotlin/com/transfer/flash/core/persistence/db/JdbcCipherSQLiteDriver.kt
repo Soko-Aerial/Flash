@@ -62,15 +62,31 @@ internal class JdbcCipherSQLiteDriver(
         // `withKey` is the fork's cipher-key entry point; the default cipher (ChaCha20) is applied
         // when none is named, and naming one is not required for a per-device store that nothing
         // else has to read.
-        // OPT-O06-04: Default SQLite JDBC driver to WAL, synchronous=NORMAL, and bounded cache.
+        // OPT-O06-04: Default SQLite JDBC driver to WAL, synchronous=NORMAL, bounded cache, and
+        // P0-4 secure_delete=ON so deleted pages are zeroed immediately on every pooled connection.
         val properties = SQLiteMCConfig.Builder().withKey(key).build().toProperties().apply {
             setProperty("journal_mode", "WAL")
             setProperty("synchronous", "NORMAL")
             setProperty("busy_timeout", "5000")
             setProperty("temp_store", "MEMORY")
             setProperty("cache_size", "-4096")
+            setProperty("secure_delete", "true")
         }
         val connection = DriverManager.getConnection(url, properties)
+        try {
+            // PRAGMA secure_delete is per-connection (not persisted in the DB header), and Room's
+            // KMP connection pool opens separate writer and reader connections via driver.open()
+            // without re-running RoomDatabase.Callback.onOpen. Execute explicitly after unlock so
+            // every connection in the pool guarantees secure_delete = ON.
+            connection.createStatement().use { stmt ->
+                if (stmt.execute("PRAGMA secure_delete = ON;")) {
+                    stmt.resultSet?.close()
+                }
+            }
+        } catch (e: Throwable) {
+            runCatching { connection.close() }
+            throw e
+        }
         return JdbcCipherConnection(connection)
     }
 

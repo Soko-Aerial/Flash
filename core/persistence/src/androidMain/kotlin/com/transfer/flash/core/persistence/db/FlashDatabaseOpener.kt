@@ -13,6 +13,8 @@ import com.transfer.flash.core.common.perf.FlashPerformanceClassifier
 import com.transfer.flash.core.common.perf.MemoryGovernor
 import com.transfer.flash.core.common.perf.MemoryTrimLevel
 import com.transfer.flash.core.common.perf.MemoryTrimListener
+import net.zetetic.database.sqlcipher.SQLiteConnection
+import net.zetetic.database.sqlcipher.SQLiteDatabaseHook
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 /**
@@ -48,7 +50,25 @@ public object FlashDatabaseOpener {
         vararg migrations: Migration,
     ): FlashDatabase {
         System.loadLibrary("sqlcipher")
-        val openHelperFactory = SupportOpenHelperFactory(passphraseProvider.passphrase())
+        val databaseHook = object : SQLiteDatabaseHook {
+            override fun preKey(connection: SQLiteConnection) = Unit
+
+            override fun postKey(connection: SQLiteConnection) {
+                // PRAGMA secure_delete is per-connection (not persisted in the DB header), so
+                // setting it in postKey applies to every connection opened by SQLCipher's
+                // connection pool (primary writer and WAL readers) right after PRAGMA key unlock.
+                try {
+                    connection.executeForLong("PRAGMA secure_delete = ON;", null, null)
+                } catch (e: Throwable) {
+                    FlashLog.w("DATABASE", "Failed to set SQLite pragma 'PRAGMA secure_delete = ON;' in postKey: ${e.message}")
+                }
+            }
+        }
+        val openHelperFactory = SupportOpenHelperFactory(
+            passphraseProvider.passphrase(),
+            databaseHook,
+            false,
+        )
         val mode = FlashPerformanceClassifier.classify(AndroidDeviceProfile.read(context.applicationContext)).mode
         val cacheSizeKb = mode.transfer.sqliteCacheSizeKb
         val trim = DatabaseTrimRegistration()
@@ -142,6 +162,7 @@ public object FlashDatabaseOpener {
 
     private fun applyPragmas(db: SupportSQLiteDatabase, cacheSizeKb: Int, modeKey: String) {
         val pragmas = listOf(
+            "PRAGMA secure_delete = ON;",
             "PRAGMA cache_size = -$cacheSizeKb;",
             "PRAGMA synchronous = NORMAL;",
             "PRAGMA temp_store = MEMORY;",
@@ -150,8 +171,8 @@ public object FlashDatabaseOpener {
         )
         for (pragma in pragmas) {
             try {
-                // Statements that return a result row (e.g. wal_autocheckpoint) throw
-                // IllegalArgumentException on Android when executed with execSQL.
+                // Statements that return a result row (e.g. secure_delete, wal_autocheckpoint)
+                // throw IllegalArgumentException on Android when executed with execSQL.
                 // Execute via query with cursor consumption first, falling back to execSQL.
                 val cursor = runCatching { db.query(pragma) }.getOrNull()
                 if (cursor != null) {
@@ -163,7 +184,7 @@ public object FlashDatabaseOpener {
                 FlashLog.w("DATABASE", "Failed to set SQLite pragma '$pragma': ${e.message}")
             }
         }
-        FlashLog.i("DATABASE", "Configured SQLite pragmas (cache_size = -$cacheSizeKb KiB, synchronous = NORMAL, temp_store = MEMORY, wal_autocheckpoint = 250, journal_size_limit = 4194304) for mode $modeKey")
+        FlashLog.i("DATABASE", "Configured SQLite pragmas (secure_delete = ON, cache_size = -$cacheSizeKb KiB, synchronous = NORMAL, temp_store = MEMORY, wal_autocheckpoint = 250, journal_size_limit = 4194304) for mode $modeKey")
     }
 
     /** Manually detaches the memory trim registration from a database. */

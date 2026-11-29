@@ -353,6 +353,7 @@ public fun openFlashDatabase(name: String, driver: SQLiteDriver): FlashDatabase 
                         .onFailure { FlashLog.w("DATABASE", "VACUUM after create failed on Desktop: ${it.message}") }
                 }
                 val pragmas = listOf(
+                    "PRAGMA secure_delete = ON;",
                     "PRAGMA journal_mode = WAL;",
                     "PRAGMA synchronous = NORMAL;",
                     "PRAGMA busy_timeout = 5000;",
