@@ -95,6 +95,8 @@ import com.transfer.flash.ui.chat.FlashPairingDialog
 import com.transfer.flash.ui.chat.FlashSearchScope
 import com.transfer.flash.ui.chat.FlashSheetHost
 import com.transfer.flash.ui.nearby.FlashManualConnectDialog
+import com.transfer.flash.transfer.progressiveMediaFor
+import com.transfer.flash.ui.shims.FlashProgressiveMedia
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -2220,9 +2222,21 @@ private fun FlashShell(
                 { chatRepository.loadMoreHistory(cid) }
             }
         }
+        // Task 4: a chunk-aware source for a video this device is still receiving, keyed by the
+        // partial file's path. Consulted twice — once for the file card's tap decision and once by
+        // the viewer for the page it opens — and the host caches one handle per transfer so the two
+        // calls share it instead of opening (and leaking) two descriptors.
+        val progressiveVideoFor: (String) -> FlashProgressiveMedia? = remember {
+            { uri ->
+                runCatching {
+                    progressiveMediaFor(toastContext, DiscoveryEngineHolder.currentTransfers(), uri)
+                }.getOrNull()
+            }
+        }
         conversationStateHolder.SaveableStateProvider(convKey) {
         FlashConversationScreen(
             state = conversationState,
+            progressiveFor = progressiveVideoFor,
             chatWallpaper = chatWallpaper,
             chatWallpaperCustom = chatWallpaperCustom,
             onSetChatWallpaper = onSetChatWallpaper,

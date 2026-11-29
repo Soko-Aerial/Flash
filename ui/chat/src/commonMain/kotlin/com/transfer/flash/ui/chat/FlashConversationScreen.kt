@@ -75,6 +75,7 @@ import com.transfer.flash.core.messaging.model.FlashSelfMembership
 import com.transfer.flash.core.messaging.util.sampleFlashConversationState
 import com.transfer.flash.ui.shims.FlashBackHandler
 import com.transfer.flash.ui.shims.FlashPermission
+import com.transfer.flash.ui.shims.FlashProgressiveMedia
 import com.transfer.flash.ui.shims.rememberFlashCameraCaptureLauncher
 import com.transfer.flash.ui.shims.rememberFlashClipboard
 import com.transfer.flash.ui.shims.rememberFlashFilePickerLauncher
@@ -371,6 +372,12 @@ fun FlashConversationScreen(
     localDeviceId: String? = null,
     /** OPT-O04-01 / P1-1: loads the next older page of local history near the top edge. */
     onLoadMoreHistory: (() -> Unit)? = null,
+    /**
+     * Task 4: a chunk-aware source for a video attachment whose file is still being received, keyed
+     * by the attachment's local path. A null answer (the default, and every non-Android host) keeps
+     * the existing behaviour: the card's tap asks for a finished file and cannot play a partial one.
+     */
+    progressiveFor: (String) -> FlashProgressiveMedia? = { null },
 ) {
     val motion = FlashTheme.motion
     val coroutineScope = rememberCoroutineScope()
@@ -1253,7 +1260,10 @@ fun FlashConversationScreen(
                 },
                 onFileClick = { _, file ->
                     // What a tap does is decided in flashFileTapAction (failed -> retry, offer -> download,
-                    // downloaded video -> in-app viewer, downloaded file -> external viewer).
+                    // downloaded video -> in-app viewer, downloaded file -> external viewer). An in-progress
+                    // video with a local path also reaches the viewer; the viewer itself decides whether the
+                    // partial file is streamable and falls back to the normal player when it is not. Doing
+                    // that probe here would open a file handle for a Paused card whose tap only resumes.
                     when (flashFileTapAction(file)) {
                         FlashFileTapAction.Resume -> onResumeTransfer(file.id)
                         FlashFileTapAction.Accept -> onAcceptOffer(file.id)
@@ -1918,6 +1928,7 @@ fun FlashConversationScreen(
                 items = mediaViewerItems,
                 initialIndex = mediaViewerStartIndex,
                 initialPlayVideo = mediaViewerItems.getOrNull(mediaViewerStartIndex)?.image?.isVideo == true,
+                progressiveFor = progressiveFor,
                 onDismiss = {
                     mediaViewerVisible = false
                 },

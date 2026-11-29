@@ -29,6 +29,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -49,6 +51,7 @@ public actual fun FlashVideoSurface(
     onFirstFrame: () -> Unit,
     onBuffering: (Boolean) -> Unit,
     onHostPaused: () -> Unit,
+    progressiveMedia: FlashProgressiveMedia?,
 ) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
@@ -65,9 +68,25 @@ public actual fun FlashVideoSurface(
     val reportBuffering by rememberUpdatedState(onBuffering)
     val reportHostPaused by rememberUpdatedState(onHostPaused)
 
-    key(mediaUri) {
+    // A different media identity must rebuild the player: the DataSource is bound to one partial
+    // file, and a player built for another one cannot be repointed after `prepare()`.
+    key(mediaUri, progressiveMedia) {
         val player = remember {
-            ExoPlayer.Builder(context).build().apply {
+            val builder = if (progressiveMedia != null) {
+                // Task 4: read the still-growing receive through the chunk-aware DataSource. Three
+                // retries with 1/2/3 s back-off is the whole budget for "the bytes have not arrived
+                // yet"; after that the viewer shows its error banner and offers the system player,
+                // which is the Download-Only fallback.
+                val mediaSourceFactory = DefaultMediaSourceFactory(context)
+                    .setDataSourceFactory(
+                        FlashProgressiveDataSourceFactory(context, progressiveMedia, mediaUri),
+                    )
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(3))
+                ExoPlayer.Builder(context, mediaSourceFactory)
+            } else {
+                ExoPlayer.Builder(context)
+            }
+            builder.build().apply {
                 setAudioAttributes(AudioAttributes.DEFAULT, true)
                 setHandleAudioBecomingNoisy(true)
             }

@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.model.FlashImageAttachmentUi
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.shims.FlashProgressiveMedia
 import com.transfer.flash.ui.shims.FlashVideoSurface
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashSpacing
@@ -168,6 +169,7 @@ internal fun FlashMediaVideoSurface(
     uri: String,
     playback: FlashVideoPlayback,
     modifier: Modifier = Modifier,
+    progressiveMedia: FlashProgressiveMedia? = null,
 ) {
     FlashVideoSurface(
         uri = uri,
@@ -181,6 +183,7 @@ internal fun FlashMediaVideoSurface(
         onBuffering = { playback.buffering = it },
         onHostPaused = playback::pause,
         modifier = modifier,
+        progressiveMedia = progressiveMedia,
     )
 }
 

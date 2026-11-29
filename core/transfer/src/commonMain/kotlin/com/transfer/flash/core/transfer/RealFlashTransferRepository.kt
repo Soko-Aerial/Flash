@@ -1787,6 +1787,57 @@ public class RealFlashTransferRepository(
         receiverDoneLock.withLock { receiverDone[transferId]?.doneIndexes() ?: emptyList() }
 
     /**
+     * Task 4: how much of an in-progress receive is safe to read right now.
+     *
+     * The destination file is pre-allocated at its final size, so it is all zeros beyond the verified
+     * prefix; a progressive player must therefore read `[0, contiguousBytes)` and treat everything
+     * after that as "not here yet", exactly like a `206 Partial Content` response would.
+     *
+     * @return null when anything needed to answer is missing: no `activeTransfers` row (unknown id),
+     * no verified-chunk bitfield yet (nothing has been ACKed, or the transfer was forgotten), or no
+     * negotiated chunk size. A caller must interpret null as "streaming is not possible", never as
+     * "the whole file is there".
+     *
+     * The `activeTransfers` row is read **before** [receiverDoneLock] is taken, and nothing inside
+     * that lock takes [registryLock] — the lock stays leaf-level, as everywhere else in this class.
+     */
+    public fun receiveAvailability(transferId: String): ReceiveAvailability? {
+        val row = _activeTransfers.value.firstOrNull { it.id.value == transferId } ?: return null
+        val totalBytes = row.bytesTotal
+        if (totalBytes <= 0L) return null
+        return receiverDoneLock.withLock {
+            val vector = receiverDone[transferId] ?: return@withLock null
+            val chunkSize = lanReceiveChunkSizes[transferId] ?: return@withLock null
+            if (chunkSize <= 0) return@withLock null
+            var contiguousChunks = 0
+            while (contiguousChunks < vector.totalChunks && vector.isReceived(contiguousChunks)) {
+                contiguousChunks++
+            }
+            ReceiveAvailability(
+                totalBytes = totalBytes,
+                chunkSize = chunkSize,
+                // The last chunk of a file is normally short, so the arithmetic can overshoot.
+                contiguousBytes = minOf(totalBytes, contiguousChunks.toLong() * chunkSize),
+                doneBytes = minOf(totalBytes, vector.receivedCount.toLong() * chunkSize),
+                // NOT `vector.isComplete()`: the bitfield is grown to the highest index seen so far
+                // (it starts at one chunk), so "every bit set" can be true at 1 % of the file. The
+                // byte frontier is the only honest completion test for a player.
+                complete = minOf(totalBytes, contiguousChunks.toLong() * chunkSize) >= totalBytes,
+            )
+        }
+    }
+
+    /**
+     * The row state of [transferId], for a host that must tell "still arriving" from
+     * Completed/Failed/Cancelled without reaching into [activeTransfers] itself (Task 4).
+     *
+     * @return null when no row is known — an id the Transfers list has cleared, or one that never
+     * existed here.
+     */
+    public fun receiveTransferState(transferId: String): FlashTransferState? =
+        _activeTransfers.value.firstOrNull { it.id.value == transferId }?.state
+
+    /**
      * HR8: Records inbound layout metadata for [transferId]/[fileId] and merges any verified chunks
      * already completed on an interrupted Hub download so `ReceivePipeline` can skip re-sending them.
      */

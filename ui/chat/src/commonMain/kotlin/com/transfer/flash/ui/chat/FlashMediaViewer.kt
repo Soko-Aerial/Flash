@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -98,6 +99,7 @@ import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.shims.FlashBackHandler
 import com.transfer.flash.ui.shims.FlashImageDecoder
+import com.transfer.flash.ui.shims.FlashProgressiveMedia
 import com.transfer.flash.ui.shims.rememberFlashImageDecoder
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashMotion
@@ -335,6 +337,13 @@ fun FlashMediaViewer(
      */
     onPlayVideo: ((Int) -> Unit)? = null,
     showActions: Boolean = true,
+    /**
+     * Task 4: a chunk-aware source for a video page whose file is still being received, keyed by
+     * the page's `uri` (the partial file's path). Null means "play the finished file normally",
+     * which is what every host does for a completed download; a null answer from this lambda keeps
+     * today's behaviour for that page.
+     */
+    progressiveFor: (String) -> FlashProgressiveMedia? = { null },
 ) {
     if (items.isEmpty()) return
 
@@ -537,6 +546,7 @@ fun FlashMediaViewer(
                         dismissDragPx.value = 0f
                         requestDismiss()
                     },
+                    progressiveFor = progressiveFor,
                 )
             }
         }
@@ -788,6 +798,7 @@ private fun FlashMediaPage(
     onDismissDrag: (Float) -> Unit,
     onDismissSettle: () -> Unit,
     onDismissConfirm: () -> Unit,
+    progressiveFor: (String) -> FlashProgressiveMedia?,
 ) {
     val imageDecoder = rememberFlashImageDecoder()
     val motion = FlashTheme.motion
@@ -798,6 +809,18 @@ private fun FlashMediaPage(
     val scope = rememberCoroutineScope()
     val toggleChrome by rememberUpdatedState(onToggleChrome)
     val activePlayback by rememberUpdatedState(playback)
+    val videoUri = item.image.uri
+    // Task 4: opened only for a video that has actually started (the surface is composed from that
+    // point), so a neighbouring page in the pager does not hold a file handle it never reads from.
+    // The viewer owns the handle and closes it when the page leaves composition; the player's
+    // DataSource only borrows reads from it, because Media3 builds a new DataSource for every load.
+    val videoStarted = playback?.started == true
+    val progressive = remember(item.image.id, videoUri, videoStarted) {
+        if (videoStarted && item.image.isVideo && videoUri != null) progressiveFor(videoUri) else null
+    }
+    DisposableEffect(progressive) {
+        onDispose { progressive?.close() }
+    }
     var forwardJump by remember(item.image.id) { mutableStateOf(0L) }
     var feedbackSequence by remember(item.image.id) { mutableStateOf(0) }
     LaunchedEffect(feedbackSequence) {
@@ -999,9 +1022,8 @@ private fun FlashMediaPage(
             Box(Modifier.fillMaxSize().background(FlashTheme.colors.mediaViewerBackdrop.copy(alpha = 0.8f)))
         }
 
-        val videoUri = item.image.uri
         if (playback?.started == true && playback.error == null && videoUri != null) {
-            FlashMediaVideoSurface(videoUri, playback, Modifier.fillMaxSize())
+            FlashMediaVideoSurface(videoUri, playback, Modifier.fillMaxSize(), progressiveMedia = progressive)
         }
 
         when {
