@@ -73,6 +73,7 @@ import com.transfer.flash.core.security.crypto.SecureBinaryFrameCodec
 import com.transfer.flash.core.security.enterprise.EnterpriseTrustStore
 import com.transfer.flash.core.engine.FlashPathSanitizer
 import com.transfer.flash.core.engine.bindLanSession
+import com.transfer.flash.core.engine.openSeekableSource
 import com.transfer.flash.core.security.trust.AndroidPreferencesTrustStore
 import com.transfer.flash.core.enterprise.AndroidPreferencesEnterpriseTrustStore
 import com.transfer.flash.core.enterprise.EnterpriseHub
@@ -104,6 +105,7 @@ import com.transfer.flash.core.ptt.PttPressOutcome
 import com.transfer.flash.core.ptt.PttSessionEngine
 import com.transfer.flash.ptt.PttSessionService
 import com.transfer.flash.core.ptt.floor.PttFloorState
+import com.transfer.flash.core.transfer.FileSourceOpener
 import com.transfer.flash.core.transfer.FlashTransferRepository
 import com.transfer.flash.core.transfer.RealFlashTransferRepository
 import com.transfer.flash.core.transfer.TransferFailureText
@@ -151,6 +153,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.Source
 import okio.source
 import com.transfer.flash.core.common.perf.AndroidNetworkBand
 
@@ -1240,10 +1243,18 @@ object DiscoveryEngineHolder {
                     wsFallback()
                 }
             },
-            fileSourceOpener = { uriString ->
+            fileSourceOpener = object : FileSourceOpener {
                 // Phase 13B-2: FileSourceOpener.open() returns okio.Source; openSource() still
                 // yields the ContentResolver's InputStream, bridged here with `.source()`.
-                openSource(uriString, appContext).source()
+                override fun open(fileUri: String): Source = openSource(fileUri, appContext).source()
+
+                // ADR-252: the Dev Console payload is generated on the fly, so there is no offset
+                // to open at; null keeps the resume on the linear skip. Everything else asks the
+                // provider, which answers null for pipes and sub-section documents.
+                override fun openAt(fileUri: String, byteOffset: Long): Source? {
+                    if (fileUri == TEST_PAYLOAD_URI) return null
+                    return openSeekableSource(fileUri, appContext, byteOffset)
+                }
             },
             store = RoomTransferStore(db.transferDao(), db.transferChunkDao()),
             // #5: park every outbound send after FILE_START until the receiver accepts (a RESUME).
@@ -2368,7 +2379,16 @@ object DiscoveryEngineHolder {
             queueTicket = chatImpl::queueHubFile,
             outgoingEnded = chatImpl::hubFileEnded,
             outgoingRetried = chatImpl::hubFileRetried,
-            openSource = { uriString -> openSource(uriString, appContext).source() },
+            // ADR-252: same opener as the direct path, with the positional half where the host can
+            // provide it (the hub engine only ever calls `open`, so behaviour is unchanged there).
+            openSource = object : FileSourceOpener {
+                override fun open(fileUri: String): Source = openSource(fileUri, appContext).source()
+
+                override fun openAt(fileUri: String, byteOffset: Long): Source? {
+                    if (fileUri == TEST_PAYLOAD_URI) return null
+                    return openSeekableSource(fileUri, appContext, byteOffset)
+                }
+            },
             receivedDirectory = { receivedDir.path },
             isDirectlyReachable = { peerId ->
                 networkImpl.activeSessions.value.containsKey(FlashDeviceId(peerId)) ||

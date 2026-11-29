@@ -26,9 +26,15 @@ public fun interface ChunkSource {
 }
 
 /**
- * O23-02: A seekable [ChunkSource] that can open directly at a specific byte offset,
- * eliminating redundant full-file reads and skips during resume.
+ * An optional, stronger [ChunkSource]: it can open directly at a byte offset, so a resume does
+ * not have to read and discard the chunks the receiver already holds (O23-02).
+ *
+ * [openAt] is nullable on purpose. A host can legitimately hold a source that cannot be
+ * positioned (a pipe, a sub-section provider, a generated payload) and it must be able to say so
+ * without throwing; `null` means "cannot seek, use the linear fallback". An implementation that
+ * CAN always seek simply returns a non-null [Source] from every call — a non-null override is
+ * still a valid override.
  */
 public interface SeekableChunkSource : ChunkSource {
-    public fun openAt(byteOffset: Long): Source
+    public fun openAt(byteOffset: Long): Source?
 }

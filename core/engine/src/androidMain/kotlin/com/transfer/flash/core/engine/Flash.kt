@@ -64,6 +64,7 @@ import java.security.SecureRandom
 import javax.net.ssl.KeyManagerFactory
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.transfer.flash.core.transfer.FileSourceOpener
 import com.transfer.flash.core.transfer.RealFlashTransferRepository
 import com.transfer.flash.core.transfer.SourceIdentity
 import com.transfer.flash.core.transfer.SourceIdentityProvider
@@ -97,6 +98,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okio.Source
 import okio.source
 
 /**
@@ -406,7 +408,16 @@ private class Wiring(
             // stream is bridged with okio's `InputStream.source()`. openSource() itself is
             // unchanged — it stays an InputStream producer because that is what ContentResolver
             // hands back.
-            fileSourceOpener = { uriString -> openSource(uriString).source() },
+            //
+            // ADR-252: `openAt` is the optional positional half. openSource() still answers first
+            // for a normal open, so nothing about the existing behaviour moves; a provider that
+            // cannot seek returns null here and the resume falls back to a linear skip.
+            fileSourceOpener = object : FileSourceOpener {
+                override fun open(fileUri: String): Source = openSource(fileUri).source()
+
+                override fun openAt(fileUri: String, byteOffset: Long): Source? =
+                    openSeekableSource(fileUri, appContext, byteOffset)
+            },
             sourceIdentityProvider = object : SourceIdentityProvider {
                 override suspend fun identity(fileUri: String): SourceIdentity? = readSourceIdentity(fileUri)
             },

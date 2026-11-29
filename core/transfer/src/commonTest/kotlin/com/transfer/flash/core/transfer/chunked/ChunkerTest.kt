@@ -1,6 +1,9 @@
 package com.transfer.flash.core.transfer.chunked
 
 import okio.Buffer
+import okio.ForwardingSource
+import okio.IOException
+import okio.Source
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -22,6 +25,9 @@ import kotlin.test.assertTrue
 class ChunkerTest {
 
     private val chunker = Chunker()
+
+    /** 16 KiB keeps every fixture small while exercising more than one chunk. */
+    private val chunkSize = 16_384
 
     @Test
     fun `plan computes totalChunks and clamps requested size`() {
@@ -154,6 +160,168 @@ class ChunkerTest {
         assertFailsWith<IllegalArgumentException> {
             Chunker.totalChunks(Long.MAX_VALUE, Chunker.MIN_CHUNK_SIZE_BYTES)
         }
+    }
+
+    // ---- ADR-252: positional resume ------------------------------------------------------------
+
+    @Test
+    fun `skipTo repositions a seekable stream and reads no prefix bytes`() {
+        val data = ByteArray(6 * chunkSize) { (it % 251).toByte() }
+        val source = CountingSeekableSource(data)
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+
+        // Opened at chunk 1 (one chunk already confirmed), then jump over chunk 2.
+        chunker.openChunkStream(source, meta, plan, startIndex = 1).use { stream ->
+            stream.skipTo(3)
+            assertEquals(listOf(chunkSize.toLong(), 3L * chunkSize), source.openedOffsets)
+            assertEquals(0L, source.bytesServed, "a repositioned resume must not read the skipped range")
+            assertEquals(3, stream.next().index)
+        }
+    }
+
+    @Test
+    fun `skipTo reads and hashes when the stream opened at chunk zero`() {
+        // A non-contiguous done set (first missing chunk is 0) leaves the digest guard live, so the
+        // hole has to reach the digest even though it is never sent.
+        val data = ByteArray(5 * chunkSize) { (it % 233).toByte() }
+        val source = CountingSeekableSource(data)
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+        val wholeFile = Sha256.digestHex(data)
+
+        chunker.openChunkStream(
+            source,
+            meta,
+            plan,
+            expectFileSha256Hex = wholeFile,
+            startIndex = 0,
+        ).use { stream ->
+            assertEquals(0, stream.next().index)
+            stream.skipTo(2)
+            assertEquals(2, stream.next().index)
+            while (stream.hasNext()) {
+                val frame = stream.next()
+                expectChunkMatches(frame, data)
+            }
+            // validateEnd has run by now: without the read-and-hash above it throws
+            // "whole-file digest changed between passes", so reaching this line is the proof.
+            // The observed digest itself cannot be re-read here: IncrementalSha256 keeps
+            // MessageDigest's finish-and-reset semantics, and validateEnd already consumed it.
+        }
+        assertTrue(source.openedOffsets.isEmpty(), "chunk 0 never repositions")
+    }
+
+    @Test
+    fun `skipTo falls back to a linear skip when openAt returns null`() {
+        val data = ByteArray(6 * chunkSize) { (it % 199).toByte() }
+        val source = CountingSeekableSource(data, refuseSeek = true)
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+
+        chunker.openChunkStream(source, meta, plan, startIndex = 1).use { stream ->
+            stream.skipTo(4)
+            val frame = stream.next()
+            assertEquals(4, frame.index)
+            expectChunkMatches(frame, data)
+        }
+        // One refusal at open time is enough: the stream does not ask again for the hole.
+        assertEquals(1, source.openAtCalls)
+    }
+
+    @Test
+    fun `skipTo falls back when openAt throws`() {
+        val data = ByteArray(5 * chunkSize) { (it % 197).toByte() }
+        val source = CountingSeekableSource(data, failSeek = true)
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+
+        chunker.openChunkStream(source, meta, plan, startIndex = 2).use { stream ->
+            stream.skipTo(3)
+            val frame = stream.next()
+            assertEquals(3, frame.index)
+            expectChunkMatches(frame, data)
+        }
+    }
+
+    @Test
+    fun `skipTo is a no-op at or behind the current chunk`() {
+        val data = ByteArray(3 * chunkSize) { (it % 191).toByte() }
+        val source = CountingSeekableSource(data)
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+
+        chunker.openChunkStream(source, meta, plan).use { stream ->
+            stream.skipTo(0)
+            stream.skipTo(-1)
+            assertEquals(0L, source.bytesServed, "a no-op skip must not read anything")
+            val frame = stream.next()
+            assertEquals(0, frame.index)
+            expectChunkMatches(frame, data)
+        }
+    }
+
+    @Test
+    fun `openChunkStream labels the first emitted chunk with startIndex and its own payload`() {
+        val data = ByteArray(6 * chunkSize) { (it % 181).toByte() }
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+
+        chunker.openChunkStream(CountingSeekableSource(data), meta, plan, startIndex = 2).use { stream ->
+            val frame = stream.next()
+            assertEquals(2, frame.index)
+            expectChunkMatches(frame, data)
+        }
+    }
+
+    private fun expectChunkMatches(frame: ChunkFrame.Chunk, data: ByteArray) {
+        val start = frame.index * chunkSize
+        val end = minOf(start + chunkSize, data.size)
+        assertTrue(
+            data.copyOfRange(start, end).contentEquals(frame.data),
+            "chunk ${frame.index} carries the wrong payload range",
+        )
+        assertTrue(
+            Sha256.rawEqualsConstantTime(Sha256.digest(frame.data), frame.chunkSha256),
+            "chunk ${frame.index} hash does not match its data",
+        )
+    }
+
+    /**
+     * Counts positional opens and bytes served so a test can tell a seek from a read-and-discard.
+     * [refuseSeek] models a pipe/sub-section provider (null), [failSeek] a provider that throws.
+     */
+    private class CountingSeekableSource(
+        private val data: ByteArray,
+        private val refuseSeek: Boolean = false,
+        private val failSeek: Boolean = false,
+    ) : SeekableChunkSource {
+
+        val openedOffsets = mutableListOf<Long>()
+        var bytesServed = 0L
+        var openAtCalls = 0
+            private set
+
+        override fun open(): Source = counting(Buffer().write(data))
+
+        override fun openAt(byteOffset: Long): Source? {
+            openAtCalls++
+            if (failSeek) throw IOException("provider cannot seek")
+            if (refuseSeek) return null
+            openedOffsets.add(byteOffset)
+            // A nested class cannot see the outer class's member extension, so the buffer is built
+            // explicitly here instead of through `ByteArray.toBuffer()`.
+            return counting(Buffer().write(data).also { it.skip(minOf(byteOffset, data.size.toLong())) })
+        }
+
+        private fun counting(delegate: Source): Source =
+            object : ForwardingSource(delegate) {
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    val n = super.read(sink, byteCount)
+                    if (n > 0) bytesServed += n
+                    return n
+                }
+            }
     }
 
     private fun meta(totalBytes: Long) = FileMeta("t", "f", "file.bin", totalBytes)

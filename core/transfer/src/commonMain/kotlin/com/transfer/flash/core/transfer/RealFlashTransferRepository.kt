@@ -15,6 +15,7 @@ import com.transfer.flash.core.transfer.chunked.Chunker
 import com.transfer.flash.core.transfer.chunked.FileMeta
 import com.transfer.flash.core.transfer.chunked.ResumeBitVector
 import com.transfer.flash.core.transfer.chunked.ReceivePipeline
+import com.transfer.flash.core.transfer.chunked.SeekableChunkSource
 import com.transfer.flash.core.transfer.chunked.Sha256
 import com.transfer.flash.core.transfer.chunked.WholeFileCheck
 import com.transfer.flash.core.transfer.chunked.WholeFileVerifier
@@ -46,6 +47,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.FileSystem
+import okio.Source
 import okio.buffer
 import okio.Path.Companion.toPath
 
@@ -751,7 +753,15 @@ public class RealFlashTransferRepository(
             return
         }
 
-        val source = ChunkSource { fileSourceOpener.open(fileUri) }
+        // ADR-252: expose the opener's optional positional mode so a resume can start at the first
+        // missing chunk. Hosts that cannot seek answer null from `openAt` and every caller then
+        // falls back to the linear skip in `ChunkStream` — no host is required to implement it.
+        val opener = fileSourceOpener
+        val source: ChunkSource = object : SeekableChunkSource {
+            override fun open(): Source = opener.open(fileUri)
+
+            override fun openAt(byteOffset: Long): Source? = opener.openAt(fileUri, byteOffset)
+        }
 
         val transferProfile = performanceMode().transfer
         val resolvedStreams = defaultStreams ?: transferProfile.streamCount

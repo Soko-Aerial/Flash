@@ -17,4 +17,18 @@ import okio.Source
 public fun interface FileSourceOpener {
 
     public fun open(fileUri: String): Source
+
+    /**
+     * Opens the same bytes positioned at [byteOffset], when the host can do that cheaply.
+     *
+     * Returns `null` — and MUST NOT throw — when this URI has no positional equivalent: a pipe
+     * (Bluetooth `content://` stream, socket-backed provider), a sub-section document provider, or
+     * a payload the host generates rather than reads. Callers treat `null` as "cannot seek" and
+     * fall back to a linear read-and-discard skip, so a null answer costs correctness nothing; it
+     * only costs the bytes that must be read to get past the resume prefix.
+     *
+     * The caller owns the returned [Source] and closes it. Closing semantics are identical to
+     * [open]: closing the source releases the descriptor, and the opener keeps no reference to it.
+     */
+    public fun openAt(fileUri: String, byteOffset: Long): Source? = null
 }

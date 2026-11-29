@@ -5,6 +5,7 @@ import com.transfer.flash.core.transfer.chunked.ChunkSink
 import com.transfer.flash.core.transfer.chunked.ChunkSource
 import com.transfer.flash.core.transfer.chunked.Chunker
 import com.transfer.flash.core.transfer.chunked.FileMeta
+import com.transfer.flash.core.transfer.chunked.SeekableChunkSource
 import com.transfer.flash.core.transfer.chunked.Sha256
 import java.util.Collections
 import java.util.concurrent.CompletableFuture
@@ -16,6 +17,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.Buffer
+import okio.ForwardingSource
+import okio.Source
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -215,15 +218,20 @@ class MultiStreamDispatcherTest {
             channelsFactory(id, receiver) { dispatcher }
         }
 
-        fun build(doneIndexes: List<Int> = emptyList()): MultiStreamDispatcher = MultiStreamDispatcher(
+        fun build(
+            doneIndexes: List<Int> = emptyList(),
+            source: ChunkSource = ChunkSource { Buffer().write(payload) },
+            fileSha256Hex: String? = null,
+        ): MultiStreamDispatcher = MultiStreamDispatcher(
             chunker = Chunker(),
             meta = meta,
-            source = ChunkSource { Buffer().write(payload) },
+            source = source,
             factory = StreamChannelFactory { id, _ -> channels.firstOrNull { it.id == id } },
             streamCount = streamCount,
             requestedChunkSize = chunkSize,
             doneIndexes = doneIndexes,
             workerDispatcher = testDispatcher,
+            fileSha256Hex = fileSha256Hex,
         ).also { dispatcher = it }
 
         fun fastSentTotal(excludeId: Int): Int =
@@ -647,6 +655,149 @@ class MultiStreamDispatcherTest {
             completed.bytesSent in (totalBytes - skipped.size * chunkSize.toLong())..(2 * (totalBytes - skipped.size * chunkSize.toLong())),
         )
         assertTrue("assembled file differs from the payload", h.assembler.matches(payload))
+    }
+
+    // ---- ADR-252: positional resume --------------------------------------------------------
+
+    @Test(timeout = 60_000)
+    fun `resume past a done prefix opens at the missing offset`() = runBlocking {
+        val h = Harness()
+        val donePrefix = (0 until 10).toList()
+        for (index in donePrefix) {
+            h.assembler.parts[index] = payload.copyOfRange(index * chunkSize, (index + 1) * chunkSize)
+        }
+        val source = CountingSeekableSource(payload)
+
+        val result = h.build(
+            doneIndexes = donePrefix,
+            source = source,
+            // The digest is supplied so the `hashOnly` pre-pass does not open the source
+            // sequentially: this test counts sequential opens to prove the resume stream used
+            // `openAt`, and the pre-pass is not a resume fallback.
+            fileSha256Hex = Sha256.digestHex(payload),
+        ).send()
+
+        val completed = result as? MultiStreamResult.Completed
+            ?: throw AssertionError(
+                "expected Completed got $result",
+                (result as? MultiStreamResult.Failed)?.let { AssertionError(it.reason) },
+            )
+        assertEquals(donePrefix.size, completed.chunksSkippedResume)
+        assertEquals(10L * chunkSize, source.openedOffsets.first())
+        // A sequential open would have read the confirmed prefix again, which is exactly the cost
+        // this seam removes; the stream must never fall back to it when openAt works.
+        assertEquals("the resumed stream fell back to a linear open", 0, source.sequentialOpens)
+        assertTrue(source.bytesServed >= totalBytes - 10L * chunkSize)
+        assertTrue("assembled file differs from the payload", h.assembler.matches(payload))
+    }
+
+    @Test(timeout = 60_000)
+    fun `endgame reopens at the first missing chunk`() = runBlocking {
+        // Losing one chunk on the wire is the endgame's reason to exist. Individual ACKs are fed
+        // back per chunk (with completeGraceMs = 0 the ACK coverage alone resolves), so the only
+        // unconfirmed index left when the endgame starts is the lost one - and the reopened stream
+        // must land exactly on it.
+        val target = 5
+        val source = CountingSeekableSource(payload)
+        lateinit var dispatcherRef: MultiStreamDispatcher
+        val acked = Collections.synchronizedList(ArrayList<Int>())
+        val lost = java.util.concurrent.atomic.AtomicBoolean(false)
+        val channels = (0 until 2).map { id ->
+            object : StreamChannel {
+                override val id: Int = id
+                override suspend fun sendFrame(frameBytes: ByteArray): Boolean {
+                    val parsed = ChunkFrame.parse(frameBytes) as? ChunkFrame.Chunk ?: return true
+                    if (parsed.index == target && lost.compareAndSet(false, true)) {
+                        return true // handed to the wire, never arrives
+                    }
+                    acked.add(parsed.index)
+                    val ack = ChunkFrame.AckBatch(meta.transferId, meta.fileId, listOf(parsed.index))
+                    dispatcherRef.onInboundFrame(id, ChunkFrame.serialize(ack))
+                    return true
+                }
+            }
+        }
+        val dispatcher = MultiStreamDispatcher(
+            chunker = Chunker(),
+            meta = meta,
+            source = source,
+            factory = StreamChannelFactory { id, _ -> channels.firstOrNull { it.id == id } },
+            streamCount = 2,
+            requestedChunkSize = chunkSize,
+            workerDispatcher = testDispatcher(),
+            completeGraceMs = 0L,
+        ).also { dispatcherRef = it }
+
+        val result = dispatcher.send()
+
+        assertTrue("send failed: ${(result as? MultiStreamResult.Failed)?.reason}", result is MultiStreamResult.Completed)
+        assertTrue("the endgame never retransmitted chunk $target", acked.contains(target))
+        assertEquals(listOf(target * chunkSize.toLong()), source.openedOffsets)
+        assertEquals(19, dispatcher.confirmedCountSnapshot())
+    }
+
+    @Test(timeout = 60_000)
+    fun `a seekable source whose openAt returns null still completes a non-contiguous resume`() =
+        runBlocking {
+            val h = Harness()
+            val done = listOf(0, 1, 2, 4, 6)
+            for (index in done) {
+                val start = index * chunkSize
+                h.assembler.parts[index] = payload.copyOfRange(start, minOf(start + chunkSize, payload.size))
+            }
+            val source = CountingSeekableSource(payload, refuseSeek = true)
+
+            val result = h.build(doneIndexes = done, source = source).send()
+
+            val completed = result as? MultiStreamResult.Completed
+                ?: throw AssertionError(
+                    "expected Completed got $result",
+                    (result as? MultiStreamResult.Failed)?.let { AssertionError(it.reason) },
+                )
+            assertEquals(done.size, completed.chunksSkippedResume)
+            // One sequential open had to serve the prefix, then the holes were read-and-discarded.
+            assertTrue(source.sequentialOpens >= 1)
+            assertTrue("assembled file differs from the payload", h.assembler.matches(payload))
+        }
+
+    private fun testDispatcher(): kotlinx.coroutines.CoroutineDispatcher =
+        java.util.concurrent.Executors.newFixedThreadPool(8) { r -> Thread(r, "ms-seek-worker") }
+            .also { liveExecutors.add(it) }
+            .asCoroutineDispatcher()
+
+    /**
+     * Seekable source that records what the pipeline actually did: [openedOffsets] are positional
+     * opens, [sequentialOpens] counts prefix reads, and [bytesServed] counts real reads.
+     */
+    private class CountingSeekableSource(
+        private val data: ByteArray,
+        private val refuseSeek: Boolean = false,
+    ) : SeekableChunkSource {
+
+        val openedOffsets: MutableList<Long> = Collections.synchronizedList(ArrayList())
+        @Volatile var bytesServed: Long = 0L
+        @Volatile var sequentialOpens: Int = 0
+
+        override fun open(): Source {
+            sequentialOpens++
+            return counting(0L)
+        }
+
+        override fun openAt(byteOffset: Long): Source? {
+            if (refuseSeek) return null
+            openedOffsets.add(byteOffset)
+            return counting(byteOffset)
+        }
+
+        private fun counting(offset: Long): Source = object : ForwardingSource(
+            Buffer().write(data).also { it.skip(minOf(offset, data.size.toLong())) },
+        ) {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                val n = super.read(sink, byteCount)
+                if (n > 0) bytesServed += n
+                return n
+            }
+        }
     }
 
     // ---- cooperative pause (ADR-018) -----------------------------------------------------

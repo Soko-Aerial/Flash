@@ -70,11 +70,25 @@ public data class ChunkPlan(
  * typical 1500 B MTU (far above header-amortization floor) yet well below flash erase-block
  * scales; 256 KB keeps worst-case per-chunk buffering trivial on phone RAM.
  *
- * ## Resume seek semantics (documented limitation, v1)
+ * ## Resume seek semantics
  *
- * Resume skips completed chunks by reading-and-discarding through the linear stream (read+hash,
- * no send). Random-access skipping via a future `SeekableSource` interface is reserved; linear
- * skip is acceptable for v1 because local flash read throughput far exceeds any LAN path.
+ * A resume never re-reads the confirmed prefix if it does not have to. [openChunkStream] asks a
+ * [SeekableChunkSource] for the offset of `startIndex` and opens there when the answer is
+ * non-null; a source that answers null (pipe, sub-section provider, generated payload) is opened
+ * once and advanced with a linear read-and-discard skip instead, so the initial refusal costs one
+ * linear skip rather than one probe per hole. A provider that starts answering and then refuses
+ * mid-stream is retried per hole, because the next hole may succeed; each refusal then costs one
+ * linear skip for that hole.
+ *
+ * The whole-file digest guard is only live when the stream opened at chunk 0: that digest covers
+ * every byte, and a stream that starts at chunk 90 has not seen the first 90 chunks. So a hole
+ * skipped past a non-zero start ([ChunkStream.skipTo]) repositions or discards without hashing —
+ * legal, because [ChunkStream.validateEnd] then skips the cross-check too. A hole skipped when
+ * the stream DID open at zero is read and hashed, because the cross-check is live in that mode and
+ * a missing hash would fail it.
+ *
+ * Honest limitation: a resumed send with no caller-supplied digest still runs the [hashOnly]
+ * pre-pass over the whole file, so the saving is on the chunking pass only.
  */
 public class Chunker {
 
@@ -204,22 +218,32 @@ public class Chunker {
         expectFileSha256Hex: String? = null,
         startIndex: Int = 0,
     ): ChunkStream {
-        // `startIndex` means "the stream is positioned at this chunk". A seekable source opens there;
-        // any other source has to be advanced first, or the caller would label frame `startIndex`
-        // with chunk 0's bytes (ERROR-893). The skip reads and discards the prefix - it does not
-        // hash it, which is the whole point of O23-02 - and `initialIndex > 0` then turns the
-        // whole-file digest guard off, because that digest only covers the chunks that are emitted.
+        // `startIndex` means "the stream is positioned at this chunk". A seekable source opens
+        // there; any other source has to be advanced first, or the caller would label frame
+        // `startIndex` with chunk 0's bytes (ERROR-893).
         val offset = startIndex.toLong() * plan.chunkSize
-        val stream = if (startIndex > 0) {
-            if (source is SeekableChunkSource) {
-                source.openAt(offset).buffer()
-            } else {
-                source.open().buffer().also { it.skip(offset) }
-            }
+        val seekable = if (startIndex > 0) source as? SeekableChunkSource else null
+        // ONE positional attempt per stream, not per hole: a provider that refuses here (null or
+        // thrown) is not asked again, so a resume across many holes degrades to the same single
+        // linear skip it would have done without the probe.
+        val opened = if (seekable != null) {
+            runCatching { seekable.openAt(offset) }.getOrNull()
         } else {
-            source.open().buffer()
+            null
         }
-        return ChunkStream(stream, meta, plan, expectFileSha256Hex, startIndex)
+        val stream = when {
+            opened != null -> opened.buffer()
+            startIndex > 0 -> source.open().buffer().also { it.skip(offset) }
+            else -> source.open().buffer()
+        }
+        return ChunkStream(
+            stream = stream,
+            meta = meta,
+            plan = plan,
+            expectFileSha256Hex = expectFileSha256Hex,
+            initialIndex = startIndex,
+            seekSource = seekable.takeIf { opened != null },
+        )
     }
 }
 
@@ -236,12 +260,20 @@ public class Chunker {
  * `java.io.Closeable` variable is broken. Recorded for Phase 24's release notes.
  */
 public class ChunkStream internal constructor(
-    private val stream: BufferedSource,
+    stream: BufferedSource,
     private val meta: FileMeta,
     private val plan: ChunkPlan,
     private val expectFileSha256Hex: String?,
     private val initialIndex: Int = 0,
+    /**
+     * Non-null only when the stream opened positionally at a non-zero [initialIndex] AND the
+     * provider actually served that request. A provider that refused is dropped here instead of
+     * being asked once per hole.
+     */
+    private val seekSource: SeekableChunkSource? = null,
 ) : Iterator<ChunkFrame.Chunk>, AutoCloseable {
+
+    private var stream: BufferedSource = stream
 
     private val fileDigest = IncrementalSha256()
 
@@ -252,21 +284,56 @@ public class ChunkStream internal constructor(
     private var endValidated = false
 
     /**
-     * O23-02: Fast-forwards stream position directly to [targetIndex] without reading or hashing skipped chunks.
+     * Fast-forwards to [targetIndex] without reading or hashing the skipped chunks.
+     *
+     * Three modes, and the choice between them is forced by the digest guard in [validateEnd]:
+     *
+     * * **Stream opened at chunk 0** (`initialIndex == 0`). The whole-file digest covers every
+     *   byte, so a hole MUST be read into it. Skip by reading-and-hashing: nothing is sent, and
+     *   [validateEnd] still sees an intact digest. Repositioning is never legal here — it would
+     *   leave bytes out of the digest and fail the cross-check.
+     * * **Stream opened past chunk 0 with a working seek** (`initialIndex > 0`, [seekSource]
+     *   non-null). The guard is already off ([validateEnd]), so the cheapest correct move is to
+     *   reopen at the absolute offset: no bytes touched at all.
+     * * **Stream opened past chunk 0 without a seek** (non-seekable, or the provider refused).
+     *   Read-and-discard through the linear stream, no hashing — again legal because the guard
+     *   is off. This is the O23-02 fallback.
      */
     public fun skipTo(targetIndex: Int) {
         check(!closed) { "ChunkStream already closed" }
         if (targetIndex <= nextIndex) return
         var toSkipBytes = 0L
         while (nextIndex < targetIndex && nextIndex < plan.totalChunks) {
-            val len = expectedChunkLength(nextIndex)
-            toSkipBytes += len
+            toSkipBytes += expectedChunkLength(nextIndex)
             nextIndex++
         }
-        if (toSkipBytes > 0L) {
-            stream.skip(toSkipBytes)
-            bytesRead += toSkipBytes
+        if (toSkipBytes <= 0L) return
+        if (initialIndex == 0) {
+            // Guard live: the skip has to reach the digest.
+            readAndHash(toSkipBytes)
+            return
         }
+        val target = bytesRead + toSkipBytes
+        val seek = seekSource
+        if (seek != null) {
+            val repositioned = runCatching { seek.openAt(target) }.getOrNull()
+            if (repositioned != null) {
+                val previous = stream
+                stream = repositioned.buffer()
+                try {
+                    previous.close()
+                } catch (_: IOException) {
+                    // Best-effort: the fresh stream is already in place, and a failed close of a
+                    // replaced stream must not abort a transfer that is otherwise progressing.
+                }
+                bytesRead = target
+                return
+            }
+            // The provider refused mid-stream: fall through to the linear skip for THIS hole. A
+            // retry may still reposition later, and a repeated refusal costs one call per hole.
+        }
+        stream.skip(toSkipBytes)
+        bytesRead += toSkipBytes
     }
 
     override fun hasNext(): Boolean {
@@ -341,6 +408,29 @@ public class ChunkStream internal constructor(
                 )
             }
             filled += n
+        }
+    }
+
+    /**
+     * Consumes [length] bytes purely to keep the whole-file digest in step with the stream
+     * position (mode 1 of [skipTo]). Nothing is framed, buffered or sent, and the borrowed buffer
+     * comes from [ChunkBufferPool] at [Chunker.MAX_CHUNK_SIZE_BYTES] so even a long resume prefix
+     * costs one reused array rather than a per-chunk allocation.
+     */
+    private fun readAndHash(length: Long) {
+        if (length <= 0L) return
+        val buffer = ChunkBufferPool.acquire(Chunker.MAX_CHUNK_SIZE_BYTES)
+        try {
+            var remaining = length
+            while (remaining > 0L) {
+                val want = minOf(remaining, buffer.size.toLong()).toInt()
+                readFully(buffer, want)
+                fileDigest.update(buffer, 0, want)
+                bytesRead += want
+                remaining -= want
+            }
+        } finally {
+            ChunkBufferPool.release(buffer)
         }
     }
 

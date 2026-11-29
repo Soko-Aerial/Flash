@@ -13,10 +13,12 @@ package com.transfer.flash.core.transfer.chunked
  *    https://github.com/localsend/protocol §4.1).
  * 2. Emit `FILE_START`, then pull CHUNKs lazily from [Chunker.openChunkStream] (constant memory,
  *    single pass) sending each through [send].
- * 3. `resumeFrom(doneIndexes)` skips completed chunks: they are still read+hashed by the
- *    ChunkStream (keeping the single-pass whole-file digest intact for the source-identity
- *    guard) but are NOT sent. v1 skip semantics are linear read-and-discard; random-access
- *    seeking via a future `SeekableSource` interface is reserved (see [Chunker] KDoc).
+ * 3. `resumeFrom(doneIndexes)` skips completed chunks without sending them. A contiguous done
+ *    prefix is skipped by opening the stream at the first missing chunk ([Chunker.openChunkStream]
+ *    with `startIndex`); holes after that are fast-forwarded by [ChunkStream.skipTo], which
+ *    repositions a seekable source, reads-and-discards a non-seekable one, and reads-and-hashes
+ *    when the stream opened at chunk 0 (that is the only mode where the whole-file digest guard
+ *    is live — see [Chunker] KDoc).
  * 4. Inbound `ACK_BATCH` frames merge into the confirmed mirror via
  *    [ResumeBitVector.reconcile] (monotonic union); `COMPLETE.verified` records final state.
  *
@@ -131,11 +133,13 @@ internal class SendPipeline(
         var chunksSkipped = 0L
         var bytesSkipped = 0L
 
-        // O23-02: Fast seek directly past any contiguous done prefix when source is SeekableChunkSource
+        // O23-02: start at the first missing chunk when the source can open there. A source that
+        // refuses `openAt` is opened at 0 and skipped forward instead (see `skipTo`), so this
+        // decision never depends on the source being seekable.
         val firstMissing = (0 until plan.totalChunks).firstOrNull { it !in resumeSet } ?: plan.totalChunks
         val startIndex = if (firstMissing > 0 && source is SeekableChunkSource) firstMissing else 0
-        // Counted here (not in the loop below) because a seekable source opens past the prefix, so
-        // the loop starts at `firstMissing` and never visits those indexes.
+        // Counted here (not in the loop below) because a stream opened past the prefix starts at
+        // `firstMissing` and never visits those indexes.
         if (startIndex > 0) {
             chunksSkipped = startIndex.toLong()
             bytesSkipped = minOf(plan.totalBytes, startIndex.toLong() * plan.chunkSize)
@@ -160,12 +164,12 @@ internal class SendPipeline(
                         plan.chunkSize.toLong()
                     }
                     bytesSkipped += len
-                    if (source is SeekableChunkSource) {
-                        stream.skipTo(index + 1)
-                    } else {
-                        val frame = stream.next()
-                        ChunkBufferPool.release(frame.data)
-                    }
+                    // The stream owns the decision: reposition (seekable, non-zero start), read
+                    // and hash (stream opened at chunk 0, so the digest guard is live), or read
+                    // and discard (non-seekable). Handing the choice to `skipTo` is what makes a
+                    // non-contiguous resume whose first pending chunk was 0 hash its holes: the
+                    // old branch skipped them without hashing and the cross-check then failed.
+                    stream.skipTo(index + 1)
                     index++
                     continue
                 }

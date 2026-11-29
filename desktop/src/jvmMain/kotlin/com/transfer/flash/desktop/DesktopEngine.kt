@@ -97,6 +97,7 @@ import com.transfer.flash.core.transfer.chunked.ReceivePipeline
 import com.transfer.flash.core.transfer.chunked.RejectReason
 import com.transfer.flash.core.transfer.chunked.Sha256
 import com.transfer.flash.core.transfer.chunked.WholeFileCheck
+import com.transfer.flash.core.transfer.chunked.openSourceAt
 import com.transfer.flash.core.transfer.model.FlashTransferState
 import com.transfer.flash.core.transfer.multistream.StreamChannel
 import com.transfer.flash.core.transfer.policy.OkioRandomAccessSinkHandle
@@ -153,6 +154,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import okio.Source
 
 /**
  * Desktop composition root — the no-Hilt, no-`Context` equivalent of `:app`'s `AppEngine`
@@ -1448,17 +1450,15 @@ public class DesktopEngine(
         discoveryImpl = discovery
 
         // One opener for the direct transfers and the hub file engine (ADR-216).
-        val fileOpener = FileSourceOpener { uriString ->
-            val file = runCatching {
-                if (uriString.startsWith("file:", ignoreCase = true)) {
-                    java.io.File(java.net.URI(uriString))
-                } else {
-                    java.io.File(uriString)
-                }
-            }.getOrElse {
-                java.io.File(uriString)
-            }
-            FileSystem.SYSTEM.source(file.absolutePath.toPath())
+        //
+        // ADR-252: `openAt` resolves the same URI and opens at the offset instead of reading the
+        // prefix, so a desktop resume costs the missing range only. A URI that cannot be resolved
+        // or read answers null, which is the documented "use the linear skip" signal.
+        val fileOpener = object : FileSourceOpener {
+            override fun open(fileUri: String): Source = DesktopTransferSources.open(fileUri)
+
+            override fun openAt(fileUri: String, byteOffset: Long): Source? =
+                DesktopTransferSources.openAt(fileUri, byteOffset)
         }
         val databaseFile = File(File(stateDir, "chat"), FlashDatabase.DATABASE_NAME)
         val db = try {
@@ -3138,4 +3138,41 @@ internal fun failInboundTransfersForPeer(
         onTransferFailed(transferId)
     }
     return ids
+}
+
+/**
+ * Desktop implementation of the positional half of [FileSourceOpener] (ADR-252).
+ *
+ * The desktop app produces a `file:` URI for anything it hands to a transfer and a raw absolute
+ * path for the direct-IP / CLI paths. Both resolve to the same [java.io.File], and the fallback to
+ * `java.io.File(uriString)` is deliberate: a path that merely looks like a URI keeps working
+ * exactly as it did before this seam existed.
+ *
+ * Internal and top-level so the resolution and the offset read can be tested without booting the
+ * engine (`DesktopOutboundTransferTest`).
+ */
+internal object DesktopTransferSources {
+
+    /** Resolves [uriString] the way the desktop app always has: `file:` URI first, raw path otherwise. */
+    fun resolve(uriString: String): java.io.File = runCatching {
+        if (uriString.startsWith("file:", ignoreCase = true)) {
+            java.io.File(java.net.URI(uriString))
+        } else {
+            java.io.File(uriString)
+        }
+    }.getOrElse {
+        java.io.File(uriString)
+    }
+
+    /** Sequential open — unchanged behaviour for every existing caller. */
+    fun open(uriString: String): Source =
+        FileSystem.SYSTEM.source(resolve(uriString).absolutePath.toPath())
+
+    /**
+     * Positional open. Null on any failure (missing file, unreadable path, offset past EOF), which
+     * callers read as "cannot seek" and answer with the linear skip rather than a failed transfer.
+     */
+    fun openAt(uriString: String, byteOffset: Long): Source? = runCatching {
+        FileSystem.SYSTEM.openSourceAt(resolve(uriString).absolutePath.toPath(), byteOffset)
+    }.getOrNull()
 }
