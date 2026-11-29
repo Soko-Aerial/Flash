@@ -9064,3 +9064,47 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Pass:** Zero stale UI rows or missed recompositions (confirming `kotlin.collections.*` and `core.{messaging,transfer}.model.*` stability promises hold under live mutations), and no latency/stall regressions on small WebSocket control/ACK frames.
 - **Source:** [2026-11-23 Telegram full architecture review](../audit/2026-11-23-telegram-full-architecture-review.md) P0 #1 & P0 #3.
 - **Status:** TODO.
+
+## 2026-11-29 — P1 Wave 1 UI & Chat Speed
+
+### P1-PAGE-01 — Chat history pagination past 100 messages & simultaneous prepend/arrival anchor stability
+
+- **Setup:** Physical Android phone + Desktop host with a conversation containing 250+ local messages (mixed text, attachments, and reactions).
+- **Steps:**
+  1. Open the conversation (verify initial window loads the newest 100 messages) and scroll upward toward the oldest loaded edge on both Android and Desktop.
+  2. While scrolled up mid-history (and while a older-history page is being prepended), send/receive new live messages from the peer and toggle a reaction/draft/transfer progress update.
+  3. Open a global search hit targeting a message older than 100 messages and switch rapidly between two conversations.
+- **Pass:** Older history pages prepend smoothly past 100 messages without duplicate requests or jumping the `(messageId, pixelOffset)` reading position; live arrivals increment the unseen badge without snapping the viewport away from history; chat switching cancels in-flight paging cleanly.
+- **Source:** Commits `615d5875`, `2af23b84`; [2026-11-23 Telegram full architecture review](../audit/2026-11-23-telegram-full-architecture-review.md) §2/#5 & P1 #7; [2026-11-22 UI performance review](../audit/2026-11-22-telegram-flash-ui-performance-review.md) OP-01, CH-05..CH-12, DT-05, DT-06.
+- **Status:** TODO.
+
+### P1-NAV-01 — Android retained root tabs, `MEDIUM` tier GPU transitions, and predictive back
+
+- **Setup:** Android phone running `MEDIUM` performance mode (or forced via Settings) and Android 14+ device with predictive back gesture enabled.
+- **Steps:**
+  1. Scroll through Chats, Nearby, Transfers, and Hub, switching tabs repeatedly and returning to previously scrolled positions.
+  2. Open a conversation, begin a slow edge-swipe back gesture halfway, release to cancel, and then complete a full back gesture; also test switching between `LOW`, `MEDIUM`, and `HIGH` motion tiers.
+- **Pass:** Tab scroll positions and state remain warm across switches without frame spikes; `MEDIUM` tier plays smooth GPU-composited transitions; cancelling predictive back clears preview state cleanly without stuck overlay or visual snap; Nearby 4 s polling stops when leaving the Nearby tab.
+- **Source:** Commits `5ecb77dd`, `3fb4d707`, `cf93913b`; [2026-11-23 Telegram full architecture review](../audit/2026-11-23-telegram-full-architecture-review.md) §2/#1/#4/#7 & P1 #6/#7; [2026-11-22 UI performance review](../audit/2026-11-22-telegram-flash-ui-performance-review.md) BT-02, BT-12, CH-16, CH-19, OP-11, OP-13.
+- **Status:** TODO.
+
+### P1-DESK-01 — Desktop retained tabs, split-pane resize, and Linux/macOS OS reduce-motion
+
+- **Setup:** Desktop app on Windows, Linux (GNOME/KDE/XFCE), and macOS.
+- **Steps:**
+  1. Scroll Chats, Hub, Nearby, and Transfers, switch tabs, and resize the window across the single-pane ↔ two-pane split threshold while a conversation is open and live transfers/calls are active.
+  2. Toggle the OS reduce-motion / animations setting on Linux (`gsettings` / KDE / XFCE / `FLASH_REDUCE_MOTION`) and macOS (`com.apple.universalaccess reduceMotion`) and observe transitions.
+- **Pass:** Tab states stay warm without root-level recomposition stutters during live transfers or discovery; split-pane resize preserves conversation state cleanly without duplicate instances; OS reduce-motion preference is honored immediately on launch/setting change.
+- **Source:** Commit `5ce221db`; [2026-11-23 Telegram full architecture review](../audit/2026-11-23-telegram-full-architecture-review.md) §2/#1/#4/#7 & P1 #6/#7.
+- **Status:** TODO.
+
+### P1-UI-01 — Trimmed bubble press/long-press, voice playback ticks, and thumb-first `FlashMediaViewer`
+
+- **Setup:** Physical Android device + Desktop host with chats containing text, replies, voice notes, and large high-res photos.
+- **Steps:**
+  1. Fling rapidly through a dense conversation, tap/long-press bubbles to open the focus overlay, and swipe to reply.
+  2. Play a voice note and observe the scrubber/duration ticks while scrolling the list.
+  3. Open a large photo in `FlashMediaViewer`, pinch-zoom/pan, swipe between album photos, and dismiss vertically; inspect Nearby, Transfers, Hub, and Settings mode picker at compact (320 dp) and tablet/desktop widths.
+- **Pass:** Bubble press/long-press/swipe remain responsive with zero layout jank; voice playback ticks update smoothly without recomposing sibling rows; `FlashMediaViewer` shows the cached thumbnail immediately while the full bitmap decodes in the background; `FlashHubScreen` opens directly in two-pane on wide screens without a frame-1 single-pane flash and `SettingsModeOptions` never clips or throws under tight bounds.
+- **Source:** Commits `b24748ff`, `762f9eb0`; [2026-11-22 UI performance review](../audit/2026-11-22-telegram-flash-ui-performance-review.md).
+- **Status:** TODO.

@@ -1,5 +1,41 @@
 # Progress Log
 
+## 2026-11-29 — P1 Wave 1 UI & Chat Speed (`615d5875`..`cf93913b`)
+
+Landed and verified P1 Wave 1 UI, navigation, paging, and layout optimizations across `:core:common`, `:core:messaging`, `:ui:theme`, `:ui:platform-shims`, `:ui:chat`, `:app`, and `:desktop` on local `dev` (`615d5875`..`cf93913b`):
+
+### Changed
+- **P1-1 — History paging, `DT-05` scroll anchor stability, and incremental row projection (`615d5875`, `2af23b84`):**
+  - Added `FlashChatRepository.loadMoreHistory(conversationId, count)` and `IncrementalConversationProjector.kt` in `:core:messaging` (`RealFlashChatRepository.kt`), separating fast-moving inputs (persisted drafts, transfer progress, reactions, radio notes) from the full window projection so unchanged `FlashMessageUi` rows preserve object identity.
+  - Wired `onLoadMoreHistory` and `DT-05` simultaneous-prepend + live-arrival `(messageId, pixelOffset)` scroll-anchor stability in `FlashMessageList.kt` and `FlashConversationScreen.kt`.
+  - Wired `onLoadMoreHistory` via `remember(chatRepository, conversationId)` in `MainActivity.kt` (`conversationScreenForEntry`) and `DesktopShell.kt` (`DesktopConversationPane`), with host-wiring assertions in `MainActivityNavScopingTest.kt` and `DesktopRetainedTabsTest.kt`.
+- **P1-2 & Android P1-3 — Retained tab slots, `MEDIUM` tier transitions, predictive back, and `MainActivity` de-scoping (`5ecb77dd`, `3fb4d707`, `cf93913b`):**
+  - Retained root tab slots via `FlashRetainedSlotLifecycle` in `FlashNavigation.kt`, tightened motion tokens (`FlashMotion.kt`), enabled `MEDIUM` tier GPU-composited transitions (`FlashPerformanceMode.kt`, `FlashMotionPolicy.kt`, `UiScrollGovernor.kt`), added `FlashPredictiveBackEffect` (`MainActivity.kt`), added LRU `SaveableStateHolder` conversation state caching, and de-scoped root flow collectors in `MainActivity.kt`.
+  - Restored `@SuppressLint("StateFlowValueCalledInComposition")` on the three `transfersSource.value` initial-seed sites (`transfersScreenContent`, `TransfersDetailPaneHost`, `TransfersDetailSheetHost`) in `MainActivity.kt` (`cf93913b`).
+- **Desktop P1-3 — Retained tabs, `DesktopShell` state de-scoping, and OS reduce-motion (`5ce221db`):**
+  - Added `DesktopRetainedTabs.kt` and `movableContentOf` pane scoping in `DesktopShell.kt` to isolate high-frequency conversation/transfer/call/discovery collectors out of the root shell.
+  - Added Linux & macOS OS reduce-motion detection alongside Windows in `DesktopOsReduceMotion.kt` and `DesktopMain.kt`.
+- **P1-4 & P1-5 — Bubble/voice/layout passes, thumb-first media viewer, and image decoder dedupe/LRU (`b24748ff`, `762f9eb0`):**
+  - Trimmed per-bubble modifiers and hoisted gesture handlers (`FlashMessageBubble.kt`), isolated per-frame voice playback ticks (`FlashVoiceMessageCard.kt`), eliminated `BoxWithConstraints` / `IntrinsicSize` overhead in hot screens (`FlashNearbyScreen.kt`, `FlashTransfersScreen.kt`, `FlashSettingsScreen.kt`, `FlashHubScreen.kt`, `FlashHubNews.kt`, `HcComponents.kt`), and added thumb-first rendering + in-flight decode deduplication & LRU caching in `FlashMediaViewer.kt` and `FlashImageDecoder.{android,jvm}.kt`.
+  - Clamped `SettingsModeOptions` min constraints against bounded parents and seeded `FlashHubScreen` initial width via `LocalWindowInfo` (`762f9eb0`).
+
+### Verification
+- **Final combined cross-module gate (`tools\flash-gradle.cmd` with `$env:FLASH_JDK = $env:JAVA_HOME`):**
+  - **Combined total across 11 test targets: 391 suites, 3,560 tests — 3,556 passed, 0 failed, 0 errors, 4 pre-existing skips**:
+    - `:app:testDebugUnitTest`: 22 suites, 135 tests (135 passed, 0 failed) — verified after `cf93913b`.
+    - `:core:common:jvmTest`: 5 suites, 22 tests (22 passed); `:core:common:testAndroidHostTest`: 23 suites, 155 tests (155 passed).
+    - `:core:messaging:jvmTest`: 38 suites, 407 tests (407 passed); `:core:messaging:testAndroidHostTest`: 50 suites, 717 tests (717 passed).
+    - `:ui:theme:jvmTest`: 9 suites, 73 tests (73 passed).
+    - `:ui:platform-shims:jvmTest`: 7 suites, 54 tests (53 passed, 1 pre-existing skip); `:ui:platform-shims:testAndroidHostTest`: 5 suites, 25 tests (25 passed).
+    - `:ui:chat:jvmTest`: 93 suites, 831 tests (831 passed); `:ui:chat:testAndroidHostTest`: 84 suites, 799 tests (799 passed).
+    - `:desktop:jvmTest`: 55 suites, 342 tests (339 passed, 3 pre-existing skips).
+  - `:app:lintDebug` (after `cf93913b`): **PASSED (0 errors)**.
+  - `:app:assembleDebug` (after `cf93913b`) and `:desktop:compileKotlinJvm` (on `2af23b84`; `cf93913b` touched only `app/.../MainActivity.kt`): **PASSED**.
+
+### Remaining
+- Physical device & desktop acceptance checks added to `docs/testing/TEST-BACKLOG.md`: `P1-PAGE-01`, `P1-NAV-01`, `P1-DESK-01`, and `P1-UI-01`.
+- Next AI: continue with P1 Wave 2 / device acceptance checks (`P0-*` and `P1-*`), or push `dev` when requested by the owner.
+
 ## 2026-11-29 — Telegram Architecture Audit P0 Quick Wins (P0-1 through P0-5)
 
 Implemented all 5 P0 high-ROI wins from `docs/audit/2026-11-23-telegram-full-architecture-review.md` §6 (and `OP-05` from `docs/audit/2026-11-22-telegram-flash-ui-performance-review.md`) on local `dev` (uncommitted working tree atop `a7b12fb7`):
