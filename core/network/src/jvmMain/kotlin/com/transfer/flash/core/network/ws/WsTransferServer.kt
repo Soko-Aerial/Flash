@@ -76,6 +76,10 @@ public class WsTransferServer(
     public val isRunning: Boolean
         get() = serverSocket?.isClosed == false
 
+    /** Current `SO_RCVBUF` on the listening socket (0 when stopped), for transport verification tests. */
+    internal val serverReceiveBufferSize: Int
+        get() = serverSocket?.let { runCatching { it.receiveBufferSize }.getOrDefault(0) } ?: 0
+
     @Synchronized
     public fun start(): Int = start(preferredPort = PREFERRED_PORT)
 
@@ -91,17 +95,26 @@ public class WsTransferServer(
     @Synchronized
     public fun start(preferredPort: Int): Int {
         if (isRunning) return listenPort
-        val socket = runCatching {
-            ServerSocket().apply {
-                reuseAddress = true
-                bind(InetSocketAddress(preferredPort))
-            }
-        }.getOrElse { ServerSocket(0) }
+        val socket = runCatching { openServerSocket(preferredPort) }
+            .getOrElse { openServerSocket(0) }
         serverSocket = socket
         listenPort = socket.localPort
         acceptJob = scope.launch { acceptLoop(socket) }
         WsLog.i(TAG, "WS transfer server listening on port $listenPort tls=${tls != null}")
         return listenPort
+    }
+
+    private fun openServerSocket(port: Int): ServerSocket {
+        val socket = ServerSocket()
+        return try {
+            socket.reuseAddress = true
+            WsSocketTuning.tuneServerSocketBeforeBind(socket)
+            socket.bind(InetSocketAddress(port))
+            socket
+        } catch (error: Throwable) {
+            runCatching { socket.close() }
+            throw error
+        }
     }
 
     @Synchronized
@@ -139,6 +152,7 @@ public class WsTransferServer(
                 var clientLeaf: String? = null
                 try {
                     runSuspendCatching {
+                        WsSocketTuning.tuneAcceptedSocket(client)
                         // TLS mode: track stream access so any pre-wrap touch fails closed, then
                         // wrap BEFORE the WS handshake reads a single byte. Lazy server handshake:
                         // the first read inside handshake() drives it (SecureSocketUpgrader KDoc).

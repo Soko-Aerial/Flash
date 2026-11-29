@@ -233,6 +233,53 @@ class SecureWsTransferLoopbackTest {
         }
     }
 
+    @Test(timeout = 15_000L)
+    fun `tls loopback enables tcpNoDelay and applies socket buffer tuning on client and server`() = runBlocking {
+        val serverListener = RecordingListener()
+        val acceptedRef = java.util.concurrent.atomic.AtomicReference<WsConnection>()
+        val acceptedLatch = CountDownLatch(1)
+
+        val tlsServer = TlsOptions(
+            pinVerifier = FlashPinVerifier { _, _ -> true },
+            keyManagers = serverIdentity.keyManagers,
+        )
+        server = WsTransferServer(
+            connectionListener = serverListener,
+            onConnection = { connection ->
+                acceptedRef.set(connection)
+                connection.start()
+                acceptedLatch.countDown()
+            },
+            tls = tlsServer,
+        ).also { it.start(preferredPort = 0) }
+        assertTrue(server!!.listenPort > 0)
+        assertTrue("server listening socket should have positive SO_RCVBUF", server!!.serverReceiveBufferSize > 0)
+
+        val clientListener = RecordingListener()
+        val tlsClient = TlsOptions(
+            pinVerifier = FlashPinVerifier { _, fp -> fp == serverFpHex },
+            keyManagers = clientIdentity.keyManagers,
+            expectedDeviceId = deviceA,
+        )
+        client = WsTransferClient(null, clientListener, tlsClient)
+        val clientConn = client!!.connect("127.0.0.1", server!!.listenPort)
+        try {
+            clientConn.start()
+            assertTrue("server should accept TLS connection", acceptedLatch.await(5, TimeUnit.SECONDS))
+            val serverConn = acceptedRef.get()!!
+
+            assertTrue("client TLS socket must have TCP_NODELAY enabled", clientConn.isTcpNoDelayEnabled)
+            assertTrue("accepted server TLS socket must have TCP_NODELAY enabled", serverConn.isTcpNoDelayEnabled)
+            assertTrue("client TLS socket must have positive SO_SNDBUF", clientConn.socketSendBufferSize > 0)
+            assertTrue("client TLS socket must have positive SO_RCVBUF", clientConn.socketReceiveBufferSize > 0)
+            assertTrue("server TLS socket must have positive SO_SNDBUF", serverConn.socketSendBufferSize > 0)
+            assertTrue("server TLS socket must have positive SO_RCVBUF", serverConn.socketReceiveBufferSize > 0)
+        } finally {
+            clientConn.close("test complete")
+            acceptedRef.get()?.close("test complete")
+        }
+    }
+
     private fun awaitUntil(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition()) {

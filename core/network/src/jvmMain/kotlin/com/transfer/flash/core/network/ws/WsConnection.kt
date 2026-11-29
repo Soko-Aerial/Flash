@@ -167,6 +167,18 @@ public class WsConnection(
     public val isOpen: Boolean
         get() = !closed.get()
 
+    /** Whether `TCP_NODELAY` is enabled on the underlying socket, for transport verification tests. */
+    internal val isTcpNoDelayEnabled: Boolean
+        get() = socket.tcpNoDelay
+
+    /** Current `SO_SNDBUF` on the underlying socket, for transport verification tests. */
+    internal val socketSendBufferSize: Int
+        get() = socket.sendBufferSize
+
+    /** Current `SO_RCVBUF` on the underlying socket, for transport verification tests. */
+    internal val socketReceiveBufferSize: Int
+        get() = socket.receiveBufferSize
+
     /**
      * Monotonic clock ([nowMs]) of the most recent inbound frame of any kind, including keepalive PONGs.
      *

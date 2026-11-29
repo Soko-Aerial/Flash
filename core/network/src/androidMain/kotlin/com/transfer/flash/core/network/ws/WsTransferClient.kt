@@ -67,7 +67,9 @@ public class WsTransferClient(
         )
         var socket: Socket = route.network?.socketFactory?.createSocket() ?: Socket()
         try {
+            WsSocketTuning.tuneClientSocketBeforeConnect(socket)
             socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            WsSocketTuning.tuneConnectedClientSocket(socket)
             tls?.let { options ->
                 // Track stream access from this point on; any accidental pre-wrap touch
                 // makes wrapClient fail closed with IllegalStateException.
