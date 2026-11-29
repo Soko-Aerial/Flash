@@ -1,8 +1,10 @@
 package com.transfer.flash.ui.chat
 
 import com.transfer.flash.core.messaging.model.FlashVoiceAttachmentUi
+import com.transfer.flash.ui.shims.FlashAudioPlayback
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class FlashVoiceLogicTest {
@@ -79,6 +81,41 @@ class FlashVoiceLogicTest {
         assertEquals("1×", FlashVoiceMath.speedLabel(1.0f))
         assertEquals("1.5×", FlashVoiceMath.speedLabel(1.5f))
         assertEquals("2×", FlashVoiceMath.speedLabel(2.0f))
+    }
+
+    @Test
+    fun `every speed the pill can offer falls inside the player's accepted range`() {
+        // The UI↔player contract behind Task 3. The pill only ever produces 1x/1.5x/2x, and the
+        // player clamps defensively (`FlashAudioPlayback.clampSpeed`) because the Android decoder
+        // throws outside 0.5x..3x. Both may drift independently — a new 3x pill, a future 0.25x —
+        // so this walks the whole plausible input space (`nextPlaybackSpeed` is defined for any
+        // Float, including the stale/restored values the bubble can hold) and asserts the two sides
+        // agree. Widening a clamp or adding a speed therefore fails here, in one cheap common test,
+        // instead of on a phone where the note just stops playing.
+        var step = -12
+        while (step <= 20) {
+            val requested = step * 0.25f
+            val offered = FlashVoiceMath.nextPlaybackSpeed(requested)
+            assertTrue(
+                offered in FlashAudioPlayback.MIN_SPEED..FlashAudioPlayback.MAX_SPEED,
+                "nextPlaybackSpeed($requested) offered $offered, outside " +
+                    "${FlashAudioPlayback.MIN_SPEED}..${FlashAudioPlayback.MAX_SPEED}",
+            )
+            step++
+        }
+    }
+
+    @Test
+    fun `a focus loss pause mid note is not the end but reaching the duration is`() {
+        // The Android player now requests audio focus: ExoPlayer pauses itself while a call is up and
+        // resumes afterwards. At that pause `isPlaying()` is false at a mid-note position, which must
+        // NOT be reported as finished (the bubble would snap to full and drop its playback claim).
+        assertFalse(FlashVoiceMath.playbackEnded(elapsedMs = 4_000L, durationMs = 23_000L, playerReportsPlaying = false))
+        assertTrue(FlashVoiceMath.playbackEnded(elapsedMs = 23_000L, durationMs = 23_000L, playerReportsPlaying = false))
+        assertFalse(FlashVoiceMath.playbackEnded(elapsedMs = 22_999L, durationMs = 23_000L, playerReportsPlaying = true))
+        // Unknown duration keeps the old "player stopped after moving" rule so the loop can end.
+        assertTrue(FlashVoiceMath.playbackEnded(elapsedMs = 1_000L, durationMs = 0L, playerReportsPlaying = false))
+        assertFalse(FlashVoiceMath.playbackEnded(elapsedMs = 1_000L, durationMs = 0L, playerReportsPlaying = true))
     }
 
     @Test

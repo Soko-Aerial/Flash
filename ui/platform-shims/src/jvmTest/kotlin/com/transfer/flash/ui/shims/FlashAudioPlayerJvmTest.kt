@@ -162,6 +162,30 @@ class FlashAudioPlayerJvmTest {
         player.release()
     }
 
+    @Test
+    fun `the shared audio seam declares each method once so both actuals stay in step`() {
+        // `FlashShimContractTest` (commonTest) pins the seam's names from platform-free code. What
+        // common code cannot see is the count: an overload added for one host — a `play(fromMs)` for
+        // the new ExoPlayer wrapper, say — would leave the other actual silently incomplete and only
+        // fail at the call site. Reflection is available on this tier, so the seam is pinned here.
+        val methods = FlashAudioPlayer::class.java.declaredMethods
+        val expectedArity = mapOf(
+            "play" to 0,
+            "pause" to 0,
+            "seekTo" to 1,
+            "setSpeed" to 1,
+            "positionMs" to 0,
+            "isPlaying" to 0,
+            "release" to 0,
+        )
+
+        for ((name, arity) in expectedArity) {
+            val matches = methods.filter { it.name == name }
+            assertEquals(1, matches.size, "FlashAudioPlayer.$name must be declared exactly once")
+            assertEquals(arity, matches.single().parameterCount, "FlashAudioPlayer.$name arity changed")
+        }
+    }
+
     /** 0.1s 440Hz mono 16-bit 8kHz WAV: the smallest real container the JDK tier accepts. */
     private fun sineWav(name: String, durationMs: Int = 100): File {
         val rate = 8000

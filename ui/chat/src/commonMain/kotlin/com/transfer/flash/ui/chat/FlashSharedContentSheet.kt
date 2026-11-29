@@ -657,7 +657,8 @@ private fun SharedAudioRow(
             if (isPlaying) audioPlayer.play() else audioPlayer.pause()
             while (isPlaying) {
                 elapsedMs = audioPlayer.positionMs().coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
-                if (!audioPlayer.isPlaying() && elapsedMs > 0L) {
+                // A known duration decides "ended"; a focus-loss pause mid-note must not look finished.
+                if (FlashVoiceMath.playbackEnded(elapsedMs, durationMs, audioPlayer.isPlaying())) {
                     if (durationMs > 0L) elapsedMs = durationMs
                     isPlaying = false
                     FlashVoicePlaybackCoordinator.release(playbackKey)

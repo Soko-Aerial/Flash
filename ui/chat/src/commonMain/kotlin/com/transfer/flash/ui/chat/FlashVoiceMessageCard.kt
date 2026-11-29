@@ -134,6 +134,25 @@ object FlashVoiceMath {
     }
 
     /**
+     * True when the card should show "finished".
+     *
+     * A known duration is authoritative: only reaching it counts. That matters now that the Android
+     * player requests audio focus — ExoPlayer pauses itself during a call and resumes afterwards,
+     * and during that pause `isPlaying()` is false at a position that is nowhere near the end.
+     * Treating "not playing" as "ended" would snap the bubble to full and release the playback
+     * claim, then the note would audibly resume under a finished UI.
+     *
+     * An unknown duration (0) has no finish line to compare with, so it keeps the older
+     * "player stopped after moving" rule to avoid a loop that never ends.
+     */
+    fun playbackEnded(elapsedMs: Long, durationMs: Long, playerReportsPlaying: Boolean): Boolean =
+        if (durationMs > 0L) {
+            elapsedMs >= durationMs
+        } else {
+            !playerReportsPlaying && elapsedMs > 0L
+        }
+
+    /**
      * Telegram-style trailing label: remaining countdown while mid-playback,
      * total duration when untouched or finished.
      */
@@ -308,8 +327,9 @@ fun FlashVoiceMessageCard(
             if (isPlaying) audioPlayer.play() else audioPlayer.pause()
             while (isPlaying) {
                 progressState.elapsedMs = audioPlayer.positionMs().coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
-                if (!audioPlayer.isPlaying() && progressState.elapsedMs > 0L) {
-                    // Reached the end (MediaPlayer stops itself) — snap to full and reset.
+                // A known duration decides "ended"; a focus-loss pause mid-note must not look finished.
+                if (FlashVoiceMath.playbackEnded(progressState.elapsedMs, durationMs, audioPlayer.isPlaying())) {
+                    // Reached the end (the player stops itself) — snap to full and reset.
                     if (durationMs > 0L) progressState.elapsedMs = durationMs
                     isPlaying = false
                     FlashVoicePlaybackCoordinator.release(playbackKey)

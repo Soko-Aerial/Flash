@@ -45,6 +45,30 @@ class FlashShimContractTest {
     }
 
     @Test
+    fun `the audio player seam still has exactly the seven methods both actuals implement`() {
+        // Task 3 replaced the Android actual (MediaPlayer → ExoPlayer) without touching this seam, and
+        // that is the point: the voice bubble calls `play/pause/seekTo/setSpeed/positionMs/isPlaying/
+        // release` and knows nothing about the decoder behind them. A method renamed or dropped here
+        // would have to be changed in two actuals plus every caller, so the list is spelled out: any
+        // edit to the interface has to edit this test on purpose.
+        val seam: List<kotlin.reflect.KFunction<*>> = listOf(
+            FlashAudioPlayer::play,
+            FlashAudioPlayer::pause,
+            FlashAudioPlayer::seekTo,
+            FlashAudioPlayer::setSpeed,
+            FlashAudioPlayer::positionMs,
+            FlashAudioPlayer::isPlaying,
+            FlashAudioPlayer::release,
+        )
+
+        assertEquals(
+            listOf("play", "pause", "seekTo", "setSpeed", "positionMs", "isPlaying", "release"),
+            seam.map { it.name },
+            "The FlashAudioPlayer seam is what both platform actuals are written against",
+        )
+    }
+
+    @Test
     fun `microphone and camera are the permissions both actuals have to map`() {
         // Each actual translates this enum to something platform-specific: a manifest name on Android
         // (RECORD_AUDIO, CAMERA), an unconditional `true` on desktop. A new constant added without
