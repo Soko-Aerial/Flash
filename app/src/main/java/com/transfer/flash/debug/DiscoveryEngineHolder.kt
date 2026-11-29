@@ -123,6 +123,7 @@ import com.transfer.flash.core.transfer.policy.TransferReconnectResumePolicy
 import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.identity.AppIdentity
 import com.transfer.flash.MainActivity
+import com.transfer.flash.notifications.FlashConversationDescriptor
 import com.transfer.flash.notifications.FlashNotificationManager
 import java.io.File
 import java.io.IOException
@@ -1808,6 +1809,18 @@ object DiscoveryEngineHolder {
         chatImpl.onGroupOfferRefused = { groupId, groupName, message ->
             FlashNotificationManager.showGroupOfferRefused(appContext, groupId, groupName, message)
         }
+        // Conversation notifications: the manager holds no engine reference (it must stay usable without a
+        // context), so the host supplies the two facts only the engine knows. The resolver reads the live
+        // chat-list snapshot, so a conversation renamed since its last message still notifies under its
+        // current title, and a group frame whose title the caller did not pass is still recognised as a
+        // group. Archived rows count too: an archived chat still arrives in the shade.
+        FlashNotificationManager.conversationDescriptorResolver = { conversationId ->
+            val list = chatImpl.chatListState.value
+            val item = list.items.firstOrNull { it.id == conversationId }
+                ?: list.archivedItems.firstOrNull { it.id == conversationId }
+            item?.let { FlashConversationDescriptor(title = it.title, isGroup = it.isGroup) }
+        }
+        FlashNotificationManager.localUserNameResolver = { currentFriendlyName() }
         hubRosterChat = chatImpl
         // The coordinator above may have finished its first sync while hubRosterChat was still null: project the stored
         // rosters now so a group an administrator put this device in appears without waiting for the next sync.

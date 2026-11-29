@@ -14,6 +14,8 @@ import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import androidx.core.content.FileProvider
 import com.transfer.flash.MainActivity
 import com.transfer.flash.R
@@ -24,6 +26,7 @@ import com.transfer.flash.core.transfer.model.FlashTransferState
 import com.transfer.flash.ui.navigation.FlashDestination
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.Volatile
 
 /**
@@ -95,6 +98,60 @@ object FlashNotificationManager {
     /** The conversation currently open on screen, or null. Maintained by the shell. */
     @Volatile
     var openConversationId: String? = null
+
+    // ---------------------------------------------------------------------------------------------
+    // Conversation notifications (MessagingStyle + inline reply + conversation shortcuts)
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Process-local, bounded transcript backing the conversation notifications.
+     *
+     * The notification is a *view* of this, never a store: the durable copy of a message is the chat
+     * database, and the inline reply re-enters the repository rather than this list (see
+     * [FlashMessageReplyReceiver]).
+     */
+    internal val history = FlashNotificationConversationHistory()
+
+    /**
+     * Resolves a conversation's title and group-ness, installed by the host (`DiscoveryEngineHolder`).
+     *
+     * The manager deliberately holds no engine reference: it is a stateless singleton object with no
+     * constructor, and must stay usable from a plain JVM test with no `Context`. A `null` answer simply means
+     * the caller-supplied sender name is used as the title, which is what the single-line notification did.
+     */
+    @Volatile
+    internal var conversationDescriptorResolver: ((conversationId: String) -> FlashConversationDescriptor?)? = null
+
+    /**
+     * The local display name shown as the "user" of a conversation (the account the messages are *from*).
+     *
+     * Same reasoning as [conversationDescriptorResolver]: the host installs a lambda reading the live engine
+     * name, so this file imports nothing from the engine and staying name-less degrades to "You".
+     */
+    @Volatile
+    internal var localUserNameResolver: (() -> String?)? = null
+
+    /**
+     * Arrival counter for history entries. Two inbound frames can share a millisecond, so timestamps alone
+     * cannot define the order a conversation is drawn in.
+     */
+    private val arrivalSequence = AtomicLong(0L)
+
+    /**
+     * Last title/isGroup posted per conversation, so shortcuts can be re-published after a launcher icon
+     * change without touching the repository. Access-ordered and bounded like the history: the two are
+     * written together, so their eviction order agrees.
+     */
+    private val conversationDescriptors =
+        LinkedHashMap<String, FlashConversationDescriptor>(16, 0.75f, true)
+
+    /** Guard for [conversationDescriptors]: callbacks arrive from repository threads. */
+    private val descriptorLock = Any()
+
+    private const val MAX_TRACKED_CONVERSATIONS = 8
+
+    /** How many recent lines a conversation notification carries; Android caps the retained set anyway. */
+    private const val MESSAGING_STYLE_MAX_MESSAGES = 6
 
     private const val TRANSFER_NOTIFICATION_TAG_PREFIX = "flash.transfer:"
     const val COMPLETED_AUTO_DISMISS_DELAY_MS: Long = 15_000L
@@ -186,8 +243,27 @@ object FlashNotificationManager {
         text: String,
         groupTitle: String? = null,
     ) {
-        val content = messageNotificationContent(conversationId, senderName, text, groupTitle)
-        post(context, conversationId, content.title, content.body)
+        // Suppression first: the person is reading this exact thread, so nothing is added to the history
+        // either — otherwise the next unrelated notification would replay a message they already saw.
+        if (isSuppressed(conversationId)) return
+        val resolution = resolveConversation(conversationId, senderName, groupTitle)
+        history.append(
+            conversationId = conversationId,
+            senderName = resolution.senderName,
+            body = text,
+            timestampMs = System.currentTimeMillis(),
+            seq = arrivalSequence.incrementAndGet(),
+        )
+        val posted = runCatching {
+            postConversationMessage(context, conversationId, resolution.isGroup, resolution.title)
+        }
+        // Safe fallback: if building a conversation notification fails for any reason (an OEM launcher
+        // rejecting the style or the shortcut), the message still has to be visible. Same wording as before.
+        if (posted.isFailure) {
+            posted.exceptionOrNull()?.let { Log.w(TAG, "Falling back to a plain message notice", it) }
+            val content = messageBodyForNotice(conversationId, senderName, text, groupTitle)
+            postNotice(context, conversationId, content.title, content.body)
+        }
     }
 
     fun showAttachment(
@@ -198,19 +274,38 @@ object FlashNotificationManager {
         mimeType: String,
         groupTitle: String? = null,
     ) {
-        val content = attachmentNotificationContent(
-            conversationId,
-            senderName,
-            fileName,
-            mimeType,
-            groupTitle,
+        if (isSuppressed(conversationId)) return
+        val resolution = resolveConversation(conversationId, senderName, groupTitle)
+        history.append(
+            conversationId = conversationId,
+            senderName = resolution.senderName,
+            body = replyBodyForAttachment(fileName, mimeType),
+            timestampMs = System.currentTimeMillis(),
+            seq = arrivalSequence.incrementAndGet(),
         )
-        post(context, conversationId, content.title, content.body)
+        val posted = runCatching {
+            postConversationMessage(context, conversationId, resolution.isGroup, resolution.title)
+        }
+        if (posted.isFailure) {
+            posted.exceptionOrNull()?.let { Log.w(TAG, "Falling back to a plain attachment notice", it) }
+            val content = attachmentNotificationContent(
+                conversationId,
+                senderName,
+                fileName,
+                mimeType,
+                groupTitle,
+            )
+            postNotice(context, conversationId, content.title, content.body)
+        }
     }
 
     /**
      * GM-10: Posts notification for an incoming group join request.
-     * Collapsed per group using the standard post(context, groupId, ...) pipeline.
+     * Collapsed per group: it shares the group's notification slot, so a repeat replaces the previous one.
+     *
+     * This deliberately uses the plain notice builder and NEVER a conversation style: a join request is
+     * not a message, and a MessagingStyle notification would offer the person an inline reply box for
+     * "Ada wants to join".
      */
     fun showJoinRequest(
         context: Context,
@@ -220,12 +315,15 @@ object FlashNotificationManager {
     ) {
         val title = groupName.ifBlank { "Group" }
         val body = "$applicantName wants to join"
-        post(context, groupId, title, body)
+        postNotice(context, groupId, title, body)
     }
 
-    /** M-23: this device was added to a signed group it cannot accept; [message] says why and what to do. */
+    /**
+     * M-23: this device was added to a signed group it cannot accept; [message] says why and what to do.
+     * Plain notice for the same reason as [showJoinRequest]: there is nothing to reply to.
+     */
     fun showGroupOfferRefused(context: Context, groupId: String, groupName: String, message: String) {
-        post(context, groupId, groupName.ifBlank { "Group" }, message)
+        postNotice(context, groupId, groupName.ifBlank { "Group" }, message)
     }
 
     /**
@@ -275,6 +373,9 @@ object FlashNotificationManager {
         runCatching {
             NotificationManagerCompat.from(context).cancel(notificationIdFor(conversationId))
         }
+        // The transcript goes with it: the thread was read, so a later notification must not replay it.
+        // The conversation *shortcut* stays on purpose — it is a launcher affordance, not an unread mark.
+        history.clear(conversationId)
     }
 
     /**
@@ -696,24 +797,27 @@ object FlashNotificationManager {
         }
     }
 
+    /**
+     * Suppression rule (see class doc): the person is reading that exact conversation right now, with the
+     * app in front of them. Process-level state, so a backgrounded app still notifies.
+     */
+    private fun isSuppressed(conversationId: String): Boolean =
+        appForeground && openConversationId == conversationId
+
+    /**
+     * The plain single-line notice — today's builder, unchanged in behaviour.
+     *
+     * Used by the non-message events that share a conversation's notification slot (join request, refused
+     * offer) and by nothing else: they must never carry a reply box.
+     */
     @SuppressLint("MissingPermission")
-    private fun post(context: Context, conversationId: String, title: String, body: String) {
-        // Suppression rule (see class doc): reading that exact conversation right now.
-        if (appForeground && openConversationId == conversationId) return
+    private fun postNotice(context: Context, conversationId: String, title: String, body: String) {
+        if (isSuppressed(conversationId)) return
 
         val appContext = context.applicationContext
         initChannels(appContext)
 
-        val intent = Intent(appContext, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra(EXTRA_CONVERSATION_ID, conversationId)
-        }
-        val contentIntent = PendingIntent.getActivity(
-            appContext,
-            notificationIdFor(conversationId),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val contentIntent = openConversationPendingIntent(appContext, conversationId)
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_flash)
@@ -728,6 +832,250 @@ object FlashNotificationManager {
             NotificationManagerCompat.from(appContext).notify(notificationIdFor(conversationId), notification)
         }.onFailure { Log.w(TAG, "Failed to post message notification", it) }
     }
+
+    /**
+     * The conversation notification: `MessagingStyle` over the recent transcript, an inline reply action, and
+     * the shortcut id that ties it to this thread's dynamic launcher shortcut.
+     *
+     * Android 11+ only ranks a notification as a *conversation* when all three are present — a messaging
+     * style, a `setShortcutId` matching a long-lived shortcut, and the action marked as a reply — so they are
+     * applied together rather than as optional extras.
+     *
+     * @param onlyAlertOnce used by [refreshAfterReply]: the person just typed in this thread, so re-posting it
+     * must update the shade without a second sound.
+     */
+    @SuppressLint("MissingPermission")
+    private fun postConversationMessage(
+        context: Context,
+        conversationId: String,
+        isGroup: Boolean,
+        title: String,
+        onlyAlertOnce: Boolean = false,
+    ) {
+        val appContext = context.applicationContext
+        initChannels(appContext)
+        rememberDescriptor(conversationId, title, isGroup)
+
+        val messages = history.entries(conversationId)
+            .takeLast(MESSAGING_STYLE_MAX_MESSAGES)
+            .map { FlashConversationMessageSpec(it.senderName, it.body, it.timestampMs) }
+        val style = buildConversationStyle(
+            localUserName = localUserName(),
+            conversationTitle = title,
+            isGroup = isGroup,
+            messages = messages,
+        )
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_notification_flash)
+            .setStyle(style)
+            // Ties the notification to the thread's dynamic shortcut so the system can render it as that
+            // conversation (avatar, bubble, conversation settings) instead of an anonymous alert.
+            .setShortcutId(shortcutIdFor(conversationId))
+            .setContentIntent(openConversationPendingIntent(appContext, conversationId))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(onlyAlertOnce)
+            .addAction(replyAction(appContext, conversationId))
+            .addPerson(Person.Builder().setName(title).setImportant(true).build())
+            .build()
+
+        // Publish BEFORE notify: the system only attaches a conversation ShortcutInfo to a notification whose
+        // shortcut already exists, so the other order leaves the first message of every thread un-ranked
+        // until the second one arrives. The publish is exception-isolated (a launcher that refuses shortcuts
+        // must not cost the message), and the rank follows the recent-conversation order so the busiest
+        // thread is the one a launcher keeps when the dynamic budget is full.
+        val rank = history.conversationIds().indexOf(conversationId).coerceAtLeast(0)
+        publishShortcut(appContext, conversationId, title, rank)
+
+        runCatching {
+            NotificationManagerCompat.from(appContext).notify(notificationIdFor(conversationId), notification)
+        }.onFailure { Log.w(TAG, "Failed to post conversation notification", it) }
+    }
+
+    /** Tapping the notification (or its shortcut) opens the thread; the extra is the single source of truth. */
+    private fun openConversationPendingIntent(context: Context, conversationId: String): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+        }
+        return PendingIntent.getActivity(
+            context,
+            notificationIdFor(conversationId),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /**
+     * The explicit broadcast a RemoteInput result is delivered to.
+     *
+     * Explicit (a concrete component, not an implicit action) for two reasons: the reply must not depend on
+     * which other apps are installed, and Android 12+ refuses to deliver an implicit broadcast to a
+     * non-exported receiver — the receiver is `android:exported="false"`, so only an explicit intent from
+     * the system's notification UI, which our own PendingIntent authorised, can reach it.
+     *
+     * `FLAG_MUTABLE` on API 31+: the system has to *fill in* the `RemoteInput` results before delivering, which
+     * it cannot do to an immutable PendingIntent. Immutability remains the default everywhere else.
+     */
+    private fun replyPendingIntent(context: Context, conversationId: String): PendingIntent {
+        val intent = Intent(context, FlashMessageReplyReceiver::class.java).apply {
+            action = ACTION_REPLY
+            // Distinct data per conversation: the system distinguishes PendingIntents by (action, data,
+            // component), so without it every thread would share one reply slot.
+            data = Uri.parse("flash-notification://conversation/" + Uri.encode(conversationId))
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+        return PendingIntent.getBroadcast(context, notificationIdFor(conversationId), intent, flags)
+    }
+
+    /**
+     * The reply action itself.
+     *
+     * `setSemanticAction(REPLY)` is what makes the system treat this as an inline reply (direct-reply from the
+     * shade, auto-generated smart replies) rather than a button that happens to open the app;
+     * `setShowsUserInterface(false)` keeps the person in the shade after sending.
+     * `ic_menu_send` is a platform drawable the status bar can mask; the `stat_*` system icons are forbidden
+     * here (they are the "system is doing something" language, not "send a message").
+     */
+    private fun replyAction(context: Context, conversationId: String): NotificationCompat.Action {
+        val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
+            .setLabel("Reply")
+            .build()
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_send,
+            "Reply",
+            replyPendingIntent(context, conversationId),
+        )
+            .addRemoteInput(remoteInput)
+            .setAllowGeneratedReplies(true)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    /**
+     * Shows the message the person just sent from a notification, in the same thread, without a second alert.
+     * The notification is updated, never cancelled: the thread still has unread context behind it.
+     */
+    internal fun refreshAfterReply(context: Context, conversationId: String, text: String) {
+        val descriptor = descriptorFor(conversationId)
+        val title = descriptor?.title?.ifBlank { null } ?: conversationId
+        val isGroup = descriptor?.isGroup == true
+        val me = localUserName()
+        history.append(
+            conversationId = conversationId,
+            senderName = me,
+            body = text,
+            timestampMs = System.currentTimeMillis(),
+            seq = arrivalSequence.incrementAndGet(),
+        )
+        postConversationMessage(context, conversationId, isGroup, title, onlyAlertOnce = true)
+    }
+
+    /**
+     * Cached launcher alias. Resolving it costs five `PackageManager` IPC calls, which must not happen on
+     * every inbound message; it is refreshed by [republishConversationShortcuts], which is the only path a
+     * change of icon can take.
+     */
+    @Volatile
+    private var launcherAliasCache: String? = null
+
+    private fun launcherAlias(context: Context): String {
+        launcherAliasCache?.let { return it }
+        val resolved = enabledLauncherAlias(context) ?: MainActivity::class.java.name
+        launcherAliasCache = resolved
+        return resolved
+    }
+
+    /**
+     * Re-publishes the conversation shortcuts for the conversations that still have notifications.
+     *
+     * Called after a launcher-icon change: a dynamic shortcut is bound to the activity component that
+     * published it, and Flash's launcher component is one of five `<activity-alias>` entries, so switching
+     * icons moves the shortcut owner. Without this, the launcher would keep showing conversations whose
+     * shortcut points at an alias that is now disabled.
+     */
+    internal fun republishConversationShortcuts(context: Context) {
+        val appContext = context.applicationContext
+        // The icon just changed, so the cached alias is stale by definition.
+        launcherAliasCache = enabledLauncherAlias(appContext)
+        val budget = maxDynamicConversationShortcuts(appContext)
+        // Most recently used first (the cache is access-ordered), so the budget is spent on live threads.
+        val specs = synchronized(descriptorLock) {
+            conversationDescriptors.entries.toList().asReversed().map { it.key to it.value }
+        }
+        specs.take(budget).forEachIndexed { index, (conversationId, descriptor) ->
+            publishShortcut(appContext, conversationId, descriptor.title, rank = index)
+        }
+    }
+
+    private fun publishShortcut(context: Context, conversationId: String, title: String, rank: Int) {
+        val spec = conversationShortcutSpec(
+            conversationId = conversationId,
+            title = title,
+            personName = title,
+            activityClassName = launcherAlias(context),
+            rank = rank,
+        )
+        publishConversationShortcut(context, spec)
+    }
+
+    /**
+     * Title/group-ness/sender for one conversation, using the host resolver when it can answer and the wire
+     * fields otherwise. A `groupTitle` from the caller always wins: it is what the sender's build says this
+     * frame belongs to, while a resolver miss may simply mean the chat list has not projected the row yet.
+     */
+    private fun resolveConversation(
+        conversationId: String,
+        senderName: String?,
+        groupTitle: String?,
+    ): ConversationResolution {
+        val descriptor = descriptorFor(conversationId)
+        val group = groupTitle?.ifBlank { null }
+        val sender = senderName?.ifBlank { null }
+        val title = group ?: descriptor?.title?.ifBlank { null } ?: sender ?: conversationId
+        return ConversationResolution(
+            title = title,
+            isGroup = group != null || descriptor?.isGroup == true,
+            // In a group the line under the title is the member, so the wire sender is kept. In a direct
+            // chat the title already *is* the sender.
+            senderName = sender ?: title,
+        )
+    }
+
+    internal fun localUserName(): String =
+        runCatching { localUserNameResolver?.invoke() }.getOrNull()?.ifBlank { null } ?: "You"
+
+    private fun rememberDescriptor(conversationId: String, title: String, isGroup: Boolean) {
+        synchronized(descriptorLock) {
+            conversationDescriptors[conversationId] = FlashConversationDescriptor(title, isGroup)
+            while (conversationDescriptors.size > MAX_TRACKED_CONVERSATIONS) {
+                val leastRecent = conversationDescriptors.keys.firstOrNull() ?: break
+                conversationDescriptors.remove(leastRecent)
+            }
+        }
+    }
+
+    private fun descriptorFor(conversationId: String): FlashConversationDescriptor? {
+        val cached = synchronized(descriptorLock) { conversationDescriptors[conversationId] }
+        if (cached != null) return cached
+        return runCatching {
+            conversationDescriptorResolver?.invoke(conversationId)
+        }.getOrNull()
+    }
+
+    private data class ConversationResolution(
+        val title: String,
+        val isGroup: Boolean,
+        val senderName: String,
+    )
 
     private fun createOpenFilePendingIntent(
         context: Context,
@@ -946,7 +1294,7 @@ internal fun formatNotificationBytes(bytes: Long): String {
     }
 }
 
-private fun attachmentKind(mimeType: String): String = when {
+internal fun attachmentKind(mimeType: String): String = when {
     mimeType.startsWith("image/") -> "Photo"
     mimeType.startsWith("video/") -> "Video"
     mimeType.startsWith("audio/") -> "Voice message"

@@ -346,6 +346,18 @@
             </intent-filter>
         </receiver>
 
+        <!-- Inline reply to a conversation notification (MessagingStyle RemoteInput).
+             Not exported: only the system notification UI can send it, through the explicit
+             FLAG_MUTABLE PendingIntent the notification carries, so no other app can post
+             messages as this device. -->
+        <receiver
+            android:name=".notifications.FlashMessageReplyReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.transfer.flash.action.REPLY_MESSAGE" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

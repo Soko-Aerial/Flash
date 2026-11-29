@@ -561,6 +561,9 @@ class MainActivity : ComponentActivity() {
     private fun dispatchIncomingIntent(intent: Intent?) {
         if (intent == null) return
         // Bug 7: notification tap on cold start or singleTop resume.
+        // The conversation is identified by this extra alone, which is why a conversation launcher shortcut
+        // (action com.transfer.flash.action.VIEW_CONVERSATION, same extra) needs no branch of its own in
+        // handleIncomingIntent — it opens the thread by the identical route a notification tap takes.
         intent.getStringExtra(FlashNotificationManager.EXTRA_CONVERSATION_ID)
             ?.takeIf { it.isNotBlank() }
             ?.let { pendingNotificationConversation.value = it }
@@ -1062,6 +1065,11 @@ fun FlashApp(
         val changed = launcherIconController.selectIcon(iconId)
         activeAppIconId = launcherIconController.currentIconId()
         if (changed) {
+            // Conversation shortcuts belong to the launcher component that published them, and Flash's launcher
+            // entry is one of five <activity-alias> records: after an icon switch the shortcuts would otherwise
+            // still point at an alias that is now disabled. Re-publishing is best effort — a refused shortcut
+            // must never fail the setting the person just changed.
+            runCatching { FlashNotificationManager.republishConversationShortcuts(settingsContext) }
             val label = launcherIconController.options.firstOrNull { it.id == activeAppIconId }?.label
             if (label != null) {
                 Toast.makeText(settingsContext, "App icon set to $label", Toast.LENGTH_SHORT).show()
