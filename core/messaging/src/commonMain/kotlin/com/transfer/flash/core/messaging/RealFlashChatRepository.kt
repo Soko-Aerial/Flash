@@ -103,8 +103,6 @@ import com.transfer.flash.core.messaging.protocol.OutgoingSyncRequest
 import com.transfer.flash.core.messaging.protocol.VerifyBudget
 import com.transfer.flash.core.messaging.protocol.membershipUpdateWins
 import com.transfer.flash.core.transfer.TransferFailureText
-import com.transfer.flash.core.messaging.util.assignDaySeparators
-import com.transfer.flash.core.messaging.util.computeMessageGroupPositions
 import com.transfer.flash.core.messaging.util.FlashMimeTypes
 import com.transfer.flash.core.messaging.util.platformFormatMonthDay
 import com.transfer.flash.core.messaging.util.platformFormatTimeOfDay
@@ -209,6 +207,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -1192,7 +1191,8 @@ public class RealFlashChatRepository(
 
     private var activeConversationId: String? = null
     private var activeConversationJob: Job? = null
-    private var activePageLimit: MutableStateFlow<Int>? = null
+    @Volatile
+    private var activePagingState: OpenConversationPagingState? = null
 
     /** ERROR-087: what the open chat has put on screen and already acknowledged; [endOpenConversation] finishes the difference. */
     private var activeReadState: OpenConversationReadState? = null
@@ -1422,6 +1422,7 @@ public class RealFlashChatRepository(
      * changes here, so there is nothing to gate.
      */
     /** Device id -> display name for the members of the open group; read when a sent file's recipient list is drawn. */
+    @Volatile
     private var openGroupMemberNames: Map<String, String> = emptyMap()
 
     private val pacedAttachmentProgress: Flow<Map<String, FlashAttachmentProgress>> = flow {
@@ -1882,118 +1883,94 @@ public class RealFlashChatRepository(
             } else {
                 flowOf(emptyList())
             }
-            val pageLimit = MutableStateFlow(100)
-            if (targetMessageId != null) {
+            val initialLimit = if (targetMessageId != null) {
                 val count = messageDao.countNewerThan(conversationId, targetMessageId)
-                if (count > 0) {
-                    pageLimit.value = maxOf(100, count + 20)
-                }
+                if (count > 0) maxOf(100, count + 20) else 100
+            } else {
+                100
             }
-            activePageLimit = pageLimit
+            val pagingState = OpenConversationPagingState(
+                conversationId = conversationId,
+                initialLimit = initialLimit,
+            )
+            activePagingState = pagingState
 
-            val messagesFlow = pageLimit.flatMapLatest { limit ->
-                messageDao.observeConversationPaged(conversationId, limit)
-            }
-
-            // Inner combine (5 flows): pure message content — rows + draft + attachment progress +
-            // reactions + observable group-delivery aggregates.
-            val messageContentFlow = combine(
-                messagesFlow,
-                draftDao.observeDraft(conversationId),
-                pacedAttachmentProgress,
-                reactionDao.observeForConversation(conversationId).throttleLatest(100L),
-                deliveryCountsFlow,
-            ) { entities, draftEntity, progressByTransfer, reactionRows, deliveryCounts ->
-                // Index rows by local id so a reply can resolve its quoted message's author/side for
-                // the in-bubble quote card (#8). Falls back to the wire-carried preview when the
-                // quoted row is not in this window (e.g. paged out).
-                val byLocalId = entities.associateBy { it.localId }
-                // Aggregate reaction rows per message id → UI chips (#7).
-                val reactionsByMessage = reactionRows.groupBy { it.messageId }
-                val deliveryCountsByMessage = if (isGroupConversation) {
-                    deliveryCounts.associateBy { it.messageId }
-                } else {
-                    emptyMap()
+            val messagesFlow = pagingState.state
+                .map { it.requestedLimit }
+                .distinctUntilChanged()
+                .flatMapLatest { limit ->
+                    messageDao.observeConversationPaged(conversationId, limit)
+                        .map { entities -> limit to entities }
                 }
-                val messages = entities.map { entity ->
-                    val replyTo = entity.replyToId?.let { quotedId ->
-                        val quoted = byLocalId[quotedId]
-                        FlashQuotedReplyUi(
-                            messageId = quotedId,
-                            senderName = quoted?.senderName
-                                ?: quoted?.senderId?.let { if (it == localDeviceId) "You" else it }
-                                ?: "",
-                            textSnippet = entity.replyToPreview ?: quoted?.text ?: "",
-                            isMine = quoted?.senderId == localDeviceId,
-                        )
-                    }
-                    val reactions = reactionsByMessage[entity.localId]?.map { row ->
+                .onEach { (observedLimit, entities) ->
+                    pagingState.onPageObserved(limit = observedLimit, count = entities.size)
+                }
+                .map { (_, entities) -> entities }
+
+            val projector = IncrementalConversationProjector(
+                localDeviceId = localDeviceId,
+                computeInitials = ::computeInitials,
+                formatTime = ::formatTime,
+                mapStatus = ::mapStatus,
+                applyCallEvent = ::applyCallEvent,
+                resolveAttachmentProgress = ::resolveAttachmentProgress,
+                applyAttachmentWithLive = ::applyAttachmentWithLive,
+                decodeReactions = { rows ->
+                    rows.map { row ->
                         FlashReaction(
                             emoji = row.emoji,
                             count = row.count,
                             isSelfReacted = row.selfReacted,
                             reactorIds = decodeReactorIds(row.reactorIdsJson),
                         )
-                    }.orEmpty()
-                    val deliveryCount = deliveryCountsByMessage[entity.localId]
-                        ?.takeIf { entity.senderId == localDeviceId }
-                    val base = FlashMessageUi(
-                        id = entity.localId,
-                        senderName = entity.senderName ?: if (entity.senderId == localDeviceId) "You" else "Peer",
-                        senderInitials = computeInitials(entity.senderName ?: entity.senderId),
-                        timeLabel = formatTime(entity.sentAt),
-                        text = entity.text,
-                        isMine = entity.senderId == localDeviceId,
-                        deliveryStatus = mapStatus(entity.status),
-                        deliveredTo = deliveryCount?.deliveredTo,
-                        deliveredTotal = deliveryCount?.deliveredTotal,
-                        replyTo = replyTo,
-                        reactions = reactions,
-                    )
-                    applyCallEvent(applyAttachment(base, entity, progressByTransfer), entity)
-                }
-                // entities are ordered newest-first, so the head is the latest message. Opening (or
-                // receiving while open) marks the thread read up to it, clearing the unread badge.
-                val newestMessageId = entities.firstOrNull()?.localId
-                // Newest message the PEER sent us (entities are newest-first). Read receipts ack up
-                // to this; when the head is our own outbound message there is nothing to ack.
-                val newestInboundId = entities.firstOrNull { it.senderId != localDeviceId }?.localId
-                val chronologicalEntities = entities.asReversed()
-                val messagesWithSeparators = assignDaySeparators(
-                    messages = chronologicalEntities.zip(messages.asReversed()),
-                    nowMs = timeSource.nowMs(),
-                ) { entity -> entity.sentAt }
-                ConversationContent(
-                    messages = computeMessageGroupPositions(messagesWithSeparators),
-                    draftText = draftEntity?.text.orEmpty(),
-                    pinnedMessageIds = emptyList(),
-                    newestMessageId = newestMessageId,
-                    newestInboundId = newestInboundId,
-                )
+                    }
+                },
+                memberNameOf = { id -> openGroupMemberNames[id] ?: peerNameResolver(id) },
+            )
+
+            // Stage 1: structural base projection runs ONLY when the Room messages window changes.
+            val baseMessagesFlow = messagesFlow.map { entities ->
+                projector.projectBase(entitiesNewestFirst = entities, nowMs = timeSource.nowMs())
             }
 
             // ADR-227: the hardware-radio delivery note for a message in this chat. The engine publishes one per sent
             // message (transmitted, acknowledged, refused), and the bubble renders it as a second status line.
             val radioNotesFlow = radioBridge?.notes
                 ?: flowOf(emptyMap<String, com.transfer.flash.core.messaging.radio.RadioDeliveryNote>())
-            val contentWithRadioNotes = combine(messageContentFlow, radioNotesFlow) { content, notes ->
-                if (notes.isEmpty()) {
-                    content
-                } else {
-                    content.copy(
-                        messages = content.messages.map { message ->
-                            val note = notes[message.id]
-                            if (note == null || note == message.radioNote) message else message.copy(radioNote = note)
-                        },
-                    )
-                }
+
+            // Stage 2 (5 flows): fast-moving overlays (progress, reactions, delivery counts, radio notes)
+            // update only affected message rows, preserving object identity (===) for unchanged rows.
+            val projectedMessagesFlow = combine(
+                baseMessagesFlow,
+                pacedAttachmentProgress,
+                reactionDao.observeForConversation(conversationId).throttleLatest(100L),
+                deliveryCountsFlow,
+                radioNotesFlow,
+            ) { base, progressByTransfer, reactionRows, deliveryCounts, radioNotes ->
+                projector.applyOverlays(
+                    base = base,
+                    progressByTransfer = progressByTransfer,
+                    reactionRows = reactionRows,
+                    deliveryCounts = if (isGroupConversation) deliveryCounts else emptyList(),
+                    radioNotes = radioNotes,
+                )
             }
 
-            // Pins live in their own table; joined here so the 5-flow content combine above stays within its overload.
+            // Stage 3: join persisted draft and device-local pins outside row projection so draft/pin
+            // emissions never re-map or allocate any message rows.
             val contentFlow = combine(
-                contentWithRadioNotes,
+                projectedMessagesFlow,
+                draftDao.observeDraft(conversationId),
                 messagePinDao?.observePinnedIds(conversationId) ?: flowOf(emptyList()),
-            ) { content, pinnedIds -> content.copy(pinnedMessageIds = pinnedIds) }
+            ) { projected, draftEntity, pinnedIds ->
+                ConversationContent(
+                    messages = projected.messages,
+                    draftText = draftEntity?.text.orEmpty(),
+                    pinnedMessageIds = pinnedIds,
+                    newestMessageId = projected.newestMessageId,
+                    newestInboundId = projected.newestInboundId,
+                )
+            }
 
             // The roster is read inside the combine below, so a change to the member table (an owner removal, a leave, an
             // add from another device) has to re-run it, or an open members sheet keeps showing the old members.
@@ -2325,7 +2302,7 @@ public class RealFlashChatRepository(
         val closing = activeConversationJob
         endOpenConversation()
         activeConversationId = null
-        activePageLimit = null
+        activePagingState = null
         _conversationState.value = EMPTY_CONVERSATION
         // A cancelled collector can still deliver one last emission into the state it was writing;
         // without a second clear the whole (possibly huge) thread stays referenced (O02-02). Only
@@ -2339,8 +2316,9 @@ public class RealFlashChatRepository(
     }
 
     override fun loadMoreHistory(conversationId: String, count: Int) {
+        if (count <= 0) return
         if (activeConversationId == conversationId) {
-            activePageLimit?.let { it.value += count }
+            activePagingState?.takeIf { it.conversationId == conversationId }?.tryRequestMore(count)
         }
     }
 
@@ -2403,6 +2381,7 @@ public class RealFlashChatRepository(
     private fun endOpenConversation() {
         activeConversationJob?.cancel()
         activeConversationJob = null
+        activePagingState = null
         val read = activeReadState
         activeReadState = null
         if (read != null && read.hasOutstandingAcknowledgement()) {
@@ -8035,16 +8014,14 @@ public class RealFlashChatRepository(
         }
     }
 
-    private fun applyAttachment(
-        base: FlashMessageUi,
+    private fun resolveAttachmentProgress(
         entity: MessageEntity,
         progressByTransfer: Map<String, FlashAttachmentProgress>,
-    ): FlashMessageUi {
-        val transferId = entity.attachmentTransferId ?: return base
-        val name = entity.attachmentName ?: "file"
-        val live = progressByTransfer[transferId] ?: run {
+    ): FlashAttachmentProgress? {
+        val transferId = entity.attachmentTransferId ?: return null
+        return progressByTransfer[transferId] ?: run {
             val recipientTransfers = groupMessageTransfers[transferId]?.toList().orEmpty().mapNotNull { progressByTransfer[it] }
-            if (!recipientTransfers.isNullOrEmpty()) {
+            if (recipientTransfers.isNotEmpty()) {
                 val allDownloaded = recipientTransfers.all { it.status == FlashFileTransferStatus.Downloaded }
                 val anyTransferring = recipientTransfers.any { it.status == FlashFileTransferStatus.Transferring }
                 val anyPaused = recipientTransfers.any { it.status == FlashFileTransferStatus.Paused }
@@ -8088,6 +8065,15 @@ public class RealFlashChatRepository(
                 )
             } else null
         }
+    }
+
+    private fun applyAttachmentWithLive(
+        base: FlashMessageUi,
+        entity: MessageEntity,
+        live: FlashAttachmentProgress?,
+    ): FlashMessageUi {
+        val transferId = entity.attachmentTransferId ?: return base
+        val name = entity.attachmentName ?: "file"
         // Prefer the live transfer's path (the received file materialises on completion); fall back
         // to the row's stored path (the source URI stamped at send time).
         val path = live?.localPath?.ifBlank { null } ?: entity.attachmentPath

@@ -3545,9 +3545,9 @@ class RealFlashChatRepositoryTest {
         messageDao.insert(msg("older", "conv-days", "old").copy(sentAt = now - 172_800_000L))
 
         repository.openConversation("conv-days")
-        kotlinx.coroutines.delay(100)
-
-        val messages = repository.conversationState.value.messages
+        val messages = kotlinx.coroutines.withTimeout(5_000) {
+            repository.conversationState.first { it.messages.isNotEmpty() }.messages
+        }
         assertEquals(listOf("older", "today-2", "today-1"), messages.map { it.id })
         assertNotNull(messages[0].daySeparator)
         assertNotNull(messages[1].daySeparator)

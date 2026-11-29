@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,13 +109,26 @@ fun FlashMessageList(
     wallpaperCustom: String = FlashChatWallpaper.DefaultCustomColour,
     /** Scrollable top-of-conversation banners (e.g. group history card, hub notice) rendered inside the LazyColumn. */
     topBanners: (@Composable () -> Unit)? = null,
+    /**
+     * Stable identity of the conversation being rendered. Keeps initial message IDs, unseen counts,
+     * scroll anchors, and paging state isolated per chat across history prepends.
+     */
+    conversationKey: String? = null,
+    /**
+     * Triggered when the viewport approaches the older-history edge so the host can request the
+     * next page of local messages. Null leaves paging inert.
+     */
+    onLoadMoreHistory: (() -> Unit)? = null,
+    /**
+     * Optional host signal indicating whether older history may remain. Defaults to `true` so
+     * callers that only provide [onLoadMoreHistory] still paginate and stop automatically once
+     * prepends cease.
+     */
+    hasMoreHistory: Boolean = true,
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
     val coroutineScope = rememberCoroutineScope()
-
-    val initialHeadId = messages.firstOrNull()?.id
-    val initialMessageIds = remember(initialHeadId) { messages.mapTo(HashSet()) { it.id } }
 
     val stickThresholdPx = with(LocalDensity.current) { FlashDimensions.chatBottomStickThreshold.toPx() }
     val atBottom = remember(stickThresholdPx) {
@@ -127,39 +141,144 @@ fun FlashMessageList(
         }
     }
 
-    // --- UI-021 unseen tracking: arrivals while scrolled up increment the pill counter. ---
-    // OPT-O03-06: Key previousTailId on initialHeadId instead of the initialMessageIds HashSet to eliminate O(N) set equality check on every recomposition.
-    var previousTailId by remember(initialHeadId) { mutableStateOf(messages.lastOrNull()?.id) }
-    var unseenCount by remember { mutableIntStateOf(0) }
+    val ordered = messages.asReversed()
+    val useReverseLayout = FlashChatScrollMath.shouldUseReverseLayout(ordered.size)
+    val hasTypingBubble = FlashChatScrollMath.hasTypingBubble(peerTypingName)
 
-    LaunchedEffect(messages) {
-        val tailId = messages.lastOrNull()?.id
-        if (tailId != null && tailId != previousTailId && tailId !in initialMessageIds) {
-            val wasAtBottom = atBottom.value
-            unseenCount = FlashChatScrollMath.nextUnseenCount(
-                current = unseenCount,
-                isNewTailMessage = FlashChatScrollMath.isNewTailMessage(previousTailId, tailId),
-                wasAtBottom = wasAtBottom,
-                isMine = messages.lastOrNull()?.isMine ?: false,
-            )
+    // --- DT-05 / UI-021: stabilize initial/known IDs, unseen counter, and scroll anchor across prepends. ---
+    val timelineTracker = remember(conversationKey) { FlashTimelineStateTracker() }
+    val pagingTracker = remember(conversationKey) { FlashHistoryPagingTracker() }
+    val anchorHolder = remember(conversationKey) { FlashScrollAnchorHolder() }
+
+    val timelineUpdate = remember(timelineTracker, messages) {
+        val preMutationAtBottom = if (anchorHolder.settledMessages == null) true else anchorHolder.lastAnchorWasAtBottom
+        pagingTracker.onMessagesObserved(messages)
+        timelineTracker.onMessagesUpdated(
+            messages = messages,
+            wasAtBottom = preMutationAtBottom,
+        )
+    }
+    val initialMessageIds = timelineTracker.initialMessageIds
+    var unseenCount by remember(conversationKey) { mutableIntStateOf(0) }
+    LaunchedEffect(timelineUpdate) {
+        unseenCount = timelineUpdate.unseenCount
+    }
+
+    anchorHolder.pendingMessages = messages
+    anchorHolder.pendingHasTyping = hasTypingBubble
+
+    // Capture the live (messageId, pixelOffset) anchor while the list is settled so a subsequent
+    // prepend or simultaneous prepend + tail arrival restores the exact reading position.
+    LaunchedEffect(conversationKey, listState) {
+        snapshotFlow {
+            val firstIdx = listState.firstVisibleItemIndex
+            val firstOffset = listState.firstVisibleItemScrollOffset
+            val visibleKeys = listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                (info.key as? String)?.takeUnless {
+                    it == FLASH_TYPING_BUBBLE_KEY || it == FLASH_TOP_BANNERS_KEY
+                }
+            }
+            Triple(firstIdx, firstOffset, visibleKeys)
+        }.collect { (firstIdx, firstOffset, visibleKeys) ->
+            if (!anchorHolder.isMutating()) {
+                val atBottomNow = isAtBottom(firstIdx, firstOffset, stickThresholdPx)
+                anchorHolder.lastAnchorWasAtBottom = atBottomNow
+                val primaryKey = visibleKeys.firstOrNull()
+                anchorHolder.lastAnchor = if (primaryKey != null) {
+                    FlashScrollAnchor(
+                        messageId = primaryKey,
+                        scrollOffsetPx = firstOffset,
+                        fallbackMessageIds = visibleKeys.drop(1),
+                    )
+                } else {
+                    null
+                }
+            }
         }
-        if (tailId != null) previousTailId = tailId
-    }
-    LaunchedEffect(atBottom.value) {
-        if (atBottom.value) unseenCount = 0
     }
 
-    val newestMessageId = messages.lastOrNull()?.id
-    LaunchedEffect(newestMessageId) {
-        if (newestMessageId == null || newestMessageId in initialMessageIds) return@LaunchedEffect
-        val newest = messages.last()
-        if (shouldAutoScrollToNewMessage(isMine = newest.isMine, atBottom = atBottom.value)) {
+    LaunchedEffect(conversationKey, messages, hasTypingBubble) {
+        val newTail = timelineUpdate.newTailMessage
+        val preMutationAtBottom = anchorHolder.lastAnchorWasAtBottom
+        if (newTail != null && shouldAutoScrollToNewMessage(isMine = newTail.isMine, atBottom = preMutationAtBottom)) {
             if (motion.reduceMotion) {
                 listState.scrollToItem(0)
             } else {
                 listState.animateScrollToItem(0)
             }
+            timelineTracker.clearUnseen()
+            unseenCount = 0
+        } else if (timelineUpdate.shouldRestoreAnchor) {
+            val anchor = anchorHolder.lastAnchor
+            if (anchor != null) {
+                val expectedIndex = FlashChatScrollMath.resolveAnchorLazyIndex(
+                    anchor = anchor,
+                    orderedMessages = ordered,
+                    hasTypingBubble = hasTypingBubble,
+                )
+                if (expectedIndex >= 0 &&
+                    (listState.firstVisibleItemIndex != expectedIndex ||
+                        listState.firstVisibleItemScrollOffset != anchor.scrollOffsetPx)
+                ) {
+                    listState.scrollToItem(expectedIndex, anchor.scrollOffsetPx)
+                }
+            }
         }
+        anchorHolder.settledMessages = messages
+        anchorHolder.settledHasTyping = hasTypingBubble
+        val settledAtBottom = isAtBottom(
+            firstVisibleItemIndex = listState.firstVisibleItemIndex,
+            firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+            thresholdPx = stickThresholdPx,
+        )
+        anchorHolder.lastAnchorWasAtBottom = settledAtBottom
+        val settledKeys = listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+            (info.key as? String)?.takeUnless {
+                it == FLASH_TYPING_BUBBLE_KEY || it == FLASH_TOP_BANNERS_KEY
+            }
+        }
+        anchorHolder.lastAnchor = settledKeys.firstOrNull()?.let { primary ->
+            FlashScrollAnchor(
+                messageId = primary,
+                scrollOffsetPx = listState.firstVisibleItemScrollOffset,
+                fallbackMessageIds = settledKeys.drop(1),
+            )
+        }
+    }
+
+    LaunchedEffect(atBottom.value) {
+        if (atBottom.value) {
+            timelineTracker.clearUnseen()
+            unseenCount = 0
+        }
+    }
+
+    // --- OP-01 / CH-10: paginate near the older-history viewport edge with dedupe, exhaustion stop & chat-switch cancel. ---
+    val latestOnLoadMoreHistory by rememberUpdatedState(onLoadMoreHistory)
+    val currentMessageCount by rememberUpdatedState(ordered.size)
+    val currentHasTypingBubble by rememberUpdatedState(hasTypingBubble)
+    val nearOldestEdge by remember {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            FlashChatScrollMath.shouldRequestMoreHistory(
+                lastVisibleItemIndex = lastVisible,
+                totalMessageCount = currentMessageCount,
+                hasTypingBubble = currentHasTypingBubble,
+            )
+        }
+    }
+    val currentHeadId = messages.firstOrNull()?.id
+    LaunchedEffect(
+        conversationKey,
+        nearOldestEdge,
+        hasMoreHistory,
+        currentHeadId,
+        onLoadMoreHistory != null,
+    ) {
+        val loadMore = latestOnLoadMoreHistory ?: return@LaunchedEffect
+        if (!hasMoreHistory || !nearOldestEdge || currentHeadId == null) return@LaunchedEffect
+        if (!pagingTracker.tryBeginRequest(currentHeadId)) return@LaunchedEffect
+        loadMore()
     }
 
     // OPT-O24-04: Auto-scroll to tail when keyboard (IME) opens while user is viewing the latest messages.
@@ -198,9 +317,6 @@ fun FlashMessageList(
     val currentOnJoinInvite by rememberUpdatedState(onJoinInvite)
     val messageInfoOffered = onOpenMessageInfo != null
 
-    val ordered = messages.asReversed()
-    val useReverseLayout = FlashChatScrollMath.shouldUseReverseLayout(ordered.size)
-
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
@@ -212,7 +328,7 @@ fun FlashMessageList(
             reverseLayout = useReverseLayout,
         ) {
         if (!useReverseLayout && topBanners != null) {
-            item(key = "flash_top_banners", contentType = "topBanners") {
+            item(key = FLASH_TOP_BANNERS_KEY, contentType = "topBanners") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -225,7 +341,7 @@ fun FlashMessageList(
 
         val typingName = peerTypingName
         if (FlashChatScrollMath.hasTypingBubble(typingName) && typingName != null) {
-            item(key = "flash_typing_bubble", contentType = "typingBubble") {
+            item(key = FLASH_TYPING_BUBBLE_KEY, contentType = "typingBubble") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -344,7 +460,7 @@ fun FlashMessageList(
         }
 
         if (useReverseLayout && topBanners != null) {
-            item(key = "flash_top_banners", contentType = "topBanners") {
+            item(key = FLASH_TOP_BANNERS_KEY, contentType = "topBanners") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -511,6 +627,224 @@ object FlashChatScrollMath {
         if (messageIndexInReversedList >= 0) {
             messageIndexInReversedList + messageListIndexOffset(hasTypingBubble)
         } else -1
+
+    /** Number of items from the oldest loaded message that triggers next-page preload (CH-10). */
+    const val OLDEST_HISTORY_PRELOAD_DISTANCE: Int = 15
+
+    /** True when the viewport is within [preloadDistance] items of the oldest loaded message. */
+    fun shouldRequestMoreHistory(
+        lastVisibleItemIndex: Int,
+        totalMessageCount: Int,
+        hasTypingBubble: Boolean,
+        preloadDistance: Int = OLDEST_HISTORY_PRELOAD_DISTANCE,
+    ): Boolean {
+        if (totalMessageCount <= 0 || lastVisibleItemIndex < 0) return false
+        val oldestMessageLazyIndex = messageListIndexOffset(hasTypingBubble) + totalMessageCount - 1
+        return lastVisibleItemIndex >= (oldestMessageLazyIndex - preloadDistance).coerceAtLeast(0)
+    }
+
+    /** Resolves a saved [FlashScrollAnchor] (or its first surviving fallback) to a LazyColumn index. */
+    internal fun resolveAnchorLazyIndex(
+        anchor: FlashScrollAnchor,
+        orderedMessages: List<FlashMessageUi>,
+        hasTypingBubble: Boolean,
+    ): Int {
+        val directIdx = orderedMessages.indexOfFirst { it.id == anchor.messageId }
+        if (directIdx >= 0) return targetScrollIndex(directIdx, hasTypingBubble)
+        for (fallbackId in anchor.fallbackMessageIds) {
+            val fallbackIdx = orderedMessages.indexOfFirst { it.id == fallbackId }
+            if (fallbackIdx >= 0) return targetScrollIndex(fallbackIdx, hasTypingBubble)
+        }
+        return -1
+    }
+}
+
+private const val FLASH_TOP_BANNERS_KEY = "flash_top_banners"
+private const val FLASH_TYPING_BUBBLE_KEY = "flash_typing_bubble"
+
+private class FlashScrollAnchorHolder {
+    var pendingMessages: List<FlashMessageUi>? = null
+    var pendingHasTyping: Boolean = false
+    var settledMessages: List<FlashMessageUi>? = null
+    var settledHasTyping: Boolean = false
+    var lastAnchor: FlashScrollAnchor? = null
+    var lastAnchorWasAtBottom: Boolean = true
+
+    fun isMutating(): Boolean =
+        pendingMessages !== settledMessages || pendingHasTyping != settledHasTyping
+}
+
+internal data class FlashScrollAnchor(
+    val messageId: String,
+    val scrollOffsetPx: Int,
+    val fallbackMessageIds: List<String> = emptyList(),
+)
+
+internal data class FlashTimelineUpdate(
+    val unseenCount: Int,
+    val newTailMessage: FlashMessageUi?,
+    val shouldRestoreAnchor: Boolean,
+)
+
+/**
+ * Tracks initial/historical vs tail-arrival classification and unseen count for one conversation,
+ * keeping [initialMessageIds] and [previousTailId] stable across older-page prepends (DT-05).
+ */
+internal class FlashTimelineStateTracker {
+    val initialMessageIds: MutableSet<String> = HashSet()
+    private val knownIds: MutableSet<String> = HashSet()
+    var previousHeadId: String? = null
+        private set
+    var previousTailId: String? = null
+        private set
+    var unseenCount: Int = 0
+        private set
+    private var baselineSeeded: Boolean = false
+
+    fun reset() {
+        initialMessageIds.clear()
+        knownIds.clear()
+        previousHeadId = null
+        previousTailId = null
+        unseenCount = 0
+        baselineSeeded = false
+    }
+
+    fun clearUnseen() {
+        unseenCount = 0
+    }
+
+    fun onMessagesUpdated(
+        messages: List<FlashMessageUi>,
+        wasAtBottom: Boolean,
+    ): FlashTimelineUpdate {
+        if (messages.isEmpty()) {
+            if (baselineSeeded) {
+                unseenCount = 0
+            }
+            return FlashTimelineUpdate(
+                unseenCount = unseenCount,
+                newTailMessage = null,
+                shouldRestoreAnchor = false,
+            )
+        }
+
+        if (!baselineSeeded) {
+            seedBaseline(messages)
+            return FlashTimelineUpdate(
+                unseenCount = 0,
+                newTailMessage = null,
+                shouldRestoreAnchor = false,
+            )
+        }
+
+        val hasAnyKnown = messages.any { it.id in knownIds }
+        if (!hasAnyKnown) {
+            reset()
+            seedBaseline(messages)
+            return FlashTimelineUpdate(
+                unseenCount = 0,
+                newTailMessage = null,
+                shouldRestoreAnchor = false,
+            )
+        }
+
+        val firstKnownIndex = messages.indexOfFirst { it.id in knownIds }
+        if (firstKnownIndex > 0) {
+            for (i in 0 until firstKnownIndex) {
+                val id = messages[i].id
+                initialMessageIds.add(id)
+                knownIds.add(id)
+            }
+        }
+
+        val lastKnownIndex = messages.indexOfLast { it.id in knownIds }
+        var newTailMessage: FlashMessageUi? = null
+        if (lastKnownIndex >= 0 && lastKnownIndex < messages.lastIndex) {
+            for (i in (lastKnownIndex + 1)..messages.lastIndex) {
+                val arrival = messages[i]
+                if (knownIds.add(arrival.id)) {
+                    newTailMessage = arrival
+                    unseenCount = FlashChatScrollMath.nextUnseenCount(
+                        current = unseenCount,
+                        isNewTailMessage = true,
+                        wasAtBottom = wasAtBottom,
+                        isMine = arrival.isMine,
+                    )
+                }
+            }
+        }
+
+        if (wasAtBottom) {
+            unseenCount = 0
+        }
+
+        previousHeadId = messages.first().id
+        previousTailId = messages.last().id
+
+        val willAutoScrollToBottom = newTailMessage != null &&
+            shouldAutoScrollToNewMessage(isMine = newTailMessage.isMine, atBottom = wasAtBottom)
+
+        return FlashTimelineUpdate(
+            unseenCount = unseenCount,
+            newTailMessage = newTailMessage,
+            shouldRestoreAnchor = !wasAtBottom && !willAutoScrollToBottom,
+        )
+    }
+
+    private fun seedBaseline(messages: List<FlashMessageUi>) {
+        baselineSeeded = true
+        for (message in messages) {
+            initialMessageIds.add(message.id)
+            knownIds.add(message.id)
+        }
+        previousHeadId = messages.first().id
+        previousTailId = messages.last().id
+        unseenCount = 0
+    }
+}
+
+/**
+ * Deduplicates history-paging requests per oldest [headId] and stops requesting once a page
+ * request finishes without advancing the oldest message (history exhausted).
+ */
+internal class FlashHistoryPagingTracker {
+    private var inFlightForHeadId: String? = null
+    private var exhaustedForHeadId: String? = null
+
+    fun reset() {
+        inFlightForHeadId = null
+        exhaustedForHeadId = null
+    }
+
+    fun onMessagesObserved(messages: List<FlashMessageUi>) {
+        if (messages.isEmpty()) {
+            reset()
+            return
+        }
+        val currentHeadId = messages.first().id
+        val inFlight = inFlightForHeadId
+        if (inFlight != null && currentHeadId != inFlight) {
+            inFlightForHeadId = null
+            exhaustedForHeadId = null
+        } else if (exhaustedForHeadId != null && currentHeadId != exhaustedForHeadId) {
+            exhaustedForHeadId = null
+        }
+    }
+
+    fun tryBeginRequest(headId: String?): Boolean {
+        if (headId == null) return false
+        if (inFlightForHeadId == headId || exhaustedForHeadId == headId) return false
+        inFlightForHeadId = headId
+        return true
+    }
+
+    fun markExhaustedIfStillWaiting(headId: String?) {
+        if (headId != null && inFlightForHeadId == headId) {
+            inFlightForHeadId = null
+            exhaustedForHeadId = headId
+        }
+    }
 }
 
 internal fun shouldAnimateMessageEnter(

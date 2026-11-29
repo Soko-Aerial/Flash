@@ -369,6 +369,8 @@ fun FlashConversationScreen(
     connectionTransport: FlashNetworkTransport = state.header.transport,
     onFindDevicesClick: (() -> Unit)? = null,
     localDeviceId: String? = null,
+    /** OPT-O04-01 / P1-1: loads the next older page of local history near the top edge. */
+    onLoadMoreHistory: (() -> Unit)? = null,
 ) {
     val motion = FlashTheme.motion
     val coroutineScope = rememberCoroutineScope()
@@ -471,7 +473,7 @@ fun FlashConversationScreen(
     // OPT-O24-01: the optimistic echo overlays the outbox row while the SQLite write and the Room
     // emit are still in flight. It is presentation only — the durable row is still written by
     // onSendText / onSendReply below, and nothing here claims a message was stored.
-    var pendingOptimisticEchoes by remember { mutableStateOf<List<FlashOptimisticEcho>>(emptyList()) }
+    var pendingOptimisticEchoes by remember(conversationId) { mutableStateOf<List<FlashOptimisticEcho>>(emptyList()) }
     var localMessages by remember(state.messages) { mutableStateOf(state.messages) }
     // The echoes and the rows are combined in the same derivation that renders the list, so an echo
     // and its own durable row can never be on screen in the same frame. `localMessages` is the durable
@@ -1331,6 +1333,8 @@ fun FlashConversationScreen(
                 listState = listState,
                 showSenderHeaders = state.header.isGroup,
                 searchQuery = if (isSearchActive) searchQuery else null,
+                conversationKey = conversationId,
+                onLoadMoreHistory = onLoadMoreHistory,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
