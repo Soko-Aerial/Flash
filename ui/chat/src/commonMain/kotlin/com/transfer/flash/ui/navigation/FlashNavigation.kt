@@ -703,8 +703,10 @@ fun FlashAnimatedScreen(
     var lastDragProgress by remember { mutableFloatStateOf(0f) }
 
     val clampedDrag = predictiveBackProgress.coerceIn(0f, 1f)
-    if (clampedDrag > 0f && !motion.reduceMotion) {
-        lastDragProgress = clampedDrag
+    SideEffect {
+        if (clampedDrag > 0f && !motion.reduceMotion) {
+            lastDragProgress = clampedDrag
+        }
     }
 
     val pendingTransition = remember(previousTarget, targetState, hubEnrolled) {
@@ -758,11 +760,14 @@ fun FlashAnimatedScreen(
         backPreviewState != null &&
         backPreviewState != targetState
 
-    LaunchedEffect(draggingBack) {
+    LaunchedEffect(draggingBack, hasActiveTransition, clampedDrag) {
         if (draggingBack) {
             UiScrollGovernor.onTransitionChanged(true)
         } else if (!hasActiveTransition) {
             UiScrollGovernor.onTransitionChanged(false)
+            if (clampedDrag == 0f) {
+                lastDragProgress = 0f
+            }
         }
     }
 
@@ -842,32 +847,35 @@ fun FlashAnimatedScreen(
                 }
 
                 val slotModifier = Modifier
-                    .fillMaxSize()
                     .zIndex(slotZIndex)
                     .then(
                         if (!isVisible) {
                             Modifier.layout { _, _ -> layout(0, 0) {} }
                         } else if (hasActiveTransition) {
-                            Modifier.flashScreenLayer(ultraLowUi) {
-                                FlashScreenTransitionMath.layerTransform(
-                                    transition = pendingTransition,
-                                    fraction = currentFraction(),
-                                    isIncoming = isIncoming,
-                                    isRtl = isRtl,
-                                    reduceMotion = motion.reduceMotion,
-                                )
-                            }
-                        } else if (draggingBack) {
-                            Modifier.flashScreenLayer(ultraLowUi) {
-                                FlashScreenTransitionMath.predictiveBackTransform(
-                                    backProgress = clampedDrag,
-                                    isForeground = isIncoming,
-                                    isRtl = isRtl,
-                                    reduceMotion = motion.reduceMotion,
-                                )
-                            }
-                        } else {
                             Modifier
+                                .fillMaxSize()
+                                .flashScreenLayer(ultraLowUi) {
+                                    FlashScreenTransitionMath.layerTransform(
+                                        transition = pendingTransition,
+                                        fraction = currentFraction(),
+                                        isIncoming = isIncoming,
+                                        isRtl = isRtl,
+                                        reduceMotion = motion.reduceMotion,
+                                    )
+                                }
+                        } else if (draggingBack) {
+                            Modifier
+                                .fillMaxSize()
+                                .flashScreenLayer(ultraLowUi) {
+                                    FlashScreenTransitionMath.predictiveBackTransform(
+                                        backProgress = clampedDrag,
+                                        isForeground = isIncoming,
+                                        isRtl = isRtl,
+                                        reduceMotion = motion.reduceMotion,
+                                    )
+                                }
+                        } else {
+                            Modifier.fillMaxSize()
                         },
                     )
                     .flashInactiveIsolation(isolated = !isActiveTarget)

@@ -1973,7 +1973,10 @@ private fun FlashShell(
     // OnBackPressedCallback.handleOnBackProgressed/Cancelled/Pressed from activity:1.8.0 alongside
     // CompositingStrategy.ModulateAlpha in FlashAnimatedScreen without bumping dependencies.
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    var predictiveBackCancelJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(nav.current) {
+        predictiveBackCancelJob?.cancel()
+        predictiveBackCancelJob = null
         predictiveBackProgress = 0f
     }
     val canPredictiveBack = !reduceMotion &&
@@ -1984,14 +1987,20 @@ private fun FlashShell(
     FlashPredictiveBackEffect(
         enabled = nav.canGoBack,
         interactive = canPredictiveBack,
-        onProgress = { progress -> predictiveBackProgress = progress },
+        onProgress = { progress ->
+            predictiveBackCancelJob?.cancel()
+            predictiveBackCancelJob = null
+            predictiveBackProgress = progress
+        },
         onCancel = {
+            predictiveBackCancelJob?.cancel()
+            predictiveBackCancelJob = null
             if (reduceMotion) {
                 predictiveBackProgress = 0f
             } else {
-                scope.launch {
-                    val start = predictiveBackProgress
-                    if (start > 0f) {
+                val start = predictiveBackProgress
+                if (start > 0f) {
+                    predictiveBackCancelJob = scope.launch {
                         val anim = Animatable(start)
                         anim.animateTo(0f, tween(fastMotionMillis)) {
                             predictiveBackProgress = value
@@ -2001,6 +2010,8 @@ private fun FlashShell(
             }
         },
         onBack = {
+            predictiveBackCancelJob?.cancel()
+            predictiveBackCancelJob = null
             predictiveBackProgress = 0f
             nav.back()
         },
@@ -2157,10 +2168,13 @@ private fun FlashShell(
         var frozenExitState by remember(convKey) {
             mutableStateOf<FlashConversationUiState?>(null)
         }
-        if (isActiveConversation &&
-            (liveConversationState.header.title.isNotBlank() || liveConversationState.messages.isNotEmpty())
-        ) {
-            frozenExitState = liveConversationState
+        SideEffect {
+            if (isActiveConversation &&
+                (liveConversationState.header.title.isNotBlank() || liveConversationState.messages.isNotEmpty()) &&
+                frozenExitState !== liveConversationState
+            ) {
+                frozenExitState = liveConversationState
+            }
         }
         val conversationState = if (isActiveConversation) {
             liveConversationState
