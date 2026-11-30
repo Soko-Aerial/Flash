@@ -55,7 +55,7 @@ Per-component docs use [`component-doc-template.md`](component-doc-template.md).
 | UI-016 | File message card | [file-card.md](file-card.md) | IMPLEMENTED | UI-005 |
 | UI-017 | Image message | [image-grid.md](image-grid.md) | IMPLEMENTED | UI-005 |
 | UI-018 | Media viewer | [media-viewer.md](media-viewer.md) | Unified preview and playback IMPLEMENTED 2026-11-15. Android acceptance MEDIA-PLAY-01/02 owed. | UI-017 |
-| UI-019 | Voice message playback | [voice-message.md](voice-message.md) | IMPLEMENTED | UI-005 |
+| UI-019 | Voice message playback | [voice-message.md](voice-message.md) | IMPLEMENTED (F3 host verified, P1W2-VOICE-01..04 owed) | UI-005 |
 | UI-020 | Voice recording interface | [voice-message.md](voice-message.md) | IMPLEMENTED | UI-011, UI-019 |
 | UI-021 | Chat scrolling | [chat-screen.md](chat-screen.md) | IMPLEMENTED | UI-005, UI-006 |
 | UI-022 | Jump to latest | [chat-screen.md](chat-screen.md) | IMPLEMENTED | UI-021 |
