@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -93,6 +94,7 @@ import com.transfer.flash.ui.calling.PttSessionOverlayContent
 import com.transfer.flash.ui.calling.pttPressOutcomeMessage
 import com.transfer.flash.ui.chat.FlashChatListScreen
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
+import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.chat.FlashSearchScope
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
@@ -2735,6 +2737,17 @@ private fun DesktopChatListPane(
     val chatListState by remember(chatRepository, isActive) {
         if (isActive) chatRepository.chatListState else flowOf(chatRepository.chatListState.value)
     }.collectAsState(initial = chatRepository.chatListState.value)
+    // Task 7c: the user's chat folders, decoded by the shared codec. Gated on `isActive` like the
+    // other list flows so an inactive retained tab keeps a single emission.
+    val chatFoldersText by remember(engine, isActive) {
+        if (isActive) {
+            engine.settings.map { it.chatFolders }.distinctUntilChanged()
+        } else {
+            flowOf(engine.settings.value.chatFolders)
+        }
+    }.collectAsState(initial = engine.settings.value.chatFolders)
+    val chatFolders = remember(chatFoldersText) { FlashChatFolderCodec.decode(chatFoldersText) }
+    var selectedChatFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     val recentSearchesFlow = remember(chatRepository, isActive) {
         if (isActive) chatRepository.observeRecentSearches(8) else flowOf(emptyList())
     }
@@ -2865,6 +2878,14 @@ private fun DesktopChatListPane(
         onTransfersClick = if (hubEnrolled) onOpenTransfers else null,
         transfersActiveCount = transfersActiveCount,
         pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
+        // Task 7c: folders are stored through the shared codec in the same properties file as the
+        // rest of the desktop settings.
+        folders = chatFolders,
+        selectedFolderId = selectedChatFolderId,
+        onSelectFolder = { folderId -> selectedChatFolderId = folderId },
+        onFoldersChanged = { next ->
+            engine.updateSettings { it.copy(chatFolders = FlashChatFolderCodec.encode(next)) }
+        },
         modifier = Modifier.fillMaxSize(),
         listState = chatListScroll,
         bottomInset = tabBottomInset,

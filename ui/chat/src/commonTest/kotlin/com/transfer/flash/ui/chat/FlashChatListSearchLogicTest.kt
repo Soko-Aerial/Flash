@@ -205,4 +205,56 @@ class FlashChatListSearchLogicTest {
         assertEquals(mixedChats.map { it.id }, FlashChatListSearchMath.filterChats(mixedChats, "", colleagueMatchIds = setOf("c1")).map { it.id })
         assertEquals(mixedChats.map { it.id }, FlashChatListSearchMath.filterChats(mixedChats, "   ", colleagueMatchIds = setOf("c1")).map { it.id })
     }
+
+    /**
+     * Task 7c: a folder narrows the list first, then search narrows it again. The two filters must
+     * compose — a chat the folder excluded can never come back through search, and a chat the folder
+     * kept is never duplicated.
+     */
+    @Test
+    fun `folder filtering composes with the search filter without duplicating rows`() {
+        val items = listOf(
+            chat("c1", "Alice", "design review"),
+            chat("c2", "Design Team", "design tokens"),
+            chat("c3", "Bob", "design audit"),
+        )
+        val folder = FlashChatFolder(
+            id = "f1",
+            name = "Design",
+            kind = FlashChatFolderKind.Custom,
+            includeIds = setOf("c2", "c3"),
+        )
+        val inFolder = FlashChatFolderMath.filter(items, folder)
+        val result = FlashChatListSearchMath.filterChats(inFolder, "design")
+        assertEquals(listOf("c2", "c3"), result.map { it.id })
+        assertEquals(result.map { it.id }.distinct(), result.map { it.id })
+
+        // A folder that matches nothing yields no rows rather than falling back to the whole list.
+        val emptyFolder = FlashChatFolder("f2", "Empty", FlashChatFolderKind.Custom)
+        assertTrue(
+            FlashChatListSearchMath.filterChats(
+                FlashChatFolderMath.filter(items, emptyFolder),
+                "design",
+            ).isEmpty(),
+        )
+
+        // The same query without a folder still sees the chat the folder excluded.
+        assertEquals(
+            listOf("c1", "c2", "c3"),
+            FlashChatListSearchMath.filterChats(items, "design").map { it.id },
+        )
+
+        // The built-in filters compose the same way.
+        val mixed = listOf(items[0], items[1].copy(isGroup = true))
+        assertEquals(
+            listOf("c2"),
+            FlashChatListSearchMath.filterChats(
+                FlashChatFolderMath.filter(
+                    mixed,
+                    FlashChatFolder("groups", "Groups", FlashChatFolderKind.Groups),
+                ),
+                "design",
+            ).map { it.id },
+        )
+    }
 }

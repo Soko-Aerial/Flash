@@ -96,6 +96,11 @@ public class FlashSettingsDataStore(
          */
         public val chatAccents: Preferences.Key<String> = stringPreferencesKey("chat_accents")
         /**
+         * Task 7c: the user's chat folders as the `FlashChatFolderCodec` string, owned by `:ui:chat`.
+         * Same token as the desktop store, so the two hosts agree on the vocabulary.
+         */
+        public val chatFolders: Preferences.Key<String> = stringPreferencesKey("chat_folders")
+        /**
          * Task 7a: the selected shareable `.flashtheme` preset (its encoded JSON), or "" for the
          * default palette. Stored as the document itself so an imported preset survives restart
          * with no separate file management.
@@ -275,6 +280,13 @@ public class FlashSettingsDataStore(
     public val chatAccents: Flow<String> =
         preferences.map { it[Keys.chatAccents].orEmpty() }
 
+    /**
+     * Task 7c: the stored chat folders. "" (the default) means the user made none; the codec drops
+     * anything malformed, so this flow never throws on a bad value.
+     */
+    public val chatFolders: Flow<String> =
+        preferences.map { it[Keys.chatFolders].orEmpty() }
+
     /** Task 7a: the selected `.flashtheme` document, or "" for the default palette. */
     public val themePreset: Flow<String> =
         preferences.map { it[Keys.themePreset].orEmpty() }
@@ -371,6 +383,11 @@ public class FlashSettingsDataStore(
     /** Task 7b: stores the per-conversation accent map; "" clears every chat's accent. */
     public suspend fun setChatAccents(value: String) {
         dataStore.edit { it[Keys.chatAccents] = value }
+    }
+
+    /** Task 7c: stores the user's chat folders; "" removes every custom folder. */
+    public suspend fun setChatFolders(value: String) {
+        dataStore.edit { it[Keys.chatFolders] = value }
     }
 
     /** Task 7a: stores the selected `.flashtheme` document; "" restores the default palette. */

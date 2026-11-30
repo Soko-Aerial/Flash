@@ -118,6 +118,46 @@ class SettingsHostWiringTest {
         assertTrue(sheet.contains("\"Conversation colour\""))
     }
 
+    /**
+     * Task 7c: the user's chat folders. Both hosts must decode the stored string through the shared
+     * codec, pass the folders and the change callback into the list, and keep the selection so a
+     * recreated list reopens on the same tab.
+     */
+    @Test
+    fun `both hosts wire chat folders into the chat list`() {
+        val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
+        val chatListCall = main.substringAfter("FlashChatListScreen(")
+            .substringBefore("val callStateFlow")
+        assertTrue(chatListCall.contains("folders = chatFolders"))
+        assertTrue(chatListCall.contains("selectedFolderId = selectedChatFolderId"))
+        assertTrue(chatListCall.contains("onSelectFolder = { folderId -> selectedChatFolderId = folderId }"))
+        assertTrue(chatListCall.contains("onFoldersChanged = {"))
+        // Decode on read, encode on write, both through the shared codec, both in the list scope.
+        assertTrue(main.contains("FlashChatFolderCodec.decode(chatFoldersText)"))
+        assertTrue(main.contains("store.setChatFolders(FlashChatFolderCodec.encode(next))"))
+        assertTrue(main.contains("store.chatFolders.collectAsStateWithLifecycle"))
+
+        val desktop = repoFile("desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt")
+        val desktopPane = desktop.substringAfter("private fun DesktopChatListPane(")
+            .substringBefore("private fun DesktopConversationPane(")
+        val desktopCall = desktopPane.substringAfter("FlashChatListScreen(")
+        assertTrue(desktopCall.contains("folders = chatFolders"))
+        assertTrue(desktopCall.contains("selectedFolderId = selectedChatFolderId"))
+        assertTrue(desktopCall.contains("onSelectFolder = { folderId -> selectedChatFolderId = folderId }"))
+        assertTrue(desktopCall.contains("onFoldersChanged = {"))
+        assertTrue(desktopPane.contains("FlashChatFolderCodec.decode(chatFoldersText)"))
+        assertTrue(desktopPane.contains("it.copy(chatFolders = FlashChatFolderCodec.encode(next))"))
+        assertTrue(desktop.contains("it.chatFolders"))
+
+        // The screen owns the bar, the manager sheet and the honest empty state.
+        val screen = repoFile("ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashChatListScreen.kt")
+        assertTrue(screen.contains("FlashChatFolderBar("))
+        assertTrue(screen.contains("\"flash-chat-folder-bar\""))
+        assertTrue(screen.contains("FlashChatFoldersSheet("))
+        assertTrue(screen.contains("FlashChatFolderEmptyState("))
+        assertTrue(screen.contains("\"flash-chat-folder-empty\""))
+    }
+
     @Test
     fun `TranssionGuideDialog uses FlashTheme tokens instead of MaterialTheme defaults`() {
         val guide = repoFile("app/src/main/java/com/transfer/flash/debug/TranssionGuideDialog.kt")

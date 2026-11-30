@@ -144,6 +144,7 @@ import com.transfer.flash.debug.TranssionGuideDialog
 import com.transfer.flash.debug.TranssionSetupGuide
 import com.transfer.flash.ui.chat.FlashChatListScreen
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
+import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.navigation.FlashAnimatedScreen
 import com.transfer.flash.ui.shell.FlashShellTabs
@@ -3580,6 +3581,13 @@ private fun FlashShell(
         }.collectAsStateWithLifecycle(initialValue = emptyList())
         val hubPendingJoins by chatRepository.pendingEnterpriseJoins.collectAsStateWithLifecycle()
         val domainTransfers by pacedTransfers.collectAsStateWithLifecycle(initialValue = emptyList())
+        // Task 7c: the user's chat folders, decoded by the shared codec. Collected here in the chat-list
+        // scope rather than the root shell, so the root keeps its narrow collector set.
+        val chatFoldersText by store.chatFolders.collectAsStateWithLifecycle(initialValue = "")
+        val chatFolders = remember(chatFoldersText) { FlashChatFolderCodec.decode(chatFoldersText) }
+        // The screen owns the selection while it is composed; the host keeps the last one so a
+        // recreated list reopens on the same tab instead of jumping back to All.
+        var selectedChatFolderId by rememberSaveable { mutableStateOf<String?>(null) }
         FlashChatListScreen(
             state = chatListState,
             activeConversationId = if (twoPane) (nav.current.conversationId ?: selectedChatConversationId) else null,
@@ -3690,6 +3698,14 @@ private fun FlashShell(
                 domainTransfers.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) }
             } else 0,
             pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
+            // Task 7c: folders are stored through the shared codec; the screen applies a change
+            // immediately and this write makes it survive a restart.
+            folders = chatFolders,
+            selectedFolderId = selectedChatFolderId,
+            onSelectFolder = { folderId -> selectedChatFolderId = folderId },
+            onFoldersChanged = { next ->
+                scope.launch { store.setChatFolders(FlashChatFolderCodec.encode(next)) }
+            },
             modifier = Modifier.fillMaxSize(),
             listState = chatListScroll,
             bottomInset = tabBottomInset,

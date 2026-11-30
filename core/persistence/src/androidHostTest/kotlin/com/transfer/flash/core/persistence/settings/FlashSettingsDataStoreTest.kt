@@ -103,6 +103,25 @@ class FlashSettingsDataStoreTest {
         assertEquals("", settings.chatAccents.first())
     }
 
+    /**
+     * Task 7c: the user's chat folders. `:core:persistence` does not depend on `:ui:chat`, so the
+     * stored form is exercised as the opaque string it is — the codec that produces it is tested in
+     * `:ui:chat`. Default must be "" (no custom folder), and the write/read pair must not rewrite the
+     * value.
+     */
+    @Test
+    fun `chat folders default to empty and round trip`() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.chatFolders.first())
+
+        val stored = "f1|Work|custom|1|peer-1,group-2;f2|Quiet|custom|0|"
+        settings.setChatFolders(stored)
+        assertEquals(stored, settings.chatFolders.first())
+
+        settings.setChatFolders("")
+        assertEquals("", settings.chatFolders.first())
+    }
+
     @Test
     fun `soundsEnabled defaults to FALSE specifically (D6 opt-in)`() = runTest {
         val settings = newSettings()
