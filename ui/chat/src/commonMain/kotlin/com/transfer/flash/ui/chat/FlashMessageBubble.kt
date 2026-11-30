@@ -923,7 +923,7 @@ private fun FlashRadioDeliveryLine(
 }
 
 @Composable
-private fun FlashMessageSenderHeader(
+internal fun FlashMessageSenderHeader(
     message: FlashMessageUi,
     modifier: Modifier = Modifier,
     accent: Color? = null,

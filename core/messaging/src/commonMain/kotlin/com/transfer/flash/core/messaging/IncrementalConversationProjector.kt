@@ -244,6 +244,9 @@ internal class IncrementalConversationProjector(
                     groupPosition = groupPosition,
                     showSenderHeader = showSenderHeader,
                     daySeparator = daySeparator,
+                    // Task 7d (part two): the album window is decided from real send times, not the
+                    // formatted label. `entity` equality above already covers a changed `sentAt`.
+                    sentAtMs = entity.sentAt,
                 )
                 applyCallEvent(rawBase, entity)
             }

@@ -305,6 +305,16 @@ public data class FlashMessageUi(
      * delivered, or the refusal sentence). Null for every message that did not go by radio.
      */
     val radioNote: com.transfer.flash.core.messaging.radio.RadioDeliveryNote? = null,
+    /**
+     * Task 7d (part two): the message's send time in epoch milliseconds, so the chat list can fold
+     * consecutive same-sender photos into one album bubble (see `FlashAlbumMath`). `0L` means
+     * "unknown" — any producer that does not set it — and such a row is never album-eligible, so a
+     * caller that fills only the display fields keeps today's one-row-per-message rendering.
+     *
+     * Additive and local: it is projected from `MessageEntity.sentAt` and is not part of the wire
+     * protocol or a Room column of its own.
+     */
+    val sentAtMs: Long = 0L,
 )
 
 @Immutable

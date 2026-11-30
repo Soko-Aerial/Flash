@@ -714,7 +714,11 @@ fun FlashConversationScreen(
     } else null
 
     fun jumpToMessage(targetId: String) {
-        val targetIndex = localMessages.asReversed().indexOfFirst { it.id == targetId }
+        // The list renders ROWS, which may fold several photos into one item. Resolving the message
+        // index directly against the message list would land on the wrong row (or past the end) in
+        // any photo-heavy thread.
+        val rows = FlashAlbumMath.buildRows(displayedMessages).asReversed()
+        val targetIndex = FlashAlbumMath.rowIndexForMessage(rows, targetId)
         val scrollIndex = FlashChatScrollMath.targetScrollIndex(
             messageIndexInReversedList = targetIndex,
             hasTypingBubble = FlashChatScrollMath.hasTypingBubble(currentPeerTypingName),
@@ -1276,6 +1280,26 @@ fun FlashConversationScreen(
                         mediaViewerVisible = true
                     }
                 },
+                // Task 7d (part two): an album is N photo messages rendered as one mosaic. The viewer
+                // gets one item per member — eligibility guarantees each member carries exactly one
+                // image, so the tapped tile index is also the message index.
+                onAlbumImageClick = { members, index ->
+                    val items = members.mapNotNull { member ->
+                        member.images.firstOrNull()?.let { image ->
+                            FlashMediaViewerItem(
+                                image = image,
+                                senderName = member.senderName,
+                                timeLabel = member.timeLabel,
+                            )
+                        }
+                    }
+                    if (index in items.indices) {
+                        mediaViewerItems = items
+                        mediaViewerStartIndex = index
+                        mediaViewerVisible = true
+                    }
+                },
+                onAlbumLongPress = { message -> focusedMessage = message },
                 onFileClick = { _, file ->
                     // What a tap does is decided in flashFileTapAction (failed -> retry, offer -> download,
                     // downloaded video -> in-app viewer, downloaded file -> external viewer). An in-progress
