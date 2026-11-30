@@ -1853,6 +1853,12 @@ object DiscoveryEngineHolder {
                     caps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported
                 }
             },
+            callsForbiddenByRelayOnly = {
+                // The same "no TURN" answer as above, but asked about *every* path: with the switch
+                // on and no relay, resolveCallIce refuses a LAN peer too, so the call buttons must
+                // not be offered for any chat kind.
+                relayOnlyCalls && !hasTurnRelay(hub.validCallIceConfig())
+            },
             allowPersonalHubLink = { groupPolicyMonitor.currentPolicy().allowPersonalHubLink },
             groupE2eeMode = { groupPolicyMonitor.currentPolicy().groupE2eeMode },
             onRequestOrgSync = { reason, force -> orgSnapshotCoordinator.requestSync(reason, force) },
@@ -3844,6 +3850,14 @@ object DiscoveryEngineHolder {
 
     const val TOTAL_TEST_BYTES: Long = 10L * 1024 * 1024
 
+
+    /** Whether the cached hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */
+    private fun hasTurnRelay(cfg: com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?): Boolean =
+        cfg?.iceServers.orEmpty().any { server ->
+            server.urls.any { url ->
+                url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+            }
+        }
 
     private const val WAKE_LOCK_TAG = "flash:ws-mesh"
     private const val WIFI_LOCK_TAG = "flash:ws-mesh-wifi"

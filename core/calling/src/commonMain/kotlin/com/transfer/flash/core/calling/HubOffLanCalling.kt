@@ -147,6 +147,12 @@ public data class CallRouteCapabilities(
         if (isPeerRevoked) {
             return OffLanCallEligibility.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_REVOKED)
         }
+        // The user's privacy switch is checked before any hub question: with no TURN server there is
+        // no path that hides this device's address, so an off-LAN signal must not leave the device at
+        // all (a STUN-only candidate exposes it).
+        if (userRelayOnly && !hasRelayServer(iceServers)) {
+            return OffLanCallEligibility.Unavailable(OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE)
+        }
         if (!isHubConnected) {
             return OffLanCallEligibility.Unavailable(OffLanCallEligibility.Unavailable.Reason.HUB_DISCONNECTED)
         }
@@ -208,10 +214,11 @@ public data class CallRouteCapabilities(
      * - Off-LAN peers require [evaluateOffLanEligibility] to pass so invalid/unconfigured
      *   configs (e.g. `RELAY_ONLY` without TURN) never fall back silently to broken ICE.
      *
-     * The forced-relay case deliberately does **not** go through [evaluateOffLanEligibility]: that
-     * gate answers "can the hub carry this route", whereas the user's switch answers "may this
-     * device use a path that reveals its address". Conflating them would let a hub with no
-     * off-LAN support ignore a privacy choice the user made.
+     * The forced-relay case goes through [evaluateOffLanEligibility] only when the peer is **not**
+     * reachable on the LAN: a hub that cannot carry the route (disconnected, no off-LAN support, an
+     * unenrolled peer) means the relayed path cannot be signalled either, so the call is refused
+     * rather than attempted. A LAN peer keeps the user's forced relay (the media is relayed even
+     * though a direct path exists), because the hub's route policy says nothing about it.
      */
     public fun resolveCallIce(
         ttlSeconds: Long? = null,
@@ -229,6 +236,16 @@ public data class CallRouteCapabilities(
             // address, and falling back to a direct candidate is exactly what the switch forbids.
             if (!relayAvailable) {
                 return CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE)
+            }
+            // A relayed off-LAN call still needs the hub to carry its signalling and the peer to be
+            // enrolled: without them the forced-relay path cannot be established, and returning
+            // Ready here would produce a call that never connects.
+            if (!isDirectLanReachable) {
+                when (val eligibility = evaluateOffLanEligibility()) {
+                    is OffLanCallEligibility.Unavailable ->
+                        return CallIceResolution.Unavailable(eligibility.reason)
+                    is OffLanCallEligibility.Supported -> Unit
+                }
             }
             return CallIceResolution.Ready(
                 rtcConfiguration = RtcConfiguration(

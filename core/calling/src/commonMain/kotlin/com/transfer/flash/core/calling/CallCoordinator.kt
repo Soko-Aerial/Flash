@@ -234,7 +234,7 @@ public class CallCoordinator(
 
     private var stateCollector: Job? = null
 
-    private suspend fun resolveCallIce(peerId: String): CallIceResolution {
+    private suspend fun resolveCallIce(peerId: String, groupLegs: Int = 1): CallIceResolution {
         val resolved = callIceResolver?.let { it(peerId) } ?: fallbackCallIce(peerId)
         if (resolved !is CallIceResolution.Ready) return resolved
         // Pre-gather only where it hides a real STUN/TURN round trip and the device can afford it
@@ -243,10 +243,13 @@ public class CallCoordinator(
         //
         // "LAN only" means no relay candidates are gathered, not merely "the peer is on the LAN":
         // a user-forced relay call to a LAN peer still gathers through TURN and benefits from the
-        // pool, while an off-LAN STUN-only call has no relay round trip to hide.
-        val pool = CallIcePolicy.iceCandidatePoolSizeFor(
+        // pool, while an off-LAN STUN-only call has no relay round trip to hide. Deriving it from
+        // the transport policy was wrong: a normal off-LAN call runs `All` with a TURN server and
+        // was therefore pre-gathering nothing.
+        val pool = CallIcePolicy.poolForRoute(
             lowPower = CallIcePolicy.isLowPower(performanceMode()),
-            lanOnly = resolved.rtcConfiguration.iceTransportPolicy != IceTransportPolicy.Relay,
+            iceServers = resolved.iceServers,
+            groupLegs = groupLegs,
         )
         return resolved.copy(
             rtcConfiguration = resolved.rtcConfiguration.copy(iceCandidatePoolSize = pool),
@@ -316,6 +319,19 @@ public class CallCoordinator(
             return false
         }
 
+        // Resolve every leg before a session exists: a call that no member can be reached for (a
+        // relay-only switch with no TURN server, a disconnected hub, an unenrolled peer) must be
+        // refused before the microphone opens or a single GroupInvite is fanned out.
+        val plan = resolveGroupIce(members, "start", groupId)
+        val reachable = plan.reachable
+        if (reachable.isEmpty()) {
+            FlashLog.w("GROUP_CALL", "Group call refused: group=$groupId has no member with a usable ICE route (relay-only or hub route unavailable)")
+            return false
+        }
+        val iceByPeer = plan.resolved
+        val unavailable = callable.leftOut +
+            members.filterNot { it in reachable }.associateWith { NO_USABLE_ROUTE_NOTE }
+
         val currentMap = _ongoingGroupCalls.value.toMutableMap()
         currentMap.remove(groupId)
         _ongoingGroupCalls.value = currentMap
@@ -340,11 +356,13 @@ public class CallCoordinator(
             smallerVideoForMany = smallerVideoForMany,
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
-            iceConfigForPeer = ::resolveCallIce,
+            iceConfigForPeer = { peerId ->
+                iceByPeer[peerId] ?: resolveCallIce(peerId, groupLegs = reachable.size)
+            },
         )
         currentGroupSession = session
         observeGroupSession(session)
-        return session.startOutgoing(members, unavailable = callable.leftOut)
+        return session.startOutgoing(reachable, unavailable = unavailable)
     }
 
     /** Joins an ongoing group call announced by peers. */
@@ -361,6 +379,16 @@ public class CallCoordinator(
             FlashLog.w("GROUP_CALL", "Group call join refused: group=$groupId call=$callId has no member this device may call (${memberIds.size} listed)")
             return false
         }
+
+        // Same pre-flight as startGroupCall: no session, no microphone and no GroupJoin until at
+        // least one member has a usable route.
+        val plan = resolveGroupIce(members, "join", groupId)
+        val reachable = plan.reachable
+        if (reachable.isEmpty()) {
+            FlashLog.w("GROUP_CALL", "Group call join refused: group=$groupId call=$callId has no member with a usable ICE route")
+            return false
+        }
+        val iceByPeer = plan.resolved
 
         val groupCallUi = _ongoingGroupCalls.value[groupId]
         val groupName = groupCallUi?.groupName ?: "Group Call"
@@ -384,7 +412,9 @@ public class CallCoordinator(
             smallerVideoForMany = smallerVideoForMany,
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
-            iceConfigForPeer = ::resolveCallIce,
+            iceConfigForPeer = { peerId ->
+                iceByPeer[peerId] ?: resolveCallIce(peerId, groupLegs = reachable.size)
+            },
         )
         currentGroupSession = session
         observeGroupSession(session)
@@ -393,7 +423,7 @@ public class CallCoordinator(
         currentMap.remove(groupId)
         _ongoingGroupCalls.value = currentMap
 
-        return session.joinExisting(members)
+        return session.joinExisting(reachable)
     }
 
     /** Queries online members of a group to discover if an active call is ongoing. */
@@ -885,6 +915,42 @@ public class CallCoordinator(
      * live-key gate: a member this device is not paired with and has no session to yet is still a member of the call,
      * dialed and checked when a frame is sent. Each member left out is logged with the reason.
      */
+    /**
+     * The members a group call may actually reach, and the ICE resolution each one got.
+     *
+     * Resolved once, before the session exists, so the same answer drives both the pre-flight
+     * refusal and every leg's `PeerConnection` (re-resolving inside the session could answer
+     * differently for the same peer). A member whose route is unavailable is left out with
+     * [NO_USABLE_ROUTE_NOTE] on the caller's tile.
+     */
+    internal class GroupIcePlan(
+        val reachable: List<String>,
+        val resolved: Map<String, CallIceResolution>,
+    )
+
+    internal suspend fun resolveGroupIce(
+        members: List<String>,
+        purpose: String,
+        groupId: String,
+    ): GroupIcePlan {
+        val reachable = ArrayList<String>(members.size)
+        val resolved = LinkedHashMap<String, CallIceResolution>(members.size)
+        for (id in members) {
+            val ice = resolveCallIce(id, groupLegs = members.size)
+            if (ice is CallIceResolution.Ready) {
+                reachable += id
+                resolved[id] = ice
+            } else {
+                val reason = (ice as? CallIceResolution.Unavailable)?.reason
+                FlashLog.w(
+                    "GROUP_CALL",
+                    "Group call $purpose group=$groupId: member $id has no usable ICE route (reason=$reason)",
+                )
+            }
+        }
+        return GroupIcePlan(reachable, resolved)
+    }
+
     internal suspend fun callMembers(groupId: String, memberIds: List<String>, purpose: String): CallMembers {
         val members = ArrayList<String>()
         val leftOut = LinkedHashMap<String, String>()
@@ -1031,6 +1097,9 @@ public class CallCoordinator(
 
         /** What a caller reads on the tile of a roster member it cannot call (ERROR-095). */
         const val NOT_PAIRED_NOTE = "Not paired with you"
+
+        /** What a caller reads on the tile of a member whose ICE route could not be resolved. */
+        const val NO_USABLE_ROUTE_NOTE = "No usable call route"
 
         /** How long an ended group call is remembered; longer than an invite rings (45 s) and its retries. */
         const val ENDED_CALL_MEMORY_MS = 120_000L

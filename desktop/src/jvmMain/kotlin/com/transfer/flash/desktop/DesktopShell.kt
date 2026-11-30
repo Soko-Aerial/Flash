@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.calling.CallIceResolution
 import com.transfer.flash.core.calling.CallIceServerSpec
 import com.transfer.flash.core.calling.CallRouteCapabilities
+import com.transfer.flash.core.calling.FlashCallRefusalText
 import com.transfer.flash.core.calling.OffLanCallEligibility
 import com.transfer.flash.core.calling.parseCallMediaPathPolicy
 import com.transfer.flash.core.common.model.FlashDevice
@@ -439,7 +440,11 @@ public fun DesktopShell(
             }
             if (!ok) {
                 snackbarHostState.showSnackbar(
-                    message = "Couldn't start the call. Make sure the peer is reachable, then try again.",
+                    message = FlashCallRefusalText.forRefusal(
+                        relayOnly = engine.settings.value.callsRelayOnly,
+                        relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+                        video = false,
+                    ),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -468,7 +473,11 @@ public fun DesktopShell(
             }
             if (!ok) {
                 snackbarHostState.showSnackbar(
-                    message = "Couldn't start the video call. Make sure the peer is reachable, then try again.",
+                    message = FlashCallRefusalText.forRefusal(
+                        relayOnly = engine.settings.value.callsRelayOnly,
+                        relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+                        video = true,
+                    ),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -934,7 +943,11 @@ public fun DesktopShell(
         scope.launch {
             if (calls?.startCall(id, name, video = false) != true) {
                 snackbarHostState.showSnackbar(
-                    message = "Couldn't start the call. Make sure the peer is reachable, then try again.",
+                    message = FlashCallRefusalText.forRefusal(
+                        relayOnly = engine.settings.value.callsRelayOnly,
+                        relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+                        video = false,
+                    ),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -2928,6 +2941,16 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         ),
     )
     val hubGroupPolicy by engine.hubGroupPolicy.collectAsState()
+    // The relay-only switch and the hub's ICE config must be observed here: reading
+    // `engine.settings.value` inside the `remember` below made the call button stale until an
+    // unrelated key changed, so toggling Settings never hid or revealed it.
+    val paneCallsRelayOnly by remember(engine) {
+        engine.settings.map { it.callsRelayOnly }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.callsRelayOnly)
+    val emptyHubIceConfig = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?>(null)
+    }
+    val paneHubIceConfig by (engine.enterpriseHub?.callIceConfig ?: emptyHubIceConfig).collectAsState()
     val recentChatItems by remember(chatRepository) {
         chatRepository.chatListState
             .map { it.items.take(5) }
@@ -2945,6 +2968,8 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         discoveredEndpoints,
         ongoingGroupCalls,
         activeSessions,
+        paneCallsRelayOnly,
+        paneHubIceConfig,
     ) {
         val base = repositoryConversation
         if (convId == null) {
@@ -3006,7 +3031,7 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
             val isPeerRevoked = engine.trust.isRevoked(FlashDeviceId(convId))
             val offLanCallReady = engine.enterpriseHub?.let { hub ->
                 val cfg = hub.validCallIceConfig()
-                val relayOnly = engine.settings.value.callsRelayOnly
+                val relayOnly = paneCallsRelayOnly
                 val caps = CallRouteCapabilities(
                     isDirectLanReachable = isDirectPeerOnline,
                     isHubConnected = hub.relay.state.value.canSend,
@@ -3392,12 +3417,23 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
                     } else {
                         chatRepository.groupMembers(peerId).map { it.id }
                     }
-                    calls?.joinGroupCall(
+                    val joined = calls?.joinGroupCall(
                         groupId = peerId,
                         callId = callId,
                         memberIds = memberIds,
                         video = video,
-                    )
+                    ) == true
+                    if (!joined) {
+                        // A refused join used to be silent on Desktop.
+                        args.snackbarHostState.showSnackbar(
+                            message = FlashCallRefusalText.forRefusal(
+                                relayOnly = engine.settings.value.callsRelayOnly,
+                                relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+                                video = video,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
                 }
             }
         },
@@ -4933,3 +4969,11 @@ internal fun isDesktopGroupInviteLink(invite: String): Boolean =
         com.transfer.flash.core.common.protocol.InviteAppLink.unwrap(invite)?.let(
             com.transfer.flash.core.common.protocol.InviteAppLink::isGroupInvite,
         ) == true
+
+/** Whether a hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */
+private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.hasTurnRelay(): Boolean =
+    this?.iceServers.orEmpty().any { server ->
+        server.urls.any { url ->
+            url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+        }
+    }

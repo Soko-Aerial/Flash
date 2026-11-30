@@ -2007,6 +2007,10 @@ public class DesktopEngine(
                         caps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported
                     }
                 },
+                callsForbiddenByRelayOnly = {
+                    // Relay-only with no TURN refuses every path, LAN included (resolveCallIce).
+                    _settings.value.callsRelayOnly && !hubHasTurnRelay(hub.validCallIceConfig())
+                },
                 allowPersonalHubLink = { groupPolicyMonitor.currentPolicy().allowPersonalHubLink },
                 groupE2eeMode = { groupPolicyMonitor.currentPolicy().groupE2eeMode },
                 onRequestOrgSync = { reason, force -> orgSnapshotCoordinator.requestSync(reason, force) },
@@ -2865,6 +2869,14 @@ public class DesktopEngine(
     /** The peer a parked offer came from, for routing the RESUME when the offer is accepted. */
     private fun peerIdFor(transferId: String): String =
         transferImpl?.activeTransfers?.value?.firstOrNull { it.id.value == transferId }?.peerDeviceId.orEmpty()
+
+    /** Whether the cached hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */
+    private fun hubHasTurnRelay(cfg: com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?): Boolean =
+        cfg?.iceServers.orEmpty().any { server ->
+            server.urls.any { url ->
+                url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+            }
+        }
 
     private suspend fun resolveCallIceForPeer(
         peerId: String,

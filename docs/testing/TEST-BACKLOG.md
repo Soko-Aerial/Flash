@@ -9250,6 +9250,22 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** Commit `e90b2d93`, ADR-373 (JSEP latch).
 - **Status:** TODO.
 
+### P1W2-CALLICE-04 - Group call refused before the microphone and the invite
+
+- **Setup:** Two Android phones and one Desktop in a group; a hub configured with **no** TURN server; relay-only ON on device A. Log `GROUP_CALL` and watch the microphone indicator.
+- **Steps:** From A, start a group voice call and then try to join an ongoing one. Repeat on Desktop. Then configure a TURN server and retry.
+- **Pass:** With no TURN, both hosts refuse instantly with "Calls are set to go through a relay only, but no relay server is configured."; the microphone/camera never opens, no `GroupInvite`/`GroupJoin` is sent (B and Desktop never ring), and the group chat's call button is hidden. With TURN the call starts normally and every leg pre-gathers (Android).
+- **Source:** F5, ADR-373 amendment, ERROR-1061.
+- **Status:** TODO.
+
+### P1W2-CALLICE-05 - Off-LAN pre-gathering and reactive call buttons
+
+- **Setup:** Two enrolled devices on different networks with a TURN relay; Settings → Calling → "Calls only through a relay" initially OFF. Open a 1:1 chat and a group chat on Desktop and on Android.
+- **Steps:** Start a normal off-LAN call and inspect `iceCandidatePoolSize` in the Android log (or the WebRTC stats) — it must be 2, and 4 for a group with two or more legs. Then turn relay-only ON, remove the TURN configuration, and watch both open chats without navigating away; finally restore TURN and turn the switch back on.
+- **Pass:** The normal off-LAN call pre-gathers 2 (group: up to 4); after the configuration loses TURN the call buttons disappear from the open 1:1, group, LAN and offline-paired chats on both hosts immediately (Desktop recomposes without a navigation); with TURN restored they reappear; a refused call names the relay cause.
+- **Source:** F5, ADR-373 amendment, ERROR-1061.
+- **Status:** TODO.
+
 ### P1W2-THEME-01 - Import, apply and export a .flashtheme
 - **Setup:** Android + Desktop, Settings > Appearance > Theme presets.
 - **Steps:** Import a valid preset by pasting/opening it, select it, check both themes, export it, and re-import the exported file.

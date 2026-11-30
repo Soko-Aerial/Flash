@@ -3,6 +3,7 @@ package com.transfer.flash.core.calling
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Pure tests for the tiered ICE pre-gather policy (see [CallIcePolicy]). */
@@ -65,5 +66,47 @@ class CallIcePolicyTest {
         assertEquals(listOf(FlashPerformanceMode.ULTRA_LOW, FlashPerformanceMode.LOW), lowPower)
         assertEquals(false, CallIcePolicy.isLowPower(FlashPerformanceMode.MEDIUM))
         assertEquals(false, CallIcePolicy.isLowPower(FlashPerformanceMode.HIGH))
+    }
+
+    private fun server(vararg urls: String) = CallIceServerSpec(urls = urls.toList()).toWebRtcIceServer()
+
+    @Test
+    fun `a normal off-LAN call with a TURN server pre-gathers`() {
+        // The regression this pins: the caller used to derive "LAN only" from
+        // `iceTransportPolicy != Relay`, so a DIRECT_PREFERRED_RELAY_FALLBACK call with TURN ran
+        // `All` and gathered nothing even though it had a TURN round trip to hide.
+        val servers = listOf(server("stun:stun.flash.local:3478", "turn:turn.flash.local:3478"))
+
+        assertEquals(2, CallIcePolicy.poolForRoute(lowPower = false, iceServers = servers))
+        assertEquals(4, CallIcePolicy.poolForRoute(lowPower = false, iceServers = servers, groupLegs = 2))
+        assertEquals(4, CallIcePolicy.poolForRoute(lowPower = false, iceServers = servers, groupLegs = 9))
+    }
+
+    @Test
+    fun `a STUN-only or server-less route pre-gathers nothing`() {
+        assertEquals(
+            0,
+            CallIcePolicy.poolForRoute(
+                lowPower = false,
+                iceServers = listOf(server("stun:stun.flash.local:3478")),
+            ),
+            "no TURN means no relay round trip to hide",
+        )
+        assertEquals(0, CallIcePolicy.poolForRoute(lowPower = false, iceServers = emptyList()))
+    }
+
+    @Test
+    fun `a constrained tier never pre-gathers even with TURN`() {
+        val servers = listOf(server("turn:turn.flash.local:3478"))
+
+        assertEquals(0, CallIcePolicy.poolForRoute(lowPower = true, iceServers = servers, groupLegs = 4))
+    }
+
+    @Test
+    fun `only turn and turns URLs count as a relay`() {
+        assertTrue(CallIcePolicy.hasRelayServer(listOf(server("turn:turn.flash.local:3478"))))
+        assertTrue(CallIcePolicy.hasRelayServer(listOf(server("TURNS:turn.flash.local:5349"))))
+        assertFalse(CallIcePolicy.hasRelayServer(listOf(server("stun:stun.flash.local:3478"))))
+        assertFalse(CallIcePolicy.hasRelayServer(emptyList()))
     }
 }

@@ -18068,3 +18068,28 @@ Behavioural tests now drive the real reader, the real `FlashProgressiveDataSourc
 ### Status
 
 RESOLVED for the code and automated gate. Native acceptance remains `P1W2-STREAM-01`/`P1W2-STREAM-02` in `docs/testing/TEST-BACKLOG.md`.
+
+## ERROR-1061 - Relay-only calls could signal off-LAN, start a group call with no route, and never pre-gather
+
+### Date and area
+
+2026-11-30, F5 audit. `core:calling` (`CallRouteCapabilities`, `CallCoordinator`, `CallIcePolicy`), `core:messaging` call-button visibility, Android and Desktop call hosts.
+
+### Symptoms and cause
+
+Four verified defects:
+
+1. `CallRouteCapabilities.evaluateOffLanEligibility` ignored `userRelayOnly`, so an off-LAN signal could leave the device with a STUN-only configuration (revealing its address) even though the user had asked for relay only. Separately, `resolveCallIce(userRelayOnly = true)` returned `Ready` for an off-LAN peer without asking whether the hub could carry the call or whether the peer was enrolled, producing a call that never connected.
+2. `startGroupCall`/`joinGroupCall` created the session and fanned out invites before any ICE resolution; `FlashGroupCallSession` acquires the microphone before sending `GroupInvite`/`GroupJoin` and only skips individual legs whose ICE is unavailable. With no usable route at all (relay-only without TURN), the microphone opened and invites went out for a call that could not exist.
+3. The candidate pool was derived from `iceTransportPolicy != Relay`, so a normal off-LAN `DIRECT_PREFERRED_RELAY_FALLBACK` call with a TURN server ran `All` and pre-gathered nothing. `groupLegs` was never passed.
+4. Call buttons were offered under relay-only without TURN for LAN and unknown-transport chats and for groups; Desktop's conversation pane read `engine.settings.value.callsRelayOnly` inside a `remember` without it as a key, so toggling the setting never updated the header. The Desktop group-join refusal was silent.
+
+### Fix and verification
+
+Eligibility now refuses relay-only without TURN before the hub checks, and forced-relay off-LAN calls require a supported hub route and an enrolled peer. Group start/join resolve every member's ICE (`resolveGroupIce`) before the session exists and reuse that answer per leg; members left out are named. The pool comes from `CallIcePolicy.poolForRoute` (TURN presence, wired leg count). Call visibility is a tested pure decision (`directCallActionsVisible`/`groupCallActionsVisible`) with the relay-only veto applied to every chat kind; Desktop collects the setting and ICE config reactively; refusals use `FlashCallRefusalText`, and the Desktop join refusal now shows a snackbar.
+
+Behavioural tests: `RelayOnlyPrivacyTest` (eligibility, forced-relay off-LAN refusals, Ready cases, call-action hiding, refusal copy), `CallIcePolicyTest` (pool from servers, group legs, TURN detection), `GroupCallRelayOnlyTest` (no invite/join and no session when every route is unavailable; partial plans), `CallActionVisibilityTest` (the full visibility matrix).
+
+### Status
+
+RESOLVED for the code and automated gate. Native acceptance remains `P1W2-CALLICE-04..05` in `docs/testing/TEST-BACKLOG.md`.

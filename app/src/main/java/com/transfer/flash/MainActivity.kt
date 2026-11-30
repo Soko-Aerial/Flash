@@ -163,6 +163,7 @@ import com.transfer.flash.ui.nearby.NearbyPeerUi
 import com.transfer.flash.ui.nearby.NearbyTrustedPeerUi
 import com.transfer.flash.ui.nearby.NearbyUiState
 import com.transfer.flash.ui.chat.FlashPairingPhase
+import com.transfer.flash.core.calling.FlashCallRefusalText
 import com.transfer.flash.core.calling.model.FlashCallUiState
 import com.transfer.flash.core.calling.model.FlashCallState
 import com.transfer.flash.calling.FlashCallAudioRouter
@@ -1542,8 +1543,18 @@ private fun FlashShell(
                         video = call.video,
                     )
                     if (started == false) {
+                        // Name the relay-only cause: the generic sentence tells the user to check
+                        // pairings, which is not what refused the call.
+                        val message = if (
+                            DiscoveryEngineHolder.relayOnlyCalls &&
+                            !engine.enterpriseHub?.validCallIceConfig().hasTurnRelay()
+                        ) {
+                            FlashCallRefusalText.RELAY_ONLY_WITHOUT_RELAY
+                        } else {
+                            GROUP_CALL_NOT_STARTED
+                        }
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(callCtx, GROUP_CALL_NOT_STARTED, Toast.LENGTH_LONG).show()
+                            Toast.makeText(callCtx, message, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -1555,8 +1566,16 @@ private fun FlashShell(
                         video = call.video,
                     )
                     if (joined == false) {
+                        val message = if (
+                            DiscoveryEngineHolder.relayOnlyCalls &&
+                            !engine.enterpriseHub?.validCallIceConfig().hasTurnRelay()
+                        ) {
+                            FlashCallRefusalText.RELAY_ONLY_WITHOUT_RELAY
+                        } else {
+                            GROUP_CALL_NOT_STARTED
+                        }
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(callCtx, GROUP_CALL_NOT_STARTED, Toast.LENGTH_LONG).show()
+                            Toast.makeText(callCtx, message, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -6151,3 +6170,11 @@ private fun NotificationPermissionBanner(
         }
     }
 }
+
+/** Whether the cached hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */
+private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.hasTurnRelay(): Boolean =
+    this?.iceServers.orEmpty().any { server ->
+        server.urls.any { url ->
+            url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+        }
+    }

@@ -1,5 +1,17 @@
 # Progress Log
 
+## 2026-11-30 — F5 ICE pre-gathering and relay-only privacy audit remediation
+
+Off-LAN eligibility now enforces the relay-only switch before any hub question, so a STUN-only configuration cannot carry an off-LAN signal. A forced-relay off-LAN call also requires the hub to be connected, to support off-LAN calling, and the peer to be enrolled; it returns `Unavailable` instead of `Ready` otherwise. A LAN peer keeps the forced relay, as before.
+
+Group calls resolve every member's ICE (`resolveGroupIce`) before a `FlashGroupCallSession` exists, so a call no member can be reached for never opens the microphone, never acquires the camera and never sends `GroupInvite`/`GroupJoin`. Members left out are named on the caller's tile and the resolved configuration is reused per leg.
+
+The candidate pool is derived from whether the resolved servers contain TURN, not from `iceTransportPolicy != Relay`: a normal off-LAN call with TURN pre-gathers 2 (4 for a group with two or more legs, now wired), while a STUN-only or server-less route gathers nothing. Desktop's `webrtc-java` 0.19 has no pool field, so the value is Android-only.
+
+Call buttons are hidden under relay-only without TURN for every chat kind through the tested `directCallActionsVisible`/`groupCallActionsVisible`. Desktop's conversation pane collects the setting and the hub ICE config and includes both in its `remember` keys, so the header reacts immediately. Refusals use the shared `FlashCallRefusalText` (the relay-only sentence wins), and a refused Desktop group join now shows a snackbar instead of nothing.
+
+The F5 gate passed **176 suites and 1,666 tests with zero failures and three pre-existing skips** across `:core:calling:jvmTest`, `:core:calling:testAndroidHostTest`, `:core:messaging:jvmTest`, `:desktop:jvmTest` and `:app:testDebugUnitTest`. See ERROR-1061, the ADR-373 amendment and P1W2-CALLICE-04/05.
+
 ## 2026-11-30 — F4 progressive Media3 playback audit remediation
 
 The viewer no longer opens a still-arriving video unless the host returns a chunk-aware source. The card probes on `Dispatchers.IO`, a non-streamable transfer (moov-last, WebM, no verified prefix, Desktop) stays Download-Only, and Save, Share, Forward and "Open in system player" are suppressed while the source is active; the poster decode skips `MediaMetadataRetriever` on the partial path. `Paused` is streamable for an open viewer but a tap resumes, via `shouldStream`/`shouldStreamOnTap`.

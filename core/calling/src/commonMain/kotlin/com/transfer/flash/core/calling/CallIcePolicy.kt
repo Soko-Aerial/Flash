@@ -1,5 +1,6 @@
 package com.transfer.flash.core.calling
 
+import com.shepeliev.webrtckmp.IceServer
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 
 /**
@@ -62,6 +63,36 @@ public object CallIcePolicy {
         if (lanOnly) return DIRECT_ROUTE
         return (RELAY_ROUTE * maxOf(1, groupLegs)).coerceAtMost(MAX_POOL)
     }
+
+    /**
+     * Whether [iceServers] contains a TURN relay, the only candidate type that hides this device's
+     * address from the peer. A `stun:`-only list cannot.
+     *
+     * This — not the ICE transport policy — is what "LAN only" means for [iceCandidatePoolSizeFor]:
+     * a normal off-LAN call runs `DIRECT_PREFERRED_RELAY_FALLBACK` with `IceTransportPolicy.All` and
+     * still has a TURN allocation to hide, while a STUN-only route has nothing to pre-gather for.
+     */
+    public fun hasRelayServer(iceServers: List<IceServer>): Boolean = iceServers.any { server ->
+        server.urls.any { url ->
+            url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+        }
+    }
+
+    /**
+     * The pool for a resolved leg, derived from the servers it actually gathered against.
+     *
+     * Desktop's `webrtc-java` 0.19 has no `iceCandidatePoolSize` field, so the value is honoured on
+     * Android only; the coordinator still computes it uniformly so both hosts agree on the policy.
+     */
+    public fun poolForRoute(
+        lowPower: Boolean,
+        iceServers: List<IceServer>,
+        groupLegs: Int = 1,
+    ): Int = iceCandidatePoolSizeFor(
+        lowPower = lowPower,
+        lanOnly = !hasRelayServer(iceServers),
+        groupLegs = groupLegs,
+    )
 
     /** Whether this tier is too constrained to spend cores on pre-gathering ICE candidates. */
     public fun isLowPower(mode: FlashPerformanceMode): Boolean =

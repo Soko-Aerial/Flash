@@ -461,6 +461,13 @@ public class RealFlashChatRepository(
     ) -> Unit = { _, _, _ -> },
     /** HR9: whether off-LAN Hub-relayed calling (ICE config + connected relay) is supported right now. */
     private val offLanCallSupported: () -> Boolean = { true },
+    /**
+     * The user's relay-only switch with no TURN server configured: every call path is forbidden,
+     * LAN included, because `resolveCallIce` refuses rather than revealing this device's address.
+     * Separate from [offLanCallSupported], which is about the *hub route* and must not hide a LAN
+     * call when the hub is simply unavailable.
+     */
+    private val callsForbiddenByRelayOnly: () -> Boolean = { false },
     /** Hub policy: whether personal/local groups may be linked to the Hub. Default true. */
     private val allowPersonalHubLink: () -> Boolean = { true },
     /** Hub policy: "E2EE_REQUIRED" (default, fail-closed) or "HUB_INSPECTABLE". */
@@ -2071,8 +2078,12 @@ public class RealFlashChatRepository(
                             onlineCount = onlineMembers,
                             typingMemberNames = activeTypingNames,
                             // Group voice & video calls supported via multi-leg full-mesh CallCoordinator; a device that
-                            // left or was removed is out of the calls too.
-                            showCallActions = selfMembership == FlashSelfMembership.Active,
+                            // left or was removed is out of the calls too. The relay-only switch with no TURN
+                            // server forbids every path, so the button would be a dead tap.
+                            showCallActions = groupCallActionsVisible(
+                                selfMembership = selfMembership,
+                                forbiddenByRelayOnly = callsForbiddenByRelayOnly(),
+                            ),
                         ),
                         messages = content.messages,
                         draftText = content.draftText,
@@ -2267,11 +2278,12 @@ public class RealFlashChatRepository(
         // dedicated file route is unavailable too.
         val radioOnlyForAttachments = link.presence == FlashPeerPresence.RadioOnly &&
             hubFileRoute(conversationId) != HubFileRoute.READY
-        val canShowCallActions = when {
-            link.transport == FlashNetworkTransport.Lan -> true
-            link.transport == FlashNetworkTransport.Relay || isColleaguePeer -> offLanCallSupported()
-            else -> true
-        }
+        val canShowCallActions = directCallActionsVisible(
+            transport = link.transport,
+            isColleaguePeer = isColleaguePeer,
+            offLanCallSupported = offLanCallSupported(),
+            forbiddenByRelayOnly = callsForbiddenByRelayOnly(),
+        )
         return FlashConversationUiState(
             header = FlashChatHeaderUiState(
                 title = title,
