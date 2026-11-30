@@ -72,6 +72,11 @@ internal fun quotedReplyPalette(
  *
  * Renders at the top of a message bubble surface when referencing an earlier message.
  * 1-tap jumps to the referenced message in the conversation list.
+ *
+ * Task 7b: [accentBar] and [accentSender] are the optional per-conversation tint, already clamped
+ * for the active theme by [FlashConversationAccentMath]. They only colour the incoming card: the
+ * outgoing bubble keeps its own (readable) colours, and the card background and snippet are never
+ * tinted, so an accent can never cost contrast.
  */
 @Composable
 fun FlashQuotedReplyCard(
@@ -79,13 +84,15 @@ fun FlashQuotedReplyCard(
     isParentOutgoing: Boolean,
     onJumpToMessage: () -> Unit,
     modifier: Modifier = Modifier,
+    accentBar: Color? = null,
+    accentSender: Color? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     val palette = quotedReplyPalette(colors, isParentOutgoing)
     val cardBg = palette.cardBg
-    val barColor = palette.barColor
-    val senderColor = palette.senderColor
+    val barColor = if (isParentOutgoing) palette.barColor else accentBar ?: palette.barColor
+    val senderColor = if (isParentOutgoing) palette.senderColor else accentSender ?: palette.senderColor
     val snippetColor = palette.snippetColor
 
     val shape = RoundedCornerShape(FlashShapes.radius8)

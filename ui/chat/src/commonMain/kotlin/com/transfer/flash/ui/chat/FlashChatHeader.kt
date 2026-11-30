@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -84,6 +85,12 @@ fun FlashChatHeader(
     isPeerTrusted: Boolean = true,
     /** Anchored menu slot placed directly under the More button on the top right. */
     menuContent: @Composable () -> Unit = {},
+    /**
+     * Task 7b: the optional per-conversation accent, already clamped for the active theme. It tints
+     * the conversation title only; the status line, the actions and the background are untouched,
+     * and null (the default) keeps today's `textPrimary`.
+     */
+    titleAccent: Color? = null,
 ) {
     val colors = FlashTheme.colors
     val haptics = rememberFlashHaptics()
@@ -178,7 +185,7 @@ fun FlashChatHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = FlashTheme.typography.headingConversation,
-                        color = colors.textPrimary,
+                        color = titleAccent ?: colors.textPrimary,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (state.isColleague && !state.isGroup) {

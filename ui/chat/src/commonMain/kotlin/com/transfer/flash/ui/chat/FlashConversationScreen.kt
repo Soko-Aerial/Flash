@@ -359,6 +359,16 @@ fun FlashConversationScreen(
     onSetChatWallpaper: ((FlashChatWallpaper) -> Unit)? = null,
     onSetChatWallpaperCustom: ((String) -> Unit)? = null,
     /**
+     * Task 7b: the optional per-conversation accent seed. The host reads it from the stored
+     * `conversationId=#RRGGBB` map ([FlashChatAccentCodec]) and passes the decoded colour here; this
+     * screen clamps it for the active theme ([FlashConversationAccentMath]) and tints the header
+     * title, the group sender names and the incoming quoted-reply bar/sender only. Null (the
+     * default) keeps today's rendering.
+     */
+    conversationAccent: Color? = null,
+    /** Task 7b: the appearance sheet's conversation-colour chips. Null hides that section. */
+    onConversationAccentChanged: ((Color?) -> Unit)? = null,
+    /**
      * UI-024 upgrade: a message to open at, set when a global search result (or a file hit) is
      * tapped. The screen scrolls to it and pulses its bubble once; null renders the thread at the
      * newest position as before.
@@ -380,6 +390,13 @@ fun FlashConversationScreen(
     progressiveFor: (String) -> FlashProgressiveMedia? = { null },
 ) {
     val motion = FlashTheme.motion
+    // Task 7b: one clamp per theme for the whole screen. `FlashColors.withAccent` guarantees the
+    // sender name keeps >= 4.5:1 on the incoming bubble in light and dark, so no colour maths is
+    // repeated at the call sites below and null leaves the theme's own colours alone.
+    val accentThemeColors = FlashTheme.colors
+    val accentTokens = remember(conversationId, accentThemeColors, conversationAccent) {
+        FlashConversationAccentMath.tokens(conversationAccent, accentThemeColors)
+    }
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -853,6 +870,7 @@ fun FlashConversationScreen(
                                 isPeerTrusted = isPeerTrusted,
                                 onBack = leaveConversation,
                                 showVideoCallAction = showVideoCallAction,
+                                titleAccent = accentTokens?.senderName,
                                 onAvatarClick = {
                                     if (state.header.isGroup) {
                                         showGroupMembers = true
@@ -1342,6 +1360,9 @@ fun FlashConversationScreen(
                 peerTypingName = currentPeerTypingName,
                 listState = listState,
                 showSenderHeaders = state.header.isGroup,
+                senderAccent = accentTokens?.senderName,
+                quoteBarAccent = accentTokens?.bar,
+                quoteSenderAccent = accentTokens?.senderName,
                 searchQuery = if (isSearchActive) searchQuery else null,
                 conversationKey = conversationId,
                 onLoadMoreHistory = onLoadMoreHistory,
@@ -1817,7 +1838,7 @@ fun FlashConversationScreen(
         )
     }
 
-    // ADR-355: the chat wallpaper picker.
+    // ADR-355: the chat wallpaper picker. Task 7b adds the per-conversation accent section to it.
     if (showChatAppearance) {
         FlashChatAppearanceSheet(
             wallpaper = chatWallpaper,
@@ -1825,6 +1846,9 @@ fun FlashConversationScreen(
             onSelect = { onSetChatWallpaper?.invoke(it) },
             onCustom = { onSetChatWallpaperCustom?.invoke(it) },
             onDismiss = { showChatAppearance = false },
+            conversationId = conversationId,
+            accent = conversationAccent,
+            onAccent = onConversationAccentChanged,
         )
     }
 

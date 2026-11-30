@@ -90,6 +90,12 @@ public class FlashSettingsDataStore(
         /** ADR-355: the "Yours" ground, `#RRGGBB`. Only read when the wallpaper is Custom. */
         public val chatWallpaperCustom: Preferences.Key<String> = stringPreferencesKey("chat_wallpaper_custom")
         /**
+         * Task 7b: per-conversation accent colours as `conversationId=#RRGGBB;...`, owned by
+         * `FlashChatAccentCodec` in `:ui:chat`. Same token as the desktop store, so the two hosts
+         * agree on the vocabulary.
+         */
+        public val chatAccents: Preferences.Key<String> = stringPreferencesKey("chat_accents")
+        /**
          * Task 7a: the selected shareable `.flashtheme` preset (its encoded JSON), or "" for the
          * default palette. Stored as the document itself so an imported preset survives restart
          * with no separate file management.
@@ -262,6 +268,13 @@ public class FlashSettingsDataStore(
     public val chatWallpaperCustom: Flow<String> =
         preferences.map { it[Keys.chatWallpaperCustom] ?: FlashChatWallpaper.DefaultCustomColour }
 
+    /**
+     * Task 7b: the stored `conversationId=#RRGGBB;...` accent map. "" (the default) means no chat
+     * has an accent; the codec drops anything malformed, so this flow never throws on a bad value.
+     */
+    public val chatAccents: Flow<String> =
+        preferences.map { it[Keys.chatAccents].orEmpty() }
+
     /** Task 7a: the selected `.flashtheme` document, or "" for the default palette. */
     public val themePreset: Flow<String> =
         preferences.map { it[Keys.themePreset].orEmpty() }
@@ -353,6 +366,11 @@ public class FlashSettingsDataStore(
     /** ADR-355: stores the "Yours" ground; the sheet only offers values it can parse. */
     public suspend fun setChatWallpaperCustom(value: String) {
         dataStore.edit { it[Keys.chatWallpaperCustom] = value }
+    }
+
+    /** Task 7b: stores the per-conversation accent map; "" clears every chat's accent. */
+    public suspend fun setChatAccents(value: String) {
+        dataStore.edit { it[Keys.chatAccents] = value }
     }
 
     /** Task 7a: stores the selected `.flashtheme` document; "" restores the default palette. */

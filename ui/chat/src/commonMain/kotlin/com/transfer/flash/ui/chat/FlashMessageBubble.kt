@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
@@ -181,6 +182,15 @@ fun FlashMessageBubble(
     onStopRadioRetry: (() -> Unit)? = null,
     /** UI-054 (O-14): join action triggered from an inline group invite card. */
     onJoinInvite: ((String) -> Unit)? = null,
+    /**
+     * Task 7b: the optional per-conversation accent, already resolved for the active theme. The
+     * sender name, the quoted-reply bar and the quoted-reply sender take these colours; body text,
+     * timestamps and the outgoing bubble are never tinted. Null (the default) keeps today's
+     * rendering.
+     */
+    senderAccent: Color? = null,
+    quoteBarAccent: Color? = null,
+    quoteSenderAccent: Color? = null,
 ) {
     val alignment = if (message.isMine) Alignment.End else Alignment.Start
 
@@ -229,7 +239,7 @@ fun FlashMessageBubble(
         horizontalAlignment = alignment,
     ) {
         if (message.showSenderHeader && !suppressSenderHeader && !message.isMine) {
-            FlashMessageSenderHeader(message = message)
+            FlashMessageSenderHeader(message = message, accent = senderAccent)
         }
 
         if (FlashTheme.ultraLowUi) {
@@ -254,6 +264,8 @@ fun FlashMessageBubble(
                 onRetryMessage = onRetryMessage,
                 onStopRadioRetry = onStopRadioRetry,
                 onJoinInvite = onJoinInvite,
+                quoteBarAccent = quoteBarAccent,
+                quoteSenderAccent = quoteSenderAccent,
             )
         } else {
             FlashSwipeToReplyContainer(
@@ -282,6 +294,8 @@ fun FlashMessageBubble(
                     onRetryMessage = onRetryMessage,
                     onStopRadioRetry = onStopRadioRetry,
                     onJoinInvite = onJoinInvite,
+                    quoteBarAccent = quoteBarAccent,
+                    quoteSenderAccent = quoteSenderAccent,
                 )
             }
         }
@@ -322,6 +336,8 @@ private fun FlashMessageBubbleUltraLow(
     onRetryMessage: ((String) -> Unit)? = null,
     onStopRadioRetry: (() -> Unit)? = null,
     onJoinInvite: ((String) -> Unit)? = null,
+    quoteBarAccent: Color? = null,
+    quoteSenderAccent: Color? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -382,6 +398,8 @@ private fun FlashMessageBubbleUltraLow(
                     quotedReply = reply,
                     isParentOutgoing = message.isMine,
                     onJumpToMessage = { onJumpToMessage(reply.messageId) },
+                    accentBar = quoteBarAccent,
+                    accentSender = quoteSenderAccent,
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
@@ -539,6 +557,8 @@ private fun FlashBubbleSurface(
     onRetryMessage: ((String) -> Unit)? = null,
     onStopRadioRetry: (() -> Unit)? = null,
     onJoinInvite: ((String) -> Unit)? = null,
+    quoteBarAccent: Color? = null,
+    quoteSenderAccent: Color? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -681,6 +701,8 @@ private fun FlashBubbleSurface(
                     quotedReply = reply,
                     isParentOutgoing = message.isMine,
                     onJumpToMessage = { onJumpToMessage(reply.messageId) },
+                    accentBar = quoteBarAccent,
+                    accentSender = quoteSenderAccent,
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
@@ -849,6 +871,7 @@ private fun FlashRadioDeliveryLine(
 private fun FlashMessageSenderHeader(
     message: FlashMessageUi,
     modifier: Modifier = Modifier,
+    accent: Color? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -868,7 +891,9 @@ private fun FlashMessageSenderHeader(
         FlashText(
             text = message.senderName,
             style = typography.captionEmphasis,
-            color = colors.chatTextUsername,
+            // Task 7b: the conversation accent tints the sender name only; the avatar keeps its own
+            // hash colour, so the name and the avatar never disagree about who sent the message.
+            color = accent ?: colors.chatTextUsername,
         )
     }
 }

@@ -34,6 +34,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -90,6 +91,15 @@ fun FlashMessageList(
     ),
     /** Group chats show sender headers; direct chats keep timestamps in-bubble (UI-005). */
     showSenderHeaders: Boolean = true,
+    /**
+     * Task 7b: the optional per-conversation accent, already resolved for the active theme (see
+     * [FlashConversationAccentMath]). It tints the group sender names and the incoming quoted-reply
+     * bar/sender; body text, timestamps and the outgoing bubble are never tinted. Null (the
+     * default) keeps today's rendering.
+     */
+    senderAccent: Color? = null,
+    quoteBarAccent: Color? = null,
+    quoteSenderAccent: Color? = null,
     /** UI-023: active in-chat search query — matching substrings are highlighted in bubbles. */
     searchQuery: String? = null,
     /**
@@ -430,6 +440,9 @@ fun FlashMessageList(
                     isHighlighted = isHighlighted,
                     searchQuery = searchQuery,
                     suppressSenderHeader = !showSenderHeaders,
+                    senderAccent = senderAccent,
+                    quoteBarAccent = quoteBarAccent,
+                    quoteSenderAccent = quoteSenderAccent,
                     modifier = Modifier
                         .padding(bottom = spacingBelow)
                         .then(

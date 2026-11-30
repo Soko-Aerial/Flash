@@ -74,6 +74,50 @@ class SettingsHostWiringTest {
         assertTrue(main.contains("colors = flashColors"))
     }
 
+    /**
+     * Task 7b: the per-conversation accent. Both hosts must decode it from their own stored map and
+     * write back through the shared codec, and the appearance sheet's section must be absent unless
+     * a host supplies a callback (previews and older callers stay unchanged).
+     */
+    @Test
+    fun `both hosts wire the per-conversation accent into the conversation screen`() {
+        val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
+        val convBlock = main.substringAfter("val conversationScreenForEntry:")
+            .substringBefore("val conversationScreenContent:")
+        val convCall = convBlock.substringAfter("FlashConversationScreen(")
+        assertTrue(convCall.contains("conversationAccent = conversationId?.let { FlashChatAccentCodec.get(chatAccents, it) }"))
+        assertTrue(convCall.contains("onConversationAccentChanged = conversationId?.let { cid ->"))
+        assertTrue(convBlock.contains("store.chatAccents"))
+        assertTrue(convBlock.contains("store.setChatAccents("))
+        // The write must be based on the store's freshest document, not the composition snapshot,
+        // or a save from another pane can be overwritten.
+        assertTrue(convBlock.contains("store.chatAccents.first()"))
+        assertTrue(main.contains("FlashChatAccentCodec.with(current, cid, accent)"))
+
+        val desktop = repoFile("desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt")
+        val desktopPane = desktop.substringAfter("private fun DesktopConversationPane(")
+            .substringBefore("private fun DesktopTransfersTabPane(")
+        val desktopCall = desktopPane.substringAfter("FlashConversationScreen(")
+        assertTrue(desktopCall.contains("conversationAccent = convId?.let"))
+        assertTrue(desktopCall.contains("onConversationAccentChanged = convId?.let"))
+        assertTrue(desktopPane.contains("engine.updateSettings {"))
+        assertTrue(desktopPane.contains("it.copy(chatAccents = FlashChatAccentCodec.with("))
+        assertTrue(desktop.contains("it.chatAccents"))
+    }
+
+    @Test
+    fun `the appearance sheet hides the conversation colour section without a host callback`() {
+        val sheet = repoFile(
+            "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashChatAppearanceSheet.kt",
+        )
+        assertTrue(sheet.contains("onAccent: ((Color?) -> Unit)? = null"))
+        assertTrue(sheet.contains("val accentPicker = onAccent"))
+        assertTrue(sheet.contains("if (accentPicker != null) {"))
+        assertTrue(sheet.contains("accentPicker?.invoke("))
+        assertTrue(sheet.contains("FlashConversationAccentMath.pickerColours"))
+        assertTrue(sheet.contains("\"Conversation colour\""))
+    }
+
     @Test
     fun `TranssionGuideDialog uses FlashTheme tokens instead of MaterialTheme defaults`() {
         val guide = repoFile("app/src/main/java/com/transfer/flash/debug/TranssionGuideDialog.kt")

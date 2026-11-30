@@ -143,6 +143,7 @@ import com.transfer.flash.debug.OemBatteryOptimizationHelper
 import com.transfer.flash.debug.TranssionGuideDialog
 import com.transfer.flash.debug.TranssionSetupGuide
 import com.transfer.flash.ui.chat.FlashChatListScreen
+import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.navigation.FlashAnimatedScreen
 import com.transfer.flash.ui.shell.FlashShellTabs
@@ -2223,6 +2224,9 @@ private fun FlashShell(
         val chatWallpaper by store.chatWallpaper.collectAsStateWithLifecycle(initialValue = FlashChatWallpaper.Default)
         val chatWallpaperCustom by store.chatWallpaperCustom
             .collectAsStateWithLifecycle(initialValue = FlashChatWallpaper.DefaultCustomColour)
+        // Task 7b: the stored per-conversation accents ("id=#RRGGBB;..."). Read here, in the
+        // conversation scope, so the root shell keeps its narrow collector set.
+        val chatAccents by store.chatAccents.collectAsStateWithLifecycle(initialValue = "")
         val trustedPeers by (engine.pairing?.trustedPeers
             ?: remember { MutableStateFlow(emptyList<NearbyTrustedPeerUi>()) }
             ).collectAsStateWithLifecycle()
@@ -2269,6 +2273,17 @@ private fun FlashShell(
             chatWallpaperCustom = chatWallpaperCustom,
             onSetChatWallpaper = onSetChatWallpaper,
             onSetChatWallpaperCustom = onSetChatWallpaperCustom,
+            conversationAccent = conversationId?.let { FlashChatAccentCodec.get(chatAccents, it) },
+            onConversationAccentChanged = conversationId?.let { cid ->
+                { accent ->
+                    persistScope.launch {
+                        // Read-modify-write against the freshest document: the composition snapshot
+                        // can be stale if another chat's accent was saved after this pane composed.
+                        val current = store.chatAccents.first()
+                        store.setChatAccents(FlashChatAccentCodec.with(current, cid, accent))
+                    }
+                }
+            },
             onBack = closeActiveConversation,
             // UI-032: tapping the header avatar opens the in-screen peer-details sheet.
             // Feed it the peer's live trust status + a revoke action keyed by the

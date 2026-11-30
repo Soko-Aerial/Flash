@@ -107,6 +107,41 @@ class FlashReplyLogicTest {
         assertNotEquals(Color.White, lightOutgoing.senderColor)
     }
 
+    /**
+     * Task 7b: an incoming quoted card tinted by a conversation accent must stay AA-readable on
+     * its own background, in both themes, for every colour the picker offers. This mirrors what
+     * [FlashQuotedReplyCard] does with `accentBar` / `accentSender`: the card background and the
+     * snippet keep their palette values, only the bar and the sender are tinted.
+     */
+    @Test
+    fun `a conversation accent keeps the quoted card at AA in light and dark`() {
+        for (colors in listOf(FlashColors.light(), FlashColors.dark())) {
+            val bubbleBg = colors.chatBgIncoming
+            val base = quotedReplyPalette(colors, isParentOutgoing = false)
+            val resolvedCardBg = compositeOver(base.cardBg, bubbleBg)
+            for (seed in FlashConversationAccentMath.pickerColours) {
+                val tokens = FlashConversationAccentMath.tokens(seed, colors)
+                assertNotNull(tokens)
+                val senderColor = tokens.senderName
+                val barColor = tokens.bar
+
+                assertTrue(
+                    contrastRatio(senderColor, resolvedCardBg) >= 4.5f,
+                    "Accent sender contrast too low for $seed in ${colors.backgroundApp}",
+                )
+                assertTrue(
+                    contrastRatio(compositeOver(barColor, resolvedCardBg), resolvedCardBg) >= 3.0f,
+                    "Accent bar contrast too low for $seed in ${colors.backgroundApp}",
+                )
+                // The snippet stays on the palette colour, which the existing case already covers.
+                assertTrue(
+                    contrastRatio(base.snippetColor, resolvedCardBg) >= 4.5f,
+                    "Accent must not affect the snippet colour for $seed",
+                )
+            }
+        }
+    }
+
     private fun compositeOver(fg: Color, bg: Color): Color {
         val a = fg.alpha
         return Color(

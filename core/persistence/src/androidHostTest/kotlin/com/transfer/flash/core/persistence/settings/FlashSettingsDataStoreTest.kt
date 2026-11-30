@@ -53,6 +53,7 @@ class FlashSettingsDataStoreTest {
         assertEquals(365, settings.retentionDays.first())
         assertEquals("", settings.displayName.first())
         assertEquals(FlashChatWallpaper.Default, settings.chatWallpaper.first())
+        assertEquals("", settings.chatAccents.first())
     }
 
     @Test
@@ -81,6 +82,25 @@ class FlashSettingsDataStoreTest {
         assertEquals(FlashChatWallpaper.Pulse, settings.chatWallpaper.first())
         // A value this build does not know must not throw or leave the chat without a wallpaper.
         assertEquals(FlashChatWallpaper.Default, FlashChatWallpaper.fromStorageKey("from-a-newer-build"))
+    }
+
+    /**
+     * Task 7b: per-conversation accents. `:core:persistence` does not depend on `:ui:chat`, so the
+     * stored form is exercised as the opaque string it is — the codec that produces it is tested in
+     * `:ui:chat`. Default must be "" (no chat has an accent), and the write/read pair must not
+     * rewrite the value.
+     */
+    @Test
+    fun `chat accents default to empty and round trip`() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.chatAccents.first())
+
+        val stored = "a=#112233;b=#445566"
+        settings.setChatAccents(stored)
+        assertEquals(stored, settings.chatAccents.first())
+
+        settings.setChatAccents("")
+        assertEquals("", settings.chatAccents.first())
     }
 
     @Test

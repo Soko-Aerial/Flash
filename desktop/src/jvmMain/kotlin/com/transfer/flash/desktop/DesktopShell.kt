@@ -92,6 +92,7 @@ import com.transfer.flash.ui.calling.FlashCallShareHost
 import com.transfer.flash.ui.calling.PttSessionOverlayContent
 import com.transfer.flash.ui.calling.pttPressOutcomeMessage
 import com.transfer.flash.ui.chat.FlashChatListScreen
+import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.chat.FlashSearchScope
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
@@ -2892,11 +2893,19 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     val ongoingGroupCalls by remember(calls) {
         calls?.ongoingGroupCalls ?: MutableStateFlow(emptyMap<String, com.transfer.flash.core.calling.model.OngoingGroupCallUi>())
     }.collectAsState()
-    val wallpaperPair by remember(engine) {
+    // Task 7b: one collector carries the whole chat appearance (wallpaper + per-conversation
+    // accents), so the pane keeps the same number of collectors as before.
+    val chatAppearance by remember(engine) {
         engine.settings
-            .map { it.chatWallpaper to it.chatWallpaperCustom }
+            .map { Triple(it.chatWallpaper, it.chatWallpaperCustom, it.chatAccents) }
             .distinctUntilChanged()
-    }.collectAsState(initial = engine.settings.value.chatWallpaper to engine.settings.value.chatWallpaperCustom)
+    }.collectAsState(
+        initial = Triple(
+            engine.settings.value.chatWallpaper,
+            engine.settings.value.chatWallpaperCustom,
+            engine.settings.value.chatAccents,
+        ),
+    )
     val hubGroupPolicy by engine.hubGroupPolicy.collectAsState()
     val recentChatItems by remember(chatRepository) {
         chatRepository.chatListState
@@ -3033,13 +3042,23 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
 
     FlashConversationScreen(
         state = conversationState,
-        chatWallpaper = wallpaperPair.first,
-        chatWallpaperCustom = wallpaperPair.second,
+        chatWallpaper = chatAppearance.first,
+        chatWallpaperCustom = chatAppearance.second,
         onSetChatWallpaper = { wallpaper ->
             engine.updateSettings { it.copy(chatWallpaper = wallpaper) }
         },
         onSetChatWallpaperCustom = { hex ->
             engine.updateSettings { it.copy(chatWallpaperCustom = hex) }
+        },
+        conversationAccent = convId?.let { id -> FlashChatAccentCodec.get(chatAppearance.third, id) },
+        onConversationAccentChanged = convId?.let { cid ->
+            { accent ->
+                engine.updateSettings {
+                    // Base the update on the store's current document, not the pane's captured
+                    // snapshot: another chat's accent saved from a different pane must not be lost.
+                    it.copy(chatAccents = FlashChatAccentCodec.with(it.chatAccents, cid, accent))
+                }
+            }
         },
         onBack = args.onBack,
         onRetryConnection = { engine.reconnectNow() },
