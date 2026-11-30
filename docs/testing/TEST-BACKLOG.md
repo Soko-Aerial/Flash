@@ -9437,3 +9437,19 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Pass:** The glyph flies from the tapped emoji to the bubble and the count updates immediately; at most three glyphs are in the air and the oldest is dropped; a target outside the viewport or a chat switch cancels the flight; no row height changes; reduced motion skips it.
 - **Source:** T8, ADR-379.
 - **Status:** TODO.
+
+### P1W2-GLASS-01 - Chrome material across API levels, tiers and privacy surfaces
+
+- **Setup:** Android API 24/30, 31/32 and 33+ devices plus Windows Desktop; light and dark; all wallpapers; the ultra-low, LOW and HIGH tiers.
+- **Steps:** Open a chat and inspect the header and composer over each wallpaper; switch the tier; open Settings → security/enrolment dialogs; enable reduced motion.
+- **Pass:** The header/composer use the role tint with a visible top rim and bottom hairline and keep the primary text at AA contrast; HIGH shows the tint, LOW/ultra-low/reduced motion keep today's opaque surfaces; no bubble, password, security or enrolment sheet becomes translucent; Desktop draws the crisp tint; no frame-rate regression while scrolling.
+- **Source:** T9, ADR-380.
+- **Status:** TODO.
+
+### P1W2-GLASS-02 - Live backdrop blur / AGSL material (deferred)
+
+- **Setup:** An API 33+ device and an API 31/32 device, after the backdrop capture path is implemented.
+- **Steps:** Scroll a long chat under the header and composer; confirm the captured strip excludes the IME, dialogs and security sheets; leave the chat idle and profile captures.
+- **Pass:** The blur is bounded to the header/composer strip, an idle settled chat performs zero redundant captures, the effect instance is reused for unchanged bounds, contrast still passes, and the API 31/32 path falls back cleanly.
+- **Source:** T9, ADR-380 (deferred: no verified AGSL dependency; backdrop capture needs device validation).
+- **Status:** BLOCKED.

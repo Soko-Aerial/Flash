@@ -8955,3 +8955,14 @@ Device checks: `P1W2-ALBUM-04..05`.
 - **Reaction flight.** Picking a quick reaction captures the emoji's bounds and the target row's bounds; `FlashReactionFlightMath` draws a parabolic glyph in a viewport overlay (no row height or list re-layout), caps at three concurrent flights (oldest dropped), and expires each after 320 ms. The Unicode glyph and count update immediately and independently of the overlay. Both overlays convert window coordinates to the content Box origin and are skipped under reduced motion.
 
 The maths are pure and unit-tested; a wiring guard asserts the screens pass the bounds through. Device checks: `P1W2-MOTION-01..03`.
+
+## ADR-380 - Chrome glass is a role-specific tint, gated by a capability policy
+
+2026-11-30. The header and the composer are the only chrome surfaces that may be translucent. `FlashChromeMaterial` defines role tokens (`Header`, `Composer`, `FloatingControl`) with an independent surface alpha, a 1 px top rim, a bottom hairline and a blur-radius hint; `FlashChromeGlassPolicy` answers the capability question as a mode: `None` (reduced motion, minimal chrome, the ultra-low tier, or a disabled preference), `Tint` (the crisp translucent surface every platform can draw), or `Blur` (API 31+). `supportsAgsl(apiLevel)` reports API 33+ separately so a future runtime-shader material can opt in without changing the gate. `Modifier.flashChromeGlass(role, fallback)` applies the tint + rim + hairline to exactly `FlashChatHeader` and `FlashComposer`; every other surface (message bubbles, password/security/enrolment sheets) keeps its opaque material, and a wiring test pins both facts. The cache key is `(width, height, isDark, tintArgb)` so an idle settled chrome reuses an effect instead of allocating per frame.
+
+**Deliberately deferred, with reasons.** The live backdrop blur/AGSL material is not shipped yet:
+
+1. A true backdrop effect needs the chat content captured into a `GraphicsLayer`/`RenderNode` and fed to `RenderEffect`/`RuntimeShader`; `Modifier.blur` on the chrome node would blur its own text. The capture path cannot be validated without a physical device, and the AGSL route would either need `androidx.graphics:graphics-core` (not in `gradle/verification-metadata.xml`, so barred by the dependency guardrail) or raw `android.graphics.RuntimeShader` behind a `GraphicsLayer` that is not yet wired.
+2. There is no separate Settings toggle yet; the tier plus the existing reduce-motion/minimal-chrome/ultra-low gates control the material. Adding `glass_chrome` to both stores and the Appearance section is the next step when the backdrop path lands.
+
+The policy already returns `Blur` for API 31+ and reports AGSL at 33+, so adopting the backdrop material later changes only the renderer. Device checks: `P1W2-GLASS-01..02`.

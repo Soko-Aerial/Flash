@@ -73,6 +73,7 @@ import com.transfer.flash.core.messaging.model.FlashMessageUi
 import com.transfer.flash.core.messaging.model.FlashVoiceAttachmentUi
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.theme.FlashChromeRole
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
@@ -243,7 +244,8 @@ fun FlashComposer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.composerSurface)
+            // T9: the composer is the second (and last) chrome surface that may be translucent.
+            .flashChromeGlass(FlashChromeRole.Composer, colors.composerSurface)
             .navigationBarsPadding()
             .imePadding(),
     ) {

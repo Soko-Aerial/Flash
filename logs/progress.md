@@ -1,5 +1,13 @@
 # Progress Log
 
+## 2026-11-30 — T9 gated chrome material (backdrop blur/AGSL deferred)
+
+`FlashChromeMaterial` defines role tokens for the header, composer and floating controls (surface alpha, 1 px rim, hairline, blur hint), and `FlashChromeGlassPolicy` answers the capability question as `None`/`Tint`/`Blur`, with `supportsAgsl` at API 33+ and a `(width, height, isDark, tint)` cache key. `Modifier.flashChromeGlass(role, fallback)` applies the tint plus rim/hairline to exactly `FlashChatHeader` and `FlashComposer`, keeps the opaque fallback when the policy opts out (reduced motion, minimal chrome, ultra-low tier), and a wiring test asserts no security or enrolment surface uses it.
+
+The live backdrop blur/AGSL material is deliberately deferred and recorded in ADR-380: a true backdrop needs the chat content captured into a `GraphicsLayer`/`RenderNode` (`Modifier.blur` would blur the chrome's own text), the AGSL dependency is not in `gradle/verification-metadata.xml`, and the capture path cannot be validated without a physical device. The policy already reports `Blur`/AGSL so the renderer can adopt it later without changing the gate.
+
+The T9 gate passed **303 suites and 2,545 tests with zero failures and three pre-existing skips** across `:core:common:jvmTest`, `:ui:theme:jvmTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:compileKotlinJvm`, `:desktop:jvmTest`, `:app:testDebugUnitTest` and `:app:assembleDebug`. See ADR-380 and P1W2-GLASS-01/02 (the latter BLOCKED on the deferred backdrop path).
+
 ## 2026-11-30 — T8 viewer and motion polish
 
 The media viewer opens from the tapped thumbnail: every photo tile reports its window bounds, the viewer takes the optional origin rect, and `FlashHeroTransitionMath` starts the page at that rect (uniform scale, centre translation) before growing to the viewport; closing animates back before dismissing. Reduced motion, the ultra-low tier, or a missing rect falls back to the existing fade.

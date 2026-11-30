@@ -43,6 +43,7 @@ import com.transfer.flash.ui.avatar.FlashAvatar
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.theme.FlashChromeRole
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashShapes
@@ -107,7 +108,9 @@ fun FlashChatHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.backgroundSurface)
+            // T9: the one chrome surface that may be translucent; it falls back to the opaque
+            // surface under reduced motion, minimal chrome or the ultra-low tier.
+            .flashChromeGlass(FlashChromeRole.Header, colors.backgroundSurface)
             .statusBarsPadding(),
     ) {
         Row(
