@@ -9287,11 +9287,35 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** Commit `0b2de329`, ADR-374.
 - **Status:** TODO.
 
+### P1W2-THEME-04 - Imported theme survives preset switches and the real file picker
+
+- **Setup:** Android + Desktop. Prepare a valid `Sunset.flashtheme` file on disk and a `Pulse`-named copy.
+- **Steps:** Import `Sunset` with "Choose file" (SAF picker on Android, JFileChooser on Desktop), then select Default, Pulse, Amber and Teal, and return to the Sunset chip. Restart the app and repeat. Try importing the `Pulse`-named file and a file larger than 4 KiB.
+- **Pass:** The picker opens a real file chooser; Sunset applies; switching to every built-in and back still applies Sunset (it is never erased); it is still listed after a restart; the `Pulse` file is refused with the "already exists" message; the oversized file is refused without a crash; Desktop export writes the file without freezing the window.
+- **Source:** F6, ADR-374 amendment, ERROR-1062.
+- **Status:** TODO.
+
+### P1W2-THEME-05 - Extreme imported accent stays visible
+
+- **Setup:** Light theme on Android and Desktop.
+- **Steps:** Import a theme whose light accent is `#FFFFFF` (and a second with `#000000`), select it, and inspect the selected chip label, the send button, links, icons and the splash.
+- **Pass:** The chip label and links stay readable, icons and indicators remain visible, the clamp notice appears, and the dark-theme counterpart behaves the same with `#000000`.
+- **Source:** F6, ADR-374 amendment, ERROR-1062.
+- **Status:** TODO.
+
 ### P1W2-ACCENT-01 - Per-chat accent legibility
 - **Setup:** Android + Desktop, light and dark, including a Custom wallpaper.
 - **Steps:** Set a different accent for two chats, open each, and check the title, a group sender name and a quoted reply.
 - **Pass:** Only those three surfaces change; text, timestamps and outgoing bubbles do not; the sender name and bar stay readable in both themes; a chat without an accent is unchanged.
 - **Source:** Commit `6ce874f1`, ADR-375.
+- **Status:** TODO.
+
+### P1W2-ACCENT-03 - Rapid accent changes, cap eviction and restart
+
+- **Setup:** Android + Desktop, a device with many chats (or a seeded 200-entry accent document).
+- **Steps:** Change two chats' accents in quick succession from two panes; restart; with the document at 200 entries, set a new chat's accent and check the newest one after a restart.
+- **Pass:** Neither concurrent change is lost, both survive a restart, the newest accent is the one that persists at the cap (an older entry is dropped), and opening chats does not re-decode the whole map on every recomposition (no visible jank on a 200-entry document).
+- **Source:** F6, ADR-375 amendment, ERROR-1062.
 - **Status:** TODO.
 
 ### P1W2-ACCENT-02 - Accent persistence and no cross-chat leak

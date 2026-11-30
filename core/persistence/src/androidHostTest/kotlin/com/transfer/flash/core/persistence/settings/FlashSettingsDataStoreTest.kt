@@ -267,6 +267,34 @@ class FlashSettingsDataStoreTest {
     }
 
     @Test
+    fun `the imported theme document is stored separately from the active selection`() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.themePresetImported.first())
+
+        val imported =
+            """{"format":"flashtheme","version":1,"name":"Sunset",""" +
+                """"light":{"accent":"#E8950A","accentSecondary":"#0D9488"},""" +
+                """"dark":{"accent":"#FFB84D","accentSecondary":"#4ECCBE"}}"""
+        settings.setThemePresetImported(imported)
+        settings.setThemePreset("""{"format":"flashtheme","version":1,"name":"Pulse",""" +
+            """"light":{"accent":"#0D9488","accentSecondary":"#E8950A"},""" +
+            """"dark":{"accent":"#4ECCBE","accentSecondary":"#FFB84D"}}""")
+
+        // Choosing a built-in must not erase the user's imported document.
+        assertEquals(imported, settings.themePresetImported.first())
+        assertTrue(settings.themePreset.first().contains("Pulse"))
+    }
+
+    @Test
+    fun `updateChatAccents applies the transform inside one edit`() = runTest {
+        val settings = newSettings()
+        settings.updateChatAccents { "a=#112233" }
+        settings.updateChatAccents { current -> "$current;b=#445566" }
+
+        assertEquals("a=#112233;b=#445566", settings.chatAccents.first())
+    }
+
+    @Test
     fun `corrupted preferences file falls back to emptyPreferences`() = runTest {
         val file = File(tmp.root, "corrupt-${Random.nextLong()}.preferences_pb")
         file.writeBytes(byteArrayOf(0x00, 0x01, 0x02, 0x03))

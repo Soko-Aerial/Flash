@@ -74,6 +74,16 @@ public object FlashChatAccentCodec {
             if (current.remove(conversationId) == null) return raw
         } else {
             current[conversationId] = accent.copy(alpha = 1f)
+            // `encode` sorts and truncates at the cap, so a new id that sorts last used to be the
+            // one dropped while an older entry survived. Evict an older key instead: the selection
+            // the user just made must always be the one that persists.
+            if (current.size > MAX_ENTRIES) {
+                val evictable = current.keys.filter { it != conversationId }.sorted()
+                for (id in evictable) {
+                    if (current.size <= MAX_ENTRIES) break
+                    current.remove(id)
+                }
+            }
         }
         return encode(current)
     }

@@ -96,6 +96,19 @@ class FlashThemePresetCodecTest {
     }
 
     @Test
+    fun `decode rejects blank, padded and separator names`() {
+        assertNull(FlashThemePresetCodec.decode(valid.replace("Sunset", "   ")), "whitespace-only")
+        assertNull(FlashThemePresetCodec.decode(valid.replace("Sunset", " Sunset")), "leading space")
+        assertNull(FlashThemePresetCodec.decode(valid.replace("Sunset", "Sunset ")), "trailing space")
+        assertNull(FlashThemePresetCodec.decode(valid.replace("Sunset", "Sun\u2028set")), "line separator")
+        assertNull(FlashThemePresetCodec.decode(valid.replace("Sunset", "Sun\u2029set")), "paragraph separator")
+        assertNull(FlashThemePresetCodec.decode(valid.replace("Sunset", "Sun\u00ADset")), "soft hyphen")
+        assertNull(FlashThemePresetCodec.decode(valid.replace("Sunset", "Sun\u200Bset")), "zero width")
+        // A single internal space is still a perfectly good name.
+        assertNotNull(FlashThemePresetCodec.decode(valid.replace("Sunset", "Sunset Glow")))
+    }
+
+    @Test
     fun `decode rejects a file over the size cap`() {
         val oversized = valid.replace(
             "\"name\":\"Sunset\"",

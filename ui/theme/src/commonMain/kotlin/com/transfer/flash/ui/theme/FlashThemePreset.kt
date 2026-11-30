@@ -45,6 +45,10 @@ public data class FlashThemePreset(
  * derived from the same accent); [appliedFill] and [appliedLink] are the values the theme will
  * actually render. [fillRatio] and [linkRatio] are WCAG contrast ratios against the theme surface:
  * `backgroundSurface` in light, `backgroundSurfaceStrong` in dark.
+ *
+ * [requestedAccent]/[appliedAccent] and their secondary pair describe the raw accent tokens, which
+ * are clamped to the 3:1 non-text minimum so an imported `#FFFFFF` or `#000000` cannot disappear on
+ * the surfaces they are drawn over.
  */
 public data class FlashThemeClampReport(
     val requestedFill: Color,
@@ -53,10 +57,17 @@ public data class FlashThemeClampReport(
     val requestedLink: Color,
     val appliedLink: Color,
     val linkRatio: Float,
+    val requestedAccent: Color = requestedFill,
+    val appliedAccent: Color = appliedFill,
+    val accentRatio: Float = fillRatio,
+    val requestedSecondary: Color = requestedAccent,
+    val appliedSecondary: Color = appliedAccent,
+    val secondaryRatio: Float = accentRatio,
 ) {
-    /** True when [FlashColors.withAccent] had to change either rendered colour to stay readable. */
+    /** True when [FlashColors.withAccent] had to change a rendered colour to stay readable. */
     public val clamped: Boolean
-        get() = requestedFill != appliedFill || requestedLink != appliedLink
+        get() = requestedFill != appliedFill || requestedLink != appliedLink ||
+            requestedAccent != appliedAccent || requestedSecondary != appliedSecondary
 }
 
 /**
@@ -137,14 +148,19 @@ public object FlashThemePresetCodec {
         if (text.isBlank()) null else decode(text)
 
     private fun isValidName(name: String): Boolean =
-        name.length in 1..MAX_NAME_CHARS && name.none { c ->
-            val code = c.code
-            // C0/C1 controls, plus the bidi overrides/isolates and zero-width characters that can
-            // reorder or hide what a chip label appears to say.
-            code < 0x20 || code in 0x7F..0x9F ||
-                code in 0x200B..0x200F || code in 0x202A..0x202E ||
-                code in 0x2060..0x2064 || code in 0x2066..0x2069 || code == 0xFEFF
-        }
+        name.isNotBlank() && name == name.trim() && name.length in 1..MAX_NAME_CHARS &&
+            name.none { c ->
+                val code = c.code
+                // C0/C1 controls, the bidi overrides/isolates and zero-width characters that can
+                // reorder or hide what a chip label appears to say, plus the separators that would
+                // split a name across lines in a chip or a file name.
+                code < 0x20 || code in 0x7F..0x9F ||
+                    c.category == CharCategory.FORMAT ||
+                    c.category == CharCategory.LINE_SEPARATOR ||
+                    c.category == CharCategory.PARAGRAPH_SEPARATOR ||
+                    code in 0x200B..0x200F || code in 0x202A..0x202E ||
+                    code in 0x2060..0x2064 || code in 0x2066..0x2069 || code == 0xFEFF
+            }
 
     private fun JsonObject.stringField(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -200,7 +216,9 @@ public object FlashThemePresetMath {
      */
     public fun clampReport(preset: FlashThemePreset, dark: Boolean): FlashThemeClampReport {
         val applied = apply(preset, dark)
-        val requested = (if (dark) preset.dark else preset.light).accent.copy(alpha = 1f)
+        val accent = if (dark) preset.dark else preset.light
+        val requested = accent.accent.copy(alpha = 1f)
+        val requestedSecondary = accent.accentSecondary.copy(alpha = 1f)
         val surface = if (dark) applied.backgroundSurfaceStrong else applied.backgroundSurface
         return FlashThemeClampReport(
             requestedFill = requested,
@@ -209,6 +227,12 @@ public object FlashThemePresetMath {
             requestedLink = requested,
             appliedLink = applied.textLink,
             linkRatio = flashContrastRatio(applied.textLink, surface),
+            requestedAccent = requested,
+            appliedAccent = applied.accentPrimary,
+            accentRatio = flashContrastRatio(applied.accentPrimary, surface),
+            requestedSecondary = requestedSecondary,
+            appliedSecondary = applied.accentSecondary,
+            secondaryRatio = flashContrastRatio(applied.accentSecondary, surface),
         )
     }
 
@@ -265,4 +289,26 @@ public object FlashThemePresetMath {
 
     private fun hexByte(channel: Float): String =
         (channel * 255f).roundToInt().coerceIn(0, 255).toString(16).uppercase().padStart(2, '0')
+}
+
+/**
+ * Names a `.flashtheme` file may not take: the implicit default palette and every built-in preset
+ * Settings offers.
+ *
+ * Shared by both hosts so an imported "teal" cannot shadow the built-in "Teal" chip (or "default"
+ * the Default entry) and leave the user unable to tell which one is selected.
+ */
+public object FlashThemePresetNames {
+
+    public const val DEFAULT: String = "Default"
+
+    /** "Default" plus every [FlashThemePresetMath.builtInPresets] name, in display order. */
+    public fun reserved(): List<String> =
+        listOf(DEFAULT) + FlashThemePresetMath.builtInPresets.map { it.name }
+
+    /** Case-insensitive, trim-tolerant match against [reserved]. */
+    public fun isReserved(name: String): Boolean {
+        val candidate = name.trim()
+        return candidate.isNotEmpty() && reserved().any { it.equals(candidate, ignoreCase = true) }
+    }
 }

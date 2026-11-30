@@ -332,8 +332,10 @@ public fun main(args: Array<String> = emptyArray()) {
         val themePreset = remember(desktopSettings.themePreset) {
             FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
         }
-        val themedColors = themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
-            ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
+        val themedColors = remember(themePreset, darkTheme) {
+            themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
+                ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
+        }
         val effectivePerformanceMode = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
         // OPT-O24-08: Honor OS-level accessibility reduce-motion settings alongside app performance mode
         val reduceMotionResolved = effectivePerformanceMode.reduceMotion || osReduceMotion
@@ -549,8 +551,10 @@ private fun DesktopToastWindowHost(
     val toastPreset = remember(desktopSettings.themePreset) {
         FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
     }
-    val toastColors = toastPreset?.let { FlashThemePresetMath.apply(it, toastDark) }
-        ?: if (toastDark) FlashColors.dark() else FlashColors.light()
+    val toastColors = remember(toastPreset, toastDark) {
+        toastPreset?.let { FlashThemePresetMath.apply(it, toastDark) }
+            ?: if (toastDark) FlashColors.dark() else FlashColors.light()
+    }
     val toastPerformance = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
     val toastBaseDensity = androidx.compose.ui.platform.LocalDensity.current
     val toastEffectiveDensity = remember(toastBaseDensity, desktopSettings.uiScale) {

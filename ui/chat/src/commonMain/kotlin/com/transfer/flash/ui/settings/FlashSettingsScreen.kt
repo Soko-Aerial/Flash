@@ -683,6 +683,12 @@ fun FlashSettingsScreen(
     onSelectThemePreset: ((String?) -> Unit)? = null,
     /** Receives the pasted or read `.flashtheme` JSON text for validation and storage. */
     onImportThemePreset: ((String) -> Unit)? = null,
+    /**
+     * Task 7a (F6): opens a real file picker (SAF `OpenDocument` on Android, `JFileChooser` on
+     * Desktop) and feeds the chosen file through [onImportThemePreset]. Null keeps the dialog
+     * paste-only, which is what a host without a picker wants.
+     */
+    onPickThemeFile: (() -> Unit)? = null,
     /** Writes/shares the current preset as `.flashtheme` JSON. Null hides the Export action. */
     onExportThemePreset: (() -> Unit)? = null,
     /** A quiet line under the chips, e.g. "Accent adjusted for contrast". */
@@ -903,6 +909,7 @@ fun FlashSettingsScreen(
                 showThemeImportDialog = false
                 onImportThemePreset?.invoke(text)
             },
+            onPickFile = onPickThemeFile,
         )
     }
 
@@ -1889,7 +1896,9 @@ private fun ThemePresetChip(label: String, isSelected: Boolean, onClick: () -> U
         FlashText(
             text = label,
             style = FlashTheme.typography.captionDefault,
-            color = if (isSelected) colors.accentPrimary else colors.textSecondary,
+            // textLink is the 4.5:1 clamped accent; the raw accentPrimary is only guaranteed 3:1
+            // (it is an icon/indicator token), so a white or black imported accent could vanish.
+            color = if (isSelected) colors.textLink else colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1901,7 +1910,11 @@ private fun ThemePresetChip(label: String, isSelected: Boolean, onClick: () -> U
  * field, not the chat composer, and it is where a user pastes a whole `.flashtheme` document.
  */
 @Composable
-private fun ThemeImportDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
+private fun ThemeImportDialog(
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit,
+    onPickFile: (() -> Unit)? = null,
+) {
     val colors = FlashTheme.colors
     var pasted by remember { mutableStateOf("") }
     FlashConfirmHost(
@@ -1920,10 +1933,22 @@ private fun ThemeImportDialog(onDismiss: () -> Unit, onImport: (String) -> Unit)
                 verticalArrangement = Arrangement.spacedBy(FlashSpacing.space12),
             ) {
                 FlashText(
-                    text = "Paste the contents of a .flashtheme file, or a theme a friend sent you.",
+                    text = "Open a .flashtheme file, or paste one a friend sent you.",
                     style = FlashTheme.typography.bodyDefault,
                     color = colors.textSecondary,
                 )
+                if (onPickFile != null) {
+                    FlashSettingsTextButton(
+                        label = "Choose file",
+                        color = colors.textLink,
+                        onClick = {
+                            // Close first: the picker is a separate activity/dialog and a stale
+                            // import sheet behind it would double-dismiss on return.
+                            onDismiss()
+                            onPickFile()
+                        },
+                    )
+                }
                 OutlinedTextField(
                     value = pasted,
                     onValueChange = { pasted = it },

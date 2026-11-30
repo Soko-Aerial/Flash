@@ -64,12 +64,16 @@ class DesktopSettingsWiringTest {
         val shell = desktopShellSource()
         val settingsBlock = shell.substringAfter("private fun DesktopSettingsDestination(")
         assertTrue(settingsBlock.contains("onSelectThemePreset = {"))
-        assertTrue(settingsBlock.contains("onImportThemePreset = {"))
+        assertTrue(settingsBlock.contains("onImportThemePreset = importThemePresetText"))
+        assertTrue(settingsBlock.contains("onPickThemeFile = {"))
         assertTrue(settingsBlock.contains("onExportThemePreset = {"))
         assertTrue(settingsBlock.contains("themePresetNotice = themePresetNotice"))
         assertTrue(settingsBlock.contains("themePresets = themePresetNames"))
         assertTrue(settingsBlock.contains("selectedThemePreset = themePreset?.name"))
         assertTrue(settingsBlock.contains(".flashtheme"))
+        // F6: the imported document is a separate slot and the chips list it independently.
+        assertTrue(settingsBlock.contains("importedThemePreset"))
+        assertTrue(settingsBlock.contains("themePresetImported"))
     }
 
     /** Task 7a: both desktop theme scopes (main window and toast) must render the preset. */

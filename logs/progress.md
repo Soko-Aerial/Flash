@@ -1,5 +1,15 @@
 # Progress Log
 
+## 2026-11-30 — F6 theme presets and per-chat accents audit remediation
+
+`FlashColors.withAccent` now clamps `accentPrimary` and `accentSecondary` to the 3:1 WCAG non-text minimum against every theme surface (text keeps the 4.5:1 `textLink`), and `clampReport` reports both raw-accent pairs with ratios. Importing `#FFFFFF` in light or `#000000` in dark can no longer hide a chip label, icon or indicator, and the selected theme chip uses `textLink`.
+
+The imported `.flashtheme` document is stored in its own slot (`theme_preset_imported`) on Android and Desktop, and the chip list is built from it, so choosing Default/Pulse/Amber/Teal no longer erases the user's theme; selecting the imported chip applies that document. Import gained a real picker — SAF `OpenDocument` on Android (bounded to `MAX_BYTES`, read on `Dispatchers.IO`) and `JFileChooser` on Desktop (same bound, IO read) — while paste remains; Desktop export now writes on `Dispatchers.IO` instead of the AWT thread. Names reject blank/trimmed/separator input, and `FlashThemePresetNames.isReserved` blocks "Default" and every built-in case-insensitively. `FlashThemePresetMath.apply` is remembered at all three theme scopes.
+
+Per-chat accents write through one atomic `dataStore.edit` (`updateChatAccents`), both hosts remember the decoded accent and the callback, and `FlashChatAccentCodec.with` evicts an older key at the cap instead of dropping the newest selection.
+
+The F6 gate passed **314 suites and 2,648 tests with zero failures and three pre-existing skips** across `:core:persistence:jvmTest`, `:core:persistence:testAndroidHostTest`, `:ui:theme:jvmTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:jvmTest` and `:app:testDebugUnitTest`; the final `:ui:chat` rerun after the last dialog edit also passed. See ERROR-1062, the ADR-374/375 amendments and P1W2-THEME-04/05 and P1W2-ACCENT-03.
+
 ## 2026-11-30 — F5 ICE pre-gathering and relay-only privacy audit remediation
 
 Off-LAN eligibility now enforces the relay-only switch before any hub question, so a STUN-only configuration cannot carry an off-LAN signal. A forced-relay off-LAN call also requires the hub to be connected, to support off-LAN calling, and the peer to be enrolled; it returns `Unavailable` instead of `Ready` otherwise. A LAN peer keeps the forced relay, as before.

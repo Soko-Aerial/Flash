@@ -149,6 +149,7 @@ import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.FlashThemePresetCodec
 import com.transfer.flash.ui.theme.FlashThemePresetMath
+import com.transfer.flash.ui.theme.FlashThemePresetNames
 import com.transfer.flash.ui.transfers.FlashTransferDirection
 import com.transfer.flash.ui.transfers.FlashTransferItemUi
 import com.transfer.flash.ui.transfers.FlashTransferState
@@ -3096,13 +3097,19 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         onSetChatWallpaperCustom = { hex ->
             engine.updateSettings { it.copy(chatWallpaperCustom = hex) }
         },
-        conversationAccent = convId?.let { id -> FlashChatAccentCodec.get(chatAppearance.third, id) },
-        onConversationAccentChanged = convId?.let { cid ->
-            { accent ->
-                engine.updateSettings {
-                    // Base the update on the store's current document, not the pane's captured
-                    // snapshot: another chat's accent saved from a different pane must not be lost.
-                    it.copy(chatAccents = FlashChatAccentCodec.with(it.chatAccents, cid, accent))
+        // Task 7b (F6): decode once per (document, chat) and remember the callback, so neither the
+        // full map decode nor the lambda identity changes on every recomposition.
+        conversationAccent = remember(chatAppearance.third, convId) {
+            convId?.let { id -> FlashChatAccentCodec.get(chatAppearance.third, id) }
+        },
+        onConversationAccentChanged = remember(convId, engine) {
+            convId?.let { cid ->
+                { accent: androidx.compose.ui.graphics.Color? ->
+                    engine.updateSettings {
+                        // Base the update on the store's current document, not the pane's captured
+                        // snapshot: another chat's accent saved from a different pane must not be lost.
+                        it.copy(chatAccents = FlashChatAccentCodec.with(it.chatAccents, cid, accent))
+                    }
                 }
             }
         },
@@ -4593,10 +4600,17 @@ private fun DesktopSettingsDestination(
     val themePreset = remember(desktopSettings.themePreset) {
         FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
     }
+    // F6: the imported document is kept separately from the active selection, so choosing a
+    // built-in preset does not erase the user's own theme.
+    val importedThemePreset = remember(desktopSettings.themePresetImported) {
+        FlashThemePresetCodec.decodeSelection(desktopSettings.themePresetImported)
+    }
     val builtInThemePresets = remember { FlashThemePresetMath.builtInPresets }
-    val themePresetNames = remember(themePreset, builtInThemePresets) {
+    val themePresetNames = remember(importedThemePreset, builtInThemePresets) {
         builtInThemePresets.map { it.name } + listOfNotNull(
-            themePreset?.name?.takeIf { importedName -> builtInThemePresets.none { it.name == importedName } },
+            importedThemePreset?.name?.takeIf { name ->
+                builtInThemePresets.none { it.name.equals(name, ignoreCase = true) }
+            },
         )
     }
     val themePresetDark = FlashSettingsMath.resolveDarkTheme(
@@ -4764,6 +4778,32 @@ private fun DesktopSettingsDestination(
         }
     }
 
+    // F6: one import path for the paste dialog and the file picker, so both validate identically.
+    val importThemePresetText: (String) -> Unit = { text ->
+        val imported = FlashThemePresetCodec.decode(text)
+        when {
+            imported == null -> scope.launch {
+                snackbarHostState.showSnackbar("That file is not a Flash theme", duration = SnackbarDuration.Short)
+            }
+            FlashThemePresetNames.isReserved(imported.name) -> scope.launch {
+                // Selecting by name cannot distinguish the two, so the imported one would be unreachable.
+                snackbarHostState.showSnackbar(
+                    "A theme called ${imported.name} already exists. Rename the file and try again.",
+                    duration = SnackbarDuration.Short,
+                )
+            }
+            else -> scope.launch {
+                // The imported document is kept even when the user later picks a built-in preset.
+                engine.updateSettings {
+                    it.copy(
+                        themePreset = FlashThemePresetCodec.encodeSelection(imported),
+                        themePresetImported = FlashThemePresetCodec.encodeSelection(imported),
+                    )
+                }
+            }
+        }
+    }
+
     FlashSettingsScreen(
         model = settings,
         onEditDisplayName = onEditDisplayName,
@@ -4790,29 +4830,42 @@ private fun DesktopSettingsDestination(
                 null
             } else {
                 FlashThemePresetMath.builtInPresets.firstOrNull { it.name == name }
-                    ?: themePreset?.takeIf { it.name == name }
+                    ?: importedThemePreset?.takeIf { it.name == name }
             }
             scope.launch {
                 engine.updateSettings { it.copy(themePreset = FlashThemePresetCodec.encodeSelection(selectedPreset)) }
             }
         },
-        onImportThemePreset = { text ->
-            val imported = FlashThemePresetCodec.decode(text)
-            if (imported == null) {
-                scope.launch {
-                    snackbarHostState.showSnackbar("That file is not a Flash theme", duration = SnackbarDuration.Short)
-                }
-            } else if (FlashThemePresetMath.builtInPresets.any { it.name == imported.name }) {
-                // Selecting by name cannot distinguish the two, so the imported one would be unreachable.
-                scope.launch {
-                    snackbarHostState.showSnackbar(
-                        "A theme called ${imported.name} already exists. Rename the file and try again.",
-                        duration = SnackbarDuration.Short,
-                    )
-                }
-            } else {
-                scope.launch {
-                    engine.updateSettings { it.copy(themePreset = FlashThemePresetCodec.encodeSelection(imported)) }
+        onImportThemePreset = importThemePresetText,
+        onPickThemeFile = {
+            val chooser = javax.swing.JFileChooser().apply {
+                dialogTitle = "Import a Flash theme"
+                fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
+                    "Flash theme (*.flashtheme)",
+                    "flashtheme",
+                    "json",
+                )
+            }
+            if (chooser.showOpenDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                val file = chooser.selectedFile
+                if (file != null) {
+                    scope.launch {
+                        val text = withContext(Dispatchers.IO) {
+                            if (file.length() > FlashThemePresetCodec.MAX_BYTES) {
+                                null
+                            } else {
+                                runCatching { file.readText() }.getOrNull()
+                            }
+                        }
+                        if (text == null) {
+                            snackbarHostState.showSnackbar(
+                                "That file is too large or unreadable",
+                                duration = SnackbarDuration.Short,
+                            )
+                        } else {
+                            importThemePresetText(text)
+                        }
+                    }
                 }
             }
         },
@@ -4836,8 +4889,11 @@ private fun DesktopSettingsDestination(
                     val target = chooser.selectedFile
                     if (target != null) {
                         val text = FlashThemePresetCodec.encode(presetToExport)
-                        val written = runCatching { target.writeText(text) }.isSuccess
                         scope.launch {
+                            // File I/O never runs on the Compose/AWT UI thread.
+                            val written = withContext(Dispatchers.IO) {
+                                runCatching { target.writeText(text) }.isSuccess
+                            }
                             snackbarHostState.showSnackbar(
                                 if (written) "Theme saved" else "Can't write that file",
                                 duration = SnackbarDuration.Short,

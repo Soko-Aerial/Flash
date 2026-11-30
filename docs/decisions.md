@@ -8890,9 +8890,22 @@ Device checks: `P1W2-CALLICE-04..05`.
 
 A preset disables the OS dynamic-accent override for as long as it is selected, so the picker, the clamp notice and Export describe what is actually on screen. An imported name that collides with a built-in is refused. Device checks: `P1W2-THEME-01..03`.
 
+**Amendment 2026-11-30 (F6).** Six defects were fixed:
+
+1. `FlashColors.withAccent` now clamps `accentPrimary` and `accentSecondary` to the 3:1 WCAG non-text minimum against every theme surface (text keeps the 4.5:1 `textLink`), and `clampReport` reports both raw-accent pairs with their ratios. Importing `#FFFFFF` in the light theme or `#000000` in the dark one can no longer make an icon, indicator or chip label disappear. `ThemePresetChip`'s selected label uses `textLink`.
+2. The imported document is persisted in its own slot (`theme_preset_imported`, same token on both hosts) and the chip list is built from it, so switching to Default/Pulse/Amber/Teal no longer erases the user's theme. Selecting the imported chip applies that document rather than whatever is active.
+3. Import has a real picker: SAF `OpenDocument` on Android (bounded to `MAX_BYTES` and read on `Dispatchers.IO`) and `JFileChooser.showOpenDialog` on Desktop (size-checked, read on `Dispatchers.IO`). Desktop export writes on `Dispatchers.IO` instead of the AWT UI thread. Paste remains available.
+4. `isValidName` rejects blank and untrimmed names, `CharCategory.FORMAT`, `LINE_SEPARATOR` and `PARAGRAPH_SEPARATOR`; `FlashThemePresetNames.isReserved` blocks "Default" and every built-in case-insensitively on both hosts.
+5. `FlashThemePresetMath.apply` is `remember`ed on `(preset, dark)` at all three theme scopes.
+6. See ADR-375's amendment for the per-chat accent write.
+
+Device checks: `P1W2-THEME-04..05`.
+
 ## ADR-375 — Per-conversation accents are UI-side seeds, never stored colours
 
 2026-11-30. A conversation accent is a seed stored as a validated `id=#RRGGBB` map in the host preference store (no Room). The chat layer resolves it through `FlashColors.withAccent` once per conversation and tints only the chat title, the group sender name and the incoming quoted-reply bar; body text, timestamps, errors and outgoing bubbles keep their meaning. The write is read-modify-write against the store's current document so one pane cannot drop another chat's choice. Device checks: `P1W2-ACCENT-01..02`.
+
+**Amendment 2026-11-30 (F6).** The Android write is now a single atomic `dataStore.edit` through `FlashSettingsDataStore.updateChatAccents { }`, closing the read-then-write window two chats could interleave. Both hosts `remember` the decoded accent on `(document, conversationId)` and the callback on `(conversationId, store/engine)`, so the whole map is no longer decoded and the lambda no longer recreated on every recomposition. At `MAX_ENTRIES` the codec evicts an older key instead of letting the sort-then-truncate drop the selection the user just made. Device checks: `P1W2-ACCENT-03`.
 
 ## ADR-376 — Chat folders are a UI-side filter over a validated id list
 

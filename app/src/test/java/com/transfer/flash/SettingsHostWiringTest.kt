@@ -63,11 +63,14 @@ class SettingsHostWiringTest {
         val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
         val settingsCall = main.substringAfter("FlashSettingsScreen(").substringBefore("val hubPendingJoins")
         assertTrue(settingsCall.contains("onSelectThemePreset = {"))
-        assertTrue(settingsCall.contains("onImportThemePreset = {"))
+        assertTrue(settingsCall.contains("onImportThemePreset = importThemePresetText"))
+        assertTrue(settingsCall.contains("onPickThemeFile = {"))
         assertTrue(settingsCall.contains("onExportThemePreset = {"))
         assertTrue(settingsCall.contains("themePresetNotice = themePresetNotice"))
         // Selection and import both persist the document itself, so an imported preset survives restart.
         assertTrue(main.contains("store.setThemePreset("))
+        // The imported document lives in its own slot so a built-in selection cannot erase it.
+        assertTrue(main.contains("store.setThemePresetImported("))
         assertTrue(main.contains("FlashThemePresetCodec.decodeSelection"))
         assertTrue(main.contains("FlashThemePresetMath.apply"))
         // The preset must reach the ONE theme scope that owns the shell.
@@ -85,21 +88,20 @@ class SettingsHostWiringTest {
         val convBlock = main.substringAfter("val conversationScreenForEntry:")
             .substringBefore("val conversationScreenContent:")
         val convCall = convBlock.substringAfter("FlashConversationScreen(")
-        assertTrue(convCall.contains("conversationAccent = conversationId?.let { FlashChatAccentCodec.get(chatAccents, it) }"))
-        assertTrue(convCall.contains("onConversationAccentChanged = conversationId?.let { cid ->"))
-        assertTrue(convBlock.contains("store.chatAccents"))
-        assertTrue(convBlock.contains("store.setChatAccents("))
-        // The write must be based on the store's freshest document, not the composition snapshot,
-        // or a save from another pane can be overwritten.
-        assertTrue(convBlock.contains("store.chatAccents.first()"))
+        assertTrue(convCall.contains("conversationAccent = conversationAccent"))
+        assertTrue(convCall.contains("onConversationAccentChanged = onConversationAccentChanged"))
+        assertTrue(convBlock.contains("val conversationAccent = remember(chatAccents, conversationId)"))
+        assertTrue(convBlock.contains("FlashChatAccentCodec.get(chatAccents, it)"))
+        // F6: the write is one atomic DataStore edit, not a read followed by a separate write.
+        assertTrue(convBlock.contains("store.updateChatAccents { current ->"))
         assertTrue(main.contains("FlashChatAccentCodec.with(current, cid, accent)"))
 
         val desktop = repoFile("desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt")
         val desktopPane = desktop.substringAfter("private fun DesktopConversationPane(")
             .substringBefore("private fun DesktopTransfersTabPane(")
         val desktopCall = desktopPane.substringAfter("FlashConversationScreen(")
-        assertTrue(desktopCall.contains("conversationAccent = convId?.let"))
-        assertTrue(desktopCall.contains("onConversationAccentChanged = convId?.let"))
+        assertTrue(desktopCall.contains("conversationAccent = remember(chatAppearance.third, convId)"))
+        assertTrue(desktopCall.contains("onConversationAccentChanged = remember(convId, engine)"))
         assertTrue(desktopPane.contains("engine.updateSettings {"))
         assertTrue(desktopPane.contains("it.copy(chatAccents = FlashChatAccentCodec.with("))
         assertTrue(desktop.contains("it.chatAccents"))

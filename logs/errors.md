@@ -18093,3 +18093,30 @@ Behavioural tests: `RelayOnlyPrivacyTest` (eligibility, forced-relay off-LAN ref
 ### Status
 
 RESOLVED for the code and automated gate. Native acceptance remains `P1W2-CALLICE-04..05` in `docs/testing/TEST-BACKLOG.md`.
+
+## ERROR-1062 - Imported themes could vanish, invisible accents, and no file picker
+
+### Date and area
+
+2026-11-30, F6 audit. `ui:theme` (`FlashColors.withAccent`, `FlashThemePreset*`), `ui:chat` Settings, Android `MainActivity`/`FlashSettingsDataStore`, Desktop `DesktopShell`/`DesktopMain`/`DesktopSettingsStore`, and `FlashChatAccentCodec`.
+
+### Symptoms and cause
+
+Six verified defects:
+
+1. `withAccent` copied `accentPrimary`/`accentSecondary` unchanged, and `clampReport` reported only fill/link. Importing `#FFFFFF` (light) or `#000000` (dark) made every icon, indicator and the selected theme chip label invisible; the chip used the raw accent as its label colour.
+2. The active preset and the imported document shared one key, so selecting Default/Pulse/Amber/Teal overwrote the imported theme and it could not be chosen again.
+3. Import was paste-only (no SAF `OpenDocument`, no `JFileChooser`), and Desktop export wrote the file on the Compose/AWT UI thread.
+4. Name validation accepted blank/whitespace-only and untrimmed names, `LINE_SEPARATOR`/`PARAGRAPH_SEPARATOR`/`FORMAT` characters, and the built-in collision check was exact and case-sensitive.
+5. `FlashThemePresetMath.apply` ran on every recomposition of each theme scope instead of being remembered.
+6. The Android accent write read `chatAccents.first()` and then wrote in a separate edit (a lost-update window), both hosts decoded the whole accent map on every recomposition, and `FlashChatAccentCodec.with` sorted then truncated at 200 entries, dropping the newest selection.
+
+### Fix and verification
+
+`withAccent` clamps the raw accents to the 3:1 non-text minimum (text keeps the 4.5:1 `textLink`) and `clampReport` reports both pairs with ratios; the chip label uses `textLink`. The imported document is stored in `theme_preset_imported` on both hosts and the chip list comes from it. Import gained a real picker (SAF `OpenDocument` bounded to `MAX_BYTES` and read on `Dispatchers.IO`; Desktop `JFileChooser` with the same bound and IO read), and Desktop export writes on `Dispatchers.IO`. Names reject blank/trimmed/separator input and `FlashThemePresetNames.isReserved` blocks "Default" and built-ins case-insensitively. `apply` is remembered at all three theme scopes. `updateChatAccents` is one atomic edit, both hosts remember the decoded accent and callback, and the codec evicts an older key at the cap.
+
+Behavioural tests: `FlashThemePresetMathTest` (extreme raw accents, report, built-ins, reserved names), `FlashThemePresetCodecTest` (blank/padded/separator names), `FlashChatAccentCodecTest` (newest survives eviction), `FlashSettingsDataStoreTest` (imported slot, atomic update), `DesktopSettingsSyncAndRevealTest` (imported survives restart).
+
+### Status
+
+RESOLVED for the code and automated gate. Native acceptance remains `P1W2-THEME-04..05` and `P1W2-ACCENT-03` in `docs/testing/TEST-BACKLOG.md`.

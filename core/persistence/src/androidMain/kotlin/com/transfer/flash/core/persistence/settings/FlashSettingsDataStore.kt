@@ -106,6 +106,12 @@ public class FlashSettingsDataStore(
          * with no separate file management.
          */
         public val themePreset: Preferences.Key<String> = stringPreferencesKey("theme_preset")
+
+        /**
+         * Task 7a (F6): the last imported `.flashtheme` document, kept separately from
+         * [themePreset] so choosing a built-in preset does not erase the user's own theme.
+         */
+        public val themePresetImported: Preferences.Key<String> = stringPreferencesKey("theme_preset_imported")
     }
 
     public companion object {
@@ -291,6 +297,14 @@ public class FlashSettingsDataStore(
     public val themePreset: Flow<String> =
         preferences.map { it[Keys.themePreset].orEmpty() }
 
+    /** Task 7a (F6): the last imported `.flashtheme` document, or "" when nothing was imported. */
+    public val themePresetImported: Flow<String> =
+        preferences.map { it[Keys.themePresetImported].orEmpty() }
+
+    public suspend fun setThemePresetImported(value: String) {
+        dataStore.edit { it[Keys.themePresetImported] = value }
+    }
+
     public suspend fun setThemeMode(value: String) {
         dataStore.edit { it[Keys.themeMode] = value }
     }
@@ -383,6 +397,19 @@ public class FlashSettingsDataStore(
     /** Task 7b: stores the per-conversation accent map; "" clears every chat's accent. */
     public suspend fun setChatAccents(value: String) {
         dataStore.edit { it[Keys.chatAccents] = value }
+    }
+
+    /**
+     * Task 7b (F6): read-modify-write the accent document **inside one edit**.
+     *
+     * The host used to read `chatAccents.first()` and then call [setChatAccents] separately, so two
+     * conversations changed at the same moment could overwrite each other's accent. A transform is
+     * applied to the value the edit actually sees, which closes that window.
+     */
+    public suspend fun updateChatAccents(transform: (String) -> String) {
+        dataStore.edit { prefs ->
+            prefs[Keys.chatAccents] = transform(prefs[Keys.chatAccents].orEmpty())
+        }
     }
 
     /** Task 7c: stores the user's chat folders; "" removes every custom folder. */

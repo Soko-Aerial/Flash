@@ -76,6 +76,7 @@ import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashThemePresetCodec
 import com.transfer.flash.ui.theme.FlashThemePresetMath
+import com.transfer.flash.ui.theme.FlashThemePresetNames
 import com.transfer.flash.ui.adaptive.FlashAdaptiveMath
 import com.transfer.flash.ui.adaptive.FlashAdaptiveTwoPane
 import com.transfer.flash.ui.adaptive.FlashNavigationRail
@@ -1104,8 +1105,10 @@ fun FlashApp(
     // Task 7a: a stored .flashtheme preset contributes its accent pair only; surfaces, bubbles and
     // text stay on the authored palette (ADR-005) and withAccent re-derives readable fill/link.
     val themePreset = remember(themePresetText) { FlashThemePresetCodec.decodeSelection(themePresetText) }
-    val flashColors = themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
-        ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
+    val flashColors = remember(themePreset, darkTheme) {
+        themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
+            ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
+    }
 
     // ERROR-033: ULTRA_LOW and LOW force reduce-motion; MEDIUM allows lightweight GPU-composited
     // slides/fades unless overridden by user/system preference while keeping minimalChrome = true.
@@ -2304,6 +2307,23 @@ private fun FlashShell(
                 }.getOrNull()
             }
         }
+        // Task 7b (F6): decode once per (document, chat) instead of on every recomposition, and
+        // write through one DataStore edit so two chats cannot lose each other's accent.
+        val conversationAccent = remember(chatAccents, conversationId) {
+            conversationId?.let { FlashChatAccentCodec.get(chatAccents, it) }
+        }
+        val onConversationAccentChanged = remember(conversationId, store, persistScope) {
+            conversationId?.let { cid ->
+                { accent: androidx.compose.ui.graphics.Color? ->
+                    persistScope.launch {
+                        store.updateChatAccents { current ->
+                            FlashChatAccentCodec.with(current, cid, accent)
+                        }
+                    }
+                    Unit
+                }
+            }
+        }
         conversationStateHolder.SaveableStateProvider(convKey) {
         FlashConversationScreen(
             state = conversationState,
@@ -2313,17 +2333,8 @@ private fun FlashShell(
             chatWallpaperCustom = chatWallpaperCustom,
             onSetChatWallpaper = onSetChatWallpaper,
             onSetChatWallpaperCustom = onSetChatWallpaperCustom,
-            conversationAccent = conversationId?.let { FlashChatAccentCodec.get(chatAccents, it) },
-            onConversationAccentChanged = conversationId?.let { cid ->
-                { accent ->
-                    persistScope.launch {
-                        // Read-modify-write against the freshest document: the composition snapshot
-                        // can be stale if another chat's accent was saved after this pane composed.
-                        val current = store.chatAccents.first()
-                        store.setChatAccents(FlashChatAccentCodec.with(current, cid, accent))
-                    }
-                }
-            },
+            conversationAccent = conversationAccent,
+            onConversationAccentChanged = onConversationAccentChanged,
             onBack = closeActiveConversation,
             // UI-032: tapping the header avatar opens the in-screen peer-details sheet.
             // Feed it the peer's live trust status + a revoke action keyed by the
@@ -3160,6 +3171,7 @@ private fun FlashShell(
         val themeModeKey by store.themeMode.collectAsStateWithLifecycle(initialValue = FlashSettingsDataStore.THEME_MODE_SYSTEM)
         val dynamicAccent by store.dynamicAccent.collectAsStateWithLifecycle(initialValue = false)
         val themePresetText by store.themePreset.collectAsStateWithLifecycle(initialValue = "")
+        val themePresetImportedText by store.themePresetImported.collectAsStateWithLifecycle(initialValue = "")
         val hapticsEnabled by store.hapticsEnabled.collectAsStateWithLifecycle(initialValue = true)
         val backgroundTransfers by store.backgroundTransfers.collectAsStateWithLifecycle(initialValue = false)
         val displayNamePref by store.displayName.collectAsStateWithLifecycle(initialValue = "")
@@ -3244,11 +3256,15 @@ private fun FlashShell(
         // preset survives restart without any separate file. Both the chips and the contrast notice
         // are derived from that same document.
         val themePreset = remember(themePresetText) { FlashThemePresetCodec.decodeSelection(themePresetText) }
+        // F6: the imported document is a separate slot, so selecting a built-in chip does not erase it.
+        val importedThemePreset = remember(themePresetImportedText) {
+            FlashThemePresetCodec.decodeSelection(themePresetImportedText)
+        }
         val builtInThemePresets = remember { FlashThemePresetMath.builtInPresets }
-        val themePresetNames = remember(themePreset, builtInThemePresets) {
+        val themePresetNames = remember(importedThemePreset, builtInThemePresets) {
             builtInThemePresets.map { it.name } + listOfNotNull(
-                themePreset?.name?.takeIf { importedName ->
-                    builtInThemePresets.none { it.name == importedName }
+                importedThemePreset?.name?.takeIf { name ->
+                    builtInThemePresets.none { it.name.equals(name, ignoreCase = true) }
                 },
             )
         }
@@ -3332,6 +3348,43 @@ private fun FlashShell(
                 )
             }
         }
+        // F6: one import path for the paste dialog and the SAF picker.
+        val importThemePresetText: (String) -> Unit = { text ->
+            val imported = FlashThemePresetCodec.decode(text)
+            when {
+                imported == null ->
+                    Toast.makeText(toastContext, "That file is not a Flash theme", Toast.LENGTH_SHORT).show()
+                FlashThemePresetNames.isReserved(imported.name) ->
+                    Toast.makeText(
+                        toastContext,
+                        "A theme called ${imported.name} already exists. Rename the file and try again.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                else -> persistScope.launch {
+                    // Keep the document in its own slot so choosing a built-in preset later does
+                    // not erase the user's theme.
+                    val encoded = FlashThemePresetCodec.encodeSelection(imported)
+                    store.setThemePresetImported(encoded)
+                    store.setThemePreset(encoded)
+                }
+            }
+        }
+        val themeFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                persistScope.launch {
+                    val text = withContext(Dispatchers.IO) { readThemeDocument(toastContext, uri) }
+                    if (text == null) {
+                        Toast.makeText(
+                            toastContext,
+                            "That file is too large or unreadable",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        importThemePresetText(text)
+                    }
+                }
+            }
+        }
         FlashSettingsScreen(
             model = settings,
             onThemeModeSelected = { mode ->
@@ -3376,35 +3429,21 @@ private fun FlashShell(
                 onSettingsChange(settings.copy(callsRelayOnly = it))
             },
             onSelectThemePreset = { name ->
-                // "" means the Default palette. A built-in is looked up by name; an imported preset is
-                // kept by re-storing the exact document that is already selected.
+                // "" means the Default palette. A built-in is looked up by name; the imported chip
+                // applies the document kept in its own slot (not whatever is currently selected).
                 val selectedPreset = if (name == null) {
                     null
                 } else {
                     FlashThemePresetMath.builtInPresets.firstOrNull { it.name == name }
-                        ?: themePreset?.takeIf { it.name == name }
+                        ?: importedThemePreset?.takeIf { it.name == name }
                 }
                 persistScope.launch {
                     store.setThemePreset(FlashThemePresetCodec.encodeSelection(selectedPreset))
                 }
             },
-            onImportThemePreset = { text ->
-                val imported = FlashThemePresetCodec.decode(text)
-                if (imported == null) {
-                    Toast.makeText(toastContext, "That file is not a Flash theme", Toast.LENGTH_SHORT).show()
-                } else if (FlashThemePresetMath.builtInPresets.any { it.name == imported.name }) {
-                    // Selecting by name cannot distinguish the two, so the imported one would be
-                    // unreachable (and silently replaced by the built-in).
-                    Toast.makeText(
-                        toastContext,
-                        "A theme called ${imported.name} already exists. Rename the file and try again.",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                } else {
-                    persistScope.launch {
-                        store.setThemePreset(FlashThemePresetCodec.encodeSelection(imported))
-                    }
-                }
+            onImportThemePreset = importThemePresetText,
+            onPickThemeFile = {
+                themeFilePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
             onExportThemePreset = {
                 val presetToExport = themePreset
@@ -6178,3 +6217,23 @@ private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.hasTurnRel
             url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
         }
     }
+
+/**
+ * Reads at most [FlashThemePresetCodec.MAX_BYTES] of a picked `.flashtheme` file.
+ *
+ * Null means "too large or unreadable"; the codec still validates the text afterwards. Reading is
+ * bounded so a multi-gigabyte pick cannot be loaded into memory just to be rejected.
+ */
+private fun readThemeDocument(context: android.content.Context, uri: android.net.Uri): String? =
+    runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(FlashThemePresetCodec.MAX_BYTES + 1)
+            var total = 0
+            while (total < buffer.size) {
+                val read = input.read(buffer, total, buffer.size - total)
+                if (read <= 0) break
+                total += read
+            }
+            if (total > FlashThemePresetCodec.MAX_BYTES) null else buffer.decodeToString(0, total)
+        }
+    }.getOrNull()

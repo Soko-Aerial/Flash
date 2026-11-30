@@ -73,6 +73,21 @@ class FlashChatAccentCodecTest {
     }
 
     @Test
+    fun `a new accent at the cap evicts an older entry instead of itself`() {
+        // 200 ids that all sort before "zzz-new", so the old sort-then-truncate dropped the new one.
+        val full = (0 until FlashChatAccentCodec.MAX_ENTRIES)
+            .associate { "id-${it.toString().padStart(3, '0')}" to teal }
+        val stored = FlashChatAccentCodec.encode(full)
+
+        val updated = FlashChatAccentCodec.with(stored, "zzz-new", Color(0xFFFF0000))
+
+        val decoded = FlashChatAccentCodec.decode(updated)
+        assertEquals(FlashChatAccentCodec.MAX_ENTRIES, decoded.size)
+        assertEquals(Color(0xFFFF0000), decoded["zzz-new"], "the newest selection must survive the cap")
+        assertNull(decoded["id-000"], "an older entry is the one evicted")
+    }
+
+    @Test
     fun `garbage decodes to an empty map and an unknown id reads as null`() {
         assertEquals(emptyMap<String, Color>(), FlashChatAccentCodec.decode(""))
         assertEquals(emptyMap<String, Color>(), FlashChatAccentCodec.decode("   "))

@@ -108,6 +108,65 @@ class FlashThemePresetMathTest {
     }
 
     @Test
+    fun `an extreme accent never leaves the raw accent invisible and is reported`() {
+        val whiteLight = FlashThemePresetMath.clampReport(preset(light = Color.White), dark = false)
+        assertTrue(whiteLight.clamped)
+        assertTrue(
+            whiteLight.accentRatio >= 3f,
+            "white on a light surface must be darkened for icons, ratio=${whiteLight.accentRatio}",
+        )
+        assertTrue(whiteLight.appliedAccent != whiteLight.requestedAccent)
+        assertTrue(whiteLight.secondaryRatio >= 3f)
+
+        val blackDark = FlashThemePresetMath.clampReport(preset(light = Color.Black), dark = true)
+        assertTrue(blackDark.clamped)
+        assertTrue(
+            blackDark.accentRatio >= 3f,
+            "black on a dark surface must be lightened for icons, ratio=${blackDark.accentRatio}",
+        )
+        assertTrue(blackDark.appliedAccent != blackDark.requestedAccent)
+    }
+
+    @Test
+    fun `a compliant raw accent is left exactly as requested`() {
+        val report = FlashThemePresetMath.clampReport(preset(light = aaAccent), dark = false)
+
+        assertEquals(report.requestedAccent, report.appliedAccent)
+        assertEquals(report.requestedSecondary, report.appliedSecondary)
+        assertFalse(report.clamped)
+    }
+
+    @Test
+    fun `every built in preset keeps its raw accents visible on both themes`() {
+        for (preset in FlashThemePresetMath.builtInPresets) {
+            for (dark in listOf(false, true)) {
+                val report = FlashThemePresetMath.clampReport(preset, dark)
+                assertTrue(
+                    report.accentRatio >= 3f,
+                    "${preset.name} dark=$dark primary ratio=${report.accentRatio}",
+                )
+                assertTrue(
+                    report.secondaryRatio >= 3f,
+                    "${preset.name} dark=$dark secondary ratio=${report.secondaryRatio}",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `reserved preset names are matched case insensitively and trimmed`() {
+        assertTrue(FlashThemePresetNames.isReserved("Default"))
+        assertTrue(FlashThemePresetNames.isReserved("default"))
+        assertTrue(FlashThemePresetNames.isReserved("  PULSE "))
+        for (preset in FlashThemePresetMath.builtInPresets) {
+            assertTrue(FlashThemePresetNames.isReserved(preset.name.lowercase()))
+        }
+        assertFalse(FlashThemePresetNames.isReserved("Sunset"))
+        assertFalse(FlashThemePresetNames.isReserved(""))
+        assertFalse(FlashThemePresetNames.isReserved("   "))
+    }
+
+    @Test
     fun `colourToHex and parseHex round trip every channel boundary`() {
         val boundaries = listOf(0, 1, 0x7F, 0x80, 0xFE, 0xFF)
         for (red in boundaries) {
