@@ -1,5 +1,9 @@
 # Progress Log
 
+## 2026-11-30 — Final audit gate for F4–F7, T8 and T9
+
+The forced cross-module rerun (`--rerun-tasks`, 357/357 tasks executed) passed **431 suites and 3,792 tests with zero failures and three pre-existing skips** across `:core:common:jvmTest`, `:core:transfer:jvmTest`, `:core:engine:jvmTest`, `:core:calling:jvmTest`, `:core:messaging:jvmTest`, `:core:persistence:jvmTest`, `:ui:theme:jvmTest`, `:ui:platform-shims:testAndroidHostTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:compileKotlinJvm`, `:desktop:jvmTest` and `:app:testDebugUnitTest`, plus `:app:assembleDebug`. The separate `:app:lintDebug` invocation passed with **0 errors, 175 warnings and 1 hint**. The audit commits are `bc593b70` (F4), `95f42d21` (F5), `e8d9a21d` (F6), `0785b4a5` (F7), `644adc77` (T8), `c031ff26` (T9) and this documentation commit. No device or installed-desktop verification was possible; every owed check is in `docs/testing/TEST-BACKLOG.md`, with `P1W2-GLASS-02` blocked on the deferred backdrop renderer. ERROR-1064 (combined-gate flake in `:core:messaging`) remains OPEN and intermittent; nothing was weakened for it.
+
 ## 2026-11-30 — T9 gated chrome material (backdrop blur/AGSL deferred)
 
 `FlashChromeMaterial` defines role tokens for the header, composer and floating controls (surface alpha, 1 px rim, hairline, blur hint), and `FlashChromeGlassPolicy` answers the capability question as `None`/`Tint`/`Blur`, with `supportsAgsl` at API 33+ and a `(width, height, isDark, tint)` cache key. `Modifier.flashChromeGlass(role, fallback)` applies the tint plus rim/hairline to exactly `FlashChatHeader` and `FlashComposer`, keeps the opaque fallback when the policy opts out (reduced motion, minimal chrome, ultra-low tier), and a wiring test asserts no security or enrolment surface uses it.

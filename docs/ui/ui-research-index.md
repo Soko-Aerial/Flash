@@ -40,21 +40,21 @@ Per-component docs use [`component-doc-template.md`](component-doc-template.md).
 | ID | Component | File | Status | Blocked by |
 |---|---|---|---|---|
 | UI-003 | Chat list | [chat-list.md](chat-list.md) | IMPLEMENTED | UI-001, UI-002, UI-037 |
-| UI-004 | Chat header | [chat-screen.md](chat-screen.md) (header section) | VERIFIED | UI-001, UI-002 |
+| UI-004 | Chat header | [chat-screen.md](chat-screen.md) (header section) | VERIFIED + gated chrome material (T9, ADR-380; P1W2-GLASS-01 owed) | UI-001, UI-002 |
 | UI-005 | Message bubble system | [message-bubble.md](message-bubble.md) | IMPLEMENTED | UI-001, UI-037 |
 | UI-006 | Message insertion animation | [message-bubble.md](message-bubble.md) | IMPLEMENTED | UI-005 |
 | UI-007 | Message press & selection | [selection-mode.md](selection-mode.md) | IMPLEMENTED | UI-005 |
 | UI-008 | Context menu & focus overlay | [context-menu.md](context-menu.md) | IMPLEMENTED | UI-005, UI-007 |
 | UI-009 | Reaction system | [reaction-system.md](reaction-system.md) | IMPLEMENTED | UI-005, UI-008 |
 | UI-010 | Reply system | [reply-system.md](reply-system.md) | IMPLEMENTED | UI-005, UI-011 |
-| UI-011 | Custom message composer | [composer.md](composer.md) | IMPLEMENTED | UI-001, UI-002, UI-037 |
+| UI-011 | Custom message composer | [composer.md](composer.md) | IMPLEMENTED + gated chrome material (T9, ADR-380; P1W2-GLASS-01 owed) | UI-001, UI-002, UI-037 |
 | UI-012 | Custom attachment button | [attachment-button.md](attachment-button.md) | IMPLEMENTED | UI-011, UI-037 |
 | UI-013 | Custom send button | [composer.md](composer.md) | IMPLEMENTED | UI-011, UI-037 |
 | UI-014 | Typing indicator | [typing-indicator.md](typing-indicator.md) | IMPLEMENTED | UI-001, UI-037 |
 | UI-015 | Delivery / read states | [delivery-status.md](delivery-status.md) | IMPLEMENTED | UI-005, UI-002 |
 | UI-016 | File message card | [file-card.md](file-card.md) | IMPLEMENTED | UI-005 |
 | UI-017 | Image message | [image-grid.md](image-grid.md) | IMPLEMENTED | UI-005 |
-| UI-018 | Media viewer | [media-viewer.md](media-viewer.md) | Unified preview and playback IMPLEMENTED 2026-11-15. Android acceptance MEDIA-PLAY-01/02 owed. | UI-017 |
+| UI-018 | Media viewer | [media-viewer.md](media-viewer.md) | Unified preview and playback IMPLEMENTED 2026-11-15. Shared-bounds hero open/close (T8, ADR-379; P1W2-MOTION-01 owed). Android acceptance MEDIA-PLAY-01/02 owed. | UI-017 |
 | UI-019 | Voice message playback | [voice-message.md](voice-message.md) | IMPLEMENTED (F3 host verified, P1W2-VOICE-01..04 owed) | UI-005 |
 | UI-020 | Voice recording interface | [voice-message.md](voice-message.md) | IMPLEMENTED | UI-011, UI-019 |
 | UI-021 | Chat scrolling | [chat-screen.md](chat-screen.md) | IMPLEMENTED | UI-005, UI-006 |
