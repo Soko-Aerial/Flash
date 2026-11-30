@@ -154,6 +154,14 @@ fun FlashMessageList(
     val ordered = messages.asReversed()
     val useReverseLayout = FlashChatScrollMath.shouldUseReverseLayout(ordered.size)
     val hasTypingBubble = FlashChatScrollMath.hasTypingBubble(peerTypingName)
+    // Task 7d: the outgoing-bubble gradient asks the list where a row sits in the viewport. One
+    // anchor per list, shared by every row: it is a read-only view over `listState.layoutInfo`.
+    val viewportAnchor = remember(listState) { FlashViewportAnchor(listState) }
+    // The rows before `itemsIndexed` (a banner and the typing bubble) shift every message's lazy
+    // index; without this a row's anchor lookup misses and the bubble silently falls back to centre.
+    val leadingListItemCount =
+        (if (!useReverseLayout && topBanners != null) 1 else 0) +
+            (if (hasTypingBubble) 1 else 0)
 
     // --- DT-05 / UI-021: stabilize initial/known IDs, unseen counter, and scroll anchor across prepends. ---
     val timelineTracker = remember(conversationKey) { FlashTimelineStateTracker() }
@@ -443,6 +451,8 @@ fun FlashMessageList(
                     senderAccent = senderAccent,
                     quoteBarAccent = quoteBarAccent,
                     quoteSenderAccent = quoteSenderAccent,
+                    viewportAnchor = viewportAnchor,
+                    layoutIndex = leadingListItemCount + layoutIndex,
                     modifier = Modifier
                         .padding(bottom = spacingBelow)
                         .then(

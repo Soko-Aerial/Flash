@@ -44,7 +44,8 @@ import com.transfer.flash.ui.theme.FlashTheme
  *
  * Mirrors `design/chat-web/src/flash/Wallpaper.tsx`:
  * - a live preview with a day chip and two bubbles,
- * - the five presets plus **Yours** (a flat colour of the user's own),
+ * - the presets (flat, patterned, and the two Task 7d gradient washes) plus **Yours**, a flat
+ *   colour of the user's own,
  * - the six named colours,
  * - an `Applied · <name>` line with **Undo** back to the value the sheet opened with, and Done.
  *
@@ -196,6 +197,12 @@ public fun FlashChatAppearanceSheet(
                             onSelect = { onSelect(FlashChatWallpaper.Custom) },
                             modifier = Modifier.weight(1f),
                         )
+                        // Task 7d added two presets, so the last row (and the Yours tile with it) can
+                        // be short. Fill the remaining slots so a short row keeps the same tile width
+                        // as a full one instead of stretching.
+                        repeat((3 - row.size - 1).coerceAtLeast(0)) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }

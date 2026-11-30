@@ -32,9 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -191,6 +194,14 @@ fun FlashMessageBubble(
     senderAccent: Color? = null,
     quoteBarAccent: Color? = null,
     quoteSenderAccent: Color? = null,
+    /**
+     * Task 7d: the list viewport, so an outgoing bubble's subtle gradient can agree with where the
+     * row sits on screen. Null (the default) keeps the flat outgoing fill, so every other caller —
+     * previews, the desktop workspace test, a future host — is unchanged.
+     */
+    viewportAnchor: FlashViewportAnchor? = null,
+    /** Task 7d: this row's lazy-list index, for [viewportAnchor]. -1 means "no index". */
+    layoutIndex: Int = -1,
 ) {
     val alignment = if (message.isMine) Alignment.End else Alignment.Start
 
@@ -296,6 +307,8 @@ fun FlashMessageBubble(
                     onJoinInvite = onJoinInvite,
                     quoteBarAccent = quoteBarAccent,
                     quoteSenderAccent = quoteSenderAccent,
+                    viewportAnchor = viewportAnchor,
+                    layoutIndex = layoutIndex,
                 )
             }
         }
@@ -559,6 +572,8 @@ private fun FlashBubbleSurface(
     onJoinInvite: ((String) -> Unit)? = null,
     quoteBarAccent: Color? = null,
     quoteSenderAccent: Color? = null,
+    viewportAnchor: FlashViewportAnchor? = null,
+    layoutIndex: Int = -1,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -614,10 +629,50 @@ private fun FlashBubbleSurface(
         else -> null
     }
     val baseBackground = if (message.isMine) colors.chatBgOutgoing else colors.chatBgIncoming
-    val surfaceBackground = when {
-        isHighlighted -> colors.accentPrimary.copy(alpha = 0.24f).compositeOver(baseBackground)
-        isSelected -> colors.accentPrimary.copy(alpha = 0.12f).compositeOver(baseBackground)
-        else -> baseBackground
+    // Task 7d: the selection/search wash stays a second layer. The gradient (below) replaces only
+    // the base fill; the tint still lands on top of whatever the base is, exactly as the composite
+    // below lands on the flat fill today.
+    val selectionTint = when {
+        isHighlighted -> colors.accentPrimary.copy(alpha = 0.24f)
+        isSelected -> colors.accentPrimary.copy(alpha = 0.12f)
+        else -> null
+    }
+    val surfaceBackground = selectionTint?.compositeOver(baseBackground) ?: baseBackground
+    val gradientEnabled = FlashBubbleGradientMath.enabled(
+        isMine = message.isMine,
+        minimalChrome = FlashTheme.minimalChrome,
+        ultraLowUi = FlashTheme.ultraLowUi,
+    )
+    val isDark = FlashTheme.isDark
+    // Task 7d: the base fill is a draw-cache gradient only for an eligible outgoing bubble; every
+    // other bubble keeps today's single flat background. The highlighted/selected tint is a second
+    // layer on top in both cases.
+    val surfaceModifier = if (gradientEnabled) {
+        Modifier
+            .drawWithCache {
+                // The outline depends only on size/shape, so it is built once per size. The viewport
+                // fraction and the brush stay in the draw lambda: reading layoutInfo here would
+                // invalidate the whole cache every scroll frame.
+                val outline = shape.createOutline(size, layoutDirection, this)
+                onDrawBehind {
+                    val fraction = viewportAnchor?.centreFraction(layoutIndex) ?: 0.5f
+                    drawOutline(
+                        outline = outline,
+                        brush = Brush.linearGradient(
+                            FlashBubbleGradientMath.stops(colors, isDark, fraction),
+                        ),
+                    )
+                }
+            }
+            .then(
+                if (selectionTint != null) {
+                    Modifier.background(selectionTint, shape)
+                } else {
+                    Modifier
+                },
+            )
+    } else {
+        Modifier.background(surfaceBackground, shape)
     }
     val currentOnOpenActions by rememberUpdatedState(onOpenActions)
 
@@ -637,7 +692,7 @@ private fun FlashBubbleSurface(
                     Modifier
                 }
             )
-            .background(surfaceBackground, shape)
+            .then(surfaceModifier)
             .then(
                 if (selectionBorder != null) {
                     Modifier.border(selectionBorder, shape)

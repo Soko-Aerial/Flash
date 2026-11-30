@@ -24,6 +24,12 @@ public enum class FlashChatWallpaper(public val storageKey: String) {
     /** The presence arcs from the corner. */
     Pulse("pulse"),
 
+    /** Task 7d: a cool four-stop gradient wash, teal into indigo. */
+    Aurora("aurora"),
+
+    /** Task 7d: a warm four-stop gradient wash, sand into clay. */
+    Ember("ember"),
+
     /** A flat colour of the user's own (mock: "Yours"), stored in `chat_wallpaper_custom`. */
     Custom("custom"),
     ;
