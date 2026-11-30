@@ -9413,3 +9413,27 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Pass:** The day label renders above a folded album (the first photo of the day can start it); the two same-named senders' photos never fold together; the outgoing album shows the delivery tick/icon beside its timestamp and the same viewport-anchored wash as a bubble.
 - **Source:** F7, ADR-378 amendment, ERROR-1063.
 - **Status:** TODO.
+
+### P1W2-MOTION-01 - Shared-bounds hero open and close
+
+- **Setup:** A chat with photos at the top, middle and bottom of the list; Android and Desktop; HIGH tier and reduced motion on.
+- **Steps:** Tap a photo, close the viewer, tap a photo that is partly off-screen, then repeat with reduced motion and with the ultra-low tier.
+- **Pass:** The viewer grows from the tapped thumbnail and shrinks back to it, with no flash or jump; a tile that scrolled away falls back to a plain fade; reduced motion and the ultra-low tier never run the hero; no frame spike on a MEDIUM phone.
+- **Source:** T8, ADR-379.
+- **Status:** TODO.
+
+### P1W2-MOTION-02 - Composer-to-bubble send morph and its fallbacks
+
+- **Setup:** A HIGH-tier device with motion on; a slow device/large thread for the burst case.
+- **Steps:** Send one short text; then send a text while a reply is quoted, send a photo, send three messages quickly, and send with `minimalChrome`/ultra-low/reduced motion.
+- **Pass:** A single text send shows the 180 ms overlay into the new bubble while the message is already persisted; reply/photo/multi-send/restricted tiers insert normally with no overlay; the destination bubble is hidden only during the overlay and reappears even if the echo is replaced.
+- **Source:** T8, ADR-379.
+- **Status:** TODO.
+
+### P1W2-MOTION-03 - Reaction flight cap and cancellation
+
+- **Setup:** A dense thread; motion on.
+- **Steps:** Pick several reactions quickly from the focus overlay, react to a message near the edge, and switch chats while a glyph is in flight.
+- **Pass:** The glyph flies from the tapped emoji to the bubble and the count updates immediately; at most three glyphs are in the air and the oldest is dropped; a target outside the viewport or a chat switch cancels the flight; no row height changes; reduced motion skips it.
+- **Source:** T8, ADR-379.
+- **Status:** TODO.

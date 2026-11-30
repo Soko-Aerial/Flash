@@ -8945,3 +8945,13 @@ Device checks: `P1W2-FOLDER-03..04`.
 7. `FlashMessageUi.senderId` is projected from the entity and `canJoin` compares it when both sides carry one, so two people with the same display name never fold. An outgoing album renders `FlashDeliveryStatusIcon` beside its timestamp, and the row takes `viewportAnchor`/`layoutIndex` for the outgoing wash.
 
 Device checks: `P1W2-ALBUM-04..05`.
+
+## ADR-379 - Viewer and motion polish is measured geometry in a bounded overlay
+
+2026-11-30. Three flourishes share one rule: geometry is measured from the widgets the user touched, the animation draws in a viewport overlay, and nothing on the persistence or layout path waits for it.
+
+- **Hero open/close.** Each photo tile reports its window bounds (`onGloballyPositioned` ? `boundsInWindow`) when tapped; `FlashMediaViewer` takes the optional `originBounds` and starts the page at that rect (uniform scale from the thumbnail box, translation from its centre) via `FlashHeroTransitionMath`. Closing animates back to the thumbnail before `onDismiss`. With no bounds, reduced motion, or the ultra-low tier the ordinary fade plays, so a tile that scrolled away never blocks the open.
+- **Send morph.** A single plain text send (no reply, no attachments) captures the composer input's bounds and the optimistic echo row's bounds. `FlashSendMorphMath` interpolates a bounded overlay for 180 ms; the destination row is alpha-hidden only while the overlay is in flight. Multi-message bursts, media/voice/reply sends, reduced motion, `minimalChrome`, `ultraLowUi`, or a row that never measures all fall back to plain insertion. The send callback never awaits geometry.
+- **Reaction flight.** Picking a quick reaction captures the emoji's bounds and the target row's bounds; `FlashReactionFlightMath` draws a parabolic glyph in a viewport overlay (no row height or list re-layout), caps at three concurrent flights (oldest dropped), and expires each after 320 ms. The Unicode glyph and count update immediately and independently of the overlay. Both overlays convert window coordinates to the content Box origin and are skipped under reduced motion.
+
+The maths are pure and unit-tested; a wiring guard asserts the screens pass the bounds through. Device checks: `P1W2-MOTION-01..03`.

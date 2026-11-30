@@ -52,6 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -134,6 +137,8 @@ fun FlashComposer(
     stagedAttachments: List<FlashShareItemUi> = emptyList(),
     onRemoveStagedAttachment: (FlashShareItemUi) -> Unit = {},
     onVoiceRecordPauseChanged: (Boolean) -> Boolean = { true },
+    /** T8: the input pill's window bounds, so a single text send can morph into its bubble. */
+    onInputBounds: ((Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -348,6 +353,15 @@ fun FlashComposer(
                                         shape = FlashShapes.composerInput,
                                     )
                                     .heightIn(min = 44.dp)
+                                    .then(
+                                        if (onInputBounds != null) {
+                                            Modifier.onGloballyPositioned { coordinates ->
+                                                onInputBounds.invoke(coordinates.boundsInWindow())
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .padding(
                                         horizontal = FlashSpacing.space14,
                                         vertical = FlashSpacing.space10,

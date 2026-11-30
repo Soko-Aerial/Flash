@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
@@ -202,6 +203,8 @@ fun FlashMessageBubble(
     viewportAnchor: FlashViewportAnchor? = null,
     /** Task 7d: this row's lazy-list index, for [viewportAnchor]. -1 means "no index". */
     layoutIndex: Int = -1,
+    /** T8: reports a tapped photo tile's window bounds so the viewer can open from it. */
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val alignment = if (message.isMine) Alignment.End else Alignment.Start
 
@@ -277,6 +280,7 @@ fun FlashMessageBubble(
                 onJoinInvite = onJoinInvite,
                 quoteBarAccent = quoteBarAccent,
                 quoteSenderAccent = quoteSenderAccent,
+                onTileBounds = onTileBounds,
             )
         } else {
             FlashSwipeToReplyContainer(
@@ -309,6 +313,7 @@ fun FlashMessageBubble(
                     quoteSenderAccent = quoteSenderAccent,
                     viewportAnchor = viewportAnchor,
                     layoutIndex = layoutIndex,
+                    onTileBounds = onTileBounds,
                 )
             }
         }
@@ -351,6 +356,7 @@ private fun FlashMessageBubbleUltraLow(
     onJoinInvite: ((String) -> Unit)? = null,
     quoteBarAccent: Color? = null,
     quoteSenderAccent: Color? = null,
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -425,6 +431,7 @@ private fun FlashMessageBubbleUltraLow(
                         haptics(FlashHaptic.Confirm)
                         onOpenActions()
                     },
+                    onTileBounds = onTileBounds,
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
@@ -574,6 +581,7 @@ private fun FlashBubbleSurface(
     quoteSenderAccent: Color? = null,
     viewportAnchor: FlashViewportAnchor? = null,
     layoutIndex: Int = -1,
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -772,6 +780,7 @@ private fun FlashBubbleSurface(
                         haptics(FlashHaptic.Confirm)
                         onOpenActions()
                     },
+                    onTileBounds = onTileBounds,
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }

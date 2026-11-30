@@ -45,10 +45,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -99,6 +102,8 @@ fun FlashMessageFocusOverlay(
     onMessageInfo: (() -> Unit)? = null,
     onPin: (() -> Unit)? = null,
     isPinned: Boolean = false,
+    /** T8: reports each quick emoji's window bounds, for the reaction flight. */
+    onEmojiBounds: ((String, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
 
@@ -168,6 +173,7 @@ fun FlashMessageFocusOverlay(
                         }
                     },
                     modifier = Modifier.padding(bottom = FlashSpacing.space8),
+                    onEmojiBounds = onEmojiBounds,
                 )
 
                 // Elevated Focus Bubble Mirror (capped height + internal scroll for long messages)
@@ -242,6 +248,8 @@ fun FlashQuickReactionsBar(
     onReactionSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpenEmojiPicker: () -> Unit = {},
+    /** T8: reports each emoji's window bounds so the picker can launch a flight. */
+    onEmojiBounds: ((String, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
@@ -297,6 +305,15 @@ fun FlashQuickReactionsBar(
                         scaleY = scale * pressScale
                         this.alpha = alpha
                     }
+                    .then(
+                        if (onEmojiBounds != null) {
+                            Modifier.onGloballyPositioned { coordinates ->
+                                onEmojiBounds.invoke(emoji, coordinates.boundsInWindow())
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clip(CircleShape)
                     .clickable(
                         interactionSource = interactionSource,

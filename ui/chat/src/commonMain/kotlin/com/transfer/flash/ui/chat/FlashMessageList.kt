@@ -33,6 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -88,6 +92,18 @@ fun FlashMessageList(
      * update and cannot disagree with itself.
      */
     onSetAlbumSelected: (ids: List<String>, selected: Boolean) -> Unit = { _, _ -> },
+    /**
+     * T8: a tapped photo tile's window bounds, keyed by message id. The conversation screen stores
+     * these so the viewer can open from the thumbnail; a missing entry falls back to a plain fade.
+     */
+    onImageBounds: (messageId: String, bounds: Rect) -> Unit = { _, _ -> },
+    /**
+     * T8: a row's window bounds, keyed by its row key (the first member's message id). Used by the
+     * send morph and the reaction flight; a missing entry simply skips the animation.
+     */
+    onRowBounds: (rowKey: String, bounds: Rect) -> Unit = { _, _ -> },
+    /** T8: the row currently hidden while its send-morph overlay is in flight. */
+    morphTargetId: String? = null,
     onFileClick: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     onAcceptOffer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     onDeclineOffer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
@@ -348,6 +364,8 @@ fun FlashMessageList(
     val currentOnAlbumImageClick by rememberUpdatedState(onAlbumImageClick)
     val currentOnAlbumLongPress by rememberUpdatedState(onAlbumLongPress)
     val currentOnSetAlbumSelected by rememberUpdatedState(onSetAlbumSelected)
+    val currentOnImageBounds by rememberUpdatedState(onImageBounds)
+    val currentOnRowBounds by rememberUpdatedState(onRowBounds)
     val currentOnFileClick by rememberUpdatedState(onFileClick)
     val currentOnAcceptOffer by rememberUpdatedState(onAcceptOffer)
     val currentOnDeclineOffer by rememberUpdatedState(onDeclineOffer)
@@ -437,6 +455,14 @@ fun FlashMessageList(
 
                 val rowModifier = Modifier
                     .padding(bottom = spacingBelow)
+                    .onGloballyPositioned { currentOnRowBounds(row.key, it.boundsInWindow()) }
+                    .then(
+                        if (morphTargetId != null && row.key == morphTargetId) {
+                            Modifier.alpha(0f)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .then(
                         if (entering) {
                             Modifier.graphicsLayer {
@@ -482,6 +508,9 @@ fun FlashMessageList(
                         },
                         suppressSenderHeader = !showSenderHeaders,
                         senderAccent = senderAccent,
+                        onTileBounds = { index, bounds ->
+                            row.messages.getOrNull(index)?.let { currentOnImageBounds(it.id, bounds) }
+                        },
                         isHighlighted = isHighlighted,
                         viewportAnchor = viewportAnchor,
                         layoutIndex = leadingListItemCount + layoutIndex,
@@ -535,6 +564,7 @@ fun FlashMessageList(
                         quoteSenderAccent = quoteSenderAccent,
                         viewportAnchor = viewportAnchor,
                         layoutIndex = leadingListItemCount + layoutIndex,
+                        onTileBounds = { _, bounds -> currentOnImageBounds(message.id, bounds) },
                         modifier = rowModifier,
                     )
                 }

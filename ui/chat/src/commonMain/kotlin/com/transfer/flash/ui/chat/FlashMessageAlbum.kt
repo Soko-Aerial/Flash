@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -86,6 +87,8 @@ public fun FlashMessageAlbumRow(
     viewportAnchor: FlashViewportAnchor? = null,
     /** F7: this row's lazy-list index for [viewportAnchor]. -1 means "no index". */
     layoutIndex: Int = -1,
+    /** T8: reports a tile's window bounds when tapped, so the viewer opens from the thumbnail. */
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -264,6 +267,7 @@ public fun FlashMessageAlbumRow(
                     onImageClick = imageClick,
                     onLongPress = { imageLongPress(row.images.lastIndex) },
                     onImageLongPress = imageLongPress,
+                    onTileBounds = onTileBounds,
                 )
                 Row(
                     modifier = Modifier

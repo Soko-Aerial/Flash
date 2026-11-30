@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -46,6 +47,8 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -92,6 +95,8 @@ fun FlashImageGrid(
      * actually pressed instead of always the newest one. When null, [onLongPress] is used.
      */
     onImageLongPress: ((index: Int) -> Unit)? = null,
+    /** T8: reports a tapped tile's window bounds, so the viewer can open from the thumbnail. */
+    onTileBounds: ((index: Int, bounds: Rect) -> Unit)? = null,
 ) {
     if (images.isEmpty()) return
 
@@ -113,6 +118,7 @@ fun FlashImageGrid(
                     tileRadius = tileRadius,
                     onClick = { onImageClick(0, images[0]) },
                     onLongPress = { longPress(0) },
+                    onTileBounds = onTileBounds,
                 )
             }
             2 -> {
@@ -188,6 +194,7 @@ private fun FlashSingleImageTile(
     tileRadius: RoundedCornerShape,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     // Received attachments carry no pixel dimensions (the repository never opens the file), so every
     // photo used to land in a 4:3 box and ContentScale.Crop shaved the top and bottom off portrait
@@ -218,6 +225,8 @@ private fun FlashSingleImageTile(
             shape = tileRadius,
             onClick = onClick,
             onLongPress = onLongPress,
+            tileIndex = 0,
+            onTileBounds = onTileBounds,
             onIntrinsicRatio = { intrinsic ->
                 decodedRatio = intrinsic
                 cacheKey?.let { FlashImageRatioCache[it] = intrinsic }
@@ -234,6 +243,7 @@ private fun FlashTwoImageGrid(
     tileRadius: RoundedCornerShape,
     onImageClick: (Int, FlashImageAttachmentUi) -> Unit,
     onLongPress: (Int) -> Unit = {},
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(gutter),
@@ -243,6 +253,8 @@ private fun FlashTwoImageGrid(
     ) {
         FlashImageTile(
             image = images[0],
+            tileIndex = 0,
+            onTileBounds = onTileBounds,
             shape = tileRadius,
             onClick = { onImageClick(0, images[0]) },
             onLongPress = { onLongPress(0) },
@@ -252,6 +264,8 @@ private fun FlashTwoImageGrid(
         )
         FlashImageTile(
             image = images[1],
+            tileIndex = 1,
+            onTileBounds = onTileBounds,
             shape = tileRadius,
             onClick = { onImageClick(1, images[1]) },
             onLongPress = { onLongPress(1) },
@@ -269,6 +283,7 @@ private fun FlashThreeImageGrid(
     tileRadius: RoundedCornerShape,
     onImageClick: (Int, FlashImageAttachmentUi) -> Unit,
     onLongPress: (Int) -> Unit = {},
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(gutter),
@@ -278,6 +293,8 @@ private fun FlashThreeImageGrid(
     ) {
         FlashImageTile(
             image = images[0],
+            tileIndex = 0,
+            onTileBounds = onTileBounds,
             shape = tileRadius,
             onClick = { onImageClick(0, images[0]) },
             onLongPress = { onLongPress(0) },
@@ -293,6 +310,8 @@ private fun FlashThreeImageGrid(
         ) {
             FlashImageTile(
                 image = images[1],
+                tileIndex = 1,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(1, images[1]) },
                 onLongPress = { onLongPress(1) },
@@ -302,6 +321,8 @@ private fun FlashThreeImageGrid(
             )
             FlashImageTile(
                 image = images[2],
+                tileIndex = 2,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(2, images[2]) },
                 onLongPress = { onLongPress(2) },
@@ -320,6 +341,7 @@ private fun FlashFourImageGrid(
     tileRadius: RoundedCornerShape,
     onImageClick: (Int, FlashImageAttachmentUi) -> Unit,
     onLongPress: (Int) -> Unit = {},
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(gutter),
@@ -335,6 +357,8 @@ private fun FlashFourImageGrid(
         ) {
             FlashImageTile(
                 image = images[0],
+                tileIndex = 0,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(0, images[0]) },
                 onLongPress = { onLongPress(0) },
@@ -344,6 +368,8 @@ private fun FlashFourImageGrid(
             )
             FlashImageTile(
                 image = images[1],
+                tileIndex = 1,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(1, images[1]) },
                 onLongPress = { onLongPress(1) },
@@ -360,6 +386,8 @@ private fun FlashFourImageGrid(
         ) {
             FlashImageTile(
                 image = images[2],
+                tileIndex = 2,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(2, images[2]) },
                 onLongPress = { onLongPress(2) },
@@ -369,6 +397,8 @@ private fun FlashFourImageGrid(
             )
             FlashImageTile(
                 image = images[3],
+                tileIndex = 3,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(3, images[3]) },
                 onLongPress = { onLongPress(3) },
@@ -388,6 +418,7 @@ private fun FlashMultiImageGrid(
     tileRadius: RoundedCornerShape,
     onImageClick: (Int, FlashImageAttachmentUi) -> Unit,
     onLongPress: (Int) -> Unit = {},
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val overflowCount = images.size - 3
 
@@ -405,6 +436,8 @@ private fun FlashMultiImageGrid(
         ) {
             FlashImageTile(
                 image = images[0],
+                tileIndex = 0,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(0, images[0]) },
                 onLongPress = { onLongPress(0) },
@@ -414,6 +447,8 @@ private fun FlashMultiImageGrid(
             )
             FlashImageTile(
                 image = images[1],
+                tileIndex = 1,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(1, images[1]) },
                 onLongPress = { onLongPress(1) },
@@ -430,6 +465,8 @@ private fun FlashMultiImageGrid(
         ) {
             FlashImageTile(
                 image = images[2],
+                tileIndex = 2,
+                onTileBounds = onTileBounds,
                 shape = tileRadius,
                 onClick = { onImageClick(2, images[2]) },
                 onLongPress = { onLongPress(2) },
@@ -444,6 +481,8 @@ private fun FlashMultiImageGrid(
             ) {
                 FlashImageTile(
                     image = images[3],
+                    tileIndex = 3,
+                    onTileBounds = onTileBounds,
                     shape = tileRadius,
                     onClick = { onImageClick(3, images[3]) },
                     onLongPress = { onLongPress(3) },
@@ -485,6 +524,9 @@ fun FlashImageTile(
     onLongPress: () -> Unit = {},
     /** Reports the decoded bitmap's width/height ratio so a caller can size itself to the media. */
     onIntrinsicRatio: ((Float) -> Unit)? = null,
+    /** T8: this tile's index inside its grid, and where it sits in the window (for the hero). */
+    tileIndex: Int = -1,
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val imageDecoder = rememberFlashImageDecoder()
     // pointerInput(Unit) never restarts, so it must read the CURRENT callbacks: in selection mode a tap
@@ -572,6 +614,15 @@ fun FlashImageTile(
 
     Box(
         modifier = tileModifier
+            .then(
+                if (tileIndex >= 0 && onTileBounds != null) {
+                    Modifier.onGloballyPositioned { coordinates ->
+                        onTileBounds.invoke(tileIndex, coordinates.boundsInWindow())
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)

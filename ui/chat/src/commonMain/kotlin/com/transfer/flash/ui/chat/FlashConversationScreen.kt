@@ -29,7 +29,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -401,6 +414,8 @@ fun FlashConversationScreen(
     progressiveForTransfer: (String) -> FlashProgressiveMedia? = { null },
 ) {
     val motion = FlashTheme.motion
+    val ultraLowUi = FlashTheme.ultraLowUi
+    val minimalChrome = FlashTheme.minimalChrome
     // Task 7b: one clamp per theme for the whole screen. `FlashColors.withAccent` guarantees the
     // sender name keeps >= 4.5:1 on the incoming bubble in light and dark, so no colour maths is
     // repeated at the call sites below and null leaves the theme's own colours alone.
@@ -583,6 +598,38 @@ fun FlashConversationScreen(
         mutableStateOf(emptyList())
     }
     var mediaViewerStartIndex by rememberSaveable { mutableStateOf(0) }
+    // T8: the tapped tile's window bounds, keyed by message id, and the one the open viewer uses.
+    val mediaTileBounds = remember { mutableMapOf<String, Rect>() }
+    var pendingViewerOrigin by remember { mutableStateOf<Rect?>(null) }
+    // T8: send morph and reaction flight geometry, all measured rather than guessed.
+    var composerBounds by remember { mutableStateOf<Rect?>(null) }
+    val rowBounds = remember { mutableMapOf<String, Rect>() }
+    var sendMorph by remember { mutableStateOf<SendMorphToken?>(null) }
+    var reactionFlights by remember { mutableStateOf<List<FlashReactionFlight>>(emptyList()) }
+    var reactionFrame by remember { mutableStateOf(0L) }
+    val emojiBounds = remember { mutableMapOf<String, Rect>() }
+    // The content Box's window origin: the overlays below position with window coordinates, but
+    // they draw inside this Box, which starts under the header.
+    var contentOrigin by remember { mutableStateOf(Offset.Zero) }
+
+    // T8: one reaction glyph flies from the tapped emoji to the bubble. Gated on the same
+    // reduced-motion / ultra-low rules as the rest of the motion language; missing geometry skips it.
+    fun launchReactionFlight(messageId: String, emoji: String, from: Rect?) {
+        if (motion.reduceMotion || ultraLowUi) return
+        val target = rowBounds[messageId] ?: return
+        val start = from?.center ?: return
+        val now = reactionFlightNowMs()
+        reactionFlights = FlashReactionFlightMath.add(
+            reactionFlights,
+            FlashReactionFlight(
+                emoji = emoji,
+                from = start,
+                to = Offset(target.center.x, target.top + 10f),
+                startedAtMs = now,
+            ),
+        )
+        reactionFrame = now
+    }
     // Task 4: one place that opens the viewer on a video card, so the plain tap and the
     // progressive-probe tap cannot build different items.
     val openVideoViewer: (FlashFileAttachmentUi) -> Unit = { file ->
@@ -1186,6 +1233,20 @@ fun FlashConversationScreen(
                                 knownOutgoingIds = localMessages.asSequence().filter { it.isMine }.map { it.id }.toSet(),
                             )
 
+                            // T8: a single plain text send may morph from the composer into its
+                            // bubble. Geometry is measured; a missing rect or a restricted tier
+                            // simply skips the overlay, and the send below never waits for it.
+                            val morphFrom = composerBounds
+                            if (quoted == null && itemsToSend.isEmpty() && morphFrom != null &&
+                                !motion.reduceMotion && !ultraLowUi && !minimalChrome
+                            ) {
+                                sendMorph = SendMorphToken(
+                                    text = text,
+                                    targetId = optimisticId,
+                                    from = morphFrom,
+                                )
+                            }
+
                             if (quoted != null) {
                                 val fallbackText = quoted.text.ifBlank {
                                     when {
@@ -1266,11 +1327,16 @@ fun FlashConversationScreen(
                 voiceAmplitudeProvider = { voiceRecorder.maxAmplitude() },
                 onVoiceTapTooShort = {},
                 onVoiceRecordingTooShort = {},
+                onInputBounds = { composerBounds = it },
             )
             }
         },
     ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { contentOrigin = it.boundsInWindow().topLeft },
+        ) {
             FlashMessageList(
                 messages = displayedMessages,
                 onOpenMessageActions = { msg -> focusedMessage = msg },
@@ -1293,6 +1359,15 @@ fun FlashConversationScreen(
                         selectedMessageIds - ids.toSet()
                     }
                 },
+                onImageBounds = { messageId, bounds -> mediaTileBounds[messageId] = bounds },
+                onRowBounds = { key, bounds ->
+                    rowBounds[key] = bounds
+                    val current = sendMorph
+                    if (current != null && current.targetId == key && current.to == null) {
+                        sendMorph = current.copy(to = bounds)
+                    }
+                },
+                morphTargetId = sendMorph?.takeIf { it.to != null }?.targetId,
                 onToggleReaction = { messageId, emoji ->
                     localMessages = toggleMessageReaction(localMessages, messageId, emoji)
                     onToggleReaction(messageId, emoji)
@@ -1316,6 +1391,8 @@ fun FlashConversationScreen(
                             )
                         }
                         mediaViewerStartIndex = index
+                        // T8: open from the tile that was tapped, when its bounds are known.
+                        pendingViewerOrigin = mediaTileBounds[msg.id]
                         mediaViewerVisible = true
                     }
                 },
@@ -1335,6 +1412,8 @@ fun FlashConversationScreen(
                     if (index in items.indices) {
                         mediaViewerItems = items
                         mediaViewerStartIndex = index
+                        // T8: the album member whose tile was tapped.
+                        pendingViewerOrigin = members.getOrNull(index)?.let { mediaTileBounds[it.id] }
                         mediaViewerVisible = true
                     }
                 },
@@ -1442,7 +1521,87 @@ fun FlashConversationScreen(
                 // the IME via innerPadding; adding it again doubles the inset (ERROR-009).
             )
 
-            // UI-025 empty conversation state (the echo counts: a conversation showing an echo is not empty)
+            // T8: the send morph overlay. It is drawn above the list, never changes the list's
+            // layout, and the send itself has already been persisted by the time it starts.
+            sendMorph?.let { morph ->
+                val to = morph.to
+                if (to != null) {
+                    val progress = remember(morph.targetId) { Animatable(0f) }
+                    LaunchedEffect(morph.targetId, to) {
+                        progress.animateTo(
+                            1f,
+                            tween(
+                                durationMillis = FlashSendMorphMath.DURATION_MS,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                        if (sendMorph?.targetId == morph.targetId) sendMorph = null
+                    }
+                    val rect = FlashSendMorphMath.overlayRect(morph.from, to, progress.value)
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (rect.left - contentOrigin.x).roundToInt(),
+                                    (rect.top - contentOrigin.y).roundToInt(),
+                                )
+                            }
+                            .alpha(FlashSendMorphMath.overlayAlpha(progress.value))
+                            .clip(FlashShapes.bubbleGrouped)
+                            .background(FlashTheme.colors.chatBgOutgoing)
+                            .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space8),
+                    ) {
+                        FlashText(
+                            text = morph.text,
+                            style = FlashTheme.typography.bodyDefault,
+                            color = FlashTheme.colors.chatTextOutgoing,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    // The echo row was replaced before it measured: expire quietly.
+                    LaunchedEffect(morph.targetId) {
+                        delay(FlashSendMorphMath.DURATION_MS * 2L)
+                        if (sendMorph?.targetId == morph.targetId && sendMorph?.to == null) {
+                            sendMorph = null
+                        }
+                    }
+                }
+            }
+
+            // T8: bounded reaction flights, drawn above the list. The glyph and count update
+            // immediately; this is only the flourish.
+            val flightNow = reactionFrame
+            reactionFlights.forEach { flight ->
+                val progress = (flightNow - flight.startedAtMs).toFloat() /
+                    FlashReactionFlightMath.DURATION_MS
+                if (progress in 0f..1f) {
+                    val point = FlashReactionFlightMath.pointAt(flight.from, flight.to, progress)
+                    FlashText(
+                        text = flight.emoji,
+                        style = FlashTheme.typography.headingMedium,
+                        color = FlashTheme.colors.textPrimary,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (point.x - contentOrigin.x).roundToInt(),
+                                    (point.y - contentOrigin.y).roundToInt(),
+                                )
+                            }
+                            .alpha(1f - progress * 0.35f),
+                    )
+                }
+            }
+            LaunchedEffect(reactionFlights) {
+                while (reactionFlights.isNotEmpty()) {
+                    withFrameNanos { now -> reactionFrame = now / 1_000_000L }
+                    val live = FlashReactionFlightMath.active(reactionFlights, reactionFrame)
+                    if (live.size != reactionFlights.size) reactionFlights = live
+                    if (live.isEmpty()) break
+                }
+            }
+
             if (displayedMessages.isEmpty() && !hasScrollableBanners) {
                 FlashEmptyState(
                     kind = FlashStateCopy.EmptyKind.ConversationEmpty,
@@ -1490,6 +1649,7 @@ fun FlashConversationScreen(
             onReactionSelect = { reaction ->
                 localMessages = toggleMessageReaction(localMessages, msg.id, reaction)
                 onToggleReaction(msg.id, reaction)
+                launchReactionFlight(msg.id, reaction, emojiBounds[reaction])
                 showMessage("Reacted $reaction")
             },
             onOpenEmojiPicker = {
@@ -1554,6 +1714,7 @@ fun FlashConversationScreen(
             } else {
                 null
             },
+            onEmojiBounds = { emoji, bounds -> emojiBounds[emoji] = bounds },
         )
     }
 
@@ -2033,8 +2194,10 @@ fun FlashConversationScreen(
                 initialPlayVideo = mediaViewerItems.getOrNull(mediaViewerStartIndex)?.image?.isVideo == true,
                 progressiveFor = progressiveFor,
                 progressiveForTransfer = progressiveForTransfer,
+                originBounds = pendingViewerOrigin,
                 onDismiss = {
                     mediaViewerVisible = false
+                    pendingViewerOrigin = null
                 },
                 onSave = { index ->
                     val image = mediaViewerItems.getOrNull(index)?.image
@@ -2263,3 +2426,16 @@ private fun FlashConversationScreenPreview() {
         )
     }
 }
+
+/** T8: one in-flight send morph; the destination rect arrives after the echo row is measured. */
+private data class SendMorphToken(
+    val text: String,
+    val targetId: String,
+    val from: Rect,
+    val to: Rect? = null,
+)
+
+/** T8: monotonic clock shared by the reaction-flight overlay and its tokens. */
+private val reactionFlightClock = kotlin.time.TimeSource.Monotonic.markNow()
+
+private fun reactionFlightNowMs(): Long = reactionFlightClock.elapsedNow().inWholeMilliseconds

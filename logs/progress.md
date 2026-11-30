@@ -1,5 +1,15 @@
 # Progress Log
 
+## 2026-11-30 — T8 viewer and motion polish
+
+The media viewer opens from the tapped thumbnail: every photo tile reports its window bounds, the viewer takes the optional origin rect, and `FlashHeroTransitionMath` starts the page at that rect (uniform scale, centre translation) before growing to the viewport; closing animates back before dismissing. Reduced motion, the ultra-low tier, or a missing rect falls back to the existing fade.
+
+A single plain text send can morph from the composer input into its bubble: the composer reports its input bounds, the list reports each row's bounds, `FlashSendMorphMath` interpolates a 180 ms overlay, and the destination row is alpha-hidden only while it is in flight. Reply sends, attachments, bursts, reduced motion, minimal chrome, the ultra-low tier, or an unmeasured row all insert normally and the send never waits for geometry.
+
+Picking a quick reaction flies the glyph from the emoji to the bubble: the quick bar reports each emoji's bounds, `FlashReactionFlightMath` draws a bounded parabolic overlay (no row height change), caps at three concurrent flights and expires each after 320 ms; the glyph and count update immediately, and a missing target or reduced motion skips it.
+
+The pure maths are covered by `FlashMotionPolishTest`, and `FlashMotionWiringTest` guards that the screens pass the measured bounds through. The T8 gate passed **296 suites and 2,515 tests with zero failures and three pre-existing skips** across `:ui:theme:jvmTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:compileKotlinJvm`, `:desktop:jvmTest` and `:app:testDebugUnitTest`. See ADR-379, ERROR-1065 and P1W2-MOTION-01..03.
+
 ## 2026-11-30 — F7 chat folders, wallpapers/wash and album mosaics audit remediation
 
 The archive is never folder-filtered (`effectiveFolder = if (viewingArchived) null else selectedFolder`) and the "Archived" row hides while a folder is active; a deleted folder resets the stored selection. The management sheet gained Rename (validated, duplicate-checked) and a "Show in bar" toggle; folder writes are serialized on Android and the sheet ignores the echo of its own commit. Search results key on the effective folder, the chooser is inbox-only with an honest count, the stored cap is 64 KiB with `encodeOrNull` refusing an oversized document, the bar hides during multi-select, the empty state's "Choose chats" opens that folder's chooser, `FlashChatFolder` is `@Immutable`, and `unreadCount` is one allocation-free pass.

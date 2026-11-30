@@ -18168,3 +18168,25 @@ Not established; the same suite passed alone (`BUILD SUCCESSFUL in 5m 30s`) with
 ### Status
 
 OPEN (intermittent, root cause unknown).
+
+## ERROR-1065 - A comment stripper ate a source file at the MIME wildcard "*/*"
+
+### Date and area
+
+2026-11-30, T8 wiring test. `ui/chat` jvmTest helper.
+
+### Symptoms
+
+Three `FlashMotionWiringTest` assertions failed while the strings were plainly present in `FlashConversationScreen.kt`. `FlashMotionPolishTest` also failed one assertion with `expected:<0.0> but was:<-0.0>`.
+
+### Root cause
+
+The test helper stripped block comments with `Regex("/\\*[\\s\\S]*?\\*/")`. That also matches the MIME wildcard `"*/*"` (used by the attachment picker), so the match ran from that string to the next `*/` far down the file and deleted most of the source before the assertions ran. Separately, `startX * 0f` yields `-0.0f`, and `assertEquals(Float, Float)` compares the sign bit.
+
+### Fix and verification
+
+The helper now strips only line-leading block comments (`(?m)^\\s*/\\*[\\s\\S]*?\\*/`), which every KDoc uses and which cannot match `"*/*"`. The hero assertion compares with an absolute tolerance. `:ui:chat:jvmTest` passes on the final tree.
+
+### Status
+
+RESOLVED.

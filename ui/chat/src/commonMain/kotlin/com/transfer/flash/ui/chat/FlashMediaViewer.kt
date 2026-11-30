@@ -63,11 +63,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -361,6 +363,11 @@ fun FlashMediaViewer(
      * keeps every host that only implements the uri-keyed form working.
      */
     progressiveForTransfer: (String) -> FlashProgressiveMedia? = { null },
+    /**
+     * T8: the tapped thumbnail's window bounds. When present (and motion is not reduced and the tier
+     * is not ultra-low) the page opens from and closes back to that rect; otherwise it fades.
+     */
+    originBounds: Rect? = null,
 ) {
     if (items.isEmpty()) return
 
@@ -481,6 +488,19 @@ fun FlashMediaViewer(
         }
     }
 
+    // T8: shared-bounds hero. The tapped thumbnail's rect is captured by the grid; the pager starts
+    // there and grows to the viewport. Disabled under reduced motion / ultra-low or with no rect, in
+    // which case the ordinary fade plays.
+    val heroEnabled = FlashHeroTransitionMath.enabled(
+        reduceMotion = motion.reduceMotion,
+        ultraLowUi = FlashTheme.ultraLowUi,
+        origin = originBounds,
+    )
+    val heroProgress = remember { Animatable(if (heroEnabled) 0f else 1f) }
+    LaunchedEffect(heroEnabled) {
+        if (heroEnabled) heroProgress.animateTo(1f, motion.tweenNormalSpec())
+    }
+
     // Dismiss drag distance in px; read only inside draw/graphicsLayer scopes so the
     // gesture never recomposes — it only redraws backdrop alpha + page transform.
     val dismissDragPx = remember { mutableStateOf(0f) }
@@ -491,7 +511,15 @@ fun FlashMediaViewer(
     }
 
     fun requestDismiss() {
-        scope.launch { onDismiss() }
+        val origin = originBounds
+        if (heroEnabled && origin != null) {
+            scope.launch {
+                heroProgress.animateTo(0f, motion.tweenFastSpec())
+                onDismiss()
+            }
+        } else {
+            scope.launch { onDismiss() }
+        }
     }
 
     fun stepPage(delta: Int) {
@@ -578,9 +606,20 @@ fun FlashMediaViewer(
                     }
                     .graphicsLayer {
                         val progress = dismissDragPx.value / dismissThresholdPx
-                        scaleX = FlashMediaViewerMath.dismissPageScale(progress)
-                        scaleY = FlashMediaViewerMath.dismissPageScale(progress)
-                        translationY = dismissDragPx.value * 0.5f
+                        val hero = if (heroEnabled && originBounds != null) {
+                            FlashHeroTransitionMath.transform(
+                                origin = originBounds,
+                                viewport = Size(size.width, size.height),
+                                progress = heroProgress.value,
+                            )
+                        } else {
+                            FlashHeroTransform.Identity
+                        }
+                        scaleX = FlashMediaViewerMath.dismissPageScale(progress) * hero.scale
+                        scaleY = FlashMediaViewerMath.dismissPageScale(progress) * hero.scale
+                        translationX = hero.translationX
+                        translationY = dismissDragPx.value * 0.5f + hero.translationY
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
                     },
             ) {
                 FlashMediaPage(
