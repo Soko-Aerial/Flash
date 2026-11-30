@@ -18,11 +18,21 @@ package com.transfer.flash.ui.shims
  *   written and hash-verified. A hole later in the file does not move it.
  * - [isTerminal] means no more bytes will ever arrive (failed or cancelled); a waiting reader must
  *   stop rather than poll out its timeout.
+ * - [playableUri] is the file the player should open **now**. It is normally the uri the source was
+ *   asked about, but a completed receive moves its file into the published folder, so a viewer
+ *   restoring its state after a rotation may still hold the old partial path.
  */
 public interface FlashProgressiveMedia {
 
     /** Final size of the file, whether or not it has all arrived yet. */
     public val totalBytes: Long
+
+    /**
+     * The path/uri a player should open for this file, when it differs from the uri the source was
+     * requested with. `null` means "use the uri you already have".
+     */
+    public val playableUri: String?
+        get() = null
 
     /** Length of the verified, hole-free prefix `[0, n)` that may be read right now. */
     public fun contiguousBytes(): Long
@@ -30,7 +40,11 @@ public interface FlashProgressiveMedia {
     /** Every byte of [totalBytes] has been verified: no more waiting is needed. */
     public fun isComplete(): Boolean
 
-    /** The transfer failed or was cancelled: no further bytes will ever be written. */
+    /**
+     * The transfer failed or was cancelled, or its row is gone: no further bytes will ever be
+     * written. A source that has not observed [isComplete] must treat this as a hard stop, never as
+     * a slow chunk.
+     */
     public fun isTerminal(): Boolean
 
     /**

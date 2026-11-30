@@ -7,15 +7,43 @@ import com.transfer.flash.core.messaging.model.FlashFileTransferStatus
 internal enum class FlashFileTapAction { Resume, Accept, PlayVideo, Open, Nothing }
 
 /**
+ * True when a tap on [file] must ask the host for a progressive source **before** the viewer may
+ * open.
+ *
+ * An inbound transfer writes into a pre-allocated, zero-filled destination, so a `Transferring`
+ * video is not a playable local file: opening the ordinary player on it shows zeros. The host is
+ * asked off the main thread (it opens a file descriptor and probes the MP4 boxes) and the viewer
+ * opens only when the answer is non-null.
+ */
+internal fun flashFileNeedsProgressiveProbe(file: FlashFileAttachmentUi): Boolean =
+    file.transferStatus == FlashFileTransferStatus.Transferring &&
+        file.localUri != null &&
+        file.mimeType.startsWith("video/")
+
+/**
  * A failed or paused card says "Tap to retry"/"Tap to resume"; an offer that has not been fetched says "Tap to
  * download" and has nothing to open yet (it used to fall through to an external viewer with a null URI, RVW22 F29).
  * Only a file that exists locally is opened or played.
+ *
+ * An **in-progress** receive is Download-Only until the host confirms it can stream it: [progressiveReady] is
+ * that answer. Passing `false` (or the default `true` for a host with no progressive support at all) never opens
+ * the ordinary player on a partial file — a cancelled row and a transferring row with no confirmed source both
+ * return [FlashFileTapAction.Nothing]. This is the same state set `ProgressiveMediaPolicy.shouldStreamOnTap`
+ * allows on the Android host, so the card and the source cannot disagree about what a tap may play.
  */
-internal fun flashFileTapAction(file: FlashFileAttachmentUi): FlashFileTapAction = when {
+internal fun flashFileTapAction(
+    file: FlashFileAttachmentUi,
+    progressiveReady: Boolean = false,
+): FlashFileTapAction = when {
     file.transferStatus == FlashFileTransferStatus.Failed || file.transferStatus == FlashFileTransferStatus.Paused ->
         FlashFileTapAction.Resume
     file.transferStatus == FlashFileTransferStatus.NotDownloaded -> FlashFileTapAction.Accept
-    file.transferStatus == FlashFileTransferStatus.AwaitingAcceptance -> FlashFileTapAction.Nothing
+    file.transferStatus == FlashFileTransferStatus.AwaitingAcceptance ||
+        file.transferStatus == FlashFileTransferStatus.Cancelled -> FlashFileTapAction.Nothing
+    // Still arriving: only the host can say whether the verified prefix is playable. Without that
+    // answer the card stays Download-Only instead of handing a zero-filled file to a player.
+    file.transferStatus == FlashFileTransferStatus.Transferring ->
+        if (flashFileNeedsProgressiveProbe(file) && progressiveReady) FlashFileTapAction.PlayVideo else FlashFileTapAction.Nothing
     file.localUri == null -> FlashFileTapAction.Nothing
     file.mimeType.startsWith("video/") -> FlashFileTapAction.PlayVideo
     else -> FlashFileTapAction.Open

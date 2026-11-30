@@ -18,6 +18,30 @@ public class FlashProgressiveUnavailable(
     public val contiguous: Long,
 ) : Exception("media not readable at $position yet (verified prefix $contiguous)")
 
+/**
+ * Thrown when the transfer behind the file has stopped for good — failed, cancelled, or its row is
+ * gone — and the bytes at [position] will never arrive.
+ *
+ * This is deliberately **not** [FlashProgressiveUnavailable]: "not yet" is retryable and a player
+ * backs off, while a stopped transfer must surface an error instead of polling out its budget and
+ * then playing whatever zeros happen to be on disk. The Android `DataSource` maps it to Media3's
+ * one non-retryable shape (`DataSourceException.POSITION_OUT_OF_RANGE`).
+ */
+public class FlashProgressiveTerminal(
+    /** The file offset the caller asked for. */
+    public val position: Long,
+    /** How far the verified, hole-free prefix had got when the transfer stopped. */
+    public val contiguous: Long,
+) : Exception("media at $position will never become readable (verified prefix $contiguous)")
+
+/**
+ * Thrown by [flashSleepMillis] when its thread is interrupted (the player is being released).
+ *
+ * It exists so an interruption cannot be mistaken for a read error: the reader turns it into a clean
+ * end of read, and the Android `DataSource` never wraps it as a retryable `IOException`.
+ */
+public class FlashProgressiveInterrupted : Exception("progressive read interrupted")
+
 /** Origin for [flashMonotonicNowMs]; a module-level mark is created once, never per call. */
 private val flashMonotonicOrigin = TimeSource.Monotonic.markNow()
 
@@ -58,12 +82,15 @@ public class FlashProgressiveReader(
     /**
      * Reads up to [length] bytes at [position] into [into] starting at [offset].
      *
-     * @return a positive count, or -1 at end of file / after [close] / for a terminal transfer.
-     * **Never 0**: a player treats 0 as "no progress" and would spin.
+     * @return a positive count, `0` only when [length] is 0 (Media3's own `DataReader` contract: a
+     * zero-length request is satisfied by zero bytes, never by end-of-input), or -1 at end of file /
+     * after [close] / when the thread is interrupted.
+     * **Never 0 for a positive [length]**: a player treats 0 as "no progress" and would spin.
      * @throws FlashProgressiveUnavailable when the bytes are still missing after [readTimeoutMs].
+     * @throws FlashProgressiveTerminal when the transfer stopped and the bytes will never arrive.
      */
     public fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int {
-        if (length <= 0) return -1
+        if (length <= 0) return 0
         if (position < 0L) return -1
         val deadline = nowMs() + readTimeoutMs.coerceAtLeast(0L)
         while (true) {
@@ -85,10 +112,21 @@ public class FlashProgressiveReader(
                     // — fall through to the wait instead of reporting a zero-length read.
                 }
             }
-            // A failed or cancelled transfer will never grow: stop now rather than burn the timeout.
-            if (media.isTerminal()) return -1
+            // A failed, cancelled or dismissed transfer will never grow: end the playback instead of
+            // burning the timeout and then reading a hole as if it were media. Checked only once the
+            // verified prefix cannot satisfy the request, so already-received bytes still play.
+            if (!media.isComplete() && media.isTerminal()) {
+                throw FlashProgressiveTerminal(position, available)
+            }
             if (nowMs() >= deadline) throw FlashProgressiveUnavailable(position, available)
-            sleepMs(pollMs.coerceAtLeast(1L))
+            try {
+                sleepMs(pollMs.coerceAtLeast(1L))
+            } catch (interrupted: FlashProgressiveInterrupted) {
+                // The player is being released. Mark the reader closed and let the DataSource map
+                // this to a non-retryable abort; it is neither "not yet" nor a broken file.
+                closed = true
+                throw interrupted
+            }
         }
     }
 

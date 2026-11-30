@@ -63,6 +63,7 @@ import com.transfer.flash.core.messaging.model.FlashGroupHistoryUi
 import com.transfer.flash.core.messaging.model.FlashGroupMemberUi
 import com.transfer.flash.core.messaging.model.FlashGroupSyncUi
 import com.transfer.flash.core.messaging.model.FlashHubNoticeUi
+import com.transfer.flash.core.messaging.model.FlashFileAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashImageAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashMemberRole
 import com.transfer.flash.core.messaging.model.FlashMessageInfoUi
@@ -83,9 +84,11 @@ import com.transfer.flash.ui.shims.rememberFlashPermissionRequester
 import com.transfer.flash.ui.shims.rememberFlashVoiceRecorder
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
 private class FlashConversationDraftState(initialText: String = "") {
@@ -388,6 +391,14 @@ fun FlashConversationScreen(
      * the existing behaviour: the card's tap asks for a finished file and cannot play a partial one.
      */
     progressiveFor: (String) -> FlashProgressiveMedia? = { null },
+    /**
+     * Task 4 (rotation-safe form): the same source keyed by the attachment/transfer id. A viewer
+     * restored from saved state after a rotation still holds the partial path the file had while it
+     * was arriving, while the transfer row already points at the published final file. The host
+     * resolves the current path by id, so playback finds the file either way. Defaults to null for
+     * every host that does not implement it.
+     */
+    progressiveForTransfer: (String) -> FlashProgressiveMedia? = { null },
 ) {
     val motion = FlashTheme.motion
     // Task 7b: one clamp per theme for the whole screen. `FlashColors.withAccent` guarantees the
@@ -572,6 +583,25 @@ fun FlashConversationScreen(
         mutableStateOf(emptyList())
     }
     var mediaViewerStartIndex by rememberSaveable { mutableStateOf(0) }
+    // Task 4: one place that opens the viewer on a video card, so the plain tap and the
+    // progressive-probe tap cannot build different items.
+    val openVideoViewer: (FlashFileAttachmentUi) -> Unit = { file ->
+        mediaViewerItems = listOf(
+            FlashMediaViewerItem(
+                image = FlashImageAttachmentUi(
+                    id = file.id,
+                    uri = file.localUri,
+                    thumbUri = file.localUri,
+                    mimeType = file.mimeType,
+                    isVideo = true,
+                ),
+                senderName = file.name,
+                timeLabel = "",
+            ),
+        )
+        mediaViewerStartIndex = 0
+        mediaViewerVisible = true
+    }
 
     // UI-029: group member sheet. The roster is derived from the live header (member initials +
     // online count), not from sample data — the older "demo roster" comment here was stale.
@@ -1303,31 +1333,37 @@ fun FlashConversationScreen(
                 onFileClick = { _, file ->
                     // What a tap does is decided in flashFileTapAction (failed -> retry, offer -> download,
                     // downloaded video -> in-app viewer, downloaded file -> external viewer). An in-progress
-                    // video with a local path also reaches the viewer; the viewer itself decides whether the
-                    // partial file is streamable and falls back to the normal player when it is not. Doing
-                    // that probe here would open a file handle for a Paused card whose tap only resumes.
-                    when (flashFileTapAction(file)) {
-                        FlashFileTapAction.Resume -> onResumeTransfer(file.id)
-                        FlashFileTapAction.Accept -> onAcceptOffer(file.id)
-                        FlashFileTapAction.PlayVideo -> {
-                            mediaViewerItems = listOf(
-                                FlashMediaViewerItem(
-                                    image = FlashImageAttachmentUi(
-                                        id = file.id,
-                                        uri = file.localUri,
-                                        thumbUri = file.localUri,
-                                        mimeType = file.mimeType,
-                                        isVideo = true,
-                                    ),
-                                    senderName = file.name,
-                                    timeLabel = "",
-                                ),
-                            )
-                            mediaViewerStartIndex = 0
-                            mediaViewerVisible = true
+                    // receive is different: its destination is pre-allocated and zero-filled, so the host must
+                    // confirm a chunk-aware source first (on Dispatchers.IO — it opens a file and probes the
+                    // MP4 boxes) before the viewer may open. Without that confirmation the card stays
+                    // Download-Only and the plain player never touches the zeros.
+                    if (flashFileNeedsProgressiveProbe(file)) {
+                        val probeUri = file.localUri
+                        coroutineScope.launch {
+                            val source = withContext(Dispatchers.IO) {
+                                runCatching { progressiveForTransfer(file.id) }.getOrNull()
+                                    ?: probeUri?.let { uri ->
+                                        runCatching { progressiveFor(uri) }.getOrNull()
+                                    }
+                            }
+                            val ready = source != null
+                            // The probe only answers "may this open"; the viewer acquires its own
+                            // reference when the page actually plays, so this one is released now.
+                            source?.close()
+                            if (flashFileTapAction(file, progressiveReady = ready) == FlashFileTapAction.PlayVideo) {
+                                openVideoViewer(file)
+                            } else if (!ready) {
+                                showMessage("Video is still downloading")
+                            }
                         }
-                        FlashFileTapAction.Open -> onOpenAttachment(file.localUri, file.mimeType, file.name)
-                        FlashFileTapAction.Nothing -> Unit
+                    } else {
+                        when (flashFileTapAction(file)) {
+                            FlashFileTapAction.Resume -> onResumeTransfer(file.id)
+                            FlashFileTapAction.Accept -> onAcceptOffer(file.id)
+                            FlashFileTapAction.PlayVideo -> openVideoViewer(file)
+                            FlashFileTapAction.Open -> onOpenAttachment(file.localUri, file.mimeType, file.name)
+                            FlashFileTapAction.Nothing -> Unit
+                        }
                     }
                 },
                 onAcceptOffer = { _, file ->
@@ -1977,6 +2013,7 @@ fun FlashConversationScreen(
                 initialIndex = mediaViewerStartIndex,
                 initialPlayVideo = mediaViewerItems.getOrNull(mediaViewerStartIndex)?.image?.isVideo == true,
                 progressiveFor = progressiveFor,
+                progressiveForTransfer = progressiveForTransfer,
                 onDismiss = {
                     mediaViewerVisible = false
                 },

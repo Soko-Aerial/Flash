@@ -4,6 +4,8 @@ import com.transfer.flash.core.messaging.model.FlashFileAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashFileTransferStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** RVW22 F29: "Tap to download" downloads; nothing is opened without a local file. */
 class FlashFileTapActionTest {
@@ -43,5 +45,59 @@ class FlashFileTapActionTest {
     fun `a file with no local copy is never handed to a viewer`() {
         assertEquals(FlashFileTapAction.Nothing, flashFileTapAction(file(FlashFileTransferStatus.Cancelled)))
         assertEquals(FlashFileTapAction.Nothing, flashFileTapAction(file(FlashFileTransferStatus.Transferring)))
+    }
+
+    @Test
+    fun `an in-progress video opens only when the host confirms a progressive source`() {
+        val transferring = file(FlashFileTransferStatus.Transferring, "file:///tmp/a.part", mime = "video/mp4")
+
+        // The destination of a receive is pre-allocated and zero-filled: without a host-confirmed
+        // source the tap must not open any player at all (it used to open the ordinary one on zeros).
+        assertEquals(FlashFileTapAction.Nothing, flashFileTapAction(transferring))
+        assertEquals(FlashFileTapAction.Nothing, flashFileTapAction(transferring, progressiveReady = false))
+        assertEquals(FlashFileTapAction.PlayVideo, flashFileTapAction(transferring, progressiveReady = true))
+    }
+
+    @Test
+    fun `only an in-progress local video needs the progressive probe`() {
+        assertTrue(
+            flashFileNeedsProgressiveProbe(
+                file(FlashFileTransferStatus.Transferring, "file:///tmp/a.part", mime = "video/mp4"),
+            ),
+        )
+        assertFalse(
+            flashFileNeedsProgressiveProbe(
+                file(FlashFileTransferStatus.Transferring, "file:///tmp/a.part", mime = "application/pdf"),
+            ),
+            "a non-video has nothing progressive to play",
+        )
+        assertFalse(
+            flashFileNeedsProgressiveProbe(
+                file(FlashFileTransferStatus.Transferring, uri = null, mime = "video/mp4"),
+            ),
+            "no local path means no source to open",
+        )
+        assertFalse(
+            flashFileNeedsProgressiveProbe(
+                file(FlashFileTransferStatus.Paused, "file:///tmp/a.part", mime = "video/mp4"),
+            ),
+            "a paused card resumes instead of opening the viewer",
+        )
+        assertFalse(
+            flashFileNeedsProgressiveProbe(
+                file(FlashFileTransferStatus.Downloaded, "file:///tmp/a.mp4", mime = "video/mp4"),
+            ),
+        )
+    }
+
+    @Test
+    fun `a cancelled receive is never reopened even with a partial path`() {
+        assertEquals(
+            FlashFileTapAction.Nothing,
+            flashFileTapAction(
+                file(FlashFileTransferStatus.Cancelled, "file:///tmp/a.part", mime = "video/mp4"),
+                progressiveReady = true,
+            ),
+        )
     }
 }

@@ -8856,6 +8856,15 @@ Dynamic conversation shortcuts are long-lived, carry `Person` and `LocusId`, fol
 
 Scope is deliberately narrow: MP4-family direct 1:1 receives only. Swarm and hub rows expose no partial path, `moov`-last files fall back to Download-Only, and audio stays on the ordinary player. No wire or integrity change. Device checks: `P1W2-STREAM-01`.
 
+**Amendment 2026-11-30 (F4).** Six audit defects were fixed without changing the model:
+
+1. A card whose transfer is still `Transferring` opens the viewer **only** after the host returns a non-null source (probed on `Dispatchers.IO`); otherwise it stays Download-Only. Save, Share, Forward and "Open in system player" are suppressed while a progressive source is active, and the poster decode (`MediaMetadataRetriever`) is skipped on the partial path. `Paused` is streamable for an already-open viewer but a tap resumes (`shouldStream` vs `shouldStreamOnTap`).
+2. A zero-length read returns `0`, per Media3's `DataReader` contract.
+3. A stopped transfer throws `FlashProgressiveTerminal` (mapped to the one non-retryable `DataSourceException` reason, `POSITION_OUT_OF_RANGE`); a missing row is terminal; `everComplete` latches **only** from the row reaching `Completed`, so a whole-file hash mismatch aborts playback instead of serving discarded bytes.
+4. A seek past the verified prefix is recovered by seeking back 64 KiB and preparing again (bounded, only while the frontier advances); the scrubber stays visible for a progressive page, and dragging it clears the error and retries. An interrupted loader restores the interrupt flag and aborts non-retryably instead of becoming a retryable `IOException`.
+5. Paths are percent-decoded before comparison; the viewer acquires the source by media/transfer id (rotation after completion finds the published file via `playableUri`); the file open and box probe run off the main thread; the handle is reference counted across the tap probe and the viewer; `Mp4BoxIndex.fill` loops on short reads.
+6. Source-grep coverage was replaced by behavioural tests for the reader, the DataSource (Robolectric), the MP4 walk, the host media (Robolectric), the tap policy and the viewer playback state.
+
 ## ADR-372 — Desktop voice playback streams PCM and time-stretches incrementally
 
 2026-11-30. The desktop player no longer decodes a whole note into RAM (up to 32 MB) or rebuilds a `Clip` on every speed change. One daemon thread reads bounded PCM blocks (JDK SPI or JCodec AAC one packet at a time), an incremental WSOLA stretcher consumes them with fixed history, and hops are written to a `SourceDataLine`. Pause, seek and speed changes are applied in the loop; memory is fixed rather than proportional to the file, and a missing mixer degrades to silence. Opus was deliberately not added: neither Concentus nor a JNI libopus binding is in `gradle/verification-metadata.xml`, so `.m4a`/`.wav` stay the supported formats and a future decision must add and verify a decoder. Device checks: `P1W2-VOICE-02`.

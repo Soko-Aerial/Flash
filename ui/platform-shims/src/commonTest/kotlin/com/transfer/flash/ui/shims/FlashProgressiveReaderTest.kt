@@ -137,14 +137,85 @@ class FlashProgressiveReaderTest {
     }
 
     @Test
-    fun `a terminal transfer never waits for bytes that will not come`() {
+    fun `a terminal transfer aborts instead of waiting for bytes that will not come`() {
         val media = FakeMedia(totalBytes = 16L, contiguous = 0L, terminal = true)
         val clock = Clock()
 
-        val read = reader(media, clock).read(position = 0L, into = ByteArray(4), offset = 0, length = 4)
+        val failure = assertFailsWith<FlashProgressiveTerminal> {
+            reader(media, clock).read(position = 0L, into = ByteArray(4), offset = 0, length = 4)
+        }
 
-        assertEquals(-1, read)
+        // A stopped transfer is NOT end-of-file: a clean -1 would let the player finish the video as
+        // if it had ended, and a retryable IOException would burn three back-offs first.
+        assertEquals(0L, failure.position)
+        assertEquals(0L, failure.contiguous)
         assertEquals(0, clock.sleeps)
+    }
+
+    @Test
+    fun `a terminal transfer still serves the verified prefix it already has`() {
+        val media = FakeMedia(totalBytes = 16L, contiguous = 8L, terminal = true)
+        val clock = Clock()
+        val buffer = ByteArray(4)
+
+        val read = reader(media, clock).read(position = 2L, into = buffer, offset = 0, length = 4)
+
+        assertEquals(4, read)
+        assertEquals(listOf<Byte>(2, 3, 4, 5), buffer.toList())
+        assertEquals(0, clock.sleeps)
+        // ...and the very next read, which needs the hole, is the terminal one.
+        assertFailsWith<FlashProgressiveTerminal> {
+            reader(media, clock).read(position = 8L, into = ByteArray(4), offset = 0, length = 4)
+        }
+    }
+
+    @Test
+    fun `a completed transfer is never terminal even when the row reports one`() {
+        val media = object : FlashProgressiveMedia {
+            override val totalBytes: Long = 4L
+            override fun contiguousBytes(): Long = 4L
+            override fun isComplete(): Boolean = true
+            override fun isTerminal(): Boolean = true
+            override fun readAt(offset: Long, into: ByteArray, length: Int): Int {
+                for (i in 0 until length) into[i] = (offset + i).toByte()
+                return length
+            }
+            override fun close() = Unit
+        }
+
+        assertEquals(4, FlashProgressiveReader(media).read(0L, ByteArray(4), 0, 4))
+    }
+
+    @Test
+    fun `a zero length read is zero bytes, never end of input`() {
+        val media = FakeMedia(totalBytes = 16L, contiguous = 16L)
+        val clock = Clock()
+
+        // Media3's DataReader contract: a zero-length request is satisfied by zero bytes. Returning
+        // -1 made a player treat an empty probe as "the file ended".
+        assertEquals(0, reader(media, clock).read(position = 0L, into = ByteArray(4), offset = 0, length = 0))
+        assertEquals(0, clock.sleeps)
+    }
+
+    @Test
+    fun `an interrupted wait aborts the read and closes the reader`() {
+        val media = FakeMedia(totalBytes = 16L, contiguous = 0L)
+        val clock = Clock()
+        val interrupted = FlashProgressiveReader(
+            media = media,
+            readTimeoutMs = 200L,
+            pollMs = 40L,
+            nowMs = clock::read,
+            sleepMs = { throw FlashProgressiveInterrupted() },
+        )
+
+        // Not a retryable error and not a terminal failure: the loader thread is going away, and the
+        // DataSource turns this into the non-retryable shape.
+        assertFailsWith<FlashProgressiveInterrupted> {
+            interrupted.read(position = 0L, into = ByteArray(4), offset = 0, length = 4)
+        }
+        assertTrue(interrupted.isClosed)
+        assertFalse(media.closed)
     }
 
     @Test

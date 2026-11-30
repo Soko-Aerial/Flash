@@ -94,6 +94,12 @@ internal class FlashVideoPlayback(
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    /**
+     * True while this page is playing a file that is still being received. A progressive stall is
+     * recoverable (seek back to the verified prefix), so the timeline and play control stay usable
+     * even when [error] is set — unlike a broken local file, where they are pointless.
+     */
+    var progressive by mutableStateOf(false)
     var durationMs by mutableLongStateOf(0)
         private set
     var positionMs by mutableLongStateOf(initialPositionMs.coerceAtLeast(0L))
@@ -136,7 +142,21 @@ internal class FlashVideoPlayback(
     fun finishSeek() {
         val target = dragPositionMs ?: return
         dragPositionMs = null
+        // A progressive stall is recoverable: dragging the scrubber back into the received part is
+        // the retry, so a stale error must not keep the surface torn down.
+        if (error != null) retry()
         seekTo(target)
+    }
+
+    /**
+     * Clears a playback error so the surface prepares again from the current position. Used by the
+     * scrubber on a file that is still arriving, where the error means "you seeked past what has
+     * arrived", not "this file is broken".
+     */
+    fun retry() {
+        error = null
+        started = true
+        playing = true
     }
 
     fun skipForward(): Long {
@@ -353,8 +373,14 @@ public object FlashVideoPlayerMath {
      */
     public fun onSeekHandled(): Long? = null
 
-    /** Playback controls (center Play/Pause and bottom scrubber) are hidden whenever playback errors. */
-    public fun showPlaybackControls(errorMessage: String?): Boolean = errorMessage == null
+    /**
+     * Playback controls (center Play/Pause and bottom scrubber) are hidden whenever playback errors —
+     * except for a file that is still arriving, where the error means "seek past the received part"
+     * and seeking back is the recovery. Hiding the scrubber there would leave no way out but closing
+     * the viewer.
+     */
+    public fun showPlaybackControls(errorMessage: String?, progressive: Boolean = false): Boolean =
+        errorMessage == null || progressive
 
     /** Top bar remains visible on error so the user can always dismiss the viewer. */
     public fun showTopBar(

@@ -18041,3 +18041,30 @@ Fourteen focused tests failed on the baseline. The first candidate gate found an
 ### Status
 
 RESOLVED.
+
+## ERROR-1060 - Progressive Media3 playback could serve zeros, hang, or tear down the controls
+
+### Date and area
+
+2026-11-30, F4 audit. Android Media3 progressive playback of a still-arriving direct video receive: `FlashProgressiveReader`, `FlashProgressiveDataSource`, `Mp4BoxIndex`, `AndroidProgressiveMedia`, `FlashMediaViewer`, `FlashConversationScreen`, `FlashFileTapAction`.
+
+### Symptoms and cause
+
+Six verified defects:
+
+1. A `Transferring` video card still opened the viewer when the host had no progressive source, so the ordinary player read the pre-allocated, zero-filled destination. Save/Share/Forward and "Open in system player" were offered on that partial path, and the poster decode ran `MediaMetadataRetriever` on it. `Paused` was treated differently by the card (resume) and the source policy (streamable).
+2. `DataReader.read(length == 0)` returned `-1`, so a zero-length probe read as end-of-file.
+3. A failed, cancelled or dismissed transfer returned a clean `-1` (playback appears to end) after burning the 2 s wait plus three retries; `everComplete` latched from `availability.complete`, which is the chunk bitfield, not the whole-file digest, so a `WholeFileCheck.MISMATCH` kept serving the discarded bytes.
+4. A seek past the verified prefix produced a permanent playback error that hid the scrubber and play control, leaving only "open externally" (which opened the partial file). `InterruptedException` from the sleep was wrapped as a retryable `IOException`.
+5. `progressiveMediaFor` compared the raw `localPath` with the requested uri (no percent-decoding), opened the file and probed the boxes on the Compose main thread, shared one closeable handle between two owners without a reference count, and could not find the published file after a rotation that followed completion. `Mp4BoxIndex.fill` assumed one read returns the whole header.
+6. Coverage was source-grep only.
+
+### Fix and verification
+
+The card probes the host on `Dispatchers.IO` and opens the viewer only for a non-null source; the viewer suppresses file actions and the external opener while a source is active and skips the poster decode. A zero-length read returns `0`. A stopped transfer (including a missing row) throws `FlashProgressiveTerminal`, mapped to `DataSourceException.POSITION_OUT_OF_RANGE`, one of the few shapes `DefaultLoadErrorHandlingPolicy` refuses to retry; `everComplete` latches only from the row reaching `Completed`. A progressive error seeks back 64 KiB behind the frontier and prepares again (bounded, only while the frontier advances), the scrubber stays visible, and dragging it clears the error and retries; an interrupted loader restores the interrupt flag and aborts non-retryably. Paths are percent-decoded, the source is acquired by transfer id with a `playableUri` for a completed move, the open/probe run off the main thread, the handle is reference counted, and the box walk loops on short reads.
+
+Behavioural tests now drive the real reader, the real `FlashProgressiveDataSource` (Robolectric), the MP4 walk, the real `AndroidProgressiveMedia` (Robolectric), the tap policy and `FlashVideoPlayback`. The existing test that asserted the buggy terminal `-1` was replaced.
+
+### Status
+
+RESOLVED for the code and automated gate. Native acceptance remains `P1W2-STREAM-01`/`P1W2-STREAM-02` in `docs/testing/TEST-BACKLOG.md`.

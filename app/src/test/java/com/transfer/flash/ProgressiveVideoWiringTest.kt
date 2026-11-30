@@ -104,12 +104,20 @@ class ProgressiveVideoWiringTest {
             main.contains("val progressiveVideoFor: (String) -> FlashProgressiveMedia? = remember"),
         )
         assertTrue(
-            "The lambda must resolve the live transfer repository, not a snapshot",
+            "The uri-keyed lambda must resolve the live transfer repository, not a snapshot",
             main.contains("progressiveMediaFor(toastContext, DiscoveryEngineHolder.currentTransfers(), uri)"),
         )
         assertTrue(
-            "The conversation screen needs the lambda; without it every card falls back to Download-Only",
+            "The rotation-safe lookup is keyed by the transfer id, which is what a restored viewer still holds",
+            main.contains("val progressiveVideoForTransfer: (String) -> FlashProgressiveMedia? = remember"),
+        )
+        assertTrue(
+            "The conversation screen needs both lambdas; without them every card falls back to Download-Only",
             main.contains("progressiveFor = progressiveVideoFor,"),
+        )
+        assertTrue(
+            "The id-keyed form must reach the viewer as well",
+            main.contains("progressiveForTransfer = progressiveVideoForTransfer,"),
         )
     }
 

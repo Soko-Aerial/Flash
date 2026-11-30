@@ -9122,6 +9122,20 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** Task 4 (`feature/telegram-audit-p1w2-p2`), `RealFlashTransferRepository.receiveAvailability`, `FlashProgressiveReader`/`Mp4BoxIndex`, `FlashProgressiveDataSource` + `FlashVideoSurface.android.kt`, `AndroidProgressiveMedia`.
 - **Status:** TODO.
 
+### P1W2-STREAM-02 - Progressive viewer safety: no zeros, cancellation, seek recovery and rotation
+
+- **Setup:** Two Android phones on one LAN; one sends a 40–80 MB faststart MP4 and one 20 MB WebM, plus one camera-style `moov`-last MP4. On the receiver run `adb logcat -s FLASH_VIDEO TRANSFER`, and watch `adb shell ls -l /proc/<pid>/fd | wc -l`.
+- **Steps:**
+  1. While the faststart MP4 is still Downloading, tap its card and immediately confirm the viewer opens only after the probe (a brief pause) and starts playing; tap the WebM card and confirm the viewer does **not** open and a "Video is still downloading" message appears.
+  2. While it plays, open the action dock: confirm Save, Share and Forward are absent; force a playback error (scrub to the very end) and confirm the scrubber and play control stay visible, no "Open in system player" is offered, and dragging back resumes.
+  3. Cancel the receive while the viewer is open: confirm the player stops with "The transfer stopped before this part arrived" rather than playing to a silent end or looping retries.
+  4. Let a different faststart receive complete while its viewer is open, rotate the phone, and confirm the restored viewer plays the published final file (not a black screen or an error).
+  5. Repeat taps 10 times on one in-progress card and compare the fd count before and after; close the viewer and confirm it returns to the baseline.
+- **Pass:** A non-streamable in-progress file never opens any player (no zeros, no external viewer); Save/Share/Forward and the external opener are absent while streaming; a cancelled/failed/dismissed transfer aborts with the terminal message within a second; a seek past the frontier recovers by seeking back, not by tearing down the controls; rotation after completion finds the final file; the fd count does not grow per tap or per viewer close.
+- **Source:** F4 remediation, ADR-371 amendment, ERROR-1060.
+- **Status:** TODO.
+
+
 
 ## 2026-11-30 - P1 Wave 2 and P2 chat/call polish
 

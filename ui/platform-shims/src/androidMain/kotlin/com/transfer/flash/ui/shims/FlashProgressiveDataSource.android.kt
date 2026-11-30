@@ -29,11 +29,18 @@ import java.io.IOException
  *
  * The media is never closed here: the viewer opened it, the viewer closes it.
  */
+@Suppress("DEPRECATION")
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class FlashProgressiveDataSource(
     private val media: FlashProgressiveMedia,
     private val mediaUri: Uri,
     private val fallback: DataSource,
+    // Injectable only for host tests: the production values are the reader's own defaults (a 2 s
+    // bounded wait at a 40 ms poll). A test must never really sleep for seconds.
+    private val readTimeoutMs: Long = 2_000L,
+    private val pollMs: Long = 40L,
+    private val nowMs: () -> Long = ::flashMonotonicNowMs,
+    private val sleepMs: (Long) -> Unit = ::flashSleepMillis,
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     private var reader: FlashProgressiveReader? = null
@@ -62,7 +69,7 @@ internal class FlashProgressiveDataSource(
         } else {
             position + dataSpec.length
         }
-        reader = FlashProgressiveReader(media)
+        reader = FlashProgressiveReader(media, readTimeoutMs, pollMs, nowMs, sleepMs)
         reading = true
         transferStarted(dataSpec)
         return endPosition - position
@@ -70,7 +77,9 @@ internal class FlashProgressiveDataSource(
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         fallbackSource?.let { return it.read(buffer, offset, length) }
-        if (length <= 0) return C.RESULT_END_OF_INPUT
+        // Media3's `DataReader` contract: a zero-length request is satisfied by zero bytes, never by
+        // end-of-input. Returning -1 here makes a player treat an empty probe as "the file ended".
+        if (length <= 0) return 0
         val activeReader = reader ?: return C.RESULT_END_OF_INPUT
         val room = endPosition - position
         if (room <= 0L) return C.RESULT_END_OF_INPUT
@@ -80,6 +89,24 @@ internal class FlashProgressiveDataSource(
         } catch (unavailable: FlashProgressiveUnavailable) {
             // Plain IOException: retryable by DefaultLoadErrorHandlingPolicy. See the class KDoc.
             throw IOException("progressive media not readable yet", unavailable)
+        } catch (terminal: FlashProgressiveTerminal) {
+            // The transfer stopped: this is NOT "not yet", so it must never be retried. Media3
+            // 1.6.1 exposes exactly one non-retryable DataSourceException reason, and
+            // DefaultLoadErrorHandlingPolicy refuses to retry it — a plain IOException would burn
+            // three back-offs and then hand the player a hole of zeros.
+            throw DataSourceException(
+                "progressive transfer stopped before this position",
+                terminal,
+                DataSourceException.POSITION_OUT_OF_RANGE,
+            )
+        } catch (interrupted: FlashProgressiveInterrupted) {
+            // The loader is being torn down. Non-retryable for the same reason: retrying cannot
+            // un-interrupt the thread.
+            throw DataSourceException(
+                "progressive read interrupted",
+                interrupted,
+                DataSourceException.POSITION_OUT_OF_RANGE,
+            )
         } catch (io: IOException) {
             throw io
         } catch (other: Throwable) {
@@ -90,7 +117,7 @@ internal class FlashProgressiveDataSource(
             // policy retries it a couple of times and then surfaces the error banner.
             throw IOException("progressive media read failed", other)
         }
-        if (read <= 0) return C.RESULT_END_OF_INPUT
+        if (read < 0) return C.RESULT_END_OF_INPUT
         position += read
         // Media3 1.6: `BaseDataSource.bytesTransferred` takes an Int, not a Long.
         bytesTransferred(read)

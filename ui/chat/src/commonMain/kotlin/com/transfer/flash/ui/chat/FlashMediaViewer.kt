@@ -198,6 +198,15 @@ object FlashMediaViewerMath {
         if (total <= 0) 0 else requested.coerceIn(0, total - 1)
 
     /**
+     * Whether Save / Share / Forward (and the system-player fallback) may act on the current page.
+     *
+     * A page playing a still-arriving file must not: every one of those handlers uses the item's
+     * `uri`, which for an in-progress receive is the pre-allocated, zero-filled destination. Copying
+     * or forwarding it hands the recipient zeros.
+     */
+    fun allowFileActions(progressiveActive: Boolean): Boolean = !progressiveActive
+
+    /**
      * Power-of-two `inSampleSize` so the decoded long edge stays ≤ [MAX_DECODE_LONG_EDGE].
      */
     fun computeInSampleSize(width: Int, height: Int, maxLongEdge: Int = MAX_DECODE_LONG_EDGE): Int {
@@ -344,6 +353,14 @@ fun FlashMediaViewer(
      * today's behaviour for that page.
      */
     progressiveFor: (String) -> FlashProgressiveMedia? = { null },
+    /**
+     * Task 4 (rotation-safe form): the same source keyed by the page's media id (a transfer id for
+     * an attachment). A viewer restored from saved state after a rotation still holds the partial
+     * path the file had while it was arriving; the host resolves the transfer's current path by id,
+     * so playback finds the published final file. Tried before [progressiveFor]; null (the default)
+     * keeps every host that only implements the uri-keyed form working.
+     */
+    progressiveForTransfer: (String) -> FlashProgressiveMedia? = { null },
 ) {
     if (items.isEmpty()) return
 
@@ -394,6 +411,37 @@ fun FlashMediaViewer(
         }
     }
     LaunchedEffect(Unit) { initialVideoPending = false }
+
+    // Task 4: one chunk-aware source for the page that is actually playing, owned here rather than
+    // per page so Save/Share/Forward and the external player can be gated on it, and so the
+    // RandomAccessFile open + MP4 box probe happen on Dispatchers.IO instead of the composition
+    // thread. Keyed on the page identity: a rotation-restored viewer holds the old partial path, so
+    // the id-keyed lookup is tried first and resolves the transfer's current file.
+    val videoStarted = playback?.started == true
+    val progressiveSource by produceState<FlashProgressiveMedia?>(
+        null,
+        currentIndex,
+        currentItem.image.id,
+        videoSource,
+        videoStarted,
+    ) {
+        value = if (videoStarted && videoSource != null) {
+            withContext(Dispatchers.IO) {
+                runCatching { progressiveForTransfer(currentItem.image.id) }.getOrNull()
+                    ?: runCatching { progressiveFor(videoSource) }.getOrNull()
+            }
+        } else {
+            null
+        }
+    }
+    DisposableEffect(progressiveSource) {
+        onDispose { progressiveSource?.close() }
+    }
+    val progressiveActive = progressiveSource != null
+    LaunchedEffect(playback, progressiveActive) {
+        playback?.progressive = progressiveActive
+    }
+
     LaunchedEffect(currentIndex, currentItem.image.id, playback) {
         if (playback == null) return@LaunchedEffect
         snapshotFlow {
@@ -546,7 +594,7 @@ fun FlashMediaViewer(
                         dismissDragPx.value = 0f
                         requestDismiss()
                     },
-                    progressiveFor = progressiveFor,
+                    progressive = progressiveSource.takeIf { currentIndex == page },
                 )
             }
         }
@@ -649,7 +697,12 @@ fun FlashMediaViewer(
         }
 
         val playbackError = playback?.error
-        val dockVisible = chromeEffective && (showActions || (playback?.started == true && playbackError == null))
+        // A page that is still arriving keeps its dock (the timeline is the recovery path after a
+        // stall), but its Save/Share/Forward row is suppressed: those handlers act on the partial
+        // path, which is a pre-allocated, zero-filled file.
+        val dockVisible = chromeEffective &&
+            ((showActions && FlashMediaViewerMath.allowFileActions(progressiveActive)) ||
+                (playback?.started == true && (playbackError == null || progressiveActive)))
         val dockGap = with(density) { FlashSpacing.space12.roundToPx() }
         var dockHeight by remember { mutableIntStateOf(0) }
         val playbackAlignment = remember(dockVisible, dockGap) {
@@ -666,7 +719,13 @@ fun FlashMediaViewer(
         if (playbackError != null) {
             FlashMediaPlaybackError(
                 message = playbackError,
-                onOpenExternally = onPlayVideo?.let { opener -> { opener(currentIndex) } },
+                // Opening a partial file in the system player shows zeros (or fails); a progressive
+                // page's recovery is the scrubber, not an external hand-off.
+                onOpenExternally = if (FlashMediaViewerMath.allowFileActions(progressiveActive)) {
+                    onPlayVideo?.let { opener -> { opener(currentIndex) } }
+                } else {
+                    null
+                },
                 modifier = Modifier.align(playbackAlignment)
                     .padding(horizontal = if (isDesktopChatPlatform && pageCount > 1) 68.dp else FlashSpacing.space16),
             )
@@ -697,7 +756,7 @@ fun FlashMediaViewer(
                     .mediaGlass(RoundedCornerShape(16.dp))
                     .padding(horizontal = FlashSpacing.space16, vertical = FlashSpacing.space12),
             ) {
-                if (playback?.started == true && FlashVideoPlayerMath.showPlaybackControls(playback.error)) {
+                if (playback?.started == true && FlashVideoPlayerMath.showPlaybackControls(playback.error, progressiveActive)) {
                     FlashMediaTimeline(playback)
                 }
                 val caption = currentItem.image.caption?.trim()
@@ -727,7 +786,7 @@ fun FlashMediaViewer(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (showActions) {
+                if (showActions && FlashMediaViewerMath.allowFileActions(progressiveActive)) {
                     val windowWidthPx = LocalWindowInfo.current.containerSize.width
                     var actionsRowWidthPx by remember { mutableIntStateOf(0) }
                     val effectiveRowWidthDp = with(density) {
@@ -798,7 +857,12 @@ private fun FlashMediaPage(
     onDismissDrag: (Float) -> Unit,
     onDismissSettle: () -> Unit,
     onDismissConfirm: () -> Unit,
-    progressiveFor: (String) -> FlashProgressiveMedia?,
+    /**
+     * Task 4: the chunk-aware source for this page, owned by the viewer. Non-null means the page is
+     * playing a file that is still arriving: the ordinary poster decode is skipped (a partial file
+     * has no usable frame index) and the source's own path is the one the player opens.
+     */
+    progressive: FlashProgressiveMedia?,
 ) {
     val imageDecoder = rememberFlashImageDecoder()
     val motion = FlashTheme.motion
@@ -810,17 +874,8 @@ private fun FlashMediaPage(
     val toggleChrome by rememberUpdatedState(onToggleChrome)
     val activePlayback by rememberUpdatedState(playback)
     val videoUri = item.image.uri
-    // Task 4: opened only for a video that has actually started (the surface is composed from that
-    // point), so a neighbouring page in the pager does not hold a file handle it never reads from.
-    // The viewer owns the handle and closes it when the page leaves composition; the player's
-    // DataSource only borrows reads from it, because Media3 builds a new DataSource for every load.
-    val videoStarted = playback?.started == true
-    val progressive = remember(item.image.id, videoUri, videoStarted) {
-        if (videoStarted && item.image.isVideo && videoUri != null) progressiveFor(videoUri) else null
-    }
-    DisposableEffect(progressive) {
-        onDispose { progressive?.close() }
-    }
+    // A completed receive moves its file; the source knows the path the player must open now.
+    val playbackUri = progressive?.playableUri ?: videoUri
     var forwardJump by remember(item.image.id) { mutableStateOf(0L) }
     var feedbackSequence by remember(item.image.id) { mutableStateOf(0) }
     LaunchedEffect(feedbackSequence) {
@@ -848,7 +903,13 @@ private fun FlashMediaPage(
         item.image.isVideo,
         minimalChrome,
         ultraLowUi,
+        progressive != null,
     ) {
+        if (progressive != null) {
+            // No MediaMetadataRetriever on a zero-filled partial file: it either fails or returns a
+            // black frame, and the player's own first frame is the poster from here on.
+            return@produceState
+        }
         val hasAny = withContext(Dispatchers.IO) {
             decodeMediaViewerProgressive(
                 imageDecoder = imageDecoder,
@@ -1022,8 +1083,8 @@ private fun FlashMediaPage(
             Box(Modifier.fillMaxSize().background(FlashTheme.colors.mediaViewerBackdrop.copy(alpha = 0.8f)))
         }
 
-        if (playback?.started == true && playback.error == null && videoUri != null) {
-            FlashMediaVideoSurface(videoUri, playback, Modifier.fillMaxSize(), progressiveMedia = progressive)
+        if (playback?.started == true && playbackUri != null && (playback.error == null || progressive != null)) {
+            FlashMediaVideoSurface(playbackUri, playback, Modifier.fillMaxSize(), progressiveMedia = progressive)
         }
 
         when {

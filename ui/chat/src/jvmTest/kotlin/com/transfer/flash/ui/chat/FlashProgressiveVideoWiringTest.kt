@@ -1,132 +1,63 @@
 package com.transfer.flash.ui.chat
 
-import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Task 4 wiring guard: the viewer forwards a chunk-aware source to the platform surface, closes it
- * when the page leaves composition, and only the **Android** surface knows about Media3.
+ * Task 4 (F4): the viewer-side policy for a page whose file is still arriving.
  *
- * A source test on purpose. The seam is `@Composable`, the player needs a device, and the failure
- * this prevents is silent: a later refactor that drops the parameter or closes the media inside the
- * DataSource leaves every other test green while the feature either stops working or closes the file
- * handle the next Media3 load needs.
+ * These replace the old source-grep checks with behaviour: the same `FlashMediaViewerMath`,
+ * `FlashVideoPlayerMath` and `FlashVideoPlayback` the viewer calls, driven directly.
  */
 class FlashProgressiveVideoWiringTest {
 
-    private fun repoFile(relativePath: String): File {
-        var dir: File? = File(".").absoluteFile
-        while (dir != null) {
-            val candidate = File(dir, relativePath)
-            if (candidate.isFile) return candidate
-            if (File(dir, "settings.gradle.kts").isFile) break
-            dir = dir.parentFile
-        }
-        val rooted = File(relativePath)
-        assertTrue(rooted.isFile, "Could not locate $relativePath from ${File(".").absolutePath}")
-        return rooted
-    }
-
-    private fun stripComments(source: String): String =
-        source
-            .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
-            .lineSequence()
-            .map { line -> line.replace(Regex("//.*$"), "") }
-            .joinToString("\n")
-
     @Test
-    fun `the media viewer forwards the source and closes it when the page disposes`() {
-        val code = stripComments(
-            repoFile("ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashMediaViewer.kt").readText(),
-        )
-
-        assertTrue(
-            code.contains("progressiveFor: (String) -> FlashProgressiveMedia?"),
-            "FlashMediaViewer must take a uri-keyed progressive source (default null keeps desktop/previews unchanged)",
-        )
-        assertTrue(
-            code.contains("progressiveFor(videoUri)"),
-            "The viewer must ask for a source for the page's own uri",
-        )
-        assertTrue(
-            code.contains("DisposableEffect(progressive)"),
-            "The viewer owns the handle, so it must have a DisposableEffect keyed on it",
-        )
-        assertTrue(
-            code.contains("progressive?.close()"),
-            "The handle must be closed when the page leaves composition",
-        )
-        assertTrue(
-            code.contains("progressiveMedia = progressive"),
-            "The source must reach the platform surface",
-        )
+    fun `a progressive page never offers save, share, forward or the system player`() {
+        // Every one of those handlers uses the item's uri, which for an in-progress receive is the
+        // pre-allocated, zero-filled destination.
+        assertFalse(FlashMediaViewerMath.allowFileActions(progressiveActive = true))
+        assertTrue(FlashMediaViewerMath.allowFileActions(progressiveActive = false))
     }
 
     @Test
-    fun `the android surface binds a progressive DataSource with a retryable error policy`() {
-        val code = stripComments(
-            repoFile("ui/platform-shims/src/androidMain/kotlin/com/transfer/flash/ui/shims/FlashVideoSurface.android.kt")
-                .readText(),
-        )
-
-        assertTrue(
-            code.contains("FlashProgressiveDataSourceFactory("),
-            "The Android surface must route the item through the chunk-aware DataSource",
-        )
-        assertTrue(
-            code.contains("setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(3))"),
-            "Three retries is the specified budget for 'the bytes have not arrived yet'",
-        )
-        assertTrue(
-            code.contains("ExoPlayer.Builder(context, mediaSourceFactory)"),
-            "ExoPlayer.Builder has no DataSource overload; the DataSourceFactory goes through the media source factory",
-        )
-        assertTrue(
-            code.contains("key(mediaUri, progressiveMedia)"),
-            "A different partial file must rebuild the player, not repoint it",
-        )
+    fun `a progressive stall keeps the scrubber so the user can seek back`() {
+        // A broken local file hides the controls (there is nothing to do but close). A file that is
+        // still arriving must keep them: seeking back into the received part is the recovery.
+        assertFalse(FlashVideoPlayerMath.showPlaybackControls("Couldn't play this video"))
+        assertTrue(FlashVideoPlayerMath.showPlaybackControls("Couldn't play this video", progressive = true))
+        assertTrue(FlashVideoPlayerMath.showPlaybackControls(null))
     }
 
     @Test
-    fun `the data source throws a retryable IOException for a hole and never a position error`() {
-        val code = stripComments(
-            repoFile("ui/platform-shims/src/androidMain/kotlin/com/transfer/flash/ui/shims/FlashProgressiveDataSource.android.kt")
-                .readText(),
-        )
+    fun `dragging the scrubber after a stall retries playback`() {
+        val playback = FlashVideoPlayback(autoPlay = true)
+        // The player reported a duration before it stalled; the seek target is clamped to it.
+        playback.update(duration = 10_000L, position = 0L, atEnd = false)
+        playback.fail("The transfer stopped before this part arrived")
+        assertEquals("The transfer stopped before this part arrived", playback.error)
+        assertFalse(playback.playing)
 
-        assertTrue(
-            code.contains("FlashProgressiveUnavailable"),
-            "A bounded-wait timeout must be recognised as 'not yet'",
-        )
-        assertTrue(
-            code.contains("throw IOException("),
-            "A hole must surface as a plain IOException so DefaultLoadErrorHandlingPolicy retries it",
-        )
-        assertTrue(
-            code.contains("POSITION_OUT_OF_RANGE"),
-            "A seek past the end is still a position error (the one shape the policy must not retry)",
-        )
+        playback.dragPositionMs = 1_000L
+        playback.finishSeek()
+
+        // A stale error would keep the surface torn down; the retry re-prepares from the new spot.
+        assertNull(playback.error)
+        assertTrue(playback.playing)
+        assertEquals(1_000L, playback.seekToMs)
+        assertEquals(1_000L, playback.positionMs)
     }
 
     @Test
-    fun `the desktop surface keeps no media3 dependency`() {
-        val code = stripComments(
-            repoFile("ui/platform-shims/src/jvmMain/kotlin/com/transfer/flash/ui/shims/FlashVideoSurface.jvm.kt").readText(),
-        )
+    fun `an ordinary seek does not resurrect a broken file`() {
+        val playback = FlashVideoPlayback(autoPlay = true)
+        playback.update(duration = 10_000L, position = 0L, atEnd = false)
+        playback.dragPositionMs = 500L
+        playback.finishSeek()
 
-        assertFalse(
-            code.contains("media3"),
-            "The JVM actual must accept the parameter and ignore it; media3 is an Android-only dependency",
-        )
-        assertFalse(
-            code.contains("FlashProgressiveDataSourceFactory"),
-            "The desktop surface must not build the Android DataSource",
-        )
-        assertTrue(
-            code.contains("progressiveMedia: FlashProgressiveMedia?"),
-            "Both actuals must accept the new trailing parameter or the expect/actual contract breaks",
-        )
+        assertNull(playback.error)
+        assertEquals(500L, playback.seekToMs)
     }
 }

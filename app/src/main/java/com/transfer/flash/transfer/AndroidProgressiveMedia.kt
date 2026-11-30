@@ -1,21 +1,25 @@
 package com.transfer.flash.transfer
 
 import android.content.Context
+import android.net.Uri
 import com.transfer.flash.core.transfer.FlashTransferRepository
 import com.transfer.flash.core.transfer.RealFlashTransferRepository
+import com.transfer.flash.core.transfer.ReceiveAvailability
+import com.transfer.flash.core.transfer.model.FlashTransfer
 import com.transfer.flash.core.transfer.model.FlashTransferDirection
 import com.transfer.flash.core.transfer.model.FlashTransferState
 import com.transfer.flash.ui.shims.FlashProgressiveMedia
 import com.transfer.flash.ui.shims.Moov
 import com.transfer.flash.ui.shims.Mp4BoxIndex
 import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Pure policy for "may this file be played while it is still arriving?" (Task 4).
  *
  * Split out of [progressiveMediaFor] on purpose: the host-side decision is the only part of this
- * feature a JVM unit test can reach (the rest opens a real file and needs a device), so it lives
- * here as data-free predicates instead of hiding inside an Android-only function.
+ * feature a JVM unit test can reach without a file, so it lives here as data-free predicates
+ * instead of hiding inside an Android-only function.
  */
 internal object ProgressiveMediaPolicy {
 
@@ -36,9 +40,12 @@ internal object ProgressiveMediaPolicy {
     }
 
     /**
-     * A transfer is streamable only while it is an inbound receive that has not finished:
-     * [FlashTransferState.Completed] already plays through the normal path (the file is whole and has
-     * been moved into place), and Failed/Cancelled/Offered have nothing worth reading.
+     * A source may be served while the row is [FlashTransferState.Transferring] **or** paused.
+     *
+     * Paused is included on purpose: a viewer that is already open must keep reading the verified
+     * prefix after the user pauses the transfer (the file is intact and a resume may continue it).
+     * A *tap* on a paused card still resumes instead of opening the viewer — that is
+     * [shouldStreamOnTap], and the two are deliberately different questions.
      */
     fun shouldStream(
         direction: FlashTransferDirection,
@@ -50,6 +57,32 @@ internal object ProgressiveMediaPolicy {
         if (state != FlashTransferState.Transferring && state != FlashTransferState.Paused) return false
         return isMp4(mime, fileName)
     }
+
+    /**
+     * The narrower question a *card tap* asks: only a transfer that is actually moving may open the
+     * progressive viewer. A paused card's affordance is "Tap to resume", and a failed/cancelled row
+     * has nothing to play. Kept next to [shouldStream] so the two cannot silently drift apart.
+     */
+    fun shouldStreamOnTap(
+        direction: FlashTransferDirection,
+        state: FlashTransferState,
+        mime: String?,
+        fileName: String,
+    ): Boolean = state == FlashTransferState.Transferring &&
+        shouldStream(direction, state, mime, fileName)
+
+    /**
+     * A receive that finished while a viewer was open has moved its file into the published folder.
+     * A viewer restored from saved state (a rotation) still holds the old partial path; the settled
+     * row is the only way to find the final file, so it is served as a plain (complete) source.
+     */
+    fun shouldServeSettled(state: FlashTransferState): Boolean = state == FlashTransferState.Completed
+}
+
+/** The two repository questions [AndroidProgressiveMedia] asks, as a seam a unit test can fake. */
+internal interface ProgressiveReceiveStatus {
+    fun receiveTransferState(transferId: String): FlashTransferState?
+    fun receiveAvailability(transferId: String): ReceiveAvailability?
 }
 
 /**
@@ -62,15 +95,23 @@ internal object ProgressiveMediaPolicy {
  *   [contiguousBytes] (the repository's verified-chunk frontier), never by the handle's length;
  * - the handle is opened once by the viewer and kept open across the completion move, so the fd
  *   survives `placeReceivedFile` renaming the file into its final folder — a reopened path would not.
+ *
+ * The instance is **reference counted** because two owners can ask for the same transfer: the card's
+ * tap probe and the viewer page. Each `progressiveMediaFor` call hands out one reference and every
+ * owner must [close] exactly once; the handle is released when the last one does.
  */
 internal class AndroidProgressiveMedia(
-    private val repo: RealFlashTransferRepository,
+    private val status: ProgressiveReceiveStatus,
     private val transferId: String,
     private val file: RandomAccessFile,
     override val totalBytes: Long,
+    override val playableUri: String? = null,
 ) : FlashProgressiveMedia {
 
     private val ioLock = Any()
+
+    /** One per handed-out owner. Starts at 1 for the creator. */
+    private val references = AtomicInteger(1)
 
     @Volatile
     private var closed: Boolean = false
@@ -83,37 +124,54 @@ internal class AndroidProgressiveMedia(
     private var lastContiguous: Long = 0L
 
     /**
-     * Once the row reaches Completed the file is whole and the row may be dismissed from
+     * Once the row is observed as Completed the file is whole and the row may be dismissed from
      * `activeTransfers` moments later (history clearing). Remembering completion stops a reader that
      * is still playing from falling back to a stale frontier and timing out on a complete file.
+     *
+     * It is latched **only** from the row state, never from `availability.complete`: that bitfield
+     * says every chunk arrived, not that the whole-file digest matched. A `MISMATCH` moves the row to
+     * Failed after the last chunk, and latching there would keep serving the discarded bytes.
      */
     @Volatile
     private var everComplete: Boolean = false
 
+    /** Adds one owner; the returned instance is the same handle and must be closed by the caller. */
+    fun retain(): AndroidProgressiveMedia {
+        references.incrementAndGet()
+        return this
+    }
+
     override fun contiguousBytes(): Long {
         if (everComplete) return totalBytes
-        if (repo.receiveTransferState(transferId) == FlashTransferState.Completed) {
-            everComplete = true
-            lastContiguous = totalBytes
-            return totalBytes
+        when (status.receiveTransferState(transferId)) {
+            FlashTransferState.Completed -> {
+                everComplete = true
+                lastContiguous = totalBytes
+                return totalBytes
+            }
+            // The row is gone (dismissed from history). Do not rewind and do not invent progress;
+            // isTerminal() turns this into a hard stop once the prefix cannot satisfy a read.
+            null -> return lastContiguous.coerceAtMost(totalBytes)
+            else -> Unit
         }
-        val availability = repo.receiveAvailability(transferId)
-        if (availability == null) {
-            return if (lastContiguous > totalBytes) totalBytes else lastContiguous
-        }
-        if (availability.complete) everComplete = true
-        lastContiguous = availability.contiguousBytes
-        return maxOf(availability.contiguousBytes, if (everComplete) totalBytes else 0L)
+        val availability = status.receiveAvailability(transferId)
+            ?: return lastContiguous.coerceAtMost(totalBytes)
+        if (availability.contiguousBytes > lastContiguous) lastContiguous = availability.contiguousBytes
+        return lastContiguous.coerceAtMost(totalBytes)
     }
 
     override fun isComplete(): Boolean =
-        everComplete ||
-            repo.receiveTransferState(transferId) == FlashTransferState.Completed ||
-            repo.receiveAvailability(transferId)?.complete == true
+        everComplete || status.receiveTransferState(transferId) == FlashTransferState.Completed
 
-    override fun isTerminal(): Boolean = when (repo.receiveTransferState(transferId)) {
-        FlashTransferState.Failed, FlashTransferState.Cancelled -> true
-        else -> false
+    override fun isTerminal(): Boolean {
+        if (everComplete) return false
+        return when (status.receiveTransferState(transferId)) {
+            FlashTransferState.Failed, FlashTransferState.Cancelled -> true
+            // No row at all: the transfer was dismissed or never existed here, so no more bytes can
+            // be promised. Without this a reader waits its full budget on a file nobody is writing.
+            null -> true
+            else -> false
+        }
     }
 
     override fun readAt(offset: Long, into: ByteArray, length: Int): Int {
@@ -131,6 +189,9 @@ internal class AndroidProgressiveMedia(
     }
 
     override fun close() {
+        val remaining = references.decrementAndGet()
+        // A double close of the final reference must not re-run the release.
+        if (remaining > 0 || remaining < 0) return
         synchronized(ioLock) {
             if (closed) return
             closed = true
@@ -145,20 +206,25 @@ internal class AndroidProgressiveMedia(
  *
  * `FlashConversationScreen` asks for a source to decide whether the card's tap can play, and the
  * viewer then asks again for the page it opens. Without this cache that second ask would open a
- * second file descriptor and leak the first; with it, both calls share one handle which the viewer
- * closes (and which then drops out of the map).
+ * second file descriptor; with it, both calls share one handle — each holding its own reference —
+ * and the handle closes when the last owner disposes.
  */
 internal object ProgressiveMediaRegistry {
 
     private val lock = Any()
     private val open = mutableMapOf<String, AndroidProgressiveMedia>()
 
-    fun existing(transferId: String): AndroidProgressiveMedia? = synchronized(lock) { open[transferId] }
+    /** A new reference for [transferId], or null. The caller must close it. */
+    fun acquire(transferId: String): AndroidProgressiveMedia? =
+        synchronized(lock) { open[transferId]?.retain() }
 
-    /** Returns the instance now owning [transferId]; the loser (if any) is closed here. */
+    /** Returns a reference owning [transferId]; the loser (if any) is closed here. */
     fun put(transferId: String, media: AndroidProgressiveMedia): AndroidProgressiveMedia {
         val winner = synchronized(lock) { open.getOrPut(transferId) { media } }
-        if (winner !== media) media.close()
+        if (winner !== media) {
+            media.close()
+            return winner.retain()
+        }
         return winner
     }
 
@@ -167,15 +233,64 @@ internal object ProgressiveMediaRegistry {
             if (open[transferId] === media) open.remove(transferId)
         }
     }
+
+    /** Test seam: how many transfer handles are open right now. */
+    fun openCount(): Int = synchronized(lock) { open.size }
+}
+
+/** One row that may back a progressive source, resolved by id first and then by path. */
+internal data class ProgressiveRowMatch(
+    val transferId: String,
+    val localPath: String,
+    val direction: FlashTransferDirection,
+    val state: FlashTransferState,
+    val fileName: String,
+)
+
+/**
+ * Finds the receive row behind a viewer request.
+ *
+ * The id is authoritative when present: a viewer restored from saved state after a rotation holds
+ * the path the file had while it was arriving, and the row now points at the published final file.
+ * The path comparison is the fallback for hosts that only know the uri.
+ */
+internal fun resolveProgressiveRow(
+    rows: List<FlashTransfer>,
+    requestedPath: String,
+    transferId: String?,
+): ProgressiveRowMatch? {
+    val receiving = rows.filter { it.direction == FlashTransferDirection.Receiving }
+    val byId = transferId
+        ?.takeIf { it.isNotBlank() }
+        ?.let { id -> receiving.firstOrNull { it.id.value == id } }
+    val match = byId ?: receiving.firstOrNull { row ->
+        val path = row.localPath?.let(::localFilePath) ?: return@firstOrNull false
+        normalizeLocalPath(path) == requestedPath
+    } ?: return null
+    val path = match.localPath?.let(::localFilePath) ?: return null
+    return ProgressiveRowMatch(
+        transferId = match.id.value,
+        localPath = path,
+        direction = match.direction,
+        state = match.state,
+        fileName = match.fileName,
+    )
 }
 
 /**
  * Builds the progressive source for [uri] when — and only when — every precondition holds.
  *
+ * **Blocks on file I/O and an MP4 box probe: call it from `Dispatchers.IO`, never from a Compose
+ * composition or the main thread.**
+ *
  * Returns null (never throws) for: no transfer repository yet, a non-receive row, a non-video or
- * non-MP4 file, a row that already finished or failed, a path that is not a plain file, no verified
- * chunk metadata, or an MP4 whose `moov` is behind its media data. Null means "Download-Only": the
- * card keeps the behaviour it had before this feature existed.
+ * non-MP4 file, a row that already failed or was cancelled, a path that is not a plain file, no
+ * verified chunk metadata yet, or an MP4 whose `moov` is behind its media data. Null means
+ * "Download-Only": the card keeps the behaviour it had before this feature existed.
+ *
+ * A settled (Completed) row is served **only** when its current path differs from the requested one:
+ * that is the restored-viewer-after-rotation case, where the partial path no longer exists. Normal
+ * completed playback keeps the ordinary file player.
  */
 internal fun progressiveMediaFor(
     // The host seam passes the Context so a future content:// receive path can resolve a descriptor;
@@ -183,44 +298,82 @@ internal fun progressiveMediaFor(
     @Suppress("UNUSED_PARAMETER") context: Context,
     repo: FlashTransferRepository?,
     uri: String,
+    transferId: String? = null,
 ): FlashProgressiveMedia? {
     val real = repo as? RealFlashTransferRepository ?: return null
-    val path = localFilePath(uri) ?: return null
-    val row = real.activeTransfers.value.firstOrNull {
-        it.direction == FlashTransferDirection.Receiving && it.localPath == uri
-    } ?: return null
+    val requestedPath = localFilePath(uri)?.let(::normalizeLocalPath)
+    // An id-only request (the viewer's rotation-safe lookup) is allowed; a request with neither a
+    // usable path nor an id can never resolve a row.
+    if (requestedPath == null && transferId.isNullOrBlank()) return null
+    val match = resolveProgressiveRow(real.activeTransfers.value, requestedPath.orEmpty(), transferId)
+        ?: return null
+    val currentPath = match.localPath
     // The transfer row carries no MIME, so the container is decided from its file name; the chat card
     // already resolved the MIME when it built the bubble.
-    if (!ProgressiveMediaPolicy.shouldStream(row.direction, row.state, mime = null, fileName = row.fileName)) {
-        return null
-    }
-    ProgressiveMediaRegistry.existing(row.id.value)?.let { return it }
+    val streamable = ProgressiveMediaPolicy.shouldStream(
+        match.direction,
+        match.state,
+        mime = null,
+        fileName = match.fileName,
+    )
+    val settledMove = ProgressiveMediaPolicy.shouldServeSettled(match.state) &&
+        (requestedPath == null || normalizeLocalPath(currentPath) != requestedPath)
+    if (!streamable && !settledMove) return null
 
-    val file = runCatching { RandomAccessFile(path, "r") }.getOrNull() ?: return null
-    val availability = runCatching { real.receiveAvailability(row.id.value) }.getOrNull()
-    if (availability == null || availability.totalBytes <= 0L) {
-        runCatching { file.close() }
-        return null
+    ProgressiveMediaRegistry.acquire(match.transferId)?.let { return it }
+
+    val file = runCatching { RandomAccessFile(currentPath, "r") }.getOrNull() ?: return null
+    val availability = if (streamable) {
+        runCatching { real.receiveAvailability(match.transferId) }.getOrNull()
+    } else {
+        null
     }
-    val media = AndroidProgressiveMedia(real, row.id.value, file, availability.totalBytes)
+    val totalBytes = if (streamable) {
+        // No verified layout yet (nothing has been ACKed): there is nothing safe to serve.
+        availability?.totalBytes?.takeIf { it > 0L } ?: run {
+            runCatching { file.close() }
+            return null
+        }
+    } else {
+        runCatching { file.length() }.getOrDefault(0L).takeIf { it > 0L } ?: run {
+            runCatching { file.close() }
+            return null
+        }
+    }
+    val media = AndroidProgressiveMedia(
+        status = object : ProgressiveReceiveStatus {
+            override fun receiveTransferState(transferId: String): FlashTransferState? =
+                real.receiveTransferState(transferId)
+
+            override fun receiveAvailability(transferId: String): ReceiveAvailability? =
+                real.receiveAvailability(transferId)
+        },
+        transferId = match.transferId,
+        file = file,
+        totalBytes = totalBytes,
+        playableUri = currentPath,
+    )
     // moov-last (most camera MP4s) can never start progressively, and a container this walk cannot
     // parse must not be handed to a player that would then fail on the first frame. `NotYet` is fine:
-    // the reader waits for the frontier to reach the index.
+    // the reader waits for the frontier to reach the index. A settled move is a whole file, so its
+    // index is already complete and the same probe simply confirms it is playable.
     if (Mp4BoxIndex.probe(media) is Moov.Impossible) {
         media.close()
         return null
     }
-    return ProgressiveMediaRegistry.put(row.id.value, media)
+    return ProgressiveMediaRegistry.put(match.transferId, media)
 }
 
 /**
- * The filesystem path behind [uri], or null when it is not a plain file.
+ * The filesystem path behind [uri], percent-decoded, or null when it is not a plain file.
  *
  * A receive's `localPath` is an absolute path today, but a `file:` URI form is accepted so a host
- * that normalises it later does not silently lose the feature. `content://` is refused on purpose:
- * `RandomAccessFile` cannot read through a `ContentResolver`.
+ * that normalises it later does not silently lose the feature. The same path can arrive as
+ * `/a b.mp4` or `/a%20b.mp4` depending on the layer that built it, so both are decoded before they
+ * are compared. `content://` is refused on purpose: `RandomAccessFile` cannot read through a
+ * `ContentResolver`.
  */
-private fun localFilePath(uri: String): String? {
+internal fun localFilePath(uri: String): String? {
     if (uri.isBlank()) return null
     val path = when {
         uri.startsWith("file://") -> uri.removePrefix("file://")
@@ -228,5 +381,12 @@ private fun localFilePath(uri: String): String? {
         uri.contains("://") -> return null
         else -> uri
     }
-    return path.takeIf { it.isNotBlank() && !it.contains("://") }
+    if (path.isBlank() || path.contains("://")) return null
+    return normalizeLocalPath(path)
+}
+
+/** Percent-decodes and slash-normalises a local path so two spellings of one file compare equal. */
+internal fun normalizeLocalPath(path: String): String {
+    val decoded = runCatching { Uri.decode(path) }.getOrNull() ?: path
+    return decoded.replace('\\', '/').trimEnd('/')
 }

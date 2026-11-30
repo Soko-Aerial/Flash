@@ -210,6 +210,22 @@ class Mp4BoxIndexTest {
     }
 
     @Test
+    fun `a short read that returns fewer bytes than asked is completed`() {
+        val ftyp = box("ftyp")
+        val moov = box("moov", ByteArray(8))
+        val fixture = Fixture(ftyp, moov)
+        // A reader that uses `RandomAccessFile`'s licence to return one byte at a time.
+        val oneByteAtATime: (Long, ByteArray, Int) -> Int = { offset, into, length ->
+            fixture.readAt(offset, into, minOf(length, 1))
+        }
+
+        assertEquals(
+            Moov.Ready(ftyp.size.toLong(), moov.size.toLong()),
+            Mp4BoxIndex.probe(oneByteAtATime, fixture.contiguous, fixture.total),
+        )
+    }
+
+    @Test
     fun `the media overload probes the growing file`() {
         val ftyp = box("ftyp")
         val moov = box("moov", ByteArray(8))

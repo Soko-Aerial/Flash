@@ -156,13 +156,32 @@ public object Mp4BoxIndex {
         }
     }
 
-    /** Reads exactly [count] bytes at [offset]; false on a short read. */
+    /**
+     * Reads exactly [count] bytes at [offset]; false on a short read.
+     *
+     * `RandomAccessFile.read` is allowed to return fewer bytes than asked for even when more are
+     * available, so one call is not enough: the box header must be assembled from as many reads as
+     * it takes, and only a real end of file (`-1`/`0`) may fail the walk. `readAt` always fills at
+     * index 0 by contract, hence the small staging buffer (a header is 8 or 16 bytes).
+     */
     private fun fill(
         readAt: (Long, ByteArray, Int) -> Int,
         offset: Long,
         into: ByteArray,
         count: Int,
-    ): Boolean = readAt(offset, into, count) == count
+    ): Boolean {
+        if (count <= 0) return true
+        val staging = ByteArray(count)
+        var done = 0
+        while (done < count) {
+            val read = readAt(offset + done, staging, count - done)
+            if (read <= 0) return false
+            val chunk = read.coerceAtMost(count - done)
+            staging.copyInto(into, done, 0, chunk)
+            done += chunk
+        }
+        return true
+    }
 
     private fun u32(bytes: ByteArray, at: Int): Long =
         ((bytes[at].toLong() and 0xFFL) shl 24) or

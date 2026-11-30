@@ -2260,9 +2260,12 @@ private fun FlashShell(
             }
         }
         // Task 4: a chunk-aware source for a video this device is still receiving, keyed by the
-        // partial file's path. Consulted twice — once for the file card's tap decision and once by
-        // the viewer for the page it opens — and the host caches one handle per transfer so the two
-        // calls share it instead of opening (and leaking) two descriptors.
+        // partial file's path. Consulted twice - once for the file card's tap decision and once by
+        // the viewer for the page it opens - and the host caches one handle per transfer so the two
+        // calls share it instead of opening (and leaking) two descriptors. The id-keyed form is
+        // authoritative: a viewer restored after a rotation still holds the partial path, while the
+        // row already points at the published final file. Both BLOCK on file I/O, so every caller
+        // invokes them from Dispatchers.IO.
         val progressiveVideoFor: (String) -> FlashProgressiveMedia? = remember {
             { uri ->
                 runCatching {
@@ -2270,10 +2273,23 @@ private fun FlashShell(
                 }.getOrNull()
             }
         }
+        val progressiveVideoForTransfer: (String) -> FlashProgressiveMedia? = remember {
+            { transferId ->
+                runCatching {
+                    progressiveMediaFor(
+                        context = toastContext,
+                        repo = DiscoveryEngineHolder.currentTransfers(),
+                        uri = "",
+                        transferId = transferId,
+                    )
+                }.getOrNull()
+            }
+        }
         conversationStateHolder.SaveableStateProvider(convKey) {
         FlashConversationScreen(
             state = conversationState,
             progressiveFor = progressiveVideoFor,
+            progressiveForTransfer = progressiveVideoForTransfer,
             chatWallpaper = chatWallpaper,
             chatWallpaperCustom = chatWallpaperCustom,
             onSetChatWallpaper = onSetChatWallpaper,
