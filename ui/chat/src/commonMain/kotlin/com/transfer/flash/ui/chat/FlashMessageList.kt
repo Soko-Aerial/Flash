@@ -80,6 +80,14 @@ fun FlashMessageList(
     onAlbumImageClick: (messages: List<FlashMessageUi>, index: Int) -> Unit = { _, _ -> },
     /** Task 7d (part two): a long press anywhere on an album row; the host opens actions for the newest photo. */
     onAlbumLongPress: (message: FlashMessageUi) -> Unit = {},
+    /**
+     * Task 7d (part two, F7): select or deselect **all** members of an album at once.
+     *
+     * The old path called the per-message toggle once per member, which emitted N state updates and
+     * left the set half-toggled if a recomposition landed mid-loop. A set-level callback is one
+     * update and cannot disagree with itself.
+     */
+    onSetAlbumSelected: (ids: List<String>, selected: Boolean) -> Unit = { _, _ -> },
     onFileClick: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     onAcceptOffer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     onDeclineOffer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
@@ -339,6 +347,7 @@ fun FlashMessageList(
     val currentOnImageClick by rememberUpdatedState(onImageClick)
     val currentOnAlbumImageClick by rememberUpdatedState(onAlbumImageClick)
     val currentOnAlbumLongPress by rememberUpdatedState(onAlbumLongPress)
+    val currentOnSetAlbumSelected by rememberUpdatedState(onSetAlbumSelected)
     val currentOnFileClick by rememberUpdatedState(onFileClick)
     val currentOnAcceptOffer by rememberUpdatedState(onAcceptOffer)
     val currentOnDeclineOffer by rememberUpdatedState(onDeclineOffer)
@@ -467,12 +476,15 @@ fun FlashMessageList(
                             currentOnOpenReactionDetails(albumMessage, reaction)
                         },
                         onToggleSelectionForAlbum = if (inSelectionMode) {
-                            { ids -> ids.forEach { id -> currentOnSelectToggle(id) } }
+                            { ids -> currentOnSetAlbumSelected(ids, ids.none { it in selectedMessageIds }) }
                         } else {
                             null
                         },
                         suppressSenderHeader = !showSenderHeaders,
                         senderAccent = senderAccent,
+                        isHighlighted = isHighlighted,
+                        viewportAnchor = viewportAnchor,
+                        layoutIndex = leadingListItemCount + layoutIndex,
                         modifier = rowModifier,
                     )
                 } else {

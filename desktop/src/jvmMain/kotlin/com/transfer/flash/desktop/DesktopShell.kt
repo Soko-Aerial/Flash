@@ -1149,6 +1149,7 @@ public fun DesktopShell(
                         chatListScroll = chatListScroll,
                         tabBottomInset = args.tabBottomInset,
                         scope = scope,
+                        snackbarHostState = snackbarHostState,
                         onOpenConversation = { id ->
                             selectedChatConversationId = id
                             args.chatRepository.openConversation(id)
@@ -2740,6 +2741,7 @@ private fun DesktopChatListPane(
     chatListScroll: androidx.compose.foundation.lazy.LazyListState,
     tabBottomInset: androidx.compose.ui.unit.Dp,
     scope: kotlinx.coroutines.CoroutineScope,
+    snackbarHostState: androidx.compose.material3.SnackbarHostState,
     onOpenConversation: (String) -> Unit,
     onOpenSearchHit: (String, String) -> Unit,
     onSelectNearbyTab: () -> Unit,
@@ -2898,7 +2900,18 @@ private fun DesktopChatListPane(
         selectedFolderId = selectedChatFolderId,
         onSelectFolder = { folderId -> selectedChatFolderId = folderId },
         onFoldersChanged = { next ->
-            engine.updateSettings { it.copy(chatFolders = FlashChatFolderCodec.encode(next)) }
+            // F7: never persist a silently truncated folder list.
+            val encoded = FlashChatFolderCodec.encodeOrNull(next)
+            if (encoded == null) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Too many chats in folders to save",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            } else {
+                engine.updateSettings { it.copy(chatFolders = encoded) }
+            }
         },
         modifier = Modifier.fillMaxSize(),
         listState = chatListScroll,

@@ -25,6 +25,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -179,6 +180,9 @@ fun FlashChatListScreen(
     // screen, so a host that does not store the selection cannot desynchronise it.
     var selectedFolderIdState by rememberSaveable { mutableStateOf(selectedFolderId) }
     var showFoldersSheet by rememberSaveable { mutableStateOf(false) }
+    // F7: the folder whose "Choose chats" was pressed from the empty state, so the sheet opens
+    // directly in its chooser instead of on the folder list.
+    var pendingChoosingFolderId by rememberSaveable { mutableStateOf<String?>(null) }
 
     FlashBackHandler(enabled = viewingArchived) {
         // This handler is composed after the host's search handler and so wins: close an open search first, otherwise Back
@@ -188,12 +192,24 @@ fun FlashChatListScreen(
 
     val activeItems = if (viewingArchived) state.archivedItems else state.items
     // Task 7c: the folder filter is applied to the archive-swapped list, so it composes with search
-    // and with the archive view instead of replacing either. `null` resolves to All.
+    // instead of replacing it. `null` resolves to All.
     val selectedFolder = remember(folders, selectedFolderIdState) {
         FlashChatFolderMath.resolve(folders, selectedFolderIdState)
     }
-    val visibleItems = remember(activeItems, selectedFolder) {
-        FlashChatFolderMath.filter(activeItems, selectedFolder)
+    // F7: the archive is its own view, never a folder. Before, opening the archive with a folder
+    // selected filtered the archived chats by that folder (usually to nothing) and the archived row
+    // stayed visible underneath, so "Archived" looked empty.
+    val effectiveFolder = if (viewingArchived) null else selectedFolder
+    val visibleItems = remember(activeItems, effectiveFolder) {
+        FlashChatFolderMath.filter(activeItems, effectiveFolder)
+    }
+    // F7: a selected folder that no longer exists (deleted on another pane or by another session)
+    // must reset the stored selection, not keep pointing at an id that may be reused later.
+    LaunchedEffect(selectedFolderIdState, folders) {
+        if (selectedFolderIdState != null && selectedFolder == null) {
+            selectedFolderIdState = null
+            onSelectFolder?.invoke(null)
+        }
     }
     val selectedItems = remember(activeItems, state.selectedIds) {
         activeItems.filter { it.id in state.selectedIds }
@@ -212,10 +228,16 @@ fun FlashChatListScreen(
     // "Search archived chats" must stay inside the archive, and a selected folder must scope body
     // and file hits too: the repository's hits cover every chat, so a folder search would otherwise
     // show (and deep-link into) a chat the filter excludes.
-    val visibleSearchResults = remember(searchResults, viewingArchived, state.archivedItems, visibleItems) {
+    val visibleSearchResults = remember(
+        searchResults,
+        viewingArchived,
+        state.archivedItems,
+        visibleItems,
+        effectiveFolder,
+    ) {
         val allowedIds = when {
             viewingArchived -> state.archivedItems.mapTo(HashSet()) { it.id }
-            selectedFolder != null -> visibleItems.mapTo(HashSet()) { it.id }
+            effectiveFolder != null -> visibleItems.mapTo(HashSet()) { it.id }
             else -> null
         }
         if (allowedIds == null) {
@@ -241,8 +263,8 @@ fun FlashChatListScreen(
     // Task 7c: a filter that matches nothing is not a new install. When any folder is selected the
     // first-run panel is suppressed and the folder's own empty state is shown instead.
     val showEmptyState = !isLoading && errorMessage == null && activeItems.isEmpty() &&
-        !isSearching && !showPending && selectedFolder == null
-    val showFolderEmpty = selectedFolder != null && visibleItems.isEmpty() && !isSearching && !showPending
+        !isSearching && !showPending && effectiveFolder == null
+    val showFolderEmpty = effectiveFolder != null && visibleItems.isEmpty() && !isSearching && !showPending
 
     Scaffold(
         modifier = modifier,
@@ -342,15 +364,16 @@ fun FlashChatListScreen(
                     ) {
                         // Task 7c: the folder filter bar is the first row of the list, and only in the
                         // inbox — search owns the top bar and the archive has its own top bar, so the
-                        // bar must not appear in either.
-                        if (onSelectFolder != null && !viewingArchived && !isSearching) {
+                        // bar must not appear in either. F7: it also hides during multi-select, where a
+                        // stray tap would change the filter under the selection.
+                        if (onSelectFolder != null && !viewingArchived && !isSearching && !state.selectionMode) {
                             item(key = "flash-chat-folder-bar", contentType = "folder_bar") {
                                 FlashChatFolderBar(
                                     items = activeItems,
                                     folders = folders,
                                     // The resolved folder, not the raw state: after deleting the
                                     // selected folder, the bar must highlight All again.
-                                    selectedId = selectedFolder?.id,
+                                    selectedId = effectiveFolder?.id,
                                     onSelect = { folderId ->
                                         selectedFolderIdState = folderId
                                         onSelectFolder?.invoke(folderId)
@@ -466,7 +489,9 @@ fun FlashChatListScreen(
                                     )
                                 }
                             }
-                            if (!viewingArchived && state.archivedItems.isNotEmpty() && !isSearching) {
+                            if (!viewingArchived && state.archivedItems.isNotEmpty() && !isSearching &&
+                                effectiveFolder == null
+                            ) {
                                 item(key = "flash-archived-chats-row") {
                                     val unreadArchived = remember(state.archivedItems) {
                                         state.archivedItems.sumOf { it.unreadCount }
@@ -481,11 +506,16 @@ fun FlashChatListScreen(
                             // Task 7c: the selected filter has nothing to show. An honest small empty
                             // state replaces the first-run panel, which would wrongly offer "Find
                             // devices" to someone who already has conversations.
-                            selectedFolder?.takeIf { showFolderEmpty }?.let { folderForEmptyState ->
+                            effectiveFolder?.takeIf { showFolderEmpty }?.let { folderForEmptyState ->
                                 item(key = "flash-chat-folder-empty", contentType = "folder_empty") {
                                     FlashChatFolderEmptyState(
                                         folder = folderForEmptyState,
-                                        onChooseChats = onFoldersChanged?.let { { showFoldersSheet = true } },
+                                        onChooseChats = onFoldersChanged?.let {
+                                            {
+                                                pendingChoosingFolderId = folderForEmptyState.id
+                                                showFoldersSheet = true
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -616,9 +646,14 @@ fun FlashChatListScreen(
     if (showFoldersSheet && foldersChanged != null) {
         FlashChatFoldersSheet(
             folders = folders,
-            // The chooser may offer an archived chat too, so a folder is not limited to the inbox.
-            items = state.items + state.archivedItems,
-            onDismiss = { showFoldersSheet = false },
+            // F7: folders are inbox-only (the list filters the inbox), so the chooser must not offer
+            // archived chats that could never appear in the folder. Their stored ids are ignored.
+            items = state.items,
+            initialChoosingFolderId = pendingChoosingFolderId,
+            onDismiss = {
+                showFoldersSheet = false
+                pendingChoosingFolderId = null
+            },
             onFoldersChanged = foldersChanged,
         )
     }

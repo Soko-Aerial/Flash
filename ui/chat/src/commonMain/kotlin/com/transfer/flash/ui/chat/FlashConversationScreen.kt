@@ -1284,6 +1284,15 @@ fun FlashConversationScreen(
                         selectedMessageIds + id
                     }
                 },
+                onSetAlbumSelected = { ids, selected ->
+                    // One state update for the whole album: the old per-id loop emitted N updates and
+                    // could leave a half-selected mosaic if a recomposition landed mid-loop.
+                    selectedMessageIds = if (selected) {
+                        selectedMessageIds + ids
+                    } else {
+                        selectedMessageIds - ids.toSet()
+                    }
+                },
                 onToggleReaction = { messageId, emoji ->
                     localMessages = toggleMessageReaction(localMessages, messageId, emoji)
                     onToggleReaction(messageId, emoji)
@@ -1465,6 +1474,16 @@ fun FlashConversationScreen(
 
     // UI-007 / UI-008 Immersive Message Focus Overlay & Context Menu (in-screen, not a Dialog)
     focusedMessage?.let { msg ->
+        // F7: selecting an album from its focus overlay selects every member, not just the photo
+        // that was long-pressed. Resolved from the live rows so a deleted head photo is handled.
+        val focusedAlbumMemberIds = remember(msg.id, localMessages) {
+            FlashAlbumMath.buildRows(localMessages)
+                .firstOrNull { row -> row.messages.any { it.id == msg.id } }
+                ?.takeIf { it.isAlbum }
+                ?.messages
+                ?.map { it.id }
+                .orEmpty()
+        }
         FlashMessageFocusOverlay(
             message = localMessages.firstOrNull { it.id == msg.id } ?: msg,
             onDismiss = { focusedMessage = null },
@@ -1507,7 +1526,7 @@ fun FlashConversationScreen(
                 focusedMessage = null
             },
             onSelectMultiple = {
-                selectedMessageIds = setOf(msg.id)
+                selectedMessageIds = (focusedAlbumMemberIds.ifEmpty { listOf(msg.id) }).toSet()
             },
             onPin = { setPinned(msg.id, !FlashPinnedMessageMath.isPinnedIn(msg.id, pinnedMessageIds)) },
             isPinned = FlashPinnedMessageMath.isPinnedIn(msg.id, pinnedMessageIds),

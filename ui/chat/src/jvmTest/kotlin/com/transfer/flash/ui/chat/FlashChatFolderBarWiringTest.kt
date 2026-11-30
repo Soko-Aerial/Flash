@@ -35,8 +35,8 @@ class FlashChatFolderBarWiringTest {
     fun `the folder bar is hidden while searching and in the archive`() {
         val screen = stripComments(uiChatFile("chat/FlashChatListScreen.kt").readText())
         assertTrue(
-            screen.contains("onSelectFolder != null && !viewingArchived && !isSearching"),
-            "The folder bar must render only in the inbox: not while searching, not in the archive",
+            screen.contains("onSelectFolder != null && !viewingArchived && !isSearching && !state.selectionMode"),
+            "The folder bar must render only in the inbox, not while searching, not in the archive and not during selection",
         )
         // And it is the first row of the list, above the pending-join rows.
         val barIndex = screen.indexOf("\"flash-chat-folder-bar\"")
@@ -47,7 +47,7 @@ class FlashChatFolderBarWiringTest {
     @Test
     fun `the folder filter is applied before the rows are chosen`() {
         val screen = stripComments(uiChatFile("chat/FlashChatListScreen.kt").readText())
-        assertTrue(screen.contains("FlashChatFolderMath.filter(activeItems, selectedFolder)"))
+        assertTrue(screen.contains("FlashChatFolderMath.filter(activeItems, effectiveFolder)"))
         assertTrue(screen.contains("FlashChatListSearchMath.filterChats(visibleItems,"))
         assertTrue(
             screen.contains("FlashChatListSearchMath.filterChats(visibleItems, searchQuery, colleagueMatchIds = colleagueMatchIds)"),
@@ -55,7 +55,12 @@ class FlashChatFolderBarWiringTest {
         // The archive swap must still come first, or a folder would be applied to the wrong list.
         assertTrue(
             screen.indexOf("val activeItems = if (viewingArchived) state.archivedItems else state.items") <
-                screen.indexOf("FlashChatFolderMath.filter(activeItems, selectedFolder)"),
+                screen.indexOf("FlashChatFolderMath.filter(activeItems, effectiveFolder)"),
+        )
+        // F7: the archive view itself is never filtered by a folder.
+        assertTrue(
+            screen.contains("val effectiveFolder = if (viewingArchived) null else selectedFolder"),
+            "opening the archive must drop the folder filter",
         )
     }
 

@@ -24,8 +24,13 @@ package com.transfer.flash.ui.chat
 public object FlashChatFolderCodec {
 
     /** A whole stored value larger than this many characters is treated as garbage (a local
-     *  preference, not a trust boundary; it is compared as characters, not UTF-8 bytes). */
-    public const val MAX_BYTES: Int = 8192
+     *  preference, not a trust boundary; it is compared as characters, not UTF-8 bytes).
+     *
+     *  F7: raised from 8 KiB, which twenty folders of two hundred chats could silently exceed —
+     *  [encode] stopped early and dropped whole folders with no feedback. [encodeOrNull] is the
+     *  saving path so a too-large document is refused instead of truncated.
+     */
+    public const val MAX_BYTES: Int = 65_536
 
     private const val RECORD_SEPARATOR: Char = ';'
     private const val FIELD_SEPARATOR: Char = '|'
@@ -58,6 +63,31 @@ public object FlashChatFolderCodec {
             if (!seen.add(folder.id)) continue
             val record = encodeRecord(folder)
             if (out.length + record.length + 1 > MAX_BYTES) break
+            if (out.isNotEmpty()) out.append(RECORD_SEPARATOR)
+            out.append(record)
+            written++
+        }
+        return out.toString()
+    }
+
+    /**
+     * The stored form of [folders], or null when the whole document would exceed [MAX_BYTES].
+     *
+     * This is the saving path: a host must never persist a silently truncated list, because the
+     * folders that were dropped look like they were deleted. [encode] keeps its total behaviour for
+     * callers that only need a bounded string (tests, previews).
+     */
+    public fun encodeOrNull(folders: List<FlashChatFolder>): String? {
+        if (folders.isEmpty()) return ""
+        val out = StringBuilder()
+        val seen = HashSet<String>()
+        var written = 0
+        for (folder in folders) {
+            if (written >= FlashChatFolderMath.MAX_FOLDERS) break
+            if (!isEncodable(folder)) continue
+            if (!seen.add(folder.id)) continue
+            val record = encodeRecord(folder)
+            if (out.length + record.length + 1 > MAX_BYTES) return null
             if (out.isNotEmpty()) out.append(RECORD_SEPARATOR)
             out.append(record)
             written++

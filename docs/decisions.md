@@ -8911,10 +8911,37 @@ Device checks: `P1W2-THEME-04..05`.
 
 2026-11-30. Built-in All/Unread/Direct/Groups are implicit; custom folders store a name and included conversation ids as an escaped, capped, validated string in the host preference store (no Room, no repository change). Filtering happens after the archive swap and before search, and body/file search hits are intersected with the active folder so a folder search cannot show or deep-link to an excluded chat. Muted chats remain in Unread. Reorder is up/down in a management sheet, not drag: it is fully testable and avoids pointer-input risk on a hot screen. Device checks: `P1W2-FOLDER-01..02`.
 
+**Amendment 2026-11-30 (F7).** Eight defects were fixed:
+
+1. The archive is never filtered by a folder (`effectiveFolder = if (viewingArchived) null else selectedFolder`) and the "Archived" row is hidden while a folder is active, so opening the archive no longer shows an empty, doubly-filtered list.
+2. A selected folder that no longer exists resets the stored selection (`LaunchedEffect` on the resolved folder) instead of keeping an id that a later folder could reuse.
+3. The management sheet can Rename a folder (same name field and `isValidName`, plus a case-insensitive duplicate check) and toggle "Show in bar", which the model already stored but no UI wrote.
+4. Folder writes are serialized (an Android `Mutex`; Desktop's `updateSettings` is already ordered) and the sheet ignores the host echo of its own commit, so a stale earlier emission cannot rewrite a newer draft.
+5. `visibleSearchResults` is keyed on the effective folder, so a folder search cannot keep an All-scoped result set.
+6. The chooser offers the inbox only (folders are inbox-only) and the row count counts chats that actually exist, so an archived id cannot inflate it.
+7. The stored cap is 64 KiB (it was 8 KiB, which twenty folders of two hundred chats could exceed) and `encodeOrNull` refuses an oversized document; the hosts show a message instead of silently dropping folders.
+8. The bar hides during multi-select, the empty state's "Choose chats" opens that folder's chooser directly, `FlashChatFolder` is `@Immutable`, and `unreadCount` is one allocation-free pass per chip.
+
+Device checks: `P1W2-FOLDER-03..04`.
+
 ## ADR-377 — Gradient wallpapers and the outgoing bubble wash are opt-in and gated
 
 2026-11-30. Presets may declare four stops per theme plus a pattern; the ground stays the first stop (Scaffold/overscroll contract), Custom keeps its exact lerp, and ultraLowUi keeps the flat ground. An eligible outgoing bubble (mine, HIGH tier: not minimalChrome, not ultraLowUi) may carry a subtle viewport-anchored vertical wash derived from the outgoing fill and the accent; the fraction is read only inside a draw cache, the outline is cached per size, the selection tint remains a layer on top, and the accent mix is capped so message and timestamp text keep their contrast. This extends the ADR-355 conversation language rather than replacing it. Device checks: `P1W2-WALL-01`, `P1W2-BUBGRAD-01`.
 
+**Amendment 2026-11-30 (F7).** The bubble wash is now a `Brush.verticalGradient` (the diagonal `linearGradient` read as a stripe that shifted as the list scrolled), and `Modifier.flashChatWallpaper` uses `drawWithCache`, so the gradient Brush and the dot grid are built once per viewport size instead of on every frame. The pattern layer is split out (`drawChatWallpaperPattern`) so the cached modifier can reuse a prebuilt brush and dot list. Device checks: `P1W2-WALL-02`, `P1W2-BUBGRAD-02`.
+
 ## ADR-378 — Album rows are keyed by a message id and attribute to the newest photo
 
 2026-11-30. Consecutive same-sender photos within sixty seconds, with no caption, reply, file, voice note, call event, radio note, day separator, failed or pending status, fold into one row of at most four. The row key is the first member's message id so DT-05 anchors, paging and jump-to-message keep resolving to the row that holds the target; paging and anchor restore count rows. `FlashMessageUi.sentAtMs` is a trailing defaulted field copied from the entity (no wire/Room change); zero means unknown and never folds. One reaction dock and the timestamp attribute to the newest member (the representative), because aggregation has no message id to act on; the sender header comes from the first member. The viewer opens with every member. Device checks: `P1W2-ALBUM-01..03`.
+
+**Amendment 2026-11-30 (F7).** Seven defects were fixed:
+
+1. Selection mode toggles the whole album in **one** state update (`onSetAlbumSelected(ids, selected)`) instead of calling the per-message toggle once per member; "Select multiple" from an album's focus overlay selects every member, resolved from the live rows.
+2. A photo that starts a calendar day can start an album: `isAlbumEligible` no longer rejects `daySeparator`, while `canJoin` still refuses a later member that starts a new day, so the row carries the separator and the day label renders above a mosaic.
+3. Reactions from every member are merged into the one dock (count, self flag and reactors combined); toggling or opening details targets the member that actually carries the emoji, not always the representative.
+4. The album has the bubble's Desktop secondary-press (right-click) handler.
+5. The album receives `isHighlighted` and renders the same 0.24f tint and 1.5 dp border as a bubble, including `stateDescription = "Selected"`.
+6. `FlashImageGrid` reports the long-pressed tile index, so Reply/Pin/Message Info act on the pressed photo.
+7. `FlashMessageUi.senderId` is projected from the entity and `canJoin` compares it when both sides carry one, so two people with the same display name never fold. An outgoing album renders `FlashDeliveryStatusIcon` beside its timestamp, and the row takes `viewportAnchor`/`layoutIndex` for the outgoing wash.
+
+Device checks: `P1W2-ALBUM-04..05`.

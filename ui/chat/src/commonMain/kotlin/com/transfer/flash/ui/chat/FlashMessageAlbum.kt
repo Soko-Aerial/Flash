@@ -19,7 +19,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -72,6 +80,12 @@ public fun FlashMessageAlbumRow(
      * is one selectable thing to the reader. Null (the default) leaves the album unselectable.
      */
     onToggleSelectionForAlbum: ((List<String>) -> Unit)? = null,
+    /** F7: the search/jump highlight, rendered with the same tint and border as a normal bubble. */
+    isHighlighted: Boolean = false,
+    /** F7: this row's viewport position, so the outgoing wash matches a normal bubble's. */
+    viewportAnchor: FlashViewportAnchor? = null,
+    /** F7: this row's lazy-list index for [viewportAnchor]. -1 means "no index". */
+    layoutIndex: Int = -1,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -83,6 +97,35 @@ public fun FlashMessageAlbumRow(
     val currentMessages by rememberUpdatedState(row.messages)
     val currentRepresentative by rememberUpdatedState(row.representative)
     val memberIds = row.messages.map { it.id }
+    // F7: reactions from every member are merged into the one dock. Showing only the newest photo's
+    // reactions silently hid an earlier photo's — and reacting to a merged emoji must edit the photo
+    // that actually carries it, not the representative.
+    val mergedReactions: List<FlashReaction> = androidx.compose.runtime.remember(row.messages) {
+        val byEmoji = LinkedHashMap<String, FlashReaction>()
+        for (member in row.messages) {
+            for (reaction in member.reactions) {
+                val previous = byEmoji[reaction.emoji]
+                byEmoji[reaction.emoji] = if (previous == null) {
+                    reaction
+                } else {
+                    previous.copy(
+                        count = previous.count + reaction.count,
+                        isSelfReacted = previous.isSelfReacted || reaction.isSelfReacted,
+                        reactorIds = (previous.reactorIds + reaction.reactorIds).distinct(),
+                    )
+                }
+            }
+        }
+        byEmoji.values.toList()
+    }
+    val reactionOwner: (String?) -> FlashMessageUi = { emoji ->
+        if (emoji == null) {
+            row.representative
+        } else {
+            row.messages.firstOrNull { member -> member.reactions.any { it.emoji == emoji } }
+                ?: row.representative
+        }
+    }
     // Safe-call form so nothing below depends on a smart cast across a lambda boundary.
     val toggleMembers: () -> Unit = { onToggleSelectionForAlbum?.invoke(memberIds) }
 
@@ -93,12 +136,52 @@ public fun FlashMessageAlbumRow(
             onImageClick(currentMessages, index)
         }
     }
-    val imageLongPress: () -> Unit = {
+    val imageLongPress: (Int) -> Unit = { index ->
         haptics(FlashHaptic.Confirm)
-        onLongPress(currentRepresentative)
+        // F7: the photo that was actually pressed, not always the newest member.
+        onLongPress(currentMessages.getOrNull(index) ?: currentRepresentative)
     }
 
     val background = if (row.isMine) colors.chatBgOutgoing else colors.chatBgIncoming
+    // Same highlight language as FlashMessageBubble: 0.24f for a jump/search highlight, 0.12f for a
+    // selection, composited over the base fill so an incoming album keeps its bubble colour.
+    val selectionTint = when {
+        isHighlighted -> colors.accentPrimary.copy(alpha = 0.24f)
+        selected -> colors.accentPrimary.copy(alpha = 0.12f)
+        else -> null
+    }
+    val surfaceBackground = selectionTint?.compositeOver(background) ?: background
+    val shape = FlashShapes.bubbleGrouped
+    val isDark = FlashTheme.isDark
+    val gradientEnabled = FlashBubbleGradientMath.enabled(
+        isMine = row.isMine,
+        minimalChrome = FlashTheme.minimalChrome,
+        ultraLowUi = FlashTheme.ultraLowUi,
+    )
+    val surfaceModifier = if (gradientEnabled) {
+        Modifier
+            .drawWithCache {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                onDrawBehind {
+                    val fraction = viewportAnchor?.centreFraction(layoutIndex) ?: 0.5f
+                    drawOutline(
+                        outline = outline,
+                        brush = Brush.verticalGradient(
+                            FlashBubbleGradientMath.stops(colors, isDark, fraction),
+                        ),
+                    )
+                }
+            }
+            .then(
+                if (selectionTint != null) {
+                    Modifier.background(selectionTint, shape)
+                } else {
+                    Modifier
+                },
+            )
+    } else {
+        Modifier.background(surfaceBackground, shape)
+    }
     // Same group-delivery shorthand the bubble uses; null for a direct chat or a received message.
     val deliveryLabel = if (row.isMine) {
         groupDeliveryLabel(row.representative.deliveredTo, row.representative.deliveredTotal)
@@ -106,11 +189,11 @@ public fun FlashMessageAlbumRow(
         null
     }
     val borderModifier = when {
-        selected -> Modifier.border(1.5.dp, colors.accentPrimary, FlashShapes.bubbleGrouped)
+        isHighlighted || selected -> Modifier.border(1.5.dp, colors.accentPrimary, shape)
         !row.isMine -> Modifier.border(
             FlashDimensions.borderHairline,
             colors.chatBorderIncoming,
-            FlashShapes.bubbleGrouped,
+            shape,
         )
         else -> Modifier
     }
@@ -139,12 +222,32 @@ public fun FlashMessageAlbumRow(
         Box(
             modifier = Modifier
                 .albumBubbleWidthCap()
-                .background(background, FlashShapes.bubbleGrouped)
+                .then(surfaceModifier)
                 .then(borderModifier)
+                .then(
+                    if (isDesktopChatPlatform) {
+                        Modifier.pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    if (event.type == PointerEventType.Press &&
+                                        event.buttons.isSecondaryPressed
+                                    ) {
+                                        event.changes.forEach { it.consume() }
+                                        haptics(FlashHaptic.Confirm)
+                                        onLongPress(currentRepresentative)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .then(selectionModifier)
                 .semantics {
                     contentDescription = albumRowContentDescription(row)
-                    if (selected) stateDescription = "Selected"
+                    if (selected || isHighlighted) stateDescription = "Selected"
                 },
         ) {
             Column(
@@ -159,7 +262,8 @@ public fun FlashMessageAlbumRow(
                     images = row.images,
                     isMine = row.isMine,
                     onImageClick = imageClick,
-                    onLongPress = imageLongPress,
+                    onLongPress = { imageLongPress(row.images.lastIndex) },
+                    onImageLongPress = imageLongPress,
                 )
                 Row(
                     modifier = Modifier
@@ -183,6 +287,15 @@ public fun FlashMessageAlbumRow(
                                 },
                         )
                     }
+                    if (row.isMine) {
+                        // F7: an outgoing album carries the same delivery state as a normal bubble.
+                        FlashDeliveryStatusIcon(
+                            status = row.representative.deliveryStatus
+                                ?: com.transfer.flash.core.messaging.model.FlashMessageStatus.Read,
+                            onRetry = null,
+                        )
+                        Spacer(modifier = Modifier.width(FlashSpacing.space4))
+                    }
                     FlashText(
                         text = row.representative.timeLabel,
                         style = typography.numericDefault.copy(
@@ -205,13 +318,13 @@ public fun FlashMessageAlbumRow(
             }
         }
 
-        // One reaction dock for the whole album, attributed to the newest photo (see the KDoc above).
-        if (row.representative.reactions.isNotEmpty()) {
+        // One reaction dock for the whole album, merged across its members (F7).
+        if (mergedReactions.isNotEmpty()) {
             FlashReactionsDock(
-                reactions = row.representative.reactions,
+                reactions = mergedReactions,
                 outgoing = row.isMine,
-                onToggleReaction = { emoji -> onToggleReaction(row.representative.id, emoji) },
-                onLongClickReaction = { reaction -> onOpenReactionDetails(row.representative, reaction) },
+                onToggleReaction = { emoji -> onToggleReaction(reactionOwner(emoji).id, emoji) },
+                onLongClickReaction = { reaction -> onOpenReactionDetails(reactionOwner(reaction.emoji), reaction) },
                 onOverflowClick = { onOpenReactionDetails(row.representative, null) },
                 modifier = Modifier.padding(top = FlashSpacing.space4),
             )

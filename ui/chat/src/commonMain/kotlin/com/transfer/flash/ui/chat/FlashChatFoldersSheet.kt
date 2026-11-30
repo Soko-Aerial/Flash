@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,26 +62,42 @@ import com.transfer.flash.ui.theme.FlashTheme
 @Composable
 public fun FlashChatFoldersSheet(
     folders: List<FlashChatFolder>,
-    /** Every conversation the chooser may offer: the inbox plus the archive. */
+    /** Every conversation the chooser may offer: the inbox (folders are inbox-only). */
     items: List<FlashChatListItemUi>,
     onDismiss: () -> Unit,
     onFoldersChanged: (List<FlashChatFolder>) -> Unit,
     modifier: Modifier = Modifier,
+    /** F7: open straight into this folder's chooser (the empty state's "Choose chats"). */
+    initialChoosingFolderId: String? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
 
-    // Local draft: a tap is reflected immediately, then persisted through the host. Re-seeded when
-    // the host hands back a different list (e.g. a folder deleted from another pane).
-    var draft by remember(folders) { mutableStateOf(folders) }
+    // Local draft: a tap is reflected immediately, then persisted through the host. F7: the host's
+    // echo of our own write must not clobber a newer local edit, so only a list we did not just
+    // commit re-seeds the draft.
+    var draft by remember { mutableStateOf(folders) }
+    var lastCommitted by remember { mutableStateOf(folders) }
+    LaunchedEffect(folders) {
+        if (folders != lastCommitted) {
+            draft = folders
+            lastCommitted = folders
+        }
+    }
     var showNewFolder by rememberSaveable { mutableStateOf(false) }
-    var choosingFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var choosingFolderId by rememberSaveable { mutableStateOf<String?>(initialChoosingFolderId) }
+    LaunchedEffect(initialChoosingFolderId) {
+        if (initialChoosingFolderId != null) choosingFolderId = initialChoosingFolderId
+    }
+    var renamingFolderId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val customFolders = FlashChatFolderMath.customFolders(draft)
     val chats = remember(items) { items.distinctBy { it.id } }
+    val chatIds = remember(chats) { chats.mapTo(HashSet()) { it.id } }
 
     fun commit(next: List<FlashChatFolder>) {
         draft = next
+        lastCommitted = next
         onFoldersChanged(next)
     }
 
@@ -140,12 +157,24 @@ public fun FlashChatFoldersSheet(
                 customFolders.forEachIndexed { index, folder ->
                     FlashChatFolderRow(
                         folder = folder,
+                        memberCount = folder.includeIds.count { it in chatIds },
                         canMoveUp = index > 0,
                         canMoveDown = index < customFolders.lastIndex,
                         onMoveUp = { commit(FlashChatFolderMath.moveUp(draft, folder.id)) },
                         onMoveDown = { commit(FlashChatFolderMath.moveDown(draft, folder.id)) },
+                        onRename = { renamingFolderId = folder.id },
+                        onShowInTabBarChanged = { visible ->
+                            commit(
+                                draft.map {
+                                    if (it.id == folder.id) it.copy(showInTabBar = visible) else it
+                                },
+                            )
+                        },
                         onChooseChats = { choosingFolderId = folder.id },
-                        onDelete = { commit(draft.filterNot { it.id == folder.id }) },
+                        onDelete = {
+                            commit(draft.filterNot { it.id == folder.id })
+                            if (choosingFolderId == folder.id) choosingFolderId = null
+                        },
                     )
                     HorizontalDivider(
                         thickness = FlashDimensions.borderHairline,
@@ -237,6 +266,68 @@ public fun FlashChatFoldersSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showNewFolder = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    val renamingFolder = renamingFolderId?.let { id -> draft.firstOrNull { it.id == id } }
+    if (renamingFolder != null) {
+        var name by remember(renamingFolder.id, renamingFolder.name) {
+            mutableStateOf(renamingFolder.name)
+        }
+        val trimmed = name.trim()
+        // F7: a rename must not collide with another folder's name (case-insensitive), because the
+        // bar and the sheet are navigated by name.
+        val duplicate = draft.any { it.id != renamingFolder.id && it.name.equals(trimmed, ignoreCase = true) }
+        val valid = FlashChatFolderMath.isValidName(trimmed) && !duplicate
+        FlashConfirmHost(
+            onDismiss = { renamingFolderId = null },
+            containerColor = colors.backgroundSurface,
+            title = {
+                FlashText(
+                    text = "Rename folder",
+                    style = typography.headingMedium,
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
+                    FlashChatFolderNameField(
+                        value = name,
+                        onValueChange = { name = it },
+                        isError = !valid,
+                    )
+                    FlashText(
+                        text = when {
+                            duplicate -> "Another folder already has that name."
+                            valid -> "Up to ${FlashChatFolderMath.MAX_NAME_LENGTH} characters."
+                            else -> "Use 1 to ${FlashChatFolderMath.MAX_NAME_LENGTH} characters, with no control or invisible characters."
+                        },
+                        style = typography.metadataDefault,
+                        color = if (valid) colors.textTertiary else colors.textError,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid,
+                    onClick = {
+                        if (!valid) return@TextButton
+                        commit(
+                            draft.map {
+                                if (it.id == renamingFolder.id) it.copy(name = trimmed) else it
+                            },
+                        )
+                        renamingFolderId = null
+                    },
+                ) {
+                    Text("Save", color = if (valid) colors.accentPrimary else colors.textTertiary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingFolderId = null }) {
                     Text("Cancel", color = colors.textSecondary)
                 }
             },
@@ -343,14 +434,17 @@ public fun FlashChatFoldersSheet(
     }
 }
 
-/** One managed folder: name, how many chats it holds, reorder, choose-chats and delete. */
+/** One managed folder: name, how many chats it holds, reorder, rename, tab visibility, choose-chats and delete. */
 @Composable
 private fun FlashChatFolderRow(
     folder: FlashChatFolder,
+    memberCount: Int,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onRename: () -> Unit,
+    onShowInTabBarChanged: (Boolean) -> Unit,
     onChooseChats: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -370,7 +464,7 @@ private fun FlashChatFolderRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 FlashText(
-                    text = chatCountLabel(folder.includeIds.size),
+                    text = chatCountLabel(memberCount),
                     style = typography.metadataDefault,
                     color = colors.textSecondary,
                 )
@@ -402,6 +496,15 @@ private fun FlashChatFolderRow(
         ) {
             TextButton(onClick = onChooseChats) {
                 Text("Choose chats", color = colors.accentPrimary)
+            }
+            TextButton(onClick = onRename) {
+                Text("Rename", color = colors.accentPrimary)
+            }
+            TextButton(onClick = { onShowInTabBarChanged(!folder.showInTabBar) }) {
+                Text(
+                    text = if (folder.showInTabBar) "Hide from bar" else "Show in bar",
+                    color = colors.textSecondary,
+                )
             }
         }
     }

@@ -104,18 +104,18 @@ class FlashAlbumWiringSourceTest {
     }
 
     @Test
-    fun `the album surface reuses the image grid and one reaction dock targeting the newest photo`() {
+    fun `the album surface reuses the image grid and one merged reaction dock`() {
         val album = stripComments(uiChatFile("chat/FlashMessageAlbum.kt").readText())
 
         assertTrue(album.contains("FlashImageGrid("), "the mosaic must reuse FlashImageGrid")
         assertTrue(album.contains("FlashReactionsDock("), "the album must reuse FlashReactionsDock")
         assertTrue(
-            album.contains("onToggleReaction(row.representative.id, emoji)"),
-            "a reaction must be attributed to the representative (newest) message id",
+            album.contains("reactionOwner(emoji)"),
+            "F7: a reaction must be attributed to the member that actually carries the emoji",
         )
         assertTrue(
-            album.contains("onOpenReactionDetails(row.representative"),
-            "the reaction details sheet must open on the representative message",
+            album.contains("reactionOwner(reaction.emoji)"),
+            "F7: the details sheet must open on the member carrying that reaction",
         )
         assertTrue(
             album.contains("onImageClick(currentMessages, index)"),
@@ -124,6 +124,10 @@ class FlashAlbumWiringSourceTest {
         assertTrue(
             album.contains("onToggleSelectionForAlbum?.invoke(memberIds)"),
             "selection mode must toggle the whole album at once",
+        )
+        assertTrue(
+            album.contains("onImageLongPress = imageLongPress"),
+            "F7: a long press must name the tile that was pressed",
         )
         assertTrue(album.contains("albumRowContentDescription(row)"), "the surface must be announced as an album")
         assertFalse(album.contains("BoxWithConstraints"), "albums must not add a subcomposition to the hot list")

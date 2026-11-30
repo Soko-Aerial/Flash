@@ -18120,3 +18120,51 @@ Behavioural tests: `FlashThemePresetMathTest` (extreme raw accents, report, buil
 ### Status
 
 RESOLVED for the code and automated gate. Native acceptance remains `P1W2-THEME-04..05` and `P1W2-ACCENT-03` in `docs/testing/TEST-BACKLOG.md`.
+
+## ERROR-1063 - Folder archive leak, album selection loop, and a diagonal bubble wash
+
+### Date and area
+
+2026-11-30, F7 audit. `ui:chat` chat folders (`FlashChatListScreen`, `FlashChatFoldersSheet`, `FlashChatFolderBar`, `FlashChatFolderCodec`), wallpapers/wash (`FlashChatWallpaper`, `FlashMessageBubble`) and album mosaics (`FlashAlbumMath`, `FlashMessageAlbum`, `FlashImageGrid`, `FlashMessageList`), plus both hosts' folder persistence.
+
+### Symptoms and cause
+
+- **Folders:** opening the archive while a folder was selected filtered the archived chats by that folder (usually to nothing) and kept the "Archived" row visible; a deleted folder left a dead selection that a later `f1` could silently reuse; there was no Rename and no way to change `showInTabBar`; each edit launched an unordered write and a stale host echo re-seeded the sheet draft; `visibleSearchResults` did not key on the selected folder; the chooser offered archived chats that could never appear in a folder; `encode` silently dropped folders past 8 KiB; the bar stayed live during multi-select; the empty state's "Choose chats" did not open the chooser; `FlashChatFolder` was not `@Immutable`; and `unreadCount` allocated a filtered list per chip.
+- **Wallpaper/wash:** the outgoing bubble used `Brush.linearGradient`, a diagonal stripe that shifted with scrolling, and the wallpaper rebuilt its gradient and dot grid on every frame.
+- **Albums:** selecting an album called the per-message toggle once per member (N state updates, a half-selected mosaic possible); a photo that started a day could never start an album; reactions on earlier members were hidden and always attributed to the newest; there was no Desktop right-click, no search/jump highlight, no tile index for the context menu, no `senderId` disambiguation, no delivery icon and no wash parity.
+
+### Fix and verification
+
+The archive view drops the folder filter and hides the archived row under a folder; a stale selection resets; the sheet gained Rename and a "Show in bar" toggle; writes are serialized and the draft ignores its own echo; search results key on the effective folder; the chooser is inbox-only with an honest count; the cap is 64 KiB with `encodeOrNull` refusal; the bar hides during selection, the empty state pre-opens the chooser, the model is `@Immutable` and `unreadCount` is allocation-free. The wash is vertical and the wallpaper caches its brush and dots. Album selection is one set-level update, day-first folding is allowed, reactions merge and target their owner, right-click/highlight/tile-index/`senderId`/delivery-icon/anchor parity are in.
+
+Behavioural tests: `FlashAlbumMathTest` (day-first album, `senderId` split), `FlashChatFolderCodecTest` (`encodeOrNull` refusal), plus the updated album/folder source guards.
+
+### Status
+
+RESOLVED for the code and automated gate. Native acceptance remains `P1W2-FOLDER-03..04`, `P1W2-WALL-02`, `P1W2-BUBGRAD-02` and `P1W2-ALBUM-04..05` in `docs/testing/TEST-BACKLOG.md`.
+
+## ERROR-1064 - Combined gate flakes in core:messaging (HubFile waits and a closed DB pool)
+
+### Date and area
+
+2026-11-30, F7 gate. `:core:messaging:jvmTest` inside a multi-module invocation.
+
+### Symptoms
+
+The combined F7 gate failed `:core:messaging:jvmTest` with three unrelated cases:
+
+- `RealFlashChatRepositoryHubFileTest :: HUBFILE-U23 ...` — `AssertionError: timed out waiting for: queued`.
+- `RealFlashChatRepositoryHubFileTest :: HUBFILE-P4-U53 ...` — `AssertionError: timed out waiting for: the ticket stored`.
+- `RealFlashChatRepositoryPagingAndIdentityTest :: fast-moving draft, progress, reaction, and radio note updates preserve unchanged row object identity` — `UncaughtExceptionsBeforeTest` with `SQLiteException: Connection pool is closed` (a fixture coroutine outliving its closed database).
+
+### Root cause
+
+Not established; the same suite passed alone (`BUILD SUCCESSFUL in 5m 30s`) with no source change, so this is the known load-sensitive real-time-wait class (ERROR-957/958/959/960). The F7 changes touch `FlashMessageUi` (a trailing defaulted `senderId`), the projector (one extra field), the repository's call-visibility decision and UI files; none of them is on the HubFile queue or ticket path, and none changes a wait budget.
+
+### Verification
+
+`:core:messaging:jvmTest` rerun alone: 27 tasks, `BUILD SUCCESSFUL`, no failures. Nothing was weakened and no test was skipped.
+
+### Status
+
+OPEN (intermittent, root cause unknown).

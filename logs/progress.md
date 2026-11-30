@@ -1,5 +1,15 @@
 # Progress Log
 
+## 2026-11-30 — F7 chat folders, wallpapers/wash and album mosaics audit remediation
+
+The archive is never folder-filtered (`effectiveFolder = if (viewingArchived) null else selectedFolder`) and the "Archived" row hides while a folder is active; a deleted folder resets the stored selection. The management sheet gained Rename (validated, duplicate-checked) and a "Show in bar" toggle; folder writes are serialized on Android and the sheet ignores the echo of its own commit. Search results key on the effective folder, the chooser is inbox-only with an honest count, the stored cap is 64 KiB with `encodeOrNull` refusing an oversized document, the bar hides during multi-select, the empty state's "Choose chats" opens that folder's chooser, `FlashChatFolder` is `@Immutable`, and `unreadCount` is one allocation-free pass.
+
+The outgoing bubble wash is a vertical gradient instead of a diagonal stripe, and the wallpaper caches its brush and dot grid through `drawWithCache`.
+
+Album selection toggles the whole row in one set-level update, and "Select multiple" from an album's focus overlay selects every member. A photo that starts a day can start an album (the row carries the separator), reactions merge across members and target the photo that owns the emoji, Desktop right-click and search/jump highlight work, `FlashImageGrid` reports the long-pressed tile index, `FlashMessageUi.senderId` disambiguates same-named senders, an outgoing album shows the delivery icon, and the row takes the viewport anchor for wash parity.
+
+The F7 gate passed **322 suites and 2,819 tests with zero failures and three pre-existing skips** across `:core:messaging:jvmTest` (rerun alone), `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:jvmTest` and `:app:testDebugUnitTest`. The combined invocation first failed three load-sensitive `:core:messaging` cases (two `HubFile` real-time waits and a closed DB pool in a fixture) that passed on the standalone rerun with no source change; ERROR-1064 records them as OPEN and intermittent. See ERROR-1063, the ADR-376/377/378 amendments and P1W2-FOLDER-03/04, P1W2-BUBGRAD-02 and P1W2-ALBUM-04/05.
+
 ## 2026-11-30 — F6 theme presets and per-chat accents audit remediation
 
 `FlashColors.withAccent` now clamps `accentPrimary` and `accentSecondary` to the 3:1 WCAG non-text minimum against every theme surface (text keeps the 4.5:1 `textLink`), and `clampReport` reports both raw-accent pairs with ratios. Importing `#FFFFFF` in light or `#000000` in dark can no longer hide a chip label, icon or indicator, and the selected theme chip uses `textLink`.

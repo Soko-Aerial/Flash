@@ -136,7 +136,9 @@ class SettingsHostWiringTest {
         assertTrue(chatListCall.contains("onFoldersChanged = {"))
         // Decode on read, encode on write, both through the shared codec, both in the list scope.
         assertTrue(main.contains("FlashChatFolderCodec.decode(chatFoldersText)"))
-        assertTrue(main.contains("store.setChatFolders(FlashChatFolderCodec.encode(next))"))
+        assertTrue(main.contains("FlashChatFolderCodec.encodeOrNull(next)"))
+        assertTrue(main.contains("store.setChatFolders(encoded)"))
+        assertTrue(main.contains("folderWriteMutex.withLock"))
         assertTrue(main.contains("store.chatFolders.collectAsStateWithLifecycle"))
 
         val desktop = repoFile("desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt")
@@ -148,7 +150,8 @@ class SettingsHostWiringTest {
         assertTrue(desktopCall.contains("onSelectFolder = { folderId -> selectedChatFolderId = folderId }"))
         assertTrue(desktopCall.contains("onFoldersChanged = {"))
         assertTrue(desktopPane.contains("FlashChatFolderCodec.decode(chatFoldersText)"))
-        assertTrue(desktopPane.contains("it.copy(chatFolders = FlashChatFolderCodec.encode(next))"))
+        assertTrue(desktopPane.contains("FlashChatFolderCodec.encodeOrNull(next)"))
+        assertTrue(desktopPane.contains("it.copy(chatFolders = encoded)"))
         assertTrue(desktop.contains("it.chatFolders"))
 
         // The screen owns the bar, the manager sheet and the honest empty state.

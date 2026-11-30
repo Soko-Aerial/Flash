@@ -247,6 +247,8 @@ internal class IncrementalConversationProjector(
                     // Task 7d (part two): the album window is decided from real send times, not the
                     // formatted label. `entity` equality above already covers a changed `sentAt`.
                     sentAtMs = entity.sentAt,
+                    // F7: the device id disambiguates two senders who share a display name.
+                    senderId = entity.senderId,
                 )
                 applyCallEvent(rawBase, entity)
             }

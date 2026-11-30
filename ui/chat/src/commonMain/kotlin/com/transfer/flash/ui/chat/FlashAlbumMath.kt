@@ -79,9 +79,12 @@ public object FlashAlbumMath {
      *
      * Deliberately strict. A message keeps its own bubble when it carries any of today's attachments
      * or chrome (a file, a voice note, a call event, a radio note, a quoted reply), or a caption —
-     * a caption belongs to *that* photo and must not end up under a mosaic of four. A day separator
-     * means the row starts a new calendar day, and a message with no known send time cannot be placed
-     * inside the window, so neither is ever album-eligible.
+     * a caption belongs to *that* photo and must not end up under a mosaic of four. A message with no
+     * known send time cannot be placed inside the window, so it is never album-eligible.
+     *
+     * A day separator does **not** disqualify the first photo of a day: [buildRows] carries it onto
+     * the row (`FlashMessageRow.daySeparator`), which is what makes the day label render above an
+     * album. [canJoin] still refuses a *later* member that starts a new day.
      */
     public fun isAlbumEligible(message: FlashMessageUi): Boolean {
         if (message.sentAtMs <= 0L) return false
@@ -100,7 +103,6 @@ public object FlashAlbumMath {
         if (message.radioNote != null) return false
         if (message.replyTo != null) return false
         if (message.text.isNotBlank()) return false
-        if (message.daySeparator != null) return false
         return true
     }
 
@@ -108,9 +110,10 @@ public object FlashAlbumMath {
      * Whether [next] continues the album [previous] belongs to, given that the album currently holds
      * [runLength] messages.
      *
-     * Same side and same non-blank sender name (a blank name could fold two different people), both
-     * eligible, both with a known send time, non-decreasing time inside [FLASH_ALBUM_WINDOW_MS], the
-     * later message not starting a new day, and room left under [FLASH_ALBUM_MAX_MESSAGES].
+     * Same side, same non-blank sender name (a blank name could fold two different people), the same
+     * non-blank sender id when both carry one, both eligible, both with a known send time,
+     * non-decreasing time inside [FLASH_ALBUM_WINDOW_MS], the later message not starting a new day,
+     * and room left under [FLASH_ALBUM_MAX_MESSAGES].
      */
     public fun canJoin(previous: FlashMessageUi, next: FlashMessageUi, runLength: Int): Boolean {
         if (runLength <= 0) return false
@@ -118,6 +121,12 @@ public object FlashAlbumMath {
         if (previous.isMine != next.isMine) return false
         if (previous.senderName.isBlank() || next.senderName.isBlank()) return false
         if (previous.senderName != next.senderName) return false
+        // Two people can share a display name; the id disambiguates when both sides know it.
+        if (previous.senderId.isNotBlank() && next.senderId.isNotBlank() &&
+            previous.senderId != next.senderId
+        ) {
+            return false
+        }
         if (!isAlbumEligible(previous) || !isAlbumEligible(next)) return false
         if (previous.sentAtMs <= 0L || next.sentAtMs <= 0L) return false
         if (next.sentAtMs < previous.sentAtMs) return false

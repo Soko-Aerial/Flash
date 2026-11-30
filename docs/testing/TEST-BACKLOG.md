@@ -9339,6 +9339,22 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** Commit `d1db2615`, ADR-376.
 - **Status:** TODO.
 
+### P1W2-FOLDER-03 - Archive isolation, stale selection and search scoping
+
+- **Setup:** Two custom folders, one containing a few chats, plus at least one archived chat. Android and Desktop.
+- **Steps:** Select a folder, open the archive, go back; delete the selected folder from the sheet; search inside a folder for a body/file term that also matches a chat outside it.
+- **Pass:** The archive shows every archived chat (never folder-filtered) and the "Archived" row disappears while a folder is selected; deleting the selected folder returns the bar to All immediately (no dead id, and a newly created `f1` is not auto-selected); folder search never lists or deep-links a chat outside the folder.
+- **Source:** F7, ADR-376 amendment, ERROR-1063.
+- **Status:** TODO.
+
+### P1W2-FOLDER-04 - Rename, tab visibility, chooser and rapid edits
+
+- **Setup:** A device with several folders and chats; Android DataStore and Desktop properties.
+- **Steps:** Rename a folder (including to an existing name and to a blank name); hide one from the bar and re-show it; open a folder's empty state and press "Choose chats"; change membership several times quickly and restart immediately; select a chat (multi-select) while the bar is visible.
+- **Pass:** Rename saves a valid unique name and refuses duplicates/blanks; "Hide from bar" removes the chip while keeping the folder in the sheet; the empty-state button opens that folder's chooser; the last edit survives the restart (no stale draft, no out-of-order write); the folder bar is hidden during multi-select; archived chats are not offered in the chooser.
+- **Source:** F7, ADR-376 amendment, ERROR-1063.
+- **Status:** TODO.
+
 ### P1W2-WALL-01 - Gradient wallpapers and tiers
 - **Setup:** Android + Desktop, all wallpapers, ultraLowUi and LOW tiers.
 - **Steps:** Apply Aurora and Ember, scroll, and switch to the ultra-low tier.
@@ -9351,6 +9367,14 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Steps:** Fling the thread and watch outgoing bubbles; select and jump-highlight a bubble.
 - **Pass:** The wash shifts smoothly with the viewport, no frame spikes on a MEDIUM phone, selection/highlight and text stay readable, and an incoming or minimalChrome/ultraLowUi bubble is unchanged.
 - **Source:** Commit `9f8c4f0b`, ADR-377.
+- **Status:** TODO.
+
+### P1W2-BUBGRAD-02 - Vertical wash direction and cached wallpaper
+
+- **Setup:** Android + Desktop, a dense thread with outgoing photos and text, a patterned wallpaper (Dots).
+- **Steps:** Scroll and fling the thread; compare the wash direction across two outgoing bubbles at different viewport positions; profile frame time with the Dots wallpaper; repeat on an ultra-low tier.
+- **Pass:** The wash is a top-to-bottom vertical gradient that shifts with the viewport (not a diagonal stripe), the Dots pattern does not rebuild its grid per frame (no dropped frames while scrolling), and ultraLowUi still draws a flat ground.
+- **Source:** F7, ADR-377 amendment, ERROR-1063.
 - **Status:** TODO.
 
 ### P1W2-ALBUM-01 - Mosaic rendering and viewer order
@@ -9372,4 +9396,20 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Steps:** React from the album dock, enter selection mode and tap the mosaic, and inspect the failed photo.
 - **Pass:** The reaction is attributed to the newest photo and the details sheet matches it; selection toggles every member; a failed or pending photo keeps its own retryable bubble.
 - **Source:** Commit `b67dc9b5`, ADR-378.
+- **Status:** TODO.
+
+### P1W2-ALBUM-04 - Album selection, reactions across members and tile-aware actions
+
+- **Setup:** An album of four photos from another member, with a reaction on the second photo. Android + Desktop.
+- **Steps:** Long-press the third tile and open Reply/Pin/Message Info; choose "Select multiple"; tap the mosaic in selection mode; react to the emoji that already exists on the second photo and then to a new one; right-click the mosaic on Desktop; jump to the album from a search hit.
+- **Pass:** Reply/Pin/Info act on the third photo; "Select multiple" selects all four; one tap selects/deselects the whole mosaic in a single update (no half-selected state); the merged dock shows the reaction from the second photo, toggling it removes it from the second photo, and a new reaction lands on the newest; right-click opens the same actions as a bubble; the jump highlights the whole mosaic.
+- **Source:** F7, ADR-378 amendment, ERROR-1063.
+- **Status:** TODO.
+
+### P1W2-ALBUM-05 - Day-first albums, same-name senders and outgoing chrome
+
+- **Setup:** A thread where the first photo of a day is followed by two more within a minute; two group members with the same display name; an outgoing album whose message was delivered/read.
+- **Steps:** Inspect the first-photo-of-day run; send photos from both same-named members; check the outgoing album's timestamp row and its wash while scrolling.
+- **Pass:** The day label renders above a folded album (the first photo of the day can start it); the two same-named senders' photos never fold together; the outgoing album shows the delivery tick/icon beside its timestamp and the same viewport-anchored wash as a bubble.
+- **Source:** F7, ADR-378 amendment, ERROR-1063.
 - **Status:** TODO.

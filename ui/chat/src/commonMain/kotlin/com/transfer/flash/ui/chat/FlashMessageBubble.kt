@@ -658,7 +658,9 @@ private fun FlashBubbleSurface(
                     val fraction = viewportAnchor?.centreFraction(layoutIndex) ?: 0.5f
                     drawOutline(
                         outline = outline,
-                        brush = Brush.linearGradient(
+                        // A vertical wash anchored to the viewport: a diagonal linear gradient read as
+                        // a stripe across the bubble and shifted as the list scrolled.
+                        brush = Brush.verticalGradient(
                             FlashBubbleGradientMath.stops(colors, isDark, fraction),
                         ),
                     )

@@ -234,6 +234,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -3666,6 +3667,8 @@ private fun FlashShell(
         // The screen owns the selection while it is composed; the host keeps the last one so a
         // recreated list reopens on the same tab instead of jumping back to All.
         var selectedChatFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+        // F7: folder edits are written one at a time, in the order the user made them.
+        val folderWriteMutex = remember { kotlinx.coroutines.sync.Mutex() }
         FlashChatListScreen(
             state = chatListState,
             activeConversationId = if (twoPane) (nav.current.conversationId ?: selectedChatConversationId) else null,
@@ -3782,7 +3785,20 @@ private fun FlashShell(
             selectedFolderId = selectedChatFolderId,
             onSelectFolder = { folderId -> selectedChatFolderId = folderId },
             onFoldersChanged = { next ->
-                scope.launch { store.setChatFolders(FlashChatFolderCodec.encode(next)) }
+                // F7: one write at a time, in tap order. Each edit used to launch its own coroutine,
+                // so completion order (not intent order) decided what was persisted.
+                val encoded = FlashChatFolderCodec.encodeOrNull(next)
+                if (encoded == null) {
+                    Toast.makeText(
+                        toastContext,
+                        "Too many chats in folders to save",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    scope.launch {
+                        folderWriteMutex.withLock { store.setChatFolders(encoded) }
+                    }
+                }
             },
             modifier = Modifier.fillMaxSize(),
             listState = chatListScroll,

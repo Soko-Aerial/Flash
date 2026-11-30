@@ -315,6 +315,14 @@ public data class FlashMessageUi(
      * protocol or a Room column of its own.
      */
     val sentAtMs: Long = 0L,
+    /**
+     * Task 7d (part two, F7): the sender's device id, when known. `""` means "unknown" (a producer
+     * that only fills the display fields). Album folding compares it when both sides are non-blank,
+     * so two people who happen to share a display name never merge into one mosaic.
+     *
+     * Additive and local: projected from `MessageEntity.senderId`; not on the wire.
+     */
+    val senderId: String = "",
 )
 
 @Immutable

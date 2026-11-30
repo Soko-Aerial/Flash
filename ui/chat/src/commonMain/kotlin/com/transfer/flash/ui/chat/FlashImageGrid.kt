@@ -87,11 +87,19 @@ fun FlashImageGrid(
     isMine: Boolean = false,
     onImageClick: (index: Int, image: FlashImageAttachmentUi) -> Unit = { _, _ -> },
     onLongPress: () -> Unit = {},
+    /**
+     * F7: the long-pressed tile index, so an album row can open actions for the photo the user
+     * actually pressed instead of always the newest one. When null, [onLongPress] is used.
+     */
+    onImageLongPress: ((index: Int) -> Unit)? = null,
 ) {
     if (images.isEmpty()) return
 
     val gutter = 2.5.dp
     val tileRadius = RoundedCornerShape(4.dp)
+    val longPress: (Int) -> Unit = { index ->
+        if (onImageLongPress != null) onImageLongPress.invoke(index) else onLongPress()
+    }
 
     Box(
         modifier = modifier
@@ -104,7 +112,7 @@ fun FlashImageGrid(
                     image = images[0],
                     tileRadius = tileRadius,
                     onClick = { onImageClick(0, images[0]) },
-                    onLongPress = onLongPress,
+                    onLongPress = { longPress(0) },
                 )
             }
             2 -> {
@@ -113,7 +121,7 @@ fun FlashImageGrid(
                     gutter = gutter,
                     tileRadius = tileRadius,
                     onImageClick = onImageClick,
-                    onLongPress = onLongPress,
+                    onLongPress = longPress,
                 )
             }
             3 -> {
@@ -122,7 +130,7 @@ fun FlashImageGrid(
                     gutter = gutter,
                     tileRadius = tileRadius,
                     onImageClick = onImageClick,
-                    onLongPress = onLongPress,
+                    onLongPress = longPress,
                 )
             }
             4 -> {
@@ -131,7 +139,7 @@ fun FlashImageGrid(
                     gutter = gutter,
                     tileRadius = tileRadius,
                     onImageClick = onImageClick,
-                    onLongPress = onLongPress,
+                    onLongPress = longPress,
                 )
             }
             else -> {
@@ -140,7 +148,7 @@ fun FlashImageGrid(
                     gutter = gutter,
                     tileRadius = tileRadius,
                     onImageClick = onImageClick,
-                    onLongPress = onLongPress,
+                    onLongPress = longPress,
                 )
             }
         }
@@ -225,7 +233,7 @@ private fun FlashTwoImageGrid(
     gutter: Dp,
     tileRadius: RoundedCornerShape,
     onImageClick: (Int, FlashImageAttachmentUi) -> Unit,
-    onLongPress: () -> Unit = {},
+    onLongPress: (Int) -> Unit = {},
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(gutter),
@@ -237,7 +245,7 @@ private fun FlashTwoImageGrid(
             image = images[0],
             shape = tileRadius,
             onClick = { onImageClick(0, images[0]) },
-            onLongPress = onLongPress,
+            onLongPress = { onLongPress(0) },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
@@ -246,7 +254,7 @@ private fun FlashTwoImageGrid(
             image = images[1],
             shape = tileRadius,
             onClick = { onImageClick(1, images[1]) },
-            onLongPress = onLongPress,
+            onLongPress = { onLongPress(1) },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
@@ -260,7 +268,7 @@ private fun FlashThreeImageGrid(
     gutter: Dp,
     tileRadius: RoundedCornerShape,
     onImageClick: (Int, FlashImageAttachmentUi) -> Unit,
-    onLongPress: () -> Unit = {},
+    onLongPress: (Int) -> Unit = {},
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(gutter),
@@ -272,7 +280,7 @@ private fun FlashThreeImageGrid(
             image = images[0],
             shape = tileRadius,
             onClick = { onImageClick(0, images[0]) },
-            onLongPress = onLongPress,
+            onLongPress = { onLongPress(0) },
             modifier = Modifier
                 .weight(1.2f)
                 .fillMaxHeight(),
@@ -287,7 +295,7 @@ private fun FlashThreeImageGrid(
                 image = images[1],
                 shape = tileRadius,
                 onClick = { onImageClick(1, images[1]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(1) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -296,7 +304,7 @@ private fun FlashThreeImageGrid(
                 image = images[2],
                 shape = tileRadius,
                 onClick = { onImageClick(2, images[2]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(2) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -311,7 +319,7 @@ private fun FlashFourImageGrid(
     gutter: Dp,
     tileRadius: RoundedCornerShape,
     onImageClick: (Int, FlashImageAttachmentUi) -> Unit,
-    onLongPress: () -> Unit = {},
+    onLongPress: (Int) -> Unit = {},
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(gutter),
@@ -329,7 +337,7 @@ private fun FlashFourImageGrid(
                 image = images[0],
                 shape = tileRadius,
                 onClick = { onImageClick(0, images[0]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(0) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -338,7 +346,7 @@ private fun FlashFourImageGrid(
                 image = images[1],
                 shape = tileRadius,
                 onClick = { onImageClick(1, images[1]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(1) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -354,7 +362,7 @@ private fun FlashFourImageGrid(
                 image = images[2],
                 shape = tileRadius,
                 onClick = { onImageClick(2, images[2]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(2) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -363,7 +371,7 @@ private fun FlashFourImageGrid(
                 image = images[3],
                 shape = tileRadius,
                 onClick = { onImageClick(3, images[3]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(3) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -379,7 +387,7 @@ private fun FlashMultiImageGrid(
     gutter: Dp,
     tileRadius: RoundedCornerShape,
     onImageClick: (Int, FlashImageAttachmentUi) -> Unit,
-    onLongPress: () -> Unit = {},
+    onLongPress: (Int) -> Unit = {},
 ) {
     val overflowCount = images.size - 3
 
@@ -399,7 +407,7 @@ private fun FlashMultiImageGrid(
                 image = images[0],
                 shape = tileRadius,
                 onClick = { onImageClick(0, images[0]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(0) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -408,7 +416,7 @@ private fun FlashMultiImageGrid(
                 image = images[1],
                 shape = tileRadius,
                 onClick = { onImageClick(1, images[1]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(1) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -424,7 +432,7 @@ private fun FlashMultiImageGrid(
                 image = images[2],
                 shape = tileRadius,
                 onClick = { onImageClick(2, images[2]) },
-                onLongPress = onLongPress,
+                onLongPress = { onLongPress(2) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -438,7 +446,7 @@ private fun FlashMultiImageGrid(
                     image = images[3],
                     shape = tileRadius,
                     onClick = { onImageClick(3, images[3]) },
-                    onLongPress = onLongPress,
+                    onLongPress = { onLongPress(3) },
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
@@ -449,7 +457,7 @@ private fun FlashMultiImageGrid(
                         .background(Color(0x99000000))
                         .combinedClickable(
                             onClick = { onImageClick(3, images[3]) },
-                            onLongClick = onLongPress,
+                            onLongClick = { onLongPress(3) },
                         ),
                 ) {
                     Text(

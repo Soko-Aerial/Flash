@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -229,8 +230,52 @@ public fun Modifier.flashChatWallpaper(
     val dark = FlashTheme.isDark
     val flat = FlashTheme.ultraLowUi
     val draw = remember(wallpaper, colors, dark, flat, custom) {
-        Modifier.drawBehind {
-            drawChatWallpaper(wallpaper, colors, dark, flat, custom)
+        // `drawWithCache`, not `drawBehind`: the gradient Brush and the dot grid are rebuilt only
+        // when the viewport size or the theme changes, not on every scroll frame.
+        Modifier.drawWithCache {
+            val stops = chatWallpaperStops(wallpaper, dark, custom)
+            val brush = if (!flat && stops.size >= 2) {
+                Brush.linearGradient(
+                    colors = stops,
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                )
+            } else {
+                null
+            }
+            val pattern = wallpaperPatternFor(wallpaper)
+            val dots = if (pattern == FlashChatWallpaperPattern.Dots) {
+                val pitch = 22.dp.toPx()
+                val points = ArrayList<Offset>()
+                var y = pitch
+                while (y < size.height) {
+                    var x = pitch
+                    while (x < size.width) {
+                        points += Offset(x, y)
+                        x += pitch
+                    }
+                    y += pitch
+                }
+                points
+            } else {
+                emptyList()
+            }
+            val dotColor = colors.textPrimary.copy(alpha = if (dark) 0.055f else 0.07f)
+            val dotWidth = 2.2.dp.toPx()
+            onDrawBehind {
+                if (brush != null) drawRect(brush) else drawRect(stops.first())
+                if (pattern == FlashChatWallpaperPattern.Dots) {
+                    drawPoints(
+                        points = dots,
+                        pointMode = PointMode.Points,
+                        color = dotColor,
+                        strokeWidth = dotWidth,
+                        cap = StrokeCap.Round,
+                    )
+                } else {
+                    drawChatWallpaperPattern(wallpaper, colors, dark)
+                }
+            }
         }
     }
     // `this.then(...)`: a Modifier extension that returns a fresh Modifier instead of chaining the
@@ -263,7 +308,15 @@ internal fun DrawScope.drawChatWallpaper(
     } else {
         drawRect(stops.first())
     }
+    drawChatWallpaperPattern(wallpaper, colors, dark)
+}
 
+/** The pattern layer alone, so the cached modifier can reuse a prebuilt Brush and dot grid. */
+internal fun DrawScope.drawChatWallpaperPattern(
+    wallpaper: FlashChatWallpaper,
+    colors: FlashColors,
+    dark: Boolean,
+) {
     val ink = colors.textPrimary
     when (wallpaperPatternFor(wallpaper)) {
         FlashChatWallpaperPattern.None -> Unit

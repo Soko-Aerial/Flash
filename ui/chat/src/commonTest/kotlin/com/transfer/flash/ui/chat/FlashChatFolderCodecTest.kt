@@ -2,6 +2,7 @@ package com.transfer.flash.ui.chat
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Task 7c: the folder codec is total — a bad stored value can only cost folders, never a launch. */
@@ -114,6 +115,24 @@ class FlashChatFolderCodecTest {
             FlashChatFolder("f$index", "F".repeat(20) + " $index")
         }
         assertTrue(FlashChatFolderCodec.encode(huge).length <= FlashChatFolderCodec.MAX_BYTES)
+    }
+
+    @Test
+    fun `encodeOrNull refuses an oversized document instead of dropping folders`() {
+        // One folder with enough chats to exceed the cap on its own.
+        val huge = FlashChatFolder(
+            id = "f1",
+            name = "Huge",
+            includeIds = (0 until 4_000).mapTo(LinkedHashSet()) { "conversation-$it" },
+        )
+        assertNull(
+            FlashChatFolderCodec.encodeOrNull(listOf(huge)),
+            "a document that cannot fit must be refused, never silently truncated",
+        )
+
+        val fits = FlashChatFolder(id = "f2", name = "Small", includeIds = setOf("a", "b"))
+        val encoded = FlashChatFolderCodec.encodeOrNull(listOf(fits))
+        assertEquals(listOf(fits), FlashChatFolderCodec.decode(encoded!!))
     }
 
     @Test

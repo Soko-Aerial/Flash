@@ -36,6 +36,7 @@ class FlashAlbumMathTest {
         withCall: Boolean = false,
         withRadioNote: Boolean = false,
         deliveryStatus: FlashMessageStatus? = null,
+        senderId: String = "",
     ): FlashMessageUi = FlashMessageUi(
         id = id,
         senderName = senderName,
@@ -66,6 +67,7 @@ class FlashAlbumMathTest {
         radioNote = if (withRadioNote) RadioDeliveryNote(RadioDeliveryNote.STATE_DELIVERED) else null,
         sentAtMs = sentAtMs,
         deliveryStatus = deliveryStatus,
+        senderId = senderId,
     )
 
     @Test
@@ -241,13 +243,12 @@ class FlashAlbumMathTest {
     }
 
     @Test
-    fun `eligibility rejects calls, voice, files, replies, day separators and radio notes`() {
+    fun `eligibility rejects calls, voice, files, replies and radio notes`() {
         assertTrue(FlashAlbumMath.isAlbumEligible(photo("ok", 1_000L)))
         assertFalse(FlashAlbumMath.isAlbumEligible(photo("call", 1_000L, withCall = true)))
         assertFalse(FlashAlbumMath.isAlbumEligible(photo("voice", 1_000L, withVoice = true)))
         assertFalse(FlashAlbumMath.isAlbumEligible(photo("file", 1_000L, withFile = true)))
         assertFalse(FlashAlbumMath.isAlbumEligible(photo("reply", 1_000L, withReply = true)))
-        assertFalse(FlashAlbumMath.isAlbumEligible(photo("day", 1_000L, daySeparator = "Today")))
         assertFalse(FlashAlbumMath.isAlbumEligible(photo("radio", 1_000L, withRadioNote = true)))
         assertFalse(FlashAlbumMath.isAlbumEligible(photo("text", 1_000L, text = "hello")))
         assertFalse(FlashAlbumMath.isAlbumEligible(photo("none", 1_000L, imageCount = 0)))
@@ -258,6 +259,50 @@ class FlashAlbumMathTest {
                 ),
             ),
         )
+    }
+
+    @Test
+    fun `the first photo of a day starts an album and carries the separator`() {
+        // F7: a day separator used to disqualify the photo that STARTS a day, so no album ever
+        // carried one and the day label could only appear above a single photo.
+        assertTrue(FlashAlbumMath.isAlbumEligible(photo("day", 1_000L, daySeparator = "Today")))
+
+        val rows = FlashAlbumMath.buildRows(
+            listOf(
+                photo("m1", 1_000L, daySeparator = "Today"),
+                photo("m2", 2_000L),
+                photo("m3", 3_000L, daySeparator = "Tomorrow"),
+            ),
+        )
+
+        assertEquals(2, rows.size)
+        assertTrue(rows[0].isAlbum)
+        assertEquals("Today", rows[0].daySeparator)
+        assertEquals(2, rows[0].messages.size)
+        assertFalse(rows[1].isAlbum)
+        assertEquals("Tomorrow", rows[1].daySeparator)
+    }
+
+    @Test
+    fun `two senders with the same display name but different ids never fold`() {
+        val rows = FlashAlbumMath.buildRows(
+            listOf(
+                photo("m1", 1_000L, senderName = "Alex", senderId = "device-a"),
+                photo("m2", 2_000L, senderName = "Alex", senderId = "device-b"),
+            ),
+        )
+
+        assertEquals(2, rows.size)
+        assertFalse(rows.any { it.isAlbum })
+
+        // Without ids the display name is still the only signal, and it keeps folding as before.
+        val anonymous = FlashAlbumMath.buildRows(
+            listOf(
+                photo("m3", 1_000L, senderName = "Alex"),
+                photo("m4", 2_000L, senderName = "Alex"),
+            ),
+        )
+        assertTrue(anonymous.single().isAlbum)
     }
 
     @Test

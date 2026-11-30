@@ -30,6 +30,7 @@ public enum class FlashChatFolderKind { All, Unread, Direct, Groups, Custom }
  * @property showInTabBar whether the folder gets a chip. Off keeps the folder in the sheet without
  *   crowding the bar.
  */
+@androidx.compose.runtime.Immutable
 public data class FlashChatFolder(
     val id: String,
     val name: String,
@@ -108,11 +109,35 @@ public object FlashChatFolderMath {
         }
     }
 
-    /** Total unread in [folder]; negative counts on a row are treated as zero. */
+    /**
+     * Total unread in [folder]; negative counts on a row are treated as zero.
+     *
+     * Deliberately one pass with no intermediate list: the folder bar asks this for every chip on
+     * every unread change, and `filter(...).sumOf` allocated a throwaway list per chip.
+     */
     public fun unreadCount(
         items: List<FlashChatListItemUi>,
         folder: FlashChatFolder?,
-    ): Int = filter(items, folder).sumOf { it.unreadCount.coerceAtLeast(0) }
+    ): Int {
+        val kind = folder?.kind ?: FlashChatFolderKind.All
+        return when (kind) {
+            FlashChatFolderKind.All -> items.sumOf { it.unreadCount.coerceAtLeast(0) }
+            FlashChatFolderKind.Unread ->
+                items.sumOf { if (it.unreadCount > 0) it.unreadCount.coerceAtLeast(0) else 0 }
+            FlashChatFolderKind.Direct ->
+                items.sumOf { if (!it.isGroup) it.unreadCount.coerceAtLeast(0) else 0 }
+            FlashChatFolderKind.Groups ->
+                items.sumOf { if (it.isGroup) it.unreadCount.coerceAtLeast(0) else 0 }
+            FlashChatFolderKind.Custom -> {
+                val include = folder?.includeIds.orEmpty()
+                if (include.isEmpty()) {
+                    0
+                } else {
+                    items.sumOf { if (it.id in include) it.unreadCount.coerceAtLeast(0) else 0 }
+                }
+            }
+        }
+    }
 
     /** The chip label, e.g. `"Unread · 3"`. The plain name when the folder has no unread chat. */
     public fun chipLabel(folder: FlashChatFolder, unreadCount: Int): String =
