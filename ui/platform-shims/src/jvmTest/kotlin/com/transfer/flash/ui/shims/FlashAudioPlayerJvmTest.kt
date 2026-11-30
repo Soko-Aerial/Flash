@@ -11,13 +11,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The desktop voice-note player's source resolution and its degrade-to-silence path.
+ * The desktop voice-note player's source resolution, its streaming playback loop and its
+ * degrade-to-silence paths.
  *
- * Playing a real clip is not testable here: `AudioSystem.getClip()` needs an output mixer, which a CI
- * box does not have. What this suite pins is everything around that call: source resolution, the
- * JDK tier's feed format, and the JCodec AAC fallback's fail-closed shape (garbage in, null out, never
- * a throw). Positive AAC decode of a real `.m4a` is proven live (owner hardware run); headless CI has
- * no AAC fixture and no mixer, so there is deliberately no test that plays one.
+ * Playing through a real `SourceDataLine` is not testable here: a CI box has no output mixer. What this
+ * suite pins instead is everything around it — source resolution, the JDK tier's feed format, the
+ * JCodec AAC fallback's fail-closed shape (garbage in, null out, never a throw), and the streaming
+ * player driven by a [FakeSink] that records what a mixer would have received. Positive AAC decode of
+ * a real `.m4a` is proven live (owner hardware run); headless CI has no AAC fixture, so there is
+ * deliberately no test that plays one.
  */
 class FlashAudioPlayerJvmTest {
 
@@ -77,7 +79,7 @@ class FlashAudioPlayerJvmTest {
     @Test
     fun `a source the jdk cannot decode leaves every method silent`() {
         // Named .m4a because that is the real case: an AAC note recorded on Android. The bytes are not
-        // AAC either, and it does not matter — `getAudioInputStream` refuses both identically.
+        // AAC either, and it does not matter — both tiers refuse it.
         val note = File(tempDir, "voice.m4a").apply { writeText("not decodable audio") }
         val player = JvmAudioPlayer(note.absolutePath)
 
@@ -88,8 +90,7 @@ class FlashAudioPlayerJvmTest {
         assertEquals(0L, player.positionMs())
         player.pause()
         player.seekTo(1_500L)
-        // No-op on desktop: `Clip` has no rate control. The shared UI's speed selector must not have
-        // to know that.
+        // A speed change must never be the thing that throws on an undecodable note.
         player.setSpeed(2f)
         player.play()
         assertFalse(player.isPlaying())
@@ -124,7 +125,7 @@ class FlashAudioPlayerJvmTest {
     @Test
     fun `jdk tier opens synthesized wav with the feed format the clip path uses`() {
         // Headless-safe: `getAudioInputStream` only parses (no mixer needed), which pins the
-        // sample-rate/channel contract the `Clip.open` call relies on. Real mixing is live-only.
+        // sample-rate/channel contract the sink is opened with.
         val wav = sineWav("tone.wav")
         javax.sound.sampled.AudioSystem.getAudioInputStream(wav).use { stream ->
             assertEquals(8000f, stream.format.sampleRate)
@@ -186,9 +187,240 @@ class FlashAudioPlayerJvmTest {
         }
     }
 
-    /** 0.1s 440Hz mono 16-bit 8kHz WAV: the smallest real container the JDK tier accepts. */
-    private fun sineWav(name: String, durationMs: Int = 100): File {
-        val rate = 8000
+    // ------------------------------------------------------- streaming playback (fake sink)
+
+    @Test
+    fun `play streams through the sink and reaches the end`() {
+        // 44.1 kHz so a 4096-frame block is ~93 ms of audio: the loop gets several real iterations in
+        // the time a test is willing to spend.
+        val note = sineWav("stream.wav", durationMs = 100, rateHz = 44_100)
+        val sink = FakeSink(rateHz = 44_100)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(5_000) { sink.framesWritten > 0 }, "nothing was written to the sink")
+            assertTrue(awaitUntil(5_000) { !player.isPlaying() }, "playback never finished")
+
+            assertTrue(sink.framesWritten > 0)
+            // 100 ms of a mono 44.1 kHz note: the reported position is in media frames, so it reaches ~100.
+            assertTrue(player.positionMs() >= 90L, "position was ${player.positionMs()} ms")
+            assertTrue(sink.drains >= 1, "the sink was never drained")
+            assertTrue(sink.maxWriteFrames <= 8_192, "a single write was ${sink.maxWriteFrames} frames")
+            assertEquals(0, sink.closes, "the sink was closed before release")
+        } finally {
+            player.release()
+        }
+        assertEquals(1, sink.closes, "release must close the line exactly once")
+    }
+
+    @Test
+    fun `pause stops writing and resume continues from the same position`() {
+        val note = sineWav("pause.wav", durationMs = 800, rateHz = 44_100)
+        val sink = FakeSink(rateHz = 44_100)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(3_000) { sink.framesWritten > 0 })
+
+            player.pause()
+            // Let the block that was already produced reach the sink, then take the baseline.
+            Thread.sleep(150)
+            val pausedPosition = player.positionMs()
+            val pausedFrames = sink.framesWritten
+            assertTrue(pausedPosition > 0L, "pause was taken before any audio played")
+
+            Thread.sleep(250)
+            assertEquals(pausedPosition, player.positionMs(), "the position moved while paused")
+            assertEquals(pausedFrames, sink.framesWritten, "the sink kept receiving audio while paused")
+
+            player.play()
+            assertTrue(
+                awaitUntil(3_000) { player.positionMs() > pausedPosition },
+                "playback did not resume from where it paused",
+            )
+            assertTrue(sink.framesWritten > pausedFrames)
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `a speed change keeps playing from the same position`() {
+        val totalFrames = 44_100L * 600 / 1_000
+        val note = sineWav("speed.wav", durationMs = 600, rateHz = 44_100)
+        val sink = FakeSink(rateHz = 44_100)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(3_000) { sink.framesWritten > 0 })
+
+            val before = player.positionMs()
+            player.setSpeed(1.5f)
+            assertTrue(player.positionMs() >= before, "the position jumped backwards on a speed change")
+            assertTrue(
+                awaitUntil(500) { player.positionMs() >= before },
+                "the position regressed after the speed change",
+            )
+
+            assertTrue(awaitUntil(5_000) { !player.isPlaying() }, "playback never finished at 1.5x")
+            // Compressed playback must have written visibly fewer output frames than the media it covers.
+            assertTrue(
+                sink.framesWritten < totalFrames,
+                "1.5x wrote ${sink.framesWritten} of $totalFrames frames",
+            )
+            assertTrue(player.positionMs() >= 500L, "position was ${player.positionMs()} ms at the end")
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `seek moves the reported position without rebuilding`() {
+        val note = sineWav("seek.wav", durationMs = 400, rateHz = 44_100)
+        val sink = FakeSink(rateHz = 44_100)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(3_000) { sink.framesWritten > 0 })
+
+            player.seekTo(200L)
+            assertTrue(
+                awaitUntil(2_000) { player.positionMs() in 160L..240L },
+                "position after seek was ${player.positionMs()} ms",
+            )
+            // It must keep playing: a seek is not a stop, and the sink keeps receiving frames.
+            val afterSeek = sink.framesWritten
+            assertTrue(
+                awaitUntil(2_000) { sink.framesWritten > afterSeek },
+                "playback stopped after the seek",
+            )
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `release closes the sink exactly once and silences later calls`() {
+        val note = sineWav("release.wav", durationMs = 300, rateHz = 44_100)
+        val sink = FakeSink(rateHz = 44_100)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        player.play()
+        assertTrue(awaitUntil(3_000) { sink.framesWritten > 0 })
+        player.release()
+
+        player.play()
+        player.pause()
+        player.seekTo(50L)
+        player.setSpeed(2f)
+        player.release()
+
+        assertEquals(1, sink.closes, "the sink was closed ${sink.closes} times")
+        assertFalse(player.isPlaying())
+        assertTrue(awaitUntil(1_000) { !player.playbackThreadAlive() })
+    }
+
+    @Test
+    fun `a null sink degrades to silence without a thread`() {
+        // The headless case: `AudioSystem.getSourceDataLine` has nothing to give and the factory says so.
+        val note = sineWav("headless.wav", durationMs = 100, rateHz = 44_100)
+        val player = JvmAudioPlayer(note.absolutePath) { null }
+
+        try {
+            player.play()
+            assertFalse(player.isPlaying())
+            assertEquals(0L, player.positionMs())
+            // The playback thread must exit rather than spin on a machine that cannot play anything.
+            assertTrue(awaitUntil(2_000) { !player.playbackThreadAlive() }, "the playback thread kept running")
+            player.pause()
+            player.seekTo(10L)
+            assertFalse(player.isPlaying())
+        } finally {
+            player.release()
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun awaitUntil(timeoutMs: Long, condition: () -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return true
+            Thread.sleep(5)
+        }
+        return condition()
+    }
+
+    /**
+     * A mixer stand-in: records what it was asked to play and paces writes at real time so the player's
+     * position and pause behaviour can be observed instead of racing to the end of the note.
+     */
+    private class FakeSink(private val rateHz: Int) : AudioSink {
+        private val lock = Any()
+
+        @Volatile
+        private var closed = false
+
+        var starts = 0
+            private set
+        var stops = 0
+            private set
+        var flushes = 0
+            private set
+        var drains = 0
+            private set
+        var closes = 0
+            private set
+        var framesWritten = 0L
+            private set
+        var maxWriteFrames = 0
+            private set
+        val writes = mutableListOf<Int>()
+
+        override fun start() {
+            synchronized(lock) { starts++ }
+        }
+
+        override fun stop() {
+            synchronized(lock) { stops++ }
+        }
+
+        override fun flush() {
+            synchronized(lock) { flushes++ }
+        }
+
+        override fun drain() {
+            synchronized(lock) { drains++ }
+        }
+
+        override fun close() {
+            synchronized(lock) {
+                closes++
+                closed = true
+            }
+        }
+
+        override fun write(samples: ShortArray, offsetFrames: Int, frames: Int): Boolean {
+            if (closed) return false
+            synchronized(lock) {
+                writes += frames
+                framesWritten += frames
+                if (frames > maxWriteFrames) maxWriteFrames = frames
+            }
+            if (rateHz > 0 && frames > 0) {
+                Thread.sleep((frames * 1_000L / rateHz).coerceAtLeast(1L))
+            }
+            return !closed
+        }
+    }
+
+    /** A real WAV the JDK tier accepts, with a controllable duration and sample rate. */
+    private fun sineWav(name: String, durationMs: Int = 100, rateHz: Int = 8_000): File {
+        val rate = rateHz
         val count = (rate * durationMs) / 1000
         val samples = (0 until count).map { i ->
             (Math.sin(2.0 * Math.PI * 440.0 * i / rate) * 10000).toInt().toShort()

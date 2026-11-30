@@ -3,24 +3,17 @@ package com.transfer.flash.ui.shims
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.nio.ByteBuffer
+import java.util.concurrent.locks.ReentrantLock
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioInputStream
 import javax.sound.sampled.AudioSystem
-import javax.sound.sampled.Clip
 import javax.sound.sampled.UnsupportedAudioFileException
-import kotlin.math.abs
+import kotlin.concurrent.withLock
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 import org.jcodec.codecs.aac.AACDecoder
 import org.jcodec.common.Codec
 import org.jcodec.common.io.NIOUtils
@@ -36,281 +29,348 @@ public actual fun rememberFlashAudioPlayer(uri: String?): FlashAudioPlayer? {
 }
 
 /**
- * `javax.sound.sampled.Clip`, with a pure-Java AAC fallback for voice notes.
+ * Streaming voice-note playback for desktop: one decode block at a time into a bounded
+ * `SourceDataLine`, with incremental WSOLA time-stretching for the speed pill.
  *
- * Two tiers, in order:
- * 1. The JDK's sampled-audio SPI (WAV/AU/AIFF) — zero dependencies, hardware-mixed.
- * 2. JCodec (`org.jcodec:jcodec`, BSD-2-Clause): MP4 demux + AAC decode to PCM for `.m4a`
- *    voice notes (AAC/MPEG-4, see `FlashVoiceRecorder`'s Android actual), which the JDK
- *    rejects with `UnsupportedAudioFileException`. The PCM is fed to the same `Clip`, so
- *    play/pause/seek/position semantics are identical on both tiers.
+ * What changed and why: the previous implementation decoded the whole recording to a `ByteArray`
+ * (capped at 32 MB), stretched it into a second full-size array on every speed change, and rebuilt a
+ * `javax.sound.sampled.Clip`. Three copies of the note in RAM, and a UI tap that blocked on a full
+ * re-decode. Now:
+ * - Nothing is decoded until the first [play], and then only [BLOCK_FRAMES] at a time.
+ * - A speed change is a field write; [StreamingWsola] picks it up on the next hop, with no seek and no
+ *   rebuild, so the position does not jump.
+ * - Memory is fixed: one input block, the stretcher's window of history, one output block.
  *
- * Anything else (missing file, non-audio container, non-AAC track, corrupt frames) degrades
- * to "nothing plays" without throwing — the same contract as the Android implementation for
- * a malformed recording.
+ * Two decode tiers, in order: the JDK's sampled-audio SPI (WAV/AU/AIFF) and JCodec AAC-in-MP4 for
+ * `.m4a` voice notes. Anything else (missing file, non-audio container, non-AAC track, corrupt frames,
+ * no output line on a headless machine) degrades to "nothing plays" without throwing — the same
+ * contract the Android implementation has for a malformed recording.
  *
- * Not thread-safe — drive from the composition's main thread, as on Android.
+ * Threading: every public method may be called from the UI thread. State is guarded by [lock]; the
+ * playback thread owns the reader, the stretcher and the sink. Sink calls that can wait (`write`,
+ * `drain`, `stop`) are deliberately made outside the lock so a paused line can never deadlock the UI.
  */
-/**
- * `internal` for the same reason [JvmImageDecoder] is: the public factory is `@Composable`, the repo has
- * no Compose UI-test harness, and R3.1 does not accept "it compiled" as verification. `jvmTest`
- * constructs this directly to prove the degrade-to-silence path never throws.
- */
-internal class JvmAudioPlayer(private val uri: String) : FlashAudioPlayer {
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val playbackLock = Any()
+internal class JvmAudioPlayer(
+    private val uri: String,
+    private val sinkFactory: (AudioFormat) -> AudioSink? = ::openSourceDataLine,
+) : FlashAudioPlayer {
+
+    private val lock = ReentrantLock()
+    private val work = lock.newCondition()
+
     private var released = false
-
-    @Volatile
-    private var clip: Clip? = null
-
-    @Volatile
-    private var basePcm: DecodedPcm? = null
-
-    @Volatile
     private var failed = false
-
-    @Volatile
-    private var pendingPlay = false
-
-    @Volatile
+    private var ended = false
+    private var playing = false
+    private var speed = 1.0f
     private var pendingSeekMs: Long? = null
+    private var positionFrames = 0L
+    private var sampleRate = 0
 
-    @Volatile
-    private var playbackSpeed = 1.0f
+    private var reader: PcmReader? = null
+    private var sink: AudioSink? = null
+    private var wsola: StreamingWsola? = null
+    private var thread: Thread? = null
+    private var sinkRunning = false
+    private var inputBlock: ShortArray? = null
+    private var outputBlock: ShortArray? = null
 
-    private var speedGeneration = 0L
-
-    /**
-     * True while a preparation is in flight. Set synchronously by whoever starts one, so `play()`
-     * never starts a second concurrent decode (two threads preparing the same clip used to assign
-     * `clip` twice and leak the first clip).
-     */
-    @Volatile
-    private var preparing = true
-
-    init {
-        // O05-02: Pre-prepare audio asynchronously on Dispatchers.IO to avoid blocking the UI thread on software AAC decode
-        scope.launch { finishPrepare(ensurePrepared()) }
-    }
-
-    private fun finishPrepare(prepared: Clip?): Unit = synchronized(playbackLock) {
-        preparing = false
-        if (released) return@synchronized
-        val activeSpeed = playbackSpeed
-        val seekTarget = pendingSeekMs
-        if (seekTarget != null && prepared != null) {
-            pendingSeekMs = null
-            applySeekLocked(prepared, seekTarget, activeSpeed)
-        }
-        // A tap that landed during preparation starts playback here instead of on the UI thread.
-        if (pendingPlay) {
-            pendingPlay = false
-            prepared?.let(::startClip)
-        }
-    }
-
-    private fun openClip(stream: AudioInputStream): Clip? {
-        val prepared = AudioSystem.getClip()
-        try {
-            prepared.open(stream)
-            synchronized(playbackLock) {
-                if (!released) {
-                    clip = prepared
-                    return prepared
-                }
+    override fun play() {
+        var toStart: AudioSink? = null
+        lock.withLock {
+            if (released || failed) return@withLock
+            if (playing && !ended) return@withLock
+            if (ended) {
+                // A finished note parks at its end; tapping it again must start from the beginning,
+                // which is what `MediaPlayer` on Android did and what the bubble's tap implies.
+                ended = false
+                pendingSeekMs = 0L
+                positionFrames = 0L
             }
-        } catch (e: Exception) {
-            runCatching { prepared.close() }
-            throw e
-        }
-        prepared.close()
-        return null
-    }
-
-    private fun openPcmClip(pcm: DecodedPcm): Clip? {
-        val format = AudioFormat(
-            pcm.sampleRateHz.toFloat(),
-            16,
-            pcm.channels,
-            true,
-            pcm.bigEndian,
-        )
-        return AudioInputStream(
-            ByteArrayInputStream(pcm.bytes),
-            format,
-            pcm.bytes.size.toLong() / format.frameSize,
-        ).use { stream ->
-            openClip(stream)
-        }
-    }
-
-    private fun startClip(c: Clip) {
-        runCatching {
-            // A finished clip parks at its end and `start()` would be a no-op; Android's MediaPlayer
-            // restarts from the beginning instead, so match that.
-            if (c.microsecondPosition >= c.microsecondLength) c.microsecondPosition = 0L
-            if (!c.isRunning) c.start()
-        }
-    }
-
-    private fun applySeekLocked(c: Clip, logicalMs: Long, speed: Float) {
-        val scaledUs = ((logicalMs.coerceAtLeast(0L) / speed.toDouble()) * 1000.0)
-            .roundToLong()
-            .coerceIn(0L, c.microsecondLength.coerceAtLeast(0L))
-        runCatching { c.microsecondPosition = scaledUs }
-    }
-
-    private fun currentLogicalPositionMsLocked(): Long {
-        val c = clip ?: return pendingSeekMs ?: 0L
-        val rawUs = runCatching { c.microsecondPosition }.getOrDefault(0L)
-        return ((rawUs / 1000.0) * playbackSpeed.toDouble()).roundToLong().coerceAtLeast(0L)
-    }
-
-    private fun ensurePrepared(): Clip? {
-        clip?.let { return it }
-        // One attempt only. An unsupported container fails deterministically, and retrying on every
-        // frame of a progress animation would re-open the file dozens of times a second.
-        if (failed) return null
-        val file = resolveFile(uri)
-        if (file == null) {
-            failed = true
-            return null
-        }
-        val activeSpeed = synchronized(playbackLock) { playbackSpeed }
-        // Tier 1: JDK-native containers (decoded to PCM so 1x/1.5x/2x time-scaling works uniformly).
-        val tier1Result = runCatching {
-            val pcm = decodeJdkStreamToPcm(file)
-            if (pcm != null) {
-                synchronized(playbackLock) { basePcm = pcm }
-                return openPcmClip(timeScalePcm(pcm, activeSpeed))
+            playing = true
+            ensureThreadLocked()
+            sink?.let {
+                sinkRunning = true
+                toStart = it
             }
-            return AudioSystem.getAudioInputStream(file).use(::openClip)
+            work.signalAll()
         }
-        tier1Result.exceptionOrNull()?.let { tier1 ->
-            // Tier 2: AAC-in-MP4 voice notes via JCodec — but ONLY for the JDK's "I don't know
-            // this container" signal. Any other failure (missing mixer/headless CI, IO error) is
-            // not a codec problem and decoding would fail the same way downstream at Clip.open.
-            if (tier1 !is UnsupportedAudioFileException) {
-                println("[FlashAudioPlayer] Voice playback failed to prepare: $tier1")
-                runCatching { clip?.close() }
-                clip = null
-                failed = true
-                return null
+        toStart?.let { runCatching { it.start() } }
+    }
+
+    override fun pause() {
+        var toStop: AudioSink? = null
+        lock.withLock {
+            if (released) return@withLock
+            playing = false
+            if (sinkRunning) {
+                sinkRunning = false
+                toStop = sink
             }
         }
-        return runCatching {
-            val pcm = decodeAacM4aToPcm(file) ?: run {
-                failed = true
-                return null
-            }
-            synchronized(playbackLock) { basePcm = pcm }
-            val scaled = timeScalePcm(pcm, activeSpeed)
-            openPcmClip(scaled)
-            println(
-                "[FlashAudioPlayer] AAC voice note decoded via JCodec: " +
-                    "${pcm.bytes.size} bytes PCM ${pcm.sampleRateHz}Hz ${pcm.channels}ch",
-            )
-            clip
-        }.getOrElse { t ->
-            println("[FlashAudioPlayer] Voice playback failed to prepare: $t")
-            runCatching { clip?.close() }
-            clip = null
-            failed = true
-            null
-        }
+        // Outside the lock: `stop()` on a real line can wait for an in-flight write, and the playback
+        // thread must never need this lock to finish that write.
+        toStop?.let { runCatching { it.stop() } }
     }
 
-    override fun play(): Unit = synchronized(playbackLock) {
-        if (released || failed) return@synchronized
-        clip?.let { c ->
-            val seekTarget = pendingSeekMs
-            if (seekTarget != null) {
-                pendingSeekMs = null
-                applySeekLocked(c, seekTarget, playbackSpeed)
-            }
-            startClip(c)
-            return@synchronized
-        }
-        // Not ready yet (still decoding, or rebuilding for speed change): let preparation start playback
-        // when it finishes instead of blocking the UI thread here.
-        pendingPlay = true
-        if (preparing) return@synchronized
-        preparing = true
-        scope.launch { finishPrepare(ensurePrepared()) }
-    }
-
-    override fun pause(): Unit = synchronized(playbackLock) {
-        pendingPlay = false
-        runCatching { clip?.let { if (it.isRunning) it.stop() } }
-    }
-
-    override fun seekTo(ms: Long): Unit = synchronized(playbackLock) {
-        val clamped = ms.coerceAtLeast(0L)
-        val c = clip
-        if (c == null) {
+    override fun seekTo(ms: Long) {
+        lock.withLock {
+            if (released) return@withLock
+            val clamped = ms.coerceAtLeast(0L)
             pendingSeekMs = clamped
-            return@synchronized
+            ended = false
+            val rate = sampleRate
+            // Report the target immediately, before the playback thread wakes: the progress bar and a
+            // paused scrub both read this, and a seek on a never-opened note has no frame rate yet.
+            if (rate > 0) positionFrames = framesForMs(clamped, rate)
+            work.signalAll()
         }
-        pendingSeekMs = null
-        applySeekLocked(c, clamped, playbackSpeed)
     }
 
     /**
-     * Applies pitch-preserving time-scaled playback speed (1x / 1.5x / 2x) over the decoded PCM stream.
+     * Applies pitch-preserving playback speed (1x / 1.5x / 2x).
+     *
+     * Only a field write: the playback thread hands the new value to the stretcher before its next
+     * block, so the position and the overlap state carry across the change. The old implementation
+     * closed the clip and re-stretched the whole note here.
      */
     override fun setSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 3.0f)
-        val gen = synchronized(playbackLock) {
-            if (released || abs(playbackSpeed - clamped) < 0.01f) return
-            playbackSpeed = clamped
-            val pcm = basePcm ?: return
-            if (failed) return
-            val logicalPos = currentLogicalPositionMsLocked()
-            val wasPlaying = runCatching { clip?.isRunning == true }.getOrDefault(false) || pendingPlay
-            pendingSeekMs = logicalPos
-            pendingPlay = wasPlaying
-            val oldClip = clip.also { clip = null }
-            runCatching {
-                oldClip?.stop()
-                oldClip?.close()
-            }
-            preparing = true
-            ++speedGeneration
-        }
-        scope.launch {
-            val pcm = synchronized(playbackLock) { basePcm } ?: return@launch
-            val activeSpeed = synchronized(playbackLock) { playbackSpeed }
-            val scaled = timeScalePcm(pcm, activeSpeed)
-            val newClip = runCatching { openPcmClip(scaled) }.getOrNull()
-            synchronized(playbackLock) {
-                if (released || speedGeneration != gen) {
-                    runCatching { newClip?.close() }
-                    return@synchronized
-                }
-                if (newClip == null) {
-                    failed = true
-                }
-                clip = newClip
-                finishPrepare(newClip)
-            }
+        val clamped = FlashAudioPlayback.clampSpeed(speed)
+        lock.withLock {
+            if (released || failed) return@withLock
+            this.speed = clamped
         }
     }
 
-    override fun positionMs(): Long = synchronized(playbackLock) { currentLogicalPositionMsLocked() }
+    override fun positionMs(): Long = lock.withLock {
+        val rate = sampleRate
+        if (rate > 0) positionFrames * 1000L / rate else pendingSeekMs ?: 0L
+    }
 
-    override fun isPlaying(): Boolean = runCatching { clip?.isRunning == true }.getOrDefault(false)
+    override fun isPlaying(): Boolean = lock.withLock {
+        // `reader != null` matters: it makes "playing" mean "audio is actually being produced". A tap
+        // on an undecodable note therefore reports false immediately instead of flickering true while
+        // the playback thread discovers the failure off the UI thread.
+        playing && !ended && !failed && !released && reader != null
+    }
 
     override fun release() {
-        val oldClip = synchronized(playbackLock) {
+        var toCloseSink: AudioSink? = null
+        var toCloseReader: PcmReader? = null
+        var toJoin: Thread? = null
+        lock.withLock {
+            if (released) return@withLock
             released = true
-            pendingPlay = false
+            playing = false
+            sinkRunning = false
             pendingSeekMs = null
-            basePcm = null
-            clip.also { clip = null }
+            toCloseSink = sink.also { sink = null }
+            toCloseReader = reader.also { reader = null }
+            wsola = null
+            toJoin = thread.also { thread = null }
+            work.signalAll()
         }
-        scope.cancel()
-        runCatching { oldClip?.close() }
+        // The line is stopped/flushed/closed before the thread is interrupted so a `write` blocked on
+        // a full buffer unblocks with an error instead of waiting for audio that will never be played
+        // (`flush` is the call that usually releases it; `close` alone is JDK-dependent).
+        runCatching { toCloseSink?.stop() }
+        runCatching { toCloseSink?.flush() }
+        runCatching { toCloseSink?.close() }
+        runCatching { toCloseReader?.close() }
+        toJoin?.interrupt()
+        // Short budget: this runs from composition dispose. The thread is a daemon, so a straggler
+        // cannot keep the process alive.
+        runCatching { toJoin?.join(RELEASE_JOIN_MS) }
+    }
+
+    /** Test/observation hook: false when the playback thread has exited (failure or release). */
+    internal fun playbackThreadAlive(): Boolean = lock.withLock { thread?.isAlive == true }
+
+    // ---------------------------------------------------------------- playback thread
+
+    private fun ensureThreadLocked() {
+        if (thread != null) return
+        val created = Thread({ runPlayback() }, THREAD_NAME)
+        created.isDaemon = true
+        thread = created
+        val failure = runCatching { created.start() }.exceptionOrNull()
+        if (failure != null) {
+            thread = null
+            failed = true
+            playing = false
+        }
+    }
+
+    private fun runPlayback() {
+        while (true) {
+            var produced: Step? = null
+            lock.withLock {
+                while (!released && (!playing || failed)) {
+                    try {
+                        work.await()
+                    } catch (_: InterruptedException) {
+                        // Re-checked by the loop condition; interrupt is how release() wakes us.
+                    }
+                }
+                produced = if (released || failed) Step.EXIT else produceLocked()
+            }
+            val step = produced ?: Step.EXIT
+            if (step.exit) return
+            if (step.buffer != null && step.frames > 0) {
+                val target = lock.withLock { sink }
+                if (target != null) runCatching { target.write(step.buffer, 0, step.frames) }
+            }
+            if (step.endOfStream) finishStream()
+        }
+    }
+
+    /**
+     * One iteration's worth of work, with the lock held.
+     *
+     * The file read is inside the lock on purpose: it keeps seek, speed and position atomic with
+     * respect to `pause()` (a pause that landed between the read and the stretch would otherwise
+     * advance the reported position after the user stopped). A 4096-frame read is a few hundred
+     * microseconds, so the UI can never notice.
+     */
+    private fun produceLocked(): Step {
+        val opened = ensureOpenLocked() ?: run {
+            // Parity with the old prepare path: one line, no path, so a user's "it never plays" can be
+            // diagnosed from a log. Failure is still silent on screen.
+            println("[FlashAudioPlayer] Voice playback unavailable: missing, undecodable or no audio device")
+            failed = true
+            playing = false
+            return Step.EXIT
+        }
+        val activeSink = sink
+        val stretcher = wsola
+        val inBlock = inputBlock
+        val outBlock = outputBlock
+        if (activeSink == null || stretcher == null || inBlock == null || outBlock == null) {
+            failed = true
+            playing = false
+            return Step.EXIT
+        }
+
+        val seek = pendingSeekMs
+        if (seek != null) {
+            pendingSeekMs = null
+            val knownFrames = runCatching { opened.totalFrames() }.getOrDefault(-1L)
+            val requested = framesForMs(seek, sampleRate)
+            // A seek past the end would otherwise report a position beyond the duration, leaving the
+            // scrub bar past full while the reader clamps internally.
+            val target = if (knownFrames > 0L) requested.coerceIn(0L, knownFrames) else requested
+            runCatching { opened.seekToFrame(target) }
+            stretcher.reset(target)
+            // Discard whatever the mixer still holds from before the seek, so resume is not polluted
+            // by 170 ms of the old position.
+            runCatching { activeSink.flush() }
+            positionFrames = target
+        }
+
+        stretcher.setSpeed(speed)
+        if (!sinkRunning) {
+            runCatching { activeSink.start() }
+            sinkRunning = true
+        }
+
+        val read = runCatching { opened.read(inBlock, BLOCK_FRAMES) }.getOrDefault(0)
+        if (read > 0) {
+            val frames = stretcher.process(read, inBlock, outBlock)
+            // The stretcher's analysis position already excludes the buffered lookahead, so it is the
+            // most honest "where am I" available without asking the mixer what it has drained. It can
+            // lead the audible sample by at most one sink buffer (~170 ms) — acceptable for a scrub
+            // bar, and it never moves while paused.
+            positionFrames = stretcher.mediaPositionFrames
+            return if (frames > 0) Step(outBlock, frames, endOfStream = false, exit = false) else Step.IDLE
+        }
+
+        // End of the file: drain the stretcher's window so the last few milliseconds are not lost, and
+        // only report end-of-stream once it has nothing left.
+        val tail = stretcher.process(0, EMPTY_BLOCK, outBlock)
+        positionFrames = stretcher.mediaPositionFrames
+        return if (tail > 0) Step(outBlock, tail, endOfStream = false, exit = false) else Step.EOF
+    }
+
+    private fun finishStream() {
+        val toFinish = lock.withLock { sink }
+        // Outside the lock: `drain()` waits for the mixer to play the last buffer (~170 ms), and
+        // `isPlaying()` must not be blocked on that.
+        runCatching { toFinish?.drain() }
+        runCatching { toFinish?.stop() }
+        lock.withLock {
+            if (released) return@withLock
+            // A seek requested while the mixer was draining must survive: the next `play()` has to
+            // resume at the sought position instead of restarting at 0:00.
+            if (pendingSeekMs != null) return@withLock
+            playing = false
+            ended = true
+            sinkRunning = false
+        }
+    }
+
+    /**
+     * Opens the reader and the sink on first use, on the playback thread.
+     *
+     * Lazy by design: a note that is rendered but never played costs no I/O, no decode and no audio
+     * device. Null means "nothing can play" (missing file, undecodable container, no output line),
+     * which the caller turns into silence — never an exception out of `play()`.
+     */
+    private fun ensureOpenLocked(): PcmReader? {
+        reader?.let { return it }
+        val file = resolveFile(uri) ?: return null
+        val opened = openPcmReader(file) ?: return null
+        val outputFormat = opened.format
+        val openedSink = runCatching { sinkFactory(outputFormat) }.getOrNull()
+        if (openedSink == null) {
+            runCatching { opened.close() }
+            return null
+        }
+        val channels = outputFormat.channels.coerceAtLeast(1)
+        val rate = outputFormat.sampleRate.roundToInt().coerceAtLeast(1)
+        val stretcher = StreamingWsola(channels, rate)
+        reader = opened
+        sink = openedSink
+        wsola = stretcher
+        sampleRate = rate
+        inputBlock = ShortArray(BLOCK_FRAMES * channels)
+        outputBlock = ShortArray(stretcher.outputCapacityFrames * channels)
+        return opened
+    }
+
+    /**
+     * Tier 1 is the JDK's SPI; JCodec is tried only for its "I don't know this container" signal.
+     * Any other tier-1 failure (permissions, IO, an unsupported conversion) would fail the same way
+     * downstream, so it is not a codec problem and the AAC decoder is not asked.
+     */
+    private fun openPcmReader(file: File): PcmReader? = try {
+        JdkPcmReader(file)
+    } catch (_: UnsupportedAudioFileException) {
+        runCatching { AacPcmReader(file) }.getOrNull()
+    } catch (_: Throwable) {
+        null
+    }
+
+    private class Step(
+        val buffer: ShortArray?,
+        val frames: Int,
+        val endOfStream: Boolean,
+        val exit: Boolean,
+    ) {
+        companion object {
+            val IDLE = Step(null, 0, endOfStream = false, exit = false)
+            val EOF = Step(null, 0, endOfStream = true, exit = false)
+            val EXIT = Step(null, 0, endOfStream = false, exit = true)
+        }
+    }
+
+    private companion object {
+        const val THREAD_NAME = "FlashAudioPlayer"
+        const val BLOCK_FRAMES = 4_096
+        const val RELEASE_JOIN_MS = 250L
+        val EMPTY_BLOCK = ShortArray(0)
+
+        fun framesForMs(ms: Long, sampleRate: Int): Long =
+            (ms * sampleRate / 1000.0).toLong().coerceAtLeast(0L)
     }
 }
 
@@ -354,6 +414,10 @@ private const val MAX_PCM_BYTES = 32 * 1024 * 1024
 
 /**
  * Demuxes the first audio track of an MP4/M4A file and AAC-decodes it to PCM.
+ *
+ * **Offline helper.** The player no longer calls this — it streams through [AacPcmReader] — but the
+ * fail-closed contract it pins (garbage in, null out, never a throw) is what the test suite asserts,
+ * and it remains the reference for "this file cannot be decoded".
  *
  * Fail-closed by construction: not-an-MP4, no audio track, non-AAC track, missing decoder
  * config, corrupt frames, non-16-bit output, or an over-large result all yield null (the
@@ -403,6 +467,9 @@ internal fun decodeAacM4aToPcm(file: File): DecodedPcm? = runCatching {
 /**
  * Decodes a JDK-supported sampled audio file (WAV/AU/AIFF) into 16-bit signed PCM up to [MAX_PCM_BYTES].
  * Propagates [UnsupportedAudioFileException] so Tier 2 can fall back to JCodec AAC decode.
+ *
+ * **Offline helper**, kept because the player's format contract and the speed tests are pinned
+ * against it; [JdkPcmReader] is the streaming equivalent the player actually uses.
  */
 internal fun decodeJdkStreamToPcm(file: File): DecodedPcm? {
     AudioSystem.getAudioInputStream(file).use { rawStream ->
@@ -450,6 +517,9 @@ internal fun decodeJdkStreamToPcm(file: File): DecodedPcm? {
 /**
  * Pitch-preserving WSOLA overlap-add time-scaling for 16-bit signed interleaved PCM.
  * Speed > 1.0 compresses duration by `1 / speed` (e.g., 1.5x, 2.0x) while preserving pitch.
+ *
+ * **Offline helper.** The player now stretches incrementally with [StreamingWsola]; this whole-buffer
+ * version stays as the behavioural reference the tests compare against (1x identity, duration ratio).
  */
 internal fun timeScalePcm(pcm: DecodedPcm, speed: Float): DecodedPcm {
     val clampedSpeed = speed.coerceIn(0.5f, 3.0f)
