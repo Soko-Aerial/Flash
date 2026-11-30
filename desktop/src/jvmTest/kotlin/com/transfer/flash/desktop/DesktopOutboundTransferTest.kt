@@ -129,6 +129,16 @@ class DesktopOutboundTransferTest {
     }
 
     @Test
+    fun `desktop opener openAt past EOF returns null`() {
+        val tempDir = Files.createTempDirectory("flash-opener-past-eof").toFile()
+        tempDirs += tempDir
+        val sampleFile = File(tempDir, "sample.dat")
+        sampleFile.writeBytes(byteArrayOf(1, 2, 3))
+
+        assertNull(DesktopTransferSources.openAt(sampleFile.absolutePath, 4L)?.use { true })
+    }
+
+    @Test
     fun transferItemUi_modelsDirectionsAndStatesCorrectly() {
         val sendItem = FlashTransferItemUi(
             id = "xfer-1",

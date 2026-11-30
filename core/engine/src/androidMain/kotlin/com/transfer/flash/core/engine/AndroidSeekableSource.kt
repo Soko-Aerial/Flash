@@ -19,11 +19,11 @@ import okio.Timeout
  *
  * * **Pipes.** A provider that streams (`content://` over a socket or a Bluetooth socket) has no
  *   offset to jump to; `openFileDescriptor` succeeds but the descriptor is not seekable.
- * * **Sub-section providers.** A provider whose document is a range of another file answers
- *   `IllegalArgumentException("Not a whole file")` from `openFileDescriptor`, which this function
- *   catches and reports as `null` rather than failing the transfer.
+ * * **Sub-section providers.** A provider whose document is a range of another file may throw
+ *   from `openFileDescriptor`. This function catches the exception and returns `null`.
  * * **Unknown size.** `ParcelFileDescriptor.getStatSize()` returns -1 for those, so there is no
  *   way to know the offset is in range.
+ * * **Invalid offset.** A negative offset or an offset beyond the file size cannot be opened.
  *
  * Nothing here changes permissions or requires one: the descriptor is opened through the
  * `ContentResolver` with the read grant the file picker already handed this app. `minSdk` is 24
@@ -41,6 +41,7 @@ import okio.Timeout
  * shared cursor), so nothing depends on the channel's own position after the probe.
  */
 public fun openSeekableSource(uriString: String, context: Context, byteOffset: Long): Source? {
+    if (byteOffset < 0L) return null
     val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
     val scheme = uri.scheme ?: return null
     if (!scheme.equals("content", ignoreCase = true) && !scheme.equals("file", ignoreCase = true)) {
@@ -87,6 +88,7 @@ private class PositionedFileSource(
     private var closed = false
 
     override fun read(sink: Buffer, byteCount: Long): Long {
+        require(byteCount >= 0L) { "byteCount must be >= 0, was $byteCount" }
         if (closed) throw IOException("closed")
         if (byteCount == 0L) return 0L
         val want = minOf(byteCount, scratch.size.toLong()).toInt()

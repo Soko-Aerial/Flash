@@ -17977,3 +17977,25 @@ RESOLVED 2026-11-08 — proven cause, fix and focused regressions in the working
 - **Verification:** `:core:calling` (JVM + Android host), `:ui:chat`, `:app` and `:desktop` green; commit
   `e90b2d93`.
 - **Status:** RESOLVED (device latency check `P1W2-CALLICE-01` owed).
+
+## ERROR-1057 — Positional resume mishandles final partial chunks and failed skips
+
+### Date and area
+
+2026-11-30, F1 transfer audit. Shared chunk streaming, Android document sources, and Desktop path sources.
+
+### Symptoms and reproduction
+
+A fully confirmed `SendPipeline` resume on a non-aligned file could throw `EOFException`. An initial failed linear skip left its source open. Runs of confirmed chunks reopened the positioned source for each chunk, and a confirmed tail skipped the final whole-file digest check on a stream that started at zero. Android opened a descriptor for a negative offset and threw the wrong exception for a negative read length. The Desktop opener accepted offsets beyond EOF.
+
+### Cause and fix
+
+The resume loop used a full chunk boundary at EOF, treated adjacent confirmations as independent skips, and assumed the iterator would validate a tail consumed by `skipTo`. It now completes fully confirmed sends after `FILE_START`, groups adjacent confirmations, and validates a hashed tail. The shared stream clamps EOF to the declared length and releases the source on failed skip. Host adapters validate offset bounds before they use the source, and Android checks a negative read length before touching the channel.
+
+### Verification
+
+Ten targeted regressions failed against the untouched implementation and passed after the fix. The independent transfer, engine and Desktop gate passed 1,147 tests across 140 suites, with three pre-existing Desktop render skips and zero failures. The Android file-URI tests ran on Robolectric API 34. P1W2-SEEK-01/02 track installed-device and provider checks.
+
+### Status
+
+RESOLVED.

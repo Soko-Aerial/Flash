@@ -1,6 +1,7 @@
 package com.transfer.flash.core.transfer.chunked
 
 import okio.Buffer
+import okio.EOFException
 import okio.ForwardingSource
 import okio.IOException
 import okio.Source
@@ -163,6 +164,54 @@ class ChunkerTest {
     }
 
     // ---- ADR-252: positional resume ------------------------------------------------------------
+
+    @Test
+    fun `a chunk stream opened at EOF uses the exact partial tail length`() {
+        val data = ByteArray(2 * chunkSize + 7)
+        val source = CountingSeekableSource(data)
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+
+        chunker.openChunkStream(source, meta, plan, startIndex = plan.totalChunks).use { stream ->
+            assertTrue(!stream.hasNext())
+        }
+        assertEquals(listOf(data.size.toLong()), source.openedOffsets)
+    }
+
+    @Test
+    fun `out of range start indexes are rejected before opening a chunk stream`() {
+        val meta = meta(chunkSize.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+        val source = ChunkSource { error("an invalid start index must not open the source") }
+
+        for (index in listOf(-1, plan.totalChunks + 1)) {
+            assertFailsWith<IllegalArgumentException> {
+                chunker.openChunkStream(source, meta, plan, startIndex = index)
+            }
+        }
+    }
+
+    @Test
+    fun `a failed initial linear skip closes the source and preserves the EOF failure`() {
+        val meta = meta(2L * chunkSize)
+        val plan = chunker.plan(meta, chunkSize)
+        var closeCount = 0
+        val shortSource = object : SeekableChunkSource {
+            override fun openAt(byteOffset: Long): Source? = null
+
+            override fun open(): Source = object : ForwardingSource(Buffer().writeByte(0)) {
+                override fun close() {
+                    closeCount++
+                    throw IOException("failed to close")
+                }
+            }
+        }
+
+        assertFailsWith<EOFException> {
+            chunker.openChunkStream(shortSource, meta, plan, startIndex = 1)
+        }
+        assertEquals(1, closeCount)
+    }
 
     @Test
     fun `skipTo repositions a seekable stream and reads no prefix bytes`() {

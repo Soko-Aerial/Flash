@@ -1,5 +1,15 @@
 # Android Platform Notes
 
+## 2026-11-30 — Positional reads from Android document providers
+
+On Flash's supported API 24+ range, `ContentResolver.openFileDescriptor(uri, "r")` accepts
+`content:` and `file:` URIs. Read providers can return pipes or sockets, and a provider returning
+a file subsection can reject a raw descriptor request. `ParcelFileDescriptor.getStatSize()`
+returns `-1` for non-files. Flash uses its linear source in these cases and checks an invalid
+negative offset before it asks the resolver to open a descriptor. Host coverage uses a file URI
+and a real `FileChannel` with Robolectric API 34. Device provider coverage remains in P1W2-SEEK-01/02.
+[ContentResolver reference](https://developer.android.com/reference/android/content/ContentResolver#openFileDescriptor(android.net.Uri,%20java.lang.String)) · [ParcelFileDescriptor reference](https://developer.android.com/reference/android/os/ParcelFileDescriptor#getStatSize())
+
 ## 2026-11-23 — LAN and foreground-service requirements for SDK hosts
 
 The Flash 2.3.2 APK targets API 36. Starting on Android 17 (API 37), consumer apps targeting API 37

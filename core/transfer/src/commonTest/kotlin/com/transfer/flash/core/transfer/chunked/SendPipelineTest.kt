@@ -2,8 +2,10 @@ package com.transfer.flash.core.transfer.chunked
 
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
+import okio.Source
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -88,6 +90,80 @@ class SendPipelineTest {
         // Skipped chunks still contributed to the identity guard via the stream's own digest.
         assertEquals(fileHash, completed.fileSha256Hex)
         assertTrue(completed.fullyConfirmedByReceiver.not())
+    }
+
+    @Test
+    fun `fully confirmed partial last chunk completes without opening the source`() = runTest {
+        val data = payload.copyOf(2 * chunkSize + 7)
+        val shortMeta = meta.copy(totalBytes = data.size.toLong())
+        val digest = Sha256.digestHex(data)
+        val done = listOf(0, 1, 2)
+        val frames = mutableListOf<ChunkFrame>()
+        var sourceOpens = 0
+        val shortSource = object : SeekableChunkSource {
+            override fun open(): Source {
+                sourceOpens++
+                return Buffer().write(data)
+            }
+
+            override fun openAt(byteOffset: Long): Source? {
+                sourceOpens++
+                return null
+            }
+        }
+
+        val pipeline = SendPipeline(Chunker()) { frames.add(ChunkFrame.parse(it)!!); true }
+        val result = pipeline.resumeFrom(shortMeta, shortSource, done, chunkSize, digest)
+
+        assertEquals(
+            SendResult.Completed(3, 0, 3, 0L, data.size.toLong(), digest, fullyConfirmedByReceiver = true),
+            result,
+        )
+        assertTrue(frames.single() is ChunkFrame.FileStart)
+        assertEquals(done, pipeline.confirmedSnapshot)
+        assertEquals(emptyList(), pipeline.sentSnapshot)
+        assertEquals(0, sourceOpens)
+    }
+
+    @Test
+    fun `positional resume seeks once per contiguous run and skips the EOF seek`() = runTest {
+        val data = payload.copyOf(7 * chunkSize + 5)
+        val shortMeta = meta.copy(totalBytes = data.size.toLong())
+        val requestedOffsets = mutableListOf<Long>()
+        val frames = mutableListOf<ChunkFrame>()
+        val seekable = object : SeekableChunkSource {
+            override fun open(): Source = error("expected positional open")
+            override fun openAt(byteOffset: Long): Source {
+                requestedOffsets.add(byteOffset)
+                return Buffer().write(data).apply { skip(byteOffset) }
+            }
+        }
+
+        val result = SendPipeline(Chunker()) { frames.add(ChunkFrame.parse(it)!!); true }.resumeFrom(
+            shortMeta, seekable, listOf(0, 2, 3, 5, 6, 7), chunkSize, Sha256.digestHex(data),
+        ) as SendResult.Completed
+
+        assertEquals(listOf(chunkSize.toLong(), 4L * chunkSize), requestedOffsets)
+        assertEquals(listOf(1, 4), frames.filterIsInstance<ChunkFrame.Chunk>().map { it.index })
+        assertEquals(6, result.chunksSkippedResume)
+        assertEquals(5L * chunkSize + 5L, result.bytesSkippedResume)
+        assertEquals(2L * chunkSize, result.bytesSent)
+    }
+
+    @Test
+    fun `a confirmed tail is still checked against the digest when sending from zero`() = runTest {
+        val changed = payload.copyOf()
+        changed[changed.lastIndex] = 101
+        val error = assertFailsWith<IllegalStateException> {
+            SendPipeline(Chunker()) { true }.resumeFrom(
+                meta,
+                ChunkSource { Buffer().write(changed) },
+                (1 until 10).toList(),
+                chunkSize,
+                fileHash,
+            )
+        }
+        assertTrue(error.message.orEmpty().contains("whole-file digest changed"))
     }
 
     @Test

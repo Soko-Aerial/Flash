@@ -70,8 +70,8 @@ kotlin {
 
         // Creates `androidHostTest` + the `testAndroidHostTest` task (the KMP replacement for
         // `testDebugUnitTest`). Omit it and DefaultFlashEngineTest stops compiling AND running
-        // while the build still reports SUCCESS. No `isIncludeAndroidResources` — the suite
-        // uses no Robolectric and reads no resource.
+        // while the build still reports SUCCESS. AndroidSeekableSourceTest uses Robolectric
+        // for the content resolver and file descriptor, without reading Android resources.
         withHostTest { }
 
         // Was `defaultConfig { testInstrumentationRunner = … }`. No src/androidTest exists;
@@ -140,6 +140,7 @@ kotlin {
         // java.io temp file, and uses a backtick method name. Unchanged by the conversion.
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
+            implementation(libs.robolectric)
 
             // Test-only, and NOT published: the stub `FlashCalling` that pins the facade's routing
             // semantics (consumed / dropped / not attached) needs the interface to implement, and a

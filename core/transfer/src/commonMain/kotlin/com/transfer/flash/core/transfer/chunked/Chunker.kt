@@ -208,6 +208,7 @@ public class Chunker {
      * @param expectFileSha256Hex when non-null, exhaustion verifies the streaming digest matches
      * (throws [IllegalStateException] on mismatch — protects against the source changing between
      * the hash pass and the chunk pass, e.g. across a resume).
+     * @param startIndex first chunk to emit; [ChunkPlan.totalChunks] opens at EOF.
      * @throws IllegalStateException if the source yields fewer/more bytes than
      * [ChunkPlan.totalBytes], or the cross-check above fails.
      */
@@ -221,7 +222,10 @@ public class Chunker {
         // `startIndex` means "the stream is positioned at this chunk". A seekable source opens
         // there; any other source has to be advanced first, or the caller would label frame
         // `startIndex` with chunk 0's bytes (ERROR-893).
-        val offset = startIndex.toLong() * plan.chunkSize
+        require(startIndex in 0..plan.totalChunks) {
+            "startIndex must be in 0..${plan.totalChunks}, was $startIndex"
+        }
+        val offset = minOf(startIndex.toLong() * plan.chunkSize, plan.totalBytes)
         val seekable = if (startIndex > 0) source as? SeekableChunkSource else null
         // ONE positional attempt per stream, not per hole: a provider that refuses here (null or
         // thrown) is not asked again, so a resume across many holes degrades to the same single
@@ -233,7 +237,14 @@ public class Chunker {
         }
         val stream = when {
             opened != null -> opened.buffer()
-            startIndex > 0 -> source.open().buffer().also { it.skip(offset) }
+            startIndex > 0 -> source.open().buffer().also {
+                try {
+                    it.skip(offset)
+                } catch (failure: Throwable) {
+                    runCatching { it.close() }
+                    throw failure
+                }
+            }
             else -> source.open().buffer()
         }
         return ChunkStream(
@@ -242,6 +253,7 @@ public class Chunker {
             plan = plan,
             expectFileSha256Hex = expectFileSha256Hex,
             initialIndex = startIndex,
+            initialOffset = offset,
             seekSource = seekable.takeIf { opened != null },
         )
     }
@@ -264,7 +276,8 @@ public class ChunkStream internal constructor(
     private val meta: FileMeta,
     private val plan: ChunkPlan,
     private val expectFileSha256Hex: String?,
-    private val initialIndex: Int = 0,
+    private val initialIndex: Int,
+    initialOffset: Long,
     /**
      * Non-null only when the stream opened positionally at a non-zero [initialIndex] AND the
      * provider actually served that request. A provider that refused is dropped here instead of
@@ -278,13 +291,13 @@ public class ChunkStream internal constructor(
     private val fileDigest = IncrementalSha256()
 
     private var nextIndex = initialIndex
-    private var bytesRead = initialIndex.toLong() * plan.chunkSize
+    private var bytesRead = initialOffset
     private var buffered: ChunkFrame.Chunk? = null
     private var closed = false
     private var endValidated = false
 
     /**
-     * Fast-forwards to [targetIndex] without reading or hashing the skipped chunks.
+     * Fast-forwards to [targetIndex] without emitting the skipped chunks.
      *
      * Three modes, and the choice between them is forced by the digest guard in [validateEnd]:
      *

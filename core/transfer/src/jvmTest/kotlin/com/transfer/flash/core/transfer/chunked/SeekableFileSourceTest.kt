@@ -82,6 +82,18 @@ class SeekableFileSourceTest {
     }
 
     @Test
+    fun `an offset past the end is rejected and the opened handle is released`() {
+        val dir = tempDir("flash-open-past-eof")
+        val file = File(dir, "sample.bin")
+        file.writeBytes(ByteArray(10))
+
+        assertFailsWith<IOException> {
+            FileSystem.SYSTEM.openSourceAt(file.absolutePath.toPath(), 11L).close()
+        }
+        assertTrue(file.delete(), "a rejected offset must release the file handle")
+    }
+
+    @Test
     fun `a missing file throws and leaves no handle behind`() {
         val dir = tempDir("flash-open-at-missing")
         val missing = File(dir, "absent.bin")

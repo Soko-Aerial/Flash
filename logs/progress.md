@@ -1,5 +1,13 @@
 # Progress Log
 
+## 2026-11-30 — F1 positional resume audit remediation
+
+The `feature/telegram-audit-p1w2-p2` audit follow-up completes all four F1 items. A fully confirmed `SendPipeline` resume preserves `FILE_START` and reports the exact skipped byte count without opening the chunk stream. Non-contiguous resume skips one confirmed run at a time, and a stream started at chunk zero verifies the digest through a confirmed tail. `Chunker` clamps the EOF offset and closes a source when its initial linear skip fails. Android rejects invalid offsets and read lengths, and the Desktop adapter rejects offsets past EOF.
+
+The tests-only baseline reproduced 10 regressions in 45 targeted cases. The independent green gate passed 1,147 of 1,150 tests across 140 suites, with zero failures or errors and three pre-existing Desktop render skips. It covered `:core:transfer:jvmTest`, `:core:transfer:testAndroidHostTest`, `:core:engine:jvmTest`, `:core:engine:testAndroidHostTest`, and `:desktop:jvmTest`. Separate `:app:lintDebug` passed with zero errors, 174 warnings, and one hint, matching the baseline. ERROR-1057 records the findings.
+
+No Android device was connected. P1W2-SEEK-01/02 track Android provider, Desktop, and interruption checks. Continue with F2, the Android notification reply and shortcut audit.
+
 ## 2026-11-30 — P1 Wave 2 and P2 chat/call polish (`629cd167`..`b67dc9b5`)
 
 Unattended overnight session on `feature/telegram-audit-p1w2-p2` (branched from `600483ca`). Eleven commits, each verified before commit. No push, no device/desktop acceptance was possible.

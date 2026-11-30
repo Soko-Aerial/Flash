@@ -9132,6 +9132,14 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** Commit `629cd167`, ADR-368, `FileSourceOpener.openAt` / `ChunkStream.skipTo`.
 - **Status:** TODO.
 
+### P1W2-SEEK-02 — Resume around a partial final chunk and confirm descriptor cleanup
+
+- **Setup.** An Android phone and a Desktop peer, a source whose length is a few bytes past a chunk boundary, and transfer logs on both hosts. On Android use Files and a provider that serves a stream if available.
+- **Steps.** Interrupt and resume a transfer near its last chunk in both directions. Repeat after the receiver has stored the final chunk but the sender has not observed completion, and again with several disjoint runs of confirmed chunks. Repeat a failed linear-skip attempt with a provider whose stream ends before the saved offset. Compare the sender's open descriptor count before and after repeated failures.
+- **Pass.** A fully confirmed file completes without an EOF error or repeated payload. A resume sends the missing chunks, produces the original digest, and accounts for the exact bytes in the final partial chunk. Failed skips close their descriptors and report the source failure.
+- **Source.** F1, ERROR-1057, ADR-368.
+- **Status:** TODO.
+
 ### P1W2-NOTIF-01 - Inline notification reply (warm and cold process)
 - **Setup:** Two paired Android phones, notifications allowed; app backgrounded, then force-stopped and a new message received.
 - **Steps:** Reply from the notification shade inline (warm), then force-stop the app, receive a message, and reply from the notification (cold). Repeat with the peer offline.

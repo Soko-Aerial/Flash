@@ -26,12 +26,13 @@ import okio.Timeout
  * consumers in this module use.
  *
  * @throws IllegalArgumentException if [byteOffset] is negative.
- * @throws IOException if the file cannot be opened (missing, unreadable, a directory).
+ * @throws IOException if the file cannot be opened or [byteOffset] is past EOF.
  */
 public fun FileSystem.openSourceAt(path: Path, byteOffset: Long): Source {
     require(byteOffset >= 0) { "byteOffset must be >= 0, was $byteOffset" }
     val handle = openReadOnly(path)
     val source = try {
+        if (byteOffset > handle.size()) throw IOException("byteOffset $byteOffset is past EOF")
         handle.source(byteOffset)
     } catch (e: Throwable) {
         // A handle opened for a source that could not be created would otherwise be the only

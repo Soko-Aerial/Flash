@@ -137,6 +137,17 @@ internal class SendPipeline(
         // refuses `openAt` is opened at 0 and skipped forward instead (see `skipTo`), so this
         // decision never depends on the source being seekable.
         val firstMissing = (0 until plan.totalChunks).firstOrNull { it !in resumeSet } ?: plan.totalChunks
+        if (firstMissing >= plan.totalChunks) {
+            return SendResult.Completed(
+                totalChunks = plan.totalChunks,
+                chunksSent = 0,
+                chunksSkippedResume = plan.totalChunks,
+                bytesSent = 0L,
+                bytesSkippedResume = plan.totalBytes,
+                fileSha256Hex = digest,
+                fullyConfirmedByReceiver = true,
+            )
+        }
         val startIndex = if (firstMissing > 0 && source is SeekableChunkSource) firstMissing else 0
         // Counted here (not in the loop below) because a stream opened past the prefix starts at
         // `firstMissing` and never visits those indexes.
@@ -153,24 +164,23 @@ internal class SendPipeline(
             startIndex = startIndex,
         )
         try {
-            var index = if (startIndex > 0) firstMissing else 0
+            var index = startIndex
             while (index < plan.totalChunks) {
                 if (index in resumeSet) {
-                    chunksSkipped++
-                    val len = if (index == plan.totalChunks - 1) {
-                        val rem = plan.totalBytes % plan.chunkSize
-                        if (rem == 0L) plan.chunkSize.toLong() else rem
-                    } else {
-                        plan.chunkSize.toLong()
+                    val runStart = index
+                    do {
+                        index++
+                    } while (index < plan.totalChunks && index in resumeSet)
+                    chunksSkipped += index - runStart
+                    bytesSkipped += minOf(plan.totalBytes, index.toLong() * plan.chunkSize) -
+                        runStart.toLong() * plan.chunkSize
+
+                    // A confirmed tail is needed only when the whole-file digest guard is live.
+                    // Complete the iterator in that case so the skipped tail is also verified.
+                    if (index < plan.totalChunks || startIndex == 0) {
+                        stream.skipTo(index)
+                        if (index == plan.totalChunks) check(!stream.hasNext())
                     }
-                    bytesSkipped += len
-                    // The stream owns the decision: reposition (seekable, non-zero start), read
-                    // and hash (stream opened at chunk 0, so the digest guard is live), or read
-                    // and discard (non-seekable). Handing the choice to `skipTo` is what makes a
-                    // non-contiguous resume whose first pending chunk was 0 hash its holes: the
-                    // old branch skipped them without hashing and the cross-check then failed.
-                    stream.skipTo(index + 1)
-                    index++
                     continue
                 }
                 val frame = stream.next()
