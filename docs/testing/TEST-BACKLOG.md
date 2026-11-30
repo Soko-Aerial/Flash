@@ -9108,3 +9108,166 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Pass:** Bubble press/long-press/swipe remain responsive with zero layout jank; voice playback ticks update smoothly without recomposing sibling rows; `FlashMediaViewer` shows the cached thumbnail immediately while the full bitmap decodes in the background; `FlashHubScreen` opens directly in two-pane on wide screens without a frame-1 single-pane flash and `SettingsModeOptions` never clips or throws under tight bounds.
 - **Source:** Commits `b24748ff`, `762f9eb0`; [2026-11-22 UI performance review](../audit/2026-11-22-telegram-flash-ui-performance-review.md).
 - **Status:** TODO.
+
+### P1W2-STREAM-01 — Play an Android video receive before `Downloaded`
+
+- **Setup:** Two Android phones on the same LAN, one sending a 40–80 MB MP4 (one faststart/`moov`-first file and one camera-style `moov`-last file), the other receiving it. Log `adb logcat -s FLASH_VIDEO TRANSFER`.
+- **Steps:**
+  1. Start the send and, while the receiving card still says Downloading, tap the video card.
+  2. Let it play for ~5 s, scrub to a position inside the verified prefix, then scrub towards the end where nothing has arrived yet.
+  3. Repeat with the `moov`-last file, and once more after pausing the receive (Pause, then tap the card).
+  4. While it plays, let the receive finish and confirm the same player keeps playing (the file is moved into place mid-playback).
+  5. Cancel a different receive mid-flight and tap its card.
+- **Pass:** A `moov`-first MP4 starts playing before the row reaches Downloaded, stalls/retries rather than erroring while bytes are still arriving, and reaches the end normally; the `moov`-last file shows the playback error banner with "Open in system player" instead of a black screen (Download-Only fallback), and tapping the card never opens a zero-filled partial through the system viewer; playback survives the completion move without restarting; a cancelled or failed receive's card offers no play action; no `IllegalStateException`/`OutOfMemoryError` in logcat and the file descriptor count does not grow per tap.
+- **Source:** Task 4 (`feature/telegram-audit-p1w2-p2`), `RealFlashTransferRepository.receiveAvailability`, `FlashProgressiveReader`/`Mp4BoxIndex`, `FlashProgressiveDataSource` + `FlashVideoSurface.android.kt`, `AndroidProgressiveMedia`.
+- **Status:** TODO.
+
+
+## 2026-11-30 - P1 Wave 2 and P2 chat/call polish
+
+### P1W2-SEEK-01 - Resume a paused large send without reading the confirmed prefix
+- **Setup:** Android + Desktop, a 1-2 GB file, `adb logcat -s TRANSFER` (or the desktop log).
+- **Steps:** Start a send, pause mid-file, resume, and resume again after a restart. On Android repeat with a `content://` file from Files/Downloads and with a cloud/proxy provider if available.
+- **Pass:** The resumed send opens at the first missing chunk (desktop: the file position jumps; Android: no visible full-prefix read delay), chunk hashes and the final whole-file hash still match, a provider that cannot seek falls back to the linear skip and still completes, and the source-identity guard still refuses a changed file.
+- **Source:** Commit `629cd167`, ADR-368, `FileSourceOpener.openAt` / `ChunkStream.skipTo`.
+- **Status:** TODO.
+
+### P1W2-NOTIF-01 - Inline notification reply (warm and cold process)
+- **Setup:** Two paired Android phones, notifications allowed; app backgrounded, then force-stopped and a new message received.
+- **Steps:** Reply from the notification shade inline (warm), then force-stop the app, receive a message, and reply from the notification (cold). Repeat with the peer offline.
+- **Pass:** The reply is persisted and appears in the thread, the peer receives it when online (or after it returns for the offline case), the notification updates without a second sound, an empty reply sends nothing, and no crash appears in logcat (`REPLY` tag).
+- **Source:** Commit `513baad3`, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-02 - Conversation notifications and launcher shortcuts
+- **Setup:** Android 12+ phone with 3+ active conversations.
+- **Steps:** Long-press a chat notification (conversation actions/bubble), long-press the launcher icon, switch the app icon in Settings, and open a conversation from its shortcut.
+- **Pass:** The notification ranks as a conversation, the shortcut opens the right chat and carries the current icon after a preset switch, at most the documented number of dynamic shortcuts appear (static shortcuts survive), and reading the chat clears its notification without removing the shortcut.
+- **Source:** Commit `513baad3`, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-03 - Group reply and notice separation
+- **Setup:** A group chat with three members; one join request pending.
+- **Steps:** Reply inline to a group message; trigger a join request for the same group; long-press the join-request notification.
+- **Pass:** The group reply reaches every active member, and the join-request/refused-offer notices never show a reply box.
+- **Source:** Commit `513baad3`, ADR-369.
+- **Status:** TODO.
+
+### P1W2-VOICE-01 - Android voice note focus, speed and restart
+- **Setup:** Android phone with a voice note in a chat and a second audio app.
+- **Steps:** Play a note; start another app's audio or receive a call; unplug headphones; cycle 1x/1.5x/2x; let a note finish and tap play again; try a truncated `.m4a`.
+- **Pass:** The note pauses for the call and resumes after it without the bubble showing "finished", unplugging pauses, speed changes take effect without a restart, a finished note restarts at 0:00, and a broken file is silent rather than crashing.
+- **Source:** Commit `b73f3d16`, ADR-370.
+- **Status:** TODO.
+
+### P1W2-VOICE-02 - Desktop streaming voice playback
+- **Setup:** Windows desktop with a 60 s `.wav` and a `.m4a` voice note.
+- **Steps:** Play, pause/resume, scrub mid-play, switch 1x -> 1.5x -> 2x while playing, and leave it playing for five minutes.
+- **Pass:** Playback starts promptly, the position never jumps backwards, speed changes are audible but smooth, memory stays flat (no 32 MB decode spike), a headless/RDP session stays silent instead of erroring, and release closes the line.
+- **Source:** Commit `6ccc3c2b`, ADR-372; Opus deliberately not added.
+- **Status:** TODO.
+
+### P1W2-CALLICE-01 - Tiered ICE pre-gathering on a LAN call
+- **Setup:** Two enrolled phones on the same Wi-Fi; one pinned to LOW, one HIGH.
+- **Steps:** Place a call in both tier states and compare setup time.
+- **Pass:** The HIGH-tier call gathers a pool only for relay routes; the LOW-tier call gathers none; setup is not slower and no relay traffic appears on a direct call.
+- **Source:** Commit `e90b2d93`, ADR-373, `CallIcePolicy`.
+- **Status:** TODO.
+
+### P1W2-CALLICE-02 - Relay-only switch hides the device address
+- **Setup:** Two devices on different networks, a configured TURN relay, relay-only ON on device A.
+- **Steps:** Call a LAN-reachable peer with relay-only ON; inspect the selected candidate pair; then remove the TURN configuration and try again.
+- **Pass:** With TURN the call connects and every selected pair is a relay pair on A's side; without TURN the call is refused with the relay sentence and never falls back to direct; the switch cannot be enabled when no relay exists.
+- **Source:** Commit `e90b2d93`, ADR-373.
+- **Status:** TODO.
+
+### P1W2-CALLICE-03 - Stale relay-only preference and mid-call tier change
+- **Setup:** Relay-only ON, then let the hub/TURN configuration disappear; separately, flip the performance tier during a call with a TURN renewal.
+- **Steps:** Try to place a call, turn the switch off, and in the second case watch the renewal log.
+- **Pass:** The disabled switch still shows ON and can be turned OFF; outbound calls say why they fail; a mid-call tier flip never breaks the TURN credential renewal (no `setConfiguration` failure).
+- **Source:** Commit `e90b2d93`, ADR-373 (JSEP latch).
+- **Status:** TODO.
+
+### P1W2-THEME-01 - Import, apply and export a .flashtheme
+- **Setup:** Android + Desktop, Settings > Appearance > Theme presets.
+- **Steps:** Import a valid preset by pasting/opening it, select it, check both themes, export it, and re-import the exported file.
+- **Pass:** The preset applies in light and dark, the clamp notice appears only when the accent was adjusted, the exported file round-trips, and an unknown version or malformed colour is refused with a message.
+- **Source:** Commit `0b2de329`, ADR-374.
+- **Status:** TODO.
+
+### P1W2-THEME-02 - Hostile theme file
+- **Setup:** Same screen.
+- **Steps:** Import a >4 KiB file, a name with control/bidi characters, a duplicate variant, an alpha colour and a non-JSON file.
+- **Pass:** Every case is refused without a crash; the previous selection stays active.
+- **Source:** Commit `0b2de329`, ADR-374.
+- **Status:** TODO.
+
+### P1W2-THEME-03 - Preset vs dynamic accent and Reset
+- **Setup:** Android 12+ with Dynamic accent enabled.
+- **Steps:** Select a preset, then reset Settings to defaults.
+- **Pass:** The preset wins while selected (the OS wallpaper accent does not override it), Reset clears it back to the default palette, and a built-in preset does not show a clamp notice.
+- **Source:** Commit `0b2de329`, ADR-374.
+- **Status:** TODO.
+
+### P1W2-ACCENT-01 - Per-chat accent legibility
+- **Setup:** Android + Desktop, light and dark, including a Custom wallpaper.
+- **Steps:** Set a different accent for two chats, open each, and check the title, a group sender name and a quoted reply.
+- **Pass:** Only those three surfaces change; text, timestamps and outgoing bubbles do not; the sender name and bar stay readable in both themes; a chat without an accent is unchanged.
+- **Source:** Commit `6ce874f1`, ADR-375.
+- **Status:** TODO.
+
+### P1W2-ACCENT-02 - Accent persistence and no cross-chat leak
+- **Setup:** Two chats.
+- **Steps:** Set both accents, restart the app, and save one accent twice from different panes on Desktop.
+- **Pass:** Both survive a restart and neither overwrites the other.
+- **Source:** Commit `6ce874f1`, ADR-375.
+- **Status:** TODO.
+
+### P1W2-FOLDER-01 - Folder filters and empty states
+- **Setup:** A mailbox with unread, muted, direct, group and archived chats.
+- **Steps:** Switch All/Unread/Direct/Groups and a custom folder; search inside a folder; open the archive.
+- **Pass:** Counts match, muted chats stay in Unread, colleagues appear in Direct, search hits are limited to the folder, the bar is hidden while searching or in the archive, and an empty custom folder offers "Choose chats".
+- **Source:** Commit `d1db2615`, ADR-376.
+- **Status:** TODO.
+
+### P1W2-FOLDER-02 - Folder management
+- **Setup:** Same.
+- **Steps:** Create two folders, add chats, reorder up/down, delete the selected one, restart.
+- **Pass:** Order and membership survive a restart, deleting the selected folder falls back to All, and no chat is duplicated.
+- **Source:** Commit `d1db2615`, ADR-376.
+- **Status:** TODO.
+
+### P1W2-WALL-01 - Gradient wallpapers and tiers
+- **Setup:** Android + Desktop, all wallpapers, ultraLowUi and LOW tiers.
+- **Steps:** Apply Aurora and Ember, scroll, and switch to the ultra-low tier.
+- **Pass:** The wash and pattern stay viewport-anchored, the day chip/overscroll remain readable, ultraLowUi draws a flat ground, and Custom is unchanged.
+- **Source:** Commit `9f8c4f0b`, ADR-377.
+- **Status:** TODO.
+
+### P1W2-BUBGRAD-01 - Outgoing bubble wash while scrolling
+- **Setup:** A high-tier Android phone and Desktop with a dense thread.
+- **Steps:** Fling the thread and watch outgoing bubbles; select and jump-highlight a bubble.
+- **Pass:** The wash shifts smoothly with the viewport, no frame spikes on a MEDIUM phone, selection/highlight and text stay readable, and an incoming or minimalChrome/ultraLowUi bubble is unchanged.
+- **Source:** Commit `9f8c4f0b`, ADR-377.
+- **Status:** TODO.
+
+### P1W2-ALBUM-01 - Mosaic rendering and viewer order
+- **Setup:** A thread with runs of 2, 3, 4 and 5 photos from one sender, plus a day boundary.
+- **Steps:** Inspect the mosaics, tap each tile, and swipe across the opened viewer.
+- **Pass:** Runs of up to four fold with one timestamp and one reaction dock; a caption, a file, a reply or a day separator keeps its own bubble; the viewer opens at the tapped photo and swipes across the same members in order; TalkBack reads "N photos from ...".
+- **Source:** Commit `b67dc9b5`, ADR-378.
+- **Status:** TODO.
+
+### P1W2-ALBUM-02 - Anchors, paging and jump-to-message with albums
+- **Setup:** A photo-heavy thread with more than one page of history.
+- **Steps:** Scroll up to trigger history paging while an album is the first visible row; jump from a quoted reply, a search hit and a pinned banner to a photo inside an album.
+- **Pass:** No scroll jump on prepend, paging fires at the right row, and every jump lands on the album holding the target.
+- **Source:** Commit `b67dc9b5`, ADR-378, ERROR-1055.
+- **Status:** TODO.
+
+### P1W2-ALBUM-03 - Album reactions, selection and failures
+- **Setup:** An album from another member and an outgoing photo that fails to send.
+- **Steps:** React from the album dock, enter selection mode and tap the mosaic, and inspect the failed photo.
+- **Pass:** The reaction is attributed to the newest photo and the details sheet matches it; selection toggles every member; a failed or pending photo keeps its own retryable bubble.
+- **Source:** Commit `b67dc9b5`, ADR-378.
+- **Status:** TODO.

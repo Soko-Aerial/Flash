@@ -1512,3 +1512,33 @@ to local time.
 - **Kotlin Multiplatform (Android + JVM).** `PttCapture`/`PttPlayout` use `AudioRecord`/`AudioTrack` on Android and `javax.sound.sampled` on JVM (`platformPttAudio()`). `:core:engine` exports `:core:ptt` on both targets (Â§10).
 - Ships **no `AndroidManifest.xml`**, like every other library module (Â§1.7): the permissions and
   the session foreground service are the app's to declare (README â†’ Permissions).
+
+---
+
+## 14. Chat customization additions (2026-11-30)
+
+These are the only new supported surface added by the P2 customization pack. Everything else in the
+feature is a defaulted parameter on an existing composable, so a consumer that never passes them
+sees the previous rendering.
+
+### `:ui:theme` — `.flashtheme` presets
+- **Stability:** Stable (new in this release; additive).
+- **Types:** `FlashThemeAccent`, `FlashThemePreset`, `FlashThemeClampReport`, `FlashThemePresetCodec`
+  (`FORMAT`, `VERSION`, `MAX_BYTES`, `MAX_NAME_CHARS`, `encode`, `decode`, `encodeSelection`,
+  `decodeSelection`) and `FlashThemePresetMath` (`apply`, `clampReport`, `colourToHex`, `parseHex`,
+  `presetFromCurrent`, `builtInPresets`).
+- **Contract:** `decode` never throws; unknown JSON keys are ignored; an unknown `version` is refused.
+  `apply` only changes accent roles, through `FlashColors.withAccent`, so text/link/fill stay AA.
+- **Dependency shape:** `implementation(libs.kotlinx.serialization.json)` (already declared and verified;
+  used through `JsonElement`, no compiler plugin, nothing serialization-typed in the API).
+
+### `:ui:chat` — accent, folder and album maths
+- **Stability:** Stable for the pure objects; the composable parameters are source-compatible additions.
+- **Types:** `FlashConversationAccentMath` / `FlashConversationAccentTokens`,
+  `FlashChatAccentCodec`, `FlashChatFolder` / `FlashChatFolderKind` / `FlashChatFolderMath` /
+  `FlashChatFolderCodec`, `FlashMessageRow` / `FlashAlbumMath`, `FlashBubbleGradientMath`,
+  `FlashViewportAnchor` (public type, internal constructor).
+- **Contract:** all are pure data/maths over models the host already owns; the codecs are total
+  (`decode` returns empty/null for garbage) and the accent maths delegates to `FlashColors.withAccent`.
+  The composable additions (`conversationAccent`, `folders`, `onAlbumImageClick`, `viewportAnchor`, …)
+  are trailing and defaulted.

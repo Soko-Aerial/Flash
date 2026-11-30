@@ -17947,3 +17947,33 @@ RESOLVED 2026-11-08 — proven cause, fix and focused regressions in the working
   passed (1,455 cases); Android compilation passed. Playback was inspected and left unchanged.
 - **Status:** OPEN pending VOICE-BTN-01..06 and confirmation that the locked control is the one
   from the user's report. Short taps on the idle mic still follow the approved hold-to-record design.
+
+## ERROR-1055 — Album rows double-suffixed their LazyColumn content type and broke jump-to-message
+
+- **Date / area:** 2026-11-30, `ui/chat` album rows (Task 7d part two).
+- **Symptoms:** The chat JVM gate failed three times: two tests saw `image_in_sep_sep`/`image_out_sep_sep`,
+  and every "jump to message" landed on the wrong row in a photo-heavy thread.
+- **Root cause:** `flashRowContentType` delegated single rows to `flashMessageContentType` (which already
+  appends `_sep`) and then appended `_sep` again. Separately, `jumpToMessage` kept converting a *message*
+  index into a LazyColumn index after the list started rendering *rows* (several photos per item), so the
+  target index was too large or pointed at a neighbouring album.
+- **Fix:** Single rows return the delegated type unchanged; albums add `_sep` themselves. `jumpToMessage`
+  builds rows from the displayed messages and resolves the target id through
+  `FlashAlbumMath.rowIndexForMessage`. A regression test pins the fourth photo to the row that holds it.
+- **Verification:** `:core:messaging` and `:ui:chat` (JVM + Android host) green; commit `b67dc9b5`.
+- **Status:** RESOLVED (device check `P1W2-ALBUM-02` still owed for the scroll position itself).
+
+## ERROR-1056 — Ordinary LAN calls stalled on a hub ICE fetch after the relay-only change
+
+- **Date / area:** 2026-11-30, Android and Desktop call ICE resolution (Task 6).
+- **Symptoms:** Found in verification before commit: on an enrolled device every LAN call (outgoing and
+  incoming) could block for tens of seconds while the resolver fetched a fresh hub ICE configuration.
+- **Root cause:** Removing the old LAN short-circuit made all paths call `ensureFreshCallIceConfig()`,
+  which is network I/O bounded by the hub client's timeouts (10 s connect / 20 s request / 45 s budget).
+  With the hub unreachable, a plain direct call waited for that fetch before falling back to direct.
+- **Fix:** A direct LAN call that is not forced through the relay reads only the cached
+  `validCallIceConfig()` (no I/O); a fresh fetch is made only when the answer can change (forced relay or
+  an off-LAN peer).
+- **Verification:** `:core:calling` (JVM + Android host), `:ui:chat`, `:app` and `:desktop` green; commit
+  `e90b2d93`.
+- **Status:** RESOLVED (device latency check `P1W2-CALLICE-01` owed).

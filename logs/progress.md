@@ -1,5 +1,54 @@
 # Progress Log
 
+## 2026-11-30 — P1 Wave 2 and P2 chat/call polish (`629cd167`..`b67dc9b5`)
+
+Unattended overnight session on `feature/telegram-audit-p1w2-p2` (branched from `600483ca`). Eleven commits, each verified before commit. No push, no device/desktop acceptance was possible.
+
+### Commits
+| Commit | Area |
+|---|---|
+| `629cd167` | Positional transfer resume (ADR-368) |
+| `513baad3` | MessagingStyle notifications, inline reply, conversation shortcuts (ADR-369) |
+| `b73f3d16` | Android voice playback on Media3 with audio focus (ADR-370) |
+| `bae56602` | Progressive playback of a direct video receive (ADR-371) |
+| `6ccc3c2b` | Desktop streaming voice playback + incremental WSOLA (ADR-372) |
+| `e90b2d93` | Tiered ICE pre-gathering and relay-only privacy switch (ADR-373) |
+| `0b2de329` | `.flashtheme` presets (ADR-374) |
+| `6ce874f1` | Per-conversation accent colours (ADR-375) |
+| `d1db2615` | Custom chat folders (ADR-376) |
+| `9f8c4f0b` | Gradient wallpapers + gated bubble wash (ADR-377) |
+| `b67dc9b5` | Grouped media album rows (ADR-378) |
+
+### Changed (summary)
+- **Resume** now seeks to the first missing chunk (`FileSourceOpener.openAt`, Android positional `FileChannel` reads, desktop okio `FileHandle`), with the linear fallback for pipes/sub-section providers and a corrected digest mode for holes after chunk 0.
+- **Notifications** are MessagingStyle conversation notifications with an inline `RemoteInput` reply into `sendTextTo`, a bounded process-local transcript, and long-lived per-conversation shortcuts that follow the enabled launcher alias.
+- **Voice** on Android uses a lazily built ExoPlayer with audio focus and `PlaybackParameters`; "ended" is duration-based so a focus-loss pause is not shown as finished. Desktop streams PCM through `SourceDataLine` with incremental WSOLA (no full-file decode, no Clip rebuild).
+- **Progressive video** reads only the repository's verified hole-free prefix through a bounded-wait Media3 `DataSource`; a `moov`-last MP4 falls back to Download-Only. Direct 1:1 MP4 only.
+- **Calls** pre-gather 0/2 ICE candidates by tier and route with a per-connection latch, and Settings > Calling gains a relay-only switch that refuses instead of leaking when no TURN exists. A direct LAN call reads only the cached hub config.
+- **Chat customization**: JSON theme presets validated through `withAccent`; optional per-chat accents on title/sender/quote bar; custom folders with folder-scoped search; two gradient wallpapers; a gated viewport-anchored outgoing bubble wash; album rows keyed by the first member id with the newest photo as the representative.
+
+### Verification
+- **Final combined gate** (`tools\flash-gradle.cmd`, `FLASH_JDK` = Android Studio JBR, `--no-daemon --max-workers=2`):
+  **569 suites, 5,387 tests — 0 failures, 0 errors, 4 pre-existing skips** across `:core:common` (jvm 22 + host 155),
+  `:core:messaging` (409 + 719), `:core:transfer` (165 + 287), `:core:engine` (197), `:core:calling` (263 + 402),
+  `:core:persistence` (62), `:ui:theme` (90 + 90), `:ui:platform-shims` (97 + 61, 1 skip),
+  `:ui:chat` (943 + 890), `:app` (184) and `:desktop` (351, 3 skips). `:app:assembleDebug` and
+  `:desktop:compileKotlinJvm` passed in the same run.
+- **`:app:lintDebug`** (separate invocation): **BUILD SUCCESSFUL, 0 errors**, 174 warnings.
+- One combined run was interrupted by the pre-existing `ExternalSourcesAndInterceptorTest` timeout
+  (`ERROR-1042`, reproduced alone on unchanged code); it passed on the rerun, and the class passes alone.
+- Every per-task gate before each commit is recorded in the commit bodies; three verification-time defects
+  were fixed in the affected tasks (`ERROR-1055`, `ERROR-1056`, and the notification D1 fixes).
+
+### Not done / deferred honestly
+- **Tasks 8 and 9 were not attempted.** Task 8 (hero zoom, composer-to-bubble morph, reaction flight) and Task 9 (API 33+ AGSL glass header) are multi-component animation passes whose acceptance is visual and needs a device/desktop; starting them at the end of this session would have left half-verified motion work. They remain queued in the audit roadmap.
+- **No device or installed-desktop verification.** Every test owed is in `docs/testing/TEST-BACKLOG.md` under `P1W2-*` and must be run before any claim of "works".
+- Opus recording/playback was deliberately not unified: no verified Opus codec exists in `gradle/verification-metadata.xml` (ADR-372).
+- Progressive playback covers direct 1:1 MP4 only; swarm/hub rows and audio stay Download-Only (ADR-371).
+
+### Next AI
+Run the `P1W2-*` device checks (start with `P1W2-NOTIF-01`, `P1W2-CALLICE-02`, `P1W2-ALBUM-02`), then decide whether to begin Task 8 or push this branch for owner review. Do not push without the owner's instruction.
+
 ## 2026-11-29 — P1 Wave 1 UI & Chat Speed (`615d5875`..`cf93913b`)
 
 Landed and verified P1 Wave 1 UI, navigation, paging, and layout optimizations across `:core:common`, `:core:messaging`, `:ui:theme`, `:ui:platform-shims`, `:ui:chat`, `:app`, and `:desktop` on local `dev` (`615d5875`..`cf93913b`):
@@ -22600,4 +22649,52 @@ The initial matrix intentionally marks every row `UNVERIFIED`; a successful comp
 
 ### Next AI
 Start with build/dependency/test evidence, then trace security, persistence, protocol, lifecycle, UI, platform, and packaging cases. Do not mark runtime or device behavior `PASS` from compilation alone.
+
+## 2026-11-29 — P1 wave 2, Task 4: play an Android video receive before `Downloaded`
+
+### Worked on
+Allowed an in-progress direct (LAN) **video** receive to play through Media3 before the row reaches
+`Downloaded`. The receive destination is pre-allocated at its final size and zero-filled, so only the
+repository knows which prefix is real; that frontier is now exposed and a Media3 `DataSource` reads
+against it with bounded waits.
+
+### Changed
+- `:core:transfer` — `ReceiveAvailability` (new file) and `RealFlashTransferRepository.receiveAvailability` /
+  `receiveTransferState`. Both read the verified-chunk bitfield under the existing `receiverDoneLock`, walk the
+  hole-free prefix from chunk 0, and stay leaf-level (no `registryLock` inside).
+- `:ui:platform-shims` — `FlashProgressiveMedia`, `FlashProgressiveReader` (+ `FlashProgressiveUnavailable`,
+  an expect/actual `flashSleepMillis`), `Mp4BoxIndex`/`Moov` (pure bounded top-level box walk), and
+  `FlashProgressiveDataSource`/`FlashProgressiveDataSourceFactory` (androidMain). `FlashVideoSurface` gained a
+  trailing `progressiveMedia: FlashProgressiveMedia?` (Android binds `DefaultMediaSourceFactory` +
+  `DefaultLoadErrorHandlingPolicy(3)` + `ExoPlayer.Builder(context, factory)`; the JVM actual ignores it).
+- `:ui:chat` — `FlashMediaViewer(progressiveFor)` owns the media with `DisposableEffect` and forwards it to
+  `FlashMediaVideoSurface`; `FlashConversationScreen(progressiveFor)` passes it to the viewer and to
+  `flashFileTapAction(file, canPlayWhileDownloading)`.
+- `:app` — `AndroidProgressiveMedia` (RandomAccessFile + cached availability + one handle per transfer),
+  `ProgressiveMediaPolicy` (pure predicates), `progressiveMediaFor(...)`, and the `MainActivity` wiring.
+- A missing range is thrown as a plain `IOException` (retryable by `DefaultLoadErrorHandlingPolicy`); a position
+  past EOF stays `DataSourceException.POSITION_OUT_OF_RANGE`. Nothing is served for a hole and never more than
+  `totalBytes`.
+
+### Verification
+- **Committed as `bae56602`** after the full gate: `:core:transfer` (jvm + Android host), `:ui:platform-shims`
+  (jvm + Android host), `:ui:chat` (jvm + Android host) and `:app` — 2,406 tests, 0 failures, 1 pre-existing
+  skip; `:desktop:compileKotlinJvm`.
+- **Nothing is device-verified.** `P1W2-STREAM-01` in `docs/testing/TEST-BACKLOG.md` covers faststart vs
+  moov-last, pause, the completion move and cancel.
+
+### Remaining
+- Known limits by design: MP4 family only (`video/mp4`, `video/quicktime`, `.mp4`/`.m4v`/`.mov`), direct 1:1
+  receives only (swarm/Hub rows keep their own paths), and a `moov`-last file still falls back to Download-Only.
+
+### Next AI
+Run `P1W2-STREAM-01` on two phones before claiming the feature works.
+
+
+eo/quicktime`, `.mp4`/`.m4v`/`.mov`), direct 1:1
+  receives only (swarm/Hub rows keep their own paths), and a `moov`-last file still falls back to Download-Only.
+
+### Next AI
+Run the affected Gradle slices, then `P1W2-STREAM-01` on two phones before claiming the feature works.
+
 

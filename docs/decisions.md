@@ -8827,3 +8827,55 @@ admins. Repeating the cleanup after restart does not advance the version again.
 The Android SDK supplies the same revocation-cache readiness gate as both apps. The linked
 group receive path can retry while the cache loads instead of acknowledging a transient
 trust refusal. Device checks are HUBREADY-04 and REL22-02.
+
+## ADR-368 — Resume seeks to the first missing chunk instead of skipping the prefix
+
+2026-11-30. ADR-252 introduced `SeekableChunkSource` but no production host implemented it, so every resume read and discarded the confirmed prefix. `FileSourceOpener` now has a defaulted, nullable `openAt(uri, offset)`; a null answer means "cannot seek" and keeps the linear fallback. Android opens a `content://`/`file://` descriptor and reads through `FileChannel` at explicit positions, answering null for pipes and sub-section providers; desktop opens an okio `FileHandle` at the offset and closes both the stream and the handle (okio 3.4.0 releases the fd only when both are closed).
+
+`ChunkStream.skipTo` has three explicit modes: read-and-hash when the stream opened at chunk 0 (the whole-file digest guard is live), reposition when the stream opened past 0 and a seek is available, and the linear read-and-discard fallback. That also fixes a non-contiguous resume whose first pending chunk was 0, which used to skip holes without hashing and fail the whole-file cross-check. The honest limit remains: a send without a caller-supplied digest still runs `hashOnly` over the whole file, so the saving is in the chunking pass only. Device checks: `P1W2-SEEK-01`.
+
+## ADR-369 — Conversation notifications keep a process-local transcript and follow the enabled launcher alias
+
+2026-11-30. Chat notifications are `NotificationCompat.MessagingStyle` with a `Person` per sender, a group conversation title for groups, a bounded process-local transcript (eight conversations, ten entries), and an explicit mutable `RemoteInput` reply `PendingIntent` on API 31+ that routes into `FlashChatRepository.sendTextTo`. The reply is persisted first, the notification is updated rather than cancelled (messaging guidance), and the background service is promoted for delivery. Join requests and refused group offers stay plain notices because they share the conversation slot and have nothing to reply to.
+
+Dynamic conversation shortcuts are long-lived, carry `Person` and `LocusId`, follow the currently enabled launcher `<activity-alias>` (five aliases exist), and are re-published after an icon switch. The budget leaves room for the three static shortcuts. The transcript is deliberately not restored after process death; the system keeps the posted notification. Device checks: `P1W2-NOTIF-01..03`.
+
+## ADR-370 — Android voice notes play through Media3, and "ended" is decided by duration
+
+2026-11-30. `android.media.MediaPlayer` was replaced by a lazily built ExoPlayer: asynchronous preparation, media `AudioAttributes` with `handleAudioFocus = true`, becoming-noisy handling, `PlaybackParameters` for 1x/1.5x/2x, and restart-at-zero for a finished clip. Because focus loss now pauses mid-note, the voice bubble and the shared-content sheet decide "ended" from the known duration instead of `!isPlaying`; the old rule snapped the bubble to full during a call and dropped its playback claim while the note later resumed. An unknown duration keeps the old rule so the progress loop can terminate. Device checks: `P1W2-VOICE-01`.
+
+## ADR-371 — A direct video receive can play before Downloaded, from the verified prefix only
+
+2026-11-30. The receive destination is pre-allocated at final size and zero-filled, so `File.length()` says nothing. `RealFlashTransferRepository.receiveAvailability` walks the verified-chunk bitfield under its existing lock and exposes the hole-free prefix; a pure `FlashProgressiveReader` waits in bounded slices for more; a Media3 `DataSource` serves that prefix and throws a plain `IOException` for "not yet" so the default retry policy applies. `Mp4BoxIndex` refuses a `moov`-after-`mdat` file instead of streaming zeros. The host opens one `RandomAccessFile` per in-progress transfer and closes it with the viewer; the fd survives the completion move.
+
+Scope is deliberately narrow: MP4-family direct 1:1 receives only. Swarm and hub rows expose no partial path, `moov`-last files fall back to Download-Only, and audio stays on the ordinary player. No wire or integrity change. Device checks: `P1W2-STREAM-01`.
+
+## ADR-372 — Desktop voice playback streams PCM and time-stretches incrementally
+
+2026-11-30. The desktop player no longer decodes a whole note into RAM (up to 32 MB) or rebuilds a `Clip` on every speed change. One daemon thread reads bounded PCM blocks (JDK SPI or JCodec AAC one packet at a time), an incremental WSOLA stretcher consumes them with fixed history, and hops are written to a `SourceDataLine`. Pause, seek and speed changes are applied in the loop; memory is fixed rather than proportional to the file, and a missing mixer degrades to silence. Opus was deliberately not added: neither Concentus nor a JNI libopus binding is in `gradle/verification-metadata.xml`, so `.m4a`/`.wav` stay the supported formats and a future decision must add and verify a decoder. Device checks: `P1W2-VOICE-02`.
+
+## ADR-373 — ICE pre-gathering is tiered and the relay-only switch refuses instead of leaking
+
+2026-11-30. `CallIcePolicy` pre-gathers 0 candidate sets on LOW/ULTRA_LOW tiers and on direct routes (host candidates are immediate) and 2 on a relay route, capped at 4; the pool is latched per `PeerConnection` because JSEP forbids changing it after `setLocalDescription`, and every refreshed configuration re-applies the latched value so a TURN credential renewal still lands. `CallRouteCapabilities.userRelayOnly` forces `IceTransportPolicy.Relay` only when a `turn:`/`turns:` server exists; without one the resolution is `NO_COMPATIBLE_ROUTE` and the call is refused rather than silently going direct. The discovered-on-LAN rescue is disabled under force-relay, the call button is hidden when a forced call cannot work, and a direct LAN call reads only the cached hub ICE config so an unreachable hub cannot stall it on network I/O. Desktop cannot honour the pool size (webrtc-java 0.19 has no field). A mid-call toggle change applies to the next call. Device checks: `P1W2-CALLICE-01..03`.
+
+## ADR-374 — `.flashtheme` is JSON validated through the existing accent clamp
+
+2026-11-30. A theme preset is a JSON document (`format: flashtheme`, `version: 1`, name, light/dark accent pairs) decoded by a strict non-throwing codec: exact version, required variants and `accent`, `#RRGGBB` only, bounded name with control/bidi/zero-width rejection, 4 KiB cap, unknown keys ignored. Applying a preset funnels the seed through `FlashColors.withAccent`, so only the accent roles move and text/link/fill stay AA; surfaces, bubbles and text remain Flash-owned (ADR-005). The `kotlinx-serialization-json` runtime was added to `:ui:theme` commonMain; it is already declared and verified, used through `JsonElement` with no compiler plugin.
+
+A preset disables the OS dynamic-accent override for as long as it is selected, so the picker, the clamp notice and Export describe what is actually on screen. An imported name that collides with a built-in is refused. Device checks: `P1W2-THEME-01..03`.
+
+## ADR-375 — Per-conversation accents are UI-side seeds, never stored colours
+
+2026-11-30. A conversation accent is a seed stored as a validated `id=#RRGGBB` map in the host preference store (no Room). The chat layer resolves it through `FlashColors.withAccent` once per conversation and tints only the chat title, the group sender name and the incoming quoted-reply bar; body text, timestamps, errors and outgoing bubbles keep their meaning. The write is read-modify-write against the store's current document so one pane cannot drop another chat's choice. Device checks: `P1W2-ACCENT-01..02`.
+
+## ADR-376 — Chat folders are a UI-side filter over a validated id list
+
+2026-11-30. Built-in All/Unread/Direct/Groups are implicit; custom folders store a name and included conversation ids as an escaped, capped, validated string in the host preference store (no Room, no repository change). Filtering happens after the archive swap and before search, and body/file search hits are intersected with the active folder so a folder search cannot show or deep-link to an excluded chat. Muted chats remain in Unread. Reorder is up/down in a management sheet, not drag: it is fully testable and avoids pointer-input risk on a hot screen. Device checks: `P1W2-FOLDER-01..02`.
+
+## ADR-377 — Gradient wallpapers and the outgoing bubble wash are opt-in and gated
+
+2026-11-30. Presets may declare four stops per theme plus a pattern; the ground stays the first stop (Scaffold/overscroll contract), Custom keeps its exact lerp, and ultraLowUi keeps the flat ground. An eligible outgoing bubble (mine, HIGH tier: not minimalChrome, not ultraLowUi) may carry a subtle viewport-anchored vertical wash derived from the outgoing fill and the accent; the fraction is read only inside a draw cache, the outline is cached per size, the selection tint remains a layer on top, and the accent mix is capped so message and timestamp text keep their contrast. This extends the ADR-355 conversation language rather than replacing it. Device checks: `P1W2-WALL-01`, `P1W2-BUBGRAD-01`.
+
+## ADR-378 — Album rows are keyed by a message id and attribute to the newest photo
+
+2026-11-30. Consecutive same-sender photos within sixty seconds, with no caption, reply, file, voice note, call event, radio note, day separator, failed or pending status, fold into one row of at most four. The row key is the first member's message id so DT-05 anchors, paging and jump-to-message keep resolving to the row that holds the target; paging and anchor restore count rows. `FlashMessageUi.sentAtMs` is a trailing defaulted field copied from the entity (no wire/Room change); zero means unknown and never folds. One reaction dock and the timestamp attribute to the newest member (the representative), because aggregation has no message id to act on; the sender header comes from the first member. The viewer opens with every member. Device checks: `P1W2-ALBUM-01..03`.
