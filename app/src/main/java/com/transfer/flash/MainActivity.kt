@@ -951,6 +951,14 @@ private const val GROUP_CALL_NOT_STARTED: String =
     "Couldn't start the group call: none of its members can be called from this device " +
         "(you must be paired with them, or a call is already running)"
 
+/**
+ * A 1:1 call refused before any media started. The two reachable causes are a revoked pairing and a
+ * "Calls only through a relay" setting with no TURN relay; both used to be silent on this path.
+ */
+private const val CALL_NOT_STARTED: String =
+    "Couldn't start the call. Check that the device is still paired and that a relay is configured " +
+        "if calls are set to go through a relay only."
+
 /** #14: maps the UI theme enum to/from the persisted DataStore string keys (pure, JVM-testable). */
 object SettingsKeys {
     fun themeModeFromKey(key: String): FlashThemeMode = when (key) {
@@ -1498,7 +1506,14 @@ private fun FlashShell(
         scope.launch(Dispatchers.IO) {
             when (call) {
                 is PendingOutgoingCall.Direct -> {
-                    engine.calls?.startCall(call.peerId, call.peerName, video = call.video)
+                    val started = engine.calls?.startCall(call.peerId, call.peerName, video = call.video)
+                    // A refusal is a real outcome (revoked pairing, or force-relay with no TURN).
+                    // Dropping it made the Call tap look like nothing happened.
+                    if (started == false) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(callCtx, CALL_NOT_STARTED, Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
                 is PendingOutgoingCall.StartGroup -> {
                     val started = engine.calls?.startGroupCall(
@@ -3085,6 +3100,7 @@ private fun FlashShell(
         val autoDownloadFile by store.autoDownloadFile.collectAsStateWithLifecycle(initialValue = false)
         val prioritiseVoiceQuality by store.prioritiseVoiceQuality.collectAsStateWithLifecycle(initialValue = true)
         val smallerVideoForMany by store.smallerVideoForMany.collectAsStateWithLifecycle(initialValue = false)
+        val callsRelayOnly by store.callsRelayOnly.collectAsStateWithLifecycle(initialValue = false)
         val pinnedPerformanceMode by store.performanceMode.collectAsStateWithLifecycle(initialValue = null)
         val batteryExempt by ignoringBatteryOptimizations.collectAsStateWithLifecycle()
         val receivedStorage by receivedStorageState.collectAsStateWithLifecycle()
@@ -3140,6 +3156,21 @@ private fun FlashShell(
                 ?: MutableStateFlow(com.transfer.flash.ui.radio.RadioGatewayUiState())
         }.collectAsStateWithLifecycle()
 
+        // "Calls only through a relay": whether the hub currently offers a TURN relay at all. Read from the
+        // cached ICE config the hub keeps refreshed, synchronously — the suspending ensureFresh… belongs to
+        // the call path, never to composition.
+        val hubIceConfigFallback = remember {
+            MutableStateFlow<com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?>(null)
+        }
+        val hubIceConfig by (hubObject?.callIceConfig ?: hubIceConfigFallback).collectAsStateWithLifecycle()
+        val relayAvailable = hubIceConfig?.let { cfg ->
+            cfg.offLanCallingSupported && cfg.iceServers.any { server ->
+                server.urls.any { url ->
+                    url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+                }
+            }
+        } == true
+
         val settings = FlashSettingsModel(
             displayName = displayNamePref.ifBlank { engine.localFriendlyName },
             themeMode = SettingsKeys.themeModeFromKey(themeModeKey),
@@ -3154,6 +3185,8 @@ private fun FlashShell(
             ignoringBatteryOptimizations = batteryExempt,
             prioritiseVoiceQuality = prioritiseVoiceQuality,
             smallerVideoForMany = smallerVideoForMany,
+            callsRelayOnly = callsRelayOnly,
+            relayAvailable = relayAvailable,
             performanceMode = pinnedPerformanceMode,
             detectedPerformanceMode = engine.detectedPerformance.mode,
             trustedPeerCount = trustedPeers.size,
@@ -3234,6 +3267,11 @@ private fun FlashShell(
             },
             onSmallerVideoForManyChanged = {
                 onSettingsChange(settings.copy(smallerVideoForMany = it))
+            },
+            onCallsRelayOnlyChanged = {
+                // Applies to the NEXT call: a live connection latches its candidate pool (JSEP). Persisted
+                // only while a relay exists, so a stored "on" can never outlive the relay it depended on.
+                onSettingsChange(settings.copy(callsRelayOnly = it))
             },
             onPerformanceModeSelected = {
                 onSettingsChange(settings.copy(performanceMode = it))
@@ -4209,6 +4247,13 @@ private suspend fun persistSettingsChange(
     }
     if (updated.smallerVideoForMany != previous.smallerVideoForMany) {
         store.setSmallerVideoForMany(updated.smallerVideoForMany)
+    }
+    if (updated.callsRelayOnly != previous.callsRelayOnly) {
+        // Turning the privacy switch OFF is always allowed; turning it ON is only written while the hub
+        // offers a TURN relay, so a stale "true" cannot travel to a later call and refuse it silently.
+        if (!updated.callsRelayOnly || updated.relayAvailable) {
+            store.setCallsRelayOnly(updated.callsRelayOnly)
+        }
     }
     if (updated.performanceMode != previous.performanceMode) {
         store.setPerformanceMode(updated.performanceMode)

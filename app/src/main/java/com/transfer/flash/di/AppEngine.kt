@@ -286,6 +286,13 @@ class AppEngine @Inject constructor(
                                 DiscoveryEngineHolder.smallerVideoForMany = it
                             }
                         }
+                        // "Calls only through a relay": read by the call ICE resolver for every call, so a
+                        // change reaches the next call without a restart (a live call keeps its latched pool).
+                        scope.launch {
+                            settingsStore.callsRelayOnly.collect {
+                                DiscoveryEngineHolder.relayOnlyCalls = it
+                            }
+                        }
                         scope.launch {
                             settingsStore.backgroundTransfers.collect {
                                 DiscoveryEngineHolder.setBackgroundTransfers(context, it)

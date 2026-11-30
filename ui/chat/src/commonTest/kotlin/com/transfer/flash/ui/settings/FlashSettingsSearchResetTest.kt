@@ -67,6 +67,44 @@ class FlashSettingsSearchResetTest {
         assertFalse(FlashSettingsMath.isAtDefaults(d.copy(discoveryMode = "ECO")))
         assertFalse(FlashSettingsMath.isAtDefaults(d.copy(swarmEnabled = false)))
         assertFalse(FlashSettingsMath.isAtDefaults(d.copy(performanceMode = FlashPerformanceMode.LOW)))
+        assertFalse(FlashSettingsMath.isAtDefaults(d.copy(callsRelayOnly = true)))
+    }
+
+    @Test
+    fun `the relay-only row is searchable by privacy words and hidden when the host cannot offer it`() {
+        // Privacy is the reason a user looks for this row, not the word "relay".
+        for (query in listOf("IP address", "privacy", "TURN")) {
+            assertEquals(
+                listOf(FlashSettingsMath.Section.CALLING),
+                FlashSettingsMath.Section.entries.filter { FlashSettingsMath.sectionVisible(query, it) },
+                "query '$query'",
+            )
+        }
+        // "relay" also names the Enterprise section's hub relay, so it must at least reach Calling.
+        assertTrue(FlashSettingsMath.sectionVisible("relay", FlashSettingsMath.Section.CALLING))
+        assertTrue(
+            FlashSettingsMath.rowVisible(
+                "privacy",
+                FlashSettingsMath.Section.CALLING,
+                *FlashSettingsMath.relayOnlyRowTerms.toTypedArray(),
+            ),
+        )
+        // A host with no relay callback hides the row: "TURN" matches nothing else in the section.
+        assertFalse(
+            FlashSettingsMath.sectionVisible(
+                "TURN",
+                FlashSettingsMath.Section.CALLING,
+                showRelayOnly = false,
+            ),
+        )
+        // The other Calling rows are unaffected by that flag.
+        assertTrue(
+            FlashSettingsMath.sectionVisible(
+                "voice",
+                FlashSettingsMath.Section.CALLING,
+                showRelayOnly = false,
+            ),
+        )
     }
 
     @Test

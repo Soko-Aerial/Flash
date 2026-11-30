@@ -26,6 +26,11 @@ public data class DesktopSettings(
     val prioritiseVoiceQuality: Boolean = true,
     /** "Send smaller video in groups" (ADR-053), default off. */
     val smallerVideoForMany: Boolean = false,
+    /**
+     * Settings → Calling → "Calls only through a relay": force `IceTransportPolicy.Relay` when the
+     * hub offers TURN, refuse the call when it does not, never fall back to direct. Default false.
+     */
+    val callsRelayOnly: Boolean = false,
     val dynamicAccent: Boolean = false,
     val performanceMode: FlashPerformanceMode? = null,
     val closeToTray: Boolean = true,
@@ -119,6 +124,7 @@ internal class DesktopSettingsStore(
             autoDownloadFile = props.getProperty(KEY_AUTO_DOWNLOAD_FILE, "false").toBoolean(),
             prioritiseVoiceQuality = props.getProperty(KEY_PRIORITISE_VOICE_QUALITY, "true").toBoolean(),
             smallerVideoForMany = props.getProperty(KEY_SMALLER_VIDEO_FOR_MANY, "false").toBoolean(),
+            callsRelayOnly = props.getProperty(KEY_CALLS_RELAY_ONLY, "false").toBoolean(),
             dynamicAccent = props.getProperty(KEY_DYNAMIC_ACCENT, "false").toBoolean(),
             performanceMode = performanceModeFromKey(props.getProperty(KEY_PERFORMANCE_MODE)),
             closeToTray = props.getProperty(KEY_CLOSE_TO_TRAY, "true").toBoolean(),
@@ -170,6 +176,7 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_AUTO_DOWNLOAD_FILE, settings.autoDownloadFile.toString())
             props.setProperty(KEY_PRIORITISE_VOICE_QUALITY, settings.prioritiseVoiceQuality.toString())
             props.setProperty(KEY_SMALLER_VIDEO_FOR_MANY, settings.smallerVideoForMany.toString())
+            props.setProperty(KEY_CALLS_RELAY_ONLY, settings.callsRelayOnly.toString())
             props.setProperty(KEY_DYNAMIC_ACCENT, settings.dynamicAccent.toString())
             props.setProperty(KEY_CLOSE_TO_TRAY, settings.closeToTray.toString())
             props.setProperty(KEY_SHOW_NOTIFICATIONS, settings.showNotifications.toString())
@@ -236,6 +243,8 @@ internal class DesktopSettingsStore(
         const val KEY_AUTO_DOWNLOAD_FILE: String = "auto_download_file"
         const val KEY_PRIORITISE_VOICE_QUALITY: String = "prioritise_voice_quality"
         const val KEY_SMALLER_VIDEO_FOR_MANY: String = "smaller_video_for_many"
+        /** Same token as Android's `FlashSettingsDataStore.Keys.callsRelayOnly`. */
+        const val KEY_CALLS_RELAY_ONLY: String = "calls_relay_only"
         const val KEY_DYNAMIC_ACCENT: String = "dynamic_accent"
         const val KEY_PERFORMANCE_MODE: String = "performance_mode"
         const val KEY_CLOSE_TO_TRAY: String = "close_to_tray"

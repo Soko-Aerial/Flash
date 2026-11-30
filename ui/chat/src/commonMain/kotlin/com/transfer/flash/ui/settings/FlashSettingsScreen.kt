@@ -142,6 +142,16 @@ data class FlashSettingsModel(
      */
     val smallerVideoForMany: Boolean = false,
     /**
+     * Settings → Calling → "Calls only through a relay": the user's privacy choice. Forces
+     * `IceTransportPolicy.Relay`, and a call is refused when no relay is configured.
+     */
+    val callsRelayOnly: Boolean = false,
+    /**
+     * Whether the organisation hub currently offers a TURN relay. The relay row is disabled when it
+     * does not, because "calls only through a relay" with nothing to relay through can only refuse.
+     */
+    val relayAvailable: Boolean = false,
+    /**
      * The tier the user pinned, or null for "Auto" — follow [detectedPerformanceMode] (ERROR-033).
      *
      * Null is the default and the normal state: the pin exists for the case auto-detect cannot see,
@@ -270,6 +280,25 @@ object FlashSettingsMath {
             "Your video goes at 540p (360p on lower-end devices) to everyone in a group call"
         }
 
+    /**
+     * Explains the "Calls only through a relay" row in the three states the user can actually be in.
+     *
+     * The unavailable state comes first because it is the one that must not read as a choice: with no
+     * TURN server the switch is disabled, and the sentence has to say why and who can fix it rather
+     * than leaving a dead control. The enabled state names the benefit (the address is hidden) and
+     * the cost (more data), because a user turning it on is trading bandwidth for privacy.
+     */
+    fun relayOnlySubtitle(enabled: Boolean, relayAvailable: Boolean): String = when {
+        // A stored "on" whose relay has gone: the resolver will refuse every call, so the sentence
+        // has to say that and tell the person how to get calls back.
+        enabled && !relayAvailable ->
+            "No relay is configured right now, so calls will be refused. Turn this off to allow direct calls."
+        !relayAvailable ->
+            "No relay is configured, so calls can only go direct. Ask your hub administrator for a TURN relay."
+        enabled -> "Calls go through the relay only - others cannot see your IP address. Video and voice may use more data."
+        else -> "Calls may connect directly, which reveals your IP address to the other device"
+    }
+
     /** Segment labels for the performance picker. Null is the Auto segment (ERROR-033). */
     fun performanceModeLabel(mode: FlashPerformanceMode?): String = when (mode) {
         null -> "Auto"
@@ -336,8 +365,8 @@ object FlashSettingsMath {
         ),
         CALLING(
             "Calling & Video",
-            "Bandwidth prioritization and group video resolution",
-            listOf("Prioritise voice quality", "Send smaller video in groups"),
+            "Bandwidth prioritization, group video resolution, and call privacy",
+            listOf("Prioritise voice quality", "Send smaller video in groups", "Calls only through a relay", "Relay", "IP address", "privacy", "TURN"),
         ),
         SECURITY(
             "Security & Trusted Devices",
@@ -396,6 +425,7 @@ object FlashSettingsMath {
 
     internal val prioritiseVoiceRowTerms = listOf("Prioritise voice quality", "Prioritize voice quality", "Video quality drops first")
     internal val smallerVideoRowTerms = listOf("Send smaller video in groups", "360p", "540p", "Group call")
+    internal val relayOnlyRowTerms = listOf("Calls only through a relay", "Relay", "IP address", "privacy", "TURN")
 
     internal val encryptionRowTerms = listOf("Encryption", "How Flash protects your transfers")
     internal val trustedPeersRowTerms = listOf("Trusted peers", "Verified devices", "devices verified", "No verified devices yet")
@@ -479,6 +509,7 @@ object FlashSettingsMath {
         showContentViaHub: Boolean = isEnterpriseEnrolled,
         showAnnouncementNotifications: Boolean = isEnterpriseEnrolled,
         showApprovals: Boolean = isEnterpriseEnrolled,
+        showRelayOnly: Boolean = true,
         saveLocationLabel: String? = null,
         backgroundListenTitle: String = "Keep listening in the background",
         backgroundListenSubtitle: String = "Stay reachable with nobody connected; the system may still stop it",
@@ -510,7 +541,11 @@ object FlashSettingsMath {
                 if (showWindowsContextMenu) add(windowsMenuRowTerms)
                 if (showBattery) add(batteryRowTerms)
             }
-            Section.CALLING -> listOf(prioritiseVoiceRowTerms, smallerVideoRowTerms)
+            Section.CALLING -> buildList {
+                add(prioritiseVoiceRowTerms)
+                add(smallerVideoRowTerms)
+                if (showRelayOnly) add(relayOnlyRowTerms)
+            }
             Section.SECURITY -> buildList {
                 if (showEncryption) add(encryptionRowTerms)
                 if (showTrustedPeers) add(trustedPeersRowTerms)
@@ -576,6 +611,7 @@ object FlashSettingsMath {
             model.autoDownloadFile == d.autoDownloadFile &&
             model.prioritiseVoiceQuality == d.prioritiseVoiceQuality &&
             model.smallerVideoForMany == d.smallerVideoForMany &&
+            model.callsRelayOnly == d.callsRelayOnly &&
             model.performanceMode == d.performanceMode &&
             model.swarmHelpShare == d.swarmHelpShare &&
             model.swarmKeepFinishedFiles == d.swarmKeepFinishedFiles &&
@@ -612,6 +648,12 @@ fun FlashSettingsScreen(
     onAutoDownloadFileChanged: (Boolean) -> Unit = {},
     onPrioritiseVoiceQualityChanged: (Boolean) -> Unit = {},
     onSmallerVideoForManyChanged: (Boolean) -> Unit = {},
+    /**
+     * Settings → Calling → "Calls only through a relay". Null hides the row; a host that cannot reach
+     * a TURN relay passes null so the page never offers a privacy switch that can only refuse calls.
+     * [FlashSettingsModel.relayAvailable] carries whether a relay exists (it disables the switch).
+     */
+    onCallsRelayOnlyChanged: ((Boolean) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
     /** Sets the active discovery presence mode (STANDARD, GHOST, ECO, BOOST). */
@@ -712,6 +754,8 @@ fun FlashSettingsScreen(
     }
     var showResetConfirmation by remember { mutableStateOf(false) }
     val searching = query.isNotBlank()
+    // Non-null only on a host that can offer the privacy switch; one local so every use below smart-casts.
+    val relayOnlyCallback = onCallsRelayOnlyChanged
     var showClearStorageConfirmation by remember { mutableStateOf(false) }
     var showRestartPrompt by remember { mutableStateOf(false) }
     var showEnrollDialog by remember { mutableStateOf(false) }
@@ -776,6 +820,9 @@ fun FlashSettingsScreen(
                 if (model.autoDownloadFile != d.autoDownloadFile) onAutoDownloadFileChanged(d.autoDownloadFile)
                 if (model.prioritiseVoiceQuality != d.prioritiseVoiceQuality) onPrioritiseVoiceQualityChanged(d.prioritiseVoiceQuality)
                 if (model.smallerVideoForMany != d.smallerVideoForMany) onSmallerVideoForManyChanged(d.smallerVideoForMany)
+                if (relayOnlyCallback != null && model.callsRelayOnly != d.callsRelayOnly) {
+                    relayOnlyCallback(d.callsRelayOnly)
+                }
                 if (model.performanceMode != d.performanceMode) onPerformanceModeSelected(d.performanceMode)
                 if (model.swarmHelpShare != d.swarmHelpShare) onSwarmHelpShareChanged(d.swarmHelpShare)
                 if (model.swarmKeepFinishedFiles != d.swarmKeepFinishedFiles) onSwarmKeepFinishedFilesChanged(d.swarmKeepFinishedFiles)
@@ -903,7 +950,11 @@ fun FlashSettingsScreen(
         backgroundListenTitle = backgroundListenTitle,
         backgroundListenSubtitle = backgroundListenSubtitle,
     )
-    val showCallingSection = FlashSettingsMath.sectionVisible(query, FlashSettingsMath.Section.CALLING)
+    val showCallingSection = FlashSettingsMath.sectionVisible(
+        query,
+        FlashSettingsMath.Section.CALLING,
+        showRelayOnly = relayOnlyCallback != null,
+    )
     val showSecuritySection = FlashSettingsMath.sectionVisible(
         query,
         FlashSettingsMath.Section.SECURITY,
@@ -1129,6 +1180,18 @@ fun FlashSettingsScreen(
                         subtitle = FlashSettingsMath.smallerVideoForManySubtitle(model.smallerVideoForMany),
                         checked = model.smallerVideoForMany,
                         onCheckedChange = onSmallerVideoForManyChanged,
+                    )
+                    if (relayOnlyCallback != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.CALLING, *FlashSettingsMath.relayOnlyRowTerms.toTypedArray())) SwitchRow(
+                        title = "Calls only through a relay",
+                        subtitle = FlashSettingsMath.relayOnlySubtitle(
+                            enabled = model.callsRelayOnly,
+                            relayAvailable = model.relayAvailable,
+                        ),
+                        // The stored value is shown as it is: a stale "true" whose relay has gone
+                        // must still be turnable OFF, or the only escape is Reset.
+                        checked = model.callsRelayOnly,
+                        enabled = model.relayAvailable || model.callsRelayOnly,
+                        onCheckedChange = relayOnlyCallback,
                     )
                 }
             }

@@ -1,0 +1,69 @@
+package com.transfer.flash.core.calling
+
+import com.transfer.flash.core.common.perf.FlashPerformanceMode
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Pure tests for the tiered ICE pre-gather policy (see [CallIcePolicy]). */
+class CallIcePolicyTest {
+
+    @Test
+    fun `a constrained device never pre-gathers on any route`() {
+        for (mode in listOf(FlashPerformanceMode.LOW, FlashPerformanceMode.ULTRA_LOW)) {
+            assertTrue(CallIcePolicy.isLowPower(mode))
+            assertEquals(
+                0,
+                CallIcePolicy.iceCandidatePoolSizeFor(lowPower = true, lanOnly = false, groupLegs = 1),
+                "LOW/ULTRA_LOW must not spend cores on candidate gathering",
+            )
+            assertEquals(0, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = true, lanOnly = true))
+            assertEquals(0, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = true, lanOnly = false, groupLegs = 4))
+        }
+    }
+
+    @Test
+    fun `a medium or high tier pre-gathers only on a relayed route`() {
+        for (mode in listOf(FlashPerformanceMode.MEDIUM, FlashPerformanceMode.HIGH)) {
+            assertEquals(false, CallIcePolicy.isLowPower(mode))
+            assertEquals(0, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = true))
+            assertEquals(2, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false))
+        }
+    }
+
+    @Test
+    fun `a direct route gathers nothing because there is no round trip to hide`() {
+        assertEquals(CallIcePolicy.DIRECT_ROUTE, 0)
+        assertEquals(
+            CallIcePolicy.NO_PREFETCH,
+            CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = true, groupLegs = 3),
+        )
+    }
+
+    @Test
+    fun `one relay leg pre-gathers two and more legs reach the ceiling`() {
+        assertEquals(CallIcePolicy.RELAY_ROUTE, 2)
+        assertEquals(2, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 1))
+        assertEquals(4, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 2))
+        assertEquals(4, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 3))
+        assertEquals(4, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 1_000))
+    }
+
+    @Test
+    fun `a nonsensical leg count is treated as one leg and the result never exceeds the ceiling`() {
+        assertEquals(2, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 0))
+        assertEquals(2, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = -5))
+        for (legs in 0..64) {
+            val pool = CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = legs)
+            assertTrue(pool in 0..CallIcePolicy.MAX_POOL, "pool=$pool legs=$legs")
+        }
+    }
+
+    @Test
+    fun `the low-power truth table names exactly the two constrained tiers`() {
+        val lowPower = FlashPerformanceMode.entries.filter { CallIcePolicy.isLowPower(it) }
+        assertEquals(listOf(FlashPerformanceMode.ULTRA_LOW, FlashPerformanceMode.LOW), lowPower)
+        assertEquals(false, CallIcePolicy.isLowPower(FlashPerformanceMode.MEDIUM))
+        assertEquals(false, CallIcePolicy.isLowPower(FlashPerformanceMode.HIGH))
+    }
+}

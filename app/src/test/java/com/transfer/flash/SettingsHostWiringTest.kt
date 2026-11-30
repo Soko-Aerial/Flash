@@ -44,6 +44,21 @@ class SettingsHostWiringTest {
     }
 
     @Test
+    fun `MainActivity wires the relay-only calls switch and persists it only while a relay exists`() {
+        val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
+        val settingsCall = main.substringAfter("FlashSettingsScreen(").substringBefore("val hubPendingJoins")
+        assertTrue(settingsCall.contains("onCallsRelayOnlyChanged = {"))
+        // The model carries both halves: the stored choice and whether the hub offers a relay at all.
+        assertTrue(main.contains("callsRelayOnly = callsRelayOnly,"))
+        assertTrue(main.contains("relayAvailable = relayAvailable,"))
+        // The switch's false state must not travel to a later call when no relay is configured.
+        val persist = main.substringAfter("private suspend fun persistSettingsChange(")
+            .substringBefore("private fun buildPairedRecipients(")
+        assertTrue(persist.contains("store.setCallsRelayOnly(updated.callsRelayOnly)"))
+        assertTrue(persist.contains("updated.relayAvailable"))
+    }
+
+    @Test
     fun `TranssionGuideDialog uses FlashTheme tokens instead of MaterialTheme defaults`() {
         val guide = repoFile("app/src/main/java/com/transfer/flash/debug/TranssionGuideDialog.kt")
         assertTrue(guide.contains("FlashTheme.colors"))

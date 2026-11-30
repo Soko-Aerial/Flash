@@ -182,6 +182,19 @@ class FlashSettingsDataStoreTest {
         assertFalse(settings.backgroundTransfers.first())
     }
 
+    /** Settings → Calling → "Calls only through a relay": off unless the user turned it on. */
+    @Test
+    fun `callsRelayOnly defaults to FALSE and roundtrips`() = runTest {
+        val settings = newSettings()
+        assertFalse(settings.callsRelayOnly.first())
+
+        settings.setCallsRelayOnly(true)
+        assertTrue(settings.callsRelayOnly.first())
+
+        settings.setCallsRelayOnly(false)
+        assertFalse(settings.callsRelayOnly.first())
+    }
+
     /**
      * O-8 (owner decision 2026-10-19): group file sharing via the swarm is on for a fresh install, so the default
      * must be TRUE, and an explicit opt-out must be stored rather than falling back to the default.

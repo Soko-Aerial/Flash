@@ -1989,7 +1989,7 @@ public class DesktopEngine(
                 hubFileDao = db.hubFileDao(),
                 offLanCallSupported = {
                     val cfg = hub.validCallIceConfig()
-                    CallRouteCapabilities(
+                    val caps = CallRouteCapabilities(
                         isDirectLanReachable = false,
                         isHubConnected = hub.relay.state.value.canSend,
                         hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
@@ -1999,7 +1999,13 @@ public class DesktopEngine(
                         iceServers = cfg?.iceServers.orEmpty()
                             .filter { it.urls.isNotEmpty() }
                             .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-                    ).evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+                        userRelayOnly = _settings.value.callsRelayOnly,
+                    )
+                    if (_settings.value.callsRelayOnly) {
+                        caps.resolveCallIce() is CallIceResolution.Ready
+                    } else {
+                        caps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+                    }
                 },
                 allowPersonalHubLink = { groupPolicyMonitor.currentPolicy().allowPersonalHubLink },
                 groupE2eeMode = { groupPolicyMonitor.currentPolicy().groupE2eeMode },
@@ -2870,19 +2876,21 @@ public class DesktopEngine(
         if (isRevoked) {
             return CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_REVOKED)
         }
-        if (hasLanSession || !enterpriseTrustStore.isEnrolled) {
-            return CallRouteCapabilities(
-                isDirectLanReachable = true,
-                isHubConnected = false,
-                hubSupportsOffLanCalling = false,
-                peerSupportsOffLanCalling = false,
-                isPeerRevoked = false,
-            ).resolveCallIce()
-        }
+        val relayOnly = _settings.value.callsRelayOnly
+        // A device with no hub can still only call directly, exactly as before; an enrolled device is
+        // direct only while it holds a session to the peer. The LAN case keeps the hub's servers so a
+        // forced-relay call has a TURN server to use; the non-forced LAN branch ignores them.
+        val direct = hasLanSession || !enterpriseTrustStore.isEnrolled
         val hub = enterpriseHubRef
-        val cfg = hub?.let { it.ensureFreshCallIceConfig() ?: it.validCallIceConfig() }
+        // Only fetch when the answer can change: a direct LAN call that is not forced through the relay
+        // reads the cached config, so an unreachable hub cannot stall an ordinary LAN call on I/O.
+        val cfg = when {
+            !enterpriseTrustStore.isEnrolled -> null
+            direct && !relayOnly -> hub?.validCallIceConfig()
+            else -> hub?.let { it.ensureFreshCallIceConfig() ?: it.validCallIceConfig() }
+        }
         val caps = CallRouteCapabilities(
-            isDirectLanReachable = false,
+            isDirectLanReachable = direct,
             isHubConnected = hub?.relay?.state?.value?.canSend == true,
             hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
             peerSupportsOffLanCalling = orgPeerResolverRef?.isOrgPeer(peerId) == true ||
@@ -2892,9 +2900,12 @@ public class DesktopEngine(
             iceServers = cfg?.iceServers.orEmpty()
                 .filter { it.urls.isNotEmpty() }
                 .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+            userRelayOnly = relayOnly,
         )
         val resolved = caps.resolveCallIce(ttlSeconds = cfg?.ttlSeconds)
-        return if (resolved is CallIceResolution.Unavailable && discoveredOnLan) {
+        // "Discovered on LAN ⇒ retry as direct" must never run while the user forces relay: the retry
+        // would convert a refused forced-relay call into a direct one.
+        return if (resolved is CallIceResolution.Unavailable && discoveredOnLan && !relayOnly) {
             caps.copy(isDirectLanReachable = true).resolveCallIce()
         } else {
             resolved
@@ -2942,6 +2953,7 @@ public class DesktopEngine(
             iceServers = iceCfg?.iceServers.orEmpty()
                 .filter { it.urls.isNotEmpty() }
                 .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+            userRelayOnly = _settings.value.callsRelayOnly,
         )
         if (hub != null && offLanCaps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported) {
             val sent = hub.relay.sendCallSignal(

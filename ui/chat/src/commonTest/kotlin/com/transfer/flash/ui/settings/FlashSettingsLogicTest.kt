@@ -91,6 +91,37 @@ class FlashSettingsLogicTest {
         assertNotEquals(on, off)
     }
 
+    @Test
+    fun `the relay-only row is off by default and explains all three states`() {
+        val model = FlashSettingsModel()
+        assertFalse(model.callsRelayOnly)
+        assertFalse(model.relayAvailable)
+
+        // No relay: the switch is disabled, and the copy says who can fix it rather than reading as a choice.
+        val unavailable = FlashSettingsMath.relayOnlySubtitle(enabled = false, relayAvailable = false)
+        assertTrue(unavailable.contains("No relay is configured"), unavailable)
+        assertTrue(unavailable.contains("TURN"), unavailable)
+
+        // On: names the benefit (address hidden) and the cost (more data).
+        val on = FlashSettingsMath.relayOnlySubtitle(enabled = true, relayAvailable = true)
+        assertTrue(on.contains("relay only"), on)
+        assertTrue(on.contains("IP address"), on)
+        assertTrue(on.contains("more data"), on)
+
+        // Off with a relay available: says what a direct call reveals.
+        val off = FlashSettingsMath.relayOnlySubtitle(enabled = false, relayAvailable = true)
+        assertTrue(off.contains("reveals your IP address"), off)
+        assertNotEquals(on, off)
+        assertNotEquals(on, unavailable)
+
+        // A stale "on" whose relay has gone: the resolver refuses calls, and the copy must say so and
+        // tell the person how to recover (the switch stays turnable off in that state).
+        val stale = FlashSettingsMath.relayOnlySubtitle(enabled = true, relayAvailable = false)
+        assertTrue(stale.contains("will be refused"), stale)
+        assertTrue(stale.contains("Turn this off"), stale)
+        assertNotEquals(unavailable, stale)
+    }
+
     /** SW-11 / UI-055: swarm defaults. The master switch is on since 2026-10-19 (owner decision O-8). */
     @Test
     fun `group swarm defaults to sharing, keeping files and the master switch on`() {

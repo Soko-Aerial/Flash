@@ -484,6 +484,19 @@ object DiscoveryEngineHolder {
     var smallerVideoForMany: Boolean = false
 
     /**
+     * Settings → Calling → "Calls only through a relay", mirrored from `FlashSettingsDataStore` by
+     * `AppEngine` and read by the call ICE resolver for every call.
+     *
+     * A mirrored `var` for the same ADR-024 reason as the flags above. Unlike them it changes what
+     * ICE may be offered at all: when it is on and a TURN relay exists, calls are forced through
+     * `IceTransportPolicy.Relay`; when it is on and no relay exists, a call is refused rather than
+     * quietly going direct — which is what the user asked to prevent. A change applies to the NEXT
+     * call: a live connection's candidate pool is latched (JSEP).
+     */
+    @Volatile
+    var relayOnlyCalls: Boolean = false
+
+    /**
      * ERROR-033: the device's performance tier, mirrored from `FlashSettingsDataStore` by
      * `AppEngine` (which resolves an unset/"auto" preference by classifying the hardware).
      *
@@ -1782,7 +1795,7 @@ object DiscoveryEngineHolder {
             hubFileDao = db.hubFileDao(),
             offLanCallSupported = {
                 val cfg = hub.validCallIceConfig()
-                CallRouteCapabilities(
+                val caps = CallRouteCapabilities(
                     isDirectLanReachable = false,
                     isHubConnected = hub.relay.state.value.canSend,
                     hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
@@ -1792,7 +1805,16 @@ object DiscoveryEngineHolder {
                     iceServers = cfg?.iceServers.orEmpty()
                         .filter { it.urls.isNotEmpty() }
                         .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-                ).evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+                    userRelayOnly = relayOnlyCalls,
+                )
+                // Under force-relay the only question is "is there a TURN relay to carry it":
+                // a hub that "supports off-LAN calling" with STUN-only servers cannot hide this
+                // device's address, so the call must not be offered.
+                if (relayOnlyCalls) {
+                    caps.resolveCallIce() is CallIceResolution.Ready
+                } else {
+                    caps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+                }
             },
             allowPersonalHubLink = { groupPolicyMonitor.currentPolicy().allowPersonalHubLink },
             groupE2eeMode = { groupPolicyMonitor.currentPolicy().groupE2eeMode },
@@ -1967,18 +1989,26 @@ object DiscoveryEngineHolder {
                 val discoveredOnLan = engine.discoveredEndpoints.value.any { it.deviceId.value == peerId }
                 if (isRevoked) {
                     CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_REVOKED)
-                } else if (hasLanSession || !enterpriseTrustStore.isEnrolled) {
-                    CallRouteCapabilities(
-                        isDirectLanReachable = true,
-                        isHubConnected = false,
-                        hubSupportsOffLanCalling = false,
-                        peerSupportsOffLanCalling = false,
-                        isPeerRevoked = false,
-                    ).resolveCallIce()
                 } else {
-                    val cfg = hub.ensureFreshCallIceConfig() ?: hub.validCallIceConfig()
+                    // One capability build for every path, LAN included. The LAN case used to short-circuit
+                    // with `isHubConnected = false` and no servers, which is fine for a direct call but leaves
+                    // a forced-relay call with no TURN server to use — and would refuse it even though the
+                    // hub has one. Only an unenrolled device skips the hub lookup (there is nothing to ask).
+                    //
+                    // A hub fetch is network I/O (bounded by the client's timeouts, not by the call UI), so it
+                    // is only made when it can change the answer: a direct LAN call that is not forced through
+                    // the relay uses the CACHED config (no I/O) — otherwise an unreachable hub would stall every
+                    // ordinary LAN call before falling back to direct.
+                    val directLan = hasLanSession || !enterpriseTrustStore.isEnrolled
+                    val cfg = when {
+                        !enterpriseTrustStore.isEnrolled -> null
+                        directLan && !relayOnlyCalls -> hub.validCallIceConfig()
+                        else -> hub.ensureFreshCallIceConfig() ?: hub.validCallIceConfig()
+                    }
                     val caps = CallRouteCapabilities(
-                        isDirectLanReachable = false,
+                        // A device with no hub can still only call directly, exactly as before; an enrolled
+                        // device is direct only while it actually holds a session to the peer.
+                        isDirectLanReachable = directLan,
                         isHubConnected = hub.relay.state.value.canSend,
                         hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
                         peerSupportsOffLanCalling = orgPeerResolver.isOrgPeer(peerId) ||
@@ -1988,9 +2018,13 @@ object DiscoveryEngineHolder {
                         iceServers = cfg?.iceServers.orEmpty()
                             .filter { it.urls.isNotEmpty() }
                             .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+                        userRelayOnly = relayOnlyCalls,
                     )
                     val resolved = caps.resolveCallIce(ttlSeconds = cfg?.ttlSeconds)
-                    if (resolved is CallIceResolution.Unavailable && discoveredOnLan) {
+                    // "Discovered on LAN ⇒ retry as direct" exists to rescue a call the hub could not carry.
+                    // It must NOT run while the user forces relay: the retry would turn the refused forced-relay
+                    // call into a direct one and expose exactly the address the setting protects.
+                    if (resolved is CallIceResolution.Unavailable && discoveredOnLan && !relayOnlyCalls) {
                         caps.copy(isDirectLanReachable = true).resolveCallIce()
                     } else {
                         resolved
@@ -2028,6 +2062,7 @@ object DiscoveryEngineHolder {
                         iceServers = iceCfg?.iceServers.orEmpty()
                             .filter { it.urls.isNotEmpty() }
                             .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+                        userRelayOnly = relayOnlyCalls,
                     )
                     if (offLanCaps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported) {
                         val sent = hub.relay.sendCallSignal(

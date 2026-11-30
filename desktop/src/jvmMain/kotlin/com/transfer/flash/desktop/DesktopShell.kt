@@ -50,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.transfer.flash.core.calling.CallIceResolution
 import com.transfer.flash.core.calling.CallIceServerSpec
 import com.transfer.flash.core.calling.CallRouteCapabilities
 import com.transfer.flash.core.calling.OffLanCallEligibility
@@ -2972,7 +2973,8 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
             val isPeerRevoked = engine.trust.isRevoked(FlashDeviceId(convId))
             val offLanCallReady = engine.enterpriseHub?.let { hub ->
                 val cfg = hub.validCallIceConfig()
-                CallRouteCapabilities(
+                val relayOnly = engine.settings.value.callsRelayOnly
+                val caps = CallRouteCapabilities(
                     isDirectLanReachable = isDirectPeerOnline,
                     isHubConnected = hub.relay.state.value.canSend,
                     hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
@@ -2982,7 +2984,10 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
                     iceServers = cfg?.iceServers.orEmpty()
                         .filter { it.urls.isNotEmpty() }
                         .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-                ).evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+                    userRelayOnly = relayOnly,
+                )
+                if (relayOnly) caps.resolveCallIce() is CallIceResolution.Ready
+                else caps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported
             } == true
             val canShowCallActions = !isPeerRevoked &&
                 base.header.showCallActions &&
@@ -4557,10 +4562,23 @@ private fun DesktopSettingsDestination(
         if (ready) receivedBytes = withContext(Dispatchers.IO) { DesktopHelpers.receivedFilesBytes(engine) }
     }
     val radioUiState by radioGatewayController.state.collectAsState()
+    // "Calls only through a relay": whether the hub offers any TURN relay, read synchronously from the
+    // cached ICE config (the suspending refresh belongs to the call path, never to composition).
+    val hubIceConfigFallback = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?>(null)
+    }
+    val hubIceConfig by (hubObject?.callIceConfig ?: hubIceConfigFallback).collectAsState()
+    val relayAvailable = hubIceConfig?.let { cfg ->
+        cfg.offLanCallingSupported && cfg.iceServers.any { server ->
+            server.urls.any { url ->
+                url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+            }
+        }
+    } == true
     val settings = remember(
         engine, ready, receivedBytes, themeMode, trustedPeersCount, desktopSettings,
         localFriendlyName, enterpriseCredentials, hubStatus, hubRelinkable,
-        hubSealingKeyState, hubSecurityCode, hubDropped, orgTrustState, radioUiState.enabled
+        hubSealingKeyState, hubSecurityCode, hubDropped, orgTrustState, radioUiState.enabled, relayAvailable
     ) {
         FlashSettingsModel(
             displayName = localFriendlyName,
@@ -4580,6 +4598,8 @@ private fun DesktopSettingsDestination(
             autoDownloadFile = desktopSettings.autoDownloadFile,
             prioritiseVoiceQuality = desktopSettings.prioritiseVoiceQuality,
             smallerVideoForMany = desktopSettings.smallerVideoForMany,
+            callsRelayOnly = desktopSettings.callsRelayOnly,
+            relayAvailable = relayAvailable,
             performanceMode = desktopSettings.performanceMode,
             backgroundTransfers = desktopSettings.closeToTray,
             saveLocationLabel = desktopSettings.saveLocation ?: engine.canonicalRoot.absolutePath,
@@ -4675,6 +4695,10 @@ private fun DesktopSettingsDestination(
         },
         onSmallerVideoForManyChanged = { next ->
             scope.launch { engine.updateSettings { it.copy(smallerVideoForMany = next) } }
+        },
+        onCallsRelayOnlyChanged = { next ->
+            // Applies to the NEXT call (a live connection latches its candidate pool, JSEP).
+            scope.launch { engine.updateSettings { it.copy(callsRelayOnly = next) } }
         },
         onPerformanceModeSelected = { next ->
             scope.launch { engine.updateSettings { it.copy(performanceMode = next) } }

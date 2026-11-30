@@ -476,6 +476,210 @@ class OffLanCallSignalingTest {
     }
 
     @Test
+    fun `user relay only forces the relay transport when TURN exists`() {
+        val turnSpec = CallIceServerSpec(
+            urls = listOf("turn:turn.flash.local:3478?transport=udp"),
+            username = "1700000300:alice",
+            credential = "cred-1",
+        )
+        // The route policy says "prefer direct". The user's switch must still win, otherwise the
+        // address this device promised to hide would be offered as a host candidate.
+        val forced = CallRouteCapabilities(
+            isDirectLanReachable = false,
+            isHubConnected = true,
+            hubSupportsOffLanCalling = true,
+            peerSupportsOffLanCalling = true,
+            isPeerRevoked = false,
+            mediaPolicy = CallMediaPathPolicy.DIRECT_PREFERRED_RELAY_FALLBACK,
+            iceServers = listOf(turnSpec),
+            userRelayOnly = true,
+        ).resolveCallIce(ttlSeconds = 1800L, iceCandidatePoolSize = 4)
+
+        assertTrue(forced is CallIceResolution.Ready)
+        forced as CallIceResolution.Ready
+        assertEquals(IceTransportPolicy.Relay, forced.iceTransportPolicy)
+        assertEquals(CallMediaPathPolicy.RELAY_ONLY, forced.mediaPolicy)
+        assertTrue(forced.isOffLan)
+        assertEquals(1, forced.iceServers.size)
+        assertEquals("cred-1", forced.iceServers.first().password)
+        assertEquals(1800L, forced.ttlSeconds)
+        assertEquals(4, forced.rtcConfiguration.iceCandidatePoolSize)
+
+        // Same forced policy for a peer that happens to be reachable on the LAN: relaying is still
+        // what was asked for, so the media does not fall back to host candidates.
+        val forcedOnLan = CallRouteCapabilities(
+            isDirectLanReachable = true,
+            isHubConnected = true,
+            hubSupportsOffLanCalling = true,
+            peerSupportsOffLanCalling = true,
+            isPeerRevoked = false,
+            mediaPolicy = CallMediaPathPolicy.DIRECT_ONLY,
+            iceServers = listOf(turnSpec),
+            userRelayOnly = true,
+        ).resolveCallIce()
+        assertTrue(forcedOnLan is CallIceResolution.Ready)
+        forcedOnLan as CallIceResolution.Ready
+        assertEquals(IceTransportPolicy.Relay, forcedOnLan.iceTransportPolicy)
+        assertFalse(forcedOnLan.isOffLan)
+        assertTrue(forcedOnLan.iceServers.isNotEmpty())
+    }
+
+    @Test
+    fun `user relay only without TURN refuses instead of exposing the address`() {
+        val stunOnly = listOf(CallIceServerSpec(urls = listOf("stun:stun.flash.local:3478")))
+        val expected = CallIceResolution.Unavailable(
+            OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE,
+        )
+        // Refused whether or not a direct path exists: "calls only through a relay" with no relay
+        // must not quietly become a direct call.
+        for (directLan in listOf(false, true)) {
+            for (servers in listOf(stunOnly, emptyList())) {
+                val caps = CallRouteCapabilities(
+                    isDirectLanReachable = directLan,
+                    isHubConnected = true,
+                    hubSupportsOffLanCalling = true,
+                    peerSupportsOffLanCalling = true,
+                    isPeerRevoked = false,
+                    // Even a hub that itself insists on a relay cannot help without a TURN server.
+                    mediaPolicy = CallMediaPathPolicy.RELAY_ONLY,
+                    iceServers = servers,
+                    userRelayOnly = true,
+                )
+                assertEquals(expected, caps.resolveCallIce())
+                // A dead call button is worse than no button: it is not offered either.
+                assertFalse(caps.shouldShowCallActions())
+            }
+        }
+    }
+
+    @Test
+    fun `effectiveMediaPolicy prefers the user choice and otherwise keeps the route policy`() {
+        val route = CallMediaPathPolicy.DIRECT_PREFERRED_RELAY_FALLBACK
+        assertEquals(route, effectiveMediaPolicy(userRelayOnly = false, relayAvailable = false, routePolicy = route))
+        assertEquals(route, effectiveMediaPolicy(userRelayOnly = false, relayAvailable = true, routePolicy = route))
+        assertEquals(route, effectiveMediaPolicy(userRelayOnly = true, relayAvailable = false, routePolicy = route))
+        assertEquals(
+            CallMediaPathPolicy.RELAY_ONLY,
+            effectiveMediaPolicy(userRelayOnly = true, relayAvailable = true, routePolicy = route),
+        )
+        assertEquals(
+            CallMediaPathPolicy.RELAY_ONLY,
+            effectiveMediaPolicy(userRelayOnly = true, relayAvailable = true, routePolicy = CallMediaPathPolicy.RELAY_ONLY),
+        )
+        assertEquals(
+            CallMediaPathPolicy.RELAY_ONLY,
+            effectiveMediaPolicy(userRelayOnly = false, relayAvailable = false, routePolicy = CallMediaPathPolicy.RELAY_ONLY),
+        )
+    }
+
+    @Test
+    fun `hasRelayServer detects turn and turns but not stun`() {
+        fun spec(vararg urls: String) = CallIceServerSpec(urls = urls.toList())
+
+        assertTrue(hasRelayServer(listOf(spec("turn:turn.flash.local:3478?transport=udp"))))
+        assertTrue(hasRelayServer(listOf(spec("turns:turn.flash.local:5349"))))
+        assertTrue(hasRelayServer(listOf(spec("TURN:turn.flash.local:3478"))))
+        assertFalse(hasRelayServer(listOf(spec("stun:stun.flash.local:3478"))))
+        assertFalse(hasRelayServer(emptyList()))
+        assertTrue(hasRelayServer(listOf(spec("stun:stun.flash.local:3478"), spec("turns:turn.flash.local:5349"))))
+    }
+
+    @Test
+    fun `a refreshed resolution cannot change the latched candidate pool`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var credentialVersion = 1
+        // Pool 2 for this connection. The refresher deliberately resolves with a different pool (0),
+        // exactly what a host would return after the device tier or setting changed mid-call.
+        val session = FlashCallSession(
+            callId = "latched-pool-1",
+            peerId = "bob",
+            peerName = "Bob",
+            direction = com.transfer.flash.core.calling.model.FlashCallDirection.OUTGOING,
+            video = false,
+            localDeviceId = "alice",
+            localName = "Alice",
+            scope = scope,
+            sendFrame = { true },
+            iceServers = listOf(
+                CallIceServerSpec(
+                    urls = listOf("turn:127.0.0.1:3478?transport=udp"),
+                    username = "v1:alice",
+                    credential = "cred-1",
+                ).toWebRtcIceServer(),
+            ),
+            iceTransportPolicy = IceTransportPolicy.Relay,
+            iceCandidatePoolSize = 2,
+            initialIceTtlSeconds = 60L,
+            refreshIceConfig = {
+                credentialVersion++
+                CallRouteCapabilities(
+                    isDirectLanReachable = false,
+                    isHubConnected = true,
+                    hubSupportsOffLanCalling = true,
+                    peerSupportsOffLanCalling = true,
+                    isPeerRevoked = false,
+                    mediaPolicy = CallMediaPathPolicy.RELAY_ONLY,
+                    iceServers = listOf(
+                        CallIceServerSpec(
+                            urls = listOf("turn:127.0.0.1:3478?transport=udp"),
+                            username = "v$credentialVersion:alice",
+                            credential = "cred-$credentialVersion",
+                        ),
+                    ),
+                ).resolveCallIce(ttlSeconds = 60L, iceCandidatePoolSize = 0)
+            },
+        )
+        try {
+            val initial = session.currentIceConfigForTesting()
+            assertEquals(2, initial.iceCandidatePoolSize)
+            assertEquals("v1:alice", initial.iceServers.first().username)
+
+            assertTrue(session.renewIceOnceForTesting())
+            val refreshed = session.currentIceConfigForTesting()
+            // The credentials refreshed...
+            assertEquals("v2:alice", refreshed.iceServers.first().username)
+            assertEquals("cred-2", refreshed.iceServers.first().password)
+            // ...and the pool did not move, because WebRTC would reject the whole configuration.
+            assertEquals(2, refreshed.iceCandidatePoolSize)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `group legs keep their own latched pool`() {
+        val legConfig = com.shepeliev.webrtckmp.RtcConfiguration(
+            iceServers = listOf(
+                CallIceServerSpec(
+                    urls = listOf("turn:127.0.0.1:3478?transport=udp"),
+                    username = "v1:alice",
+                    credential = "cred-1",
+                ).toWebRtcIceServer(),
+            ),
+            iceCandidatePoolSize = 4,
+        )
+        val renewed = com.shepeliev.webrtckmp.RtcConfiguration(
+            iceServers = listOf(
+                CallIceServerSpec(
+                    urls = listOf("turn:127.0.0.1:3478?transport=udp"),
+                    username = "v2:alice",
+                    credential = "cred-2",
+                ).toWebRtcIceServer(),
+            ),
+            iceCandidatePoolSize = 0,
+        )
+        val latched = latchedLegIceConfig(legConfig, renewed)
+        assertEquals(4, latched.iceCandidatePoolSize)
+        assertEquals("v2:alice", latched.iceServers.first().username)
+        assertEquals("cred-2", latched.iceServers.first().password)
+
+        // A leg with no configuration yet takes the refreshed one unchanged.
+        assertEquals(renewed, latchedLegIceConfig(null, renewed))
+        // An unchanged pool is passed through as-is (no needless copy).
+        assertEquals(renewed, latchedLegIceConfig(renewed.copy(iceCandidatePoolSize = 0), renewed))
+    }
+
+    @Test
     fun `group call resolves ICE per peer leg instead of passing groupId for LAN-only and mixed-route calls`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val requestedIds = mutableListOf<String>()

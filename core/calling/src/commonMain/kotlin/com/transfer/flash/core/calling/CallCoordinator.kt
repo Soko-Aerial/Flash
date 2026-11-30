@@ -235,7 +235,26 @@ public class CallCoordinator(
     private var stateCollector: Job? = null
 
     private suspend fun resolveCallIce(peerId: String): CallIceResolution {
-        callIceResolver?.let { return it(peerId) }
+        val resolved = callIceResolver?.let { it(peerId) } ?: fallbackCallIce(peerId)
+        if (resolved !is CallIceResolution.Ready) return resolved
+        // Pre-gather only where it hides a real STUN/TURN round trip and the device can afford it
+        // (see [CallIcePolicy]). Every caller of this funnel — 1:1 and group legs alike — gets the
+        // same number, so a call cannot end up with two different pools on two of its connections.
+        //
+        // "LAN only" means no relay candidates are gathered, not merely "the peer is on the LAN":
+        // a user-forced relay call to a LAN peer still gathers through TURN and benefits from the
+        // pool, while an off-LAN STUN-only call has no relay round trip to hide.
+        val pool = CallIcePolicy.iceCandidatePoolSizeFor(
+            lowPower = CallIcePolicy.isLowPower(performanceMode()),
+            lanOnly = resolved.rtcConfiguration.iceTransportPolicy != IceTransportPolicy.Relay,
+        )
+        return resolved.copy(
+            rtcConfiguration = resolved.rtcConfiguration.copy(iceCandidatePoolSize = pool),
+        )
+    }
+
+    /** The ICE configuration used when the host supplied no [callIceResolver]. */
+    private suspend fun fallbackCallIce(peerId: String): CallIceResolution {
         val (iceServers, icePolicy) = iceConfigProvider(peerId)
         return CallIceResolution.Ready(
             rtcConfiguration = RtcConfiguration(
@@ -735,6 +754,9 @@ public class CallCoordinator(
             screenCapture = screenCapture,
             iceServers = iceResolution.iceServers,
             iceTransportPolicy = iceResolution.iceTransportPolicy,
+            // The pool resolved once for this call's whole life: WebRTC forbids changing it after
+            // setLocalDescription, and a mid-call settings change applies to the next call.
+            iceCandidatePoolSize = iceResolution.rtcConfiguration.iceCandidatePoolSize,
             initialIceTtlSeconds = iceResolution.ttlSeconds,
             refreshIceConfig = { resolveCallIce(peerId) },
             onEnded = { ended ->

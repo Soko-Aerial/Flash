@@ -39,4 +39,14 @@ class DesktopSettingsWiringTest {
         assertTrue(hubCall.contains("bottomInset = tabBottomInset"))
         assertFalse(hubCall.contains("Modifier.padding(bottom = tabBottomInset)"))
     }
+
+    /** Settings → Calling → "Calls only through a relay" reaches the shared settings screen. */
+    @Test
+    fun `desktop settings wires the relay-only calls switch`() {
+        val shell = desktopShellSource()
+        val settingsBlock = shell.substringAfter("private fun DesktopSettingsDestination(")
+        assertTrue(settingsBlock.contains("onCallsRelayOnlyChanged = {"))
+        assertTrue(settingsBlock.contains("callsRelayOnly = desktopSettings.callsRelayOnly"))
+        assertTrue(settingsBlock.contains("relayAvailable = relayAvailable"))
+    }
 }

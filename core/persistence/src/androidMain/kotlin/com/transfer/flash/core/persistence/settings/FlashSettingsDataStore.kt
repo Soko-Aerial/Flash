@@ -71,6 +71,12 @@ public class FlashSettingsDataStore(
             booleanPreferencesKey("prioritise_voice_quality")
         public val smallerVideoForMany: Preferences.Key<Boolean> =
             booleanPreferencesKey("smaller_video_for_many")
+        /**
+         * Settings → Calling → "Calls only through a relay". Same token as the desktop store
+         * (`DesktopSettingsStore.KEY_CALLS_RELAY_ONLY`) so the two hosts agree on the vocabulary.
+         */
+        public val callsRelayOnly: Preferences.Key<Boolean> =
+            booleanPreferencesKey("calls_relay_only")
         public val performanceMode: Preferences.Key<String> = stringPreferencesKey("performance_mode")
         public val saveLocationUri: Preferences.Key<String> = stringPreferencesKey("save_location_uri")
         public val retentionDays: Preferences.Key<Int> = intPreferencesKey("retention_days")
@@ -185,6 +191,16 @@ public class FlashSettingsDataStore(
         preferences.map { it[Keys.smallerVideoForMany] ?: false }
 
     /**
+     * "Calls only through a relay" (Settings → Calling). Default FALSE: a direct path is what a LAN
+     * install expects, and forcing the relay costs TURN quota and bandwidth.
+     *
+     * When on, the call resolver forces `IceTransportPolicy.Relay` if the hub offers a TURN server,
+     * and refuses the call when it does not — it never falls back to a direct path.
+     */
+    public val callsRelayOnly: Flow<Boolean> =
+        preferences.map { it[Keys.callsRelayOnly] ?: false }
+
+    /**
      * The pinned [FlashPerformanceMode], or **null meaning "detect from the hardware"**.
      *
      * Null is the shipped default and it is what makes the tiers detect themselves on first run
@@ -290,6 +306,10 @@ public class FlashSettingsDataStore(
 
     public suspend fun setSmallerVideoForMany(value: Boolean) {
         dataStore.edit { it[Keys.smallerVideoForMany] = value }
+    }
+
+    public suspend fun setCallsRelayOnly(value: Boolean) {
+        dataStore.edit { it[Keys.callsRelayOnly] = value }
     }
 
     /** Pins a tier, or restores hardware detection when [value] is null. */

@@ -157,6 +157,15 @@ public class FlashCallSession(
     /** HR9: ICE servers + transport policy for off-LAN calls (default empty = host/LAN candidates only). */
     private val iceServers: List<IceServer> = emptyList(),
     private val iceTransportPolicy: IceTransportPolicy = IceTransportPolicy.All,
+    /**
+     * IceCandidatePoolSize for this call, resolved once by the host (see `CallIcePolicy`).
+     *
+     * Latched rather than re-resolved: WebRTC throws on `setConfiguration` when this value differs
+     * from the one that was in force at `setLocalDescription`, and every mid-call refresh is wrapped
+     * in `runCatching`, so a changed pool would silently drop the refreshed TURN credentials instead
+     * of crashing. [latched] therefore stamps this value onto every refreshed configuration.
+     */
+    private val iceCandidatePoolSize: Int = 1,
     /** HR9: Initial TTL (seconds) for TURN credentials and optional mid-call ICE config refresher. */
     private val initialIceTtlSeconds: Long? = null,
     private val refreshIceConfig: (suspend () -> CallIceResolution)? = null,
@@ -222,13 +231,31 @@ public class FlashCallSession(
     private var peerConnection: PeerConnection? = null
     private var localStream: MediaStream? = null
     private var remoteAudio: AudioStreamTrack? = null
-    private var currentIceConfig: RtcConfiguration = RtcConfiguration(
-        iceServers = iceServers,
-        iceTransportPolicy = iceTransportPolicy,
-        bundlePolicy = BundlePolicy.MaxBundle,
-        rtcpMuxPolicy = RtcpMuxPolicy.Require,
-        iceCandidatePoolSize = 1,
+    private var currentIceConfig: RtcConfiguration = latched(
+        RtcConfiguration(
+            iceServers = iceServers,
+            iceTransportPolicy = iceTransportPolicy,
+            bundlePolicy = BundlePolicy.MaxBundle,
+            rtcpMuxPolicy = RtcpMuxPolicy.Require,
+            iceCandidatePoolSize = iceCandidatePoolSize,
+        ),
     )
+
+    /**
+     * Stamps the pool this call started with onto [config].
+     *
+     * A refreshed resolution recomputes the pool from current settings and device tier, but JSEP
+     * forbids changing it after `setLocalDescription`. Passing the changed value to
+     * `setConfiguration` would throw and (because the call sites swallow exceptions) lose the
+     * refreshed TURN credentials, so the latched value wins for the life of the connection.
+     */
+    private fun latched(config: RtcConfiguration): RtcConfiguration =
+        if (config.iceCandidatePoolSize == iceCandidatePoolSize) {
+            config
+        } else {
+            config.copy(iceCandidatePoolSize = iceCandidatePoolSize)
+        }
+
     private var iceRenewalJob: Job? = null
 
     /**
@@ -1230,9 +1257,12 @@ public class FlashCallSession(
         val refreshed = if (_state.value.state == FlashCallState.ACTIVE) refreshIceConfigSafe() else null
         onMediaThread {
         try {
-            if (refreshed is CallIceResolution.Ready && refreshed.rtcConfiguration != currentIceConfig) {
-                runCatching { pc.setConfiguration(refreshed.rtcConfiguration) }
-                currentIceConfig = refreshed.rtcConfiguration
+            if (refreshed is CallIceResolution.Ready) {
+                val nextConfig = latched(refreshed.rtcConfiguration)
+                if (nextConfig != currentIceConfig) {
+                    runCatching { pc.setConfiguration(nextConfig) }
+                    currentIceConfig = nextConfig
+                }
             }
             setRemoteDescriptionTuned(pc, SessionDescriptionType.Offer, frame.sdp)
             flushPendingIce()
@@ -1979,13 +2009,14 @@ public class FlashCallSession(
         var changed = false
         signalMutex.withLock {
             if (ended) return@withLock
-            if (next.rtcConfiguration != currentIceConfig) {
+            val nextConfig = latched(next.rtcConfiguration)
+            if (nextConfig != currentIceConfig) {
                 changed = true
                 val pc = peerConnection
                 if (pc != null) {
-                    onMediaThread { runCatching { pc.setConfiguration(next.rtcConfiguration) } }
+                    onMediaThread { runCatching { pc.setConfiguration(nextConfig) } }
                 }
-                currentIceConfig = next.rtcConfiguration
+                currentIceConfig = nextConfig
             }
         }
         if (changed && direction == FlashCallDirection.OUTGOING && _state.value.state == FlashCallState.ACTIVE) {
@@ -2012,10 +2043,11 @@ public class FlashCallSession(
                 var changed = false
                 signalMutex.withLock {
                     if (ended || peerConnection !== pc) return@withLock
-                    if (next.rtcConfiguration != currentIceConfig) {
+                    val nextConfig = latched(next.rtcConfiguration)
+                    if (nextConfig != currentIceConfig) {
                         changed = true
-                        onMediaThread { runCatching { pc.setConfiguration(next.rtcConfiguration) } }
-                        currentIceConfig = next.rtcConfiguration
+                        onMediaThread { runCatching { pc.setConfiguration(nextConfig) } }
+                        currentIceConfig = nextConfig
                     }
                 }
                 if (changed && direction == FlashCallDirection.OUTGOING && _state.value.state == FlashCallState.ACTIVE) {
@@ -2036,9 +2068,12 @@ public class FlashCallSession(
         // Pinned: createOffer + setLocalDescription are native.
         onMediaThread {
         try {
-            if (refreshed is CallIceResolution.Ready && refreshed.rtcConfiguration != currentIceConfig) {
-                runCatching { pc.setConfiguration(refreshed.rtcConfiguration) }
-                currentIceConfig = refreshed.rtcConfiguration
+            if (refreshed is CallIceResolution.Ready) {
+                val nextConfig = latched(refreshed.rtcConfiguration)
+                if (nextConfig != currentIceConfig) {
+                    runCatching { pc.setConfiguration(nextConfig) }
+                    currentIceConfig = nextConfig
+                }
             }
             val offer = pc.createOffer(
                 OfferAnswerOptions(
