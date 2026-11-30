@@ -51,6 +51,12 @@ public interface FlashChatRepository {
     public fun sendTextTo(conversationId: String, text: String) {}
 
     /**
+     * Queues text in an existing conversation and waits for the message and outbox to commit.
+     * Returns `false` when the repository cannot queue it. Delivery runs separately.
+     */
+    public suspend fun sendTextToPersisted(conversationId: String, text: String): Boolean = false
+
+    /**
      * Retry sending a previously failed message (#21, ERROR-089).
      * Re-inserts the message into the outbox with attempts reset and now as createdAt.
      */

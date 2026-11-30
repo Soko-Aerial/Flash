@@ -12,6 +12,7 @@ import com.transfer.flash.core.hubprotocol.relay.RelayFrame
 import com.transfer.flash.core.hubprotocol.rest.AnnouncementItemDto
 import com.transfer.flash.core.messaging.model.HubAnnouncementDraft
 import com.transfer.flash.core.messaging.model.HubPostingRights
+import com.transfer.flash.core.persistence.db.FlashDatabase
 import com.transfer.flash.core.persistence.db.openEncryptedFlashDatabase
 import com.transfer.flash.core.persistence.db.runInWriteTransaction
 import com.transfer.flash.core.security.enterprise.EnrollmentCredentials
@@ -25,6 +26,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -39,6 +45,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
     private lateinit var tempDir: File
     private lateinit var dbFile: File
     private val encryptionKey = "test-encryption-key-announcements"
+    private val databaseJobs = mutableMapOf<FlashDatabase, Job>()
 
     @BeforeTest
     fun setUp() {
@@ -48,7 +55,23 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @AfterTest
     fun tearDown() {
+        runBlocking {
+            databaseJobs.keys.toList().forEach { closeDatabase(it) }
+        }
         tempDir.deleteRecursively()
+    }
+
+    private fun openDatabase(file: File): FlashDatabase =
+        openEncryptedFlashDatabase(file, encryptionKey).also { databaseJobs[it] = SupervisorJob() }
+
+    private fun repositoryScope(database: FlashDatabase): CoroutineScope =
+        CoroutineScope(Dispatchers.IO + databaseJobs.getValue(database))
+
+    private suspend fun closeDatabase(database: FlashDatabase) {
+        // Wait for repository collectors before closing Room and removing its files.
+        databaseJobs.getValue(database).cancelAndJoin()
+        database.close()
+        databaseJobs.remove(database)
     }
 
     private fun sampleCredentials(
@@ -104,7 +127,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U21 and ANN-U26 feed sync via refreshHubAnnouncements populates Room and updates state`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val trustStore = MemoryEnterpriseTrustStore(sampleCredentials())
         val announcementEvents = MutableSharedFlow<RelayFrame.AnnouncementEvent>()
@@ -115,6 +138,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -146,13 +170,14 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U29 a relay reconnect fetches what was posted while the device was away`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val relay = com.transfer.flash.core.messaging.hub.FakeHubRelay()
         api.items["ann-1"] = sampleItem("ann-1", seq = 1L, title = "Posted while away")
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -178,7 +203,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U22 markHubAnnouncementRead decrements unread count and marks item read`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val trustStore = MemoryEnterpriseTrustStore(sampleCredentials())
 
@@ -188,6 +213,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -216,7 +242,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U21 feed tombstone deletes announcement from Room`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val trustStore = MemoryEnterpriseTrustStore(sampleCredentials())
 
@@ -226,6 +252,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -253,12 +280,13 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U26 posting rights derivation for admin, head, employee, and unenrolled`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val trustStore = MemoryEnterpriseTrustStore()
 
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -293,13 +321,14 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U26 postHubAnnouncement enforces role gating and persists created item`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val trustStore = MemoryEnterpriseTrustStore(sampleCredentials(role = "dept_admin", department = "Sales"))
 
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -361,7 +390,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U26 editHubAnnouncement propagates changes and handles conflict error`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val trustStore = MemoryEnterpriseTrustStore(sampleCredentials(role = "org_admin"))
 
@@ -370,6 +399,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -408,7 +438,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U26 delete and pin operations with pin limit error mapping`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val trustStore = MemoryEnterpriseTrustStore(sampleCredentials(role = "org_admin"))
 
@@ -417,6 +447,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -453,7 +484,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U23 and ANN-U26 searchHubAnnouncements falls back to local Room search when offline`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val trustStore = MemoryEnterpriseTrustStore(sampleCredentials())
 
@@ -463,6 +494,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -500,7 +532,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U25 and ANN-U26 credentials cleared wipes local announcements`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val trustStore = MemoryEnterpriseTrustStore(sampleCredentials())
 
@@ -509,6 +541,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -541,12 +574,13 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U27 a feed longer than one page is read to the end and skips nothing`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         for (i in 1..250) api.items["ann-$i"] = sampleItem("ann-$i", seq = i.toLong())
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -567,11 +601,12 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `ANN-U28 a department head issued as dept_admin may post to its own department only`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -592,7 +627,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `HR7 initial sync silently populates feed without firing notifications`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val notifications = mutableListOf<Triple<String, String, String?>>()
 
@@ -602,6 +637,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -631,7 +667,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
     @Test
     fun `HR7 delta sync emits notification for eligible new announcements and enforces author and scope suppression`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val notifications = mutableListOf<Triple<String, String, String?>>()
 
@@ -641,6 +677,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-self",
             localDisplayName = "Self",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -691,14 +728,13 @@ class RealFlashChatRepositoryAnnouncementsTest {
             repo.refreshHubAnnouncements()
             assertEquals(2, notifications.size)
         } finally {
-            repo.close()
-            db.close()
+            closeDatabase(db)
         }
     }
 
     @Test
     fun `HR7 device without department never receives department-scoped announcement notifications`(): Unit = runBlocking {
-        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db = openDatabase(dbFile)
         val api = FakeHubAnnouncementsApi()
         val notifications = mutableListOf<Triple<String, String, String?>>()
 
@@ -707,6 +743,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
         val repo = RealFlashChatRepository(
             localDeviceId = "dev-nodept",
             localDisplayName = "NoDept",
+            scope = repositoryScope(db),
             messageDao = db.messageDao(),
             conversationDao = db.conversationDao(),
             outboxDao = db.outboxDao(),
@@ -734,8 +771,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
             repo.refreshHubAnnouncements()
             assertEquals(listOf("a-org"), notifications.map { it.first })
         } finally {
-            repo.close()
-            db.close()
+            closeDatabase(db)
         }
     }
 
@@ -745,10 +781,11 @@ class RealFlashChatRepositoryAnnouncementsTest {
 
         // Step 1: First sync on empty hub persists seq=0 and currentEpoch without notifications
         val notificationsRun1 = mutableListOf<Triple<String, String, String?>>()
-        val db1 = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db1 = openDatabase(dbFile)
         val repo1 = RealFlashChatRepository(
             localDeviceId = "dev-reader",
             localDisplayName = "Reader",
+            scope = repositoryScope(db1),
             messageDao = db1.messageDao(),
             conversationDao = db1.conversationDao(),
             outboxDao = db1.outboxDao(),
@@ -771,17 +808,17 @@ class RealFlashChatRepositoryAnnouncementsTest {
             assertEquals(0L, savedState.seq)
             assertEquals(api.currentEpoch, savedState.epoch)
         } finally {
-            repo1.close()
-            db1.close()
+            closeDatabase(db1)
         }
 
         // Step 2: Another user publishes the first announcement; client restarts on same DB
         api.items["a-first"] = sampleItem("a-first", seq = 1L, title = "First Real Announcement", authorRef = "dev-admin", scope = "org")
         val notificationsRun2 = mutableListOf<Triple<String, String, String?>>()
-        val db2 = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val db2 = openDatabase(dbFile)
         val repo2 = RealFlashChatRepository(
             localDeviceId = "dev-reader",
             localDisplayName = "Reader",
+            scope = repositoryScope(db2),
             messageDao = db2.messageDao(),
             conversationDao = db2.conversationDao(),
             outboxDao = db2.outboxDao(),
@@ -806,17 +843,17 @@ class RealFlashChatRepositoryAnnouncementsTest {
             repo2.refreshHubAnnouncements()
             assertEquals(1, notificationsRun2.size)
         } finally {
-            repo2.close()
-            db2.close()
+            closeDatabase(db2)
         }
 
         // Step 3: Newly enrolled client syncing existing posts still bootstraps quietly (0 notifications)
-        val freshDbFile = Files.createTempFile("flash-fresh-ann", ".db").toFile()
-        val freshDb = openEncryptedFlashDatabase(freshDbFile, encryptionKey)
+        val freshDbFile = File(tempDir, "fresh.db")
+        val freshDb = openDatabase(freshDbFile)
         val freshNotifications = mutableListOf<Triple<String, String, String?>>()
         val freshRepo = RealFlashChatRepository(
             localDeviceId = "dev-new-joiner",
             localDisplayName = "New",
+            scope = repositoryScope(freshDb),
             messageDao = freshDb.messageDao(),
             conversationDao = freshDb.conversationDao(),
             outboxDao = freshDb.outboxDao(),
@@ -836,9 +873,7 @@ class RealFlashChatRepositoryAnnouncementsTest {
             assertEquals(1, freshRepo.hubAnnouncements.first().size)
             assertTrue(freshNotifications.isEmpty(), "Brand-new client must bootstrap quietly")
         } finally {
-            freshRepo.close()
-            freshDb.close()
-            freshDbFile.delete()
+            closeDatabase(freshDb)
         }
     }
 }

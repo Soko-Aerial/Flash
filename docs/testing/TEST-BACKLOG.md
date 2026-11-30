@@ -9141,8 +9141,8 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Status:** TODO.
 
 ### P1W2-NOTIF-01 - Inline notification reply (warm and cold process)
-- **Setup:** Two paired Android phones, notifications allowed; app backgrounded, then force-stopped and a new message received.
-- **Steps:** Reply from the notification shade inline (warm), then force-stop the app, receive a message, and reply from the notification (cold). Repeat with the peer offline.
+- **Setup:** Two paired Android phones with notifications allowed. Leave a posted conversation notification in the shade when recreating the Flash process.
+- **Steps:** Reply inline with Flash running in the background. Post another message and arrange for Android to reclaim the Flash process while its notification remains posted. Reply inline from the retained notification, then repeat with the peer offline. Confirm the process was absent before the cold reply.
 - **Pass:** The reply is persisted and appears in the thread, the peer receives it when online (or after it returns for the offline case), the notification updates without a second sound, an empty reply sends nothing, and no crash appears in logcat (`REPLY` tag).
 - **Source:** Commit `513baad3`, ADR-369.
 - **Status:** TODO.
@@ -9159,6 +9159,30 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Steps:** Reply inline to a group message; trigger a join request for the same group; long-press the join-request notification.
 - **Pass:** The group reply reaches every active member, and the join-request/refused-offer notices never show a reply box.
 - **Source:** Commit `513baad3`, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-04 — Restore Reply after an unsuccessful inline send
+
+- **Setup.** An Android phone with a posted conversation notification and `adb logcat -s REPLY`. Use a debug fixture or debugger to refuse a send or delay engine startup beyond the reply deadline.
+- **Steps.** Try a whitespace-only reply, a refused send, and a cold reply during delayed startup. Retry from the original notification after the engine is ready.
+- **Pass.** Each unsuccessful attempt clears the spinner and restores Reply without a second alert or an added transcript line. A retry that commits adds the sent text once. A delayed startup does not block the receiver past the deadline.
+- **Source.** F2, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-05 — Remove notification and launcher conversation state
+
+- **Setup.** An Android 12+ phone with active and launcher-cached conversation shortcuts, a group with a valid successful leave flow, and an enrolled test organisation.
+- **Steps.** Delete a direct chat, bulk-delete chats, leave a group, revoke a pairing from each side, and exercise successful unenrol and signed credential wipe. Open a chat normally in a separate run.
+- **Pass.** Each removal clears the affected notification and shortcut, including shortcuts retained by Android after dynamic eviction. Unenrol and wipe clear conversation shortcuts. The three static shortcuts and unrelated transfer or call notifications survive. Opening a chat clears its notification and keeps its shortcut.
+- **Source.** F2, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-06 — Keep friendly shortcut names and move them across launcher icons
+
+- **Setup.** An Android 12+ phone with four active message conversations and at least one group. Use a launcher that surfaces Flash's dynamic shortcuts.
+- **Steps.** Rename the group while its notification is posted, then reply inline. Repeat with a retained notification after process recreation. Switch Flash's launcher icon after a second process recreation and open each displayed conversation shortcut.
+- **Pass.** The live renamed title wins, and a cold reply with no projected title retains the friendly label and transcript. The most recent conversations stay within the device's dynamic budget. Their shortcuts move to the enabled launcher alias and open the right thread.
+- **Source.** F2, ADR-369.
 - **Status:** TODO.
 
 ### P1W2-VOICE-01 - Android voice note focus, speed and restart

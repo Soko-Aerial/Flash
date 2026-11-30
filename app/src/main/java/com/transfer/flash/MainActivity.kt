@@ -1078,17 +1078,19 @@ fun FlashApp(
     val launcherIconController = remember(settingsContext) { FlashLauncherIconController(settingsContext) }
     var activeAppIconId by remember(launcherIconController) { mutableStateOf(launcherIconController.currentIconId()) }
     val onSelectAppIcon: (String) -> Unit = { iconId ->
-        val changed = launcherIconController.selectIcon(iconId)
-        activeAppIconId = launcherIconController.currentIconId()
-        if (changed) {
-            // Conversation shortcuts belong to the launcher component that published them, and Flash's launcher
-            // entry is one of five <activity-alias> records: after an icon switch the shortcuts would otherwise
-            // still point at an alias that is now disabled. Re-publishing is best effort — a refused shortcut
-            // must never fail the setting the person just changed.
-            runCatching { FlashNotificationManager.republishConversationShortcuts(settingsContext) }
-            val label = launcherIconController.options.firstOrNull { it.id == activeAppIconId }?.label
-            if (label != null) {
-                Toast.makeText(settingsContext, "App icon set to $label", Toast.LENGTH_SHORT).show()
+        persistScope.launch {
+            val (changed, selectedId) = withContext(Dispatchers.IO) {
+                val switched = FlashNotificationManager.changeLauncherIcon(settingsContext) {
+                    launcherIconController.selectIcon(iconId)
+                }
+                switched to launcherIconController.currentIconId()
+            }
+            activeAppIconId = selectedId
+            if (changed) {
+                val label = launcherIconController.options.firstOrNull { it.id == selectedId }?.label
+                if (label != null) {
+                    Toast.makeText(settingsContext, "App icon set to $label", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -1296,7 +1298,9 @@ private fun FlashShell(
     FlashNotificationManager.openConversationId = openConversationEntry
     val notifyContext = LocalContext.current
     LaunchedEffect(openConversationEntry) {
-        openConversationEntry?.let { FlashNotificationManager.clearConversation(notifyContext, it) }
+        openConversationEntry?.let { id ->
+            withContext(Dispatchers.IO) { FlashNotificationManager.clearConversation(notifyContext, id) }
+        }
     }
 
     // ERROR-087: any way off the Conversation destination - the system back gesture above all, which only pops the nav

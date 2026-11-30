@@ -1,5 +1,13 @@
 # Progress Log
 
+## 2026-11-30 — F2 inline reply and conversation shortcut audit remediation
+
+Inline reply now waits for the message and outbox to commit in the shared write transaction. The Android receiver bounds its wait for cold startup and refreshes the active notification silently on every non-send outcome. Live names win over cached descriptors, and the existing launcher label and transcript survive a cold reply with no projected title. Delete, leave, revoke, and enterprise credential removal clean up launcher and shade state. Posting enforces the dynamic shortcut budget, and icon changes migrate existing shortcuts even when Android drops the previous alias's records.
+
+The baseline reproduced eight regressions in nine focused cases. The independent gate passed all 600 tests across 67 suites, with 413 `:core:messaging:jvmTest` and 187 `:app:testDebugUnitTest`, and `:app:assembleDebug` completed. Separate `:app:lintDebug` passed with zero errors, 174 warnings, and one hint. The gate fixes included Android array and test typing corrections and a test-fixture shutdown repair for the reproduced ERROR-403 Room leak. See ERROR-1058.
+
+Physical notification and launcher tests remain in P1W2-NOTIF-01..06. Continue with F3 audio playback and Desktop streaming.
+
 ## 2026-11-30 — F1 positional resume audit remediation
 
 The `feature/telegram-audit-p1w2-p2` audit follow-up completes all four F1 items. A fully confirmed `SendPipeline` resume preserves `FILE_START` and reports the exact skipped byte count without opening the chunk stream. Non-contiguous resume skips one confirmed run at a time, and a stream started at chunk zero verifies the digest through a confirmed tail. `Chunker` clamps the EOF offset and closes a source when its initial linear skip fails. Android rejects invalid offsets and read lengths, and the Desktop adapter rejects offsets past EOF.

@@ -1061,6 +1061,10 @@ public class RealFlashChatRepository(
     public var onGroupOfferRefused: ((groupId: String, groupName: String, message: String) -> Unit)? = null
     private val offerRefusedNoticeAt = SyncMap<String, Long>()
 
+    /** Lets a host remove notification and launcher state after local deletion or leaving a group. */
+    @Volatile
+    public var onConversationsRemoved: ((Set<String>) -> Unit)? = null
+
     /** GM-10: Refresh trigger for open conversation state (settings, join requests, etc.). */
     private val conversationRefreshTrigger = MutableStateFlow(0L)
 
@@ -3071,7 +3075,11 @@ public class RealFlashChatRepository(
         leaveGroup(groupId, null)
 
     override suspend fun leaveGroup(groupId: String, successorId: String?): FlashResult<Unit> =
-        withContext(ioDispatcher) { leaveGroupLocked(groupId, successorId) }
+        withContext(ioDispatcher) {
+            val result = leaveGroupLocked(groupId, successorId)
+            if (result.isSuccess) notifyConversationsRemoved(setOf(groupId))
+            result
+        }
 
     /**
      * ADR-063: Promotes an active member to admin in a v2 group. Owner-only (or active admin if owner left).
@@ -3452,27 +3460,32 @@ public class RealFlashChatRepository(
             introducedBy = introducedBy,
         )
 
-    private suspend fun sendGroupText(
+    private sealed interface QueuedText {
+        data object Direct : QueuedText
+        data class Group(val recipientCount: Int, val signed: Boolean) : QueuedText
+    }
+
+    private suspend fun enqueueGroupTextInTransaction(
         conversation: ConversationEntity,
         text: String,
         now: Long,
         localId: String,
         replyToId: String?,
         replyToPreview: String?,
-    ) {
-        val members = groupMemberDao ?: return
-        val deliveries = groupDeliveryDao ?: return
+    ): QueuedText.Group? {
+        val members = groupMemberDao ?: return null
+        val deliveries = groupDeliveryDao ?: return null
         if (isRemovedHere(members, conversation.id)) {
             // The composer is replaced by a notice, so this is only a stale draft or a race. Storing the row would leave
             // a PENDING message that every receiver drops and that this device would retry for good.
             FlashLog.w("CHAT", "Group message not sent: this device is no longer a member of ${conversation.id}")
-            return
+            return null
         }
         val recipients = members.activeMembers(conversation.id)
             .filter { it.deviceId != localDeviceId }
         if (recipients.isEmpty()) {
             FlashProbe.emit("group.msg.not_sent", "group" to FlashProbe.short(conversation.id), "reason" to "no_other_active_member")
-            return
+            return null
         }
         // v2: the signature is made once, here, and stored on the row, because the row is later
         // relayed by offline sync and the receiver has to be able to verify it.
@@ -3480,51 +3493,87 @@ public class RealFlashChatRepository(
             val signed = signedGroups
             if (signed == null) {
                 FlashLog.w("CHAT", "Group message not sent: ${conversation.id} is a signed group but this device cannot sign")
-                return
+                return null
             }
             signed.signMessage(conversation.id, localId, now, replyToId, replyToPreview, text)
         } else {
             null
         }
-        // One transaction, like [enqueueDirectText]: a process kill between the message row and the outbox row used to
-        // leave a PENDING group message the drain could not see. The conversation is bumped to the top of the list too
-        // (audit 3.6): a group send used to leave the thread where it was, unlike every other send path.
-        runInTransaction {
-            messageDao.insert(
-                MessageEntity(
-                    localId = localId,
-                    conversationId = conversation.id,
-                    senderId = localDeviceId,
-                    senderName = localDisplayName,
-                    text = text,
-                    sentAt = now,
-                    status = "PENDING",
-                    replyToId = replyToId,
-                    replyToPreview = replyToPreview,
-                    groupSig = signature,
-                ),
-            )
-            deliveries.insertAll(
-                recipients.map { recipient ->
-                    GroupDeliveryEntity(
-                        messageId = localId,
-                        memberId = recipient.deviceId,
-                        nextAttemptAt = now,
-                    )
-                },
-            )
-            touchConversationInTransaction(conversation.id, now)
-            draftDao.clear(conversation.id)
-            outboxDao.enqueue(OutboxEntity(localId, nextAttemptAt = now, payloadJson = text, createdAt = now))
-        }
-        FlashProbe.emit(
-            "group.msg.out",
-            "group" to FlashProbe.short(conversation.id),
-            "recipients" to recipients.size,
-            "signed" to (signature != null),
+        messageDao.insert(
+            MessageEntity(
+                localId = localId,
+                conversationId = conversation.id,
+                senderId = localDeviceId,
+                senderName = localDisplayName,
+                text = text,
+                sentAt = now,
+                status = "PENDING",
+                replyToId = replyToId,
+                replyToPreview = replyToPreview,
+                groupSig = signature,
+            ),
         )
+        deliveries.insertAll(
+            recipients.map { recipient ->
+                GroupDeliveryEntity(
+                    messageId = localId,
+                    memberId = recipient.deviceId,
+                    nextAttemptAt = now,
+                )
+            },
+        )
+        touchConversationInTransaction(conversation.id, now)
+        draftDao.clear(conversation.id)
+        outboxDao.enqueue(OutboxEntity(localId, nextAttemptAt = now, payloadJson = text, createdAt = now))
+        return QueuedText.Group(recipients.size, signature != null)
+    }
+
+    private suspend fun enqueueText(
+        conversationId: String,
+        text: String,
+        now: Long,
+        localId: String,
+        replyToId: String? = null,
+        replyToPreview: String? = null,
+        requireExistingConversation: Boolean = false,
+    ): QueuedText? {
+        var queued: QueuedText? = null
+        runInTransaction {
+            // A reply from an old notification must not recreate a conversation deleted before
+            // this transaction. The same transaction commits the message and its delivery state.
+            val conversation = conversationDao.get(conversationId)
+            if (requireExistingConversation && conversation == null) return@runInTransaction
+            queued = if (conversation?.isGroup == true) {
+                enqueueGroupTextInTransaction(conversation, text, now, localId, replyToId, replyToPreview)
+            } else {
+                enqueueDirectTextInTransaction(conversationId, text, now, localId, replyToId, replyToPreview)
+                QueuedText.Direct
+            }
+        }
+        val committed = queued ?: return null
+        if (committed is QueuedText.Group) {
+            FlashProbe.emit(
+                "group.msg.out",
+                "group" to FlashProbe.short(conversationId),
+                "recipients" to committed.recipientCount,
+                "signed" to committed.signed,
+            )
+        }
         notifyOutboxDrain()
+        return committed
+    }
+
+    private suspend fun drainQueuedText(conversationId: String, queued: QueuedText) {
         drainOutboxOnce()
+        if (queued == QueuedText.Direct) maybeAutoPairColleague(conversationId)
+    }
+
+    private fun boundedOutgoingText(text: String, operation: String): String? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.length <= GroupPolicy.MAX_MESSAGE_TEXT_LENGTH) return trimmed
+        FlashLog.w("CHAT", "$operation truncated from ${trimmed.length} to ${GroupPolicy.MAX_MESSAGE_TEXT_LENGTH}")
+        return trimmed.take(GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)
     }
 
     override fun sendText(text: String) {
@@ -3533,53 +3582,39 @@ public class RealFlashChatRepository(
     }
 
     override fun sendTextTo(conversationId: String, text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        val capped = if (trimmed.length > GroupPolicy.MAX_MESSAGE_TEXT_LENGTH) {
-            FlashLog.w("CHAT", "sendText truncated from ${trimmed.length} to ${GroupPolicy.MAX_MESSAGE_TEXT_LENGTH}")
-            trimmed.take(GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)
-        } else {
-            trimmed
-        }
+        val capped = boundedOutgoingText(text, "sendText") ?: return
         val now = timeSource.nowMs()
         val localId = UuidIdGenerator.newId()
 
         scope.launch(ioDispatcher) {
-            val conversation = conversationDao.get(conversationId)
-            if (conversation?.isGroup == true) {
-                sendGroupText(conversation, capped, now, localId, replyToId = null, replyToPreview = null)
-                return@launch
-            }
-            enqueueDirectText(conversationId, capped, now, localId, replyToId = null, replyToPreview = null)
-            notifyOutboxDrain()
-            drainOutboxOnce()
-            maybeAutoPairColleague(conversationId)
+            val queued = enqueueText(conversationId, capped, now, localId) ?: return@launch
+            drainQueuedText(conversationId, queued)
+        }
+    }
+
+    override suspend fun sendTextToPersisted(conversationId: String, text: String): Boolean {
+        val capped = boundedOutgoingText(text, "sendText") ?: return false
+        val now = timeSource.nowMs()
+        val localId = UuidIdGenerator.newId()
+
+        return withContext(ioDispatcher) {
+            val queued = enqueueText(conversationId, capped, now, localId, requireExistingConversation = true)
+                ?: return@withContext false
+            scope.launch(ioDispatcher) { drainQueuedText(conversationId, queued) }
+            true
         }
     }
 
     override fun sendReply(text: String, replyToId: String, replyToPreview: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        val capped = if (trimmed.length > GroupPolicy.MAX_MESSAGE_TEXT_LENGTH) {
-            FlashLog.w("CHAT", "sendReply truncated from ${trimmed.length} to ${GroupPolicy.MAX_MESSAGE_TEXT_LENGTH}")
-            trimmed.take(GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)
-        } else {
-            trimmed
-        }
+        val capped = boundedOutgoingText(text, "sendReply") ?: return
         val conversationId = activeConversationId ?: return
         val now = timeSource.nowMs()
         val localId = UuidIdGenerator.newId()
 
         scope.launch(ioDispatcher) {
-            val conversation = conversationDao.get(conversationId)
-            if (conversation?.isGroup == true) {
-                sendGroupText(conversation, capped, now, localId, replyToId, replyToPreview)
-                return@launch
-            }
-            enqueueDirectText(conversationId, capped, now, localId, replyToId, replyToPreview)
-            notifyOutboxDrain()
-            drainOutboxOnce()
-            maybeAutoPairColleague(conversationId)
+            val queued = enqueueText(conversationId, capped, now, localId, replyToId, replyToPreview)
+                ?: return@launch
+            drainQueuedText(conversationId, queued)
         }
     }
 
@@ -3631,7 +3666,7 @@ public class RealFlashChatRepository(
      * row in one transaction, so a process kill can never leave a PENDING row the drain cannot see.
      * Reply columns are stamped when present so the drain-rebuilt frame carries the quote (#8).
      */
-    private suspend fun enqueueDirectText(
+    private suspend fun enqueueDirectTextInTransaction(
         conversationId: String,
         text: String,
         now: Long,
@@ -3639,39 +3674,37 @@ public class RealFlashChatRepository(
         replyToId: String?,
         replyToPreview: String?,
     ) {
-        runInTransaction {
-            messageDao.insert(
-                MessageEntity(
-                    localId = localId,
-                    conversationId = conversationId,
-                    senderId = localDeviceId,
-                    senderName = localDisplayName,
-                    text = text,
-                    sentAt = now,
-                    status = "PENDING",
-                    replyToId = replyToId,
-                    replyToPreview = replyToPreview,
-                ),
-            )
-            // Title uses the friendly name when known — never the raw conversationId, which (via
-            // @Upsert full-row replace) would otherwise clobber a good inbound-set title with the
-            // peer's device UUID. The stored row's read cursor, pin and mute are kept (ERROR-087).
-            upsertDirectConversation(
+        messageDao.insert(
+            MessageEntity(
+                localId = localId,
                 conversationId = conversationId,
-                title = peerNameResolver(conversationId)?.ifBlank { null },
-                sortOrder = now,
-            )
-            draftDao.clear(conversationId)
-            outboxDao.enqueue(
-                OutboxEntity(
-                    localId = localId,
-                    attempts = 0,
-                    nextAttemptAt = now,
-                    payloadJson = text,
-                    createdAt = now,
-                ),
-            )
-        }
+                senderId = localDeviceId,
+                senderName = localDisplayName,
+                text = text,
+                sentAt = now,
+                status = "PENDING",
+                replyToId = replyToId,
+                replyToPreview = replyToPreview,
+            ),
+        )
+        // Title uses the friendly name when known — never the raw conversationId, which (via
+        // @Upsert full-row replace) would otherwise clobber a good inbound-set title with the
+        // peer's device UUID. The stored row's read cursor, pin and mute are kept (ERROR-087).
+        upsertDirectConversation(
+            conversationId = conversationId,
+            title = peerNameResolver(conversationId)?.ifBlank { null },
+            sortOrder = now,
+        )
+        draftDao.clear(conversationId)
+        outboxDao.enqueue(
+            OutboxEntity(
+                localId = localId,
+                attempts = 0,
+                nextAttemptAt = now,
+                payloadJson = text,
+                createdAt = now,
+            ),
+        )
     }
 
     override fun setMessagePinned(messageId: String, pinned: Boolean) {
@@ -7874,17 +7907,25 @@ public class RealFlashChatRepository(
         if (ids.isEmpty()) return
         val list = ids.toList()
         scope.launch(ioDispatcher) {
-            // Hard-delete both tables so no orphan messages survive the thread (bulk delete is a
-            // deliberate "the whole conversation is gone" action, unlike per-message tombstoning).
-            messageDao.deleteByConversations(list)
-            conversationDao.deleteConversations(list)
-            list.forEach { messagePinDao?.clearConversation(it) }
-            list.forEach {
-                groupHistoryDao?.deleteState(it)
-                groupHistoryDao?.deleteWatermarks(it)
+            runInTransaction {
+                // Hard-delete both tables atomically so a racing notification reply cannot insert
+                // a message between the message and conversation deletions.
+                messageDao.deleteByConversations(list)
+                conversationDao.deleteConversations(list)
+                list.forEach { messagePinDao?.clearConversation(it) }
+                list.forEach {
+                    groupHistoryDao?.deleteState(it)
+                    groupHistoryDao?.deleteWatermarks(it)
+                }
             }
+            notifyConversationsRemoved(list.toSet())
         }
         clearListSelection()
+    }
+
+    private fun notifyConversationsRemoved(ids: Set<String>) {
+        runCatching { onConversationsRemoved?.invoke(ids) }
+            .onFailure { FlashLog.w("CHAT", "Unable to notify the host of conversation removal", it) }
     }
 
     override fun setConversationsPinned(ids: Set<String>, pinned: Boolean) {

@@ -133,10 +133,12 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -652,6 +654,12 @@ object DiscoveryEngineHolder {
 
     private fun newAppScope() = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    // Engine startup can outlive the broadcast waiting on it. The listener's timeout detaches
+    // from the startup job while ensureStarted retains its atomic start/stop contract.
+    private val notificationReplyStartupScope = newAppScope()
+    private val notificationReplyStartupLock = Any()
+    private var notificationReplyStartup: Deferred<FlashChatRepository?>? = null
+
     @Volatile
     private var networkRestartJob: Job? = null
 
@@ -689,6 +697,23 @@ object DiscoveryEngineHolder {
     fun currentTransfers(): FlashTransferRepository? = transferRepo
 
     fun currentChats(): FlashChatRepository? = chatRepo
+
+    suspend fun chatsForNotificationReply(context: Context): FlashChatRepository? {
+        currentChats()?.let { return it }
+        val appContext = context.applicationContext
+        val startup = synchronized(notificationReplyStartupLock) {
+            notificationReplyStartup ?: notificationReplyStartupScope.async {
+                ensureStarted(appContext)
+                currentChats()
+            }.also { attempt ->
+                notificationReplyStartup = attempt
+                attempt.invokeOnCompletion {
+                    synchronized(notificationReplyStartupLock) { notificationReplyStartup = null }
+                }
+            }
+        }
+        return startup.await()
+    }
 
     fun currentEnterpriseTrustStore(): EnterpriseTrustStore? = enterpriseTrustStoreRef
 
@@ -1367,7 +1392,19 @@ object DiscoveryEngineHolder {
         )
         modeController = modes
 
-        val enterpriseTrustStore = AndroidPreferencesEnterpriseTrustStore(appContext)
+        val savedEnterpriseTrustStore = AndroidPreferencesEnterpriseTrustStore(appContext)
+        val enterpriseTrustStore = object : EnterpriseTrustStore by savedEnterpriseTrustStore {
+            override suspend fun clearCredentials() {
+                val wasEnrolled = savedEnterpriseTrustStore.isEnrolled
+                savedEnterpriseTrustStore.clearCredentials()
+                if (wasEnrolled) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { FlashNotificationManager.removeAllConversations(appContext) }
+                            .onFailure { Log.w(TAG_DISCOVERY, "Failed to remove conversation shortcuts after unenrolment", it) }
+                    }
+                }
+            }
+        }
         enterpriseTrustStoreRef = enterpriseTrustStore
         val hubRevocations = HubRevocationCache(
             directory = File(appContext.noBackupFilesDir, "hub-revocations").path,
@@ -1843,6 +1880,9 @@ object DiscoveryEngineHolder {
             item?.let { FlashConversationDescriptor(title = it.title, isGroup = it.isGroup) }
         }
         FlashNotificationManager.localUserNameResolver = { currentFriendlyName() }
+        chatImpl.onConversationsRemoved = { conversationIds ->
+            conversationIds.forEach { FlashNotificationManager.removeConversation(appContext, it) }
+        }
         hubRosterChat = chatImpl
         // The coordinator above may have finished its first sync while hubRosterChat was still null: project the stored
         // rosters now so a group an administrator put this device in appears without waiting for the next sync.
@@ -1921,6 +1961,10 @@ object DiscoveryEngineHolder {
                     else "The other device no longer trusts you. Pair again to reconnect.",
                 )
                 appScope.launch { networkImpl.disconnect(FlashDeviceId(peerId)) }
+                appScope.launch(Dispatchers.IO) {
+                    runCatching { FlashNotificationManager.removeConversation(appContext, peerId) }
+                        .onFailure { Log.w(TAG_DISCOVERY, "Failed to remove a revoked peer shortcut", it) }
+                }
             },
         )
 

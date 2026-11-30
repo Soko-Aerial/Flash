@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.app.RemoteInput
+import com.transfer.flash.core.messaging.FlashChatRepository
 import com.transfer.flash.debug.DiscoveryEngineHolder
 import com.transfer.flash.debug.FlashBackgroundService
 import kotlinx.coroutines.CoroutineScope
@@ -25,12 +26,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - a hard [ACTION_TIMEOUT_MS] ceiling so a cold-start engine initialization cannot exceed Android's ~10s
  *   BroadcastReceiver ANR window.
  *
- * KDoc note on that ceiling: [DiscoveryEngineHolder.ensureStarted] runs on [kotlinx.coroutines.NonCancellable]
- * on purpose (ERROR-026 — startup side effects outlive the caller), so the timeout does **not** bound a
- * pathological cold start. It bounds the reply work around it.
- *
- * The notification is never cancelled on failure: the person can retry from the same notification, and a
- * silently disappearing thread would look like the message was sent.
+ * The receiver waits cancellably for an application-owned cold start. Every handled outcome
+ * updates the existing notification so the shade can close its inline reply UI.
  */
 class FlashMessageReplyReceiver : BroadcastReceiver() {
 
@@ -47,37 +44,12 @@ class FlashMessageReplyReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 val appContext = context.applicationContext
-                val outcome = withTimeoutOrNull(ACTION_TIMEOUT_MS) {
-                    var chats = DiscoveryEngineHolder.currentChats()
-                    if (chats == null) {
-                        runCatching { DiscoveryEngineHolder.ensureStarted(appContext) }
-                        chats = DiscoveryEngineHolder.currentChats()
-                    }
-                    val repository = chats
-                    val send: ((String, String) -> Unit)? = repository?.let { repo ->
-                        { id: String, text: String -> repo.sendTextTo(id, text) }
-                    }
-                    // sendTextTo persists the message and lets the outbox deliver it; it deliberately does not
-                    // touch whichever conversation the UI happens to have open.
-                    FlashMessageReplyRouter.sendReply(conversationId, rawReply, send)
+                val outcome = finishNotificationReply(appContext, conversationId, rawReply, ACTION_TIMEOUT_MS) {
+                    DiscoveryEngineHolder.chatsForNotificationReply(appContext)
                 }
                 when (outcome) {
                     is FlashReplyOutcome.Sent -> {
-                        // Show the reply in the thread it was typed into, without re-alerting, and make sure the
-                        // mesh is up so the queued outbox row actually goes out. The reply itself is already
-                        // persisted, so a refused service start (Android 12+ background start rules) only delays
-                        // delivery until the next wake-up; FlashBackgroundService.start() already logs that.
-                        //
-                        // The refresh touches NotificationManager/LayoutInflater-backed code, so a throw here
-                        // must not escape this receiver's coroutine: a SupervisorJob has no handler, and the
-                        // crash would happen with no UI on screen. The message is already sent either way.
-                        runCatching {
-                            FlashNotificationManager.refreshAfterReply(
-                                appContext,
-                                outcome.conversationId,
-                                outcome.text,
-                            )
-                        }.onFailure { Log.w(TAG, "Reply sent but the notification refresh failed", it) }
+                        // A refused background start delays delivery of the already-persisted reply.
                         FlashBackgroundService.start(appContext)
                     }
                     null -> Log.w(TAG, "Timed out before replying to conversation $conversationId")
@@ -95,8 +67,6 @@ class FlashMessageReplyReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private const val TAG = "REPLY"
-
         /**
          * Upper bound for the reply work, matching [FlashTransferActionReceiver]'s ceiling.
          * Kept below the ~10s broadcast ANR window.
@@ -104,3 +74,28 @@ class FlashMessageReplyReceiver : BroadcastReceiver() {
         internal const val ACTION_TIMEOUT_MS = 8_000L
     }
 }
+
+/** Awaits a durable send before updating the shade and letting the receiver finish. */
+internal suspend fun finishNotificationReply(
+    context: Context,
+    conversationId: String,
+    rawReply: CharSequence?,
+    timeoutMs: Long,
+    loadRepository: suspend () -> FlashChatRepository?,
+): FlashReplyOutcome? {
+    val outcome = withTimeoutOrNull(timeoutMs) {
+        FlashMessageReplyRouter.sendReply(conversationId, rawReply) {
+            loadRepository()?.let { it::sendTextToPersisted }
+        }
+    }
+    runCatching {
+        if (outcome is FlashReplyOutcome.Sent) {
+            FlashNotificationManager.refreshAfterReply(context, outcome.conversationId, outcome.text)
+        } else {
+            FlashNotificationManager.refreshWithoutAddingReply(context, conversationId)
+        }
+    }.onFailure { Log.w(TAG, "Failed to refresh the notification after inline reply", it) }
+    return outcome
+}
+
+private const val TAG = "REPLY"

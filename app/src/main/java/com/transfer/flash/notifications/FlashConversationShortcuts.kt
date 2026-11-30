@@ -68,6 +68,33 @@ internal fun maxDynamicConversationShortcuts(context: Context): Int {
     return shortcutBudget(maxTotal)
 }
 
+internal fun dynamicConversationShortcuts(context: Context): List<ShortcutInfoCompat> =
+    runCatching { ShortcutManagerCompat.getDynamicShortcuts(context) }
+        .onFailure { Log.w(TAG, "Failed to read dynamic conversation shortcuts", it) }
+        .getOrDefault(emptyList())
+        .filter { conversationIdFromShortcut(it.id) != null }
+
+internal fun allConversationShortcutIds(context: Context): Set<String> {
+    val flags = ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED
+    return runCatching { ShortcutManagerCompat.getShortcuts(context, flags) }
+        .onFailure { Log.w(TAG, "Failed to read cached conversation shortcuts", it) }
+        .getOrDefault(emptyList())
+        .mapNotNullTo(mutableSetOf()) { shortcut -> shortcut.id.takeIf { conversationIdFromShortcut(it) != null } }
+}
+
+internal fun removeDynamicConversationShortcuts(context: Context, shortcutIds: List<String>) {
+    if (shortcutIds.isEmpty()) return
+    runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, shortcutIds) }
+        .onFailure { Log.w(TAG, "Failed to remove dynamic conversation shortcuts", it) }
+}
+
+internal fun removeConversationShortcuts(context: Context, shortcutIds: List<String>) {
+    if (shortcutIds.isEmpty()) return
+    runCatching { ShortcutManagerCompat.removeLongLivedShortcuts(context, shortcutIds) }
+        .onFailure { Log.w(TAG, "Failed to remove long-lived conversation shortcuts", it) }
+    removeDynamicConversationShortcuts(context, shortcutIds)
+}
+
 /**
  * The launcher alias that is enabled right now.
  *
@@ -117,7 +144,7 @@ internal fun publishConversationShortcut(context: Context, spec: ConversationSho
             .setShortLabel(spec.shortLabel)
             .setLongLabel(spec.longLabel)
             .setActivity(ComponentName(context.packageName, spec.activityClassName))
-            .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+            .setIcon(IconCompat.createWithResource(context, launcherIconFor(spec.activityClassName)))
             .setIntent(intent)
             .setPerson(Person.Builder().setName(spec.personName).setImportant(true).build())
             .setLongLived(true)
@@ -127,3 +154,12 @@ internal fun publishConversationShortcut(context: Context, spec: ConversationSho
         ShortcutManagerCompat.pushDynamicShortcut(context, info)
     }.onFailure { Log.w(TAG, "Failed to publish conversation shortcut ${spec.id}", it) }
 }
+
+private fun launcherIconFor(alias: String): Int =
+    when (FlashLauncherIconController.Preset.entries.firstOrNull { it.aliasClassName == alias }) {
+        FlashLauncherIconController.Preset.Midnight -> R.mipmap.ic_launcher_midnight
+        FlashLauncherIconController.Preset.Signal -> R.mipmap.ic_launcher_signal
+        FlashLauncherIconController.Preset.Amber -> R.mipmap.ic_launcher_amber
+        FlashLauncherIconController.Preset.Mono -> R.mipmap.ic_launcher_mono
+        FlashLauncherIconController.Preset.Default, null -> R.mipmap.ic_launcher
+    }

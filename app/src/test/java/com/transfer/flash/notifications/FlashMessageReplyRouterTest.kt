@@ -1,8 +1,12 @@
 package com.transfer.flash.notifications
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** Unit tests for the pure inline-reply routing that sits between the notification and the chat repository. */
@@ -19,48 +23,63 @@ class FlashMessageReplyRouterTest {
     }
 
     @Test
-    fun `blank reply sends nothing and is not a failure`() {
+    fun `blank input returns before resolving the sender`() = runBlocking {
         var calls = 0
-        val send: (String, String) -> Unit = { _, _ -> calls++ }
+        val resolve: suspend () -> (suspend (String, String) -> Boolean)? = {
+            calls++
+            null
+        }
 
-        assertEquals(FlashReplyOutcome.Empty, FlashMessageReplyRouter.sendReply("conv", null, send))
-        assertEquals(FlashReplyOutcome.Empty, FlashMessageReplyRouter.sendReply("conv", "   ", send))
+        assertEquals(FlashReplyOutcome.Empty, FlashMessageReplyRouter.sendReply("conv", null, resolve))
+        assertEquals(FlashReplyOutcome.Empty, FlashMessageReplyRouter.sendReply("conv", "   ", resolve))
         assertEquals(0, calls)
     }
 
     @Test
-    fun `a reply is handed to the repository trimmed`() {
+    fun `a reply is handed to the repository trimmed`() = runBlocking {
         val sent = mutableListOf<Pair<String, String>>()
-        val send: (String, String) -> Unit = { conversationId, text -> sent.add(conversationId to text) }
 
-        val outcome = FlashMessageReplyRouter.sendReply("conv-1", "  hello there ", send)
+        val outcome = FlashMessageReplyRouter.sendReply("conv-1", "  hello there ") {
+            { conversationId, text -> sent.add(conversationId to text) }
+        }
 
         assertEquals(FlashReplyOutcome.Sent("conv-1", "hello there"), outcome)
         assertEquals(listOf("conv-1" to "hello there"), sent)
     }
 
     @Test
-    fun `no repository is reported instead of dropping the text`() {
-        assertEquals(FlashReplyOutcome.NoRepository, FlashMessageReplyRouter.sendReply("conv", "hello", null))
+    fun `no repository is reported instead of dropping the text`() = runBlocking {
+        assertEquals(FlashReplyOutcome.NoRepository, FlashMessageReplyRouter.sendReply("conv", "hello") { null })
     }
 
     @Test
-    fun `a throwing repository becomes Failed and never escapes`() {
-        val send: (String, String) -> Unit = { _, _ -> error("group is read-only") }
-
-        val outcome = FlashMessageReplyRouter.sendReply("conv", "hello", send)
+    fun `a throwing repository becomes Failed and never escapes`() = runBlocking {
+        val outcome = FlashMessageReplyRouter.sendReply("conv", "hello") {
+            { _, _ -> error("group is read-only") }
+        }
 
         assertTrue(outcome is FlashReplyOutcome.Failed)
         assertEquals("group is read-only", (outcome as FlashReplyOutcome.Failed).cause)
     }
 
     @Test
-    fun `an exception without a message still reports its type`() {
-        val send: (String, String) -> Unit = { _, _ -> throw IllegalStateException() }
-
-        val outcome = FlashMessageReplyRouter.sendReply("conv", "hello", send)
+    fun `an exception without a message still reports its type`() = runBlocking {
+        val outcome = FlashMessageReplyRouter.sendReply("conv", "hello") {
+            { _, _ -> throw IllegalStateException() }
+        }
 
         assertTrue(outcome is FlashReplyOutcome.Failed)
         assertEquals("IllegalStateException", (outcome as FlashReplyOutcome.Failed).cause)
+    }
+
+    @Test
+    fun `caller cancellation remains visible to the broadcast timeout`() = runBlocking {
+        val cancelled = CancellationException("Receiver timed out")
+        try {
+            FlashMessageReplyRouter.sendReply("conv", "hello") { { _, _ -> throw cancelled } }
+            fail("A cancelled send returned an outcome")
+        } catch (caught: CancellationException) {
+            assertSame(cancelled, caught)
+        }
     }
 }

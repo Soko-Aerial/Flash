@@ -17999,3 +17999,25 @@ Ten targeted regressions failed against the untouched implementation and passed 
 ### Status
 
 RESOLVED.
+
+## ERROR-1058 — Inline replies can acknowledge before commit and leave stale shortcuts
+
+### Date and area
+
+2026-11-30, F2 audit. Android MessagingStyle notifications, launcher shortcuts, and the shared text outbox.
+
+### Symptoms and reproduction
+
+The broadcast returned after starting a coroutine that wrote the message later. An empty, refused, unavailable, or timed-out reply could leave the shade spinner visible. A stale cached descriptor masked a group rename, a reply after process restart could publish a UUID as the shortcut label, and notification posting could exceed the conversation shortcut budget. Delete, leave, and credential or pairing removal left launcher state behind. Switching the launcher alias after a restart could strand or lose its dynamic shortcuts.
+
+### Cause and fix
+
+The receiver now awaits the shared Room write transaction and wakes delivery after commit. Its timeout covers the cancellable wait for engine startup and the send work. The notification manager silently recovers the matching active notification for unsuccessful replies, resolves live descriptors first, enforces the dynamic budget, and snapshots dynamic shortcuts before alias changes. Android cleanup follows committed conversation deletion or leave, peer revocation, and successful removal of enterprise credentials.
+
+### Verification
+
+The tests-only baseline reproduced eight regressions across real Room and Robolectric tests. The first gate found a Kotlin array type mismatch in the Android platform lookup. After that correction, the gate still reproduced ERROR-403 with `flash-announcements-test` in the suppressed database path. The test fixture now joins its repository coroutines before closing Room and removing the temporary DB. The corrected Android test sources compile, and the combined F2 gate passed all 600 tests across 67 suites plus `:app:assembleDebug`. P1W2-NOTIF-01..06 track shade, launcher, and installed-device behavior.
+
+### Status
+
+RESOLVED.

@@ -1,5 +1,11 @@
 # Android Platform Notes
 
+## 2026-11-30 — Updating direct replies and moving conversation shortcuts
+
+Direct replies are available from API 24. Android ends the inline reply UI when the app updates the same notification ID and tag. The posting app can retrieve its active notifications from API 23, including their original IDs and tags. Flash can use that record after a process restart to keep the current actions and transcript during a silent reply refresh. [Android direct reply guide](https://developer.android.com/develop/ui/compose/notifications/create-notification#add-a-direct-reply-action) · [Active notification API](https://developer.android.com/reference/android/app/NotificationManager#getActiveNotifications())
+
+Removing a dynamic shortcut can leave a long-lived shortcut cached by Android. The compat API can query dynamic and cached shortcuts and remove long-lived IDs on supported releases. The Android launcher service can remove a dynamic shortcut when its activity stops qualifying as a launcher activity, so Flash snapshots the current shortcuts before disabling the old launcher alias. [ShortcutManagerCompat reference](https://developer.android.com/reference/androidx/core/content/pm/ShortcutManagerCompat) · [Android shortcut package implementation](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/pm/ShortcutPackage.java)
+
 ## 2026-11-30 — Positional reads from Android document providers
 
 On Flash's supported API 24+ range, `ContentResolver.openFileDescriptor(uri, "r")` accepts

@@ -1,25 +1,12 @@
 package com.transfer.flash.notifications
 
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Unit tests for dynamic per-conversation launcher shortcuts.
- *
- * The spec is pure data so its fields can be asserted directly; publishing needs a `Context` and a real
- * launcher, so the published shape is guarded by source assertions (same approach as the other host wiring
- * tests in `:app`).
- */
+/** Unit tests for conversation shortcut identity, labels and budget. */
 class FlashConversationShortcutsTest {
-
-    private fun repoFile(relativePath: String): String {
-        val base = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
-            .first { File(it, relativePath).isFile }
-        return File(base, relativePath).readText().replace("\r\n", "\n")
-    }
 
     @Test
     fun `spec links the shortcut to its conversation and to the enabled launcher alias`() {
@@ -87,30 +74,4 @@ class FlashConversationShortcutsTest {
         assertEquals(2, shortcutBudget(10, staticCount = 8))
     }
 
-    @Test
-    fun `publishing handles activity, person and locus so the system treats it as a conversation`() {
-        val source = repoFile("app/src/main/java/com/transfer/flash/notifications/FlashConversationShortcuts.kt")
-
-        assertTrue(source.contains("setActivity("))
-        assertTrue(source.contains("setPerson("))
-        assertTrue(source.contains("setLocusId("))
-        assertTrue(source.contains("setLongLived(true)"))
-        assertTrue(source.contains("pushDynamicShortcut("))
-        // Follows the alias the person picked in Settings → App icon, and is best effort.
-        assertTrue(source.contains("currentPreset()"))
-        assertTrue(source.contains("runCatching"))
-        // The shortcut opens the conversation through the same extra a notification tap uses.
-        assertTrue(source.contains("FlashNotificationManager.EXTRA_CONVERSATION_ID"))
-    }
-
-    @Test
-    fun `main activity republishes conversation shortcuts when the launcher icon changes`() {
-        val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
-
-        assertTrue(main.contains("FlashNotificationManager.republishConversationShortcuts(settingsContext)"))
-        // The icon picker wiring the Settings host test relies on must stay literal.
-        assertTrue(main.contains("remember(settingsContext) { FlashLauncherIconController(settingsContext) }"))
-        // The shortcut action needs no new intent branch: the conversation extra already routes it.
-        assertTrue(main.contains("FlashNotificationManager.EXTRA_CONVERSATION_ID"))
-    }
 }

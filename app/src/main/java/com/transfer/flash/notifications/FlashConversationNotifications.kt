@@ -41,7 +41,13 @@ internal const val ACTION_REPLY = "com.transfer.flash.action.REPLY_MESSAGE"
  * process restart (it is persisted by the system launcher, not by us), so it is derived from the
  * conversation id only and never from an in-memory counter.
  */
-internal fun shortcutIdFor(conversationId: String): String = "flash-conversation:$conversationId"
+internal fun shortcutIdFor(conversationId: String): String = "$CONVERSATION_SHORTCUT_PREFIX$conversationId"
+
+internal fun conversationIdFromShortcut(shortcutId: String?): String? =
+    shortcutId?.takeIf { it.startsWith(CONVERSATION_SHORTCUT_PREFIX) }
+        ?.removePrefix(CONVERSATION_SHORTCUT_PREFIX)?.takeIf { it.isNotBlank() }
+
+private const val CONVERSATION_SHORTCUT_PREFIX = "flash-conversation:"
 
 /**
  * Builds the `MessagingStyle` a conversation notification uses.
