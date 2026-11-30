@@ -57,6 +57,8 @@ import com.transfer.flash.core.messaging.model.FlashFileTransferStatus
 import com.transfer.flash.core.messaging.model.FlashVoiceAttachmentUi
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.shims.FlashAudioPlaybackState
+import com.transfer.flash.ui.shims.FlashAudioPlayer
 import com.transfer.flash.ui.shims.rememberFlashAudioPlayer
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashHaptic
@@ -133,24 +135,23 @@ object FlashVoiceMath {
         else -> "2×"
     }
 
-    /**
-     * True when the card should show "finished".
-     *
-     * A known duration is authoritative: only reaching it counts. That matters now that the Android
-     * player requests audio focus — ExoPlayer pauses itself during a call and resumes afterwards,
-     * and during that pause `isPlaying()` is false at a position that is nowhere near the end.
-     * Treating "not playing" as "ended" would snap the bubble to full and release the playback
-     * claim, then the note would audibly resume under a finished UI.
-     *
-     * An unknown duration (0) has no finish line to compare with, so it keeps the older
-     * "player stopped after moving" rule to avoid a loop that never ends.
-     */
+    /** Legacy completion heuristic for callers without an explicit player state. */
     fun playbackEnded(elapsedMs: Long, durationMs: Long, playerReportsPlaying: Boolean): Boolean =
         if (durationMs > 0L) {
             elapsedMs >= durationMs
         } else {
             !playerReportsPlaying && elapsedMs > 0L
         }
+
+    internal fun playbackElapsedMs(
+        state: FlashAudioPlaybackState,
+        positionMs: Long,
+        durationMs: Long,
+    ): Long = if (state == FlashAudioPlaybackState.Ended && durationMs > 0L) {
+        durationMs
+    } else {
+        positionMs.coerceIn(0L, if (durationMs > 0L) durationMs else Long.MAX_VALUE)
+    }
 
     /**
      * Telegram-style trailing label: remaining countdown while mid-playback,
@@ -216,12 +217,42 @@ internal object FlashVoicePlaybackCoordinator {
         activePlaybackKey = key
     }
 
+    fun play(key: String, player: FlashAudioPlayer?, replay: Boolean) {
+        claim(key)
+        if (replay) player?.seekTo(0L)
+        player?.play()
+    }
+
+    fun pause(key: String, player: FlashAudioPlayer?) {
+        player?.pause()
+        release(key)
+    }
+
+    fun sample(key: String, player: FlashAudioPlayer): FlashAudioPlaybackState {
+        val state = player.playbackState()
+        if (!state.keepsVoicePlaybackClaim) release(key)
+        return state
+    }
+
     fun release(key: String) {
         if (activePlaybackKey == key) {
             activePlaybackKey = null
         }
     }
 }
+
+internal val FlashAudioPlaybackState.keepsVoicePlaybackClaim: Boolean
+    get() = when (this) {
+        FlashAudioPlaybackState.Buffering,
+        FlashAudioPlaybackState.Playing,
+        FlashAudioPlaybackState.PausedTransient,
+        -> true
+        FlashAudioPlaybackState.Idle,
+        FlashAudioPlaybackState.Paused,
+        FlashAudioPlaybackState.Ended,
+        FlashAudioPlaybackState.Failed,
+        -> false
+    }
 
 /**
  * Bounded LRU cache of bucketed FloatArray waveforms to prevent repeated calculations during scroll
@@ -291,13 +322,14 @@ fun FlashVoiceMessageCard(
         onDispose { audioPlayer?.release() }
     }
 
-    var isPlaying by remember(attachment.id) { mutableStateOf(false) }
+    var isPlaying by remember(attachment.id, audioPlayer) { mutableStateOf(false) }
     val durationMs = attachment.durationMs
-    val progressState = remember(attachment.id, durationMs) { FlashVoiceProgressState(durationMs) }
-    var hasStarted by remember(attachment.id) { mutableStateOf(false) }
+    val progressState = remember(attachment.id, durationMs, audioPlayer) { FlashVoiceProgressState(durationMs) }
+    var hasStarted by remember(attachment.id, audioPlayer) { mutableStateOf(false) }
+    var hasFinished by remember(attachment.id, audioPlayer) { mutableStateOf(false) }
     var playbackSpeed by remember(attachment.id) { mutableStateOf(1.0f) }
 
-    val playbackKey = remember(attachment.id) {
+    val playbackKey = remember(attachment.id, audioPlayer) {
         "voice_card_${attachment.id}_${kotlin.random.Random.nextLong()}"
     }
     DisposableEffect(playbackKey) {
@@ -309,30 +341,24 @@ fun FlashVoiceMessageCard(
         if (isPlaying) {
             snapshotFlow { FlashVoicePlaybackCoordinator.activePlaybackKey }
                 .collect { active ->
-                    if (active != null && active != playbackKey) {
+                    if (isPlaying && active != playbackKey && FlashVoicePlaybackCoordinator.activePlaybackKey != playbackKey) {
+                        FlashVoicePlaybackCoordinator.pause(playbackKey, audioPlayer)
                         isPlaying = false
                     }
                 }
         }
     }
 
-    LaunchedEffect(isPlaying, playbackSpeed, attachment.id) {
-        if (isPlaying) {
-            FlashVoicePlaybackCoordinator.claim(playbackKey)
-        } else {
-            FlashVoicePlaybackCoordinator.release(playbackKey)
-        }
+    val demoSpeed = playbackSpeed.takeIf { audioPlayer == null }
+    LaunchedEffect(isPlaying, playbackKey, progressState, demoSpeed) {
+        if (!isPlaying) return@LaunchedEffect
         if (audioPlayer != null) {
-            audioPlayer.setSpeed(playbackSpeed)
-            if (isPlaying) audioPlayer.play() else audioPlayer.pause()
             while (isPlaying) {
-                progressState.elapsedMs = audioPlayer.positionMs().coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
-                // A known duration decides "ended"; a focus-loss pause mid-note must not look finished.
-                if (FlashVoiceMath.playbackEnded(progressState.elapsedMs, durationMs, audioPlayer.isPlaying())) {
-                    // Reached the end (the player stops itself) — snap to full and reset.
-                    if (durationMs > 0L) progressState.elapsedMs = durationMs
+                val state = FlashVoicePlaybackCoordinator.sample(playbackKey, audioPlayer)
+                progressState.elapsedMs = FlashVoiceMath.playbackElapsedMs(state, audioPlayer.positionMs(), durationMs)
+                if (!state.keepsVoicePlaybackClaim) {
+                    hasFinished = state == FlashAudioPlaybackState.Ended
                     isPlaying = false
-                    FlashVoicePlaybackCoordinator.release(playbackKey)
                     break
                 }
                 delay(FlashVoiceMath.TICK_MS)
@@ -347,7 +373,8 @@ fun FlashVoiceMessageCard(
                     playbackSpeed = playbackSpeed,
                 )
             }
-            if (progressState.elapsedMs >= durationMs && durationMs > 0L) {
+            if (isPlaying) {
+                hasFinished = durationMs > 0L
                 isPlaying = false
                 FlashVoicePlaybackCoordinator.release(playbackKey)
             }
@@ -403,18 +430,17 @@ fun FlashVoiceMessageCard(
             // Our own note waiting for the recipient has nothing for this device to accept.
             if (!(isParentOutgoing && attachment.transferStatus == FlashFileTransferStatus.AwaitingAcceptance)) onActionClick()
         } else {
-            if (isPlaying || progressState.elapsedMs < durationMs) hasStarted = true
-            if (!isPlaying && progressState.elapsedMs >= durationMs && durationMs > 0L) {
-                progressState.elapsedMs = 0L
-                audioPlayer?.seekTo(0L)
-            }
-            val nextPlaying = !isPlaying
-            if (nextPlaying) {
-                FlashVoicePlaybackCoordinator.claim(playbackKey)
+            if (isPlaying) {
+                FlashVoicePlaybackCoordinator.pause(playbackKey, audioPlayer)
+                isPlaying = false
             } else {
-                FlashVoicePlaybackCoordinator.release(playbackKey)
+                if (hasFinished) progressState.elapsedMs = 0L
+                audioPlayer?.setSpeed(playbackSpeed)
+                FlashVoicePlaybackCoordinator.play(playbackKey, audioPlayer, replay = hasFinished)
+                hasFinished = false
+                hasStarted = true
+                isPlaying = true
             }
-            isPlaying = nextPlaying
             onActionClick()
         }
     }
@@ -467,6 +493,7 @@ fun FlashVoiceMessageCard(
                 textColor = secondaryTextColor,
                 onClick = {
                     playbackSpeed = FlashVoiceMath.nextPlaybackSpeed(playbackSpeed)
+                    audioPlayer?.setSpeed(playbackSpeed)
                 },
             )
         }
@@ -491,6 +518,7 @@ fun FlashVoiceMessageCard(
                 val seekMs = FlashVoiceMath.elapsedForFraction(fraction, durationMs)
                 progressState.elapsedMs = seekMs
                 audioPlayer?.seekTo(seekMs)
+                hasFinished = false
                 hasStarted = true
             },
             onScrub = { fraction -> progressState.scrubFraction = fraction },
@@ -499,6 +527,7 @@ fun FlashVoiceMessageCard(
                     val seekMs = FlashVoiceMath.elapsedForFraction(fraction, durationMs)
                     progressState.elapsedMs = seekMs
                     audioPlayer?.seekTo(seekMs)
+                    hasFinished = false
                 }
                 progressState.scrubFraction = null
                 hasStarted = true

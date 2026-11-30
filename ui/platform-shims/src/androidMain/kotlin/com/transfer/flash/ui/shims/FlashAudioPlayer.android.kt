@@ -10,11 +10,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import java.io.File
+import java.util.Locale
 
 @Composable
 public actual fun rememberFlashAudioPlayer(uri: String?): FlashAudioPlayer? {
@@ -64,69 +66,75 @@ public actual fun rememberFlashAudioPlayer(uri: String?): FlashAudioPlayer? {
  * internal thread or `Handler` is needed (or wanted) here.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-private class AndroidAudioPlayer(
-    private val context: Context,
+internal class AndroidAudioPlayer(
+    context: Context,
     private val uri: String,
+    private val createPlayer: () -> ExoPlayer = { ExoPlayer.Builder(context).build() },
 ) : FlashAudioPlayer {
     private var player: ExoPlayer? = null
+    private var listener: Player.Listener? = null
     private var pendingSpeed = 1.0f
+    private var pendingSeekMs: Long? = null
+    private var lastPositionMs = 0L
+    private var state = FlashAudioPlaybackState.Idle
 
     /** Set by [release]; a released instance is dead and must never rebuild a player. */
     private var released = false
 
-    /**
-     * One failure is enough. A source that cannot be resolved (or a player that cannot be built) is
-     * not going to resolve on the next frame, and `play()` is called from a click and from every
-     * progress tick — retrying there would re-open the source dozens of times a second.
-     */
-    private var failed = false
-
     private fun ensurePlayer(): ExoPlayer? {
-        if (released || failed) return null
+        if (released || state == FlashAudioPlaybackState.Failed) return null
         player?.let { return it }
 
         val mediaUri = resolveAudioUri(uri)
         if (mediaUri == null) {
-            failed = true
-            Log.w(TAG, "Voice note source is neither a content:, file: URI nor an absolute path")
+            fail("Voice note source is neither a content:, file: URI nor an absolute path")
             return null
         }
 
         // Built on first use only: `ExoPlayer.Builder(...).build()` allocates the renderers and the
         // rendering thread, which an unplayed note has no reason to own.
         val created = try {
-            ExoPlayer.Builder(context).build()
+            createPlayer()
         } catch (t: Throwable) {
-            failed = true
-            Log.w(TAG, "Voice playback could not create a player", t)
+            fail("Voice playback could not create a player", t)
             return null
         }
+        player = created
+        val callbacks = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                updateState(created)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (player === created) fail("Voice playback failed", error)
+            }
+        }
+        listener = callbacks
 
         return try {
+            created.addListener(callbacks)
             created.setAudioAttributes(
                 AudioAttributes.Builder()
                     // A voice note is media the user chose to hear, which is what makes Android
                     // duck/pause it for speech and let it coexist with a call being dialled.
                     .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                     .build(),
                 /* handleAudioFocus = true */
                 true,
             )
             created.setHandleAudioBecomingNoisy(true)
             created.setMediaItem(MediaItem.fromUri(mediaUri))
-            // Asynchronous by contract: returns immediately while the source is read off the main
-            // thread. Never `prepare()` + wait, and never a blocking prepare of any kind.
-            created.prepare()
+            pendingSeekMs?.let { created.seekTo(it) }
+            pendingSeekMs = null
             // Applied before playback starts so the first audible millisecond is already at the
             // speed the pill shows, and so a speed chosen before the player existed is not lost.
             created.playbackParameters = PlaybackParameters(pendingSpeed)
-            created.also { player = it }
+            // Asynchronous by contract: returns while the source is read off the main thread.
+            created.prepare()
+            player
         } catch (t: Throwable) {
-            Log.w(TAG, "Voice playback failed to prepare", t)
-            runCatching { created.release() }
-            player = null
-            failed = true
+            fail("Voice playback failed to prepare", t)
             null
         }
     }
@@ -142,19 +150,30 @@ private class AndroidAudioPlayer(
             // Only ever set here, never in the initializer: constructing the object must not start
             // audio for a card that merely scrolled into view.
             p.playWhenReady = true
-        }.onFailure { Log.w(TAG, "Voice playback could not start", it) }
+            updateState(p)
+        }.onFailure { fail("Voice playback could not start", it) }
     }
 
     override fun pause() {
-        player?.let { p -> runCatching { p.playWhenReady = false } }
+        val p = player ?: return
+        runCatching {
+            p.playWhenReady = false
+            updateState(p)
+        }.onFailure { fail("Voice playback could not pause", it) }
     }
 
     override fun seekTo(ms: Long) {
-        player?.let { p ->
-            runCatching {
-                p.seekTo(FlashAudioPlayback.restartPositionMs(playbackEnded = false, positionMs = ms))
-            }
+        if (released || state == FlashAudioPlaybackState.Failed) return
+        val positionMs = FlashAudioPlayback.restartPositionMs(playbackEnded = false, positionMs = ms)
+        val p = player
+        if (p == null) {
+            pendingSeekMs = positionMs
+            return
         }
+        runCatching {
+            p.seekTo(positionMs)
+            updateState(p)
+        }.onFailure { fail("Voice playback could not seek", it) }
     }
 
     /** Playback speed (1x/1.5x/2x), pitch-preserved by the codec. Works while paused, too. */
@@ -163,20 +182,60 @@ private class AndroidAudioPlayer(
         pendingSpeed = clamped
         // Remembered above even with no player yet, and applied on creation. Unlike
         // `MediaPlayer.playbackParams`, setting this never starts playback on its own.
-        player?.let { p -> runCatching { p.playbackParameters = PlaybackParameters(clamped) } }
+        player?.let { p ->
+            runCatching { p.playbackParameters = PlaybackParameters(clamped) }
+                .onFailure { fail("Voice playback could not change speed", it) }
+        }
     }
 
-    override fun positionMs(): Long =
-        runCatching { player?.currentPosition?.coerceAtLeast(0L) ?: 0L }.getOrDefault(0L)
+    override fun positionMs(): Long {
+        pendingSeekMs?.let { return it }
+        player?.let { p ->
+            lastPositionMs = runCatching { p.currentPosition.coerceAtLeast(0L) }.getOrDefault(lastPositionMs)
+        }
+        return lastPositionMs
+    }
 
-    override fun isPlaying(): Boolean = runCatching {
-        val p = player ?: return@runCatching false
-        p.isPlaying && p.playWhenReady
-    }.getOrDefault(false)
+    override fun isPlaying(): Boolean = state == FlashAudioPlaybackState.Playing
+
+    override fun playbackState(): FlashAudioPlaybackState = state
+
+    private fun updateState(p: ExoPlayer) {
+        if (player !== p) return
+        val playback = p.playbackState
+        val suppression = p.playbackSuppressionReason
+        state = when {
+            playback == Player.STATE_ENDED -> FlashAudioPlaybackState.Ended
+            !p.playWhenReady -> FlashAudioPlaybackState.Paused
+            // Media3 can resume automatically when a suppression clears while it still intends to play.
+            suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE -> FlashAudioPlaybackState.PausedTransient
+            // A start can still be preparing when the first sample is taken. Errors clear the player.
+            playback == Player.STATE_BUFFERING || playback == Player.STATE_IDLE -> FlashAudioPlaybackState.Buffering
+            p.isPlaying -> FlashAudioPlaybackState.Playing
+            else -> FlashAudioPlaybackState.Paused
+        }
+    }
+
+    private fun fail(message: String, cause: Throwable? = null) {
+        lastPositionMs = positionMs()
+        pendingSeekMs = null
+        state = FlashAudioPlaybackState.Failed
+        Log.w(TAG, message, cause)
+        releasePlayer()
+    }
 
     override fun release() {
         released = true
+        pendingSeekMs = null
+        lastPositionMs = 0L
+        state = FlashAudioPlaybackState.Idle
+        releasePlayer()
+    }
+
+    private fun releasePlayer() {
         val p = player.also { player = null } ?: return
+        val callbacks = listener.also { listener = null }
+        if (callbacks != null) runCatching { p.removeListener(callbacks) }
         runCatching { p.release() }
     }
 
@@ -186,17 +245,17 @@ private class AndroidAudioPlayer(
 }
 
 /**
- * `content:`/`file:` URIs are handed through untouched; a bare absolute path — what the transfer
+ * `content:`/`file:` schemes are normalized for Media3; a bare absolute path — what the transfer
  * layer reports for a received note — becomes a `file://` URI. Anything else (a relative path, an
  * `http:` link, an empty string) is not something this player can open, and saying so once is better
  * than letting a data source fail on a background thread where nobody can act on it.
  */
 private fun resolveAudioUri(source: String): Uri? {
     if (source.isBlank()) return null
+    if (source.startsWith("/")) return Uri.fromFile(File(source))
     val parsed = Uri.parse(source)
-    return when (parsed.scheme) {
-        "content", "file" -> parsed
-        null -> File(source).takeIf(File::isAbsolute)?.let(Uri::fromFile)
+    return when (parsed.scheme?.lowercase(Locale.US)) {
+        "content", "file" -> parsed.normalizeScheme()
         else -> null
     }
 }

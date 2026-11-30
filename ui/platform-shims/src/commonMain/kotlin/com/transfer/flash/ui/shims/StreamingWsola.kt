@@ -1,6 +1,7 @@
 package com.transfer.flash.ui.shims
 
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -26,7 +27,8 @@ import kotlin.math.roundToLong
  *   maximises cross-correlation with the already-written tail. That is what keeps the pitch intact and
  *   the waveform phase-continuous instead of clicking every hop.
  *
- * At exactly 1.0x the class emits the input verbatim (see [emitDirect]). A hop-based synthesis would
+ * At exactly 1.0x the class emits the input verbatim, after any pending transition overlap (see
+ * [emitDirect]). A hop-based synthesis would
  * have to hold back a full window of lookahead and could never return the same samples it was given —
  * and the identity contract ("1.0x is the file") is what the old `Clip` path guaranteed, so it is kept.
  *
@@ -79,6 +81,7 @@ public class StreamingWsola(
     /** The previous window's second half: the frames the next hop crossfades against. */
     private val overlap: ShortArray = ShortArray(hop * ch)
     private var overlapFill: Int = 0
+    private var directOverlapOffset: Int = 0
 
     private val identity: Boolean
         get() = abs(speed - 1.0) < 1e-6
@@ -92,7 +95,7 @@ public class StreamingWsola(
      * sample by at most one sink buffer, which is the usual scrub-bar tolerance.
      */
     internal val mediaPositionFrames: Long
-        get() = baseFrame + anaPos.toLong()
+        get() = baseFrame + minOf(anaPos.toLong(), bufBaseFrame + bufFrames)
 
     /** Frames still held for the next hop. Bounded; exposed so a test can prove it never grows. */
     internal val retainedInputFrames: Int
@@ -106,7 +109,9 @@ public class StreamingWsola(
      */
     public fun setSpeed(speed: Float) {
         val requested = if (speed.isNaN() || speed.isInfinite()) 1.0 else speed.toDouble()
+        val wasDirect = identity
         this.speed = requested.coerceIn(0.5, 3.0)
+        if (wasDirect && !identity) clearOverlap()
     }
 
     /**
@@ -120,8 +125,7 @@ public class StreamingWsola(
         bufBaseFrame = 0L
         anaPos = 0.0
         baseFrame = startFrame.coerceAtLeast(0L)
-        overlap.fill(0)
-        overlapFill = 0
+        clearOverlap()
     }
 
     /**
@@ -144,6 +148,21 @@ public class StreamingWsola(
         return if (identity) emitDirect(output, capacity) else emitHops(output, capacity)
     }
 
+    /**
+     * Flushes buffered input after EOF, including clips shorter than a synthesis window. The last
+     * partial window copies short sections at the selected rate and retains the previous overlap
+     * for the first section, so there is no full-window lookahead requirement at the end.
+     */
+    internal fun finish(output: ShortArray): Int {
+        val capacity = output.size / ch
+        if (!identity) {
+            val hops = emitHops(output, capacity)
+            if (hops > 0) return hops
+            return emitEnding(output, capacity)
+        }
+        return emitDirect(output, capacity)
+    }
+
     // ---------------------------------------------------------------- internals
 
     private fun initialBufferFrames(): Int = windowFrames * 2 + searchRadius * 2 + SUGGESTED_INPUT_BLOCK
@@ -156,18 +175,39 @@ public class StreamingWsola(
         buffer = buffer.copyOf(size)
     }
 
-    /** 1.0x: hand the caller exactly the frames it gave us, in order, with no lookahead. */
+    /** 1.0x, or the last partial EOF window: resume direct samples through the remaining overlap. */
     private fun emitDirect(output: ShortArray, capacity: Int): Int {
         val start = (anaPos.toLong() - bufBaseFrame).coerceIn(0L, bufFrames.toLong()).toInt()
         val available = bufFrames - start
         val frames = minOf(available, capacity)
         if (frames <= 0) return 0
-        System.arraycopy(buffer, start * ch, output, 0, frames * ch)
-        // Keep the tail so a later speed change starts from a real continuation, not from silence.
-        captureOverlap(endFrame = start + frames, available = frames)
-        anaPos += frames
+        writeDirect(start, frames, output)
+        anaPos = (bufBaseFrame + start + frames).toDouble()
         discardBefore(anaPos.toLong())
         return frames
+    }
+
+    private fun emitEnding(output: ShortArray, capacity: Int): Int {
+        val end = bufBaseFrame + bufFrames
+        val start = (anaPos.toLong() - bufBaseFrame).coerceIn(0L, bufFrames.toLong()).toInt()
+        val remaining = ceil((end - anaPos) / speed).toInt().coerceAtLeast(0)
+        val frames = minOf(capacity, hop, remaining, bufFrames - start)
+        if (frames <= 0) return 0
+        val source = if (speed > 1.0 && frames == remaining) bufFrames - frames else start
+        writeDirect(source, frames, output)
+        anaPos = minOf(end.toDouble(), anaPos + frames * speed)
+        discardBefore(anaPos.toLong())
+        return frames
+    }
+
+    private fun writeDirect(start: Int, frames: Int, output: ShortArray) {
+        val blendFrames = if (overlapFill > 0) minOf(frames, hop - directOverlapOffset) else 0
+        if (blendFrames > 0) {
+            mixOverlap(start, output, 0, blendFrames, directOverlapOffset)
+            directOverlapOffset += blendFrames
+            if (directOverlapOffset == hop) clearOverlap()
+        }
+        System.arraycopy(buffer, (start + blendFrames) * ch, output, blendFrames * ch, (frames - blendFrames) * ch)
     }
 
     private fun emitHops(output: ShortArray, capacity: Int): Int {
@@ -203,18 +243,10 @@ public class StreamingWsola(
             }
 
             val src = (nominalFrame + bestDelta).coerceIn(0, bufFrames - windowFrames)
-            val outBase = written * ch
-            for (i in 0 until hop) {
-                // (i + 1) / (hop + 1) rather than i / hop: never trust the previous tail 100%, so a
-                // stale tail (the first hop after a speed change or seek) fades out instead of clicking.
-                val weight = (i + 1).toDouble() / (hop + 1).toDouble()
-                val keep = 1.0 - weight
-                val outIdx = outBase + i * ch
-                val inIdx = (src + i) * ch
-                for (c in 0 until ch) {
-                    val blended = overlap[i * ch + c] * keep + buffer[inIdx + c] * weight
-                    output[outIdx + c] = blended.roundToLong().coerceIn(MIN_SHORT, MAX_SHORT).toShort()
-                }
+            if (overlapFill > 0) {
+                mixOverlap(src, output, written, hop, overlapOffset = 0)
+            } else {
+                System.arraycopy(buffer, src * ch, output, written * ch, hop * ch)
             }
 
             // The natural continuation of the window we just used becomes the next crossfade partner.
@@ -226,6 +258,33 @@ public class StreamingWsola(
         return written
     }
 
+    private fun mixOverlap(
+        sourceFrame: Int,
+        output: ShortArray,
+        outputFrame: Int,
+        frames: Int,
+        overlapOffset: Int,
+    ) {
+        val firstValid = hop - overlapFill
+        for (i in 0 until frames) {
+            val fadeFrame = overlapOffset + i
+            val sourceWeight = if (fadeFrame < firstValid) 1.0 else (fadeFrame + 1).toDouble() / hop
+            val out = (outputFrame + i) * ch
+            val src = (sourceFrame + i) * ch
+            for (channel in 0 until ch) {
+                val value = overlap[fadeFrame * ch + channel] * (1.0 - sourceWeight) +
+                    buffer[src + channel] * sourceWeight
+                output[out + channel] = value.roundToLong().coerceIn(MIN_SHORT, MAX_SHORT).toShort()
+            }
+        }
+    }
+
+    private fun clearOverlap() {
+        overlap.fill(0)
+        overlapFill = 0
+        directOverlapOffset = 0
+    }
+
     /**
      * Stores the last `min(hop, available)` frames ending at [endFrame] right-aligned in [overlap].
      *
@@ -235,6 +294,8 @@ public class StreamingWsola(
      */
     private fun captureOverlap(endFrame: Int, available: Int) {
         val count = minOf(hop, available)
+        overlap.fill(0, 0, (hop - count) * ch)
+        directOverlapOffset = 0
         if (count <= 0) {
             overlapFill = 0
             return

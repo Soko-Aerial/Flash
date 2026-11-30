@@ -59,6 +59,75 @@ class StreamingWsolaTest {
     }
 
     @Test
+    fun `leaving direct playback does not replay the previous hop`() {
+        val wsola = StreamingWsola(1, rate)
+        val direct = ShortArray(wsola.windowFrames * 2) { 12_000 }
+        val output = ShortArray(wsola.outputCapacityFrames)
+        assertEquals(direct.size, wsola.process(direct.size, direct, output))
+
+        wsola.setSpeed(1.5f)
+        val fresh = ShortArray(wsola.windowFrames * 2) { -8_000 }
+        assertTrue(wsola.process(fresh.size, fresh, output) > 0)
+        assertEquals(-8_000, output[0].toInt(), "The first stretched frame replayed direct audio")
+    }
+
+    @Test
+    fun `returning to direct playback crossfades the pending stretched overlap`() {
+        val wsola = StreamingWsola(1, rate)
+        val hop = wsola.windowFrames / 2
+        val boundary = hop * 3 / 2
+        val input = ShortArray(wsola.windowFrames * 2) { if (it < boundary) 8_000 else -8_000 }
+        val oneHop = ShortArray(hop)
+        wsola.setSpeed(1.5f)
+        assertEquals(hop, wsola.process(input.size, input, oneHop))
+
+        wsola.setSpeed(1f)
+        assertEquals(hop, wsola.process(0, EMPTY, oneHop))
+        assertTrue(oneHop[0] > 7_000, "The first direct frame ignored the pending overlap")
+        assertEquals(-8_000, oneHop.last().toInt())
+    }
+
+    @Test
+    fun `half speed drains each input block and doubles total duration through EOF`() {
+        val wsola = StreamingWsola(1, rate)
+        val input = chirp(4_096)
+        val output = ShortArray(wsola.outputCapacityFrames)
+        var frames = 0L
+        wsola.setSpeed(0.5f)
+
+        repeat(100) {
+            var written = wsola.process(input.size, input, output)
+            while (written > 0) {
+                frames += written
+                written = wsola.process(0, EMPTY, output)
+            }
+            assertTrue(wsola.retainedInputFrames < wsola.windowFrames * 2)
+        }
+        var written = wsola.finish(output)
+        while (written > 0) {
+            frames += written
+            written = wsola.finish(output)
+        }
+        assertEquals(input.size * 200L, frames)
+        assertEquals(input.size * 100L, wsola.mediaPositionFrames)
+    }
+
+    @Test
+    fun `EOF flush scales a short window and includes the last audible samples`() {
+        val wsola = StreamingWsola(1, rate)
+        val input = ShortArray(120) { i -> (i + 1).toShort() }
+        val output = ShortArray(wsola.outputCapacityFrames)
+        wsola.setSpeed(1.5f)
+
+        assertEquals(0, wsola.process(input.size, input, output))
+        val frames = wsola.finish(output)
+        assertEquals(80, frames)
+        assertEquals(input.last(), output[frames - 1])
+        assertEquals(120L, wsola.mediaPositionFrames)
+        assertEquals(0, wsola.finish(output))
+    }
+
+    @Test
     fun `a speed change mid stream keeps output continuous and bounded`() {
         val input = chirp(64_000)
         val wsola = StreamingWsola(1, rate)

@@ -144,6 +144,8 @@ Uses semantic tokens exclusively — incoming/outgoing surfaces and text colors 
 
 **Implementation status (2026-08-21):** UI-019 implemented. `ui/chat/.../FlashVoiceMessageCard.kt` contains `FlashVoiceMessageCard`, `FlashVoiceBadge`, `FlashVoiceWaveform` (Canvas, tap-to-seek + drag scrub), `FlashVoiceSpeedPill`, and `FlashVoiceMath` (pure logic). Model: `FlashVoiceAttachmentUi` + `FlashMessageUi.voiceAttachments` in `:core:messaging`. Integrated in `FlashMessageBubble`; sample voice message added to `sampleFlashConversationState()`. Unit tests: `FlashVoiceLogicTest.kt` (13 tests — duration format, bucketing/peak preservation, tap fraction/bar mapping, elapsed-from-fraction, speed cycle/labels, trailing-label swap, played-bar count).
 
+**Playback state update (2026-11-30).** The voice card and Shared content both use the player's explicit result. Actual EOF fills the voice waveform and the next Play rewinds. Buffering and transient suppression keep the active playback claim. A permanent pause or error frees the claim and keeps the current position. Host tests exercise the production claim and replay logic. Device checks are P1W2-VOICE-01..04.
+
 Implementation deviations from this spec (minor):
 - Scrub preview uses the same played-color rendering as settled progress (no separate scrub tint).
 - The demo-mode ticker advances `elapsedMs` by `TICK_MS × speed` per tick; playback auto-stops at track end.

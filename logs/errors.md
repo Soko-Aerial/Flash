@@ -18021,3 +18021,23 @@ The tests-only baseline reproduced eight regressions across real Room and Robole
 ### Status
 
 RESOLVED.
+
+## ERROR-1059 — Voice playback can hang after completion and lose mixer output
+
+### Date and area
+
+2026-11-30, F3 audit. Android Media3, shared chat voice playback, Desktop PCM and AAC, and WSOLA.
+
+### Symptoms and cause
+
+The voice card and shared audio row inferred completion from stored duration, so a short decode, permanent focus loss, or failure could leave the UI playing. The Android shim dropped seeks before creating the player and mishandled unusual file paths and scheme case. On Desktop the UI shared mixer lifecycle calls with the playback thread and decoder work held the command lock. Buffered audio could be lost on short writes or EOF. The stretcher reused the wrong overlap when entering non-identity speed and omitted the crossfade when returning to 1x. A closed AAC reader retained decoded samples.
+
+### Fix and verification
+
+The platform shims expose explicit playback state. The shared surfaces release or hold their claim according to that state. Android keeps pending seeks and maps the Media3 listener events and errors. Desktop serializes mixer and decoder operations on one worker, retains unsent frames and commits accepted frames even when Pause arrives during a write, drains EOF without blocking, retries mixer creation, and seeks AAC through the MP4 packet table. WSOLA uses bounded input and finishes partial tails.
+
+Fourteen focused tests failed on the baseline. The first candidate gate found an in-flight Desktop write-position race and a Windows Robolectric path assumption, both corrected. The final split gate passed 2,555 tests across 302 suites, with four pre-existing skips and zero failures or errors. The combined invocation reported a five-second `DesktopSettingsSyncAndRevealTest` latch timeout that passed in the separate full `:desktop:jvmTest` rerun. Separate app lint passed with zero errors. P1W2-VOICE-01..04 track native acceptance.
+
+### Status
+
+RESOLVED.

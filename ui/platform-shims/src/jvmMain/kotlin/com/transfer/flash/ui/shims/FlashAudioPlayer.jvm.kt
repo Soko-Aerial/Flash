@@ -7,10 +7,12 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.nio.ByteBuffer
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioInputStream
 import javax.sound.sampled.AudioSystem
+import javax.sound.sampled.LineUnavailableException
 import javax.sound.sampled.UnsupportedAudioFileException
 import kotlin.concurrent.withLock
 import kotlin.math.roundToInt
@@ -21,7 +23,7 @@ import org.jcodec.containers.mp4.demuxer.MP4Demuxer
 
 @Composable
 public actual fun rememberFlashAudioPlayer(uri: String?): FlashAudioPlayer? {
-    val player = remember(uri) { uri?.let(::JvmAudioPlayer) }
+    val player = remember(uri) { uri?.let { JvmAudioPlayer(it) } }
     DisposableEffect(player) {
         onDispose { player?.release() }
     }
@@ -29,29 +31,12 @@ public actual fun rememberFlashAudioPlayer(uri: String?): FlashAudioPlayer? {
 }
 
 /**
- * Streaming voice-note playback for desktop: one decode block at a time into a bounded
- * `SourceDataLine`, with incremental WSOLA time-stretching for the speed pill.
- *
- * What changed and why: the previous implementation decoded the whole recording to a `ByteArray`
- * (capped at 32 MB), stretched it into a second full-size array on every speed change, and rebuilt a
- * `javax.sound.sampled.Clip`. Three copies of the note in RAM, and a UI tap that blocked on a full
- * re-decode. Now:
- * - Nothing is decoded until the first [play], and then only [BLOCK_FRAMES] at a time.
- * - A speed change is a field write; [StreamingWsola] picks it up on the next hop, with no seek and no
- *   rebuild, so the position does not jump.
- * - Memory is fixed: one input block, the stretcher's window of history, one output block.
- *
- * Two decode tiers, in order: the JDK's sampled-audio SPI (WAV/AU/AIFF) and JCodec AAC-in-MP4 for
- * `.m4a` voice notes. Anything else (missing file, non-audio container, non-AAC track, corrupt frames,
- * no output line on a headless machine) degrades to "nothing plays" without throwing — the same
- * contract the Android implementation has for a malformed recording.
- *
- * Threading: every public method may be called from the UI thread. State is guarded by [lock]; the
- * playback thread owns the reader, the stretcher and the sink. Sink calls that can wait (`write`,
- * `drain`, `stop`) are deliberately made outside the lock so a paused line can never deadlock the UI.
+ * Streams one bounded PCM block at a time. The worker owns the decoder, time stretcher and mixer.
+ * The UI only updates the requested state under [lock], including while an open, seek or read stalls.
  */
 internal class JvmAudioPlayer(
     private val uri: String,
+    private val readerFactory: (File) -> PcmReader? = ::openPcmReader,
     private val sinkFactory: (AudioFormat) -> AudioSink? = ::openSourceDataLine,
 ) : FlashAudioPlayer {
 
@@ -59,320 +44,330 @@ internal class JvmAudioPlayer(
     private val work = lock.newCondition()
 
     private var released = false
-    private var failed = false
-    private var ended = false
-    private var playing = false
+    private var wantsPlayback = false
+    private var state = FlashAudioPlaybackState.Idle
     private var speed = 1.0f
-    private var pendingSeekMs: Long? = null
+    private var seekRevision = 0L
+    private var pendingSeek: Seek? = null
     private var positionFrames = 0L
     private var sampleRate = 0
-
-    private var reader: PcmReader? = null
-    private var sink: AudioSink? = null
-    private var wsola: StreamingWsola? = null
+    private var totalFrames = -1L
     private var thread: Thread? = null
-    private var sinkRunning = false
-    private var inputBlock: ShortArray? = null
-    private var outputBlock: ShortArray? = null
 
     override fun play() {
-        var toStart: AudioSink? = null
         lock.withLock {
-            if (released || failed) return@withLock
-            if (playing && !ended) return@withLock
-            if (ended) {
-                // A finished note parks at its end; tapping it again must start from the beginning,
-                // which is what `MediaPlayer` on Android did and what the bubble's tap implies.
-                ended = false
-                pendingSeekMs = 0L
-                positionFrames = 0L
+            if (released || wantsPlayback) return
+            if (state == FlashAudioPlaybackState.Ended) {
+                requestSeekLocked(0L)
+            } else if (state == FlashAudioPlaybackState.Failed && pendingSeek == null && positionFrames > 0L) {
+                requestSeekLocked(positionMsLocked())
             }
-            playing = true
+            wantsPlayback = true
+            state = FlashAudioPlaybackState.Buffering
             ensureThreadLocked()
-            sink?.let {
-                sinkRunning = true
-                toStart = it
-            }
             work.signalAll()
         }
-        toStart?.let { runCatching { it.start() } }
     }
 
     override fun pause() {
-        var toStop: AudioSink? = null
         lock.withLock {
-            if (released) return@withLock
-            playing = false
-            if (sinkRunning) {
-                sinkRunning = false
-                toStop = sink
-            }
+            if (released || !wantsPlayback) return
+            wantsPlayback = false
+            state = FlashAudioPlaybackState.Paused
+            work.signalAll()
         }
-        // Outside the lock: `stop()` on a real line can wait for an in-flight write, and the playback
-        // thread must never need this lock to finish that write.
-        toStop?.let { runCatching { it.stop() } }
     }
 
     override fun seekTo(ms: Long) {
         lock.withLock {
-            if (released) return@withLock
-            val clamped = ms.coerceAtLeast(0L)
-            pendingSeekMs = clamped
-            ended = false
-            val rate = sampleRate
-            // Report the target immediately, before the playback thread wakes: the progress bar and a
-            // paused scrub both read this, and a seek on a never-opened note has no frame rate yet.
-            if (rate > 0) positionFrames = framesForMs(clamped, rate)
+            if (released) return
+            requestSeekLocked(ms.coerceAtLeast(0L))
+            if (wantsPlayback) {
+                state = FlashAudioPlaybackState.Buffering
+            } else if (state == FlashAudioPlaybackState.Ended) {
+                state = FlashAudioPlaybackState.Paused
+            }
             work.signalAll()
         }
     }
 
-    /**
-     * Applies pitch-preserving playback speed (1x / 1.5x / 2x).
-     *
-     * Only a field write: the playback thread hands the new value to the stretcher before its next
-     * block, so the position and the overlap state carry across the change. The old implementation
-     * closed the clip and re-stretched the whole note here.
-     */
+    private fun requestSeekLocked(ms: Long) {
+        pendingSeek = Seek(++seekRevision, ms)
+        if (sampleRate > 0) positionFrames = targetFrame(ms, sampleRate, totalFrames)
+    }
+
     override fun setSpeed(speed: Float) {
-        val clamped = FlashAudioPlayback.clampSpeed(speed)
         lock.withLock {
-            if (released || failed) return@withLock
-            this.speed = clamped
+            if (released) return
+            this.speed = FlashAudioPlayback.clampSpeed(speed)
+            work.signalAll()
         }
     }
 
-    override fun positionMs(): Long = lock.withLock {
-        val rate = sampleRate
-        if (rate > 0) positionFrames * 1000L / rate else pendingSeekMs ?: 0L
-    }
+    override fun positionMs(): Long = lock.withLock { positionMsLocked() }
 
-    override fun isPlaying(): Boolean = lock.withLock {
-        // `reader != null` matters: it makes "playing" mean "audio is actually being produced". A tap
-        // on an undecodable note therefore reports false immediately instead of flickering true while
-        // the playback thread discovers the failure off the UI thread.
-        playing && !ended && !failed && !released && reader != null
-    }
+    private fun positionMsLocked(): Long =
+        if (sampleRate > 0) (positionFrames.toDouble() * 1000 / sampleRate).toLong() else pendingSeek?.ms ?: 0L
+
+    override fun isPlaying(): Boolean = playbackState() == FlashAudioPlaybackState.Playing
+
+    override fun playbackState(): FlashAudioPlaybackState = lock.withLock { state }
 
     override fun release() {
-        var toCloseSink: AudioSink? = null
-        var toCloseReader: PcmReader? = null
-        var toJoin: Thread? = null
-        lock.withLock {
-            if (released) return@withLock
+        val worker = lock.withLock {
+            if (released) return
             released = true
-            playing = false
-            sinkRunning = false
-            pendingSeekMs = null
-            toCloseSink = sink.also { sink = null }
-            toCloseReader = reader.also { reader = null }
-            wsola = null
-            toJoin = thread.also { thread = null }
+            wantsPlayback = false
+            state = FlashAudioPlaybackState.Idle
+            pendingSeek = null
             work.signalAll()
+            thread
         }
-        // The line is stopped/flushed/closed before the thread is interrupted so a `write` blocked on
-        // a full buffer unblocks with an error instead of waiting for audio that will never be played
-        // (`flush` is the call that usually releases it; `close` alone is JDK-dependent).
-        runCatching { toCloseSink?.stop() }
-        runCatching { toCloseSink?.flush() }
-        runCatching { toCloseSink?.close() }
-        runCatching { toCloseReader?.close() }
-        toJoin?.interrupt()
-        // Short budget: this runs from composition dispose. The thread is a daemon, so a straggler
-        // cannot keep the process alive.
-        runCatching { toJoin?.join(RELEASE_JOIN_MS) }
+        // No UI-thread join, sink shutdown or reader close. The worker always closes its own I/O.
+        worker?.interrupt()
     }
 
-    /** Test/observation hook: false when the playback thread has exited (failure or release). */
     internal fun playbackThreadAlive(): Boolean = lock.withLock { thread?.isAlive == true }
-
-    // ---------------------------------------------------------------- playback thread
 
     private fun ensureThreadLocked() {
         if (thread != null) return
-        val created = Thread({ runPlayback() }, THREAD_NAME)
-        created.isDaemon = true
-        thread = created
-        val failure = runCatching { created.start() }.exceptionOrNull()
-        if (failure != null) {
+        val worker = Thread({ runPlayback() }, THREAD_NAME).apply { isDaemon = true }
+        thread = worker
+        try {
+            worker.start()
+        } catch (_: Exception) {
             thread = null
-            failed = true
-            playing = false
+            wantsPlayback = false
+            state = FlashAudioPlaybackState.Failed
         }
     }
 
     private fun runPlayback() {
-        while (true) {
-            var produced: Step? = null
+        var reader: PcmReader? = null
+        var sink: AudioSink? = null
+        var failed = false
+        try {
+            if (lock.withLock { released }) return
+            val file = resolveFile(uri) ?: throw UnsupportedAudioFileException("Voice source is missing")
+            val opened = readerFactory(file) ?: throw UnsupportedAudioFileException("Voice source is unreadable")
+            reader = opened
+            if (lock.withLock { released }) return
+            val target = sinkFactory(opened.format) ?: throw LineUnavailableException("No voice output line")
+            sink = target
+            val session = PlaybackSession(opened, target)
             lock.withLock {
-                while (!released && (!playing || failed)) {
-                    try {
-                        work.await()
-                    } catch (_: InterruptedException) {
-                        // Re-checked by the loop condition; interrupt is how release() wakes us.
+                if (released) return
+                sampleRate = session.rate
+                totalFrames = session.total
+                pendingSeek?.let { positionFrames = targetFrame(it.ms, sampleRate, totalFrames) }
+            }
+            runPlaybackSession(session)
+        } catch (error: Exception) {
+            failed = true
+            if (!lock.withLock { released }) {
+                println("[FlashAudioPlayer] Voice playback unavailable (${error.javaClass.simpleName})")
+            }
+        } finally {
+            runCatching { sink?.close() }
+            runCatching { reader?.close() }
+            lock.withLock {
+                thread = null
+                if (!released && failed) {
+                    wantsPlayback = false
+                    state = FlashAudioPlaybackState.Failed
+                }
+            }
+        }
+    }
+
+    private fun runPlaybackSession(session: PlaybackSession) {
+        while (true) {
+            val command = lock.withLock {
+                if (released) return
+                PlaybackCommand(wantsPlayback, speed, pendingSeek, seekRevision)
+            }
+            if (!command.playing && session.running) session.stop()
+            val seek = command.seek
+            if (seek != null) {
+                val target = targetFrame(seek.ms, session.rate, session.total)
+                session.seekTo(target)
+                lock.withLock {
+                    if (!released && pendingSeek == seek) {
+                        pendingSeek = null
+                        positionFrames = target
                     }
                 }
-                produced = if (released || failed) Step.EXIT else produceLocked()
+                continue
             }
-            val step = produced ?: Step.EXIT
-            if (step.exit) return
-            if (step.buffer != null && step.frames > 0) {
-                val target = lock.withLock { sink }
-                if (target != null) runCatching { target.write(step.buffer, 0, step.frames) }
+            if (!command.playing) {
+                lock.withLock {
+                    while (!released && !wantsPlayback && pendingSeek == null) work.await()
+                }
+                continue
             }
-            if (step.endOfStream) finishStream()
+            if (session.hasOutput) {
+                writeOutput(session, command.revision)
+                continue
+            }
+
+            session.stretcher.setSpeed(command.speed)
+            if (session.prepareOutput()) continue
+
+            // All decoded frames reached the mixer. Poll its queue so pause/seek never has to wait
+            // for drain() on a stopped line. Only a matching request can publish this completion.
+            if (session.sink.hasPendingAudio()) {
+                startOutput(session, command.revision)
+                awaitMixer()
+                continue
+            }
+            session.stop()
+            lock.withLock {
+                if (canPlayLocked(command.revision)) {
+                    positionFrames = maxOf(positionFrames, session.total)
+                    wantsPlayback = false
+                    state = FlashAudioPlaybackState.Ended
+                }
+            }
         }
     }
 
-    /**
-     * One iteration's worth of work, with the lock held.
-     *
-     * The file read is inside the lock on purpose: it keeps seek, speed and position atomic with
-     * respect to `pause()` (a pause that landed between the read and the stretch would otherwise
-     * advance the reported position after the user stopped). A 4096-frame read is a few hundred
-     * microseconds, so the UI can never notice.
-     */
-    private fun produceLocked(): Step {
-        val opened = ensureOpenLocked() ?: run {
-            // Parity with the old prepare path: one line, no path, so a user's "it never plays" can be
-            // diagnosed from a log. Failure is still silent on screen.
-            println("[FlashAudioPlayer] Voice playback unavailable: missing, undecodable or no audio device")
-            failed = true
-            playing = false
-            return Step.EXIT
+    private fun writeOutput(session: PlaybackSession, revision: Long) {
+        if (!startOutput(session, revision)) return
+        val accepted = session.write()
+        if (accepted == 0) {
+            awaitMixer()
+        } else {
+            lock.withLock {
+                if (!released && pendingSeek == null && seekRevision == revision) {
+                    positionFrames = maxOf(positionFrames, session.acceptedPosition)
+                }
+            }
         }
-        val activeSink = sink
-        val stretcher = wsola
-        val inBlock = inputBlock
-        val outBlock = outputBlock
-        if (activeSink == null || stretcher == null || inBlock == null || outBlock == null) {
-            failed = true
-            playing = false
-            return Step.EXIT
-        }
-
-        val seek = pendingSeekMs
-        if (seek != null) {
-            pendingSeekMs = null
-            val knownFrames = runCatching { opened.totalFrames() }.getOrDefault(-1L)
-            val requested = framesForMs(seek, sampleRate)
-            // A seek past the end would otherwise report a position beyond the duration, leaving the
-            // scrub bar past full while the reader clamps internally.
-            val target = if (knownFrames > 0L) requested.coerceIn(0L, knownFrames) else requested
-            runCatching { opened.seekToFrame(target) }
-            stretcher.reset(target)
-            // Discard whatever the mixer still holds from before the seek, so resume is not polluted
-            // by 170 ms of the old position.
-            runCatching { activeSink.flush() }
-            positionFrames = target
-        }
-
-        stretcher.setSpeed(speed)
-        if (!sinkRunning) {
-            runCatching { activeSink.start() }
-            sinkRunning = true
-        }
-
-        val read = runCatching { opened.read(inBlock, BLOCK_FRAMES) }.getOrDefault(0)
-        if (read > 0) {
-            val frames = stretcher.process(read, inBlock, outBlock)
-            // The stretcher's analysis position already excludes the buffered lookahead, so it is the
-            // most honest "where am I" available without asking the mixer what it has drained. It can
-            // lead the audible sample by at most one sink buffer (~170 ms) — acceptable for a scrub
-            // bar, and it never moves while paused.
-            positionFrames = stretcher.mediaPositionFrames
-            return if (frames > 0) Step(outBlock, frames, endOfStream = false, exit = false) else Step.IDLE
-        }
-
-        // End of the file: drain the stretcher's window so the last few milliseconds are not lost, and
-        // only report end-of-stream once it has nothing left.
-        val tail = stretcher.process(0, EMPTY_BLOCK, outBlock)
-        positionFrames = stretcher.mediaPositionFrames
-        return if (tail > 0) Step(outBlock, tail, endOfStream = false, exit = false) else Step.EOF
     }
 
-    private fun finishStream() {
-        val toFinish = lock.withLock { sink }
-        // Outside the lock: `drain()` waits for the mixer to play the last buffer (~170 ms), and
-        // `isPlaying()` must not be blocked on that.
-        runCatching { toFinish?.drain() }
-        runCatching { toFinish?.stop() }
+    private fun startOutput(session: PlaybackSession, revision: Long): Boolean {
+        if (!lock.withLock { canPlayLocked(revision) }) return false
+        if (!session.running) session.start()
+        return lock.withLock {
+            if (!canPlayLocked(revision)) return@withLock false
+            state = FlashAudioPlaybackState.Playing
+            true
+        }
+    }
+
+    private fun canPlayLocked(revision: Long): Boolean =
+        !released && wantsPlayback && pendingSeek == null && seekRevision == revision
+
+    private fun awaitMixer() {
         lock.withLock {
-            if (released) return@withLock
-            // A seek requested while the mixer was draining must survive: the next `play()` has to
-            // resume at the sought position instead of restarting at 0:00.
-            if (pendingSeekMs != null) return@withLock
-            playing = false
-            ended = true
-            sinkRunning = false
+            if (!released && wantsPlayback && pendingSeek == null) {
+                work.await(MIXER_POLL_MS, TimeUnit.MILLISECONDS)
+            }
         }
     }
 
-    /**
-     * Opens the reader and the sink on first use, on the playback thread.
-     *
-     * Lazy by design: a note that is rendered but never played costs no I/O, no decode and no audio
-     * device. Null means "nothing can play" (missing file, undecodable container, no output line),
-     * which the caller turns into silence — never an exception out of `play()`.
-     */
-    private fun ensureOpenLocked(): PcmReader? {
-        reader?.let { return it }
-        val file = resolveFile(uri) ?: return null
-        val opened = openPcmReader(file) ?: return null
-        val outputFormat = opened.format
-        val openedSink = runCatching { sinkFactory(outputFormat) }.getOrNull()
-        if (openedSink == null) {
-            runCatching { opened.close() }
-            return null
-        }
-        val channels = outputFormat.channels.coerceAtLeast(1)
-        val rate = outputFormat.sampleRate.roundToInt().coerceAtLeast(1)
+    private data class Seek(val revision: Long, val ms: Long)
+
+    private data class PlaybackCommand(
+        val playing: Boolean,
+        val speed: Float,
+        val seek: Seek?,
+        val revision: Long,
+    )
+
+    private class PlaybackSession(val reader: PcmReader, val sink: AudioSink) {
+        private val channels = reader.format.channels.coerceAtLeast(1)
+        val rate = reader.format.sampleRate.roundToInt().coerceAtLeast(1)
+        val total = reader.totalFrames()
         val stretcher = StreamingWsola(channels, rate)
-        reader = opened
-        sink = openedSink
-        wsola = stretcher
-        sampleRate = rate
-        inputBlock = ShortArray(BLOCK_FRAMES * channels)
-        outputBlock = ShortArray(stretcher.outputCapacityFrames * channels)
-        return opened
-    }
+        private val input = ShortArray(BLOCK_FRAMES * channels)
+        private val output = ShortArray(stretcher.outputCapacityFrames * channels)
 
-    /**
-     * Tier 1 is the JDK's SPI; JCodec is tried only for its "I don't know this container" signal.
-     * Any other tier-1 failure (permissions, IO, an unsupported conversion) would fail the same way
-     * downstream, so it is not a codec problem and the AAC decoder is not asked.
-     */
-    private fun openPcmReader(file: File): PcmReader? = try {
-        JdkPcmReader(file)
-    } catch (_: UnsupportedAudioFileException) {
-        runCatching { AacPcmReader(file) }.getOrNull()
-    } catch (_: Throwable) {
-        null
-    }
+        private var eof = false
+        private var outputFrames = 0
+        private var outputOffset = 0
+        private var outputStart = 0L
+        private var outputEnd = 0L
 
-    private class Step(
-        val buffer: ShortArray?,
-        val frames: Int,
-        val endOfStream: Boolean,
-        val exit: Boolean,
-    ) {
-        companion object {
-            val IDLE = Step(null, 0, endOfStream = false, exit = false)
-            val EOF = Step(null, 0, endOfStream = true, exit = false)
-            val EXIT = Step(null, 0, endOfStream = false, exit = true)
+        var running = false
+            private set
+        val hasOutput: Boolean get() = outputOffset < outputFrames
+        val acceptedPosition: Long get() = outputStart + (outputEnd - outputStart) * outputOffset / outputFrames
+
+        fun prepareOutput(): Boolean {
+            outputStart = stretcher.mediaPositionFrames
+            outputFrames = if (eof) {
+                stretcher.finish(output)
+            } else {
+                // Drain any ready hops before reading. At 0.5x one input block can fill the output
+                // array before all available hops fit.
+                val ready = stretcher.process(0, EMPTY_BLOCK, output)
+                if (ready > 0) {
+                    ready
+                } else {
+                    val frames = reader.read(input, BLOCK_FRAMES)
+                    if (frames > 0) {
+                        stretcher.process(frames, input, output)
+                    } else {
+                        eof = true
+                        stretcher.finish(output)
+                    }
+                }
+            }
+            outputOffset = 0
+            outputEnd = stretcher.mediaPositionFrames
+            return hasOutput || !eof
+        }
+
+        fun write(): Int {
+            val remaining = outputFrames - outputOffset
+            val accepted = sink.write(output, outputOffset, remaining)
+            check(accepted in 0..remaining) { "Invalid frame count from voice output line" }
+            outputOffset += accepted
+            return accepted
+        }
+
+        fun start() {
+            sink.start()
+            running = true
+        }
+
+        fun stop() {
+            if (!running) return
+            sink.stop()
+            running = false
+        }
+
+        fun seekTo(frame: Long) {
+            sink.flush()
+            reader.seekToFrame(frame)
+            stretcher.reset(frame)
+            outputFrames = 0
+            outputOffset = 0
+            eof = false
         }
     }
 
     private companion object {
         const val THREAD_NAME = "FlashAudioPlayer"
         const val BLOCK_FRAMES = 4_096
-        const val RELEASE_JOIN_MS = 250L
+        const val MIXER_POLL_MS = 5L
         val EMPTY_BLOCK = ShortArray(0)
 
-        fun framesForMs(ms: Long, sampleRate: Int): Long =
-            (ms * sampleRate / 1000.0).toLong().coerceAtLeast(0L)
+        fun targetFrame(ms: Long, rate: Int, total: Long): Long {
+            val requested = (ms.toDouble() * rate / 1_000).toLong().coerceAtLeast(0L)
+            return if (total >= 0L) requested.coerceAtMost(total) else requested
+        }
     }
 }
+
+/** Falls back to the verified AAC tier only when Java Sound does not recognize the container. */
+private fun openPcmReader(file: File): PcmReader = try {
+    JdkPcmReader(file)
+} catch (_: UnsupportedAudioFileException) {
+    AacPcmReader(file)
+}
+
 
 /** `content://` has no desktop meaning; `file:` URIs and bare paths both resolve. */
 internal fun resolveFile(uri: String): File? = when {

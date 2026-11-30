@@ -105,6 +105,7 @@ kotlin {
         // source set must stay platform-free.
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
+            implementation(libs.robolectric)
         }
         // ERROR-063: pure-Java MP4 demux + AAC decode for desktop voice notes (`.m4a`), which
         // `javax.sound.sampled` cannot open. jvmMain only — the Android actual plays through

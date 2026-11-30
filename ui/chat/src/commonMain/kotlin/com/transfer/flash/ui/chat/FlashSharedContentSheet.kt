@@ -38,10 +38,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +60,7 @@ import com.transfer.flash.core.messaging.model.FlashMessageUi
 import com.transfer.flash.core.messaging.model.FlashVoiceAttachmentUi
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.shims.FlashAudioPlaybackState
 import com.transfer.flash.ui.shims.rememberFlashAudioPlayer
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashHaptic
@@ -630,42 +631,38 @@ private fun SharedAudioRow(
         onDispose { audioPlayer?.release() }
     }
 
-    var isPlaying by remember { mutableStateOf(false) }
-    var elapsedMs by remember { mutableLongStateOf(0L) }
+    var isPlaying by remember(voice.id, audioPlayer) { mutableStateOf(false) }
+    var hasFinished by remember(voice.id, audioPlayer) { mutableStateOf(false) }
     val durationMs = voice.durationMs
 
-    val playbackKey = remember(voice.id) {
+    val playbackKey = remember(voice.id, audioPlayer) {
         "shared_audio_${voice.id}_${kotlin.random.Random.nextLong()}"
     }
     DisposableEffect(playbackKey) {
         onDispose { FlashVoicePlaybackCoordinator.release(playbackKey) }
     }
-    val activePlaybackKey = FlashVoicePlaybackCoordinator.activePlaybackKey
-    LaunchedEffect(activePlaybackKey, isPlaying) {
-        if (isPlaying && activePlaybackKey != null && activePlaybackKey != playbackKey) {
-            isPlaying = false
+    LaunchedEffect(playbackKey, isPlaying) {
+        if (isPlaying) {
+            snapshotFlow { FlashVoicePlaybackCoordinator.activePlaybackKey }
+                .collect { active ->
+                    if (isPlaying && active != playbackKey && FlashVoicePlaybackCoordinator.activePlaybackKey != playbackKey) {
+                        FlashVoicePlaybackCoordinator.pause(playbackKey, audioPlayer)
+                        isPlaying = false
+                    }
+                }
         }
     }
 
-    LaunchedEffect(isPlaying) {
-        if (isPlaying) {
-            FlashVoicePlaybackCoordinator.claim(playbackKey)
-        } else {
-            FlashVoicePlaybackCoordinator.release(playbackKey)
-        }
-        if (audioPlayer != null) {
-            if (isPlaying) audioPlayer.play() else audioPlayer.pause()
-            while (isPlaying) {
-                elapsedMs = audioPlayer.positionMs().coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
-                // A known duration decides "ended"; a focus-loss pause mid-note must not look finished.
-                if (FlashVoiceMath.playbackEnded(elapsedMs, durationMs, audioPlayer.isPlaying())) {
-                    if (durationMs > 0L) elapsedMs = durationMs
-                    isPlaying = false
-                    FlashVoicePlaybackCoordinator.release(playbackKey)
-                    break
-                }
-                delay(FlashVoiceMath.TICK_MS)
+    LaunchedEffect(playbackKey, isPlaying) {
+        if (audioPlayer == null) return@LaunchedEffect
+        while (isPlaying) {
+            val state = FlashVoicePlaybackCoordinator.sample(playbackKey, audioPlayer)
+            if (!state.keepsVoicePlaybackClaim) {
+                hasFinished = state == FlashAudioPlaybackState.Ended
+                isPlaying = false
+                break
             }
+            delay(FlashVoiceMath.TICK_MS)
         }
     }
 
@@ -701,13 +698,14 @@ private fun SharedAudioRow(
                         FlashSharedTransferAction.Resume -> onResume()
                         FlashSharedTransferAction.Download -> onDownload()
                         FlashSharedTransferAction.Open -> {
-                            val nextPlaying = !isPlaying
-                            if (nextPlaying) {
-                                FlashVoicePlaybackCoordinator.claim(playbackKey)
-                            } else {
-                                FlashVoicePlaybackCoordinator.release(playbackKey)
+                            if (isPlaying) {
+                                FlashVoicePlaybackCoordinator.pause(playbackKey, audioPlayer)
+                                isPlaying = false
+                            } else if (audioPlayer != null) {
+                                FlashVoicePlaybackCoordinator.play(playbackKey, audioPlayer, replay = hasFinished)
+                                hasFinished = false
+                                isPlaying = true
                             }
-                            isPlaying = nextPlaying
                         }
                         FlashSharedTransferAction.None -> Unit
                     }

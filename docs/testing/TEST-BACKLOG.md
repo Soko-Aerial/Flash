@@ -9199,6 +9199,22 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** Commit `6ccc3c2b`, ADR-372; Opus deliberately not added.
 - **Status:** TODO.
 
+### P1W2-VOICE-03 — Voice completion, focus loss, and replay in both Android surfaces
+
+- **Setup.** An Android phone with two notes, one whose advertised duration exceeds the decoded audio, and an `.m4a` that fails during preparation. Open each note in the chat and in Shared content. Connect headphones and have another app that can take audio focus.
+- **Steps.** Seek before first Play. Pause and resume during buffering. Trigger temporary focus loss and then permanent loss or headphone removal. Let the short-decoded note reach actual EOF and replay it. After the malformed note fails, play another note in the other surface.
+- **Pass.** The first play starts at the seek target. Transient focus loss holds the playback claim and resumes from the same position. Permanent pause and decode failure release the claim without showing the note as complete. Actual EOF exits the playing state even with inaccurate duration metadata. Replay starts at zero and the other note can take over immediately.
+- **Source.** F3, ADR-370 and ADR-372.
+- **Status:** TODO.
+
+### P1W2-VOICE-04 — Desktop mixer recovery and continuous streaming across seeks and speed changes
+
+- **Setup.** Windows Desktop with a working audio device, a long AAC note, a short signature chirp, and a way to temporarily remove the primary audio output. Repeat on a Linux Desktop where available.
+- **Steps.** Play and rapidly pause/resume, seek during the final audible part, then change speed 1x → 1.5x → 1x. Listen through EOF on the short note. Use a debug fixture to play a long note at 0.5x while observing heap growth. Attempt playback without the mixer, restore the mixer, then play the same note again.
+- **Pass.** The UI stays responsive while probing a source or seeking. The last audio is audible, and a paused or seeking clip never hangs on drain. Resume preserves queued audio and a seek discards the stale audio. Speed changes are smooth, 0.5x input retention stays bounded, and the same note plays after the device returns.
+- **Source.** F3, ADR-370 and ADR-372.
+- **Status:** TODO.
+
 ### P1W2-CALLICE-01 - Tiered ICE pre-gathering on a LAN call
 - **Setup:** Two enrolled phones on the same Wi-Fi; one pinned to LOW, one HIGH.
 - **Steps:** Place a call in both tier states and compare setup time.

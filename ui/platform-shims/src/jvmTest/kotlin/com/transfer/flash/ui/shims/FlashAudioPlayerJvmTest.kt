@@ -1,7 +1,20 @@
 package com.transfer.flash.ui.shims
 
 import java.io.File
+import java.io.IOException
+import java.lang.reflect.Proxy
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.LineUnavailableException
+import javax.sound.sampled.SourceDataLine
+import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,10 +29,8 @@ import kotlin.test.assertTrue
  *
  * Playing through a real `SourceDataLine` is not testable here: a CI box has no output mixer. What this
  * suite pins instead is everything around it — source resolution, the JDK tier's feed format, the
- * JCodec AAC fallback's fail-closed shape (garbage in, null out, never a throw), and the streaming
- * player driven by a [FakeSink] that records what a mixer would have received. Positive AAC decode of
- * a real `.m4a` is proven live (owner hardware run); headless CI has no AAC fixture, so there is
- * deliberately no test that plays one.
+ * JCodec AAC fallback on a synthetic fixture and corrupt input, and the streaming player driven by
+ * a [FakeSink] that records what a mixer would have received.
  */
 class FlashAudioPlayerJvmTest {
 
@@ -123,6 +134,36 @@ class FlashAudioPlayerJvmTest {
     }
 
     @Test
+    fun `aac seek matches the linearly decoded media frames then closes with no pending frames`() {
+        val note = aacChirp()
+        AacPcmReader(note).use { reader ->
+            val channels = reader.format.channels
+            val target = 24_605
+            val frames = 128
+            val linear = ShortArray((target + frames) * channels)
+            assertEquals(target + frames, reader.read(linear, target + frames))
+            val sought = ShortArray(frames * channels)
+            reader.seekToFrame(target.toLong())
+            assertEquals(frames, reader.read(sought, frames))
+
+            var signal = 0L
+            var error = 0L
+            for (i in sought.indices) {
+                val expected = linear[target * channels + i].toInt()
+                signal += abs(expected)
+                error += abs(sought[i].toInt() - expected)
+            }
+            assertTrue(signal > 0L, "Synthetic chirp was silent after seek")
+            assertTrue(error < signal / 10, "Sought PCM diverged from linear PCM: $error / $signal")
+
+            reader.seekToFrame(0)
+            assertEquals(1, reader.read(sought, 1))
+            reader.close()
+            assertEquals(0, reader.read(sought, frames), "A closed reader replayed buffered PCM")
+        }
+    }
+
+    @Test
     fun `jdk tier opens synthesized wav with the feed format the clip path uses`() {
         // Headless-safe: `getAudioInputStream` only parses (no mixer needed), which pins the
         // sample-rate/channel contract the sink is opened with.
@@ -177,6 +218,7 @@ class FlashAudioPlayerJvmTest {
             "setSpeed" to 1,
             "positionMs" to 0,
             "isPlaying" to 0,
+            "playbackState" to 0,
             "release" to 0,
         )
 
@@ -190,6 +232,310 @@ class FlashAudioPlayerJvmTest {
     // ------------------------------------------------------- streaming playback (fake sink)
 
     @Test
+    fun `a stretched note shorter than one window still plays its tail`() {
+        val note = sineWav("short-tail.wav", durationMs = 12)
+        val sink = FakeSink(rateHz = 0)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.setSpeed(1.5f)
+            player.play()
+            assertTrue(awaitUntil(2_000) { player.playbackState() == FlashAudioPlaybackState.Ended })
+            assertTrue(sink.framesWritten in 52L..76L, "played ${sink.framesWritten} frames")
+            assertEquals(12L, player.positionMs())
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `a temporarily unavailable mixer can be retried`() {
+        val note = sineWav("mixer-retry.wav")
+        val sink = FakeSink(rateHz = 0)
+        val attempts = AtomicInteger()
+        val player = JvmAudioPlayer(note.absolutePath) {
+            if (attempts.incrementAndGet() == 1) throw LineUnavailableException("temporarily busy")
+            sink
+        }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(2_000) { attempts.get() == 1 && !player.playbackThreadAlive() })
+            player.play()
+            assertTrue(awaitUntil(1_000) { sink.framesWritten > 0 }, "retry never wrote to the reopened mixer")
+            assertEquals(2, attempts.get())
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `pause does not wait for a mixer that is still opening`() {
+        val note = sineWav("slow-open.wav")
+        val sink = FakeSink(rateHz = 0)
+        val opening = CountDownLatch(1)
+        val allowOpen = CountDownLatch(1)
+        val player = JvmAudioPlayer(note.absolutePath) {
+            opening.countDown()
+            allowOpen.await(3, TimeUnit.SECONDS)
+            sink
+        }
+        val pause = FutureTask { player.pause() }
+        try {
+            player.play()
+            assertTrue(opening.await(2, TimeUnit.SECONDS))
+            Thread(pause).apply { isDaemon = true }.start()
+            val responsive = try {
+                pause.get(750, TimeUnit.MILLISECONDS)
+                true
+            } catch (_: TimeoutException) {
+                false
+            }
+            assertTrue(responsive, "pause waited for the mixer factory")
+            assertFalse(player.isPlaying())
+        } finally {
+            allowOpen.countDown()
+            player.release()
+        }
+    }
+
+    @Test
+    fun `rapid pause and play leave line operations owned by one thread`() {
+        val note = sineWav("rapid-pause.wav", durationMs = 800, rateHz = 44_100)
+        val sink = FakeSink(rateHz = 44_100)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(2_000) { sink.framesWritten > 0 })
+            repeat(16) {
+                player.pause()
+                player.play()
+            }
+            assertTrue(awaitUntil(3_000) { player.playbackState() == FlashAudioPlaybackState.Ended })
+        } finally {
+            player.release()
+        }
+        assertTrue(awaitUntil(1_000) { sink.closes == 1 })
+        assertEquals(1, sink.controlThreads.toSet().size, "line controls escaped the playback thread")
+    }
+
+    @Test
+    fun `paused output retries a partially accepted block without dropping samples`() {
+        val note = sineWav("short-write.wav", durationMs = 64)
+        val pcm = assertNotNull(decodeJdkStreamToPcm(note))
+        val view = java.nio.ByteBuffer.wrap(pcm.bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val expected = ShortArray(view.remaining()).also { view.get(it) }
+        val allowWrite = AtomicBoolean(false)
+        val calls = AtomicInteger()
+        val sink = FakeSink(0, accept = { frames ->
+            when {
+                calls.incrementAndGet() == 1 -> 3
+                allowWrite.get() -> frames
+                else -> 0
+            }
+        }, keepSamples = true)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(2_000) { calls.get() >= 2 && sink.framesWritten == 3L })
+            player.pause()
+            assertTrue(awaitUntil(2_000) { sink.stops == 1 })
+            assertEquals(FlashAudioPlaybackState.Paused, player.playbackState())
+            assertEquals(0, sink.flushes)
+
+            allowWrite.set(true)
+            player.play()
+            assertTrue(awaitUntil(2_000) { player.playbackState() == FlashAudioPlaybackState.Ended })
+            assertEquals(expected.toList(), sink.samples())
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `play after pausing at EOF restarts the still queued mixer`() {
+        val note = sineWav("queued-tail.wav", durationMs = 64)
+        val busy = AtomicBoolean(true)
+        val sink = FakeSink(0, mixerPending = busy::get)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(2_000) { sink.pendingPolls > 0 })
+            player.pause()
+            assertTrue(awaitUntil(2_000) { sink.stops == 1 })
+            assertEquals(FlashAudioPlaybackState.Paused, player.playbackState())
+            assertEquals(0, sink.flushes)
+
+            player.play()
+            assertTrue(awaitUntil(2_000) { sink.starts == 2 && player.isPlaying() })
+            busy.set(false)
+            assertTrue(awaitUntil(2_000) { player.playbackState() == FlashAudioPlaybackState.Ended })
+            assertEquals(64L, player.positionMs())
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `seeking during the EOF mixer wait flushes stale audio and plays from the new position`() {
+        val note = sineWav("seek-eof.wav", durationMs = 80)
+        val busy = AtomicBoolean(true)
+        val sink = FakeSink(0, mixerPending = busy::get)
+        val player = JvmAudioPlayer(note.absolutePath) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(2_000) { sink.pendingPolls > 0 })
+            val originalFrames = sink.framesWritten
+            player.seekTo(40L)
+            assertTrue(awaitUntil(2_000) { sink.flushes == 1 && sink.framesWritten > originalFrames })
+            assertEquals(FlashAudioPlaybackState.Playing, player.playbackState())
+            busy.set(false)
+            assertTrue(awaitUntil(2_000) { player.playbackState() == FlashAudioPlaybackState.Ended })
+            assertEquals(80L, player.positionMs())
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `a seek during decoder read applies promptly and discards the old decoded block`() {
+        val note = sineWav("slow-reader.wav", durationMs = 1)
+        val reading = CountDownLatch(1)
+        val allowRead = CountDownLatch(1)
+        val reader = object : PcmReader {
+            override val format = AudioFormat(8_000f, 16, 1, true, false)
+            private var position = 0L
+
+            override fun read(out: ShortArray, frames: Int): Int {
+                if (position == 0L) {
+                    reading.countDown()
+                    check(allowRead.await(5, TimeUnit.SECONDS))
+                }
+                val count = minOf(frames.toLong(), totalFrames() - position).toInt()
+                out.fill(if (position == 0L) 123 else 456, 0, count)
+                position += count
+                return count
+            }
+
+            override fun seekToFrame(frame: Long) { position = frame }
+            override fun totalFrames(): Long = 1_600
+            override fun close() = Unit
+        }
+        val sink = FakeSink(0, keepSamples = true)
+        val player = JvmAudioPlayer(note.absolutePath, readerFactory = { reader }) { sink }
+        val seek = FutureTask { player.seekTo(50L) }
+
+        try {
+            player.play()
+            assertTrue(reading.await(2, TimeUnit.SECONDS))
+            Thread(seek).apply { isDaemon = true }.start()
+            seek.get(1, TimeUnit.SECONDS)
+            assertEquals(50L, player.positionMs())
+            assertEquals(FlashAudioPlaybackState.Buffering, player.playbackState())
+            allowRead.countDown()
+            assertTrue(awaitUntil(2_000) { player.playbackState() == FlashAudioPlaybackState.Ended })
+            assertEquals(List(1_200) { 456.toShort() }, sink.samples())
+        } finally {
+            allowRead.countDown()
+            player.release()
+        }
+    }
+
+    @Test
+    fun `slow playback drains ready hops before each decoder block`() {
+        val note = sineWav("slow-rate.wav", durationMs = 1)
+        val sink = FakeSink(0)
+        val total = 4_096L * 72
+        var maxBuffered = 0L
+        val reader = object : PcmReader {
+            override val format = AudioFormat(8_000f, 16, 1, true, false)
+            private var position = 0L
+
+            override fun read(out: ShortArray, frames: Int): Int {
+                maxBuffered = maxOf(maxBuffered, position - sink.framesWritten / 2)
+                val count = minOf(frames.toLong(), total - position).toInt()
+                out.fill(123, 0, count)
+                position += count
+                return count
+            }
+
+            override fun seekToFrame(frame: Long) { position = frame }
+            override fun totalFrames(): Long = total
+            override fun close() = Unit
+        }
+        val player = JvmAudioPlayer(note.absolutePath, readerFactory = { reader }) { sink }
+
+        try {
+            player.setSpeed(0.5f)
+            player.play()
+            assertTrue(awaitUntil(8_000) { player.playbackState() == FlashAudioPlaybackState.Ended })
+            assertEquals(total * 2, sink.framesWritten)
+            assertTrue(maxBuffered <= 384, "retained $maxBuffered frames before a decoder read")
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `decoder failures report Failed rather than Ended`() {
+        val note = sineWav("read-error.wav", durationMs = 1)
+        val reader = object : PcmReader {
+            override val format = AudioFormat(8_000f, 16, 1, true, false)
+            override fun read(out: ShortArray, frames: Int): Int = throw IOException("truncated recording")
+            override fun seekToFrame(frame: Long) = Unit
+            override fun totalFrames(): Long = 0
+            override fun close() = Unit
+        }
+        val sink = FakeSink(0)
+        val player = JvmAudioPlayer(note.absolutePath, readerFactory = { reader }) { sink }
+
+        try {
+            player.play()
+            assertTrue(awaitUntil(2_000) { player.playbackState() == FlashAudioPlaybackState.Failed })
+            assertEquals(0L, sink.framesWritten)
+            assertEquals(1, sink.closes)
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun `source line writes no more than its frame-aligned availability and reports a short count`() {
+        val format = AudioFormat(8_000f, 16, 2, true, false)
+        var available = 9
+        val writes = mutableListOf<List<Byte>>()
+        val line = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SourceDataLine::class.java)) { _, method, args ->
+            when (method.name) {
+                "isOpen" -> true
+                "available" -> available
+                "getBufferSize" -> 20
+                "write" -> {
+                    val (bytes, offset, length) = checkNotNull(args)
+                    val start = offset as Int
+                    writes.add((bytes as ByteArray).copyOfRange(start, start + (length as Int)).toList())
+                    4 // One stereo frame, even though the line was asked to accept two.
+                }
+                else -> error("unexpected line call: ${method.name}")
+            }
+        } as SourceDataLine
+        val target = SourceDataLineSink(line, format)
+        val samples = shortArrayOf(0, 0, 0x0123, 0x4567, -2, 0x7FFF, 0x09AB, 0x1555)
+
+        assertTrue(target.hasPendingAudio())
+        assertEquals(1, target.write(samples, offsetFrames = 1, frames = 3))
+        assertEquals(listOf<Byte>(0x23, 0x01, 0x67, 0x45, -2, -1, 0xFF.toByte(), 0x7F), writes.single())
+        available = 3
+        assertEquals(0, target.write(samples, offsetFrames = 2, frames = 2))
+        assertEquals(1, writes.size)
+        available = 20
+        assertFalse(target.hasPendingAudio())
+    }
+
+    @Test
     fun `play streams through the sink and reaches the end`() {
         // 44.1 kHz so a 4096-frame block is ~93 ms of audio: the loop gets several real iterations in
         // the time a test is willing to spend.
@@ -200,17 +546,18 @@ class FlashAudioPlayerJvmTest {
         try {
             player.play()
             assertTrue(awaitUntil(5_000) { sink.framesWritten > 0 }, "nothing was written to the sink")
-            assertTrue(awaitUntil(5_000) { !player.isPlaying() }, "playback never finished")
+            assertTrue(awaitUntil(5_000) { player.playbackState() == FlashAudioPlaybackState.Ended }, "playback never finished")
 
             assertTrue(sink.framesWritten > 0)
             // 100 ms of a mono 44.1 kHz note: the reported position is in media frames, so it reaches ~100.
-            assertTrue(player.positionMs() >= 90L, "position was ${player.positionMs()} ms")
-            assertTrue(sink.drains >= 1, "the sink was never drained")
+            assertEquals(100L, player.positionMs())
+            assertTrue(sink.pendingPolls >= 1, "the mixer queue was not checked at EOF")
             assertTrue(sink.maxWriteFrames <= 8_192, "a single write was ${sink.maxWriteFrames} frames")
             assertEquals(0, sink.closes, "the sink was closed before release")
         } finally {
             player.release()
         }
+        assertTrue(awaitUntil(1_000) { !player.playbackThreadAlive() })
         assertEquals(1, sink.closes, "release must close the line exactly once")
     }
 
@@ -223,6 +570,7 @@ class FlashAudioPlayerJvmTest {
         try {
             player.play()
             assertTrue(awaitUntil(3_000) { sink.framesWritten > 0 })
+            assertTrue(awaitUntil(3_000) { player.positionMs() > 0L }, "accepted audio was not published")
 
             player.pause()
             // Let the block that was already produced reach the sink, then take the baseline.
@@ -265,7 +613,7 @@ class FlashAudioPlayerJvmTest {
                 "the position regressed after the speed change",
             )
 
-            assertTrue(awaitUntil(5_000) { !player.isPlaying() }, "playback never finished at 1.5x")
+            assertTrue(awaitUntil(5_000) { player.playbackState() == FlashAudioPlaybackState.Ended }, "playback never finished at 1.5x")
             // Compressed playback must have written visibly fewer output frames than the media it covers.
             assertTrue(
                 sink.framesWritten < totalFrames,
@@ -319,9 +667,9 @@ class FlashAudioPlayerJvmTest {
         player.setSpeed(2f)
         player.release()
 
-        assertEquals(1, sink.closes, "the sink was closed ${sink.closes} times")
         assertFalse(player.isPlaying())
         assertTrue(awaitUntil(1_000) { !player.playbackThreadAlive() })
+        assertEquals(1, sink.closes, "the sink was closed ${sink.closes} times")
     }
 
     @Test
@@ -346,6 +694,13 @@ class FlashAudioPlayerJvmTest {
 
     // ---------------------------------------------------------------- helpers
 
+    /** Original chirp synthesized at 44.1 kHz, encoded once with Windows Media Foundation AAC-LC. */
+    private fun aacChirp(): File = File(tempDir, "seek-chirp.m4a").also { note ->
+        assertNotNull(javaClass.getResourceAsStream("/seek-chirp.m4a")).use { input ->
+            note.outputStream().use { output -> input.copyTo(output) }
+        }
+    }
+
     private fun awaitUntil(timeoutMs: Long, condition: () -> Boolean): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
@@ -359,62 +714,79 @@ class FlashAudioPlayerJvmTest {
      * A mixer stand-in: records what it was asked to play and paces writes at real time so the player's
      * position and pause behaviour can be observed instead of racing to the end of the note.
      */
-    private class FakeSink(private val rateHz: Int) : AudioSink {
+    private class FakeSink(
+        private val rateHz: Int,
+        private val accept: (Int) -> Int = { it },
+        private val mixerPending: () -> Boolean = { false },
+        private val keepSamples: Boolean = false,
+    ) : AudioSink {
         private val lock = Any()
 
         @Volatile
         private var closed = false
 
-        var starts = 0
+        @Volatile var starts = 0
             private set
-        var stops = 0
+        @Volatile var stops = 0
             private set
-        var flushes = 0
+        @Volatile var flushes = 0
             private set
-        var drains = 0
+        @Volatile var pendingPolls = 0
             private set
-        var closes = 0
+        @Volatile var closes = 0
             private set
-        var framesWritten = 0L
+        @Volatile var framesWritten = 0L
             private set
-        var maxWriteFrames = 0
+        @Volatile var maxWriteFrames = 0
             private set
         val writes = mutableListOf<Int>()
+        val controlThreads = ConcurrentLinkedQueue<Thread>()
+        private val writtenSamples = mutableListOf<Short>()
+
+        fun samples(): List<Short> = synchronized(lock) { writtenSamples.toList() }
 
         override fun start() {
+            controlThreads.add(Thread.currentThread())
             synchronized(lock) { starts++ }
         }
 
         override fun stop() {
+            controlThreads.add(Thread.currentThread())
             synchronized(lock) { stops++ }
         }
 
         override fun flush() {
+            controlThreads.add(Thread.currentThread())
             synchronized(lock) { flushes++ }
         }
 
-        override fun drain() {
-            synchronized(lock) { drains++ }
+        override fun hasPendingAudio(): Boolean {
+            controlThreads.add(Thread.currentThread())
+            synchronized(lock) { pendingPolls++ }
+            return mixerPending()
         }
 
         override fun close() {
+            controlThreads.add(Thread.currentThread())
             synchronized(lock) {
                 closes++
                 closed = true
             }
         }
 
-        override fun write(samples: ShortArray, offsetFrames: Int, frames: Int): Boolean {
-            if (closed) return false
+        override fun write(samples: ShortArray, offsetFrames: Int, frames: Int): Int {
+            if (closed) return 0
+            val count = accept(frames)
             synchronized(lock) {
-                writes += frames
-                framesWritten += frames
-                if (frames > maxWriteFrames) maxWriteFrames = frames
+                writes += count
+                if (keepSamples) repeat(count) { writtenSamples.add(samples[offsetFrames + it]) }
+                framesWritten += count
+                if (count > maxWriteFrames) maxWriteFrames = count
             }
-            if (rateHz > 0 && frames > 0) {
-                Thread.sleep((frames * 1_000L / rateHz).coerceAtLeast(1L))
+            if (rateHz > 0 && count > 0) {
+                Thread.sleep((count * 1_000L / rateHz).coerceAtLeast(1L))
             }
-            return !closed
+            return count
         }
     }
 

@@ -6,9 +6,12 @@ import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioInputStream
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.UnsupportedAudioFileException
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import org.jcodec.codecs.aac.AACDecoder
 import org.jcodec.common.Codec
 import org.jcodec.common.DemuxerTrack
+import org.jcodec.common.SeekableDemuxerTrack
 import org.jcodec.common.io.NIOUtils
 import org.jcodec.common.io.SeekableByteChannel
 import org.jcodec.containers.mp4.demuxer.MP4Demuxer
@@ -162,9 +165,8 @@ internal class JdkPcmReader(private val file: File) : PcmReader {
  * One packet (1024 samples) is decoded at a time into a reused short buffer, so a five-minute note and
  * a five-second note use the same memory.
  *
- * [seekToFrame] restarts the demuxer and decodes forward. That is linear in the file, which is
- * acceptable precisely because these are voice notes of a few seconds; a long recording would pay a
- * visible delay on a scrub, and the documented alternative is a seek table in the MP4 container.
+ * [seekToFrame] jumps to a packet before the target when the MP4 seek table is available. It decodes
+ * the preroll to warm the AAC overlap state and discards PCM through the exact target frame.
  */
 internal class AacPcmReader(private val file: File) : PcmReader {
 
@@ -175,6 +177,9 @@ internal class AacPcmReader(private val file: File) : PcmReader {
     private var pending: ShortArray = ShortArray(DEFAULT_SAMPLES)
     private var pendingFrames: Int = 0
     private var pendingIndex: Int = 0
+    private var decodedPacketTime = 0.0
+    private val firstPacketTime: Double
+    private val framesPerPacket: Int
 
     private val decodeBuffer: ByteBuffer = ByteBuffer.allocate(DECODE_BUFFER_BYTES)
     private var decodedBytes: ByteArray = ByteArray(DECODE_BUFFER_BYTES)
@@ -187,11 +192,15 @@ internal class AacPcmReader(private val file: File) : PcmReader {
     override val format: AudioFormat
 
     init {
-        openStream()
-        if (!decodeNextPacket()) {
+        try {
+            openStream()
+            if (!decodeNextPacket()) throw UnsupportedAudioFileException("no decodable AAC audio in ${file.name}")
+        } catch (failure: Throwable) {
             closeStream()
-            throw UnsupportedAudioFileException("no decodable AAC audio in ${file.name}")
+            throw failure
         }
+        firstPacketTime = decodedPacketTime
+        framesPerPacket = pendingFrames
         format = AudioFormat(sampleRate.toFloat(), 16, channels, true, false)
     }
 
@@ -213,16 +222,41 @@ internal class AacPcmReader(private val file: File) : PcmReader {
         val target = frame.coerceAtLeast(0L)
         closeStream()
         openStream()
-        pendingFrames = 0
-        pendingIndex = 0
-        if (target <= 0L || channels <= 0) return
-        val scratch = ShortArray(SEEK_CHUNK_FRAMES * channels)
-        var remaining = target
+        if (target == 0L) return
+
+        val positioned = jumpBefore(target)
+        var remaining = target - positioned
         while (remaining > 0L) {
-            val n = read(scratch, minOf(remaining, SEEK_CHUNK_FRAMES.toLong()).toInt())
-            if (n <= 0) break
-            remaining -= n
+            if (pendingIndex >= pendingFrames && !decodeNextPacket()) break
+            val skip = minOf(remaining, (pendingFrames - pendingIndex).toLong()).toInt()
+            pendingIndex += skip
+            remaining -= skip
         }
+    }
+
+    private fun jumpBefore(target: Long): Long {
+        val seekable = track as? SeekableDemuxerTrack ?: return 0L
+        val lastPacket = seekable.meta.totalFrames.toLong() - AAC_PREROLL_PACKETS - 1
+        val packet = minOf(target / framesPerPacket - AAC_PREROLL_PACKETS, lastPacket)
+        if (packet <= 0L) return 0L
+
+        // gotoFrame uses a compressed packet number. Check its time against the decoded frame
+        // estimate before using it. A track without a reliable uniform timebase can still seek
+        // by decoding from the start, keeping the original precise behavior.
+        val positioned = try {
+            seekable.gotoFrame(packet) && decodeNextPacket()
+        } catch (failure: Exception) {
+            if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
+            false
+        }
+        if (positioned && decodedPacketTime.isFinite()) {
+            val position = ((decodedPacketTime - firstPacketTime) * sampleRate).roundToLong()
+            val estimated = packet * framesPerPacket
+            if (position in 0L..target && abs(position - estimated) <= 1L) return estimated
+        }
+        closeStream()
+        openStream()
+        return 0L
     }
 
     override fun totalFrames(): Long {
@@ -247,9 +281,10 @@ internal class AacPcmReader(private val file: File) : PcmReader {
             }
             val config = audioTrack.meta.codecPrivate
                 ?: throw UnsupportedAudioFileException("AAC configuration missing in ${file.name}")
+            val aac = AACDecoder(config)
             channel = opened
             track = audioTrack
-            decoder = AACDecoder(config)
+            decoder = aac
         } catch (t: Throwable) {
             runCatching { opened.close() }
             throw t
@@ -261,25 +296,27 @@ internal class AacPcmReader(private val file: File) : PcmReader {
         channel = null
         track = null
         decoder = null
+        pendingFrames = 0
+        pendingIndex = 0
         runCatching { current?.close() }
     }
 
-    /** Decodes packets until one yields samples. False means the stream ended (or is not decodable). */
+    /** Decodes packets until one yields samples. EOF returns false, while decode failures propagate. */
     private fun decodeNextPacket(): Boolean {
         val demuxerTrack = track ?: return false
         val aac = decoder ?: return false
         while (true) {
-            val packet = runCatching { demuxerTrack.nextFrame() }.getOrNull() ?: return false
+            val packet = demuxerTrack.nextFrame() ?: return false
             val data = packet.data ?: continue
             if (!data.hasRemaining()) continue
             decodeBuffer.clear()
-            val decoded = runCatching { aac.decodeFrame(data, decodeBuffer) }.getOrNull() ?: continue
+            val decoded = aac.decodeFrame(data, decodeBuffer)
             val decodedFormat = decoded.format ?: continue
-            if (decodedFormat.sampleSizeInBits != 16) return false
+            if (decodedFormat.sampleSizeInBits != 16) throw UnsupportedAudioFileException("AAC output is not PCM 16-bit")
             if (decodedFormat.sampleRate <= 0 || decodedFormat.channels <= 0) continue
             if (sampleRate != 0 && (decodedFormat.sampleRate != sampleRate || decodedFormat.channels != channels)) {
                 // Mid-stream format change: refusing is honest, splicing mismatched PCM is not.
-                return false
+                throw UnsupportedAudioFileException("AAC output changed sample rate or channel count")
             }
             sampleRate = decodedFormat.sampleRate
             channels = decodedFormat.channels
@@ -306,6 +343,7 @@ internal class AacPcmReader(private val file: File) : PcmReader {
             }
             pendingFrames = frames
             pendingIndex = 0
+            decodedPacketTime = packet.ptsD
             return true
         }
     }
@@ -314,7 +352,7 @@ internal class AacPcmReader(private val file: File) : PcmReader {
         /** One AAC frame is 1024 samples; this holds the largest legal frame several times over. */
         const val DECODE_BUFFER_BYTES = 64 * 1024
         const val DEFAULT_SAMPLES = 4_096
-        /** Decode-and-discard granularity for [seekToFrame]; bounded, never the whole file. */
-        const val SEEK_CHUNK_FRAMES = 2_048
+        /** AAC-LC overlap carries at most one frame, with a second packet for decoder preroll. */
+        const val AAC_PREROLL_PACKETS = 2L
     }
 }

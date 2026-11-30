@@ -9,45 +9,40 @@ import javax.sound.sampled.SourceDataLine
  *
  * It exists so the player never needs a `Clip` (which requires the whole recording in memory before
  * the first sample plays) and so the tests can drive playback with a fake on a machine with no audio
- * device. The interface deliberately has no position or buffer query: a `SourceDataLine`'s own
- * frame position is measured in frames it has drained, which is advisory at best across mixers, and
- * the player derives its position from the media it has synthesised instead.
+ * device. One playback thread owns the line for its lifetime.
  */
 internal interface AudioSink : AutoCloseable {
     fun start()
     fun stop()
     fun flush()
-    fun drain()
+    /** True while accepted audio is in the mixer queue. The player can interrupt the wait. */
+    fun hasPendingAudio(): Boolean
 
     override fun close()
 
-    /** Writes interleaved 16-bit frames; returns false when the line is closed. */
-    fun write(samples: ShortArray, offsetFrames: Int, frames: Int): Boolean
+    /** Writes currently available interleaved 16-bit frames and returns the number accepted. */
+    fun write(samples: ShortArray, offsetFrames: Int, frames: Int): Int
 }
 
 /**
- * Opens the platform's default output line for [format], or returns null when there is none.
- *
- * Null is the headless case (CI, a locked-down RDP session, a machine with no mixer) and is a normal
- * answer, not an error: the player turns it into "nothing plays" and stops, exactly as the old
- * `Clip` path degraded. The line is opened with a bounded buffer so [AudioSink.write] naturally paces
- * playback instead of accumulating the whole note in the mixer's queue.
+ * Opens a bounded default output line for [format]. An unavailable line is reported to the player,
+ * which can close the reader and retry on the next play.
  */
-internal fun openSourceDataLine(format: AudioFormat): AudioSink? = runCatching {
+internal fun openSourceDataLine(format: AudioFormat): AudioSink {
     val line = AudioSystem.getSourceDataLine(format)
     try {
         line.open(format, SINK_BUFFER_FRAMES * format.frameSize)
-        SourceDataLineSink(line, format)
+        return SourceDataLineSink(line, format)
     } catch (t: Throwable) {
         runCatching { line.close() }
         throw t
     }
-}.getOrNull()
+}
 
 /** ~170 ms at 48 kHz: enough to absorb scheduling jitter, small enough for a snappy pause. */
 private const val SINK_BUFFER_FRAMES = 8_192
 
-private class SourceDataLineSink(
+internal class SourceDataLineSink(
     private val line: SourceDataLine,
     private val format: AudioFormat,
 ) : AudioSink {
@@ -55,28 +50,25 @@ private class SourceDataLineSink(
     private val frameSize: Int = format.frameSize
     private var byteBuffer: ByteArray = ByteArray(0)
 
-    @Volatile
     private var closed = false
 
     override fun start() {
         if (closed) return
-        runCatching { if (!line.isRunning) line.start() }
+        line.start()
     }
 
     override fun stop() {
         if (closed) return
-        runCatching { line.stop() }
+        line.stop()
     }
 
     override fun flush() {
         if (closed) return
-        runCatching { line.flush() }
+        line.flush()
     }
 
-    override fun drain() {
-        if (closed) return
-        runCatching { line.drain() }
-    }
+    override fun hasPendingAudio(): Boolean =
+        !closed && line.available() / frameSize < line.bufferSize / frameSize
 
     /** Idempotent: the player may persist this through a `DisposableEffect` and a failed open. */
     override fun close() {
@@ -87,15 +79,18 @@ private class SourceDataLineSink(
         runCatching { line.close() }
     }
 
-    override fun write(samples: ShortArray, offsetFrames: Int, frames: Int): Boolean {
-        if (closed) return false
-        if (frames <= 0 || frameSize <= 0) return true
-        val needed = frames * frameSize
+    override fun write(samples: ShortArray, offsetFrames: Int, frames: Int): Int {
+        check(!closed && line.isOpen) { "Audio output line is closed" }
+        val channels = format.channels
+        check(frameSize == channels * 2 && frameSize > 0) { "Audio output is not PCM 16-bit" }
+        // Java Sound guarantees this many bytes can be written without blocking. Ask once and
+        // return any short count to the caller, which owns the unwritten part of the PCM block.
+        val availableFrames = minOf(frames, line.available() / frameSize)
+        if (availableFrames <= 0) return 0
+        val needed = availableFrames * frameSize
         if (byteBuffer.size < needed) byteBuffer = ByteArray(needed)
         val bytes = byteBuffer
-        val channels = format.channels
-        if (frameSize != channels * 2) return false
-        val sampleCount = frames * channels
+        val sampleCount = availableFrames * channels
         var sample = offsetFrames * channels
         for (index in 0 until sampleCount) {
             val value = samples[sample].toInt()
@@ -103,16 +98,6 @@ private class SourceDataLineSink(
             bytes[index * 2] = (value and 0xFF).toByte()
             bytes[index * 2 + 1] = (value shr 8).toByte()
         }
-        return runCatching {
-            var offset = 0
-            while (offset < needed) {
-                // A short write is legal (and normal when the buffer is nearly full); keep going so a
-                // block is never silently truncated, which would drop audio mid-note.
-                val written = line.write(bytes, offset, needed - offset)
-                if (written <= 0) return false
-                offset += written
-            }
-            !closed
-        }.getOrDefault(false)
+        return line.write(bytes, 0, needed) / frameSize
     }
 }

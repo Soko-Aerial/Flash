@@ -1,5 +1,13 @@
 # Progress Log
 
+## 2026-11-30 — F3 voice playback and Desktop streaming audit remediation
+
+The Android voice shim reports Media3 playback state, retains pre-play seeks, normalizes file and content URIs, uses speech audio attributes, and releases failed players. The voice card and shared audio row hold playback ownership through buffering and temporary suppression, relinquish it on permanent pause or failure, and replay actual completions from zero. Desktop playback uses a single mixer owner and keeps decoder I/O outside the command lock. Short writes preserve their pending output, EOF flushes the WSOLA tail and waits for audio without a blocking drain, and a missing mixer can be retried. AAC seeks jump to a packet with preroll, and the decoder clears buffered PCM on close. WSOLA handles both identity-speed transitions and drains pending hops before adding more input at 0.5x.
+
+The baseline reproduced 14 failures in 41 focused tests. The final F3 results were 2,555 passed, four pre-existing skips, and zero failures or errors across 2,559 tests and 302 suites. The six tasks reported 113 platform JVM, 73 platform Android host, 942 chat JVM, 892 chat Android host, 352 Desktop JVM, and 187 app unit tests. The combined invocation hit a five-second latch timeout in `DesktopSettingsSyncAndRevealTest`; the unchanged Desktop suite passed when run separately. Standalone `:app:lintDebug` passed with zero errors, 174 warnings, and one hint. See ERROR-1059.
+
+P1W2-VOICE-01..04 retain Android focus, EOF and replay, and native Desktop mixer checks. F4 is the next milestone. The full cross-module gate remains due at the end of the audit.
+
 ## 2026-11-30 — F2 inline reply and conversation shortcut audit remediation
 
 Inline reply now waits for the message and outbox to commit in the shared write transaction. The Android receiver bounds its wait for cold startup and refreshes the active notification silently on every non-send outcome. Live names win over cached descriptors, and the existing launcher label and transcript survive a cold reply with no projected title. Delete, leave, revoke, and enterprise credential removal clean up launcher and shade state. Posting enforces the dynamic shortcut budget, and icon changes migrate existing shortcuts even when Android drops the previous alias's records.

@@ -1,5 +1,9 @@
 # Android Platform Notes
 
+## 2026-11-30 — Media3 voice playback state and audio focus
+
+Media3 exposes playback state, play intent, suppression reason, and playback errors separately. A `Player.Listener` can read them together in `onEvents`. `onPlayerError` arrives before the transition to `STATE_IDLE`. Flash uses the explicit ended state for completion and retains its playback claim during transient focus suppression. The voice player uses speech content attributes so audio focus treats the note as spoken content. On apps targeting API 35 or higher, Android 15 and later require the top-app or foreground-service state to obtain audio focus. The voice cards are driven from the visible conversation or shared media sheet. [Media3 player events](https://developer.android.com/media/media3/exoplayer/listening-to-player-events) · [Android audio focus](https://developer.android.com/media/optimize/audio-focus)
+
 ## 2026-11-30 — Updating direct replies and moving conversation shortcuts
 
 Direct replies are available from API 24. Android ends the inline reply UI when the app updates the same notification ID and tag. The posting app can retrieve its active notifications from API 23, including their original IDs and tags. Flash can use that record after a process restart to keep the current actions and transcript during a silent reply refresh. [Android direct reply guide](https://developer.android.com/develop/ui/compose/notifications/create-notification#add-a-direct-reply-action) · [Active notification API](https://developer.android.com/reference/android/app/NotificationManager#getActiveNotifications())

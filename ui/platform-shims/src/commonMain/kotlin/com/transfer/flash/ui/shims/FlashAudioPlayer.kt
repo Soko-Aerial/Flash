@@ -2,6 +2,16 @@ package com.transfer.flash.ui.shims
 
 import androidx.compose.runtime.Composable
 
+public enum class FlashAudioPlaybackState {
+    Idle,
+    Buffering,
+    Playing,
+    PausedTransient,
+    Paused,
+    Ended,
+    Failed,
+}
+
 /**
  * Voice-note playback for a single source. Not thread-safe — drive from the composition's main thread.
  *
@@ -17,6 +27,9 @@ public interface FlashAudioPlayer {
     public fun setSpeed(speed: Float)
     public fun positionMs(): Long
     public fun isPlaying(): Boolean
+    /** The platform's playback state, independent of voice-message duration metadata. */
+    public fun playbackState(): FlashAudioPlaybackState =
+        if (isPlaying()) FlashAudioPlaybackState.Playing else FlashAudioPlaybackState.Idle
     /** Releases the platform decoder. The instance is dead afterwards; obtain a new one. */
     public fun release()
 }
