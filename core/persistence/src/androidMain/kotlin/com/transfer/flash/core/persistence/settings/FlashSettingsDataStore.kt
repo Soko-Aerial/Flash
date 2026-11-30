@@ -89,6 +89,12 @@ public class FlashSettingsDataStore(
         public val chatWallpaper: Preferences.Key<String> = stringPreferencesKey("chat_wallpaper")
         /** ADR-355: the "Yours" ground, `#RRGGBB`. Only read when the wallpaper is Custom. */
         public val chatWallpaperCustom: Preferences.Key<String> = stringPreferencesKey("chat_wallpaper_custom")
+        /**
+         * Task 7a: the selected shareable `.flashtheme` preset (its encoded JSON), or "" for the
+         * default palette. Stored as the document itself so an imported preset survives restart
+         * with no separate file management.
+         */
+        public val themePreset: Preferences.Key<String> = stringPreferencesKey("theme_preset")
     }
 
     public companion object {
@@ -256,6 +262,10 @@ public class FlashSettingsDataStore(
     public val chatWallpaperCustom: Flow<String> =
         preferences.map { it[Keys.chatWallpaperCustom] ?: FlashChatWallpaper.DefaultCustomColour }
 
+    /** Task 7a: the selected `.flashtheme` document, or "" for the default palette. */
+    public val themePreset: Flow<String> =
+        preferences.map { it[Keys.themePreset].orEmpty() }
+
     public suspend fun setThemeMode(value: String) {
         dataStore.edit { it[Keys.themeMode] = value }
     }
@@ -343,6 +353,11 @@ public class FlashSettingsDataStore(
     /** ADR-355: stores the "Yours" ground; the sheet only offers values it can parse. */
     public suspend fun setChatWallpaperCustom(value: String) {
         dataStore.edit { it[Keys.chatWallpaperCustom] = value }
+    }
+
+    /** Task 7a: stores the selected `.flashtheme` document; "" restores the default palette. */
+    public suspend fun setThemePreset(value: String) {
+        dataStore.edit { it[Keys.themePreset] = value }
     }
 
     public suspend fun setSwarmHelpShare(value: Boolean) {

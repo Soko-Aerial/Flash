@@ -6,6 +6,7 @@ import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FlashSettingsSearchResetTest {
@@ -68,6 +69,17 @@ class FlashSettingsSearchResetTest {
         assertFalse(FlashSettingsMath.isAtDefaults(d.copy(swarmEnabled = false)))
         assertFalse(FlashSettingsMath.isAtDefaults(d.copy(performanceMode = FlashPerformanceMode.LOW)))
         assertFalse(FlashSettingsMath.isAtDefaults(d.copy(callsRelayOnly = true)))
+    }
+
+    /** Task 7a: the default palette is "no preset"; choosing one is a preference reset must undo. */
+    @Test
+    fun `a selected theme preset is not the default`() {
+        val d = FlashSettingsModel()
+        assertNull(d.selectedThemePreset)
+        assertTrue(FlashSettingsMath.isAtDefaults(d))
+        assertFalse(FlashSettingsMath.isAtDefaults(d.copy(selectedThemePreset = "Amber")))
+        // The names are presentation data, not a preference; they never make a model non-default.
+        assertTrue(FlashSettingsMath.isAtDefaults(d.copy(themePresets = listOf("Pulse", "Amber"))))
     }
 
     @Test

@@ -73,6 +73,9 @@ import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
+import com.transfer.flash.ui.theme.FlashColors
+import com.transfer.flash.ui.theme.FlashThemePresetCodec
+import com.transfer.flash.ui.theme.FlashThemePresetMath
 import com.transfer.flash.ui.adaptive.FlashAdaptiveMath
 import com.transfer.flash.ui.adaptive.FlashAdaptiveTwoPane
 import com.transfer.flash.ui.adaptive.FlashNavigationRail
@@ -1030,6 +1033,7 @@ fun FlashApp(
 
     val themeModeKey by store.themeMode.collectAsStateWithLifecycle(initialValue = FlashSettingsDataStore.THEME_MODE_SYSTEM)
     val dynamicAccent by store.dynamicAccent.collectAsStateWithLifecycle(initialValue = false)
+    val themePresetText by store.themePreset.collectAsStateWithLifecycle(initialValue = "")
     val hapticsEnabled by store.hapticsEnabled.collectAsStateWithLifecycle(initialValue = true)
     // ERROR-033: effectivePerformanceMode + motion override drive FlashTheme.motion.
     val effectivePerformanceMode by engine.performanceMode.collectAsStateWithLifecycle()
@@ -1092,6 +1096,12 @@ fun FlashApp(
         systemDark = isSystemInDarkTheme(),
     )
 
+    // Task 7a: a stored .flashtheme preset contributes its accent pair only; surfaces, bubbles and
+    // text stay on the authored palette (ADR-005) and withAccent re-derives readable fill/link.
+    val themePreset = remember(themePresetText) { FlashThemePresetCodec.decodeSelection(themePresetText) }
+    val flashColors = themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
+        ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
+
     // ERROR-033: ULTRA_LOW and LOW force reduce-motion; MEDIUM allows lightweight GPU-composited
     // slides/fades unless overridden by user/system preference while keeping minimalChrome = true.
     val reduceMotionResolved = FlashMotionPolicy.resolveReduceMotion(
@@ -1100,14 +1110,17 @@ fun FlashApp(
         systemReduceMotion = rememberSystemReduceMotion(),
     )
 
-    FlashMaterialTheme(darkTheme = darkTheme, dynamicColor = dynamicAccent) {
+    FlashMaterialTheme(darkTheme = darkTheme, dynamicColor = dynamicAccent && themePreset == null) {
         FlashTheme(
             darkTheme = darkTheme,
-            dynamicAccent = dynamicAccent,
+            // A preset IS the user's accent choice: letting the OS wallpaper accent win would make
+            // the picker, the clamp notice and Export all claim a theme that is not on screen.
+            dynamicAccent = dynamicAccent && themePreset == null,
             hapticsEnabled = hapticsEnabled,
             minimalChrome = effectivePerformanceMode.minimalChrome,
             ultraLowUi = effectivePerformanceMode.ultraLowUi,
             motion = rememberFlashMotion(reduceMotionResolved),
+            colors = flashColors,
         ) {
             val splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
                 launchSplash.phase == FlashLaunchSplashGate.Phase.Finished
@@ -3091,6 +3104,7 @@ private fun FlashShell(
     val settingsScreenContent: @Composable () -> Unit = {
         val themeModeKey by store.themeMode.collectAsStateWithLifecycle(initialValue = FlashSettingsDataStore.THEME_MODE_SYSTEM)
         val dynamicAccent by store.dynamicAccent.collectAsStateWithLifecycle(initialValue = false)
+        val themePresetText by store.themePreset.collectAsStateWithLifecycle(initialValue = "")
         val hapticsEnabled by store.hapticsEnabled.collectAsStateWithLifecycle(initialValue = true)
         val backgroundTransfers by store.backgroundTransfers.collectAsStateWithLifecycle(initialValue = false)
         val displayNamePref by store.displayName.collectAsStateWithLifecycle(initialValue = "")
@@ -3171,10 +3185,43 @@ private fun FlashShell(
             }
         } == true
 
+        // Task 7a: the selected preset is stored as its own `.flashtheme` document, so an imported
+        // preset survives restart without any separate file. Both the chips and the contrast notice
+        // are derived from that same document.
+        val themePreset = remember(themePresetText) { FlashThemePresetCodec.decodeSelection(themePresetText) }
+        val builtInThemePresets = remember { FlashThemePresetMath.builtInPresets }
+        val themePresetNames = remember(themePreset, builtInThemePresets) {
+            builtInThemePresets.map { it.name } + listOfNotNull(
+                themePreset?.name?.takeIf { importedName ->
+                    builtInThemePresets.none { it.name == importedName }
+                },
+            )
+        }
+        val presetSystemDark = isSystemInDarkTheme()
+        val themePresetNotice = remember(themePreset, themeModeKey, presetSystemDark, themePresetNames) {
+            // Built-ins are the app's own palette: the clamp truthfully moves their fill, but telling
+            // the user "Accent adjusted for contrast" about the shipped default reads like a defect.
+            themePreset
+                ?.takeIf { preset -> builtInThemePresets.none { it.name == preset.name } }
+                ?.let { preset ->
+                    val presetDark = FlashSettingsMath.resolveDarkTheme(
+                        mode = SettingsKeys.themeModeFromKey(themeModeKey),
+                        systemDark = presetSystemDark,
+                    )
+                    if (FlashThemePresetMath.clampReport(preset, presetDark).clamped) {
+                        "Accent adjusted for contrast"
+                    } else {
+                        null
+                    }
+                }
+        }
+
         val settings = FlashSettingsModel(
             displayName = displayNamePref.ifBlank { engine.localFriendlyName },
             themeMode = SettingsKeys.themeModeFromKey(themeModeKey),
             dynamicAccent = dynamicAccent,
+            themePresets = themePresetNames,
+            selectedThemePreset = themePreset?.name,
             hapticsEnabled = hapticsEnabled,
             backgroundTransfers = backgroundTransfers,
             discoveryMode = currentDiscoveryMode.name,
@@ -3273,6 +3320,79 @@ private fun FlashShell(
                 // only while a relay exists, so a stored "on" can never outlive the relay it depended on.
                 onSettingsChange(settings.copy(callsRelayOnly = it))
             },
+            onSelectThemePreset = { name ->
+                // "" means the Default palette. A built-in is looked up by name; an imported preset is
+                // kept by re-storing the exact document that is already selected.
+                val selectedPreset = if (name == null) {
+                    null
+                } else {
+                    FlashThemePresetMath.builtInPresets.firstOrNull { it.name == name }
+                        ?: themePreset?.takeIf { it.name == name }
+                }
+                persistScope.launch {
+                    store.setThemePreset(FlashThemePresetCodec.encodeSelection(selectedPreset))
+                }
+            },
+            onImportThemePreset = { text ->
+                val imported = FlashThemePresetCodec.decode(text)
+                if (imported == null) {
+                    Toast.makeText(toastContext, "That file is not a Flash theme", Toast.LENGTH_SHORT).show()
+                } else if (FlashThemePresetMath.builtInPresets.any { it.name == imported.name }) {
+                    // Selecting by name cannot distinguish the two, so the imported one would be
+                    // unreachable (and silently replaced by the built-in).
+                    Toast.makeText(
+                        toastContext,
+                        "A theme called ${imported.name} already exists. Rename the file and try again.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    persistScope.launch {
+                        store.setThemePreset(FlashThemePresetCodec.encodeSelection(imported))
+                    }
+                }
+            },
+            onExportThemePreset = {
+                val presetToExport = themePreset
+                if (presetToExport == null) {
+                    Toast.makeText(toastContext, "Choose a preset to export first", Toast.LENGTH_SHORT).show()
+                } else {
+                    persistScope.launch {
+                        val text = FlashThemePresetCodec.encode(presetToExport)
+                        val shareUri = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val dir = File(toastContext.cacheDir, "theme-export").apply { mkdirs() }
+                                dir.listFiles()?.forEach { it.delete() }
+                                val safeName = presetToExport.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                val out = File(dir, "flash-theme-$safeName.flashtheme")
+                                out.writeText(text)
+                                androidx.core.content.FileProvider.getUriForFile(
+                                    toastContext,
+                                    "${toastContext.packageName}.fileprovider",
+                                    out,
+                                )
+                            }.getOrNull()
+                        }
+                        if (shareUri == null) {
+                            Toast.makeText(toastContext, "Can't export this theme", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, shareUri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching {
+                                toastContext.startActivity(
+                                    Intent.createChooser(send, "Share Flash theme")
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }.onFailure {
+                                Toast.makeText(toastContext, "No app to share with", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            },
+            themePresetNotice = themePresetNotice,
             onPerformanceModeSelected = {
                 onSettingsChange(settings.copy(performanceMode = it))
             },

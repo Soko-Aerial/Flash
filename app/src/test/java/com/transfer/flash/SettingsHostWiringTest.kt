@@ -59,6 +59,22 @@ class SettingsHostWiringTest {
     }
 
     @Test
+    fun `MainActivity wires shareable theme presets and persists the selection`() {
+        val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
+        val settingsCall = main.substringAfter("FlashSettingsScreen(").substringBefore("val hubPendingJoins")
+        assertTrue(settingsCall.contains("onSelectThemePreset = {"))
+        assertTrue(settingsCall.contains("onImportThemePreset = {"))
+        assertTrue(settingsCall.contains("onExportThemePreset = {"))
+        assertTrue(settingsCall.contains("themePresetNotice = themePresetNotice"))
+        // Selection and import both persist the document itself, so an imported preset survives restart.
+        assertTrue(main.contains("store.setThemePreset("))
+        assertTrue(main.contains("FlashThemePresetCodec.decodeSelection"))
+        assertTrue(main.contains("FlashThemePresetMath.apply"))
+        // The preset must reach the ONE theme scope that owns the shell.
+        assertTrue(main.contains("colors = flashColors"))
+    }
+
+    @Test
     fun `TranssionGuideDialog uses FlashTheme tokens instead of MaterialTheme defaults`() {
         val guide = repoFile("app/src/main/java/com/transfer/flash/debug/TranssionGuideDialog.kt")
         assertTrue(guide.contains("FlashTheme.colors"))

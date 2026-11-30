@@ -219,6 +219,40 @@ class FlashSettingsLogicTest {
     }
 
     @Test
+    fun `theme preset terms belong to Appearance only`() {
+        for (term in FlashSettingsMath.themePresetRowTerms) {
+            assertEquals(
+                listOf(FlashSettingsMath.Section.APPEARANCE),
+                FlashSettingsMath.Section.entries.filter { FlashSettingsMath.sectionVisible(term, it) },
+                "term '$term'",
+            )
+            assertTrue(
+                FlashSettingsMath.rowVisible(
+                    term,
+                    FlashSettingsMath.Section.APPEARANCE,
+                    *FlashSettingsMath.themePresetRowTerms.toTypedArray(),
+                ),
+                "row '$term'",
+            )
+        }
+        // A host that cannot persist presets hides the row, and then the term matches nothing.
+        assertFalse(
+            FlashSettingsMath.sectionVisible(
+                ".flashtheme",
+                FlashSettingsMath.Section.APPEARANCE,
+                showThemePreset = false,
+            ),
+        )
+        assertTrue(
+            FlashSettingsMath.sectionVisible(
+                ".flashtheme",
+                FlashSettingsMath.Section.APPEARANCE,
+                showThemePreset = true,
+            ),
+        )
+    }
+
+    @Test
     fun `discovery mode labels and subtitles match known modes`() {
         assertEquals("Standard", FlashSettingsMath.discoveryModeShortLabel("STANDARD"))
         assertEquals("Ghost", FlashSettingsMath.discoveryModeShortLabel("GHOST"))

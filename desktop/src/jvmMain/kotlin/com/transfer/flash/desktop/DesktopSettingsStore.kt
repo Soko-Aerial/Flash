@@ -64,6 +64,8 @@ public data class DesktopSettings(
     val hubContentViaHub: Boolean = false,
     /** HR7: whether new company/department announcement notifications are shown. Default TRUE. */
     val announcementNotifications: Boolean = true,
+    /** Task 7a: the selected shareable `.flashtheme` document, or "" for the default palette. */
+    val themePreset: String = "",
 )
 
 /**
@@ -142,6 +144,7 @@ internal class DesktopSettingsStore(
                 ?: FlashChatWallpaper.DefaultCustomColour,
             hubContentViaHub = props.getProperty(KEY_HUB_CONTENT_VIA_HUB, "false").toBoolean(),
             announcementNotifications = props.getProperty(KEY_ANNOUNCEMENT_NOTIFICATIONS, "true").toBoolean(),
+            themePreset = props.getProperty(KEY_THEME_PRESET, ""),
         )
     }
 
@@ -192,6 +195,7 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_CHAT_WALLPAPER_CUSTOM, settings.chatWallpaperCustom)
             props.setProperty(KEY_HUB_CONTENT_VIA_HUB, settings.hubContentViaHub.toString())
             props.setProperty(KEY_ANNOUNCEMENT_NOTIFICATIONS, settings.announcementNotifications.toString())
+            props.setProperty(KEY_THEME_PRESET, settings.themePreset)
             if (settings.performanceMode != null) {
                 props.setProperty(KEY_PERFORMANCE_MODE, settings.performanceMode.name)
             } else {
@@ -259,6 +263,8 @@ internal class DesktopSettingsStore(
         const val KEY_LAUNCH_ANIMATION: String = "launch_animation"
         const val KEY_CHAT_WALLPAPER: String = "chat_wallpaper"
         const val KEY_CHAT_WALLPAPER_CUSTOM: String = "chat_wallpaper_custom"
+        /** Task 7a: same snake_case token as Android's `FlashSettingsDataStore.Keys.themePreset`. */
+        const val KEY_THEME_PRESET: String = "theme_preset"
 
         /** Same three tokens `FlashSettingsDataStore.THEME_MODE_*` uses. */
         const val THEME_MODE_SYSTEM: String = "system"

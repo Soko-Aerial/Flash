@@ -130,6 +130,7 @@ import com.transfer.flash.core.network.FlashSession
 import com.transfer.flash.core.network.sweep.SweepRefusal
 import com.transfer.flash.core.network.sweep.SweepState
 import com.transfer.flash.ui.settings.FlashHubStatusMath
+import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.settings.FlashSettingsModel
 import com.transfer.flash.ui.settings.FlashSettingsScreen
 import com.transfer.flash.ui.shell.FlashBottomNav
@@ -142,6 +143,8 @@ import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.FlashThemePresetCodec
+import com.transfer.flash.ui.theme.FlashThemePresetMath
 import com.transfer.flash.ui.transfers.FlashTransferDirection
 import com.transfer.flash.ui.transfers.FlashTransferItemUi
 import com.transfer.flash.ui.transfers.FlashTransferState
@@ -4510,6 +4513,32 @@ private fun DesktopSettingsDestination(
     val desktopSettings by remember(engine, isActive) {
         if (isActive) engine.settings else flowOf(engine.settings.value)
     }.collectAsState(initial = engine.settings.value)
+    // Task 7a: the selected .flashtheme document drives the chips and the contrast notice here.
+    val themePreset = remember(desktopSettings.themePreset) {
+        FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
+    }
+    val builtInThemePresets = remember { FlashThemePresetMath.builtInPresets }
+    val themePresetNames = remember(themePreset, builtInThemePresets) {
+        builtInThemePresets.map { it.name } + listOfNotNull(
+            themePreset?.name?.takeIf { importedName -> builtInThemePresets.none { it.name == importedName } },
+        )
+    }
+    val themePresetDark = FlashSettingsMath.resolveDarkTheme(
+        mode = themeMode,
+        systemDark = androidx.compose.foundation.isSystemInDarkTheme(),
+    )
+    val themePresetNotice = remember(themePreset, themePresetDark) {
+        // Built-ins are the app's own palette; the clamp is real but the notice reads like a defect.
+        themePreset
+            ?.takeIf { preset -> FlashThemePresetMath.builtInPresets.none { it.name == preset.name } }
+            ?.let { preset ->
+                if (FlashThemePresetMath.clampReport(preset, themePresetDark).clamped) {
+                    "Accent adjusted for contrast"
+                } else {
+                    null
+                }
+            }
+    }
     val pairing = remember(engine, ready) { engine.readyPairing }
     val trustedPeersCount by remember(pairing, isActive) {
         val source = pairing?.trustedPeers
@@ -4588,6 +4617,8 @@ private fun DesktopSettingsDestination(
             receivedFilesBytes = receivedBytes,
             trustedPeerCount = trustedPeersCount,
             themeMode = themeMode,
+            themePresets = themePresetNames,
+            selectedThemePreset = themePreset?.name,
             discoveryMode = desktopSettings.discoveryMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
             showWindowsContextMenu = WindowsContextMenuManager.isSupported,
@@ -4678,6 +4709,69 @@ private fun DesktopSettingsDestination(
         onDynamicAccentChanged = { next ->
             scope.launch { engine.updateSettings { it.copy(dynamicAccent = next) } }
         },
+        onSelectThemePreset = { name ->
+            val selectedPreset = if (name == null) {
+                null
+            } else {
+                FlashThemePresetMath.builtInPresets.firstOrNull { it.name == name }
+                    ?: themePreset?.takeIf { it.name == name }
+            }
+            scope.launch {
+                engine.updateSettings { it.copy(themePreset = FlashThemePresetCodec.encodeSelection(selectedPreset)) }
+            }
+        },
+        onImportThemePreset = { text ->
+            val imported = FlashThemePresetCodec.decode(text)
+            if (imported == null) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("That file is not a Flash theme", duration = SnackbarDuration.Short)
+                }
+            } else if (FlashThemePresetMath.builtInPresets.any { it.name == imported.name }) {
+                // Selecting by name cannot distinguish the two, so the imported one would be unreachable.
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        "A theme called ${imported.name} already exists. Rename the file and try again.",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            } else {
+                scope.launch {
+                    engine.updateSettings { it.copy(themePreset = FlashThemePresetCodec.encodeSelection(imported)) }
+                }
+            }
+        },
+        onExportThemePreset = {
+            val presetToExport = themePreset
+            if (presetToExport == null) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Choose a preset to export first", duration = SnackbarDuration.Short)
+                }
+            } else {
+                val safeName = presetToExport.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val chooser = javax.swing.JFileChooser().apply {
+                    dialogTitle = "Export Flash theme"
+                    selectedFile = File("flash-theme-$safeName.flashtheme")
+                    fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
+                        "Flash theme (*.flashtheme)",
+                        "flashtheme",
+                    )
+                }
+                if (chooser.showSaveDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                    val target = chooser.selectedFile
+                    if (target != null) {
+                        val text = FlashThemePresetCodec.encode(presetToExport)
+                        val written = runCatching { target.writeText(text) }.isSuccess
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (written) "Theme saved" else "Can't write that file",
+                                duration = SnackbarDuration.Short,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        themePresetNotice = themePresetNotice,
         onAutoDownloadVoiceChanged = { next ->
             scope.launch { engine.updateSettings { it.copy(autoDownloadVoice = next) } }
         },

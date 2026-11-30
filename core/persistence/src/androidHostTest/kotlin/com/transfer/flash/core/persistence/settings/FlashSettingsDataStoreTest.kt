@@ -212,6 +212,22 @@ class FlashSettingsDataStoreTest {
     }
 
     @Test
+    fun `theme preset defaults to empty and round trips`() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.themePreset.first())
+
+        val document =
+            """{"format":"flashtheme","version":1,"name":"Sunset",""" +
+                """"light":{"accent":"#E8950A","accentSecondary":"#0D9488"},""" +
+                """"dark":{"accent":"#FFB84D","accentSecondary":"#4ECCBE"}}"""
+        settings.setThemePreset(document)
+        assertEquals(document, settings.themePreset.first())
+
+        settings.setThemePreset("")
+        assertEquals("", settings.themePreset.first())
+    }
+
+    @Test
     fun `corrupted preferences file falls back to emptyPreferences`() = runTest {
         val file = File(tmp.root, "corrupt-${Random.nextLong()}.preferences_pb")
         file.writeBytes(byteArrayOf(0x00, 0x01, 0x02, 0x03))

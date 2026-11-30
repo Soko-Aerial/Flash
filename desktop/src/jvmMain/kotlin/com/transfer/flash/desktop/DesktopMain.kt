@@ -28,6 +28,9 @@ import com.transfer.flash.ui.theme.FlashLaunchSplashGate
 import com.transfer.flash.ui.theme.FlashLaunchSplashOverlay
 import com.transfer.flash.ui.theme.FlashMaterialTheme
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.FlashColors
+import com.transfer.flash.ui.theme.FlashThemePresetCodec
+import com.transfer.flash.ui.theme.FlashThemePresetMath
 import com.transfer.flash.ui.theme.rememberFlashMotion
 import com.shepeliev.webrtckmp.WebRtc
 import dev.onvoid.webrtc.logging.Logging
@@ -324,6 +327,13 @@ public fun main(args: Array<String> = emptyArray()) {
             mode = desktopSettings.themeMode,
             systemDark = isSystemInDarkTheme(),
         )
+        // Task 7a: a stored .flashtheme contributes only its accent pair; the base palette stays
+        // Flash-owned and withAccent re-derives readable fill/link from the accent.
+        val themePreset = remember(desktopSettings.themePreset) {
+            FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
+        }
+        val themedColors = themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
+            ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
         val effectivePerformanceMode = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
         // OPT-O24-08: Honor OS-level accessibility reduce-motion settings alongside app performance mode
         val reduceMotionResolved = effectivePerformanceMode.reduceMotion || osReduceMotion
@@ -350,6 +360,7 @@ public fun main(args: Array<String> = emptyArray()) {
                     minimalChrome = effectivePerformanceMode.minimalChrome,
                     ultraLowUi = effectivePerformanceMode.ultraLowUi,
                     motion = rememberFlashMotion(reduceMotionResolved),
+                    colors = themedColors,
                 ) {
                     // Baseline text colour for the whole desktop window.
                     CompositionLocalProvider(LocalContentColor provides FlashTheme.colors.textPrimary) {
@@ -534,6 +545,12 @@ private fun DesktopToastWindowHost(
 ) {
     val toastCards by notificationManager.toastCards.collectAsState()
     val toastDark = FlashSettingsMath.resolveDarkTheme(mode = desktopSettings.themeMode, systemDark = isSystemInDarkTheme())
+    // Task 7a: the toast window is a separate composition, so it must decode the same preset too.
+    val toastPreset = remember(desktopSettings.themePreset) {
+        FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
+    }
+    val toastColors = toastPreset?.let { FlashThemePresetMath.apply(it, toastDark) }
+        ?: if (toastDark) FlashColors.dark() else FlashColors.light()
     val toastPerformance = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
     val toastBaseDensity = androidx.compose.ui.platform.LocalDensity.current
     val toastEffectiveDensity = remember(toastBaseDensity, desktopSettings.uiScale) {
@@ -553,6 +570,7 @@ private fun DesktopToastWindowHost(
                 minimalChrome = toastPerformance.minimalChrome,
                 ultraLowUi = toastPerformance.ultraLowUi,
                 motion = rememberFlashMotion(toastPerformance.reduceMotion || osReduceMotion),
+                colors = toastColors,
             ) {
                 DesktopTransferToastWindow(
                     cards = if (desktopSettings.showNotifications) toastCards else emptyList(),

@@ -2,6 +2,7 @@ package com.transfer.flash.desktop
 
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -10,6 +11,13 @@ class DesktopSettingsWiringTest {
 
     private fun desktopShellSource(): String {
         val rel = "desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt"
+        val base = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+            .first { File(it, rel).isFile }
+        return File(base, rel).readText()
+    }
+
+    private fun desktopMainSource(): String {
+        val rel = "desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopMain.kt"
         val base = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .first { File(it, rel).isFile }
         return File(base, rel).readText()
@@ -48,5 +56,30 @@ class DesktopSettingsWiringTest {
         assertTrue(settingsBlock.contains("onCallsRelayOnlyChanged = {"))
         assertTrue(settingsBlock.contains("callsRelayOnly = desktopSettings.callsRelayOnly"))
         assertTrue(settingsBlock.contains("relayAvailable = relayAvailable"))
+    }
+
+    /** Task 7a: the preset chips, import and export reach the shared settings screen. */
+    @Test
+    fun `desktop settings wires the shareable theme presets`() {
+        val shell = desktopShellSource()
+        val settingsBlock = shell.substringAfter("private fun DesktopSettingsDestination(")
+        assertTrue(settingsBlock.contains("onSelectThemePreset = {"))
+        assertTrue(settingsBlock.contains("onImportThemePreset = {"))
+        assertTrue(settingsBlock.contains("onExportThemePreset = {"))
+        assertTrue(settingsBlock.contains("themePresetNotice = themePresetNotice"))
+        assertTrue(settingsBlock.contains("themePresets = themePresetNames"))
+        assertTrue(settingsBlock.contains("selectedThemePreset = themePreset?.name"))
+        assertTrue(settingsBlock.contains(".flashtheme"))
+    }
+
+    /** Task 7a: both desktop theme scopes (main window and toast) must render the preset. */
+    @Test
+    fun `both desktop FlashTheme sites receive preset colours`() {
+        val main = desktopMainSource()
+        assertEquals(2, Regex("FlashTheme\\(").findAll(main).count())
+        assertEquals(2, Regex("FlashThemePresetCodec.decodeSelection").findAll(main).count())
+        assertEquals(2, Regex("FlashThemePresetMath.apply").findAll(main).count())
+        assertTrue(main.contains("colors = themedColors"))
+        assertTrue(main.contains("colors = toastColors"))
     }
 }

@@ -47,6 +47,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,6 +108,13 @@ data class FlashSettingsModel(
     val displayName: String = "Flash device",
     val themeMode: FlashThemeMode = FlashThemeMode.System,
     val dynamicAccent: Boolean = false,
+    /**
+     * Task 7a: shareable `.flashtheme` presets offered as chips (built-ins plus the imported
+     * preset's own name). Empty on a host that does not offer presets.
+     */
+    val themePresets: List<String> = emptyList(),
+    /** The selected preset name, or null for the Default (authored Flash) palette. */
+    val selectedThemePreset: String? = null,
     val hapticsEnabled: Boolean = true,
     val backgroundTransfers: Boolean = false,
     /** Discovery presence mode: STANDARD (Discoverable), GHOST (Hidden), ECO, BOOST. */
@@ -345,7 +354,10 @@ object FlashSettingsMath {
         APPEARANCE(
             "Appearance & Feedback",
             "Theme, accent, and launch animation",
-            listOf("Theme", "System", "Light", "Dark", "Dynamic accent", "Haptics", "Launch animation"),
+            listOf(
+                "Theme", "System", "Light", "Dark", "Dynamic accent", "Haptics", "Launch animation",
+                "Theme presets", "Import theme", "Export theme", ".flashtheme",
+            ),
         ),
         STORAGE(
             "Storage & Downloads",
@@ -397,6 +409,13 @@ object FlashSettingsMath {
     }
 
     internal val themeRowTerms = listOf("Theme", "System", "Light", "Dark", "Appearance")
+    internal val themePresetRowTerms = listOf(
+        "Theme presets",
+        "Theme preset",
+        ".flashtheme",
+        "Import theme",
+        "Export theme",
+    )
     internal fun appIconRowTerms(iconLabels: List<String> = emptyList()): List<String> =
         listOf("App icon", "Launcher icon", "Home screen icon") + iconLabels
     internal val dynamicAccentRowTerms = listOf("Dynamic accent", "Tint Flash with your wallpaper colors where supported", "Wallpaper")
@@ -496,6 +515,7 @@ object FlashSettingsMath {
         showRadioGateway: Boolean = true,
         showWindowsContextMenu: Boolean = true,
         showHaptics: Boolean = true,
+        showThemePreset: Boolean = true,
         showAppIcon: Boolean = false,
         appIconLabels: List<String> = emptyList(),
         showBattery: Boolean = true,
@@ -523,6 +543,7 @@ object FlashSettingsMath {
         val rowTermGroups: List<List<String>> = when (section) {
             Section.APPEARANCE -> buildList {
                 add(themeRowTerms)
+                if (showThemePreset) add(themePresetRowTerms)
                 if (showAppIcon) add(appIconRowTerms(appIconLabels))
                 add(dynamicAccentRowTerms)
                 if (showHaptics) add(hapticsRowTerms)
@@ -598,6 +619,7 @@ object FlashSettingsMath {
     ): Boolean {
         val d = FlashSettingsModel()
         return model.themeMode == d.themeMode &&
+            model.selectedThemePreset == d.selectedThemePreset &&
             (!showAppIcon || selectedAppIconId.equals(FlashLauncherIconPresets.DEFAULT_ID, ignoreCase = true)) &&
             model.dynamicAccent == d.dynamicAccent &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
@@ -654,6 +676,17 @@ fun FlashSettingsScreen(
      * [FlashSettingsModel.relayAvailable] carries whether a relay exists (it disables the switch).
      */
     onCallsRelayOnlyChanged: ((Boolean) -> Unit)? = null,
+    /**
+     * Task 7a: selects a `.flashtheme` preset by name, or null for the Default palette. Null hides
+     * the preset chips; a host without persistence leaves the section out entirely.
+     */
+    onSelectThemePreset: ((String?) -> Unit)? = null,
+    /** Receives the pasted or read `.flashtheme` JSON text for validation and storage. */
+    onImportThemePreset: ((String) -> Unit)? = null,
+    /** Writes/shares the current preset as `.flashtheme` JSON. Null hides the Export action. */
+    onExportThemePreset: (() -> Unit)? = null,
+    /** A quiet line under the chips, e.g. "Accent adjusted for contrast". */
+    themePresetNotice: String? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
     /** Sets the active discovery presence mode (STANDARD, GHOST, ECO, BOOST). */
@@ -760,6 +793,7 @@ fun FlashSettingsScreen(
     var showRestartPrompt by remember { mutableStateOf(false) }
     var showEnrollDialog by remember { mutableStateOf(false) }
     var initialEnrollmentLink by remember { mutableStateOf("") }
+    var showThemeImportDialog by remember { mutableStateOf(false) }
     LaunchedEffect(pendingEnrollmentLink) {
         val invite = pendingEnrollmentLink ?: return@LaunchedEffect
         initialEnrollmentLink = invite
@@ -805,6 +839,7 @@ fun FlashSettingsScreen(
                     onSelectAppIcon?.invoke(FlashLauncherIconPresets.DEFAULT_ID)
                 }
                 if (model.dynamicAccent != d.dynamicAccent) onDynamicAccentChanged(d.dynamicAccent)
+                if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
                     onHapticsChanged(d.hapticsEnabled)
                 }
@@ -858,6 +893,16 @@ fun FlashSettingsScreen(
             },
             isEnrolling = isEnrollingDevice,
             enrollError = enrollDeviceError,
+        )
+    }
+
+    if (showThemeImportDialog && onImportThemePreset != null) {
+        ThemeImportDialog(
+            onDismiss = { showThemeImportDialog = false },
+            onImport = { text ->
+                showThemeImportDialog = false
+                onImportThemePreset?.invoke(text)
+            },
         )
     }
 
@@ -926,6 +971,8 @@ fun FlashSettingsScreen(
         hasSelectHandler = onSelectAppIcon != null,
     )
     val appIconLabels = remember(appIcons) { appIcons.map { it.label } }
+    // Task 7a: the preset card exists only when the host can at least select a preset.
+    val showThemePresetRow = onSelectThemePreset != null
     val showBatteryRow = showBatteryOptimization && onOpenBatterySettings != null
     val showEncryptionRow = showEncryption && onOpenEncryption != null
     val showTrustedPeersRow = showTrustedPeers
@@ -933,6 +980,7 @@ fun FlashSettingsScreen(
         query,
         FlashSettingsMath.Section.APPEARANCE,
         showHaptics = showHapticsRow,
+        showThemePreset = showThemePresetRow,
         showAppIcon = showAppIconRow,
         appIconLabels = appIconLabels,
     )
@@ -1039,6 +1087,20 @@ fun FlashSettingsScreen(
                         ThemeModeSegmented(
                             selected = model.themeMode,
                             onSelected = onThemeModeSelected,
+                        )
+                    }
+                    if (showThemePresetRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.themePresetRowTerms.toTypedArray())) SettingsCard {
+                        ThemePresetCard(
+                            presets = model.themePresets,
+                            selected = model.selectedThemePreset,
+                            onSelect = { onSelectThemePreset?.invoke(it) },
+                            onImport = if (onImportThemePreset != null) {
+                                { showThemeImportDialog = true }
+                            } else {
+                                null
+                            },
+                            onExport = onExportThemePreset,
+                            notice = themePresetNotice,
                         )
                     }
                     val appIconTerms = FlashSettingsMath.appIconRowTerms(appIconLabels)
@@ -1717,6 +1779,198 @@ private fun ThemeModeSegmented(
 }
 
 private val SegmentTrackHeight = FlashDimensions.minTouchTarget
+
+/**
+ * Task 7a: one accent-preset picker. "Default" means the authored Flash palette; every other chip
+ * is a built-in or imported `.flashtheme` name. Import/Export are optional so a host that cannot
+ * persist presets never shows a dead control.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ThemePresetCard(
+    presets: List<String>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    onImport: (() -> Unit)?,
+    onExport: (() -> Unit)?,
+    notice: String?,
+) {
+    val colors = FlashTheme.colors
+    val typography = FlashTheme.typography
+    val haptics = rememberFlashHaptics()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space2)) {
+            FlashText(text = "Theme presets", style = typography.bodyDefault, color = colors.textPrimary)
+            FlashText(
+                text = "Shareable accent presets. Surfaces and text stay Flash's own.",
+                style = typography.metadataDefault,
+                color = colors.textSecondary,
+            )
+        }
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+            verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+        ) {
+            ThemePresetChip(
+                label = "Default",
+                isSelected = selected == null,
+                onClick = {
+                    haptics(FlashHaptic.Tick)
+                    onSelect(null)
+                },
+            )
+            presets.forEach { name ->
+                val isSelected = name == selected
+                ThemePresetChip(
+                    label = name,
+                    isSelected = isSelected,
+                    onClick = {
+                        haptics(FlashHaptic.Tick)
+                        onSelect(name)
+                    },
+                )
+            }
+        }
+        if (onImport != null || onExport != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onImport != null) {
+                    FlashSettingsTextButton(label = "Import", color = colors.textLink, onClick = onImport)
+                }
+                if (onExport != null) {
+                    FlashSettingsTextButton(label = "Export", color = colors.textLink, onClick = onExport)
+                }
+            }
+        }
+        if (notice != null) {
+            FlashText(text = notice, style = typography.metadataDefault, color = colors.textTertiary)
+        }
+    }
+}
+
+@Composable
+private fun ThemePresetChip(label: String, isSelected: Boolean, onClick: () -> Unit) {
+    val colors = FlashTheme.colors
+    Box(
+        modifier = Modifier
+            // Matches AppIconPicker: a chip is a selection control, so it gets the project's
+            // minimum touch target and the selectable semantics (radio, not a plain button).
+            .heightIn(min = FlashDimensions.minTouchTarget)
+            .clip(FlashShapes.chip)
+            .background(
+                color = if (isSelected) colors.accentPrimary.copy(alpha = 0.18f) else colors.backgroundSurfaceSubtle,
+            )
+            .border(
+                width = FlashDimensions.borderHairline,
+                color = if (isSelected) colors.accentPrimary else colors.borderSubtle,
+                shape = FlashShapes.chip,
+            )
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space4)
+            .semantics {
+                contentDescription = "$label theme preset"
+                stateDescription = if (isSelected) "Selected" else "Not selected"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        FlashText(
+            text = label,
+            style = FlashTheme.typography.captionDefault,
+            color = if (isSelected) colors.accentPrimary else colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Task 7a: the paste half of import. An `OutlinedTextField` is deliberate here — it is a dialog
+ * field, not the chat composer, and it is where a user pastes a whole `.flashtheme` document.
+ */
+@Composable
+private fun ThemeImportDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
+    val colors = FlashTheme.colors
+    var pasted by remember { mutableStateOf("") }
+    FlashConfirmHost(
+        onDismiss = onDismiss,
+        containerColor = colors.backgroundSurface,
+        title = {
+            FlashText(
+                text = "Import a theme",
+                style = FlashTheme.typography.headingMedium,
+                color = colors.textPrimary,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(FlashSpacing.space12),
+            ) {
+                FlashText(
+                    text = "Paste the contents of a .flashtheme file, or a theme a friend sent you.",
+                    style = FlashTheme.typography.bodyDefault,
+                    color = colors.textSecondary,
+                )
+                OutlinedTextField(
+                    value = pasted,
+                    onValueChange = { pasted = it },
+                    textStyle = FlashTheme.typography.bodyDefault.copy(color = colors.textPrimary),
+                    shape = FlashShapes.attachment,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        cursorColor = colors.accentFill,
+                        focusedBorderColor = colors.accentFill,
+                        unfocusedBorderColor = colors.borderDefault,
+                        focusedPlaceholderColor = colors.textTertiary,
+                        unfocusedPlaceholderColor = colors.textTertiary,
+                        focusedContainerColor = colors.composerInputBackground,
+                        unfocusedContainerColor = colors.composerInputBackground,
+                    ),
+                    placeholder = {
+                        FlashText(
+                            text = "{\"format\":\"flashtheme\", …}",
+                            style = FlashTheme.typography.metadataDefault,
+                            color = colors.textTertiary,
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp),
+                    maxLines = 8,
+                )
+            }
+        },
+        confirmButton = {
+            FlashSettingsTextButton(
+                label = "Import",
+                color = if (pasted.isNotBlank()) colors.textLink else colors.textTertiary,
+                enabled = pasted.isNotBlank(),
+                onClick = { onImport(pasted.trim()) },
+            )
+        },
+        dismissButton = {
+            FlashSettingsTextButton(
+                label = "Cancel",
+                color = colors.textSecondary,
+                onClick = onDismiss,
+            )
+        },
+    )
+}
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
