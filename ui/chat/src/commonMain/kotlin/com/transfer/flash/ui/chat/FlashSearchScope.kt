@@ -280,7 +280,7 @@ public fun FlashSearchScopeRow(
                 FlashText(
                     text = scope.label,
                     style = typography.captionDefault,
-                    color = if (isSelected) colors.accentPrimary else colors.textSecondary,
+                    color = if (isSelected) colors.textLink else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

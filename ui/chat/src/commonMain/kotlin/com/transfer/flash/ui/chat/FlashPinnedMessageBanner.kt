@@ -87,7 +87,7 @@ public fun FlashPinnedMessageBanner(
             FlashText(
                 text = headerTitle,
                 style = typography.captionEmphasis,
-                color = colors.accentPrimary,
+                color = colors.textLink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

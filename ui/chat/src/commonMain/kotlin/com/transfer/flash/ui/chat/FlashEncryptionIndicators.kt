@@ -573,7 +573,7 @@ fun FlashFingerprintSheet(
                 FlashText(
                     text = if (isVerified) "Security codes verified with $peerTitle" else "Not verified yet with $peerTitle",
                     style = typography.metadataEmphasis,
-                    color = if (isVerified) colors.accentPrimary else colors.textSecondary,
+                    color = if (isVerified) colors.textLink else colors.textSecondary,
                 )
             }
 
@@ -610,7 +610,7 @@ fun FlashFingerprintSheet(
                 FlashText(
                     text = copiedMessage ?: "",
                     style = typography.captionDefault,
-                    color = colors.accentPrimary,
+                    color = colors.textLink,
                 )
             }
 

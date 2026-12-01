@@ -261,7 +261,7 @@ public fun FlashChatFoldersSheet(
                         showNewFolder = false
                     },
                 ) {
-                    Text("Create", color = if (valid) colors.accentPrimary else colors.textTertiary)
+                    Text("Create", color = if (valid) colors.textLink else colors.textTertiary)
                 }
             },
             dismissButton = {
@@ -323,7 +323,7 @@ public fun FlashChatFoldersSheet(
                         renamingFolderId = null
                     },
                 ) {
-                    Text("Save", color = if (valid) colors.accentPrimary else colors.textTertiary)
+                    Text("Save", color = if (valid) colors.textLink else colors.textTertiary)
                 }
             },
             dismissButton = {
@@ -427,7 +427,7 @@ public fun FlashChatFoldersSheet(
             },
             confirmButton = {
                 TextButton(onClick = { choosingFolderId = null }) {
-                    Text("Done", color = colors.accentPrimary)
+                    Text("Done", color = colors.textLink)
                 }
             },
         )
@@ -495,10 +495,10 @@ private fun FlashChatFolderRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onChooseChats) {
-                Text("Choose chats", color = colors.accentPrimary)
+                Text("Choose chats", color = colors.textLink)
             }
             TextButton(onClick = onRename) {
-                Text("Rename", color = colors.accentPrimary)
+                Text("Rename", color = colors.textLink)
             }
             TextButton(onClick = { onShowInTabBarChanged(!folder.showInTabBar) }) {
                 Text(

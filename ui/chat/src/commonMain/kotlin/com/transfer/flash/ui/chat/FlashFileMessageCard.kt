@@ -384,7 +384,7 @@ fun FlashFileMessageCard(
                                         speedMbps = member.speedMbps,
                                     ),
                                     style = typography.captionDefault.copy(fontSize = 11.sp),
-                                    color = if (member.hasAll) colors.accentPrimary else secondaryTextColor,
+                                    color = if (member.hasAll) (if (isParentOutgoing) colors.chatTextOutgoing else colors.textLink) else secondaryTextColor,
                                 )
                             }
                             Spacer(modifier = Modifier.height(FlashSpacing.space4))
