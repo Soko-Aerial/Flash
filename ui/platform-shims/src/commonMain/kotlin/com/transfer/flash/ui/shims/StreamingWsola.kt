@@ -83,6 +83,15 @@ public class StreamingWsola(
     private var overlapFill: Int = 0
     private var directOverlapOffset: Int = 0
 
+    /**
+     * True after a switch from a stretched speed back to 1x while a stretched overlap is pending: the
+     * first direct frame must first be moved (by at most ±[searchRadius]) to the candidate that best
+     * correlates with that overlap, exactly as every stretched hop is. Without it the crossfade mixes
+     * two arbitrary phases of the same tone and, at half a period apart, cancels them (a comb-filtered
+     * hop; TGFIX voice finding 7).
+     */
+    private var alignPending: Boolean = false
+
     private val identity: Boolean
         get() = abs(speed - 1.0) < 1e-6
 
@@ -112,6 +121,7 @@ public class StreamingWsola(
         val wasDirect = identity
         this.speed = requested.coerceIn(0.5, 3.0)
         if (wasDirect && !identity) clearOverlap()
+        alignPending = !wasDirect && identity && overlapFill > 0 && directOverlapOffset == 0
     }
 
     /**
@@ -160,7 +170,7 @@ public class StreamingWsola(
             if (hops > 0) return hops
             return emitEnding(output, capacity)
         }
-        return emitDirect(output, capacity)
+        return emitDirect(output, capacity, final = true)
     }
 
     // ---------------------------------------------------------------- internals
@@ -176,7 +186,8 @@ public class StreamingWsola(
     }
 
     /** 1.0x, or the last partial EOF window: resume direct samples through the remaining overlap. */
-    private fun emitDirect(output: ShortArray, capacity: Int): Int {
+    private fun emitDirect(output: ShortArray, capacity: Int, final: Boolean = false): Int {
+        if (alignPending && !alignDirectStart(final)) return 0
         val start = (anaPos.toLong() - bufBaseFrame).coerceIn(0L, bufFrames.toLong()).toInt()
         val available = bufFrames - start
         val frames = minOf(available, capacity)
@@ -185,6 +196,41 @@ public class StreamingWsola(
         anaPos = (bufBaseFrame + start + frames).toDouble()
         discardBefore(anaPos.toLong())
         return frames
+    }
+
+    /**
+     * Moves [anaPos] to the direct start that best continues the pending overlap. Returns false when
+     * the whole search range is not buffered yet (the caller feeds more and calls again); at EOF it
+     * searches whatever is buffered instead of waiting for input that will never come.
+     */
+    private fun alignDirectStart(final: Boolean): Boolean {
+        val nominal = (anaPos.toLong() - bufBaseFrame).coerceIn(0L, bufFrames.toLong()).toInt()
+        if (!final && nominal + searchRadius + hop > bufFrames) return false
+        alignPending = false
+        val minDelta = maxOf(-searchRadius, -nominal)
+        val maxDelta = minOf(searchRadius, bufFrames - hop - nominal)
+        if (maxDelta < minDelta) return true
+        val firstValid = hop - overlapFill
+        var bestDelta = if (minDelta <= 0 && maxDelta >= 0) 0 else minDelta
+        var bestScore = Long.MIN_VALUE
+        val step = (hop / 24).coerceAtLeast(1)
+        var delta = minDelta
+        while (delta <= maxDelta) {
+            val candidate = nominal + delta
+            var score = 0L
+            var i = firstValid
+            while (i < hop) {
+                score += overlap[i * ch].toLong() * buffer[(candidate + i) * ch].toLong()
+                i += step
+            }
+            if (score > bestScore || (score == bestScore && abs(delta) < abs(bestDelta))) {
+                bestScore = score
+                bestDelta = delta
+            }
+            delta++
+        }
+        anaPos = (bufBaseFrame + nominal + bestDelta).toDouble()
+        return true
     }
 
     private fun emitEnding(output: ShortArray, capacity: Int): Int {
@@ -283,6 +329,7 @@ public class StreamingWsola(
         overlap.fill(0)
         overlapFill = 0
         directOverlapOffset = 0
+        alignPending = false
     }
 
     /**
