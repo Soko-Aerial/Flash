@@ -42,12 +42,24 @@ class CallIcePolicyTest {
     }
 
     @Test
-    fun `one relay leg pre-gathers two and more legs reach the ceiling`() {
+    fun `one relay leg pre-gathers two and every group leg pre-gathers one`() {
+        // ADR-381: MaxBundle uses one transport per connection; a 1:1 call keeps one spare set for an
+        // ICE restart, a group leg does not (N legs already hold N allocations).
         assertEquals(CallIcePolicy.RELAY_ROUTE, 2)
+        assertEquals(CallIcePolicy.GROUP_LEG_ROUTE, 1)
         assertEquals(2, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 1))
-        assertEquals(4, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 2))
-        assertEquals(4, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 3))
-        assertEquals(4, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 1_000))
+        assertEquals(1, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 2))
+        assertEquals(1, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 3))
+        assertEquals(1, CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 1_000))
+    }
+
+    @Test
+    fun `the per-leg pool never grows with the group`() {
+        val oneToOne = CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = 1)
+        for (legs in 2..32) {
+            val perLeg = CallIcePolicy.iceCandidatePoolSizeFor(lowPower = false, lanOnly = false, groupLegs = legs)
+            assertTrue(perLeg <= oneToOne, "legs=$legs perLeg=$perLeg")
+        }
     }
 
     @Test
@@ -78,8 +90,8 @@ class CallIcePolicyTest {
         val servers = listOf(server("stun:stun.flash.local:3478", "turn:turn.flash.local:3478"))
 
         assertEquals(2, CallIcePolicy.poolForRoute(lowPower = false, iceServers = servers))
-        assertEquals(4, CallIcePolicy.poolForRoute(lowPower = false, iceServers = servers, groupLegs = 2))
-        assertEquals(4, CallIcePolicy.poolForRoute(lowPower = false, iceServers = servers, groupLegs = 9))
+        assertEquals(1, CallIcePolicy.poolForRoute(lowPower = false, iceServers = servers, groupLegs = 2))
+        assertEquals(1, CallIcePolicy.poolForRoute(lowPower = false, iceServers = servers, groupLegs = 9))
     }
 
     @Test
