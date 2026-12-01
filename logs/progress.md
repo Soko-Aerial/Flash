@@ -1,5 +1,44 @@
 # Progress Log
 
+## 2026-12-01 — Planning docs: relay fix, bubbles + ⋮ menu parity, parity standard, chrome blur, customization port
+
+### Worked on
+Docs only on `feature/telegram-audit-p1w2-p2`. No product code changed, nothing built, no device touched.
+
+### Changed
+- `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` (PLANNED): hidden departments are not contactable unless their head enables it;
+  anchored rotated keys are auto-accepted; leaving deletes the sealing key (owner answers Q1/Q3, 2026-12-01).
+- `docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` (PLANNED): B1-B7 bubbles (double-tap sends 👍, a chat accent supersedes sender
+  colours, links ask before opening) plus Phase 9 **M1**, a measured Telegram-parity replacement of the conversation ⋮ menu
+  (`FlashPopupMenu`, capture gestures G1-G10, acceptance A9.1-A9.10, `PARITY-OVF-*`), and optional Phase 10 (M2) for the other menus.
+- `docs/plans/TELEGRAM-PARITY-STANDARD.md` (ACTIVE STANDARD): how any Telegram port is measured (240 fps capture, median of 5),
+  the tolerances T1-T12, side-by-side videos, deviation register, anti-patterns and the required evidence. Owner exception: for
+  PARITY items measured numbers are targets; Telegram code and assets are still never copied.
+- `docs/plans/CHROME-BACKDROP-BLUR.md` (PLANNED): the live backdrop blur deferred by ADR-380 (unblocks `P1W2-GLASS-02`):
+  no-dependency `GraphicsLayer` approach preferred, `None/Tint/Blur` policy with a `BLUR_RENDERER_SHIPPED` guard, HIGH tier and
+  API ≥ 31 only, SurfaceView video falls back to Tint, perf budget and `BLUR-*` device checks.
+- `docs/plans/CHAT-CUSTOMIZATION-PORT.md` (PLANNED): research items P1-P12 as phases C1-C12 (desktop interface size, Animations
+  row, send with Enter, quick reactions + double-tap switch, text size, per-chat wallpaper, list density, theme from a colour,
+  photo wallpaper, folder rail/icons, "Suggest this look", battery-saver effects), with `CUST-*` device checks.
+- `docs/ui/telegram-customization-research.md` (RESEARCH) and `docs/audit/2026-12-01-desktop-video-call-log-review.md`
+  (ERROR-1092..1099 in `logs/errors.md`, `CALLLOG-01..05` in the test backlog).
+
+### Why
+Owner request: plans strict enough that a weaker implementing model does thorough work, and Telegram ports that reach
+Telegram-level responsiveness instead of approximations.
+
+### Verification
+Every `file:line` fact in the plans was read in the source on 2026-12-01. Nothing was compiled or run.
+
+### Remaining
+- Owner questions open per plan: customization Q1-Q7 (C12 must not be built without Q6), blur Q1-Q5, bubbles Q4/Q5.
+- Device checks are listed in each plan and are added to `docs/testing/TEST-BACKLOG.md` when each phase is built.
+- Still owed from earlier: `:app:lintDebug` on the merged branch, merging `logs/streams/telegram-fix/*.md`, cleaning the
+  `E:/FlashWork/tg-*` worktrees.
+
+### Next AI
+Pick a plan, read it from section 0, and do not start a phase whose owner question is open.
+
 ## 2026-11-30 — Final audit gate for F4–F7, T8 and T9
 
 The forced cross-module rerun (`--rerun-tasks`, 357/357 tasks executed) passed **431 suites and 3,792 tests with zero failures and three pre-existing skips** across `:core:common:jvmTest`, `:core:transfer:jvmTest`, `:core:engine:jvmTest`, `:core:calling:jvmTest`, `:core:messaging:jvmTest`, `:core:persistence:jvmTest`, `:ui:theme:jvmTest`, `:ui:platform-shims:testAndroidHostTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:compileKotlinJvm`, `:desktop:jvmTest` and `:app:testDebugUnitTest`, plus `:app:assembleDebug`. The separate `:app:lintDebug` invocation passed with **0 errors, 175 warnings and 1 hint**. The audit commits are `bc593b70` (F4), `95f42d21` (F5), `e8d9a21d` (F6), `0785b4a5` (F7), `644adc77` (T8), `c031ff26` (T9) and this documentation commit. No device or installed-desktop verification was possible; every owed check is in `docs/testing/TEST-BACKLOG.md`, with `P1W2-GLASS-02` blocked on the deferred backdrop renderer. ERROR-1064 (combined-gate flake in `:core:messaging`) remains OPEN and intermittent; nothing was weakened for it.
