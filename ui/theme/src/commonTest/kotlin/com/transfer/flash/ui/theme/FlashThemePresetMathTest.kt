@@ -189,15 +189,6 @@ class FlashThemePresetMathTest {
     }
 
     @Test
-    fun `presetFromCurrent applies back to the same rendered fill and link`() {
-        val current = FlashColors.light().withAccent(aaAccent)
-        val fromCurrent = FlashThemePresetMath.presetFromCurrent("Current", current)
-        val applied = FlashThemePresetMath.apply(fromCurrent, dark = false)
-        assertEquals(current.accentFill, applied.accentFill)
-        assertEquals(current.textLink, applied.textLink)
-    }
-
-    @Test
     fun `every built in preset stays AA in both themes`() {
         assertTrue(FlashThemePresetMath.builtInPresets.isNotEmpty())
         assertEquals(

@@ -68,11 +68,20 @@ class DesktopSettingsWiringTest {
         assertTrue(settingsBlock.contains("onPickThemeFile = {"))
         assertTrue(settingsBlock.contains("onExportThemePreset = {"))
         assertTrue(settingsBlock.contains("themePresetNotice = themePresetNotice"))
-        assertTrue(settingsBlock.contains("themePresets = themePresetNames"))
+        assertTrue(settingsBlock.contains("themePresets = themePresetCatalog.map { it.name }"))
+        assertTrue(settingsBlock.contains("themePresetCatalog = themePresetCatalog"))
+        assertTrue(settingsBlock.contains("onDeleteThemePreset = {"))
+        assertTrue(settingsBlock.contains("onChromeGlassChanged = {"))
+        assertTrue(settingsBlock.contains("dynamicAccentBlockedBy = themePreset?.name"))
+        // 2026-12-01: import decisions live in FlashThemeLibrary (unit-tested there), not inline.
+        assertTrue(settingsBlock.contains("FlashThemeLibrary.import(text, importedThemePresets)"))
+        // Fix 8: the picked file is read through a bounded buffer, never by trusting file.length().
+        assertTrue(settingsBlock.contains("FlashThemePresetCodec.MAX_BYTES + 1"))
+        assertFalse(settingsBlock.contains("file.length() > FlashThemePresetCodec.MAX_BYTES"))
         assertTrue(settingsBlock.contains("selectedThemePreset = themePreset?.name"))
         assertTrue(settingsBlock.contains(".flashtheme"))
         // F6: the imported document is a separate slot and the chips list it independently.
-        assertTrue(settingsBlock.contains("importedThemePreset"))
+        assertTrue(settingsBlock.contains("importedThemePresets"))
         assertTrue(settingsBlock.contains("themePresetImported"))
     }
 

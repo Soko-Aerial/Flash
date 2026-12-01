@@ -88,7 +88,11 @@ import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.chat.FlashConfirmHost
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.theme.FlashChromeGlassPolicy
+import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashDimensions
+import com.transfer.flash.ui.theme.FlashThemePreset
+import com.transfer.flash.ui.theme.FlashThemePresetMath
 import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
@@ -115,6 +119,21 @@ data class FlashSettingsModel(
     val themePresets: List<String> = emptyList(),
     /** The selected preset name, or null for the Default (authored Flash) palette. */
     val selectedThemePreset: String? = null,
+    /**
+     * 2026-12-01: the presets behind [themePresets] (built-ins then imported), so each chip can draw a
+     * live mini chat preview. Empty keeps label-only chips.
+     */
+    val themePresetCatalog: List<FlashThemePreset> = emptyList(),
+    /** Imported preset names; selecting one offers Delete. Built-ins are never listed here. */
+    val deletableThemePresets: Set<String> = emptySet(),
+    /**
+     * The selected preset that overrides the wallpaper accent (Android picks the preset's colours
+     * over Dynamic accent). Non-null shows the Dynamic accent row disabled with the reason instead
+     * of a switch that reads ON while nothing happens.
+     */
+    val dynamicAccentBlockedBy: String? = null,
+    /** "Translucent chat bars" (ADR-380 amendment 2026-12-01). Default on. */
+    val chromeGlass: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val backgroundTransfers: Boolean = false,
     /** Discovery presence mode: STANDARD (Discoverable), GHOST (Hidden), ECO, BOOST. */
@@ -419,6 +438,29 @@ object FlashSettingsMath {
     internal fun appIconRowTerms(iconLabels: List<String> = emptyList()): List<String> =
         listOf("App icon", "Launcher icon", "Home screen icon") + iconLabels
     internal val dynamicAccentRowTerms = listOf("Dynamic accent", "Tint Flash with your wallpaper colors where supported", "Wallpaper")
+    internal val chromeGlassRowTerms = listOf(
+        "Translucent chat bars",
+        "Glass",
+        "Header",
+        "Composer",
+        "Transparency",
+    )
+
+    /** The Dynamic accent subtitle: the usual line, or why the switch is paused. */
+    fun dynamicAccentSubtitle(blockedBy: String?): String =
+        if (blockedBy == null) {
+            "Tint Flash with your wallpaper colors where supported"
+        } else {
+            "Paused while the $blockedBy theme is selected. Choose Default to use wallpaper colors."
+        }
+
+    /** The Translucent chat bars subtitle, honest about the tier and motion gates. */
+    fun chromeGlassSubtitle(available: Boolean): String =
+        if (available) {
+            "Let messages show softly behind the chat header and composer"
+        } else {
+            "Off while reduced motion or a power-saving performance mode is on"
+        }
     internal val hapticsRowTerms = listOf("Haptics", "Subtle vibration feedback on actions", "Vibration")
     internal val launchAnimationRowTerms = listOf(
         "Launch animation",
@@ -546,6 +588,7 @@ object FlashSettingsMath {
                 if (showThemePreset) add(themePresetRowTerms)
                 if (showAppIcon) add(appIconRowTerms(appIconLabels))
                 add(dynamicAccentRowTerms)
+                add(chromeGlassRowTerms)
                 if (showHaptics) add(hapticsRowTerms)
                 add(launchAnimationRowTerms)
             }
@@ -622,6 +665,7 @@ object FlashSettingsMath {
             model.selectedThemePreset == d.selectedThemePreset &&
             (!showAppIcon || selectedAppIconId.equals(FlashLauncherIconPresets.DEFAULT_ID, ignoreCase = true)) &&
             model.dynamicAccent == d.dynamicAccent &&
+            model.chromeGlass == d.chromeGlass &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
             model.backgroundTransfers == d.backgroundTransfers &&
@@ -693,6 +737,10 @@ fun FlashSettingsScreen(
     onExportThemePreset: (() -> Unit)? = null,
     /** A quiet line under the chips, e.g. "Accent adjusted for contrast". */
     themePresetNotice: String? = null,
+    /** Deletes an imported preset by name. Null hides Delete. */
+    onDeleteThemePreset: ((String) -> Unit)? = null,
+    /** Settings → Appearance → "Translucent chat bars". Null hides the row. */
+    onChromeGlassChanged: ((Boolean) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
     /** Sets the active discovery presence mode (STANDARD, GHOST, ECO, BOOST). */
@@ -845,6 +893,7 @@ fun FlashSettingsScreen(
                     onSelectAppIcon?.invoke(FlashLauncherIconPresets.DEFAULT_ID)
                 }
                 if (model.dynamicAccent != d.dynamicAccent) onDynamicAccentChanged(d.dynamicAccent)
+                if (model.chromeGlass != d.chromeGlass) onChromeGlassChanged?.invoke(d.chromeGlass)
                 if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
                     onHapticsChanged(d.hapticsEnabled)
@@ -1099,8 +1148,13 @@ fun FlashSettingsScreen(
                     if (showThemePresetRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.themePresetRowTerms.toTypedArray())) SettingsCard {
                         ThemePresetCard(
                             presets = model.themePresets,
+                            catalog = model.themePresetCatalog,
                             selected = model.selectedThemePreset,
                             onSelect = { onSelectThemePreset?.invoke(it) },
+                            onDelete = onDeleteThemePreset?.takeIf {
+                                model.selectedThemePreset != null &&
+                                    model.selectedThemePreset in model.deletableThemePresets
+                            },
                             onImport = if (onImportThemePreset != null) {
                                 { showThemeImportDialog = true }
                             } else {
@@ -1120,10 +1174,27 @@ fun FlashSettingsScreen(
                     }
                     if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.dynamicAccentRowTerms.toTypedArray())) SwitchRow(
                         title = "Dynamic accent",
-                        subtitle = "Tint Flash with your wallpaper colors where supported",
-                        checked = model.dynamicAccent,
+                        subtitle = FlashSettingsMath.dynamicAccentSubtitle(model.dynamicAccentBlockedBy),
+                        // 2026-12-01: a selected preset wins over the wallpaper accent, so the switch
+                        // shows what is actually applied and is disabled with the reason.
+                        checked = model.dynamicAccent && model.dynamicAccentBlockedBy == null,
                         onCheckedChange = onDynamicAccentChanged,
+                        enabled = model.dynamicAccentBlockedBy == null,
                     )
+                    if (onChromeGlassChanged != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.chromeGlassRowTerms.toTypedArray())) {
+                        val glassAvailable = FlashChromeGlassPolicy.available(
+                            minimalChrome = FlashTheme.minimalChrome,
+                            ultraLowUi = FlashTheme.ultraLowUi,
+                            reduceMotion = FlashTheme.motion.reduceMotion,
+                        )
+                        SwitchRow(
+                            title = "Translucent chat bars",
+                            subtitle = FlashSettingsMath.chromeGlassSubtitle(glassAvailable),
+                            checked = model.chromeGlass && glassAvailable,
+                            onCheckedChange = onChromeGlassChanged,
+                            enabled = glassAvailable,
+                        )
+                    }
                     if (showHapticsRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.hapticsRowTerms.toTypedArray())) SwitchRow(
                         title = "Haptics",
                         subtitle = "Subtle vibration feedback on actions",
@@ -1789,15 +1860,21 @@ private val SegmentTrackHeight = FlashDimensions.minTouchTarget
 
 /**
  * Task 7a: one accent-preset picker. "Default" means the authored Flash palette; every other chip
- * is a built-in or imported `.flashtheme` name. Import/Export are optional so a host that cannot
- * persist presets never shows a dead control.
+ * is a built-in or imported `.flashtheme` name. Import/Export/Delete are optional so a host that
+ * cannot persist presets never shows a dead control.
+ *
+ * 2026-12-01 (docs/ui/chat-customization-pack.md, revision 2): each chip carries a live mini chat
+ * preview drawn from the preset's own resolved palette, and the selection ring grows with a spring
+ * (it snaps under reduced motion and the low tiers).
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ThemePresetCard(
     presets: List<String>,
+    catalog: List<FlashThemePreset>,
     selected: String?,
     onSelect: (String?) -> Unit,
+    onDelete: ((String) -> Unit)?,
     onImport: (() -> Unit)?,
     onExport: (() -> Unit)?,
     notice: String?,
@@ -1805,6 +1882,7 @@ private fun ThemePresetCard(
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     val haptics = rememberFlashHaptics()
+    val dark = FlashTheme.isDark
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
@@ -1824,8 +1902,12 @@ private fun ThemePresetCard(
             horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
             verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
         ) {
+            val defaultPreview = remember(dark, catalog.isEmpty()) {
+                if (catalog.isEmpty()) null else if (dark) FlashColors.dark() else FlashColors.light()
+            }
             ThemePresetChip(
                 label = "Default",
+                preview = defaultPreview,
                 isSelected = selected == null,
                 onClick = {
                     haptics(FlashHaptic.Tick)
@@ -1834,8 +1916,11 @@ private fun ThemePresetCard(
             )
             presets.forEach { name ->
                 val isSelected = name == selected
+                val preset = catalog.firstOrNull { it.name == name }
+                val preview = remember(preset, dark) { preset?.let { FlashThemePresetMath.apply(it, dark) } }
                 ThemePresetChip(
                     label = name,
+                    preview = preview,
                     isSelected = isSelected,
                     onClick = {
                         haptics(FlashHaptic.Tick)
@@ -1844,7 +1929,8 @@ private fun ThemePresetCard(
                 )
             }
         }
-        if (onImport != null || onExport != null) {
+        val deletable = if (onDelete != null) selected else null
+        if (onImport != null || onExport != null || deletable != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
@@ -1856,6 +1942,16 @@ private fun ThemePresetCard(
                 if (onExport != null) {
                     FlashSettingsTextButton(label = "Export", color = colors.textLink, onClick = onExport)
                 }
+                if (deletable != null && onDelete != null) {
+                    FlashSettingsTextButton(
+                        label = "Delete",
+                        color = colors.textLink,
+                        onClick = {
+                            haptics(FlashHaptic.Tick)
+                            onDelete(deletable)
+                        },
+                    )
+                }
             }
         }
         if (notice != null) {
@@ -1865,8 +1961,19 @@ private fun ThemePresetCard(
 }
 
 @Composable
-private fun ThemePresetChip(label: String, isSelected: Boolean, onClick: () -> Unit) {
+private fun ThemePresetChip(label: String, preview: FlashColors?, isSelected: Boolean, onClick: () -> Unit) {
     val colors = FlashTheme.colors
+    val instant = FlashTheme.motion.reduceMotion || FlashTheme.minimalChrome || FlashTheme.ultraLowUi
+    // The ring is the one animated property: a gentle spring on select, a snap when motion is off.
+    val ringWidth by animateDpAsState(
+        targetValue = if (isSelected) 2.dp else FlashDimensions.borderHairline,
+        animationSpec = if (instant) {
+            androidx.compose.animation.core.snap()
+        } else {
+            androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 500f)
+        },
+        label = "themePresetRing",
+    )
     Box(
         modifier = Modifier
             // Matches AppIconPicker: a chip is a selection control, so it gets the project's
@@ -1877,7 +1984,7 @@ private fun ThemePresetChip(label: String, isSelected: Boolean, onClick: () -> U
                 color = if (isSelected) colors.accentPrimary.copy(alpha = 0.18f) else colors.backgroundSurfaceSubtle,
             )
             .border(
-                width = FlashDimensions.borderHairline,
+                width = ringWidth,
                 color = if (isSelected) colors.accentPrimary else colors.borderSubtle,
                 shape = FlashShapes.chip,
             )
@@ -1893,14 +2000,52 @@ private fun ThemePresetChip(label: String, isSelected: Boolean, onClick: () -> U
             },
         contentAlignment = Alignment.Center,
     ) {
-        FlashText(
-            text = label,
-            style = FlashTheme.typography.captionDefault,
-            // textLink is the 4.5:1 clamped accent; the raw accentPrimary is only guaranteed 3:1
-            // (it is an icon/indicator token), so a white or black imported accent could vanish.
-            color = if (isSelected) colors.textLink else colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (preview != null) ThemePresetMiniChat(preview)
+            FlashText(
+                text = label,
+                style = FlashTheme.typography.captionDefault,
+                // textLink is the 4.5:1 clamped accent; the raw accentPrimary is only guaranteed 3:1
+                // (it is an icon/indicator token), so a white or black imported accent could vanish.
+                color = if (isSelected) colors.textLink else colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * A 30x22 dp chat in miniature painted from [palette]: the chat ground, an incoming bubble, an
+ * outgoing bubble washed toward the accent, and the accent tick. Decorative: the chip's own
+ * description names the preset.
+ */
+@Composable
+private fun ThemePresetMiniChat(palette: FlashColors) {
+    Canvas(modifier = Modifier.size(width = 30.dp, height = 22.dp)) {
+        val radius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())
+        drawRoundRect(color = palette.backgroundChat, cornerRadius = radius)
+        val pad = 3.dp.toPx()
+        val rowHeight = (size.height - pad * 3) / 2f
+        drawRoundRect(
+            color = palette.chatBgIncoming,
+            topLeft = androidx.compose.ui.geometry.Offset(pad, pad),
+            size = androidx.compose.ui.geometry.Size(size.width * 0.55f, rowHeight),
+            cornerRadius = radius,
+        )
+        drawRoundRect(
+            color = androidx.compose.ui.graphics.lerp(palette.chatBgOutgoing, palette.accentFill, 0.35f),
+            topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.35f, pad * 2 + rowHeight),
+            size = androidx.compose.ui.geometry.Size(size.width * 0.65f - pad, rowHeight),
+            cornerRadius = radius,
+        )
+        drawCircle(
+            color = palette.accentPrimary,
+            radius = 1.6.dp.toPx(),
+            center = androidx.compose.ui.geometry.Offset(size.width - pad - 3.dp.toPx(), pad * 2 + rowHeight * 1.5f),
         )
     }
 }
