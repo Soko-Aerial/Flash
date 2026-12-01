@@ -100,4 +100,36 @@ class FlashFileTapActionTest {
             ),
         )
     }
+
+    @Test
+    fun `the sender plays its own outgoing video while it is still being sent`() {
+        val outgoing = file(FlashFileTransferStatus.Transferring, "content://media/clip", mime = "video/mp4")
+        assertEquals(FlashFileTapAction.PlayVideo, flashFileTapAction(outgoing, isMine = true))
+        assertFalse(flashFileNeedsProgressiveProbe(outgoing, isMine = true), "the sender's file is whole: no probe")
+        // The same card on the receiving side still needs the host's confirmation.
+        assertTrue(flashFileNeedsProgressiveProbe(outgoing, isMine = false))
+        assertEquals(FlashFileTapAction.Nothing, flashFileTapAction(outgoing, isMine = false))
+    }
+
+    @Test
+    fun `the sender opens its own outgoing document, but nothing without a local copy`() {
+        assertEquals(
+            FlashFileTapAction.Open,
+            flashFileTapAction(file(FlashFileTransferStatus.Transferring, "content://doc"), isMine = true),
+        )
+        assertEquals(
+            FlashFileTapAction.Nothing,
+            flashFileTapAction(file(FlashFileTransferStatus.Transferring, null, mime = "video/mp4"), isMine = true),
+        )
+    }
+
+    @Test
+    fun `a tap on a file that is still arriving says how far it is`() {
+        val arriving = file(FlashFileTransferStatus.Transferring, "file:///tmp/a.part").copy(transferProgress = 0.437f)
+        assertEquals("Still receiving · 43%", flashFileArrivingFeedback(arriving))
+        // Never claims 100% while the row is still transferring.
+        assertEquals("Still receiving · 99%", flashFileArrivingFeedback(arriving.copy(transferProgress = 1f)))
+        assertEquals(null, flashFileArrivingFeedback(arriving, isMine = true), "the sender is not receiving")
+        assertEquals(null, flashFileArrivingFeedback(file(FlashFileTransferStatus.Downloaded, "content://x")))
+    }
 }
