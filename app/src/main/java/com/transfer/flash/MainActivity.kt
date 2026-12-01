@@ -3662,8 +3662,10 @@ private fun FlashShell(
         val domainTransfers by pacedTransfers.collectAsStateWithLifecycle(initialValue = emptyList())
         // Task 7c: the user's chat folders, decoded by the shared codec. Collected here in the chat-list
         // scope rather than the root shell, so the root keeps its narrow collector set.
-        val chatFoldersText by store.chatFolders.collectAsStateWithLifecycle(initialValue = "")
-        val chatFolders = remember(chatFoldersText) { FlashChatFolderCodec.decode(chatFoldersText) }
+        // TGFIX-CHAT (ERROR-1087): null until DataStore has emitted, so "not loaded" is never mistaken
+        // for "no folders" — the screen used to clear (and wipe) the saved selection on that frame.
+        val chatFoldersText by store.chatFolders.collectAsStateWithLifecycle(initialValue = null)
+        val chatFolders = remember(chatFoldersText) { FlashChatFolderCodec.decode(chatFoldersText.orEmpty()) }
         // The screen owns the selection while it is composed; the host keeps the last one so a
         // recreated list reopens on the same tab instead of jumping back to All.
         var selectedChatFolderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -3782,6 +3784,7 @@ private fun FlashShell(
             // Task 7c: folders are stored through the shared codec; the screen applies a change
             // immediately and this write makes it survive a restart.
             folders = chatFolders,
+            foldersLoaded = chatFoldersText != null,
             selectedFolderId = selectedChatFolderId,
             onSelectFolder = { folderId -> selectedChatFolderId = folderId },
             onFoldersChanged = { next ->
