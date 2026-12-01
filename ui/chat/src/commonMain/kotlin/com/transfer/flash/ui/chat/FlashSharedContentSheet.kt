@@ -60,7 +60,6 @@ import com.transfer.flash.core.messaging.model.FlashMessageUi
 import com.transfer.flash.core.messaging.model.FlashVoiceAttachmentUi
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
-import com.transfer.flash.ui.shims.FlashAudioPlaybackState
 import com.transfer.flash.ui.shims.rememberFlashAudioPlayer
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashHaptic
@@ -69,7 +68,6 @@ import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashHaptics
-import kotlinx.coroutines.delay
 
 /**
  * Task 3.3: Per-Conversation Shared Content Viewer.
@@ -631,43 +629,36 @@ private fun SharedAudioRow(
         onDispose { audioPlayer?.release() }
     }
 
-    var isPlaying by remember(voice.id, audioPlayer) { mutableStateOf(false) }
-    var hasFinished by remember(voice.id, audioPlayer) { mutableStateOf(false) }
     val durationMs = voice.durationMs
-
-    val playbackKey = remember(voice.id, audioPlayer) {
-        "shared_audio_${voice.id}_${kotlin.random.Random.nextLong()}"
+    // The same controller, badge, waveform and speed pill as the in-chat card (UI-019 revision
+    // 2026-12-01), so the row gains progress, seek, position and speed instead of a copy of the logic.
+    val controller = remember(voice.id, audioPlayer, durationMs) {
+        FlashVoicePlaybackController(
+            key = "shared_audio_${voice.id}_${kotlin.random.Random.nextLong()}",
+            player = audioPlayer,
+            durationMs = durationMs,
+        )
     }
-    DisposableEffect(playbackKey) {
-        onDispose { FlashVoicePlaybackCoordinator.release(playbackKey) }
+    DisposableEffect(controller) {
+        onDispose { FlashVoicePlaybackCoordinator.release(controller.key) }
     }
-    LaunchedEffect(playbackKey, isPlaying) {
-        if (isPlaying) {
+    val holdsClaim = controller.isPlaying
+    LaunchedEffect(controller, holdsClaim) {
+        if (holdsClaim) {
             snapshotFlow { FlashVoicePlaybackCoordinator.activePlaybackKey }
-                .collect { active ->
-                    if (isPlaying && active != playbackKey && FlashVoicePlaybackCoordinator.activePlaybackKey != playbackKey) {
-                        FlashVoicePlaybackCoordinator.pause(playbackKey, audioPlayer)
-                        isPlaying = false
-                    }
-                }
+                .collect { active -> controller.onActiveKeyChanged(active) }
         }
     }
-
-    LaunchedEffect(playbackKey, isPlaying) {
-        if (audioPlayer == null) return@LaunchedEffect
-        while (isPlaying) {
-            val state = FlashVoicePlaybackCoordinator.sample(playbackKey, audioPlayer)
-            if (!state.keepsVoicePlaybackClaim) {
-                hasFinished = state == FlashAudioPlaybackState.Ended
-                isPlaying = false
-                break
-            }
-            delay(FlashVoiceMath.TICK_MS)
-        }
-    }
+    FlashVoicePlaybackFrames(
+        controller = controller,
+        active = holdsClaim,
+        reduced = FlashTheme.motion.reduceMotion || FlashTheme.ultraLowUi,
+    )
+    val playbackFailed = hasAudio && controller.isFailed
 
     val durationLabel = remember(durationMs) { FlashVoiceMath.formatDuration(durationMs) }
     val statusNote = when {
+        playbackFailed -> FlashVoiceMath.failureSentence(controller.failure)
         hasAudio -> null
         inFlight -> "Downloading…"
         voice.transferStatus == FlashFileTransferStatus.Failed -> "Failed · Tap to retry"
@@ -687,8 +678,16 @@ private fun SharedAudioRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space12),
     ) {
-        // Play / Pause / Transfer action button
-        Box(
+        // Play / Pause / Retry: the card's own badge; transfer actions keep the row's button.
+        if (hasAudio) {
+            FlashVoiceBadge(
+                transferStatus = FlashFileTransferStatus.Downloaded,
+                isPlaying = controller.isPlaying,
+                onTogglePlay = { controller.toggle() },
+                playbackFailed = playbackFailed,
+                failureSerial = controller.failureSerial,
+            )
+        } else Box(
             modifier = Modifier
                 .size(FlashDimensions.minTouchTarget)
                 .clip(CircleShape)
@@ -697,16 +696,7 @@ private fun SharedAudioRow(
                     when (action) {
                         FlashSharedTransferAction.Resume -> onResume()
                         FlashSharedTransferAction.Download -> onDownload()
-                        FlashSharedTransferAction.Open -> {
-                            if (isPlaying) {
-                                FlashVoicePlaybackCoordinator.pause(playbackKey, audioPlayer)
-                                isPlaying = false
-                            } else if (audioPlayer != null) {
-                                FlashVoicePlaybackCoordinator.play(playbackKey, audioPlayer, replay = hasFinished)
-                                hasFinished = false
-                                isPlaying = true
-                            }
-                        }
+                        FlashSharedTransferAction.Open -> controller.toggle()
                         FlashSharedTransferAction.None -> Unit
                     }
                 }
@@ -720,7 +710,6 @@ private fun SharedAudioRow(
                     action == FlashSharedTransferAction.Download -> FlashIcons.Download
                     inFlight || isOutgoingAwaiting -> FlashIcons.Clock
                     isCancelled -> FlashIcons.Close
-                    isPlaying -> FlashIcons.Pause
                     else -> FlashIcons.Play
                 },
                 contentDescription = when {
@@ -730,7 +719,6 @@ private fun SharedAudioRow(
                     isOutgoingAwaiting -> "Waiting for recipient"
                     inFlight -> "Downloading voice message"
                     isCancelled -> "Voice message cancelled"
-                    isPlaying -> "Pause audio"
                     else -> "Play audio"
                 },
                 tint = colors.onAccentFill,
@@ -746,10 +734,37 @@ private fun SharedAudioRow(
                 color = colors.textPrimary,
                 maxLines = 1,
             )
+            if (hasAudio) {
+                FlashVoiceWaveform(
+                    amplitudes = voice.amplitudes,
+                    playedColor = colors.accentFill.let { if (playbackFailed) it.copy(alpha = it.alpha * 0.4f) else it },
+                    unplayedColor = colors.textSecondary.copy(alpha = if (playbackFailed) 0.2f else 0.45f),
+                    progress = controller::progressFraction,
+                    showPlayhead = { controller.isPlaying || controller.scrubFraction != null },
+                    seekEnabled = true,
+                    onSeek = controller::seek,
+                    onScrub = controller::scrub,
+                    onScrubEnd = controller::endScrub,
+                    modifier = Modifier.padding(vertical = FlashSpacing.space4),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlashVoiceTrailingLabel(
+                        controller = controller,
+                        color = colors.textSecondary,
+                        style = FlashTheme.typography.metadataDefault,
+                    )
+                    Spacer(modifier = Modifier.width(FlashSpacing.space8))
+                    FlashVoiceSpeedPill(
+                        speed = controller.speed,
+                        textColor = colors.textSecondary,
+                        onClick = { controller.cycleSpeed() },
+                    )
+                }
+            }
             FlashText(
                 text = listOfNotNull(statusNote, item.senderName, item.timeLabel).joinToString(" • "),
                 style = FlashTheme.typography.metadataDefault,
-                color = if (voice.transferStatus == FlashFileTransferStatus.Failed) colors.textError else colors.textSecondary,
+                color = if (voice.transferStatus == FlashFileTransferStatus.Failed || playbackFailed) colors.textError else colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
