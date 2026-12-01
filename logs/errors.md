@@ -18190,3 +18190,271 @@ The helper now strips only line-leading block comments (`(?m)^\\s*/\\*[\\s\\S]*?
 ### Status
 
 RESOLVED.
+
+## ERROR-1092 - Call diagnostics report A/V drift 1000x too large
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review (`docs/audit/2026-12-01-desktop-video-call-log-review.md` §3.1). Area: `core/calling` diagnostics.
+
+### Symptoms
+
+During a normal 38 s call, `CALL_DIAG` logged `avDrift=1185000ms`, and later values from `103000` to `426000ms`.
+
+### Root cause
+
+VERIFIED. `CallDiagnostics.kt:145-148` passes the inbound audio and video `estimatedPlayoutTimestamp` to `CallQualityMath.avDriftMs` (`CallQualityMath.kt:56-59`). That function multiplies by 1000 as if its inputs were seconds. The W3C stat is a `DOMHighResTimeStamp`, which is already in milliseconds. `CallQualityMathTest.kt:54-56` also assumes seconds, so the test passes with the bug in place. The real drift was about 103-1185 ms.
+
+### Proposed fix
+
+Treat the inputs as milliseconds and rename the parameters to say so. Change the test to use a realistic input: an NTP-epoch time in ms, about `3.9e12`.
+
+### Verification
+
+Not done. After the fix, a normal call should log an `avDrift` of two or three digits. Proposed device check `CALLLOG-05`.
+
+### Status
+
+OPEN.
+
+## ERROR-1093 - Desktop calls always use the HIGH video tier with software VP8
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §4. Areas: the `desktop` engine, `FlashVideoProfile` in `core/common`, and SDP handling in `core/calling`.
+
+### Symptoms
+
+The owner reports near-full CPU and about 50 % GPU on the desktop during a 1:1 video call. The log shows:
+- process CPU at 137-256 % of one core, which is 17-32 % of 8 cores;
+- outgoing video at 1280x720, 27-30 fps;
+- encoder `enc=libvpx`, taking 16.8-21.4 ms per frame;
+- about 2.5 Mbit/s sent.
+
+### Root cause
+
+The default is VERIFIED. How much of the load each cause accounts for is SUSPECTED, because nothing was profiled.
+
+- **No hardware classification.** `DesktopEngine.kt:1524, 2146` and `DesktopMain.kt:339` use `performanceMode ?: FlashPerformanceMode.HIGH`. HIGH asks for 1080p30 at 600-2500 kbit/s. This camera opens at 720p30.
+- **Software-only encoding.** `CallSdp.enforceVp8Only` leaves only VP8, which runs in software (libvpx). Encoding alone costs about 0.5-0.65 cores.
+- **Per-frame work in the video sink** (`FlashCallVideoSurface.jvm.kt:273-337`):
+  - It creates a new native `SkiaImage.makeRaster` for every frame, which means a new GPU texture upload each time.
+  - It writes `frameTick` from the WebRTC thread. That redraws the whole Compose window about 30 times a second, from the 150x84 self-preview alone. This is the most likely cause of the GPU load.
+- **Load outside the JVM.** If Task Manager showed CPU near 100 %, the rest is in other processes. Candidates are Camera Frame Server, audiodg and dwm.
+
+### Proposed fix
+
+In order of expected payoff:
+
+- A. Choose the desktop tier properly: classify the hardware, or default to MEDIUM and offer HIGH as a choice.
+- B. Use hardware H.264 where webrtc-java offers it. This needs an ADR because of OPT-O11-05.
+- C. Reuse one Skia bitmap or texture per surface instead of creating one per frame.
+- D. Cap how often the self-preview triggers a redraw.
+- E. Move the remote-frame conversion off the decode thread.
+- F. Poll call stats less often while the stats sheet is closed.
+
+Measure each change before and after, and record the result as an EXP.
+
+### Verification
+
+Not done. Run a 2-minute call before and after each change. Compare `CALL_DIAG proc` and `vout enc`, `CALL_RENDER`, and Task Manager's per-process CPU and GPU-engine figures. Proposed checks `CALLLOG-02` and `CALLLOG-03`.
+
+### Status
+
+OPEN.
+
+## ERROR-1094 - Call ICE gathers and signals virtual-adapter candidates
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §2.1. Areas: `core/calling`, and the JVM `RtcConfiguration` in `third_party/webrtc-kmp`.
+
+### Symptoms
+
+A 38 s call logged about 40 lines like `stun_port.cc:324 ... Net[VirtualBox:192.168.56.x] / Hyper-V 172.18.112.x ... failed with error 10051` (WSAENETUNREACH). The phone receives the desktop's VirtualBox host-only and Hyper-V addresses as ICE candidates.
+
+### Root cause
+
+VERIFIED. The fork's `RtcConfiguration.asNative()` (`RtcConfiguration.kt:8-14`) sets no network filter, and `CallCoordinator.kt:295-304` does not pass one. The `VirtualAdapters` filter (ADR DR5) exists, but only discovery uses it.
+
+### Proposed fix
+
+Keep virtual adapters out of ICE. If webrtc-java exposes a factory option to ignore networks, use it; this has not been checked. Otherwise, drop outgoing local candidates on any adapter that `VirtualAdapters` classifies as virtual. Keep DR5's rule that the filter never removes every adapter.
+
+### Verification
+
+Not done. Make a call with the VirtualBox and Hyper-V adapters up. Pass:
+- no 10051 lines in the desktop log;
+- the path stays `host/host`;
+- the phone logs no `192.168.56.` or `172.18.` candidates.
+
+Proposed check `CALLLOG-04`.
+
+### Status
+
+OPEN.
+
+## ERROR-1095 - Video start bitrate is never applied and starts below the floor
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §2.5. Areas: `FlashVideoProfile` in `core/common`, and `CallSdp` in `core/calling`.
+
+### Symptoms
+
+The log shows `goog_cc_network_control.cc:353: start bitrate smaller than min bitrate` and `Estimated available bandwidth 300 kbps is below configured min bitrate 649600 bps`. The first `CALL_DIAG` line shows `bwe=300kbps`.
+
+### Root cause
+
+VERIFIED.
+- `FlashVideoProfile.startBitrateKbps` (1200 on HIGH) is never read.
+- `CallSdp.enforceVp8Only` (`CallSdp.kt:141-149`) removes every video fmtp line, so `x-google-start-bitrate` cannot carry the value either.
+- libwebrtc therefore starts at its default of 300 kbit/s, while `encoding.minBitrate` is 600 kbit/s (about 650 kbit/s with audio).
+
+### Proposed fix
+
+Choose one:
+- apply the start rate through an API that webrtc-java honours (check what the bundled version supports);
+- lower the floor for the first few seconds of a call;
+- remove the field.
+
+In every case, correct the KDoc, which claims the field seeds the bandwidth estimate.
+
+### Verification
+
+Not done. After the fix, the first `CALL_DIAG` `bwe` should equal the chosen start rate, and the warning should not appear.
+
+### Status
+
+OPEN.
+
+## ERROR-1096 - A hub group member the directory cannot see blocks all hub group sends as "legacy"
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §5.1. Areas in `core/messaging/hub`: `DirectoryHubSealing`, `HubGroupE2eeCoordinator` and `HubChatBridge`.
+
+### Symptoms
+
+`W/WS: Group frame dropped: no active session for fe91abce...` is followed each time by `I/HUB: group E2EE send blocked (fail-closed) group=data-group reason=group E2EE cannot send (LEGACY_MEMBERS_PRESENT)`. The pair repeats about 14 times. The text shown to the user blames an "older app or offline sync".
+
+### Root cause
+
+VERIFIED.
+- `DirectoryHubSealing.statusFor` (`DirectoryHubSealing.kt:66-80`) returns `NOT_PUBLISHED` whenever the directory lookup returns null. That includes members this device cannot see: someone in a hidden or moved department, or a member missing from a stale cache.
+- `HubGroupE2eeCoordinator.kt:147-176` then marks the whole group `LEGACY_MEMBERS_PRESENT` if any member is `NOT_PUBLISHED`.
+- `HubChatBridge.sendGroup` (`HubChatBridge.kt:414-443`) then blocks the send, because it fails closed.
+- In this log, the org snapshot had `membersCount=0` after the phone moved departments.
+
+Related plan: `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`, Phase 4.
+
+### Proposed fix
+
+Add a separate status, for example `NOT_VISIBLE`, with its own user-facing sentence. The owner decides whether an invisible member blocks the whole group or is skipped for hub delivery. The owner's direction on 2026-12-01 is that people in hidden departments cannot be contacted unless a department head enables it.
+
+Also check that the `Blocked` branch's `setWaiting` does not overwrite a 1:1 waiting reason. This was not traced.
+
+### Verification
+
+Not done. Add a unit test in which one member's lookup returns null; the group state must be the new status, not LEGACY. Then run a device check with a member in a hidden department.
+
+### Status
+
+OPEN.
+
+## ERROR-1097 - One refused hub file logs ten hubfile.ticket.dropped lines
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §5.2. Areas: `HubFileBinding` in `core/engine/hubfiles`, and `HubFileMessages` in `core/messaging/hub`.
+
+### Symptoms
+
+`hubfile.send.claimed id=b0e4ad8a ... outcome=refused` is followed by ten `hubfile.ticket.dropped id=b0e4ad8a reason=failed` lines. The file was later delivered over LAN (`hubfile.handover.hub_to_lan`), so the user saw no loss.
+
+### Root cause
+
+SUSPECTED. `HubFileMessages.giveUp` (`HubFileMessages.kt:110-116`) logs one line per call. It is reached from `ended()` and from the outbox drain (`RealFlashChatRepository.kt:7318-7321`). Ten lines therefore mean either the outbox row was recreated and drained again, or `ended()` ran repeatedly. Not proven: if a LAN retry re-enqueues the same message id, the hub-ticket drain could delete that LAN outbox row each time.
+
+### Proposed fix
+
+First trace what re-enqueues the row. Then make the give-up run once per file id, and make sure it never deletes an outbox row that does not belong to the hub path.
+
+### Verification
+
+Not done. Add a repository test: a refused hub file whose message is re-queued logs one `ticket.dropped` and leaves the LAN outbox row in place.
+
+### Status
+
+OPEN.
+
+## ERROR-1098 - Non-ASCII characters in desktop console logs print as mojibake
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §5.7. Areas: the `desktop` run configuration and logging.
+
+### Symptoms
+
+The console shows `[bring-up] session collectors armed ∩┐╜ assemble complete` and similar lines. The source contains a correct UTF-8 em dash at `DesktopEngine.kt:2591` (bytes `E2 80 94`).
+
+### Root cause
+
+SUSPECTED:
+1. The JVM writes stdout in the Windows ANSI code page.
+2. The reader (Gradle `run` forwarding, or the shell) decodes it as UTF-8, which produces U+FFFD.
+3. The CP437 console then displays U+FFFD as `∩┐╜`.
+
+`desktop/build.gradle.kts` (lines 190-228) sets neither `stdout.encoding` nor `stderr.encoding`.
+
+### Proposed fix
+
+Add `-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8` to the jvmArgs for both the run task and the packaged app, or keep log text ASCII-only.
+
+### Verification
+
+Not done. After the fix, the bring-up line shows a dash.
+
+### Status
+
+OPEN (low, cosmetic).
+
+## ERROR-1099 - Incoming phone video plays at 4-7 fps on a clean LAN link
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §3.2. Areas: diagnostics in `core/calling`, and the phone's video sender.
+
+### Symptoms
+
+On the desktop, `CALL_DIAG vin` showed 640x360 at 23-31 fps. Once the phone raised its send resolution to 960x540 and then 1280x720, the received rate fell to 3.6-7 fps at about 2 Mbit/s, with jitter of 96-158 ms.
+
+The link was clean throughout:
+- rtt 7-23 ms, bandwidth estimate about 4.5 Mbit/s;
+- zero packet loss, zero PLI and zero dropped frames.
+
+The desktop was not the bottleneck:
+- the `CALL_RENDER` `in=` rate equals the decode rate, with `dropped=0`;
+- decoding took 10-16 ms per frame.
+
+### Root cause
+
+SUSPECTED on the phone side: its camera, its encoder CPU, or its adaptation logic is delivering few frames. The desktop's sink and decoder are fast enough. Resolution going up while fps goes down also contradicts the phone's `MAINTAIN_FRAMERATE` preference.
+
+This is not proven, for two reasons:
+- The desktop diagnostics take fps only from `framesDecoded` (`CallDiagnostics.kt:60`) and never log `framesReceived`.
+- The phone's log for this call was not supplied.
+
+### Proposed fix
+
+1. Add `framesReceived` (received fps) to the `vin` diagnostics.
+2. Capture both devices' logs during one call, and read the phone's `vout ... fps limit=` and `cam` fps lines.
+3. Fix whichever side is limiting.
+
+### Verification
+
+Not done. Proposed device check `CALLLOG-01`.
+
+### Status
+
+OPEN.

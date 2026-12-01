@@ -9453,3 +9453,48 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Pass:** The blur is bounded to the header/composer strip, an idle settled chat performs zero redundant captures, the effect instance is reused for unchanged bounds, contrast still passes, and the API 31/32 path falls back cleanly.
 - **Source:** T9, ADR-380 (deferred: no verified AGSL dependency; backdrop capture needs device validation).
 - **Status:** BLOCKED.
+
+## 2026-12-01 — Desktop video call log review
+
+Source: `docs/audit/2026-12-01-desktop-video-call-log-review.md` (ERROR-1092..1099). Nothing was fixed in code; these
+checks capture evidence and verify the future fixes.
+
+### CALLLOG-01 - Classify the low incoming video frame rate
+
+- **Setup:** Windows desktop and the Android phone on the same Wi-Fi; logs captured on **both** devices from before the call starts.
+- **Steps:** Place a 1:1 video call for 60 s; hold the phone still, then move it; note when the phone switches to 540p/720p.
+- **Pass:** The cause of the 4-7 fps incoming video is named as phone-side (camera/encoder output rate on the phone log) or desktop-side (frames received vs decoded vs drawn), with the log lines quoted. After a fix, incoming video stays at or above 20 fps on a clean LAN.
+- **Source:** ERROR-1099; audit §3.2.
+- **Status:** TODO.
+
+### CALLLOG-02 - Per-process CPU and GPU during a 1:1 video call
+
+- **Setup:** Windows desktop, Task Manager Details tab with the CPU and GPU engine columns, call stats panel closed.
+- **Steps:** Record 60 s idle, then 60 s of a 1:1 video call; note the top processes and which GPU engine (3D, Video Decode, Video Encode, Copy) is busy.
+- **Pass:** A table of CPU % per process (Flash, camera service, audio service, DWM) and the busy GPU engine is recorded in `logs/experiments.md`, so the fixes target the real consumer.
+- **Source:** ERROR-1093; audit §4.1, §4.3.
+- **Status:** TODO.
+
+### CALLLOG-03 - Before/after measurement for each CPU/GPU fix
+
+- **Setup:** Same as CALLLOG-02; one build per fix (A-F in the audit §4.4).
+- **Steps:** Repeat CALLLOG-02 for each fix.
+- **Pass:** Each fix has its own EXP entry with before/after CPU and GPU numbers; a fix without a measured gain is not kept.
+- **Source:** ERROR-1093; audit §4.4.
+- **Status:** TODO.
+
+### CALLLOG-04 - No virtual-adapter ICE candidates
+
+- **Setup:** Windows desktop with the VirtualBox and Hyper-V adapters enabled.
+- **Steps:** Place a 1:1 video call.
+- **Pass:** No `error 10051` / "Failed to send STUN ping" lines for the 192.168.56.x or 172.x virtual adapters; the signalled candidates contain no virtual-adapter addresses.
+- **Source:** ERROR-1094; audit §2.1.
+- **Status:** TODO.
+
+### CALLLOG-05 - A/V drift shows a plausible value
+
+- **Setup:** Any 1:1 video call after the ERROR-1092 unit fix.
+- **Steps:** Read the `CALL_DIAG ... avDrift=` values for 60 s.
+- **Pass:** `avDrift` stays in double-digit to low three-digit milliseconds, never six or seven digits.
+- **Source:** ERROR-1092; audit §3.1.
+- **Status:** TODO.
