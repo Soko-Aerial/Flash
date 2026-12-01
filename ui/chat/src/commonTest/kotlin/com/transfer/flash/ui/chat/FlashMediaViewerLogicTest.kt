@@ -205,6 +205,8 @@ class FlashMediaViewerLogicTest {
                 ),
                 senderName = "Ben",
                 timeLabel = "10:05 AM",
+                // ERROR-1072: a rotation must not turn an arriving page into a plain-file page.
+                arriving = true,
             ),
         )
         val scope = androidx.compose.runtime.saveable.SaverScope { true }

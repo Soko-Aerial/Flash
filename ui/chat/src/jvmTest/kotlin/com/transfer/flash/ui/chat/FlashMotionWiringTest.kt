@@ -39,10 +39,16 @@ class FlashMotionWiringTest {
         assertTrue(screen.contains("originBounds = pendingViewerOrigin"))
         assertTrue(screen.contains("onImageBounds = { messageId, bounds -> mediaTileBounds[messageId] = bounds }"))
         assertTrue(viewer.contains("originBounds: Rect? = null"))
-        assertTrue(viewer.contains("FlashHeroTransitionMath.transform("))
-        assertTrue(viewer.contains("FlashHeroTransitionMath.enabled("))
-        // The close path must animate back before dismissing, not cut.
-        assertTrue(viewer.contains("heroProgress.animateTo(0f, motion.tweenFastSpec())"))
+        // Hero v2: the geometry, gates, release and return target are behaviour-tested in
+        // FlashMediaHeroMathTest; these lines only prove the viewer is wired to that math.
+        assertTrue(viewer.contains("FlashMediaHeroMath.fill("))
+        assertTrue(viewer.contains("FlashMediaHeroMath.enabled("))
+        assertTrue(viewer.contains("FlashMediaHeroMath.shouldDismiss("))
+        assertTrue(viewer.contains("FlashMediaHeroMath.visibleCloseTarget("))
+        // The close path must animate back before dismissing, not cut: a spring to 0, then onDismiss.
+        assertTrue(Regex("""heroProgress\.animateTo\(\s*targetValue = 0f,\s*animationSpec = motion\.springDefaultSpec\(\)""").containsMatchIn(viewer))
+        // The dismiss returns to the tile of the page being shown, not the opening tile.
+        assertTrue(screen.contains("originBoundsFor = { page -> mediaViewerTileIds.getOrNull(page)?.let { mediaTileBounds[it] } }"))
     }
 
     @Test
