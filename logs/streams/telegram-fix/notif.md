@@ -274,4 +274,24 @@ ignore it (androidx.core 1.10.1). `VISIBILITY_PRIVATE` + `setPublicVersion` gove
 
 ## Gradle
 
-GRADLE_RESULTS_PLACEHOLDER
+**Verification: not run, owed.** The owner stopped all Gradle builds partway through this stream.
+
+What did run, through the lock (`toolslash-gradle.cmd`, `FLASH_JDK` set to the JBR 21 under
+`E:\AndroidDev\Gradle\jdks`, because the lock script's default `~/.gradle/jdks` path no longer exists on
+this PC):
+
+- `:app:testDebugUnitTest --tests com.transfer.flash.notifications.* :core:messaging:jvmTest --tests
+  *RealFlashChatRepositoryRestartRealDbTest* :desktop:compileKotlinJvm`, stopped by the owner's instruction
+  before it finished. Partial evidence: `:core:messaging:compileKotlinJvm`, `:ui:chat:compileKotlinJvm` and
+  `:core:engine:compileKotlinJvm` passed, so the messaging main code compiles. `:core:messaging:compileTestKotlinJvm`
+  FAILED with 5 errors at `RealFlashChatRepositoryRestartRealDbTest.kt:244-246`: the new `sink` parameter of
+  `notificationTestRepository` came after `transaction`, so an existing trailing lambda bound to `sink`. Fixed by
+  moving `sink` before `transaction`. The fix is **not recompiled**. `:app` was never compiled and no test ran.
+- An earlier attempt failed before the build started (`JBR 21 not found`, the lock script's default path).
+
+Owed (run in this order through the lock):
+1. `:core:messaging:jvmTest --tests *RealFlashChatRepositoryRestartRealDbTest* :core:messaging:testAndroidHostTest`
+2. `:app:compileDebugKotlin :app:testDebugUnitTest --tests com.transfer.flash.notifications.*`. Expected risks:
+   `NotificationCompat.Action.Builder.setAuthenticationRequired` and `Action.isAuthenticationRequired` in
+   androidx.core 1.10.1, `NotificationCompat.getPeople`, and the `Person` key/name types in `transcriptOf`.
+3. `:desktop:compileKotlinJvm :app:lintDebug`, then the full `:core:messaging:jvmTest`.

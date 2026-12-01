@@ -402,8 +402,8 @@ class RealFlashChatRepositoryRestartRealDbTest {
     private fun notificationTestRepository(
         db: FlashDatabase,
         scope: CoroutineScope,
-        transaction: suspend (block: suspend () -> Unit) -> Unit = { db.runInWriteTransaction(it) },
         sink: MessageTransportSink? = null,
+        transaction: suspend (block: suspend () -> Unit) -> Unit = { db.runInWriteTransaction(it) },
     ): RealFlashChatRepository = RealFlashChatRepository(
         localDeviceId = "self-device",
         localDisplayName = "Self",
