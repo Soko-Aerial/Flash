@@ -2016,6 +2016,16 @@ public class DesktopEngine(
                 onRequestOrgSync = { reason, force -> orgSnapshotCoordinator.requestSync(reason, force) },
             )
             hubRosterChat = chatImpl
+            // Fix 5 (2026-12-01): drop per-chat accents of chats deleted since the last start. One read
+            // of every conversation row (archived included); a no-op leaves the settings file alone.
+            scope.launch {
+                val ids = runCatching {
+                    db.conversationDao().observeAll().first().mapTo(HashSet()) { it.id }
+                }.getOrNull() ?: return@launch
+                val current = _settings.value.chatAccents
+                val pruned = com.transfer.flash.ui.chat.FlashChatAccentCodec.retainOnly(current, ids)
+                if (pruned !== current) updateSettings { it.copy(chatAccents = com.transfer.flash.ui.chat.FlashChatAccentCodec.retainOnly(it.chatAccents, ids)) }
+            }
             // ADR-216: a 1:1 file for a peer with no direct path goes sealed through the hub; the engine keeps its
             // state under the state directory, and finished files land in the receive folder like any other.
             chatImpl?.let { c ->

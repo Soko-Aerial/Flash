@@ -16,7 +16,8 @@ class FlashChatAccentCodecTest {
     fun `a map round trips through encode and decode`() {
         val stored = FlashChatAccentCodec.encode(mapOf("peer-1" to teal, "group-2" to violet))
         assertEquals(mapOf("peer-1" to teal, "group-2" to violet), FlashChatAccentCodec.decode(stored))
-        assertTrue(stored.startsWith("group-2="), "encode must be sorted for a stable stored value: $stored")
+        // 2026-12-01 (fix 5): insertion order is kept, oldest first, so eviction can find the oldest.
+        assertTrue(stored.startsWith("peer-1="), "encode keeps recency order: $stored")
     }
 
     @Test
@@ -109,5 +110,63 @@ class FlashChatAccentCodecTest {
         val stored = FlashChatAccentCodec.encode(mapOf("peer-1" to Color(0x800D9488)))
         assertEquals("#0D9488", stored.substringAfter('='))
         assertEquals(teal, FlashChatAccentCodec.decode(stored)["peer-1"])
+    }
+
+    @Test
+    fun `eviction drops the least recently set entry, not the smallest id`() {
+        var stored = ""
+        // "zzz" is set first, so it is the oldest even though it sorts last.
+        stored = FlashChatAccentCodec.with(stored, "zzz-oldest", teal)
+        for (index in 1 until FlashChatAccentCodec.MAX_ENTRIES) {
+            stored = FlashChatAccentCodec.with(stored, "aaa-${index.toString().padStart(3, '0')}", teal)
+        }
+        val updated = FlashChatAccentCodec.with(stored, "mmm-new", violet)
+        val decoded = FlashChatAccentCodec.decode(updated)
+        assertEquals(FlashChatAccentCodec.MAX_ENTRIES, decoded.size)
+        assertNull(decoded["zzz-oldest"], "the oldest entry is evicted")
+        assertEquals(teal, decoded["aaa-001"], "a lexicographically small but newer id survives")
+        assertEquals(violet, decoded["mmm-new"])
+    }
+
+    @Test
+    fun `re-setting an accent makes it the most recent`() {
+        var stored = ""
+        for (index in 0 until FlashChatAccentCodec.MAX_ENTRIES) {
+            stored = FlashChatAccentCodec.with(stored, "id-$index", teal)
+        }
+        stored = FlashChatAccentCodec.with(stored, "id-0", violet) // touch the oldest
+        val decoded = FlashChatAccentCodec.decode(FlashChatAccentCodec.with(stored, "id-new", teal))
+        assertEquals(violet, decoded["id-0"], "a re-set entry is no longer the oldest")
+        assertNull(decoded["id-1"])
+    }
+
+    @Test
+    fun `the byte budget fits the entry cap of long ids and never drops the new entry`() {
+        var stored = ""
+        for (index in 0 until FlashChatAccentCodec.MAX_ENTRIES) {
+            val longId = "g-" + index.toString().padStart(62, '0') // 64-character group id
+            stored = FlashChatAccentCodec.with(stored, longId, teal)
+        }
+        assertTrue(stored.length <= FlashChatAccentCodec.MAX_BYTES, "length ${stored.length}")
+        assertEquals(FlashChatAccentCodec.MAX_ENTRIES, FlashChatAccentCodec.decode(stored).size)
+
+        // Ids far longer than realistic: the budget evicts old entries, the newest is still stored.
+        var huge = ""
+        repeat(60) { index -> huge = FlashChatAccentCodec.with(huge, "x".repeat(400) + index, teal) }
+        val decoded = FlashChatAccentCodec.decode(huge)
+        assertTrue(huge.length <= FlashChatAccentCodec.MAX_BYTES)
+        assertEquals(teal, decoded["x".repeat(400) + 59], "the newest long id must survive the budget")
+        assertNull(decoded["x".repeat(400) + 0])
+    }
+
+    @Test
+    fun `retainOnly prunes deleted chats and is a no-op otherwise`() {
+        val stored = FlashChatAccentCodec.encode(mapOf("peer-1" to teal, "gone" to violet, "group-2" to violet))
+        val pruned = FlashChatAccentCodec.retainOnly(stored, setOf("peer-1", "group-2", "unrelated"))
+        assertEquals(mapOf("peer-1" to teal, "group-2" to violet), FlashChatAccentCodec.decode(pruned))
+        assertTrue(pruned.startsWith("peer-1="), "pruning keeps recency order")
+        val same = FlashChatAccentCodec.retainOnly(pruned, setOf("peer-1", "group-2"))
+        assertTrue(same === pruned, "nothing to drop returns the same value so a host can skip the write")
+        assertEquals("", FlashChatAccentCodec.retainOnly(stored, emptySet()))
     }
 }
