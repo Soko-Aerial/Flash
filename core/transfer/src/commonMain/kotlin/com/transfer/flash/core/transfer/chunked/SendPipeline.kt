@@ -177,7 +177,7 @@ internal class SendPipeline(
 
                     // A confirmed tail is needed only when the whole-file digest guard is live.
                     // Complete the iterator in that case so the skipped tail is also verified.
-                    if (index < plan.totalChunks || startIndex == 0) {
+                    if (index < plan.totalChunks || stream.digestGuardLive) {
                         stream.skipTo(index)
                         if (index == plan.totalChunks) check(!stream.hasNext())
                     }

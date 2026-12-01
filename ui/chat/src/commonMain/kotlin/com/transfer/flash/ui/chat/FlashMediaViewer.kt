@@ -2,6 +2,7 @@ package com.transfer.flash.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -60,15 +61,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -80,7 +87,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -102,6 +111,7 @@ import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.shims.FlashBackHandler
 import com.transfer.flash.ui.shims.FlashImageDecoder
 import com.transfer.flash.ui.shims.FlashProgressiveMedia
+import com.transfer.flash.ui.shims.FlashProgressiveSeekMath
 import com.transfer.flash.ui.shims.rememberFlashImageDecoder
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashMotion
@@ -124,6 +134,12 @@ data class FlashMediaViewerItem(
     val image: FlashImageAttachmentUi,
     val senderName: String,
     val timeLabel: String,
+    /**
+     * ERROR-1072 / TGFIX finding 3: the video is still being **received**. Its local file is
+     * pre-allocated and zero-filled, so this page never hands it to the plain player or the frame
+     * retriever: it waits (and re-probes) until the host confirms a progressive source.
+     */
+    val arriving: Boolean = false,
 )
 
 private data class FlashMediaDecodeState(
@@ -368,6 +384,12 @@ fun FlashMediaViewer(
      * is not ultra-low) the page opens from and closes back to that rect; otherwise it fades.
      */
     originBounds: Rect? = null,
+    /**
+     * TGFIX finding 10: the window bounds of page [Int]'s tile **now**, so a dismiss returns to the
+     * tile of the page being shown rather than the one that opened the viewer. Null (or a null
+     * answer) falls back to [originBounds] on the initial page and to the fade elsewhere.
+     */
+    originBoundsFor: ((Int) -> Rect?)? = null,
 ) {
     if (items.isEmpty()) return
 
@@ -425,28 +447,62 @@ fun FlashMediaViewer(
     // thread. Keyed on the page identity: a rotation-restored viewer holds the old partial path, so
     // the id-keyed lookup is tried first and resolves the transfer's current file.
     val videoStarted = playback?.started == true
+    val currentArriving = currentItem.arriving && currentItem.image.isVideo
     val progressiveSource by produceState<FlashProgressiveMedia?>(
         null,
         currentIndex,
         currentItem.image.id,
         videoSource,
         videoStarted,
+        currentArriving,
     ) {
-        value = if (videoStarted && videoSource != null) {
-            withContext(Dispatchers.IO) {
+        if (videoSource == null || !(videoStarted || currentArriving)) {
+            value = null
+            return@produceState
+        }
+        // An arriving page re-probes until the host says yes (ERROR-1072): a `NotYet` answer is
+        // null today and may be `Ready` once more of the file is in. A finished file is asked once.
+        while (true) {
+            val source = withContext(Dispatchers.IO) {
                 runCatching { progressiveForTransfer(currentItem.image.id) }.getOrNull()
                     ?: runCatching { progressiveFor(videoSource) }.getOrNull()
             }
-        } else {
-            null
+            if (source != null || !currentArriving) {
+                value = source
+                return@produceState
+            }
+            delay(ARRIVING_REPROBE_MS)
         }
     }
     DisposableEffect(progressiveSource) {
         onDispose { progressiveSource?.close() }
     }
     val progressiveActive = progressiveSource != null
+    // File actions act on the local path: never on a partial file, whether or not it streams yet.
+    val partialFile = progressiveActive || currentArriving
     LaunchedEffect(playback, progressiveActive) {
         playback?.progressive = progressiveActive
+    }
+    // Progressive scrubber: the verified layer and the buffering pill follow the received prefix.
+    // Polled off the main thread; a cached frontier makes each read O(1) (ERROR-1071).
+    LaunchedEffect(playback, progressiveSource) {
+        val target = playback ?: return@LaunchedEffect
+        val source = progressiveSource
+        if (source == null) {
+            target.readableFraction = -1f
+            target.receivedFraction = -1f
+            return@LaunchedEffect
+        }
+        while (true) {
+            val (contiguous, complete) = withContext(Dispatchers.IO) {
+                runCatching { source.contiguousBytes() to source.isComplete() }.getOrDefault(0L to false)
+            }
+            val total = source.totalBytes
+            target.readableFraction = if (complete) 1f else FlashProgressiveSeekMath.readableFraction(contiguous, total)
+            target.receivedFraction = if (complete || total <= 0L) 1f else (contiguous.toFloat() / total).coerceIn(0f, 1f)
+            if (complete) break
+            delay(PROGRESS_POLL_MS)
+        }
     }
 
     LaunchedEffect(currentIndex, currentItem.image.id, playback) {
@@ -491,15 +547,26 @@ fun FlashMediaViewer(
     // T8: shared-bounds hero. The tapped thumbnail's rect is captured by the grid; the pager starts
     // there and grows to the viewport. Disabled under reduced motion / ultra-low or with no rect, in
     // which case the ordinary fade plays.
-    val heroEnabled = FlashHeroTransitionMath.enabled(
+    // Hero v2 (media-viewer.md "Hero v2", ADR-382): one progress value drives a crop morph from the
+    // tile, springs open and closed, and is interruptible. Reduced motion, ultra-low and the
+    // minimal-chrome tier never run it and keep the host's quick fade.
+    val motionAllowed = FlashMediaHeroMath.enabled(
         reduceMotion = motion.reduceMotion,
         ultraLowUi = FlashTheme.ultraLowUi,
-        origin = originBounds,
+        minimalChrome = FlashTheme.minimalChrome,
+        origin = UnitRect,
     )
+    val heroEnabled = motionAllowed && FlashMediaHeroMath.enabled(false, false, false, originBounds)
     val heroProgress = remember { Animatable(if (heroEnabled) 0f else 1f) }
-    LaunchedEffect(heroEnabled) {
-        if (heroEnabled) heroProgress.animateTo(1f, motion.tweenNormalSpec())
-    }
+    // The viewer's own window position and size: tile rects arrive in window coordinates.
+    val viewerOrigin = remember { mutableStateOf(Offset.Zero) }
+    val viewerSize = remember { mutableStateOf(Size.Zero) }
+    // The rect (viewer coordinates) the morph currently runs from or to; null = no morph.
+    val heroRect = remember { mutableStateOf<Rect?>(null) }
+    val heroFrame = remember { FlashHeroFrame() }
+    val heroClip = remember { Path() }
+    val tileCornerPx = with(density) { FlashMediaHeroMath.TILE_CORNER_DP.dp.toPx() }
+    val heroOpenStarted = remember { booleanArrayOf(false) }
 
     // Dismiss drag distance in px; read only inside draw/graphicsLayer scopes so the
     // gesture never recomposes — it only redraws backdrop alpha + page transform.
@@ -509,16 +576,70 @@ fun FlashMediaViewer(
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
     }
+    val closing = remember { mutableStateOf(false) }
 
-    fun requestDismiss() {
-        val origin = originBounds
-        if (heroEnabled && origin != null) {
-            scope.launch {
-                heroProgress.animateTo(0f, motion.tweenFastSpec())
-                onDismiss()
-            }
-        } else {
+    /** The current page's tile, in viewer coordinates, if enough of it is on screen to fly to. */
+    fun closeTarget(): Rect? {
+        // Read live: this runs from gesture callbacks captured by a long-lived pointerInput.
+        val page = pagerState.currentPage
+        val window = originBoundsFor?.invoke(page)
+            ?: originBounds.takeIf { page == FlashMediaViewerMath.initialPage(initialIndex, pageCount) }
+            ?: return null
+        val origin = viewerOrigin.value
+        val local = FlashMediaHeroMath.toViewerSpace(window, origin.x, origin.y)
+        val size = viewerSize.value
+        return FlashMediaHeroMath.visibleCloseTarget(local, size.width, size.height)
+    }
+
+    fun requestDismiss(velocityY: Float = 0f) {
+        if (closing.value) return
+        closing.value = true
+        if (!motionAllowed) {
             scope.launch { onDismiss() }
+            return
+        }
+        val target = closeTarget()
+        val startDrag = dismissDragPx.value
+        scope.launch {
+            if (target != null) {
+                // Interrupts an open still in flight: the same Animatable retargets from where it is.
+                heroRect.value = target
+                launch {
+                    animate(startDrag, 0f, velocityY, motion.springDefaultSpec()) { value, _ ->
+                        dismissDragPx.value = value
+                    }
+                }
+                val distance = abs(target.center.y - viewerSize.value.height / 2f)
+                heroProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = motion.springDefaultSpec(),
+                    initialVelocity = FlashMediaHeroMath.closeProgressVelocity(velocityY, distance),
+                )
+            } else {
+                // No tile to return to: fly away in the drag direction and fade.
+                heroRect.value = null
+                val away = FlashMediaHeroMath.flingAwayTarget(startDrag, velocityY, viewerSize.value.height)
+                launch {
+                    animate(startDrag, away, velocityY, motion.tweenFastSpec()) { value, _ ->
+                        dismissDragPx.value = value
+                    }
+                }
+                heroProgress.animateTo(0f, motion.tweenFastSpec())
+            }
+            onDismiss()
+        }
+    }
+
+    fun settleDrag(velocityY: Float) {
+        val startDrag = dismissDragPx.value
+        if (!motionAllowed) {
+            dismissDragPx.value = 0f
+            return
+        }
+        scope.launch {
+            animate(startDrag, 0f, velocityY, motion.springSnappySpec()) { value, _ ->
+                dismissDragPx.value = value
+            }
         }
     }
 
@@ -565,11 +686,23 @@ fun FlashMediaViewer(
                     false
                 }
             }
+            .onGloballyPositioned { coordinates ->
+                viewerOrigin.value = coordinates.positionInWindow()
+                viewerSize.value = Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())
+                // The open morph needs the viewer's own origin, so it starts after the first layout.
+                if (heroEnabled && !heroOpenStarted[0]) {
+                    heroOpenStarted[0] = true
+                    val window = originBounds
+                    if (window != null) {
+                        heroRect.value = FlashMediaHeroMath.toViewerSpace(window, viewerOrigin.value.x, viewerOrigin.value.y)
+                    }
+                    scope.launch { heroProgress.animateTo(1f, motion.springDefaultSpec()) }
+                }
+            }
             .drawBehind {
                 drawRect(
-                    color = colors.mediaViewerBackdrop.copy(
-                        alpha = FlashMediaViewerMath.backdropAlpha(dismissDragPx.value / dismissThresholdPx),
-                    ),
+                    color = colors.mediaViewerBackdrop,
+                    alpha = FlashMediaHeroMath.scrimAlpha(heroProgress.value, dismissDragPx.value, dismissThresholdPx),
                 )
             },
     ) {
@@ -605,21 +738,49 @@ fun FlashMediaViewer(
                         }
                     }
                     .graphicsLayer {
-                        val progress = dismissDragPx.value / dismissThresholdPx
-                        val hero = if (heroEnabled && originBounds != null) {
-                            FlashHeroTransitionMath.transform(
-                                origin = originBounds,
-                                viewport = Size(size.width, size.height),
-                                progress = heroProgress.value,
+                        val drag = dismissDragPx.value
+                        val rect = heroRect.value.takeIf { pagerState.currentPage == page }
+                        if (rect != null) {
+                            FlashMediaHeroMath.fill(
+                                heroFrame, rect, size.width, size.height,
+                                item.image.width, item.image.height, heroProgress.value, tileCornerPx,
                             )
                         } else {
-                            FlashHeroTransform.Identity
+                            heroFrame.setIdentity(size.width, size.height)
                         }
-                        scaleX = FlashMediaViewerMath.dismissPageScale(progress) * hero.scale
-                        scaleY = FlashMediaViewerMath.dismissPageScale(progress) * hero.scale
-                        translationX = hero.translationX
-                        translationY = dismissDragPx.value * 0.5f + hero.translationY
+                        val dragScale = if (motionAllowed) FlashMediaHeroMath.dragScale(drag, dismissThresholdPx) else 1f
+                        scaleX = heroFrame.scale * dragScale
+                        scaleY = heroFrame.scale * dragScale
+                        translationX = heroFrame.translationX
+                        translationY = heroFrame.translationY + drag
+                        // Without a morph the page fades with the close (fling away).
+                        alpha = if (rect == null && closing.value) heroProgress.value.coerceIn(0f, 1f) else 1f
                         transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
+                    .drawWithContent {
+                        val rect = heroRect.value.takeIf { pagerState.currentPage == page }
+                        if (rect == null) {
+                            drawContent()
+                            return@drawWithContent
+                        }
+                        FlashMediaHeroMath.fill(
+                            heroFrame, rect, size.width, size.height,
+                            item.image.width, item.image.height, heroProgress.value, tileCornerPx,
+                        )
+                        if (!heroFrame.clipping) {
+                            drawContent()
+                            return@drawWithContent
+                        }
+                        val left = (size.width - heroFrame.clipWidth) / 2f
+                        val top = (size.height - heroFrame.clipHeight) / 2f
+                        heroClip.reset()
+                        heroClip.addRoundRect(
+                            RoundRect(
+                                left, top, left + heroFrame.clipWidth, top + heroFrame.clipHeight,
+                                CornerRadius(heroFrame.cornerRadius),
+                            ),
+                        )
+                        clipPath(heroClip) { this@drawWithContent.drawContent() }
                     },
             ) {
                 FlashMediaPage(
@@ -628,12 +789,11 @@ fun FlashMediaViewer(
                     playback = playback.takeIf { currentIndex == page },
                     onToggleChrome = { chromeVisible = !chromeVisible },
                     onDismissDrag = { dragY -> dismissDragPx.value = dragY },
-                    onDismissSettle = { dismissDragPx.value = 0f },
-                    onDismissConfirm = {
-                        dismissDragPx.value = 0f
-                        requestDismiss()
-                    },
+                    onDismissSettle = { velocityY -> settleDrag(velocityY) },
+                    onDismissConfirm = { velocityY -> requestDismiss(velocityY) },
+                    dismissThresholdPx = dismissThresholdPx,
                     progressive = progressiveSource.takeIf { currentIndex == page },
+                    arriving = item.arriving && item.image.isVideo,
                 )
             }
         }
@@ -642,7 +802,9 @@ fun FlashMediaViewer(
             visible = chromeEffective,
             enter = fadeIn(motion.tweenNormalSpec()),
             exit = fadeOut(motion.tweenFastSpec()),
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier.align(Alignment.TopCenter).graphicsLayer {
+                alpha = FlashMediaHeroMath.chromeAlpha(heroProgress.value, dismissDragPx.value, dismissThresholdPx)
+            },
         ) {
             Row(
                 modifier = Modifier
@@ -656,7 +818,7 @@ fun FlashMediaViewer(
                     icon = FlashIcons.Close,
                     tint = colors.mediaViewerChromeText,
                     contentDescription = FlashIcons.Close.contentDescription,
-                    onClick = ::requestDismiss,
+                    onClick = { requestDismiss() },
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 if (pageCount > 1) {
@@ -740,7 +902,7 @@ fun FlashMediaViewer(
         // stall), but its Save/Share/Forward row is suppressed: those handlers act on the partial
         // path, which is a pre-allocated, zero-filled file.
         val dockVisible = chromeEffective &&
-            ((showActions && FlashMediaViewerMath.allowFileActions(progressiveActive)) ||
+            ((showActions && FlashMediaViewerMath.allowFileActions(partialFile)) ||
                 (playback?.started == true && (playbackError == null || progressiveActive)))
         val dockGap = with(density) { FlashSpacing.space12.roundToPx() }
         var dockHeight by remember { mutableIntStateOf(0) }
@@ -760,7 +922,7 @@ fun FlashMediaViewer(
                 message = playbackError,
                 // Opening a partial file in the system player shows zeros (or fails); a progressive
                 // page's recovery is the scrubber, not an external hand-off.
-                onOpenExternally = if (FlashMediaViewerMath.allowFileActions(progressiveActive)) {
+                onOpenExternally = if (FlashMediaViewerMath.allowFileActions(partialFile)) {
                     onPlayVideo?.let { opener -> { opener(currentIndex) } }
                 } else {
                     null
@@ -779,11 +941,46 @@ fun FlashMediaViewer(
             }
         }
 
+        // A calm pill while a progressive page waits for bytes; delayed so a short stall never flickers.
+        var showReceivingPill by remember(playback) { mutableStateOf(false) }
+        val waitingForBytes = playback != null && playback.progressive && playback.started &&
+            playback.playing && playback.buffering
+        LaunchedEffect(waitingForBytes) {
+            if (waitingForBytes) {
+                delay(FlashVideoPlayerMath.BUFFERING_PILL_DELAY_MS)
+                showReceivingPill = true
+            } else {
+                showReceivingPill = false
+            }
+        }
+        val receivingLabel = playback?.let { FlashVideoPlayerMath.receivingLabel(it.receivedFraction) }
+        AnimatedVisibility(
+            visible = showReceivingPill && receivingLabel != null,
+            enter = fadeIn(motion.tweenNormalSpec()),
+            exit = fadeOut(motion.tweenFastSpec()),
+            modifier = Modifier.align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = FlashDimensions.minTouchTarget + FlashSpacing.space16),
+        ) {
+            FlashText(
+                text = receivingLabel.orEmpty(),
+                style = FlashTheme.typography.metadataEmphasis,
+                color = colors.mediaViewerChromeText,
+                modifier = Modifier.mediaGlass(CircleShape)
+                    .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space8)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+
         AnimatedVisibility(
             visible = dockVisible,
             enter = fadeIn(motion.tweenNormalSpec()),
             exit = fadeOut(motion.tweenFastSpec()),
-            modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height },
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .onSizeChanged { dockHeight = it.height }
+                .graphicsLayer {
+                    alpha = FlashMediaHeroMath.chromeAlpha(heroProgress.value, dismissDragPx.value, dismissThresholdPx)
+                },
         ) {
             Column(
                 modifier = Modifier
@@ -825,7 +1022,7 @@ fun FlashMediaViewer(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (showActions && FlashMediaViewerMath.allowFileActions(progressiveActive)) {
+                if (showActions && FlashMediaViewerMath.allowFileActions(partialFile)) {
                     val windowWidthPx = LocalWindowInfo.current.containerSize.width
                     var actionsRowWidthPx by remember { mutableIntStateOf(0) }
                     val effectiveRowWidthDp = with(density) {
@@ -879,6 +1076,33 @@ fun FlashMediaViewer(
     }
 }
 
+/** How often the progressive scrubber re-reads the verified prefix. */
+private const val PROGRESS_POLL_MS = 250L
+
+/** Re-probe cadence for a page whose video is still arriving (ERROR-1072). */
+private const val ARRIVING_REPROBE_MS = 750L
+
+/** A non-empty rect used to ask [FlashMediaHeroMath.enabled] about the motion gates alone. */
+private val UnitRect = Rect(0f, 0f, 1f, 1f)
+
+/**
+ * The calm waiting state of a video that is still arriving and cannot stream yet (ERROR-1072):
+ * no player, no frame retriever, only a sentence. It turns into playback by itself when the
+ * viewer's re-probe gets a positive answer.
+ */
+@Composable
+private fun FlashMediaArrivingState(modifier: Modifier = Modifier) {
+    FlashText(
+        text = "Waiting for the start of the video",
+        style = FlashTheme.typography.metadataEmphasis,
+        color = FlashTheme.colors.mediaViewerChromeText.copy(alpha = ChromeTextAlpha),
+        modifier = modifier
+            .mediaGlass(CircleShape)
+            .padding(horizontal = FlashSpacing.space16, vertical = FlashSpacing.space12)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
 /** Constant white-92 chrome text alpha over the always-dark backdrop (media-viewer.md). */
 private const val ChromeTextAlpha = 0.92f
 
@@ -894,14 +1118,17 @@ private fun FlashMediaPage(
     playback: FlashVideoPlayback?,
     onToggleChrome: () -> Unit,
     onDismissDrag: (Float) -> Unit,
-    onDismissSettle: () -> Unit,
-    onDismissConfirm: () -> Unit,
+    onDismissSettle: (velocityY: Float) -> Unit,
+    onDismissConfirm: (velocityY: Float) -> Unit,
+    dismissThresholdPx: Float,
     /**
      * Task 4: the chunk-aware source for this page, owned by the viewer. Non-null means the page is
      * playing a file that is still arriving: the ordinary poster decode is skipped (a partial file
      * has no usable frame index) and the source's own path is the one the player opens.
      */
     progressive: FlashProgressiveMedia?,
+    /** ERROR-1072: a video still being received; never decoded or played as a plain file. */
+    arriving: Boolean = false,
 ) {
     val imageDecoder = rememberFlashImageDecoder()
     val motion = FlashTheme.motion
@@ -943,8 +1170,9 @@ private fun FlashMediaPage(
         minimalChrome,
         ultraLowUi,
         progressive != null,
+        arriving,
     ) {
-        if (progressive != null) {
+        if (progressive != null || arriving) {
             // No MediaMetadataRetriever on a zero-filled partial file: it either fails or returns a
             // black frame, and the player's own first frame is the poster from here on.
             return@produceState
@@ -1015,7 +1243,6 @@ private fun FlashMediaPage(
             // Claim-policy gesture scope (see docs/ui/media-viewer.md §Gesture specification).
             .pointerInput(Unit) {
                 val viewport = Size(size.width.toFloat(), size.height.toFloat())
-                val dismissThreshold = FlashMediaViewerMath.DISMISS_DISTANCE_DP.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var totalDx = 0f
@@ -1086,7 +1313,7 @@ private fun FlashMediaPage(
                                 change.consume()
                             }
                             claimedDismiss -> {
-                                onDismissDrag(max(0f, totalDy))
+                                onDismissDrag(totalDy)
                                 change.consume()
                             }
                         }
@@ -1097,12 +1324,11 @@ private fun FlashMediaPage(
                         claimedPan || claimedPinch -> scope.launch { zoomState.settle(viewport, motion) }
                         claimedDismiss -> {
                             val velocity = velocityTracker.calculateVelocity().y
-                            if (FlashMediaViewerMath.shouldDismissByDistance(totalDy, dismissThreshold) ||
-                                FlashMediaViewerMath.shouldDismissByVelocity(velocity)
-                            ) {
-                                onDismissConfirm()
+                            // Velocity aware in both directions; a flick back toward the centre settles.
+                            if (FlashMediaHeroMath.shouldDismiss(totalDy, velocity, dismissThresholdPx)) {
+                                onDismissConfirm(velocity)
                             } else {
-                                onDismissSettle()
+                                onDismissSettle(velocity)
                             }
                         }
                     }
@@ -1122,11 +1348,14 @@ private fun FlashMediaPage(
             Box(Modifier.fillMaxSize().background(FlashTheme.colors.mediaViewerBackdrop.copy(alpha = 0.8f)))
         }
 
-        if (playback?.started == true && playbackUri != null && (playback.error == null || progressive != null)) {
+        if (playback?.started == true && playbackUri != null && (!arriving || progressive != null) &&
+            (playback.error == null || progressive != null)
+        ) {
             FlashMediaVideoSurface(playbackUri, playback, Modifier.fillMaxSize(), progressiveMedia = progressive)
         }
 
         when {
+            arriving && progressive == null -> FlashMediaArrivingState(Modifier.align(Alignment.Center))
             playback?.firstFrame == true && playback.error == null -> Unit
             result.bitmap != null -> {
                 Image(
@@ -1276,9 +1505,12 @@ private fun FlashMediaViewerPreview() {
     }
 }
 
+/** Saved values per viewer item; 12 since the `arriving` flag (TGFIX finding 3). */
+private const val VIEWER_ITEM_STRIDE = 12
+
 internal val FlashMediaViewerItemsSaver = listSaver<List<FlashMediaViewerItem>, Any?>(
     save = { items ->
-        buildList(items.size * 11) {
+        buildList(items.size * VIEWER_ITEM_STRIDE) {
             for (item in items) {
                 val img = item.image
                 add(img.id)
@@ -1292,11 +1524,12 @@ internal val FlashMediaViewerItemsSaver = listSaver<List<FlashMediaViewerItem>, 
                 add(img.isVideo)
                 add(item.senderName)
                 add(item.timeLabel)
+                add(item.arriving)
             }
         }
     },
     restore = { raw ->
-        val stride = 11
+        val stride = VIEWER_ITEM_STRIDE
         val count = raw.size / stride
         List(count) { i ->
             val offset = i * stride
@@ -1314,6 +1547,7 @@ internal val FlashMediaViewerItemsSaver = listSaver<List<FlashMediaViewerItem>, 
                 ),
                 senderName = raw[offset + 9] as? String ?: "",
                 timeLabel = raw[offset + 10] as? String ?: "",
+                arriving = raw[offset + 11] as? Boolean ?: false,
             )
         }
     },

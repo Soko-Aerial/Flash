@@ -2,6 +2,8 @@ package com.transfer.flash.ui.chat
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -601,6 +603,9 @@ fun FlashConversationScreen(
     // T8: the tapped tile's window bounds, keyed by message id, and the one the open viewer uses.
     val mediaTileBounds = remember { mutableMapOf<String, Rect>() }
     var pendingViewerOrigin by remember { mutableStateOf<Rect?>(null) }
+    // TGFIX finding 10: the tile (message) id of each viewer page, so a dismiss returns to the tile
+    // of the page being shown. A multi-image message has one id for all its tiles.
+    var mediaViewerTileIds by remember { mutableStateOf<List<String>>(emptyList()) }
     // T8: send morph and reaction flight geometry, all measured rather than guessed.
     var composerBounds by remember { mutableStateOf<Rect?>(null) }
     val rowBounds = remember { mutableMapOf<String, Rect>() }
@@ -632,7 +637,10 @@ fun FlashConversationScreen(
     }
     // Task 4: one place that opens the viewer on a video card, so the plain tap and the
     // progressive-probe tap cannot build different items.
-    val openVideoViewer: (FlashFileAttachmentUi) -> Unit = { file ->
+    val openVideoViewer: (FlashFileAttachmentUi, Boolean) -> Unit = { file, isMine ->
+        // A file card has no measured tile, and an older image's origin must not leak into it.
+        pendingViewerOrigin = null
+        mediaViewerTileIds = emptyList()
         mediaViewerItems = listOf(
             FlashMediaViewerItem(
                 image = FlashImageAttachmentUi(
@@ -644,6 +652,8 @@ fun FlashConversationScreen(
                 ),
                 senderName = file.name,
                 timeLabel = "",
+                // ERROR-1072: a receive in progress is never handed to the plain player.
+                arriving = !isMine && file.transferStatus == FlashFileTransferStatus.Transferring,
             ),
         )
         mediaViewerStartIndex = 0
@@ -1391,6 +1401,7 @@ fun FlashConversationScreen(
                             )
                         }
                         mediaViewerStartIndex = index
+                        mediaViewerTileIds = List(msg.images.size) { msg.id }
                         // T8: open from the tile that was tapped, when its bounds are known.
                         pendingViewerOrigin = mediaTileBounds[msg.id]
                         mediaViewerVisible = true
@@ -1412,20 +1423,21 @@ fun FlashConversationScreen(
                     if (index in items.indices) {
                         mediaViewerItems = items
                         mediaViewerStartIndex = index
+                        mediaViewerTileIds = members.filter { it.images.isNotEmpty() }.map { it.id }
                         // T8: the album member whose tile was tapped.
                         pendingViewerOrigin = members.getOrNull(index)?.let { mediaTileBounds[it.id] }
                         mediaViewerVisible = true
                     }
                 },
                 onAlbumLongPress = { message -> focusedMessage = message },
-                onFileClick = { _, file ->
+                onFileClick = { msg, file ->
                     // What a tap does is decided in flashFileTapAction (failed -> retry, offer -> download,
                     // downloaded video -> in-app viewer, downloaded file -> external viewer). An in-progress
                     // receive is different: its destination is pre-allocated and zero-filled, so the host must
                     // confirm a chunk-aware source first (on Dispatchers.IO — it opens a file and probes the
                     // MP4 boxes) before the viewer may open. Without that confirmation the card stays
                     // Download-Only and the plain player never touches the zeros.
-                    if (flashFileNeedsProgressiveProbe(file)) {
+                    if (flashFileNeedsProgressiveProbe(file, isMine = msg.isMine)) {
                         val probeUri = file.localUri
                         coroutineScope.launch {
                             val source = withContext(Dispatchers.IO) {
@@ -1439,18 +1451,19 @@ fun FlashConversationScreen(
                             // reference when the page actually plays, so this one is released now.
                             source?.close()
                             if (flashFileTapAction(file, progressiveReady = ready) == FlashFileTapAction.PlayVideo) {
-                                openVideoViewer(file)
+                                openVideoViewer(file, msg.isMine)
                             } else if (!ready) {
-                                showMessage("Video is still downloading")
+                                showMessage(flashFileArrivingFeedback(file) ?: "Video is still downloading")
                             }
                         }
                     } else {
-                        when (flashFileTapAction(file)) {
+                        when (flashFileTapAction(file, isMine = msg.isMine)) {
                             FlashFileTapAction.Resume -> onResumeTransfer(file.id)
                             FlashFileTapAction.Accept -> onAcceptOffer(file.id)
-                            FlashFileTapAction.PlayVideo -> openVideoViewer(file)
+                            FlashFileTapAction.PlayVideo -> openVideoViewer(file, msg.isMine)
                             FlashFileTapAction.Open -> onOpenAttachment(file.localUri, file.mimeType, file.name)
-                            FlashFileTapAction.Nothing -> Unit
+                            FlashFileTapAction.Nothing ->
+                                flashFileArrivingFeedback(file, isMine = msg.isMine)?.let { showMessage(it) }
                         }
                     }
                 },
@@ -2182,10 +2195,14 @@ fun FlashConversationScreen(
     // UI-018 Full-screen media viewer overlay.
     // Items intentionally persist after dismissal so the exit animation fades out real content;
     // they are replaced on next open and only composed while the overlay is visible/leaving.
+    // Hero v2: when the viewer may morph it animates itself (open from the tile, close back to it
+    // or fly away), so the host adds no scale of its own; reduced motion and the low tiers keep the
+    // quick fade (media-viewer.md "Hero v2").
+    val viewerSelfAnimates = !motion.reduceMotion && !ultraLowUi && !FlashTheme.minimalChrome
     AnimatedVisibility(
         visible = mediaViewerVisible,
-        enter = motion.mediaOpenEnter(),
-        exit = motion.mediaOpenExit(),
+        enter = if (viewerSelfAnimates && pendingViewerOrigin != null) EnterTransition.None else motion.mediaOpenEnter(),
+        exit = if (viewerSelfAnimates) ExitTransition.None else motion.mediaOpenExit(),
     ) {
         if (mediaViewerItems.isNotEmpty()) {
             FlashMediaViewer(
@@ -2195,6 +2212,7 @@ fun FlashConversationScreen(
                 progressiveFor = progressiveFor,
                 progressiveForTransfer = progressiveForTransfer,
                 originBounds = pendingViewerOrigin,
+                originBoundsFor = { page -> mediaViewerTileIds.getOrNull(page)?.let { mediaTileBounds[it] } },
                 onDismiss = {
                     mediaViewerVisible = false
                     pendingViewerOrigin = null

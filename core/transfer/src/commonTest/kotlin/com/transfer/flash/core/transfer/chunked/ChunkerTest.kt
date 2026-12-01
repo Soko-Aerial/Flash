@@ -8,6 +8,7 @@ import okio.Source
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -276,6 +277,54 @@ class ChunkerTest {
         }
         // One refusal at open time is enough: the stream does not ask again for the hole.
         assertEquals(1, source.openAtCalls)
+    }
+
+    @Test
+    fun `a refused seek keeps the whole-file digest guard live over the prefix`() {
+        // ERROR-1074: the fallback used to skip the confirmed prefix unhashed, so a source whose
+        // prefix changed after the hash pass was sent as if nothing had happened.
+        val original = ByteArray(4 * chunkSize) { (it % 211).toByte() }
+        val digestOfOriginal = Sha256.digestHex(original)
+        val changedPrefix = original.copyOf().also { it[3] = (it[3] + 1).toByte() }
+        val source = CountingSeekableSource(changedPrefix, refuseSeek = true)
+        val meta = meta(original.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+
+        val stream = chunker.openChunkStream(source, meta, plan, expectFileSha256Hex = digestOfOriginal, startIndex = 2)
+        assertTrue(stream.digestGuardLive, "the fallback must hash from byte 0")
+        val failure = assertFailsWith<IllegalStateException> {
+            stream.use { while (it.hasNext()) ChunkBufferPool.release(it.next().data) }
+        }
+        assertTrue(failure.message.orEmpty().contains("whole-file digest changed"))
+        assertEquals(1, source.openAtCalls)
+    }
+
+    @Test
+    fun `a refused seek with an unchanged source still labels and completes correctly`() {
+        val data = ByteArray(4 * chunkSize + 9) { (it % 223).toByte() }
+        val source = CountingSeekableSource(data, refuseSeek = true)
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+
+        chunker.openChunkStream(source, meta, plan, expectFileSha256Hex = Sha256.digestHex(data), startIndex = 2).use { stream ->
+            val indexes = mutableListOf<Int>()
+            while (stream.hasNext()) {
+                val frame = stream.next()
+                expectChunkMatches(frame, data)
+                indexes += frame.index
+            }
+            assertEquals(listOf(2, 3, 4), indexes)
+        }
+    }
+
+    @Test
+    fun `a positional open turns the digest guard off`() {
+        val data = ByteArray(3 * chunkSize) { (it % 227).toByte() }
+        val meta = meta(data.size.toLong())
+        val plan = chunker.plan(meta, chunkSize)
+        chunker.openChunkStream(CountingSeekableSource(data), meta, plan, startIndex = 1).use { stream ->
+            assertFalse(stream.digestGuardLive)
+        }
     }
 
     @Test

@@ -141,4 +141,34 @@ class FlashVideoPlayerMathTest {
         playback.toggleMute()
         assertEquals(true, playback.isMuted)
     }
+
+    @Test
+    fun `the playhead advances between reports only while playing and never past a stall cap`() {
+        fun at(now: Long, advancing: Boolean = true, matches: Boolean = true) =
+            FlashVideoPlayerMath.interpolatedPositionMs(
+                reportedMs = 10_000L,
+                reportedAtFrameMs = 1_000L,
+                frameNowMs = now,
+                sampleMatches = matches,
+                advancing = advancing,
+                durationMs = 60_000L,
+            )
+        kotlin.test.assertEquals(10_000L, at(1_000L))
+        kotlin.test.assertEquals(10_150L, at(1_150L))
+        kotlin.test.assertEquals(10_000L + FlashVideoPlayerMath.MAX_INTERPOLATION_MS, at(5_000L), "a stall stops the playhead")
+        kotlin.test.assertEquals(10_000L, at(1_150L, advancing = false), "paused or buffering does not move")
+        kotlin.test.assertEquals(10_000L, at(1_150L, matches = false), "a new report is shown as reported")
+        kotlin.test.assertEquals(
+            60_000L,
+            FlashVideoPlayerMath.interpolatedPositionMs(59_900L, 0L, 300L, true, true, 60_000L),
+            "never past the end",
+        )
+    }
+
+    @Test
+    fun `the buffering pill quotes the received share and never claims 100 percent`() {
+        kotlin.test.assertEquals(null, FlashVideoPlayerMath.receivingLabel(-1f))
+        kotlin.test.assertEquals("Receiving · 43%", FlashVideoPlayerMath.receivingLabel(0.43f))
+        kotlin.test.assertEquals("Receiving · 99%", FlashVideoPlayerMath.receivingLabel(1f))
+    }
 }

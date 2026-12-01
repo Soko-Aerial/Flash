@@ -15,8 +15,9 @@ internal enum class FlashFileTapAction { Resume, Accept, PlayVideo, Open, Nothin
  * asked off the main thread (it opens a file descriptor and probes the MP4 boxes) and the viewer
  * opens only when the answer is non-null.
  */
-internal fun flashFileNeedsProgressiveProbe(file: FlashFileAttachmentUi): Boolean =
-    file.transferStatus == FlashFileTransferStatus.Transferring &&
+internal fun flashFileNeedsProgressiveProbe(file: FlashFileAttachmentUi, isMine: Boolean = false): Boolean =
+    !isMine &&
+        file.transferStatus == FlashFileTransferStatus.Transferring &&
         file.localUri != null &&
         file.mimeType.startsWith("video/")
 
@@ -34,7 +35,12 @@ internal fun flashFileNeedsProgressiveProbe(file: FlashFileAttachmentUi): Boolea
 internal fun flashFileTapAction(
     file: FlashFileAttachmentUi,
     progressiveReady: Boolean = false,
+    isMine: Boolean = false,
 ): FlashFileTapAction = when {
+    // The sender's own outgoing file is whole on disk while it is sent (TGFIX finding 1): a video
+    // plays with the ordinary player and anything else opens, exactly as after the send.
+    isMine && file.transferStatus == FlashFileTransferStatus.Transferring && file.localUri != null ->
+        if (file.mimeType.startsWith("video/")) FlashFileTapAction.PlayVideo else FlashFileTapAction.Open
     file.transferStatus == FlashFileTransferStatus.Failed || file.transferStatus == FlashFileTransferStatus.Paused ->
         FlashFileTapAction.Resume
     file.transferStatus == FlashFileTransferStatus.NotDownloaded -> FlashFileTapAction.Accept
@@ -47,4 +53,15 @@ internal fun flashFileTapAction(
     file.localUri == null -> FlashFileTapAction.Nothing
     file.mimeType.startsWith("video/") -> FlashFileTapAction.PlayVideo
     else -> FlashFileTapAction.Open
+}
+
+/**
+ * What to say when a tap on [file] does nothing because it is still arriving (TGFIX finding 9), or
+ * null when the tap has its own effect. Before this the tap on an arriving image or document was
+ * silent and a video said only "Video is still downloading".
+ */
+internal fun flashFileArrivingFeedback(file: FlashFileAttachmentUi, isMine: Boolean = false): String? {
+    if (isMine || file.transferStatus != FlashFileTransferStatus.Transferring) return null
+    val percent = (file.transferProgress * 100f).toInt().coerceIn(0, 99)
+    return "Still receiving · $percent%"
 }

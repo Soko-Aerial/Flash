@@ -145,8 +145,16 @@ public actual fun FlashVideoSurface(
                         ) {
                             recovery[0]++
                             lastFrontier[0] = frontier
-                            val safe = (frontier - PROGRESSIVE_RECOVERY_MARGIN_BYTES).coerceAtLeast(0L)
-                            player.seekTo(minOf(player.currentPosition.coerceAtLeast(0L), safe))
+                            // ERROR-1070: `frontier` is bytes and `seekTo` takes milliseconds. Convert
+                            // through the duration (or go back to the start when it is unknown).
+                            val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                            val safeMs = FlashProgressiveSeekMath.safeRecoveryPositionMs(
+                                currentMs = player.currentPosition,
+                                durationMs = duration,
+                                contiguousBytes = frontier,
+                                totalBytes = media.totalBytes,
+                            )
+                            player.seekTo(safeMs)
                             player.prepare()
                             reportBuffering(true)
                             return
@@ -242,5 +250,3 @@ private fun localVideoUri(source: String): Uri? {
  */
 private const val MAX_PROGRESSIVE_RECOVERIES = 8
 
-/** Seek this far behind the frontier so the keyframe before it is inside the readable part. */
-private const val PROGRESSIVE_RECOVERY_MARGIN_BYTES = 64L * 1024L

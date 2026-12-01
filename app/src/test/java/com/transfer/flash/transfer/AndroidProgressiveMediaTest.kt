@@ -7,6 +7,7 @@ import com.transfer.flash.core.transfer.model.FlashTransferId
 import com.transfer.flash.core.transfer.model.FlashTransferState
 import java.io.File
 import java.io.RandomAccessFile
+import com.transfer.flash.ui.shims.Moov
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -280,5 +281,76 @@ class AndroidProgressiveMediaTest {
         )
         assertTrue(ProgressiveMediaPolicy.shouldServeSettled(FlashTransferState.Completed))
         assertFalse(ProgressiveMediaPolicy.shouldServeSettled(FlashTransferState.Failed))
+    }
+
+    // ---- ERROR-1072: only a positive moov answer streams ---------------------------------------
+
+    @Test
+    fun `only a readable moov ahead of the media data may stream`() {
+        assertTrue(ProgressiveMediaPolicy.acceptsProbe(Moov.Ready(offset = 32L, size = 900L), settled = false))
+        // With several streams chunk 0 can still be missing: NotYet says nothing about the layout.
+        assertFalse(ProgressiveMediaPolicy.acceptsProbe(Moov.NotYet(nextOffset = 8L), settled = false))
+        assertFalse(
+            ProgressiveMediaPolicy.acceptsProbe(Moov.Impossible(Moov.Reason.MdatBeforeMoov), settled = false),
+        )
+        assertFalse(ProgressiveMediaPolicy.acceptsProbe(null, settled = false))
+        // A whole (settled) file plays with the ordinary demuxer whatever its layout.
+        assertTrue(ProgressiveMediaPolicy.acceptsProbe(null, settled = true))
+        assertTrue(
+            ProgressiveMediaPolicy.acceptsProbe(Moov.Impossible(Moov.Reason.MdatBeforeMoov), settled = true),
+        )
+    }
+
+    // ---- Finding 6: reference transitions happen under the registry lock -----------------------
+
+    @Test
+    fun `a handle whose last reference was released is never acquired again`() {
+        val status = FakeStatus(FlashTransferState.Transferring, availability(8L, 16L))
+        val source = ProgressiveMediaRegistry.put("t1", media(status))
+        assertEquals(1, ProgressiveMediaRegistry.openCount())
+
+        source.close()
+
+        assertEquals(0, ProgressiveMediaRegistry.openCount())
+        assertNull(ProgressiveMediaRegistry.acquire("t1"))
+    }
+
+    @Test
+    fun `a second put for the same transfer shares the first handle and closes the loser`() {
+        val status = FakeStatus(FlashTransferState.Transferring, availability(8L, 16L))
+        val first = ProgressiveMediaRegistry.put("t1", media(status))
+        val loserFile = RandomAccessFile(temp, "r")
+        val second = ProgressiveMediaRegistry.put("t1", media(status, file = loserFile))
+
+        assertTrue("both owners must share one handle", first === second)
+        first.close()
+        assertEquals("one owner remains", 4, second.readAt(0L, ByteArray(4), 4))
+        second.close()
+        assertEquals(0, ProgressiveMediaRegistry.openCount())
+    }
+
+    @Test
+    fun `acquire racing the final close never yields a closed handle`() {
+        val status = FakeStatus(FlashTransferState.Transferring, availability(16L, 16L))
+        repeat(200) {
+            val creator = ProgressiveMediaRegistry.put("t1", media(status))
+            val acquired = java.util.concurrent.atomic.AtomicReference<AndroidProgressiveMedia?>(null)
+            val start = java.util.concurrent.CountDownLatch(1)
+            val acquirer = Thread {
+                start.await()
+                acquired.set(ProgressiveMediaRegistry.acquire("t1"))
+            }
+            acquirer.start()
+            start.countDown()
+            creator.close()
+            acquirer.join()
+            val got = acquired.get()
+            if (got != null) {
+                // Whoever won the race holds a live reference: the fd must still read.
+                assertEquals(4, got.readAt(0L, ByteArray(4), 4))
+                got.close()
+            }
+            assertEquals(0, ProgressiveMediaRegistry.openCount())
+        }
     }
 }

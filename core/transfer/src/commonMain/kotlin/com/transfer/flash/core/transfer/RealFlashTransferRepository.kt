@@ -754,13 +754,22 @@ public class RealFlashTransferRepository(
         }
 
         // ADR-252: expose the opener's optional positional mode so a resume can start at the first
-        // missing chunk. Hosts that cannot seek answer null from `openAt` and every caller then
-        // falls back to the linear skip in `ChunkStream` — no host is required to implement it.
+        // missing chunk. Hosts that cannot seek answer null from `openAt`; `openChunkStream` then
+        // opens at byte 0 and hashes the prefix, so the whole-file digest guard stays live on that
+        // fallback (ERROR-1074).
+        //
+        // Without an ADR-352 identity nothing has proved that the confirmed prefix is still the
+        // same bytes, so the positional mode is withheld entirely: the stream starts at chunk 0 and
+        // the whole-file digest is the only remaining check.
         val opener = fileSourceOpener
-        val source: ChunkSource = object : SeekableChunkSource {
-            override fun open(): Source = opener.open(fileUri)
+        val source: ChunkSource = if (currentIdentity != null) {
+            object : SeekableChunkSource {
+                override fun open(): Source = opener.open(fileUri)
 
-            override fun openAt(byteOffset: Long): Source? = opener.openAt(fileUri, byteOffset)
+                override fun openAt(byteOffset: Long): Source? = opener.openAt(fileUri, byteOffset)
+            }
+        } else {
+            ChunkSource { opener.open(fileUri) }
         }
 
         val transferProfile = performanceMode().transfer
@@ -1722,6 +1731,51 @@ public class RealFlashTransferRepository(
     private val receiverDone = mutableMapOf<String, ResumeBitVector>()
     private val lanReceiveChunkSizes = mutableMapOf<String, Int>()
     private val lanReceiveFileIds = mutableMapOf<String, String>()
+
+    /**
+     * ERROR-1071: the hole-free chunk prefix of each [receiverDone] vector, cached so a progressive
+     * player's 40 ms poll is O(1) instead of a walk from chunk 0. Monotone while the vector only
+     * gains bits; dropped whenever the vector is replaced or removed. Guarded by [receiverDoneLock].
+     */
+    private val receiverFrontier = mutableMapOf<String, Int>()
+
+    /**
+     * ERROR-1073: the chunk size in which each [receiverDone] vector's indexes were recorded, when
+     * this process knows it. The persisted done-set carries no chunk size (no schema change was
+     * made), so a vector loaded at startup has no entry here, and neither does one that saw a
+     * different FILE_START chunk size. [receiveAvailability] refuses to turn such a vector into
+     * bytes. Guarded by [receiverDoneLock].
+     */
+    private val doneSetChunkSize = mutableMapOf<String, Int>()
+
+    /** Advances (and caches) the hole-free prefix of [transferId]. Call under [receiverDoneLock]. */
+    private fun advanceFrontierLocked(transferId: String, vector: ResumeBitVector): Int {
+        var frontier = receiverFrontier[transferId] ?: 0
+        while (frontier < vector.totalChunks && vector.isReceived(frontier)) frontier++
+        receiverFrontier[transferId] = frontier
+        return frontier
+    }
+
+    /**
+     * Records that indexes of [transferId] from now on are in [chunkSize] units. A vector that
+     * already exists keeps its units only if they match; otherwise (loaded from disk, or recorded
+     * under another chunk size) its units become unknown. Call under [receiverDoneLock].
+     */
+    private fun noteDoneSetUnitsLocked(transferId: String, chunkSize: Int) {
+        if (chunkSize <= 0) return
+        if (receiverDone[transferId] == null) {
+            receiverFrontier.remove(transferId)
+            doneSetChunkSize[transferId] = chunkSize
+        } else if (doneSetChunkSize[transferId] != chunkSize) {
+            doneSetChunkSize.remove(transferId)
+        }
+    }
+
+    /** Forgets every per-vector cache of [transferId]. Call under [receiverDoneLock]. */
+    private fun dropVectorCachesLocked(transferId: String) {
+        receiverFrontier.remove(transferId)
+        doneSetChunkSize.remove(transferId)
+    }
     private val receiverRateMetersLock = PlatformLock()
     private val receiverRateMeters = mutableMapOf<String, RollingRateMeter>()
 
@@ -1732,6 +1786,7 @@ public class RealFlashTransferRepository(
     private fun forgetChunks(transferId: String, status: FlashTransferState?) {
         receiverDoneLock.withLock {
             receiverDone.remove(transferId)
+            dropVectorCachesLocked(transferId)
             lanReceiveChunkSizes.remove(transferId)
             lanReceiveFileIds.remove(transferId)
         }
@@ -1778,6 +1833,8 @@ public class RealFlashTransferRepository(
             for ((id, bits) in built) {
                 receiverDone[id]?.let { live -> bits.reconcile(live.doneIndexes()) }
                 receiverDone[id] = bits
+                // The persisted rows carry no chunk size: units unknown until proven (ERROR-1073).
+                dropVectorCachesLocked(id)
             }
         }
     }
@@ -1809,10 +1866,9 @@ public class RealFlashTransferRepository(
             val vector = receiverDone[transferId] ?: return@withLock null
             val chunkSize = lanReceiveChunkSizes[transferId] ?: return@withLock null
             if (chunkSize <= 0) return@withLock null
-            var contiguousChunks = 0
-            while (contiguousChunks < vector.totalChunks && vector.isReceived(contiguousChunks)) {
-                contiguousChunks++
-            }
+            // The indexes are only bytes if they were recorded in this receive's chunk size.
+            if (doneSetChunkSize[transferId] != chunkSize) return@withLock null
+            val contiguousChunks = advanceFrontierLocked(transferId, vector)
             ReceiveAvailability(
                 totalBytes = totalBytes,
                 chunkSize = chunkSize,
@@ -1856,11 +1912,16 @@ public class RealFlashTransferRepository(
             if (fileId.isNotBlank()) lanReceiveFileIds[transferId] = fileId
             if (verifiedIndexes != null) {
                 val lastIndex = verifiedIndexes.lastOrNull()
+                dropVectorCachesLocked(transferId)
                 if (lastIndex == null) {
                     receiverDone.remove(transferId)
                 } else {
                     receiverDone[transferId] = ResumeBitVector(lastIndex + 1).also { it.reconcile(verifiedIndexes) }
                 }
+                // Desktop's checkpoint is byte-aligned to this receive's chunk size.
+                if (chunkSize > 0) doneSetChunkSize[transferId] = chunkSize
+            } else {
+                noteDoneSetUnitsLocked(transferId, chunkSize)
             }
         }
         if (verifiedIndexes != null) return verifiedIndexes
@@ -1891,6 +1952,8 @@ public class RealFlashTransferRepository(
         receiverDoneLock.withLock {
             if (chunkSize > 0) lanReceiveChunkSizes[transferId] = chunkSize
             if (fileId.isNotBlank()) lanReceiveFileIds[transferId] = fileId
+            // Hub spans are mapped into LAN chunks of exactly this size.
+            noteDoneSetUnitsLocked(transferId, chunkSize)
         }
         val adopted = routeContinuity?.adoptHubBytesIntoLanFile(
             transferId = transferId,
@@ -1945,7 +2008,13 @@ public class RealFlashTransferRepository(
             } else {
                 existing
             }
-            valid.filter { bits.markReceived(it) }
+            if (existing == null && transferId !in doneSetChunkSize) {
+                lanReceiveChunkSizes[transferId]?.takeIf { it > 0 }?.let { doneSetChunkSize[transferId] = it }
+            }
+            val marked = valid.filter { bits.markReceived(it) }
+            // Incremental: the walk resumes from the cached frontier, so it is amortised O(1).
+            if (marked.isNotEmpty()) advanceFrontierLocked(transferId, bits)
+            marked
         }
         if (fresh.isEmpty()) return
         val fileId = row?.wireFileId ?: receiverDoneLock.withLock { lanReceiveFileIds[transferId] } ?: transferId
@@ -2396,7 +2465,10 @@ public class RealFlashTransferRepository(
 
     private fun onIncomingIntegrityFailed(transferId: String) {
         receiverRateMetersLock.withLock { receiverRateMeters.remove(transferId) }
-        receiverDoneLock.withLock { receiverDone.remove(transferId) }
+        receiverDoneLock.withLock {
+            receiverDone.remove(transferId)
+            dropVectorCachesLocked(transferId)
+        }
         store?.let { activeStore ->
             repositoryScope.launch(workerDispatcher) {
                 activeStore.clearDoneChunks(transferId)
