@@ -19,7 +19,30 @@ internal data class FlashConversationMessageSpec(
     val senderName: String,
     val body: String,
     val timestampMs: Long,
+    /** Written by this device: added with a `null` person so Android renders it as the style's user ("me"). */
+    val fromSelf: Boolean = false,
+    /** An own reply that was not committed: the typed text stays, marked so it cannot read as sent. */
+    val notSent: Boolean = false,
 )
+
+/** Line shown for an own notification reply that did not reach the chat. The typed text is kept whole. */
+internal fun notSentLine(text: String): String = "$NOT_SENT_PREFIX$text"
+
+internal const val NOT_SENT_PREFIX = "Not sent: "
+
+/** Sub-text of a conversation notification that carries an unsent reply. */
+internal const val NOT_SENT_SUBTEXT = "Not sent · tap to open"
+
+/** Sub-text while a reply is still being saved after the receiver's budget ran out. */
+internal const val SENDING_SUBTEXT = "Sending…"
+
+/** Broadcast action of the Retry button on a "Not sent" reply. */
+internal const val ACTION_RETRY_REPLY = "com.transfer.flash.action.RETRY_REPLY_MESSAGE"
+
+/** Extras of a retry: the exact text that was not sent and its client message id (idempotency key). */
+internal const val EXTRA_RETRY_TEXT = "com.transfer.flash.notification.EXTRA_RETRY_TEXT"
+internal const val EXTRA_CLIENT_MESSAGE_ID = "com.transfer.flash.notification.EXTRA_CLIENT_MESSAGE_ID"
+
 
 /**
  * Result key for the inline reply [androidx.core.app.RemoteInputBuilder]. The reply notification action
@@ -74,11 +97,15 @@ internal fun buildConversationStyle(
         conversationTitle?.ifBlank { null }?.let { style.setConversationTitle(it) }
     }
     messages.forEach { message ->
-        style.addMessage(
-            message.body,
-            message.timestampMs,
-            Person.Builder().setName(message.senderName.ifBlank { FALLBACK_SENDER_NAME }).build(),
-        )
+        val body = if (message.notSent) notSentLine(message.body) else message.body
+        // A null person is the style's user. A Person named after the local user would be drawn as a
+        // second participant who happens to share the name.
+        val sender = if (message.fromSelf) {
+            null
+        } else {
+            Person.Builder().setName(message.senderName.ifBlank { FALLBACK_SENDER_NAME }).build()
+        }
+        style.addMessage(body, message.timestampMs, sender)
     }
     return style
 }

@@ -20,7 +20,6 @@ import com.transfer.flash.core.messaging.EmptyFlashChatRepository
 import com.transfer.flash.core.messaging.FlashChatRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -44,6 +43,7 @@ class FlashConversationNotificationPlatformTest {
     @After
     fun resetNotificationState() {
         FlashNotificationManager.conversationDescriptorResolver = null
+        FlashNotificationManager.removeAllConversations(app)
         FlashNotificationManager.history.clearAll()
     }
 
@@ -114,29 +114,149 @@ class FlashConversationNotificationPlatformTest {
     }
 
     @Test
-    fun `empty missing rejected and timed-out replies silently restore the existing reply action`() = runBlocking {
-        val id = "failed-reply"
-        val cases = listOf<Triple<CharSequence, FlashReplyOutcome?, suspend () -> FlashChatRepository?>>(
-            Triple(" ", FlashReplyOutcome.Empty, { error("A blank reply started the engine") }),
-            Triple("hello", FlashReplyOutcome.NoRepository, { null }),
-            Triple("hello", FlashReplyOutcome.Failed("The conversation cannot accept this reply"), { EmptyFlashChatRepository }),
-            Triple("hello", null, { awaitCancellation() }),
-        )
-        for ((text, expected, load) in cases) {
-            seedConversationNotification(id, "Previous", spinner = true)
-            val timeout = if (expected == null) 100L else 2_000L
+    fun `an empty reply silently restores the existing reply action`() = runBlocking {
+        val id = "empty-reply"
+        seedConversationNotification(id, "Previous", spinner = true)
 
-            assertEquals(expected, finishNotificationReply(app, id, text, timeout, load))
+        val outcome = finishNotificationReply(app, id, " ", "client-e", 2_000L) { error("A blank reply started the engine") }
+
+        assertEquals(FlashReplyOutcome.Empty, outcome)
+        val refreshed = notification(id)
+        assertEquals(listOf("Previous"), lines(id))
+        assertTrue(refreshed.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertFalse(refreshed.extras.getBoolean("android.remoteInputSpinner"))
+        assertFalse(refreshed.extras.getBoolean("android.hideSmartReplies"))
+        assertReplyAction(refreshed)
+    }
+
+    @Test
+    fun `a reply that could not be persisted keeps its text and offers Retry and Reply`() = runBlocking {
+        val cases = listOf<Pair<FlashReplyOutcome, suspend () -> FlashChatRepository?>>(
+            FlashReplyOutcome.NoRepository to { null },
+            FlashReplyOutcome.Failed("disk full", retryable = true) to {
+                object : FlashChatRepository by EmptyFlashChatRepository {
+                    override suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean =
+                        error("disk full")
+                }
+            },
+        )
+        for ((index, case) in cases.withIndex()) {
+            val (expected, load) = case
+            val id = "failed-reply-$index"
+            seedConversationNotification(id, "Previous", spinner = true)
+
+            assertEquals(expected, finishNotificationReply(app, id, "hello", "client-$index", 2_000L, loadRepository = load))
 
             val refreshed = notification(id)
-            assertEquals(listOf("Previous"), conversationStyle(id).messages.map { it.text.toString() })
-            assertTrue(refreshed.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+            assertEquals(listOf("Previous", notSentLine("hello")), lines(id))
+            // The unsent line is the person's own, drawn as the style's user rather than as a named sender.
+            assertNull(conversationStyle(id).messages.last().person)
+            assertEquals(NOT_SENT_SUBTEXT, refreshed.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
             assertFalse(refreshed.extras.getBoolean("android.remoteInputSpinner"))
-            assertFalse(refreshed.extras.getBoolean("android.hideSmartReplies"))
-            val action = checkNotNull(NotificationCompat.getAction(refreshed, 0))
-            assertEquals(KEY_TEXT_REPLY, action.remoteInputs?.single()?.resultKey)
-            assertEquals(NotificationCompat.Action.SEMANTIC_ACTION_REPLY, action.semanticAction)
+            val retry = retryIntent(refreshed)
+            assertEquals("hello", retry.getStringExtra(EXTRA_RETRY_TEXT))
+            assertEquals("client-$index", retry.getStringExtra(EXTRA_CLIENT_MESSAGE_ID))
+            assertEquals(id, retry.getStringExtra(FlashNotificationManager.EXTRA_CONVERSATION_ID))
+            assertReplyAction(refreshed)
         }
+    }
+
+    @Test
+    fun `a refused reply keeps its text and removes the Reply action`() = runBlocking {
+        val id = "refused-reply"
+        seedConversationNotification(id, "Previous", spinner = true)
+
+        val outcome = finishNotificationReply(app, id, "hello", "client-x", 2_000L) { EmptyFlashChatRepository }
+
+        assertEquals(FlashReplyOutcome.Failed(REPLY_REFUSED_CAUSE, retryable = false), outcome)
+        val refreshed = notification(id)
+        assertEquals(listOf("Previous", notSentLine("hello")), lines(id))
+        assertEquals(0, NotificationCompat.getActionCount(refreshed))
+    }
+
+    @Test
+    fun `a failed reply is posted again when its notification was dismissed`() = runBlocking {
+        val id = "dismissed-before-failure"
+        assertNull(notificationOrNull(id))
+
+        finishNotificationReply(app, id, "keep me", "client-d", 2_000L) { null }
+
+        assertEquals(listOf(notSentLine("keep me")), lines(id))
+        assertEquals("keep me", retryIntent(notification(id)).getStringExtra(EXTRA_RETRY_TEXT))
+    }
+
+    @Test
+    fun `a slow persist shows Sending and settles to sent without ever reporting a failure`() = runBlocking {
+        val id = "slow-commit"
+        seedConversationNotification(id, "Previous", spinner = true)
+        val commit = CompletableDeferred<Boolean>()
+        val settled = CompletableDeferred<FlashReplyOutcome>()
+        val repository = object : FlashChatRepository by EmptyFlashChatRepository {
+            override suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean =
+                commit.await()
+        }
+
+        val outcome = finishNotificationReply(
+            app, id, "hello", "client-s", 100L, onSettled = { settled.complete(it) },
+        ) { repository }
+
+        assertEquals(FlashReplyOutcome.Pending("client-s"), outcome)
+        assertEquals(listOf("Previous", "hello"), lines(id))
+        assertEquals(SENDING_SUBTEXT, notification(id).extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+        assertNull(retryIntentOrNull(notification(id)))
+
+        commit.complete(true)
+        assertEquals(FlashReplyOutcome.Sent(id, "hello", "client-s"), settled.await())
+        assertEquals(listOf("Previous", "hello"), lines(id))
+        assertNull(notification(id).extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+    }
+
+    @Test
+    fun `a slow persist that is finally refused turns into Not sent`() = runBlocking {
+        val id = "slow-refusal"
+        seedConversationNotification(id, "Previous")
+        val commit = CompletableDeferred<Boolean>()
+        val settled = CompletableDeferred<FlashReplyOutcome>()
+        val repository = object : FlashChatRepository by EmptyFlashChatRepository {
+            override suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean =
+                commit.await()
+        }
+
+        finishNotificationReply(app, id, "hello", "client-f", 100L, onSettled = { settled.complete(it) }) { repository }
+        commit.complete(false)
+        settled.await()
+
+        assertEquals(listOf("Previous", notSentLine("hello")), lines(id))
+        assertEquals(NOT_SENT_SUBTEXT, notification(id).extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+    }
+
+    @Test
+    fun `retrying an unsent reply reuses its client id and replaces the line in place`() = runBlocking {
+        val id = "retry-in-place"
+        seedConversationNotification(id, "Previous")
+        finishNotificationReply(app, id, "hello", "client-1", 2_000L) { null }
+        val retry = retryIntent(notification(id))
+
+        val ids = mutableListOf<String>()
+        val repository = object : FlashChatRepository by EmptyFlashChatRepository {
+            override suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean {
+                ids += clientMessageId
+                return true
+            }
+        }
+        val outcome = finishNotificationReply(
+            app,
+            id,
+            retry.getStringExtra(EXTRA_RETRY_TEXT),
+            checkNotNull(retry.getStringExtra(EXTRA_CLIENT_MESSAGE_ID)),
+            2_000L,
+        ) { repository }
+
+        assertEquals(FlashReplyOutcome.Sent(id, "hello", "client-1"), outcome)
+        assertEquals(listOf("client-1"), ids)
+        assertEquals(listOf("Previous", "hello"), lines(id))
+        assertNull(retryIntentOrNull(notification(id)))
+        assertNull(notification(id).extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
     }
 
     @Test
@@ -146,13 +266,13 @@ class FlashConversationNotificationPlatformTest {
         val started = CompletableDeferred<Unit>()
         val committed = CompletableDeferred<Unit>()
         val repository = object : FlashChatRepository by EmptyFlashChatRepository {
-            override suspend fun sendTextToPersisted(conversationId: String, text: String): Boolean {
+            override suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean {
                 started.complete(Unit)
                 committed.await()
                 return true
             }
         }
-        val finished = async { finishNotificationReply(app, id, "New reply", 2_000L) { repository } }
+        val finished = async { finishNotificationReply(app, id, "New reply", "client-r", 2_000L) { repository } }
         started.await()
         assertFalse(finished.isCompleted)
         assertEquals(listOf("Previous"), conversationStyle(id).messages.map { it.text.toString() })
@@ -160,7 +280,7 @@ class FlashConversationNotificationPlatformTest {
         FlashNotificationManager.removeConversation(app, id)
         committed.complete(Unit)
 
-        assertEquals(FlashReplyOutcome.Sent(id, "New reply"), finished.await())
+        assertEquals(FlashReplyOutcome.Sent(id, "New reply", "client-r"), finished.await())
         assertNull(notificationOrNull(id))
         assertTrue(FlashNotificationManager.history.entries(id).isEmpty())
         assertTrue(dynamicShortcuts().isEmpty())
@@ -207,7 +327,7 @@ class FlashConversationNotificationPlatformTest {
 
     @Test
     fun `refresh cannot change a colliding chat or a plain join request`() {
-        // Java String hashes collide for Aa and BB, so they share the legacy notification slot.
+        // Java String hashes collide for Aa and BB, so they shared the legacy notification slot.
         assertEquals(FlashNotificationManager.notificationIdFor("Aa"), FlashNotificationManager.notificationIdFor("BB"))
         FlashNotificationManager.showMessage(app, "Aa", "Ada", "A")
         val initial = notification("Aa")
@@ -280,10 +400,136 @@ class FlashConversationNotificationPlatformTest {
     private fun dynamicShortcuts(): List<ShortcutInfoCompat> = ShortcutManagerCompat.getDynamicShortcuts(app)
 
     private fun notificationOrNull(id: String): Notification? =
-        platformNotifications.activeNotifications.singleOrNull { it.id == FlashNotificationManager.notificationIdFor(id) }?.notification
+        platformNotifications.activeNotifications.singleOrNull {
+            (it.tag == FlashNotificationManager.conversationNotificationTag(id) &&
+                it.id == FlashNotificationManager.CONVERSATION_NOTIFICATION_ID) ||
+                (it.tag == null && it.id == FlashNotificationManager.notificationIdFor(id))
+        }?.notification
 
     private fun notification(id: String): Notification = checkNotNull(notificationOrNull(id))
 
     private fun conversationStyle(id: String): NotificationCompat.MessagingStyle =
         checkNotNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification(id)))
+
+    @Test
+    fun `colliding conversation ids get separate notifications and content intents`() {
+        assertEquals(FlashNotificationManager.notificationIdFor("Aa"), FlashNotificationManager.notificationIdFor("BB"))
+        FlashNotificationManager.showMessage(app, "Aa", "Ada", "A")
+        FlashNotificationManager.showMessage(app, "BB", "Bo", "B")
+
+        assertEquals(listOf("A"), lines("Aa"))
+        assertEquals(listOf("B"), lines("BB"))
+        val openA = shadowOf(checkNotNull(notification("Aa").contentIntent)).savedIntent
+        val openB = shadowOf(checkNotNull(notification("BB").contentIntent)).savedIntent
+        assertEquals("Aa", openA.getStringExtra(FlashNotificationManager.EXTRA_CONVERSATION_ID))
+        assertEquals("BB", openB.getStringExtra(FlashNotificationManager.EXTRA_CONVERSATION_ID))
+        assertFalse(openA.data == openB.data)
+
+        FlashNotificationManager.clearConversation(app, "Aa")
+        assertNull(notificationOrNull("Aa"))
+        assertEquals(listOf("B"), lines("BB"))
+    }
+
+    @Test
+    fun `a notification posted by an older build moves to the tagged slot and keeps its transcript`() {
+        val id = "legacy-thread"
+        seedConversationNotification(id, "Message")
+        assertTrue(FlashNotificationManager.history.entries(id).isEmpty())
+
+        FlashNotificationManager.showMessage(app, id, "Ada", "New")
+
+        val posted = platformNotifications.activeNotifications.filter {
+            it.tag == FlashNotificationManager.conversationNotificationTag(id) ||
+                (it.tag == null && it.id == FlashNotificationManager.notificationIdFor(id))
+        }
+        assertEquals(listOf(FlashNotificationManager.conversationNotificationTag(id)), posted.map { it.tag })
+        // Process death lost the in-memory transcript; the posted notification restored it.
+        assertEquals(listOf("Message", "New"), lines(id))
+    }
+
+    @Test
+    fun `own replies render as the user and a group title is not added as a person`() {
+        FlashNotificationManager.showMessage(app, "team", "Ada", "hi", groupTitle = "Team")
+        FlashNotificationManager.refreshAfterReply(app, "team", "hello", "client-own")
+
+        val style = conversationStyle("team")
+        assertNull(style.messages.last().person)
+        assertEquals("Ada", style.messages.first().person?.name.toString())
+        assertTrue(NotificationCompat.getPeople(notification("team")).none { it.name.toString() == "Team" })
+
+        FlashNotificationManager.showMessage(app, "direct", "Bo", "hey")
+        assertEquals(listOf("Bo"), NotificationCompat.getPeople(notification("direct")).map { it.name.toString() })
+    }
+
+    @Test
+    fun `a reply refresh rebuilds a posted notification that carries no messaging style`() {
+        val id = "styleless"
+        FlashNotificationManager.initChannels(app)
+        val reply = NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_send,
+            "Reply",
+            PendingIntent.getBroadcast(app, 0, Intent(app, FlashMessageReplyReceiver::class.java), PendingIntent.FLAG_MUTABLE),
+        ).addRemoteInput(RemoteInput.Builder(KEY_TEXT_REPLY).build()).build()
+        val plain = NotificationCompat.Builder(app, FlashNotificationManager.CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_notification_flash)
+            .setContentTitle("Ada")
+            .setContentText("Message")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .addAction(reply)
+            .apply { extras.putBoolean("android.remoteInputSpinner", true) }
+            .build()
+        platformNotifications.notify(
+            FlashNotificationManager.conversationNotificationTag(id),
+            FlashNotificationManager.CONVERSATION_NOTIFICATION_ID,
+            plain,
+        )
+
+        FlashNotificationManager.refreshAfterReply(app, id, "Reply")
+
+        assertEquals(listOf("Reply"), lines(id))
+        assertFalse(notification(id).extras.getBoolean("android.remoteInputSpinner"))
+    }
+
+    @Test
+    fun `another message in an unchanged thread does not push its shortcut again`() {
+        val before = FlashNotificationManager.shortcutPushCount.get()
+        FlashNotificationManager.showMessage(app, "steady", "Ada", "one")
+        FlashNotificationManager.showMessage(app, "steady", "Ada", "two")
+        FlashNotificationManager.showMessage(app, "steady", "Ada", "three")
+        assertEquals(before + 1, FlashNotificationManager.shortcutPushCount.get())
+
+        FlashNotificationManager.showMessage(app, "other", "Bo", "one")
+        FlashNotificationManager.showMessage(app, "steady", "Ada", "four")
+        assertEquals(before + 3, FlashNotificationManager.shortcutPushCount.get())
+        assertEquals(setOf(shortcutIdFor("steady"), shortcutIdFor("other")), dynamicShortcuts().map { it.id }.toSet())
+    }
+
+    @Test
+    fun `the lock screen shows no sender or body and Reply needs an unlocked device`() {
+        FlashNotificationManager.showMessage(app, "private", "Ada", "secret plans")
+
+        val posted = notification("private")
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, posted.visibility)
+        val public = checkNotNull(posted.publicVersion)
+        assertEquals("New message", public.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertFalse(public.extras.toString().contains("secret plans"))
+        assertFalse(public.extras.toString().contains("Ada"))
+        assertTrue(checkNotNull(NotificationCompat.getAction(posted, 0)).isAuthenticationRequired)
+    }
+
+    private fun lines(id: String): List<String> = conversationStyle(id).messages.map { it.text.toString() }
+
+    private fun assertReplyAction(notification: Notification) {
+        val actions = (0 until NotificationCompat.getActionCount(notification)).mapNotNull { NotificationCompat.getAction(notification, it) }
+        val reply = actions.single { it.semanticAction == NotificationCompat.Action.SEMANTIC_ACTION_REPLY }
+        assertEquals(KEY_TEXT_REPLY, reply.remoteInputs?.single()?.resultKey)
+    }
+
+    private fun retryIntentOrNull(notification: Notification): Intent? =
+        (0 until NotificationCompat.getActionCount(notification))
+            .mapNotNull { NotificationCompat.getAction(notification, it) }
+            .firstOrNull { it.title.toString() == "Retry" }
+            ?.let { shadowOf(checkNotNull(it.actionIntent)).savedIntent }
+
+    private fun retryIntent(notification: Notification): Intent = checkNotNull(retryIntentOrNull(notification))
 }
