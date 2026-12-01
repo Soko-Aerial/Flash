@@ -33,8 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
@@ -201,8 +199,12 @@ fun FlashMessageBubble(
      * previews, the desktop workspace test, a future host — is unchanged.
      */
     viewportAnchor: FlashViewportAnchor? = null,
-    /** Task 7d: this row's lazy-list index, for [viewportAnchor]. -1 means "no index". */
-    layoutIndex: Int = -1,
+    /**
+     * No longer read (2026-12-01): the wash is positioned from the bubble's own window coordinates,
+     * not a lazy-list index. Kept so the message list's call sites compile unchanged; remove it
+     * together with the list's `layoutIndex = …` argument.
+     */
+    @Suppress("UNUSED_PARAMETER") layoutIndex: Int = -1,
     /** T8: reports a tapped photo tile's window bounds so the viewer can open from it. */
     onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
@@ -312,7 +314,6 @@ fun FlashMessageBubble(
                     quoteBarAccent = quoteBarAccent,
                     quoteSenderAccent = quoteSenderAccent,
                     viewportAnchor = viewportAnchor,
-                    layoutIndex = layoutIndex,
                     onTileBounds = onTileBounds,
                 )
             }
@@ -580,7 +581,6 @@ private fun FlashBubbleSurface(
     quoteBarAccent: Color? = null,
     quoteSenderAccent: Color? = null,
     viewportAnchor: FlashViewportAnchor? = null,
-    layoutIndex: Int = -1,
     onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
@@ -652,28 +652,13 @@ private fun FlashBubbleSurface(
         ultraLowUi = FlashTheme.ultraLowUi,
     )
     val isDark = FlashTheme.isDark
-    // Task 7d: the base fill is a draw-cache gradient only for an eligible outgoing bubble; every
-    // other bubble keeps today's single flat background. The highlighted/selected tint is a second
-    // layer on top in both cases.
-    val surfaceModifier = if (gradientEnabled) {
+    // Task 7d (2026-12-01): an eligible outgoing bubble paints its base fill as a window of the
+    // list's ONE shared wash shader (FlashViewportAnchor); the node tracks the bubble's window top
+    // in a plain field and allocates nothing per scroll frame. Every other bubble keeps today's
+    // single flat background. The highlighted/selected tint is a second layer on top in both cases.
+    val surfaceModifier = if (gradientEnabled && viewportAnchor != null) {
         Modifier
-            .drawWithCache {
-                // The outline depends only on size/shape, so it is built once per size. The viewport
-                // fraction and the brush stay in the draw lambda: reading layoutInfo here would
-                // invalidate the whole cache every scroll frame.
-                val outline = shape.createOutline(size, layoutDirection, this)
-                onDrawBehind {
-                    val fraction = viewportAnchor?.centreFraction(layoutIndex) ?: 0.5f
-                    drawOutline(
-                        outline = outline,
-                        // A vertical wash anchored to the viewport: a diagonal linear gradient read as
-                        // a stripe across the bubble and shifted as the list scrolled.
-                        brush = Brush.verticalGradient(
-                            FlashBubbleGradientMath.stops(colors, isDark, fraction),
-                        ),
-                    )
-                }
-            }
+            .flashBubbleWash(viewportAnchor, shape, colors, isDark)
             .then(
                 if (selectionTint != null) {
                     Modifier.background(selectionTint, shape)

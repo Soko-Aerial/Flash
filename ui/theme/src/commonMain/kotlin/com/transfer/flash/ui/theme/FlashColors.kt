@@ -371,6 +371,21 @@ private const val TARGET_AA_CONTRAST = 4.55f
 private const val MIN_NON_TEXT_CONTRAST = 3f
 private const val TARGET_NON_TEXT_CONTRAST = 3.05f
 
+/**
+ * The public face of the WCAG contrast maths, for modules that derive colours from the palette
+ * (the outgoing-bubble wash in `:ui:chat`) and must prove they keep text readable.
+ */
+public object FlashContrast {
+    /** WCAG AA for body and small text. */
+    public const val TEXT_AA: Float = MIN_AA_CONTRAST
+
+    /** WCAG non-text minimum (icons, indicators) and large text. */
+    public const val NON_TEXT: Float = MIN_NON_TEXT_CONTRAST
+
+    /** WCAG contrast ratio of [foreground] over [background]; alpha is ignored. */
+    public fun ratio(foreground: Color, background: Color): Float = flashContrastRatio(foreground, background)
+}
+
 internal fun flashContrastRatio(foreground: Color, background: Color): Float {
     val lf = foreground.luminance()
     val lb = background.luminance()

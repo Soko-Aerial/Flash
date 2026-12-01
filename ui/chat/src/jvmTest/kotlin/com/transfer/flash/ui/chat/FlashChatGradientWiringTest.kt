@@ -32,25 +32,19 @@ class FlashChatGradientWiringTest {
             .joinToString("\n")
 
     @Test
-    fun `the message list hands every row the viewport anchor and its layout index`() {
+    fun `the message list shares one anchor and hands it to every row`() {
+        // The anchor's behaviour (one brush build per palette/height) is unit-tested in
+        // FlashViewportAnchorTest; this pins that the list does not build one per row.
         val list = stripComments(uiChatFile("chat/FlashMessageList.kt").readText())
         assertTrue(
-            list.contains("FlashViewportAnchor(listState)"),
-            "FlashMessageList must create the anchor from its own LazyListState",
-        )
-        assertTrue(
-            list.contains("remember(listState) { FlashViewportAnchor(listState) }"),
+            list.contains("remember(listState) { FlashViewportAnchor() }"),
             "one anchor per list, not one per row",
         )
         assertTrue(list.contains("viewportAnchor = viewportAnchor"), "the bubble must receive the anchor")
-        assertTrue(
-            list.contains("layoutIndex = leadingListItemCount + layoutIndex"),
-            "the bubble must receive the lazy-list index, offset past the banner/typing rows",
-        )
     }
 
     @Test
-    fun `the bubble draws the gradient from the draw phase through its outline`() {
+    fun `the bubble paints the shared wash through its node and keeps the idle-row guards`() {
         val content = stripComments(uiChatFile("chat/FlashMessageBubble.kt").readText())
         val surfaceStart = content.indexOf("private fun FlashBubbleSurface(")
         assertTrue(surfaceStart >= 0, "FlashBubbleSurface must exist")
@@ -58,19 +52,9 @@ class FlashChatGradientWiringTest {
         assertTrue(surfaceEnd > surfaceStart, "FlashRadioDeliveryLine must still follow the surface")
         val surfaceBody = content.substring(surfaceStart, surfaceEnd)
 
-        assertTrue(surfaceBody.contains("drawWithCache"), "the gradient must be built in a draw cache")
-        assertTrue(
-            surfaceBody.contains("centreFraction("),
-            "the viewport fraction must be read inside the draw cache, never in composition",
-        )
-        assertTrue(
-            surfaceBody.indexOf("centreFraction(") > surfaceBody.indexOf("drawWithCache"),
-            "the viewport read must follow the draw-cache entry, not sit in composition above it",
-        )
-        assertTrue(
-            surfaceBody.contains("drawOutline("),
-            "the wash must follow the bubble shape instead of a rectangular fill",
-        )
+        assertTrue(surfaceBody.contains(".flashBubbleWash("), "the wash must use the shared-shader node")
+        assertFalse(surfaceBody.contains("centreFraction("), "no per-frame layoutInfo read may come back")
+        assertFalse(surfaceBody.contains("Brush.verticalGradient("), "no per-bubble brush may come back")
         assertTrue(
             surfaceBody.contains("FlashBubbleGradientMath.enabled("),
             "the gradient must be gated by FlashBubbleGradientMath",
@@ -87,7 +71,6 @@ class FlashChatGradientWiringTest {
             surfaceBody.contains("if (isDesktopChatPlatform)"),
             "the right-click handler must stay gated behind isDesktopChatPlatform",
         )
-        // The flat path must survive verbatim for every ineligible bubble.
         assertTrue(
             surfaceBody.contains("Modifier.background(surfaceBackground, shape)"),
             "the non-gradient path must keep today's flat background",
