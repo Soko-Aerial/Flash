@@ -34,8 +34,14 @@ class FlashChatFolderBarWiringTest {
     @Test
     fun `the folder bar is hidden while searching and in the archive`() {
         val screen = stripComments(uiChatFile("chat/FlashChatListScreen.kt").readText())
+        // TGFIX-CHAT: the rule itself is behaviour-tested in FlashChatFolderFixesTest
+        // (`the folder bar hides during search, archive and selection`); this pins that the list uses it.
         assertTrue(
-            screen.contains("onSelectFolder != null && !viewingArchived && !isSearching && !state.selectionMode"),
+            screen.contains("FlashChatFolderMath.showsFolderBar(") &&
+                screen.contains("hostSupportsFolders = onSelectFolder != null") &&
+                screen.contains("viewingArchived = viewingArchived") &&
+                screen.contains("isSearching = isSearching") &&
+                screen.contains("selectionMode = state.selectionMode"),
             "The folder bar must render only in the inbox, not while searching, not in the archive and not during selection",
         )
         // And it is the first row of the list, above the pending-join rows.
@@ -58,8 +64,10 @@ class FlashChatFolderBarWiringTest {
                 screen.indexOf("FlashChatFolderMath.filter(activeItems, effectiveFolder)"),
         )
         // F7: the archive view itself is never filtered by a folder.
+        // TGFIX-CHAT: the archive / widened-search rule is behaviour-tested in FlashChatFolderFixesTest.
         assertTrue(
-            screen.contains("val effectiveFolder = if (viewingArchived) null else selectedFolder"),
+            screen.contains("val effectiveFolder = FlashChatFolderMath.listFolder(") &&
+                screen.contains("viewingArchived = viewingArchived,"),
             "opening the archive must drop the folder filter",
         )
     }

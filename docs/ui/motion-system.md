@@ -775,3 +775,24 @@ N/A (non-visual channel). Same tones on all form factors.
 - Wire call sites per the interaction table as data flows land.
 - Optional per-event enable matrix ("sent yes / received no") behind the same policy gate.
 - Consider `PERFORMANCE_MODE_LOW_LATENCY` flag after measuring first-play latency on device.
+
+---
+
+## Conversation motion fixes (TGFIX-CHAT, 2026-12-01)
+
+Status: **implemented, unit-tested, not device-verified** (`TGFIX-CHAT-08/09/13/14`).
+
+- **Draw-phase overlays.** The send morph reads its progress only inside `offset {}` and `graphicsLayer {}`.
+  Reaction flights moved into `FlashReactionFlightOverlay`, which owns its frame clock; the glyphs read it in
+  layout/draw lambdas, so a flight no longer recomposes the conversation's content Box every frame.
+- **Flight targets.** A reaction on an album member lands on that member's tile, otherwise on its row
+  (`FlashReactionFlightMath.landingPoint`). Flights carry their target; a target row that scrolls out
+  (its item is disposed and `FlashChatGeometry.forgetRow` runs) drops the flight. Flights, morph and
+  geometry are `remember(conversationId)`; at most 3 flights.
+- **New-row entrance on a spring** (damping 0.78, `StiffnessMediumLow`) instead of a fixed tween; played
+  only for a genuinely new newest row, never on initial load or an older-page prepend, never under reduce
+  motion or on the ultra-low tier. Deletions collapse through `animateItem` placement + fade-out.
+- **List behind the chrome.** The conversation list fills the Scaffold and receives `innerPadding` as
+  `chromePadding`, added to its content padding and to the new-messages pill, so rows scroll under a
+  translucent header/composer. The IME still arrives through the composer bar's height (ERROR-009).
+- **Not built:** reaction chip pop with rolling digits (`FlashReactionsDock` is outside this task's files).

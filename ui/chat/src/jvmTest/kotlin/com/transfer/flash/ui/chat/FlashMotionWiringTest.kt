@@ -35,9 +35,12 @@ class FlashMotionWiringTest {
         val screen = stripComments(source("ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashConversationScreen.kt"))
         val viewer = stripComments(source("ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashMediaViewer.kt"))
 
-        assertTrue(screen.contains("pendingViewerOrigin = mediaTileBounds[msg.id]"))
+        // TGFIX-CHAT-05: the tapped tile, by (message id, tile index), from the per-conversation
+        // geometry; the registry itself is behaviour-tested in FlashChatGeometryTest.
+        assertTrue(screen.contains("pendingViewerOrigin = chatGeometry.tile(msg.id, index)"))
         assertTrue(screen.contains("originBounds = pendingViewerOrigin"))
-        assertTrue(screen.contains("onImageBounds = { messageId, bounds -> mediaTileBounds[messageId] = bounds }"))
+        assertTrue(screen.contains("val chatGeometry = remember(conversationId) { FlashChatGeometry() }"))
+        assertTrue(screen.contains("geometry = chatGeometry,"))
         assertTrue(viewer.contains("originBounds: Rect? = null"))
         // Hero v2: the geometry, gates, release and return target are behaviour-tested in
         // FlashMediaHeroMathTest; these lines only prove the viewer is wired to that math.
@@ -48,7 +51,7 @@ class FlashMotionWiringTest {
         // The close path must animate back before dismissing, not cut: a spring to 0, then onDismiss.
         assertTrue(Regex("""heroProgress\.animateTo\(\s*targetValue = 0f,\s*animationSpec = motion\.springDefaultSpec\(\)""").containsMatchIn(viewer))
         // The dismiss returns to the tile of the page being shown, not the opening tile.
-        assertTrue(screen.contains("originBoundsFor = { page -> mediaViewerTileIds.getOrNull(page)?.let { mediaTileBounds[it] } }"))
+        assertTrue(screen.contains("originBoundsFor = { page -> mediaViewerItems.getOrNull(page)?.image?.id?.let { chatGeometry.boundsForImage(it) } }"))
     }
 
     @Test
@@ -77,6 +80,10 @@ class FlashMotionWiringTest {
         assertTrue(screen.contains("launchReactionFlight(msg.id, reaction, emojiBounds[reaction])"))
         assertTrue(screen.contains("FlashReactionFlightMath.add("))
         assertTrue(screen.contains("FlashReactionFlightMath.pointAt("))
-        assertTrue(screen.contains("FlashReactionFlightMath.active("))
+        // TGFIX-CHAT-08/-09: expiry and scroll-out are FlashReactionFlightMath.live (behaviour-tested
+        // in FlashChatGeometryTest), driven by the overlay's own frame clock.
+        assertTrue(screen.contains("FlashReactionFlightMath.live("))
+        assertTrue(screen.contains("FlashReactionFlightOverlay("))
+        assertTrue(screen.contains("FlashReactionFlightMath.landingPoint(chatGeometry, messageId)"))
     }
 }

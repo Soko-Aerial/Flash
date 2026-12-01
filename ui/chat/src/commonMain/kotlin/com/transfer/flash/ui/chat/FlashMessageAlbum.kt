@@ -55,10 +55,11 @@ import com.transfer.flash.ui.theme.rememberFlashHaptics
  * album has no body text, no reply quote, no attachments and no delivery badge — every branch the
  * bubble carries would be dead here.
  *
- * **Every interactive callback targets [FlashMessageRow.representative]** (the newest photo), never an
- * arbitrary member: a reaction and its details sheet must name a message that really carries it, so
- * attribution stays truthful. Tapping a tile still opens *that* photo (the index within the row is
- * passed through to the media viewer).
+ * Row-level actions (swipe-to-reply, adding a new reaction, the overflow details) target
+ * [FlashMessageRow.representative], the newest photo. Tile-level actions target the tile: a tap opens
+ * *that* photo, and a long-press or a desktop right-click opens actions for *that* photo
+ * (TGFIX-CHAT-03). A tap on a merged reaction chip edits every member carrying your reaction, so the
+ * chip ends in the state it shows ([FlashAlbumReactionMath], TGFIX-CHAT-02).
  */
 @Composable
 public fun FlashMessageAlbumRow(
@@ -87,6 +88,11 @@ public fun FlashMessageAlbumRow(
     @Suppress("UNUSED_PARAMETER") layoutIndex: Int = -1,
     /** T8: reports a tile's window bounds when tapped, so the viewer opens from the thumbnail. */
     onTileBounds: ((Int, Rect) -> Unit)? = null,
+    /**
+     * TGFIX-CHAT: swipe-to-reply on the whole album, replying to the newest photo exactly as a
+     * normal bubble does. Null (the default) leaves the album without the gesture.
+     */
+    onReplySwipe: ((FlashMessageUi) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -101,31 +107,19 @@ public fun FlashMessageAlbumRow(
     // F7: reactions from every member are merged into the one dock. Showing only the newest photo's
     // reactions silently hid an earlier photo's — and reacting to a merged emoji must edit the photo
     // that actually carries it, not the representative.
+    //
+    // TGFIX-CHAT-02 (ERROR-1089): the count is people, not reactions (the same reactor on two photos
+    // is one), and a tap edits every member carrying your reaction, or adds it to the newest photo.
     val mergedReactions: List<FlashReaction> = androidx.compose.runtime.remember(row.messages) {
-        val byEmoji = LinkedHashMap<String, FlashReaction>()
-        for (member in row.messages) {
-            for (reaction in member.reactions) {
-                val previous = byEmoji[reaction.emoji]
-                byEmoji[reaction.emoji] = if (previous == null) {
-                    reaction
-                } else {
-                    previous.copy(
-                        count = previous.count + reaction.count,
-                        isSelfReacted = previous.isSelfReacted || reaction.isSelfReacted,
-                        reactorIds = (previous.reactorIds + reaction.reactorIds).distinct(),
-                    )
-                }
-            }
-        }
-        byEmoji.values.toList()
+        FlashAlbumReactionMath.merge(row.messages)
     }
-    val reactionOwner: (String?) -> FlashMessageUi = { emoji ->
-        if (emoji == null) {
-            row.representative
-        } else {
-            row.messages.firstOrNull { member -> member.reactions.any { it.emoji == emoji } }
-                ?: row.representative
+    val toggleMergedReaction: (String) -> Unit = { emoji ->
+        for (targetId in FlashAlbumReactionMath.toggleTargets(currentMessages, emoji)) {
+            onToggleReaction(targetId, emoji)
         }
+    }
+    val detailsOwner: (String?) -> FlashMessageUi = { emoji ->
+        FlashAlbumReactionMath.detailsOwner(currentMessages, emoji) ?: currentRepresentative
     }
     // Safe-call form so nothing below depends on a smart cast across a lambda boundary.
     val toggleMembers: () -> Unit = { onToggleSelectionForAlbum?.invoke(memberIds) }
@@ -141,6 +135,14 @@ public fun FlashMessageAlbumRow(
         haptics(FlashHaptic.Confirm)
         // F7: the photo that was actually pressed, not always the newest member.
         onLongPress(currentMessages.getOrNull(index) ?: currentRepresentative)
+    }
+    // TGFIX-CHAT-03 (ERROR-1090): a desktop right-click on a tile names that tile's photo. The tile
+    // consumes the press, so the surface handler below (newest photo) only runs for a right-click on
+    // the bubble chrome around the mosaic.
+    val imageSecondaryClick: ((Int) -> Unit)? = if (isDesktopChatPlatform && !selectionActive) {
+        { index -> imageLongPress(index) }
+    } else {
+        null
     }
 
     val background = if (row.isMine) colors.chatBgOutgoing else colors.chatBgIncoming
@@ -210,6 +212,12 @@ public fun FlashMessageAlbumRow(
             )
         }
 
+        val replySwipe = onReplySwipe
+        FlashSwipeToReplyContainer(
+            onReply = { replySwipe?.invoke(currentRepresentative) },
+            enabled = replySwipe != null && !selectionActive,
+            isMine = row.isMine,
+        ) {
         Box(
             modifier = Modifier
                 .albumBubbleWidthCap()
@@ -222,7 +230,8 @@ public fun FlashMessageAlbumRow(
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Main)
                                     if (event.type == PointerEventType.Press &&
-                                        event.buttons.isSecondaryPressed
+                                        event.buttons.isSecondaryPressed &&
+                                        event.changes.none { it.isConsumed }
                                     ) {
                                         event.changes.forEach { it.consume() }
                                         haptics(FlashHaptic.Confirm)
@@ -256,6 +265,7 @@ public fun FlashMessageAlbumRow(
                     onLongPress = { imageLongPress(row.images.lastIndex) },
                     onImageLongPress = imageLongPress,
                     onTileBounds = onTileBounds,
+                    onImageSecondaryClick = imageSecondaryClick,
                 )
                 Row(
                     modifier = Modifier
@@ -281,8 +291,9 @@ public fun FlashMessageAlbumRow(
                     }
                     if (row.isMine) {
                         // F7: an outgoing album carries the same delivery state as a normal bubble.
+                        // TGFIX-CHAT-07: the least-advanced member, so a pending photo keeps the clock.
                         FlashDeliveryStatusIcon(
-                            status = row.representative.deliveryStatus
+                            status = FlashAlbumMath.albumDeliveryStatus(row)
                                 ?: com.transfer.flash.core.messaging.model.FlashMessageStatus.Read,
                             onRetry = null,
                         )
@@ -309,15 +320,16 @@ public fun FlashMessageAlbumRow(
                 }
             }
         }
+        }
 
         // One reaction dock for the whole album, merged across its members (F7).
         if (mergedReactions.isNotEmpty()) {
             FlashReactionsDock(
                 reactions = mergedReactions,
                 outgoing = row.isMine,
-                onToggleReaction = { emoji -> onToggleReaction(reactionOwner(emoji).id, emoji) },
-                onLongClickReaction = { reaction -> onOpenReactionDetails(reactionOwner(reaction.emoji), reaction) },
-                onOverflowClick = { onOpenReactionDetails(row.representative, null) },
+                onToggleReaction = toggleMergedReaction,
+                onLongClickReaction = { reaction -> onOpenReactionDetails(detailsOwner(reaction.emoji), reaction) },
+                onOverflowClick = { onOpenReactionDetails(currentRepresentative, null) },
                 modifier = Modifier.padding(top = FlashSpacing.space4),
             )
         }

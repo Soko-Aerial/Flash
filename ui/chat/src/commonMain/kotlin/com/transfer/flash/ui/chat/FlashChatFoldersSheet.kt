@@ -69,20 +69,23 @@ public fun FlashChatFoldersSheet(
     modifier: Modifier = Modifier,
     /** F7: open straight into this folder's chooser (the empty state's "Choose chats"). */
     initialChoosingFolderId: String? = null,
+    /**
+     * TGFIX-CHAT: archived chats. Only the ones already in a folder are offered (so they can be taken
+     * out again); the folder itself still filters the inbox only.
+     */
+    archivedItems: List<FlashChatListItemUi> = emptyList(),
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
 
-    // Local draft: a tap is reflected immediately, then persisted through the host. F7: the host's
-    // echo of our own write must not clobber a newer local edit, so only a list we did not just
-    // commit re-seeds the draft.
-    var draft by remember { mutableStateOf(folders) }
-    var lastCommitted by remember { mutableStateOf(folders) }
+    // Local draft: a tap is reflected immediately, then persisted through the host.
+    // TGFIX-CHAT (ERROR-1088): every in-flight commit is tracked, so the host's echo of an older edit
+    // can no longer replace a newer draft (edits A then B used to lose B).
+    val sync = remember { FlashChatFolderDraftSync(folders) }
+    var draft by remember { mutableStateOf(sync.draft) }
+    var refusal by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(folders) {
-        if (folders != lastCommitted) {
-            draft = folders
-            lastCommitted = folders
-        }
+        if (sync.onHost(folders)) draft = sync.draft
     }
     var showNewFolder by rememberSaveable { mutableStateOf(false) }
     var choosingFolderId by rememberSaveable { mutableStateOf<String?>(initialChoosingFolderId) }
@@ -96,8 +99,17 @@ public fun FlashChatFoldersSheet(
     val chatIds = remember(chats) { chats.mapTo(HashSet()) { it.id } }
 
     fun commit(next: List<FlashChatFolder>) {
-        draft = next
-        lastCommitted = next
+        // TGFIX-CHAT: a document the store would refuse is never applied to the draft, so the sheet
+        // keeps showing what is actually saved instead of an edit that silently went nowhere.
+        if (FlashChatFolderCodec.encodeOrNull(next) == null) {
+            sync.revertToHost()
+            draft = sync.draft
+            refusal = FOLDERS_TOO_LARGE_MESSAGE
+            return
+        }
+        refusal = null
+        sync.commit(next)
+        draft = sync.draft
         onFoldersChanged(next)
     }
 
@@ -145,6 +157,14 @@ public fun FlashChatFoldersSheet(
                 color = colors.textSecondary,
                 modifier = Modifier.padding(top = FlashSpacing.space4, bottom = FlashSpacing.space16),
             )
+            refusal?.let { message ->
+                FlashText(
+                    text = message,
+                    style = typography.metadataDefault,
+                    color = colors.textError,
+                    modifier = Modifier.padding(bottom = FlashSpacing.space12),
+                )
+            }
 
             if (customFolders.isEmpty()) {
                 FlashText(
@@ -215,10 +235,16 @@ public fun FlashChatFoldersSheet(
     }
 
     if (showNewFolder) {
-        val defaultName = "Folder ${customFolders.size + 1}"
+        val defaultName = remember {
+            var n = customFolders.size + 1
+            while (FlashChatFolderMath.isDuplicateName(draft, "Folder $n")) n++
+            "Folder $n"
+        }
         var name by remember { mutableStateOf(defaultName) }
         val trimmed = name.trim()
-        val valid = FlashChatFolderMath.isValidName(trimmed)
+        // TGFIX-CHAT: the same case-insensitive duplicate rule the rename dialog applies.
+        val duplicate = FlashChatFolderMath.isDuplicateName(draft, trimmed)
+        val valid = FlashChatFolderMath.isValidName(trimmed) && !duplicate
         FlashConfirmHost(
             onDismiss = { showNewFolder = false },
             containerColor = colors.backgroundSurface,
@@ -237,10 +263,10 @@ public fun FlashChatFoldersSheet(
                         isError = !valid,
                     )
                     FlashText(
-                        text = if (valid) {
-                            "Up to ${FlashChatFolderMath.MAX_NAME_LENGTH} characters."
-                        } else {
-                            "Use 1 to ${FlashChatFolderMath.MAX_NAME_LENGTH} characters, with no control or invisible characters."
+                        text = when {
+                            duplicate -> "Another folder already has that name."
+                            valid -> "Up to ${FlashChatFolderMath.MAX_NAME_LENGTH} characters."
+                            else -> "Use 1 to ${FlashChatFolderMath.MAX_NAME_LENGTH} characters, with no control or invisible characters."
                         },
                         style = typography.metadataDefault,
                         color = if (valid) colors.textTertiary else colors.textError,
@@ -280,7 +306,7 @@ public fun FlashChatFoldersSheet(
         val trimmed = name.trim()
         // F7: a rename must not collide with another folder's name (case-insensitive), because the
         // bar and the sheet are navigated by name.
-        val duplicate = draft.any { it.id != renamingFolder.id && it.name.equals(trimmed, ignoreCase = true) }
+        val duplicate = FlashChatFolderMath.isDuplicateName(draft, trimmed, exceptId = renamingFolder.id)
         val valid = FlashChatFolderMath.isValidName(trimmed) && !duplicate
         FlashConfirmHost(
             onDismiss = { renamingFolderId = null },
@@ -336,6 +362,10 @@ public fun FlashChatFoldersSheet(
 
     val choosingFolder = choosingFolderId?.let { id -> draft.firstOrNull { it.id == id } }
     if (choosingFolder != null) {
+        val archivedIds = remember(archivedItems) { archivedItems.mapTo(HashSet()) { it.id } }
+        val chooserChats = remember(chats, archivedItems, choosingFolder) {
+            FlashChatFolderMath.chooserItems(chats, archivedItems, choosingFolder)
+        }
         FlashConfirmHost(
             onDismiss = { choosingFolderId = null },
             containerColor = colors.backgroundSurface,
@@ -349,7 +379,7 @@ public fun FlashChatFoldersSheet(
                 )
             },
             text = {
-                if (chats.isEmpty()) {
+                if (chooserChats.isEmpty()) {
                     FlashText(
                         text = "There are no conversations to add yet.",
                         style = typography.bodyDefault,
@@ -362,7 +392,7 @@ public fun FlashChatFoldersSheet(
                             .heightIn(max = 320.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
-                        chats.forEach { chat ->
+                        chooserChats.forEach { chat ->
                             val checked = chat.id in choosingFolder.includeIds
                             Row(
                                 modifier = Modifier
@@ -405,9 +435,14 @@ public fun FlashChatFoldersSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (chat.isGroup) {
+                                    val subtitle = when {
+                                        chat.id in archivedIds -> if (chat.isGroup) "Group · Archived" else "Archived"
+                                        chat.isGroup -> "Group"
+                                        else -> null
+                                    }
+                                    if (subtitle != null) {
                                         FlashText(
-                                            text = "Group",
+                                            text = subtitle,
                                             style = typography.metadataDefault,
                                             color = colors.textLink,
                                         )
@@ -575,5 +610,8 @@ private fun FlashChatFolderNameField(
         )
     }
 }
+
+/** The message the hosts also show when a folder document is too large to store. */
+internal const val FOLDERS_TOO_LARGE_MESSAGE: String = "Too many chats in folders to save"
 
 private fun chatCountLabel(count: Int): String = if (count == 1) "1 chat" else "$count chats"

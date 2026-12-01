@@ -33,6 +33,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -167,6 +172,12 @@ fun FlashChatListScreen(
      * a folder. Null HIDES the Edit chip and the sheet — the bar is then read-only.
      */
     onFoldersChanged: ((List<FlashChatFolder>) -> Unit)? = null,
+    /**
+     * TGFIX-CHAT (ERROR-1087): false while the host is still loading [folders]. A selection that does
+     * not resolve is only cleared once this is true, so a loading frame can never erase the stored
+     * selection. Defaults to true for hosts whose folders are available synchronously.
+     */
+    foldersLoaded: Boolean = true,
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
@@ -199,17 +210,62 @@ fun FlashChatListScreen(
     // F7: the archive is its own view, never a folder. Before, opening the archive with a folder
     // selected filtered the archived chats by that folder (usually to nothing) and the archived row
     // stayed visible underneath, so "Archived" looked empty.
-    val effectiveFolder = if (viewingArchived) null else selectedFolder
+    // TGFIX-CHAT: `searchAllFolders` is declared below with the search state; a saveable is read here.
+    var searchAllFoldersState by rememberSaveable { mutableStateOf(false) }
+    val effectiveFolder = FlashChatFolderMath.listFolder(
+        selected = selectedFolder,
+        viewingArchived = viewingArchived,
+        searchingAllFolders = isSearching && searchAllFoldersState,
+    )
     val visibleItems = remember(activeItems, effectiveFolder) {
         FlashChatFolderMath.filter(activeItems, effectiveFolder)
     }
     // F7: a selected folder that no longer exists (deleted on another pane or by another session)
     // must reset the stored selection, not keep pointing at an id that may be reused later.
-    LaunchedEffect(selectedFolderIdState, folders) {
-        if (selectedFolderIdState != null && selectedFolder == null) {
+    // TGFIX-CHAT (ERROR-1087): only once the folders have actually loaded. Android's store emits after
+    // the first frame; resetting on that frame erased the persisted selection on every recreation.
+    LaunchedEffect(selectedFolderIdState, folders, foldersLoaded) {
+        if (FlashChatFolderMath.shouldResetSelection(folders, selectedFolderIdState, foldersLoaded)) {
             selectedFolderIdState = null
             onSelectFolder?.invoke(null)
         }
+    }
+    // TGFIX-CHAT: a search inside a folder can be widened to every chat for this search only; the
+    // folder selection itself is untouched and the widening ends with the search.
+    LaunchedEffect(isSearching) { if (!isSearching) searchAllFoldersState = false }
+    // TGFIX-CHAT: deleting a chat also removes it from every folder, so `includeIds` cannot grow
+    // with ids of chats that no longer exist.
+    val pruneFoldersOf: (Set<String>) -> Unit = { deleted ->
+        val changed = onFoldersChanged
+        if (changed != null) {
+            val next = FlashChatFolderMath.pruneDeleted(folders, deleted)
+            if (next !== folders) changed(next)
+        }
+    }
+    // TGFIX-CHAT folder motion: changing folder slides the rows in from the side of the tab that was
+    // picked (toward the end = from the right), on a spring. The offset is read in the draw phase only;
+    // reduced motion and the ultra-low tier snap.
+    val folderTabIndex = FlashChatFolderMath.tabIndex(folders, effectiveFolder?.id)
+    val folderSlide = remember { Animatable(0f) }
+    val folderSlidePx = with(LocalDensity.current) { 28.dp.toPx() }
+    val folderMotionOn = !motion.reduceMotion && !FlashTheme.ultraLowUi
+    val lastFolderTab = remember { intArrayOf(folderTabIndex) }
+    LaunchedEffect(folderTabIndex) {
+        val previous = lastFolderTab[0]
+        lastFolderTab[0] = folderTabIndex
+        if (!folderMotionOn || previous == folderTabIndex) return@LaunchedEffect
+        folderSlide.snapTo(if (folderTabIndex > previous) folderSlidePx else -folderSlidePx)
+        folderSlide.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
+    }
+    // Only rows of a moving list get a layer; at rest no row pays for one (`isRunning` flips twice per
+    // change, `value` is read in the layer block only).
+    val folderSlideModifier = if (folderMotionOn && folderSlide.isRunning) {
+        Modifier.graphicsLayer {
+            translationX = folderSlide.value
+            alpha = 1f - (kotlin.math.abs(folderSlide.value) / folderSlidePx) * 0.6f
+        }
+    } else {
+        Modifier
     }
     val selectedItems = remember(activeItems, state.selectedIds) {
         activeItems.filter { it.id in state.selectedIds }
@@ -366,7 +422,13 @@ fun FlashChatListScreen(
                         // inbox — search owns the top bar and the archive has its own top bar, so the
                         // bar must not appear in either. F7: it also hides during multi-select, where a
                         // stray tap would change the filter under the selection.
-                        if (onSelectFolder != null && !viewingArchived && !isSearching && !state.selectionMode) {
+                        if (FlashChatFolderMath.showsFolderBar(
+                                hostSupportsFolders = onSelectFolder != null,
+                                viewingArchived = viewingArchived,
+                                isSearching = isSearching,
+                                selectionMode = state.selectionMode,
+                            )
+                        ) {
                             item(key = "flash-chat-folder-bar", contentType = "folder_bar") {
                                 FlashChatFolderBar(
                                     items = activeItems,
@@ -379,6 +441,21 @@ fun FlashChatListScreen(
                                         onSelectFolder?.invoke(folderId)
                                     },
                                     onManage = onFoldersChanged?.let { { showFoldersSheet = true } },
+                                )
+                            }
+                        }
+                        // TGFIX-CHAT: search hides the bar, so say which folder the results come from
+                        // and offer a one-tap widening for this search.
+                        val scopeLabel = if (isSearching && !viewingArchived) {
+                            FlashChatFolderMath.searchScopeLabel(effectiveFolder)
+                        } else {
+                            null
+                        }
+                        if (scopeLabel != null) {
+                            item(key = "flash-chat-folder-search-scope", contentType = "folder_search_scope") {
+                                FlashChatFolderSearchScope(
+                                    label = scopeLabel,
+                                    onSearchAll = { searchAllFoldersState = true },
                                 )
                             }
                         }
@@ -552,7 +629,7 @@ fun FlashChatListScreen(
                                     isSelected = item.id in state.selectedIds || (!state.selectionMode && activeConversationId != null && item.id == activeConversationId),
                                     selectionMode = state.selectionMode,
                                     showDivider = showRecents || !isLastRow,
-                                    modifier = flashAnimateItem(motion),
+                                    modifier = flashAnimateItem(motion).then(folderSlideModifier),
                                 )
                             }
                         }
@@ -589,7 +666,9 @@ fun FlashChatListScreen(
                 androidx.compose.material3.TextButton(
                     onClick = {
                         showBulkDeleteConfirm = false
+                        val deleted = state.selectedIds
                         onDeleteSelected()
+                        pruneFoldersOf(deleted)
                     },
                 ) {
                     Text("Delete", color = colors.textError)
@@ -627,6 +706,7 @@ fun FlashChatListScreen(
                         val targetId = item.id
                         pendingSingleDeleteItem = null
                         onDeleteConversation?.invoke(targetId)
+                        pruneFoldersOf(setOf(targetId))
                     },
                 ) {
                     Text("Delete", color = colors.textError)
@@ -646,9 +726,10 @@ fun FlashChatListScreen(
     if (showFoldersSheet && foldersChanged != null) {
         FlashChatFoldersSheet(
             folders = folders,
-            // F7: folders are inbox-only (the list filters the inbox), so the chooser must not offer
-            // archived chats that could never appear in the folder. Their stored ids are ignored.
+            // F7: folders filter the inbox only. TGFIX-CHAT: the chooser still lists an archived chat
+            // that is in the folder, so it can be taken out (it used to be impossible to remove).
             items = state.items,
+            archivedItems = state.archivedItems,
             initialChoosingFolderId = pendingChoosingFolderId,
             onDismiss = {
                 showFoldersSheet = false

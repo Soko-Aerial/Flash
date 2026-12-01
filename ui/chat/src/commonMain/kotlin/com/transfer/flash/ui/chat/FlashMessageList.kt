@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -50,6 +51,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.model.FlashMessageGroupPosition
 import com.transfer.flash.core.common.model.FlashChatWallpaper
 import com.transfer.flash.core.messaging.model.FlashMessageUi
@@ -104,6 +106,18 @@ fun FlashMessageList(
     onRowBounds: (rowKey: String, bounds: Rect) -> Unit = { _, _ -> },
     /** T8: the row currently hidden while its send-morph overlay is in flight. */
     morphTargetId: String? = null,
+    /**
+     * TGFIX-CHAT-05 / -09: the conversation's measured row and tile geometry. Every row registers
+     * its bounds and members, every photo tile its `(message id, index)` and image id, and a row
+     * that leaves the screen is forgotten. Null (the default) records nothing.
+     */
+    geometry: FlashChatGeometry? = null,
+    /**
+     * TGFIX-CHAT layout: the header and composer heights the list now draws behind. The list adds
+     * them to [contentPadding] so the first and last rows still rest clear of the chrome, and the
+     * floating pill sits above the composer rather than under it.
+     */
+    chromePadding: PaddingValues = PaddingValues(0.dp),
     onFileClick: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     onAcceptOffer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     onDeclineOffer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
@@ -181,7 +195,10 @@ fun FlashMessageList(
 
     // Task 7d (part two): one row per message today, except consecutive same-sender photos inside
     // the album window, which fold into one mosaic row. Built once per conversation snapshot.
-    val rows = remember(messages) { FlashAlbumMath.buildRows(messages) }
+    // TGFIX-CHAT-06 (ERROR-1091): the keyer keeps an album's key when its head photo is deleted or an
+    // older page prepends onto it, so the lazy item (and its state, anchor and entrance) survives.
+    val rowKeyer = remember(conversationKey) { FlashAlbumRowKeyer() }
+    val rows = remember(messages, rowKeyer) { rowKeyer.assign(FlashAlbumMath.buildRows(messages)) }
     val orderedRows = rows.asReversed()
     val useReverseLayout = FlashChatScrollMath.shouldUseReverseLayout(orderedRows.size)
     val hasTypingBubble = FlashChatScrollMath.hasTypingBubble(peerTypingName)
@@ -385,7 +402,7 @@ fun FlashMessageList(
                 .flashChatWallpaper(wallpaper, wallpaperCustom)
                 .padding(horizontal = FlashSpacing.space12),
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = flashListContentPadding(contentPadding, chromePadding),
             reverseLayout = useReverseLayout,
         ) {
         if (!useReverseLayout && topBanners != null) {
@@ -420,20 +437,28 @@ fun FlashMessageList(
             contentType = { _, row -> flashRowContentType(row) },
         ) { layoutIndex, row ->
             val message = row.representative
+            // TGFIX-CHAT-06: "newly arrived", not "new key". A row plays the entrance only when it is
+            // the newest row AND neither its key nor any member was on screen before: a photo that
+            // folds into a visible album, a head deletion and an older-page prepend never replay it.
             val animateEnter = shouldAnimateMessageEnter(
-                // Keyed on the ROW key (the first member's id), not the newest message: a photo that
-                // folds into an album already on screen must not re-launch the whole mosaic, while a
-                // genuinely new album (all of its members new) still plays the entrance.
                 messageId = row.key,
                 layoutIndex = layoutIndex,
                 initialMessageIds = initialMessageIds,
-            )
-            val enterProgress by motion.rememberMessageEnterProgress(animate = animateEnter)
+            ) && FlashAlbumMath.isNewArrival(row, initialMessageIds)
             // Only the row actually playing the entrance needs a render node. Every other row's
             // progress is pinned at 1f, so the layer they all used to get was an identity transform:
             // one render node, one offscreen-capable layer and one save/restore per visible row per
-            // frame, for nothing. Under reduce-motion no row animates, so no row gets a layer.
-            val entering = animateEnter && !motion.reduceMotion
+            // frame, for nothing. Under reduce-motion or the ultra-low tier no row animates.
+            val entering = animateEnter && !motion.reduceMotion && !FlashTheme.ultraLowUi
+            val enterProgress by rememberRowEnterProgress(animate = entering)
+            val memberIds = remember(row) { row.messages.map { it.id } }
+            if (geometry != null) {
+                // A row leaving the screen takes its geometry with it, so a reaction flight or a
+                // viewer dismiss never aims at a stale rectangle (TGFIX-CHAT-09).
+                DisposableEffect(geometry, row.key) {
+                    onDispose { geometry.forgetRow(row.key) }
+                }
+            }
 
             val spacingBelow = when (row.groupPosition) {
                 FlashMessageGroupPosition.TOP,
@@ -455,7 +480,11 @@ fun FlashMessageList(
 
                 val rowModifier = Modifier
                     .padding(bottom = spacingBelow)
-                    .onGloballyPositioned { currentOnRowBounds(row.key, it.boundsInWindow()) }
+                    .onGloballyPositioned {
+                        val bounds = it.boundsInWindow()
+                        geometry?.putRow(row.key, memberIds, bounds)
+                        currentOnRowBounds(row.key, bounds)
+                    }
                     .then(
                         if (morphTargetId != null && row.key == morphTargetId) {
                             Modifier.alpha(0f)
@@ -509,8 +538,12 @@ fun FlashMessageList(
                         suppressSenderHeader = !showSenderHeaders,
                         senderAccent = senderAccent,
                         onTileBounds = { index, bounds ->
-                            row.messages.getOrNull(index)?.let { currentOnImageBounds(it.id, bounds) }
+                            row.messages.getOrNull(index)?.let { member ->
+                                geometry?.putTile(member.id, 0, member.images.firstOrNull()?.id, bounds)
+                                currentOnImageBounds(member.id, bounds)
+                            }
                         },
+                        onReplySwipe = { albumMessage -> currentOnReplySwipe(albumMessage) },
                         isHighlighted = isHighlighted,
                         viewportAnchor = viewportAnchor,
                         layoutIndex = leadingListItemCount + layoutIndex,
@@ -564,7 +597,15 @@ fun FlashMessageList(
                         quoteSenderAccent = quoteSenderAccent,
                         viewportAnchor = viewportAnchor,
                         layoutIndex = leadingListItemCount + layoutIndex,
-                        onTileBounds = { _, bounds -> currentOnImageBounds(message.id, bounds) },
+                        // TGFIX-CHAT-05: every tile keeps its index. Tile 0 reports under the message
+                        // id (the historical key); every tile also reports under its image id, so a
+                        // multi-photo message's tiles no longer overwrite each other.
+                        onTileBounds = { index, bounds ->
+                            val imageId = message.images.getOrNull(index)?.id
+                            geometry?.putTile(message.id, index, imageId, bounds)
+                            if (index == 0) currentOnImageBounds(message.id, bounds)
+                            if (imageId != null && imageId != message.id) currentOnImageBounds(imageId, bounds)
+                        },
                         modifier = rowModifier,
                     )
                 }
@@ -592,6 +633,7 @@ fun FlashMessageList(
             exit = fadeOut(motion.tweenFastSpec()),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .padding(chromePadding)
                 .padding(bottom = FlashSpacing.space16),
         ) {
             FlashNewMessagesPill(
@@ -1000,4 +1042,45 @@ internal fun isAtBottom(
 ): Boolean {
     if (firstVisibleItemIndex != 0) return false
     return firstVisibleItemScrollOffset <= thresholdPx
+}
+
+/**
+ * TGFIX-CHAT layout: the list's own breathing room plus the chrome it draws behind. Only the vertical
+ * chrome is added; horizontal chrome padding (none today) is ignored on purpose because the list
+ * already pads itself horizontally.
+ */
+internal fun flashListContentPadding(base: PaddingValues, chrome: PaddingValues): PaddingValues =
+    PaddingValues(
+        start = base.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+        end = base.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+        top = base.calculateTopPadding() + chrome.calculateTopPadding(),
+        bottom = base.calculateBottomPadding() + chrome.calculateBottomPadding(),
+    )
+
+/**
+ * TGFIX-CHAT polish: the new-row entrance on a spring (slide + fade + a slight settle) instead of a
+ * fixed tween, so a burst of arrivals reads as physical rather than scheduled. Pinned at 1f when
+ * [animate] is false, which is every row but a genuinely new newest one.
+ */
+@Composable
+private fun rememberRowEnterProgress(animate: Boolean): androidx.compose.runtime.State<Float> {
+    val progress = remember { androidx.compose.animation.core.Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (progress.value != 1f) {
+            progress.animateTo(
+                1f,
+                androidx.compose.animation.core.spring(
+                    dampingRatio = FlashRowEnterMath.DAMPING_RATIO,
+                    stiffness = FlashRowEnterMath.STIFFNESS,
+                ),
+            )
+        }
+    }
+    return progress.asState()
+}
+
+/** TGFIX-CHAT polish: the entrance spring, slightly under-damped so a new bubble settles. */
+internal object FlashRowEnterMath {
+    const val DAMPING_RATIO: Float = 0.78f
+    const val STIFFNESS: Float = androidx.compose.animation.core.Spring.StiffnessMediumLow
 }

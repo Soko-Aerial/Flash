@@ -194,6 +194,119 @@ public object FlashChatFolderMath {
     }
 
     /**
+     * TGFIX-CHAT (ERROR-1087): whether the screen may clear a selection that does not resolve.
+     *
+     * A selection is only "gone" once the host has actually **loaded** its folders. While the store is
+     * still loading (Android's DataStore emits after the first frame), every custom id fails to resolve,
+     * and clearing on that frame used to erase the persisted selection on every recreation.
+     */
+    public fun shouldResetSelection(
+        folders: List<FlashChatFolder>,
+        selectedId: String?,
+        foldersLoaded: Boolean,
+    ): Boolean = foldersLoaded && selectedId != null && selectedId != ALL_ID &&
+        resolve(folders, selectedId) == null
+
+    /**
+     * TGFIX-CHAT: the folder that actually filters the visible rows and search hits.
+     *
+     * The archive is its own view and never filtered by a folder (F7). A search inside a folder stays
+     * scoped to it unless the user widened that search ("Search all"), which drops the filter for the
+     * search only.
+     */
+    public fun listFolder(
+        selected: FlashChatFolder?,
+        viewingArchived: Boolean,
+        searchingAllFolders: Boolean,
+    ): FlashChatFolder? = if (viewingArchived || searchingAllFolders) null else selected
+
+    /**
+     * TGFIX-CHAT: whether the folder bar is shown. Search, the archive and multi-select own the top
+     * of the list; a host that cannot keep a selection never gets a bar.
+     */
+    public fun showsFolderBar(
+        hostSupportsFolders: Boolean,
+        viewingArchived: Boolean,
+        isSearching: Boolean,
+        selectionMode: Boolean,
+    ): Boolean = hostSupportsFolders && !viewingArchived && !isSearching && !selectionMode
+
+    /**
+     * TGFIX-CHAT: the "Searching in Work" scope line, or null when the search already covers every
+     * chat (no folder, the archive, or a widened search).
+     */
+    public fun searchScopeLabel(listFolder: FlashChatFolder?): String? =
+        listFolder?.let { "Searching in ${it.name}" }
+
+    /**
+     * Index of [selectedId] in the bar's tab order (built-ins, then visible custom folders), or 0
+     * (All) when it is not a tab. Drives the direction of the folder page transition and the
+     * sliding indicator.
+     */
+    public fun tabIndex(folders: List<FlashChatFolder>, selectedId: String?): Int {
+        if (selectedId == null || selectedId == ALL_ID) return 0
+        val builtIn = builtInFolders.indexOfFirst { it.id == selectedId }
+        if (builtIn >= 0) return builtIn
+        val custom = folders
+            .filter { it.kind == FlashChatFolderKind.Custom && it.showInTabBar }
+            .indexOfFirst { it.id == selectedId }
+        return if (custom >= 0) BUILT_IN_COUNT + custom else 0
+    }
+
+    /**
+     * TGFIX-CHAT: drops [deletedIds] from every custom folder. Returns the same list instance when
+     * nothing changed, so a caller can skip a write with a reference check.
+     */
+    public fun pruneDeleted(
+        folders: List<FlashChatFolder>,
+        deletedIds: Set<String>,
+    ): List<FlashChatFolder> {
+        if (deletedIds.isEmpty()) return folders
+        var changed = false
+        val next = folders.map { folder ->
+            if (folder.kind == FlashChatFolderKind.Custom && folder.includeIds.any { it in deletedIds }) {
+                changed = true
+                folder.copy(includeIds = folder.includeIds - deletedIds)
+            } else {
+                folder
+            }
+        }
+        return if (changed) next else folders
+    }
+
+    /**
+     * TGFIX-CHAT: true when [name] (already trimmed) collides, case-insensitively, with another
+     * folder's name. Built-in names count too, so a custom "Unread" can never sit beside the real one.
+     * [exceptId] is the folder being renamed.
+     */
+    public fun isDuplicateName(
+        folders: List<FlashChatFolder>,
+        name: String,
+        exceptId: String? = null,
+    ): Boolean {
+        if (builtInFolders.any { it.name.equals(name, ignoreCase = true) }) return true
+        return folders.any { it.id != exceptId && it.name.equals(name, ignoreCase = true) }
+    }
+
+    /**
+     * TGFIX-CHAT: what the "Chats in <folder>" chooser lists — every inbox chat, then any archived
+     * chat that is still in [folder], so a member that was archived can be taken out again.
+     */
+    public fun chooserItems(
+        inbox: List<FlashChatListItemUi>,
+        archived: List<FlashChatListItemUi>,
+        folder: FlashChatFolder,
+    ): List<FlashChatListItemUi> {
+        val seen = HashSet<String>()
+        val out = ArrayList<FlashChatListItemUi>(inbox.size)
+        for (item in inbox) if (seen.add(item.id)) out.add(item)
+        for (item in archived) {
+            if (item.id in folder.includeIds && seen.add(item.id)) out.add(item)
+        }
+        return out
+    }
+
+    /**
      * A name is storable when it is 1..[MAX_NAME_LENGTH] characters, has no leading or trailing
      * whitespace, and contains no control, bidi-override or zero-width character.
      *
@@ -217,5 +330,75 @@ public object FlashChatFolderMath {
             code == 0x061C ||
             code in 0x202A..0x202E ||
             code in 0x2066..0x2069
+    }
+}
+
+
+/**
+ * TGFIX-CHAT (ERROR-1088): the folder sheet's draft, reconciled with the host's emissions.
+ *
+ * The sheet applies an edit immediately and the host persists it asynchronously, so the host keeps
+ * emitting the states it has **already written** while newer edits are still in flight. The old guard
+ * compared an emission only with the latest commit: edits A then B, and the echo of A (≠ B) replaced
+ * the draft, losing B until B's echo arrived — and losing it for good if B equalled the stored state.
+ *
+ * Every commit is queued (normalised through the codec, because that is what the host will emit back).
+ * An emission that matches a queued commit retires it and every older one; the draft is only replaced
+ * by the host when nothing is in flight. A commit equal to the last host state is not queued, because
+ * the host would never re-emit it and the queue would wait forever.
+ */
+public class FlashChatFolderDraftSync(initial: List<FlashChatFolder>) {
+
+    /** What the sheet renders. */
+    public var draft: List<FlashChatFolder> = initial
+        private set
+
+    private var lastHost: List<FlashChatFolder> = initial
+    private val pending = ArrayDeque<List<FlashChatFolder>>()
+
+    /** Commits still waiting for their host echo. Exposed for tests and diagnostics. */
+    public val pendingCount: Int get() = pending.size
+
+    /** Records a local edit; the caller then hands [next] to the host. */
+    public fun commit(next: List<FlashChatFolder>) {
+        draft = next
+        val normalised = normalise(next)
+        if (normalised == lastHost && pending.isEmpty()) return
+        pending.addLast(normalised)
+        while (pending.size > MAX_PENDING) pending.removeFirst()
+    }
+
+    /** Folds one host emission in. Returns true when [draft] changed. */
+    public fun onHost(host: List<FlashChatFolder>): Boolean {
+        lastHost = host
+        val echoIndex = pending.indexOfFirst { it == host }
+        if (echoIndex >= 0) {
+            repeat(echoIndex + 1) { pending.removeFirst() }
+            if (pending.isEmpty() && draft != host) {
+                // The host caught up; adopt its exact (codec-normalised) form.
+                draft = host
+                return true
+            }
+            return false
+        }
+        if (pending.isNotEmpty()) return false // a stale state written before our in-flight edits
+        if (draft == host) return false
+        draft = host
+        return true
+    }
+
+    /** A refused write: drop every in-flight edit and show what the host actually stores. */
+    public fun revertToHost() {
+        pending.clear()
+        draft = lastHost
+    }
+
+    private fun normalise(next: List<FlashChatFolder>): List<FlashChatFolder> {
+        val encoded = FlashChatFolderCodec.encodeOrNull(next) ?: return next
+        return FlashChatFolderCodec.decode(encoded)
+    }
+
+    private companion object {
+        const val MAX_PENDING = 32
     }
 }
