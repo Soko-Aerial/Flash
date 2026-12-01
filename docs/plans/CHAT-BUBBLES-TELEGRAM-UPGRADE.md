@@ -97,7 +97,7 @@ Re-verify each row before relying on it (rule 7).
 | B6 Links | URLs, e-mail addresses and phone numbers in text are styled as links and open on tap. Long-press on a link offers Copy. |
 | B7 Reactions inside | When a bubble's reactions fit, they are drawn **inside** the bubble, before the time; otherwise they stay docked below as today. |
 | M1 Overflow menu (PARITY) | Tapping ⋮ in the chat header opens a Flash-owned popup whose size, position, open and close motion, item stagger, press feedback, dismiss behaviour and responsiveness match Telegram Android's chat-header menu within the tolerances of `TELEGRAM-PARITY-STANDARD.md` §4. Same on desktop against Telegram Desktop. Flash's own colours, icons and items. |
-| M2 Other menus (optional) | The five other ⋮-style menus (F22) use the M1 component, only after M1's owner sign-off and the owner's yes to Q4. |
+| M2 Other menus (optional) | The five other ⋮-style menus (F22) use the M1 component, only after M1's owner sign-off (Q4 answered yes for anchored menus). |
 
 ### 2.2 Quality bar
 
@@ -448,7 +448,7 @@ Step 2 - Build the component
    `FlashConversationMenuMath` item lists and the destructive colours. Remove the `material3.DropdownMenu`,
    `DropdownMenuItem` and `HorizontalDivider` imports and the fixed 252 dp. Haptics follow the capture: if Telegram
    gives no haptic on an item, Flash keeps `FlashHaptic.Tick` as a recorded identity deviation unless the owner says
-   otherwise at the T12 review (Q5).
+   otherwise (Q5, answered: keep the Tick).
 5. `:benchmark`: add a journey that opens the seeded conversation and opens and closes the ⋮ menu 20 times, measured
    with `FrameTimingMetric` (standard §2.3).
 
@@ -502,7 +502,7 @@ Edge cases (each needs a test or a named device check)
 
 Acceptance: A9.* in section 8.
 
-### Phase 10 - M2 Other ⋮ menus (optional; only after M1 sign-off and the owner's yes to Q4)
+### Phase 10 - M2 Other ⋮ menus (only after `PARITY-OVF-SIGNOFF`; Q4 answered yes)
 
 1. Classify each user in F22 as **anchored overflow** (opens from a button, like M1) or **context menu** (opens at a
    touch or click point, such as a long-pressed chat-list row or a desktop right-click).
@@ -747,15 +747,16 @@ Not verified: <anything not run, honestly>
 
 ## 11. Open questions for the owner (ask before building the affected part)
 
-Q1-Q3 were answered by the owner on 2026-12-01 and are built into D5, D6 and D7. Do not re-ask them.
+All five were answered by the owner on 2026-12-01 (Q4 and Q5 by accepting the recommendations). Do not re-ask them.
 
 - **Q1 (ANSWERED).** Double-tap sends 👍 (D6).
 - **Q2 (ANSWERED).** A per-chat accent takes precedence over sender name colours (D5).
 - **Q3 (ANSWERED).** Every link tap asks before opening (D7).
-- **Q4 (OPEN, ask after `PARITY-OVF-SIGNOFF`).** Should the other five menus (F22) move to the same component
-  (Phase 10)? Recommendation: yes for the anchored ones; capture Telegram first for the context menus.
-- **Q5 (OPEN, decide at the T12 review).** If Telegram gives no haptic on a menu item, does Flash keep its Tick?
-  Recommendation: keep it (identity; the Haptics setting already turns it off).
+- **Q4 (ANSWERED 2026-12-01).** Move the other five menus (F22) to the same component? **Yes, after
+  `PARITY-OVF-SIGNOFF`: anchored menus move directly; context menus only after their own Telegram capture and parity
+  addendum** (Phase 10 step 3).
+- **Q5 (ANSWERED 2026-12-01).** If Telegram gives no haptic on a menu item, does Flash keep its Tick? **Yes, keep it**
+  as a recorded identity deviation (the Haptics setting already turns it off).
 
 ## 12. Known risks
 

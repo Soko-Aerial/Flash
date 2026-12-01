@@ -1,5 +1,20 @@
 # Progress Log
 
+## 2026-12-01 — Owner answers for the planning docs' open questions
+
+The owner accepted every recommendation ("for the decisions do your recommendation"). Recorded as ANSWERED in each plan's
+section 11 and in the inline references:
+- `docs/plans/CHAT-CUSTOMIZATION-PORT.md` Q1-Q7: interface size in Appearance; "Full" animations may override the OS
+  reduce-motion setting (today's behaviour, with a note; the tier still wins); text steps 85-150 % for chat content only;
+  Comfortable density on desktop/tablets and Compact on phones/ULTRA_LOW; paired peers and ORG colleagues who may chat can
+  suggest a look (new `maySuggestLook` delegating to `mayChat`); battery saver may change UI effects only, never media
+  (C12 unblocked); photo wallpaper on LOW at 1280 px, not on ULTRA_LOW.
+- `docs/plans/CHROME-BACKDROP-BLUR.md` Q1-Q5: HIGH tier only; one switch; no library unless approach A fails and the
+  library passes the same budget; vibrancy only if the sign-off finds the blur flat; Windows transparency off = opaque bars.
+- `docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Q4/Q5: other menus move after `PARITY-OVF-SIGNOFF` (context menus only
+  after their own capture); keep the Tick haptic.
+Docs only; nothing built.
+
 ## 2026-12-01 — Planning docs: relay fix, bubbles + ⋮ menu parity, parity standard, chrome blur, customization port
 
 ### Worked on

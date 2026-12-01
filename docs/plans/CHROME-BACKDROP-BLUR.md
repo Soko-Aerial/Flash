@@ -90,7 +90,8 @@ D1. **Approach is chosen by measurement in Phase 0, with a preference order.**
       downsampled layer with `renderEffect = BlurEffect(...)` clipped to each chrome's bounds.
     - **B: a maintained KMP backdrop-blur library** (for example Haze, Apache-2.0; verify the licence, its CMP 1.9.3
       compatibility and that it supports both Android and desktop). Allowed only if A fails the section 5.4 budget
-      or cannot be made correct, **and** the owner says yes (Q3). It then needs F12's verification entry.
+      or cannot be made correct, **and** the library's own measurement passes that budget (Q3, answered). It then
+      needs F12's verification entry and an ADR with both sets of numbers.
     - **C: platform renderers behind `expect/actual`** (Android `RenderNode` + `android.graphics.RenderEffect`;
       desktop Skia `ImageFilter`). Only if A cannot express something the measurement needs.
     - **D: AGSL / SkSL runtime shader** (Android 33+ `RuntimeShader`, desktop Skia `RuntimeEffect`). Never the base
@@ -111,9 +112,9 @@ D5. **The policy gains `Blur` back, honestly.**
     `FlashChromeGlassMode { None, Tint, Blur }` and
     `mode(minimalChrome, ultraLowUi, reduceMotion, userEnabled, capability: FlashBlurCapability)`.
     - `None`: exactly today's gates.
-    - `Blur`: all of: the user enabled it; the tier is **HIGH** (MEDIUM only if Phase 0 measures it inside budget and
-      the owner agrees, Q1); `capability.canBlur` (Android API ≥ 31; desktop on a GPU renderer, not Skiko's software
-      renderer; on Windows, "Transparency effects" is on, Q5); and no UI power-saver flag is active (if
+    - `Blur`: all of: the user enabled it; the tier is **HIGH** (Q1, answered: MEDIUM is added later only if Phase 4
+      measures it inside budget and the owner signs that off); `capability.canBlur` (Android API ≥ 31; desktop on a GPU renderer, not Skiko's software
+      renderer; on Windows, "Transparency effects" is on; when it is off the bars are **opaque**, Q5, answered); and no UI power-saver flag is active (if
       `docs/plans/CHAT-CUSTOMIZATION-PORT.md` C12 has landed).
     - Otherwise `Tint`.
     - `FlashBlurCapability` is a plain data class built by each host, so the policy stays pure and testable.
@@ -130,7 +131,7 @@ D8. **Video and other surfaces that a layer cannot capture.** If inline video dr
     Phase 0 checks how inline video and the call preview are drawn on each host. If any of them cannot be captured,
     the chrome uses **Tint** while such a surface intersects the chrome's sampling area (a pure function decides
     this from the reported bounds).
-D9. **One switch.** The existing "Translucent chat bars" switch covers both Tint and Blur (Q2). Android gains the
+D9. **One switch.** The existing "Translucent chat bars" switch covers both Tint and Blur (Q2, answered). Android gains the
     persisted `chrome_glass` key (same token as the desktop) and the Settings row. The subtitle names the result on
     this device.
 D10. **Only the header and the composer** (F4). `FloatingControl`, menus (including the M1 overflow menu) and sheets
@@ -243,7 +244,7 @@ Steps
 
 Acceptance: A4.* in section 8.
 
-### Phase 5 - Optional vibrancy pass (only with the owner's yes to Q4)
+### Phase 5 - Optional vibrancy pass (only if the Phase 4 sign-off finds the plain blur flat; Q4, answered)
 
 An AGSL (`RuntimeShader`, Android 33+) and SkSL (desktop) pass that adds a slight saturation and noise over the blur,
 if Phase 0 showed Telegram does something similar. Same budget, same tests, its own capability flag, `Blur` without
@@ -398,7 +399,7 @@ Not verified: <anything not run, honestly>
 | BLUR-04 | Android 29 or 30 phone (or an emulator image for the policy only, plus a physical check when available). | Tint, no blur, no crash; the Settings subtitle says "Tinted on this device". |
 | BLUR-05 | Inline video and a voice message under the header. | No black hole; the chrome switches to Tint over a non-capturable surface (D8). |
 | BLUR-06 | Desktop with a GPU: resize, minimise and restore; 100 % and 150 % OS scale. | Blur follows; no stale frame; no stutter on resize. |
-| BLUR-07 | Desktop on the software renderer (or a forced software Skiko mode), and Windows "Transparency effects" off. | Tint (or opaque per Q5); the subtitle explains why. |
+| BLUR-07 | Desktop on the software renderer (or a forced software Skiko mode), and Windows "Transparency effects" off. | Software renderer: Tint. Transparency effects off: opaque bars (Q5). The subtitle explains why. |
 | BLUR-08 | Open a security, password or enrolment sheet over a chat. | The sheet is opaque; nothing in it is blurred or shown in the chrome. |
 | BLUR-09 | Toggle the switch with the chat open; reduced motion on; ultra-low tier. | None / Tint / Blur as the policy says, immediately. |
 | BLUR-10 | Wallpapers Aurora, Ember and a custom colour, light and dark. | Contrast holds; no banding visible at the chosen downsample. |
@@ -406,19 +407,22 @@ Not verified: <anything not run, honestly>
 
 ---------------------------------------------------------------------------------------------------
 
-## 11. Open questions for the owner (ask before building the affected part)
+## 11. Owner questions (all ANSWERED 2026-12-01)
 
-Each has a recommendation the implementer uses as the working default; ask before the named phase.
+The owner accepted every recommendation on 2026-12-01 ("for the decisions do your recommendation"). These are now
+decisions; do not re-ask them. The questions are kept so the reasons stay visible (AGENTS.md §27).
 
-- **Q1 (before Phase 1).** Blur on the MEDIUM tier too? Recommendation: HIGH only until Phase 4 measures MEDIUM.
-- **Q2 (before Phase 1).** One switch for Tint and Blur, or a separate "Blur" switch? Recommendation: one switch;
-  the device decides blur vs tint.
-- **Q3 (only if Phase 0 shows A fails).** May a blur library (for example Haze) be added? Recommendation: decide on
-  the numbers; prefer no dependency.
-- **Q4 (after Phase 4).** Build the optional vibrancy pass (Phase 5)? Recommendation: only if the sign-off finds the
-  plain blur flat compared with Telegram.
-- **Q5 (before Phase 1).** When Windows "Transparency effects" is off, should Flash's chat bars be opaque instead of
-  tinted? Recommendation: yes, follow the OS.
+- **Q1 ANSWERED.** Blur on MEDIUM too? **HIGH only.** MEDIUM is reconsidered only after Phase 4 measures it inside the
+  section 5.4 budget, and then needs the owner's sign-off.
+- **Q2 ANSWERED.** One switch or two? **One switch** ("Translucent chat bars"); the device decides Blur vs Tint and the
+  subtitle names the result.
+- **Q3 ANSWERED.** May a blur library be added? **Prefer no dependency. A library is allowed only if Phase 0 shows
+  approach A fails the budget or cannot be made correct, and the library passes the same budget;** both sets of
+  numbers go into the ADR and the library into `gradle/verification-metadata.xml`.
+- **Q4 ANSWERED.** Vibrancy pass (Phase 5)? **Only if the Phase 4 sign-off finds the plain blur flat compared with
+  Telegram.** Otherwise Phase 5 is skipped and recorded as not needed.
+- **Q5 ANSWERED.** Windows "Transparency effects" off? **Follow the OS: the chat bars are opaque** (the `None` look),
+  not tinted, and the subtitle says why.
 
 ## 12. Known risks
 

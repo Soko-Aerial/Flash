@@ -1,6 +1,6 @@
 # Chat Customization Port Plan (Telegram-inspired settings, Flash identity)
 
-Status: **PLANNED** (written 2026-12-01, nothing implemented). Authored read-only from the current code.
+Status: **PLANNED** (written 2026-12-01, nothing implemented). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11). Authored read-only from the current code.
 Source research: `docs/ui/telegram-customization-research.md` (ranked list §5, comparison table §4, skip list §6).
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
@@ -22,8 +22,9 @@ previews, battery-saver UI).
    (`E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2`).
 3. **Each item is its own phase, its own commit and its own backlog tests.** Do them in the order of section 6 unless
    the owner reorders. Never bundle two items in one commit.
-4. **Phases with an OPEN owner question do not start until it is answered** (section 11). The recommendation there
-   is the working default for design only, not permission to build.
+4. **All owner questions in section 11 were answered on 2026-12-01** (the owner accepted every recommendation).
+   Build to those answers; do not re-ask them. A new question found while building is added there as OPEN, and
+   the phase it affects waits for the answer.
 5. **Both hosts, one vocabulary.** A setting that exists on Android and the desktop uses the **same persisted token
    and the same value strings** on both (as `chat_accents` already does). Check for an existing key before adding
    one; never rename an existing key (it would silently reset users).
@@ -81,7 +82,7 @@ Re-verify each row before relying on it.
 | C9 Photo wallpaper | The appearance sheet gains "Choose a photo": pick, crop position, optional blur, dark-mode dimming. Stored on this device only. | Both |
 | C10 Folder rail and icons | Desktop: "Folders: top bar / side rail" for wide windows; each folder may have a Flash icon. Icons also show in the top bar on both hosts. | Rail: desktop. Icons: both |
 | C11 Suggest this look | In a 1:1 chat with C6: "Suggest to <name>" sends the chat's preset, colours and accent; the other person sees one service row with **Apply** and **Keep mine**. | Both |
-| C12 Battery-saver effects | Settings → Performance → "Save battery on effects": Off / With system battery saver / Below 15 %. Forces reduced motion, no wash, no glass or blur, no palette crossfade. Never changes the media tier. | Both (owner decision needed) |
+| C12 Battery-saver effects | Settings → Performance → "Save battery on effects": Off / With system battery saver / Below 15 %. Forces reduced motion, no wash, no glass or blur, no palette crossfade. Never changes the media tier. | Both (owner yes, Q6) |
 
 Quality bar for every item:
 - Live preview where Telegram has one (text size, theme, wallpaper), and it is honest (the preview uses the same code
@@ -108,7 +109,7 @@ D2. **Every codec is pure, tested and forgiving.** Unknown or corrupt values dec
 D3. **C1 applies on release.** Moving between steps previews nothing heavy; the scale is stored and applied when the
     user picks a step, so the window does not relayout on every drag event. The window's minimum size (640 x 480 dp,
     `DesktopMain.kt:563-565`) is recomputed for the new scale.
-D4. **C2 keeps today's policy semantics** (F3) unless the owner answers Q2 otherwise: "Full" (allow motion) overrides
+D4. **C2 keeps today's policy semantics** (F3; owner answer Q2): "Full" (allow motion) overrides
     the OS setting, because the user chose it inside the app; the row then shows "Your system asks for less motion;
     Flash is following your choice here." The tier always wins (LOW/ULTRA_LOW reduce).
 D5. **C4 quick reactions** are exactly six distinct emoji, each one grapheme that the bubble plan's
@@ -144,7 +145,7 @@ D11. **C11 Suggest this look is a new, gated message.** A new HELLO feature toke
     Groups are out of scope here. New ADR; `docs/protocol.md` documents the frame.
 D12. **C12 changes only UI flags** (reduced motion, no wash, no glass or blur, no palette crossfade, no launch
     animation). It never changes the performance tier, codecs or media. It needs an ADR that amends F15's "does not
-    react" rule for UI flags only. **Do not build before the owner answers Q6.**
+    react" rule for UI flags only. The owner said yes (Q6, 2026-12-01): UI flags only, never media.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -293,10 +294,10 @@ deleted before delivery.
 Tests: codec round-trip, size limits and fuzzing (the frame is untrusted input); token gating; trust gating; the row's
 state machine; Apply writes only that chat.
 
-### Phase C12 - Battery-saver effects (owner decision Q6 first)
+### Phase C12 - Battery-saver effects (owner yes to Q6, 2026-12-01)
 
 Design doc: `docs/ui/performance.md` (new section); new ADR (D12).
-Steps (only after Q6): read the OS battery saver (Android `PowerManager.isPowerSaveMode` with its broadcast; Windows
+Steps: read the OS battery saver (Android `PowerManager.isPowerSaveMode` with its broadcast; Windows
 battery saver state; verify both APIs) and the battery level for "Below 15 %"; a pure `FlashEffectsPolicy` that maps
 (setting, saver on, level) to the UI flags of D12; feed the flags where the tier gates feed them today.
 Edge cases: saver toggled during a call or a transfer (nothing but UI flags change); charging; a desktop without a
@@ -351,7 +352,7 @@ in `jvmTest` (`FlashMotionWiringTest` style), store round-trips in `FlashSetting
 9. `feat(chat): photo wallpaper` (C9)
 10. `feat(folders): desktop folder rail and folder icons` (C10)
 11. `feat(chat): suggest this look` (C11)
-12. `feat(perf): battery-saver effects` (C12, only after Q6)
+12. `feat(perf): battery-saver effects` (C12; Q6 answered yes)
 13. `docs: customization port results, backlog, handoff` (after each item's own docs, a final pass)
 
 Each commit builds, passes its tests and can be reverted alone. The owner may reorder; C4 and C5 wait for the bubble
@@ -407,7 +408,7 @@ Before "done", run the section 8 command set and paste real pass/fail counts int
   `drawWithCache`.
 - C10.1 A stored pre-change folder document decodes unchanged.
 - C11.1 The frame is fuzzed, bounded and gated by `lk1` and the trust policy; Apply changes only that chat.
-- C12.1 Built only after Q6; the media tier is untouched (test); hysteresis tested.
+- C12.1 The media tier is untouched (test); hysteresis tested; the ADR records Q6's limit (UI flags only).
 
 ### Global
 - G1 No test deleted or weakened; changed tests listed with reasons.
@@ -447,30 +448,32 @@ Not verified: <anything not run, honestly>
 | CUST-09 | Pick a 50 MP photo, a HEIC, a rotated photo and a corrupt file; dark mode dim; blur on. | Correct orientation; memory bounded; a sentence for the corrupt file. |
 | CUST-10 | Desktop rail with 20 folders and icons; resize across the breakpoint. | Rail scrolls; icons show; layout switches cleanly. |
 | CUST-11 | Two devices with `lk1` and one without: suggest a look; Apply; Keep mine; offline peer. | Row appears once; Apply changes only that chat; no button for the old peer. |
-| CUST-12 | (After Q6) Turn on the OS battery saver during a chat and a call. | Effects reduce; media quality unchanged. |
+| CUST-12 | Turn on the OS battery saver during a chat and a call. | Effects reduce; media quality unchanged. |
 | CUST-PERF-01 | Seeded-conversation scroll on the slowest phone with C5 150 %, C6/C9 photo and C7 Comfortable. | Within the bubble plan's budget. |
 | CUST-SIGNOFF | Owner reviews C5, C6, C8, C9 and C10 against the Telegram references. | The owner marks PASS per item. |
 
 ---------------------------------------------------------------------------------------------------
 
-## 11. Open questions for the owner (ask before building the affected phase)
+## 11. Owner questions (all ANSWERED 2026-12-01)
 
-Each has a recommendation, used as the working default **for design only**.
+The owner accepted every recommendation on 2026-12-01 ("for the decisions do your recommendation"). These are now
+decisions; do not re-ask them. The original question is kept so the reason stays visible (AGENTS.md §27).
 
-- **Q1 (C1).** Where does "Interface size" sit: Appearance or Accessibility? Recommendation: Appearance.
-- **Q2 (C2).** May "Full" override the OS reduce-motion setting? Today's code lets it (F3). Recommendation: keep the
-  code as is (the user's explicit in-app choice wins) and show the D4 note; the research recommended the opposite, so
-  this is the owner's call.
-- **Q3 (C5).** Are 85/100/115/130/150 % the right steps, and should the chat list scale too? Recommendation: these
-  steps; chat content only.
-- **Q4 (C7).** Default density per form factor? Recommendation: Comfortable on the desktop and tablets, Compact on
-  phones and on ULTRA_LOW.
-- **Q5 (C11).** Who may suggest a look: paired peers only, or also ORG colleagues? Recommendation: paired peers and
-  ORG colleagues who already may chat (`PeerTrustPolicy.mayChat`), never strangers.
-- **Q6 (C12).** May a battery saver change UI effects, partly reversing the "tiers do not react" rule? Recommendation:
-  yes, UI flags only, never media. **Do not build C12 without a yes.**
-- **Q7 (C9).** Is a photo wallpaper offered on the LOW tier? Recommendation: yes at 1280 px; not on ULTRA_LOW (flat
-  ground).
+- **Q1 (C1) ANSWERED.** Where does "Interface size" sit? **Appearance.**
+- **Q2 (C2) ANSWERED.** May "Full" override the OS reduce-motion setting? **Yes: keep today's code** (F3; the user's
+  explicit in-app choice wins) and show the D4 note on the row. The tier still wins (LOW/ULTRA_LOW always reduce).
+  The research recommended the opposite; this answer supersedes it for this plan.
+- **Q3 (C5) ANSWERED.** Text size steps **85/100/115/130/150 %**, applied to **chat content only** (not the chat list,
+  navigation or Settings).
+- **Q4 (C7) ANSWERED.** Default density: **Comfortable on the desktop and tablets (≥ 600 dp), Compact on phones and on
+  ULTRA_LOW.** An explicit user choice wins over the default.
+- **Q5 (C11) ANSWERED.** Who may suggest a look: **paired peers and ORG colleagues who may already chat
+  (`PeerTrustPolicy.mayChat`); never strangers.** Add a `maySuggestLook` predicate that delegates to `mayChat`, with
+  its row in the policy's truth-table test.
+- **Q6 (C12) ANSWERED.** May a battery saver change UI effects? **Yes, UI flags only, never the media tier, codecs or
+  calls.** The C12 ADR amends F15's rule for UI flags only.
+- **Q7 (C9) ANSWERED.** Photo wallpaper on LOW: **yes, at 1280 px; not on ULTRA_LOW** (the flat ground from the average
+  colour).
 
 ## 12. Known risks
 
