@@ -15,8 +15,16 @@ internal interface AudioSink : AutoCloseable {
     fun start()
     fun stop()
     fun flush()
+
     /** True while accepted audio is in the mixer queue. The player can interrupt the wait. */
     fun hasPendingAudio(): Boolean
+
+    /**
+     * Frames accepted by [write] since the last [flush] that have not been heard yet. The player
+     * subtracts these from the accepted media position so the scrub bar shows what is audible, not
+     * what is queued (ERROR-1081). A sink that cannot tell reports 0, the old "accepted" behaviour.
+     */
+    fun queuedFrames(): Long = 0L
 
     override fun close()
 
@@ -39,7 +47,11 @@ internal fun openSourceDataLine(format: AudioFormat): AudioSink {
     }
 }
 
-/** ~170 ms at 48 kHz: enough to absorb scheduling jitter, small enough for a snappy pause. */
+/**
+ * Requested line buffer: 8 192 frames is ~186 ms at 44.1 kHz and ~171 ms at 48 kHz (a mixer may
+ * round it). Enough to absorb scheduling jitter, small enough for a snappy pause. This is also how
+ * far "accepted" ran ahead of "heard" before [AudioSink.queuedFrames] existed.
+ */
 private const val SINK_BUFFER_FRAMES = 8_192
 
 internal class SourceDataLineSink(
@@ -51,6 +63,12 @@ internal class SourceDataLineSink(
     private var byteBuffer: ByteArray = ByteArray(0)
 
     private var closed = false
+
+    /** Frames written since open or the last flush. */
+    private var writtenFrames = 0L
+
+    /** `longFramePosition` at open or the last flush: what had been rendered before [writtenFrames]. */
+    private var positionBase = runCatching { line.longFramePosition }.getOrDefault(0L)
 
     override fun start() {
         if (closed) return
@@ -65,10 +83,26 @@ internal class SourceDataLineSink(
     override fun flush() {
         if (closed) return
         line.flush()
+        writtenFrames = 0L
+        positionBase = runCatching { line.longFramePosition }.getOrDefault(positionBase)
     }
 
-    override fun hasPendingAudio(): Boolean =
-        !closed && line.available() / frameSize < line.bufferSize / frameSize
+    /**
+     * Two independent signals, and "drained" when either says so (ERROR-1080). Buffer occupancy
+     * (`bufferSize - available`) is the classic one, but some Linux mixers never report a fully
+     * empty buffer, which hung EOF forever. The rendered-frame count (`longFramePosition`) is the
+     * other; some mixers leave it at 0, which is why it is not used alone. The minimum is safe in
+     * both failure modes; the player also has a time-based fallback for a mixer that breaks both.
+     */
+    override fun queuedFrames(): Long {
+        if (closed) return 0L
+        val byOccupancy = ((line.bufferSize - line.available()) / frameSize).toLong().coerceAtLeast(0L)
+        val rendered = runCatching { line.longFramePosition - positionBase }.getOrDefault(0L)
+        val byPosition = (writtenFrames - rendered).coerceIn(0L, writtenFrames)
+        return minOf(byOccupancy, byPosition)
+    }
+
+    override fun hasPendingAudio(): Boolean = queuedFrames() > 0L
 
     /** Idempotent: the player may persist this through a `DisposableEffect` and a failed open. */
     override fun close() {
@@ -98,6 +132,8 @@ internal class SourceDataLineSink(
             bytes[index * 2] = (value and 0xFF).toByte()
             bytes[index * 2 + 1] = (value shr 8).toByte()
         }
-        return line.write(bytes, 0, needed) / frameSize
+        val accepted = line.write(bytes, 0, needed) / frameSize
+        writtenFrames += accepted
+        return accepted
     }
 }

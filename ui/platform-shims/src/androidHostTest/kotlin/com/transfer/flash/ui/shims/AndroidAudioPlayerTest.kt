@@ -79,13 +79,16 @@ class AndroidAudioPlayerTest {
     @Test
     fun `voice notes are speech media with audio focus and noisy-route handling`() {
         val backend = FakeExoPlayer()
-        val audio = player(backend)
+        val focus = FakeFocus()
+        val audio = player(backend, focus = focus)
         audio.setSpeed(1.5f)
         audio.play()
 
         assertEquals(C.USAGE_MEDIA, backend.attributes?.usage)
         assertEquals(C.AUDIO_CONTENT_TYPE_SPEECH, backend.attributes?.contentType)
-        assertTrue(backend.handlesFocus)
+        // ADR-384: Media3 would hold permanent AUDIOFOCUS_GAIN; the transient seam owns focus.
+        assertFalse(backend.handlesFocus)
+        assertTrue(focus.held)
         assertTrue(backend.handlesBecomingNoisy)
         assertEquals(1.5f, backend.parameters?.speed)
         assertTrue(backend.prepared)
@@ -161,8 +164,148 @@ class AndroidAudioPlayerTest {
         assertEquals(1, backend.releaseCount)
     }
 
-    private fun player(backend: FakeExoPlayer, source: String = "/sdcard/voice.m4a"): AndroidAudioPlayer =
-        AndroidAudioPlayer(RuntimeEnvironment.getApplication(), source) { backend.player }
+    @Test
+    fun `scrubbing a finished note does not start audio by itself`() {
+        // ERROR-1079: Media3 keeps playWhenReady = true at STATE_ENDED, so a later seek resumed audio
+        // while the card showed Paused and held no coordinator claim.
+        val backend = FakeExoPlayer()
+        val focus = FakeFocus()
+        val audio = player(backend, focus = focus)
+        audio.play()
+        backend.state = Player.STATE_READY
+        backend.dispatchEvents()
+        backend.positionMs = 2_000L
+        backend.state = Player.STATE_ENDED
+        backend.dispatchEvents()
+
+        assertEquals(FlashAudioPlaybackState.Ended, audio.playbackState())
+        assertFalse(backend.playWhenReady, "the finished note must drop its play intent")
+        assertFalse(focus.held, "the finished note must give focus back")
+
+        audio.seekTo(900L)
+        backend.settleAfterSeek()
+        assertEquals(FlashAudioPlaybackState.Paused, audio.playbackState())
+        assertFalse(backend.isPlayingNow(), "a scrub after the end started audio")
+
+        audio.play()
+        backend.settleAfterSeek()
+        assertEquals(FlashAudioPlaybackState.Playing, audio.playbackState())
+        assertEquals(listOf(900L), backend.seeks, "play after a scrub resumes at the scrub, not zero")
+        assertTrue(focus.held)
+    }
+
+    @Test
+    fun `a failed note reports why and a later play rebuilds the player at the failure position`() {
+        val backend = FakeExoPlayer()
+        val audio = player(backend)
+        audio.play()
+        backend.positionMs = 610L
+        backend.listener?.onPlayerError(
+            PlaybackException("no decoder", null, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED),
+        )
+        assertEquals(FlashAudioPlaybackState.Failed, audio.playbackState())
+        assertEquals(FlashAudioFailure.UnsupportedFormat, audio.failure())
+        assertEquals(1, backend.created)
+
+        audio.seekTo(1_200L)
+        assertEquals(1_200L, audio.positionMs(), "a seek on a failed note is kept for the retry")
+        audio.play()
+
+        assertEquals(2, backend.created, "retry must build a new decoder")
+        assertNull(audio.failure())
+        assertEquals(1_200L, backend.seeks.last())
+        assertTrue(backend.playWhenReady)
+    }
+
+    @Test
+    fun `missing sources report SourceMissing and decoder IO errors map to it too`() {
+        val audio = player(FakeExoPlayer(), source = "relative/voice.m4a")
+        audio.play()
+        assertEquals(FlashAudioPlaybackState.Failed, audio.playbackState())
+        assertEquals(FlashAudioFailure.SourceMissing, audio.failure())
+
+        val backend = FakeExoPlayer()
+        val other = player(backend)
+        other.play()
+        backend.listener?.onPlayerError(
+            PlaybackException("gone", null, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND),
+        )
+        assertEquals(FlashAudioFailure.SourceMissing, other.failure())
+    }
+
+    @Test
+    fun `transient focus is requested on play, given back on pause, and a transient loss resumes on regain`() {
+        val backend = FakeExoPlayer()
+        val focus = FakeFocus()
+        val audio = player(backend, focus = focus)
+        audio.play()
+        backend.state = Player.STATE_READY
+        backend.dispatchEvents()
+        assertTrue(focus.held)
+        assertEquals(FlashAudioPlaybackState.Playing, audio.playbackState())
+
+        focus.listener!!.onFocusLost(transient = true)
+        assertEquals(FlashAudioPlaybackState.PausedTransient, audio.playbackState())
+        assertFalse(backend.playWhenReady)
+        backend.dispatchEvents()
+        assertEquals(FlashAudioPlaybackState.PausedTransient, audio.playbackState(), "an event must not demote it to Paused")
+
+        focus.listener!!.onFocusRegained()
+        assertEquals(FlashAudioPlaybackState.Playing, audio.playbackState())
+
+        audio.pause()
+        assertFalse(focus.held, "a paused note must not hold focus")
+        assertEquals(1, focus.abandons)
+
+        audio.play()
+        focus.listener!!.onFocusLost(transient = false)
+        assertEquals(FlashAudioPlaybackState.Paused, audio.playbackState())
+        assertFalse(focus.held)
+    }
+
+    @Test
+    fun `refused focus fails as AudioBusy without building a decoder, and a retry can still play`() {
+        val backend = FakeExoPlayer()
+        val focus = FakeFocus(grant = false)
+        val audio = player(backend, focus = focus)
+        audio.play()
+        assertEquals(FlashAudioPlaybackState.Failed, audio.playbackState())
+        assertEquals(FlashAudioFailure.AudioBusy, audio.failure())
+        assertEquals(0, backend.created)
+
+        focus.grant = true
+        audio.play()
+        assertEquals(1, backend.created)
+        assertTrue(backend.playWhenReady)
+    }
+
+    private fun player(
+        backend: FakeExoPlayer,
+        source: String = "/sdcard/voice.m4a",
+        focus: FakeFocus = FakeFocus(),
+    ): AndroidAudioPlayer =
+        AndroidAudioPlayer(RuntimeEnvironment.getApplication(), source, focus) {
+            backend.created++
+            backend.player
+        }
+
+    private class FakeFocus(var grant: Boolean = true) : VoiceAudioFocus {
+        var held = false
+        var abandons = 0
+        var listener: VoiceAudioFocus.Listener? = null
+
+        override fun request(listener: VoiceAudioFocus.Listener): Boolean {
+            this.listener = listener
+            if (grant) held = true
+            return held
+        }
+
+        override fun abandon() {
+            if (!held) return
+            held = false
+            abandons++
+        }
+    }
 
     /** Records Media3 requests and emits the same listener events as the framework player. */
     private class FakeExoPlayer {
@@ -179,7 +322,20 @@ class AndroidAudioPlayerTest {
         var stateAfterPrepare = Player.STATE_BUFFERING
         var suppression = Player.PLAYBACK_SUPPRESSION_REASON_NONE
         var positionMs = 0L
+        var created = 0
         val seeks = mutableListOf<Long>()
+
+        fun isPlayingNow(): Boolean = playWhenReady && state == Player.STATE_READY &&
+            suppression == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+
+        /**
+         * Media3 after a seek: BUFFERING, then READY. Playback resumes by itself whenever
+         * playWhenReady is still true, including after STATE_ENDED (the ERROR-1079 behaviour).
+         */
+        fun settleAfterSeek() {
+            if (state == Player.STATE_BUFFERING) state = Player.STATE_READY
+            dispatchEvents()
+        }
 
         val player: ExoPlayer = Proxy.newProxyInstance(
             ExoPlayer::class.java.classLoader,
@@ -223,8 +379,7 @@ class AndroidAudioPlayerTest {
                 "getPlayWhenReady" -> playWhenReady
                 "getPlaybackState" -> state
                 "getPlaybackSuppressionReason" -> suppression
-                "isPlaying" -> playWhenReady && state == Player.STATE_READY &&
-                    suppression == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                "isPlaying" -> isPlayingNow()
                 "getCurrentPosition" -> positionMs
                 "seekTo" -> {
                     positionMs = args.last() as Long

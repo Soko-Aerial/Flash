@@ -55,11 +55,12 @@ class FlashShimContractTest {
             FlashAudioPlayer::positionMs,
             FlashAudioPlayer::isPlaying,
             FlashAudioPlayer::playbackState,
+            FlashAudioPlayer::failure,
             FlashAudioPlayer::release,
         )
 
         assertEquals(
-            listOf("play", "pause", "seekTo", "setSpeed", "positionMs", "isPlaying", "playbackState", "release"),
+            listOf("play", "pause", "seekTo", "setSpeed", "positionMs", "isPlaying", "playbackState", "failure", "release"),
             seam.map { it.name },
             "The FlashAudioPlayer seam is what both platform actuals are written against",
         )

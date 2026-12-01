@@ -13,6 +13,23 @@ public enum class FlashAudioPlaybackState {
 }
 
 /**
+ * Why a voice note stopped with [FlashAudioPlaybackState.Failed]. Both hosts map their own errors onto
+ * these, so the card can say one short, honest sentence and offer a retry (ADR-384).
+ */
+public enum class FlashAudioFailure {
+    /** The container or codec has no decoder on this device (desktop Ogg/Opus, for example). */
+    UnsupportedFormat,
+    /** The file is gone, empty or unreadable. */
+    SourceMissing,
+    /** No audio output could be opened (headless desktop, busy mixer, AudioTrack init failure). */
+    OutputUnavailable,
+    /** Another app or a call holds audio focus and refused the note. */
+    AudioBusy,
+    /** Any other decoder or player error. */
+    PlaybackError,
+}
+
+/**
  * Voice-note playback for a single source. Not thread-safe — drive from the composition's main thread.
  *
  * Every method is failure-tolerant by contract: a malformed or incomplete recording must degrade to
@@ -30,6 +47,11 @@ public interface FlashAudioPlayer {
     /** The platform's playback state, independent of voice-message duration metadata. */
     public fun playbackState(): FlashAudioPlaybackState =
         if (isPlaying()) FlashAudioPlaybackState.Playing else FlashAudioPlaybackState.Idle
+    /**
+     * The reason for the current [FlashAudioPlaybackState.Failed] state, or null. A later [play] is a
+     * retry on both hosts and clears it.
+     */
+    public fun failure(): FlashAudioFailure? = null
     /** Releases the platform decoder. The instance is dead afterwards; obtain a new one. */
     public fun release()
 }

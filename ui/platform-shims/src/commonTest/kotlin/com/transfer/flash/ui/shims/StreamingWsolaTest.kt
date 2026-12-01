@@ -88,6 +88,47 @@ class StreamingWsolaTest {
     }
 
     @Test
+    fun `returning to 1x from 1_5x and 2x aligns the crossfade instead of comb filtering`() {
+        // ERROR-1080's sibling (TGFIX finding 7): the switch back to direct playback used to crossfade
+        // the stretched overlap against the unaligned analysis position. For a tone whose phase is off
+        // by half a period the two cancel and the level collapses mid-crossfade (a comb-filtered hop).
+        val amplitude = 9_000.0
+        var worst = Double.MAX_VALUE
+        var worstCase = ""
+        for (speed in listOf(1.5f, 2f)) {
+            for (frequency in listOf(110.0, 147.0, 196.0, 262.0, 330.0, 440.0, 523.0)) {
+                for (switchBlock in 1..3) {
+                    val period = (rate / frequency).toInt()
+                    val tone = ShortArray(rate * 2) { (sin(2.0 * Math.PI * frequency * it / rate) * amplitude).toInt().toShort() }
+                    val wsola = StreamingWsola(1, rate)
+                    val output = ShortArray(wsola.outputCapacityFrames)
+                    val collector = Collector()
+                    wsola.setSpeed(speed)
+                    val block = 1_024
+                    feedRange(wsola, tone, 0, block * switchBlock, output, collector)
+                    val switchAt = collector.size
+                    wsola.setSpeed(1f)
+                    feedRange(wsola, tone, block * switchBlock, block * (switchBlock + 4), output, collector)
+                    val data = collector.toArray()
+                    val hop = wsola.windowFrames / 2
+                    // Lowest local peak over any one period from just before the switch to past the crossfade.
+                    var lowest = Double.MAX_VALUE
+                    for (start in (switchAt - period).coerceAtLeast(0)..(switchAt + hop + period).coerceAtMost(data.size - period)) {
+                        var peak = 0
+                        for (i in start until start + period) peak = maxOf(peak, abs(data[i].toInt()))
+                        lowest = minOf(lowest, peak.toDouble())
+                    }
+                    if (lowest < worst) {
+                        worst = lowest
+                        worstCase = "speed=$speed f=$frequency block=$switchBlock"
+                    }
+                }
+            }
+        }
+        assertTrue(worst >= amplitude * 0.8, "level fell to ${worst.toInt()} of ${amplitude.toInt()} at $worstCase")
+    }
+
+    @Test
     fun `half speed drains each input block and doubles total duration through EOF`() {
         val wsola = StreamingWsola(1, rate)
         val input = chirp(4_096)

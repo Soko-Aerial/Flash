@@ -8,6 +8,11 @@ package com.transfer.flash.ui.shims
  * speed pill decides which values it is ever asked to apply. Pinning the accepted range here means a
  * bogus value (a stale preference, a future 4x pill, a corrupt restored state) degrades to normal
  * speed instead of throwing, and a test can prove it without a device, a decoder or a mixer.
+ *
+ * **The UI never asks for 0.5x or 3x.** The pill cycles 1x / 1.5x / 2x (`FlashVoiceMath.nextPlaybackSpeed`).
+ * [MIN_SPEED]/[MAX_SPEED] are the *accepted* bounds, not offered speeds: they keep both players and
+ * `StreamingWsola` safe for a corrupt or future value, and the WSOLA tests exercise them so the
+ * bounds stay correct. No product path reaches them today (ADR-384).
  */
 public object FlashAudioPlayback {
     public const val MIN_SPEED: Float = 0.5f
