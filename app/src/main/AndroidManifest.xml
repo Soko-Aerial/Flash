@@ -355,6 +355,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.transfer.flash.action.REPLY_MESSAGE" />
+                <action android:name="com.transfer.flash.action.RETRY_REPLY_MESSAGE" />
             </intent-filter>
         </receiver>
 

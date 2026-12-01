@@ -157,6 +157,18 @@ object FlashNotificationManager {
     private const val MESSAGING_STYLE_MAX_MESSAGES = 6
 
     private const val TRANSFER_NOTIFICATION_TAG_PREFIX = "flash.transfer:"
+
+    /**
+     * Conversation notifications are posted as (tag = this prefix + conversation id, id =
+     * [CONVERSATION_NOTIFICATION_ID]). The old scheme hashed the id into 1000 slots, so two chats could
+     * share (and overwrite) one notification; see [notificationIdFor].
+     */
+    private const val CONVERSATION_NOTIFICATION_TAG_PREFIX = "flash.conversation:"
+    internal const val CONVERSATION_NOTIFICATION_ID = NOTIFICATION_ID_BASE
+    private const val LEGACY_CONVERSATION_SLOTS = 1000
+
+    /** Marks a notification posted by [postConversationMessage] (a plain notice in the same slot has none). */
+    private const val EXTRA_CONVERSATION_NOTIFICATION = "com.transfer.flash.EXTRA_CONVERSATION_NOTIFICATION"
     const val COMPLETED_AUTO_DISMISS_DELAY_MS: Long = 15_000L
     private val legacyExpiryHandler by lazy { Handler(Looper.getMainLooper()) }
 
@@ -249,6 +261,7 @@ object FlashNotificationManager {
         // Suppression first: the person is reading this exact thread, so nothing is added to the history
         // either — otherwise the next unrelated notification would replay a message they already saw.
         if (isSuppressed(conversationId)) return@synchronized
+        restoreTranscriptIfLost(context, conversationId)
         val resolution = resolveConversation(conversationId, senderName, groupTitle)
         history.append(
             conversationId = conversationId,
@@ -278,6 +291,7 @@ object FlashNotificationManager {
         groupTitle: String? = null,
     ): Unit = synchronized(conversationLock) {
         if (isSuppressed(conversationId)) return@synchronized
+        restoreTranscriptIfLost(context, conversationId)
         val resolution = resolveConversation(conversationId, senderName, groupTitle)
         history.append(
             conversationId = conversationId,
@@ -373,14 +387,9 @@ object FlashNotificationManager {
 
     /** Clears the notification for a conversation (e.g. the user just opened it). */
     fun clearConversation(context: Context, conversationId: String): Unit = synchronized(conversationLock) {
-        runCatching {
-            val id = notificationIdFor(conversationId)
-            val active = activeNotifications(context).firstOrNull { it.id == id && it.tag == null }
-            val owner = active?.notification?.let(::notificationConversationId)
-            if (owner == null || owner == conversationId) {
-                NotificationManagerCompat.from(context).cancel(id)
-            }
-        }
+        val appContext = context.applicationContext
+        runCatching { cancelConversationNotifications(appContext, conversationId) }
+            .onFailure { Log.w(TAG, "Failed to clear conversation notification", it) }
         // The transcript goes with it: the thread was read, so a later notification must not replay it.
         // The conversation *shortcut* stays on purpose — it is a launcher affordance, not an unread mark.
         history.clear(conversationId)
@@ -390,7 +399,30 @@ object FlashNotificationManager {
     fun removeConversation(context: Context, conversationId: String): Unit = synchronized(conversationLock) {
         clearConversation(context, conversationId)
         conversationDescriptors.remove(conversationId)
+        lastPublishedShortcut = null
         removeConversationShortcuts(context.applicationContext, listOf(shortcutIdFor(conversationId)))
+    }
+
+    /** [removeConversation] for each of [conversationIds], under one lock. */
+    fun removeConversations(context: Context, conversationIds: Collection<String>): Unit =
+        synchronized(conversationLock) {
+            conversationIds.toSet().forEach { removeConversation(context, it) }
+        }
+
+    /**
+     * Every conversation this manager knows about right now: posted notifications (including ones a previous
+     * process posted), tracked transcripts and descriptors, and conversation shortcuts. Used to decide, before
+     * state changes, which of them a narrower cleanup (unenrolment) has to remove.
+     */
+    fun trackedConversationIds(context: Context): Set<String> = synchronized(conversationLock) {
+        val appContext = context.applicationContext
+        val active = runCatching { activeNotifications(appContext) }.getOrDefault(emptyArray())
+        buildSet {
+            active.forEach { status -> conversationIdOfStatus(status)?.let(::add) }
+            addAll(conversationDescriptors.keys)
+            addAll(history.conversationIds())
+            allConversationShortcutIds(appContext).mapNotNullTo(this, ::conversationIdFromShortcut)
+        }
     }
 
     /** Clears conversation state, including notifications and cached shortcuts from a previous process. */
@@ -398,21 +430,21 @@ object FlashNotificationManager {
         val appContext = context.applicationContext
         val active = runCatching { activeNotifications(appContext) }.getOrDefault(emptyArray())
         val activeConversations = active.filter { status ->
-            status.tag == null && status.id in NOTIFICATION_ID_BASE until TRANSFER_NOTIFICATION_BASE &&
-                status.notification.category == NotificationCompat.CATEGORY_MESSAGE
+            conversationIdOfStatus(status) != null || isLegacyConversationStatus(status)
         }
         val shortcuts = allConversationShortcutIds(appContext) +
             conversationDescriptors.keys.map(::shortcutIdFor) +
             history.conversationIds().map(::shortcutIdFor) +
-            activeConversations.mapNotNull { status ->
-                notificationConversationId(status.notification)?.let(::shortcutIdFor)
-            }
-        val ids = activeConversations.map { it.id }.toSet() +
-            conversationDescriptors.keys.map(::notificationIdFor) +
-            history.conversationIds().map(::notificationIdFor)
-        ids.forEach { id -> runCatching { NotificationManagerCompat.from(appContext).cancel(id) } }
+            activeConversations.mapNotNull { status -> conversationIdOfStatus(status)?.let(::shortcutIdFor) }
+        activeConversations.forEach { status ->
+            runCatching { NotificationManagerCompat.from(appContext).cancel(status.tag, status.id) }
+        }
+        (conversationDescriptors.keys + history.conversationIds()).toSet().forEach { conversationId ->
+            runCatching { cancelConversationNotifications(appContext, conversationId) }
+        }
         history.clearAll()
         conversationDescriptors.clear()
+        lastPublishedShortcut = null
         removeConversationShortcuts(appContext, shortcuts.toList())
     }
 
@@ -843,7 +875,7 @@ object FlashNotificationManager {
         appForeground && openConversationId == conversationId
 
     /**
-     * The plain single-line notice — today's builder, unchanged in behaviour.
+     * The plain single-line notice.
      *
      * Used by the non-message events that share a conversation's notification slot (join request, refused
      * offer) and by nothing else: they must never carry a reply box.
@@ -869,11 +901,15 @@ object FlashNotificationManager {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicMessageVersion(appContext))
             .apply { extras.putString(EXTRA_CONVERSATION_ID, conversationId) }
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(appContext).notify(notificationIdFor(conversationId), notification)
+            cancelLegacyConversationSlot(appContext, conversationId)
+            NotificationManagerCompat.from(appContext)
+                .notify(conversationNotificationTag(conversationId), CONVERSATION_NOTIFICATION_ID, notification)
         }.onFailure { Log.w(TAG, "Failed to post message notification", it) }
     }
 
@@ -884,6 +920,12 @@ object FlashNotificationManager {
      * Android 11+ only ranks a notification as a *conversation* when all three are present — a messaging
      * style, a `setShortcutId` matching a long-lived shortcut, and the action marked as a reply — so they are
      * applied together rather than as optional extras.
+     *
+     * An own reply that was not sent keeps its text as a "Not sent: …" line, sets the sub-text and, when the
+     * same text can still succeed, offers Retry. A refusal (the conversation is gone or this device may not
+     * write to it) also removes Reply, so the shade does not invite a second reply that would be refused.
+     *
+     * [alert] `false` re-posts silently (`setOnlyAlertOnce`), which is what every reply refresh wants.
      */
     @SuppressLint("MissingPermission")
     private fun postConversationMessage(
@@ -891,20 +933,36 @@ object FlashNotificationManager {
         conversationId: String,
         isGroup: Boolean,
         title: String,
+        alert: Boolean = true,
     ) {
         val appContext = context.applicationContext
         initChannels(appContext)
         rememberDescriptor(conversationId, title, isGroup)
 
-        val messages = history.entries(conversationId)
-            .takeLast(MESSAGING_STYLE_MAX_MESSAGES)
-            .map { FlashConversationMessageSpec(it.senderName, it.body, it.timestampMs) }
+        val entries = history.entries(conversationId).takeLast(MESSAGING_STYLE_MAX_MESSAGES)
+        val messages = entries.map {
+            FlashConversationMessageSpec(
+                senderName = it.senderName,
+                body = it.body,
+                timestampMs = it.timestampMs,
+                fromSelf = it.fromSelf,
+                notSent = it.state == NotificationLineState.NotSent,
+            )
+        }
         val style = buildConversationStyle(
             localUserName = localUserName(),
             conversationTitle = title,
             isGroup = isGroup,
             messages = messages,
         )
+        val lastOwn = entries.lastOrNull { it.fromSelf }
+        val refused = lastOwn != null && lastOwn.state == NotificationLineState.NotSent && !lastOwn.retryable
+        val retry = entries.lastOrNull { it.state == NotificationLineState.NotSent && it.retryable && it.messageId != null }
+        val subText = when {
+            entries.any { it.state == NotificationLineState.NotSent } -> NOT_SENT_SUBTEXT
+            entries.any { it.state == NotificationLineState.Sending } -> SENDING_SUBTEXT
+            else -> null
+        }
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_flash)
@@ -915,9 +973,21 @@ object FlashNotificationManager {
             .setContentIntent(openConversationPendingIntent(appContext, conversationId))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
-            .addAction(replyAction(appContext, conversationId))
-            .addPerson(Person.Builder().setName(title).setImportant(true).build())
-            .apply { extras.putString(EXTRA_CONVERSATION_ID, conversationId) }
+            .setOnlyAlertOnce(!alert)
+            .setSubText(subText)
+            // Lock screen: the sender and body stay hidden until the device is unlocked, like announcements.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicMessageVersion(appContext))
+            .apply {
+                if (retry != null) addAction(retryAction(appContext, conversationId, retry.body, checkNotNull(retry.messageId)))
+                if (!refused) addAction(replyAction(appContext, conversationId))
+                // A group title is not a person; only a direct chat's title names the other participant.
+                if (!isGroup && isConversationTitle(conversationId, title)) {
+                    addPerson(Person.Builder().setName(title).setImportant(true).build())
+                }
+                extras.putString(EXTRA_CONVERSATION_ID, conversationId)
+                extras.putBoolean(EXTRA_CONVERSATION_NOTIFICATION, true)
+            }
             .build()
 
         // Publish BEFORE notify: the system only attaches a conversation ShortcutInfo to a notification whose
@@ -928,19 +998,38 @@ object FlashNotificationManager {
         if (isConversationTitle(conversationId, title)) publishShortcut(appContext, conversationId, title)
 
         runCatching {
-            NotificationManagerCompat.from(appContext).notify(notificationIdFor(conversationId), notification)
+            cancelLegacyConversationSlot(appContext, conversationId)
+            NotificationManagerCompat.from(appContext)
+                .notify(conversationNotificationTag(conversationId), CONVERSATION_NOTIFICATION_ID, notification)
         }.onFailure { Log.w(TAG, "Failed to post conversation notification", it) }
     }
 
-    /** Tapping the notification (or its shortcut) opens the thread; the extra is the single source of truth. */
+    /** What the lock screen shows for a message notification: that something arrived, never who or what. */
+    private fun publicMessageVersion(context: Context): Notification =
+        NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_notification_flash)
+            .setContentTitle("Flash")
+            .setContentText("New message")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .build()
+
+    /**
+     * Tapping the notification (or its shortcut) opens the thread; the extra is the single source of truth.
+     *
+     * The data URI is per conversation: PendingIntents are matched on (action, data, component), not
+     * extras, so without it two conversations sharing a request code would share one intent and a tap on
+     * one could open the other.
+     */
     private fun openConversationPendingIntent(context: Context, conversationId: String): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_VIEW_CONVERSATION
+            data = Uri.parse("flash-notification://open/" + Uri.encode(conversationId))
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(EXTRA_CONVERSATION_ID, conversationId)
         }
         return PendingIntent.getActivity(
             context,
-            notificationIdFor(conversationId),
+            0,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -957,11 +1046,7 @@ object FlashNotificationManager {
      * `FLAG_MUTABLE` on API 31+: the system has to *fill in* the `RemoteInput` results before delivering, which
      * it cannot do to an immutable PendingIntent. Immutability remains the default everywhere else.
      */
-    private fun replyPendingIntent(
-        context: Context,
-        conversationId: String,
-        lookupOnly: Boolean = false,
-    ): PendingIntent? {
+    private fun replyPendingIntent(context: Context, conversationId: String): PendingIntent {
         val intent = Intent(context, FlashMessageReplyReceiver::class.java).apply {
             action = ACTION_REPLY
             // Distinct data per conversation: the system distinguishes PendingIntents by (action, data,
@@ -969,13 +1054,13 @@ object FlashNotificationManager {
             data = Uri.parse("flash-notification://conversation/" + Uri.encode(conversationId))
             putExtra(EXTRA_CONVERSATION_ID, conversationId)
         }
-        val flags = (if (lookupOnly) PendingIntent.FLAG_NO_CREATE else PendingIntent.FLAG_UPDATE_CURRENT) or
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_MUTABLE
             } else {
                 0
             }
-        return PendingIntent.getBroadcast(context, notificationIdFor(conversationId), intent, flags)
+        return PendingIntent.getBroadcast(context, 0, intent, flags)
     }
 
     /**
@@ -984,6 +1069,8 @@ object FlashNotificationManager {
      * `setSemanticAction(REPLY)` is what makes the system treat this as an inline reply (direct-reply from the
      * shade, auto-generated smart replies) rather than a button that happens to open the app;
      * `setShowsUserInterface(false)` keeps the person in the shade after sending.
+     * `setAuthenticationRequired(true)` (API 31+) makes a reply from the lock screen unlock the device first,
+     * so a person holding a locked phone cannot write as its owner.
      * `ic_menu_send` is a platform drawable the status bar can mask; the `stat_*` system icons are forbidden
      * here (they are the "system is doing something" language, not "send a message").
      */
@@ -1000,53 +1087,165 @@ object FlashNotificationManager {
             .setAllowGeneratedReplies(true)
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
             .setShowsUserInterface(false)
+            .setAuthenticationRequired(true)
+            .build()
+    }
+
+    /**
+     * Resends the exact text of a "Not sent" reply with its original client id, so a reply whose first
+     * attempt did commit after all is not stored twice. Immutable: nothing is filled in by the system.
+     */
+    private fun retryAction(
+        context: Context,
+        conversationId: String,
+        text: String,
+        clientMessageId: String,
+    ): NotificationCompat.Action {
+        val intent = Intent(context, FlashMessageReplyReceiver::class.java).apply {
+            action = ACTION_RETRY_REPLY
+            data = Uri.parse("flash-notification://retry/" + Uri.encode(conversationId))
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+            putExtra(EXTRA_RETRY_TEXT, text)
+            putExtra(EXTRA_CLIENT_MESSAGE_ID, clientMessageId)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(android.R.drawable.ic_menu_rotate, "Retry", pendingIntent)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_NONE)
+            .setShowsUserInterface(false)
+            .setAuthenticationRequired(true)
             .build()
     }
 
     /**
      * Shows the message the person just sent from a notification, in the same thread, without a second alert.
-     * The notification is updated, never cancelled: the thread still has unread context behind it.
+     * The notification is updated, never cancelled: the thread still has unread context behind it. A thread
+     * whose notification is gone (opened, deleted, left) is not brought back.
      */
     internal fun refreshAfterReply(
         context: Context,
         conversationId: String,
         text: String,
+        clientMessageId: String = java.util.UUID.randomUUID().toString(),
     ): Unit = synchronized(conversationLock) {
-        val appContext = context.applicationContext
-        val active = activeReplyNotification(appContext, conversationId) ?: return@synchronized
-        val oldStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
-            ?: return@synchronized
-        val descriptor = descriptorFor(conversationId)
-        val me = localUserName()
-        val now = System.currentTimeMillis()
-        val isGroup = descriptor?.isGroup ?: oldStyle.isGroupConversation
-        val updated = NotificationCompat.MessagingStyle(oldStyle.user)
-            .setGroupConversation(isGroup)
-        if (isGroup) updated.setConversationTitle(descriptor?.title ?: oldStyle.conversationTitle)
-        // The platform retains the shade notification across process death. Preserve its transcript.
-        oldStyle.messages.takeLast(MESSAGING_STYLE_MAX_MESSAGES - 1).forEach { updated.addMessage(it) }
-        updated.addMessage(text, now, Person.Builder().setName(me).build())
-        history.append(
-            conversationId = conversationId,
-            senderName = me,
-            body = text,
-            timestampMs = now,
-            seq = arrivalSequence.incrementAndGet(),
-        )
-        if (descriptor != null) {
-            rememberDescriptor(conversationId, descriptor.title, descriptor.isGroup)
-            publishShortcut(appContext, conversationId, descriptor.title)
-        }
-        repostReplyNotification(appContext, active, updated)
+        updateOwnReply(context, conversationId, text, clientMessageId, NotificationLineState.Shown, false, postIfMissing = false)
     }
 
-    /** Unblocks direct reply without appending a message or changing its shortcut. */
+    /**
+     * The receiver's budget ran out before the repository answered. The text is shown as written with a
+     * "Sending…" sub-text, never as a failure: the row may already be committed.
+     */
+    internal fun refreshPendingReply(
+        context: Context,
+        conversationId: String,
+        text: String,
+        clientMessageId: String,
+    ): Unit = synchronized(conversationLock) {
+        updateOwnReply(context, conversationId, text, clientMessageId, NotificationLineState.Sending, false, postIfMissing = false)
+    }
+
+    /**
+     * A reply that was not committed. The typed text stays visible as "Not sent: …". A [retryable] failure
+     * offers Retry and is posted even when the notification was dismissed meanwhile, so the text is never
+     * lost; a refusal of a conversation whose notification is gone is only logged (the chat is gone too).
+     */
+    internal fun refreshAfterFailedReply(
+        context: Context,
+        conversationId: String,
+        text: String,
+        clientMessageId: String,
+        retryable: Boolean,
+    ): Unit = synchronized(conversationLock) {
+        updateOwnReply(context, conversationId, text, clientMessageId, NotificationLineState.NotSent, retryable, postIfMissing = retryable)
+    }
+
+    /** Unblocks direct reply (clears the system's spinner) without appending a message. */
     internal fun refreshWithoutAddingReply(context: Context, conversationId: String): Unit =
         synchronized(conversationLock) {
             val appContext = context.applicationContext
-            val active = activeReplyNotification(appContext, conversationId) ?: return@synchronized
-            repostReplyNotification(appContext, active)
+            val active = activeConversationNotification(appContext, conversationId) ?: return@synchronized
+            val target = restoreTranscript(conversationId, active)
+            postConversationMessage(appContext, conversationId, target.isGroup, target.title, alert = false)
         }
+
+    private fun updateOwnReply(
+        context: Context,
+        conversationId: String,
+        text: String,
+        clientMessageId: String,
+        state: NotificationLineState,
+        retryable: Boolean,
+        postIfMissing: Boolean,
+    ) {
+        val appContext = context.applicationContext
+        val active = runCatching { activeConversationNotification(appContext, conversationId) }.getOrNull()
+        if (active == null && !postIfMissing) return
+        val target = if (active != null) {
+            restoreTranscript(conversationId, active)
+        } else {
+            val descriptor = descriptorFor(conversationId)
+            ReplyTarget(descriptor?.title ?: conversationId, descriptor?.isGroup ?: false)
+        }
+        history.upsertOwn(
+            conversationId = conversationId,
+            messageId = clientMessageId,
+            senderName = localUserName(),
+            body = text,
+            timestampMs = System.currentTimeMillis(),
+            seq = arrivalSequence.incrementAndGet(),
+            state = state,
+            retryable = retryable,
+        )
+        // A failure that has to be re-posted alerts once so the person learns the text did not go out.
+        postConversationMessage(appContext, conversationId, target.isGroup, target.title, alert = active == null)
+    }
+
+    private data class ReplyTarget(val title: String, val isGroup: Boolean)
+
+    /**
+     * Seeds the transcript from the notification the system still shows (the process that posted it may be
+     * gone) and resolves the title/group-ness to re-post it under: the live descriptor when the host knows
+     * the conversation, otherwise what the posted style says.
+     */
+    private fun restoreTranscript(conversationId: String, active: StatusBarNotification): ReplyTarget {
+        val style = runCatching {
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
+        }.getOrNull()
+        if (style != null) history.seedIfEmpty(conversationId, transcriptOf(style))
+        val descriptor = descriptorFor(conversationId)
+        val isGroup = descriptor?.isGroup ?: style?.isGroupConversation ?: false
+        val title = descriptor?.title
+            ?: style?.conversationTitle?.toString()?.ifBlank { null }
+            ?: conversationId
+        return ReplyTarget(title, isGroup)
+    }
+
+    private fun transcriptOf(style: NotificationCompat.MessagingStyle): List<NotificationMessageEntry> {
+        val userName = style.user.name?.toString()
+        val userKey = style.user.key
+        return style.messages.map { message ->
+            val person = message.person
+            val fromSelf = person == null ||
+                (userKey != null && person.key == userKey) ||
+                (person.key == null && person.name?.toString() == userName)
+            val text = message.text?.toString().orEmpty()
+            val notSent = fromSelf && text.startsWith(NOT_SENT_PREFIX)
+            NotificationMessageEntry(
+                senderName = if (fromSelf) localUserName() else person?.name?.toString().orEmpty(),
+                body = if (notSent) text.removePrefix(NOT_SENT_PREFIX) else text,
+                timestampMs = message.timestamp,
+                arrivalSeq = arrivalSequence.incrementAndGet(),
+                fromSelf = fromSelf,
+                // The client id did not survive the process, so a restored failure cannot be retried safely.
+                state = if (notSent) NotificationLineState.NotSent else NotificationLineState.Shown,
+                retryable = false,
+            )
+        }
+    }
 
     private fun activeNotifications(context: Context): Array<out StatusBarNotification> =
         context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
@@ -1055,36 +1254,66 @@ object FlashNotificationManager {
         notification.extras.getString(EXTRA_CONVERSATION_ID)
             ?: conversationIdFromShortcut(NotificationCompat.getShortcutId(notification))
 
-    private fun activeReplyNotification(context: Context, conversationId: String): StatusBarNotification? {
-        val id = notificationIdFor(conversationId)
-        val reply = replyPendingIntent(context, conversationId, lookupOnly = true) ?: return null
-        return activeNotifications(context).firstOrNull { status ->
-            val notification = status.notification
-            val owner = notificationConversationId(notification)
-            status.id == id && status.tag == null && (owner == null || owner == conversationId) &&
-                (0 until NotificationCompat.getActionCount(notification)).any { index ->
-                    val action = NotificationCompat.getAction(notification, index)
-                    action != null && action.actionIntent == reply &&
-                        action.remoteInputs.orEmpty().any { it.resultKey == KEY_TEXT_REPLY }
-                }
+    /** Notification tag of a conversation: one fixed id plus a tag per conversation cannot collide. */
+    internal fun conversationNotificationTag(conversationId: String): String =
+        CONVERSATION_NOTIFICATION_TAG_PREFIX + conversationId
+
+    /** Whether [status] lives in a pre-tag (hash-slot) conversation notification. */
+    private fun isLegacyConversationStatus(status: StatusBarNotification): Boolean =
+        status.tag == null && status.id in NOTIFICATION_ID_BASE until NOTIFICATION_ID_BASE + LEGACY_CONVERSATION_SLOTS &&
+            status.notification.category == NotificationCompat.CATEGORY_MESSAGE
+
+    /** The conversation a posted message notification belongs to, in either the tagged or the legacy scheme. */
+    private fun conversationIdOfStatus(status: StatusBarNotification): String? {
+        val tag = status.tag
+        if (tag != null) {
+            return if (status.id == CONVERSATION_NOTIFICATION_ID && tag.startsWith(CONVERSATION_NOTIFICATION_TAG_PREFIX)) {
+                tag.removePrefix(CONVERSATION_NOTIFICATION_TAG_PREFIX).ifBlank { null }
+            } else {
+                null
+            }
         }
+        return if (isLegacyConversationStatus(status)) notificationConversationId(status.notification) else null
     }
 
-    @SuppressLint("MissingPermission")
-    private fun repostReplyNotification(
-        context: Context,
-        active: StatusBarNotification,
-        style: NotificationCompat.MessagingStyle? = null,
-    ) {
-        val builder = NotificationCompat.Builder(context, active.notification)
-            .setOnlyAlertOnce(true)
-            .setRemoteInputHistory(null)
-        if (style != null) builder.setStyle(style)
-        val updated = builder.build()
-        // A system-provided copy can carry temporary direct-reply state. Do not replay it.
-        updated.extras.remove("android.remoteInputSpinner")
-        updated.extras.remove("android.hideSmartReplies")
-        NotificationManagerCompat.from(context).notify(active.tag, active.id, updated)
+    /** Every posted notification of [conversationId]: its tagged slot and an old hash slot it still owns. */
+    private fun conversationStatuses(context: Context, conversationId: String): List<StatusBarNotification> =
+        activeNotifications(context).filter { conversationIdOfStatus(it) == conversationId }
+
+    private fun cancelConversationNotifications(context: Context, conversationId: String) {
+        val manager = NotificationManagerCompat.from(context)
+        conversationStatuses(context, conversationId).forEach { manager.cancel(it.tag, it.id) }
+        // Also cancel the tagged slot directly: activeNotifications can lag a notify on some builds.
+        manager.cancel(conversationNotificationTag(conversationId), CONVERSATION_NOTIFICATION_ID)
+    }
+
+    /**
+     * Removes the pre-tag notification of [conversationId] when one is still posted (an update installed
+     * over a running thread), so the thread is not shown twice once it moves to its tagged slot. A legacy
+     * slot owned by another conversation (the old hash collision) is left alone.
+     */
+    private fun cancelLegacyConversationSlot(context: Context, conversationId: String) {
+        val legacyId = notificationIdFor(conversationId)
+        activeNotifications(context)
+            .firstOrNull { it.tag == null && it.id == legacyId && conversationIdOfStatus(it) == conversationId }
+            ?.let { NotificationManagerCompat.from(context).cancel(null, legacyId) }
+    }
+
+    /**
+     * The conversation notification of [conversationId] that a reply can refresh: its tagged slot, or the
+     * legacy slot it owns. A plain notice (join request) in the same slot is not one.
+     */
+    private fun activeConversationNotification(context: Context, conversationId: String): StatusBarNotification? =
+        conversationStatuses(context, conversationId)
+            .sortedBy { if (it.tag == null) 1 else 0 }
+            .firstOrNull { isConversationNotification(it.notification) }
+
+    private fun isConversationNotification(notification: Notification): Boolean {
+        if (notification.extras.getBoolean(EXTRA_CONVERSATION_NOTIFICATION, false)) return true
+        return (0 until NotificationCompat.getActionCount(notification)).any { index ->
+            NotificationCompat.getAction(notification, index)?.remoteInputs.orEmpty()
+                .any { it.resultKey == KEY_TEXT_REPLY }
+        }
     }
 
     /**
@@ -1117,6 +1346,7 @@ object FlashNotificationManager {
         val appContext = context.applicationContext
         // The icon just changed, so the cached alias is stale by definition.
         launcherAliasCache = enabledLauncherAlias(appContext)
+        lastPublishedShortcut = null
         val budget = maxDynamicConversationShortcuts(appContext)
         val shortcuts = sortConversationShortcuts(
             (dynamicConversationShortcuts(appContext) + beforeIconSwitch).distinctBy { it.id },
@@ -1145,7 +1375,22 @@ object FlashNotificationManager {
         true
     }
 
+    /**
+     * The last shortcut this process pushed (conversation, title, alias). Another message in the same thread
+     * with the same title changes nothing a launcher shows, so the ~4 `ShortcutManager` IPC calls are skipped.
+     * The calls stay inside [conversationLock] on purpose: done outside it, a publish could race a deletion
+     * and bring back the shortcut of a chat the person just deleted.
+     */
+    @Volatile
+    private var lastPublishedShortcut: List<String>? = null
+
+    /** Shortcut pushes actually sent to the system; tests assert that an unchanged thread sends none. */
+    internal val shortcutPushCount = java.util.concurrent.atomic.AtomicInteger(0)
+
     private fun publishShortcut(context: Context, conversationId: String, title: String) {
+        val key = listOf(conversationId, title, launcherAlias(context))
+        if (key == lastPublishedShortcut) return
+        shortcutPushCount.incrementAndGet()
         val budget = maxDynamicConversationShortcuts(context)
         val id = shortcutIdFor(conversationId)
         val excess = sortConversationShortcuts(dynamicConversationShortcuts(context).filterNot { it.id == id })
@@ -1160,6 +1405,7 @@ object FlashNotificationManager {
             rank = 0,
         )
         publishConversationShortcut(context, spec)
+        lastPublishedShortcut = key
     }
 
     private fun sortConversationShortcuts(shortcuts: List<ShortcutInfoCompat>): List<ShortcutInfoCompat> {
@@ -1194,6 +1440,18 @@ object FlashNotificationManager {
             // chat the title already *is* the sender.
             senderName = sender ?: title,
         )
+    }
+
+    /**
+     * After process death the in-memory transcript is empty while the system still shows the thread; seed it
+     * from that notification so the next message continues the thread instead of starting a new one.
+     */
+    private fun restoreTranscriptIfLost(context: Context, conversationId: String) {
+        if (history.entries(conversationId).isNotEmpty()) return
+        val active = runCatching {
+            activeConversationNotification(context.applicationContext, conversationId)
+        }.getOrNull() ?: return
+        restoreTranscript(conversationId, active)
     }
 
     internal fun localUserName(): String =
@@ -1318,7 +1576,11 @@ object FlashNotificationManager {
         )
     }
 
-    /** Stable id per conversation: same peer updates their own notification; peers stack. */
+    /**
+     * The pre-tag notification slot of a conversation (hash into 1000 ids). Two conversations can share a
+     * slot, which is why conversation notifications now use [conversationNotificationTag] with one fixed id;
+     * this remains only so a notification posted by an older build can be found and moved or cancelled.
+     */
     fun notificationIdFor(conversationId: String): Int =
         NOTIFICATION_ID_BASE + (conversationId.hashCode() and 0x7FFFFFFF) % 1000
 

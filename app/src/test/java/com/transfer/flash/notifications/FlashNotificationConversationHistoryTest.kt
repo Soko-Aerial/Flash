@@ -32,21 +32,48 @@ class FlashNotificationConversationHistoryTest {
     }
 
     @Test
-    fun `identical consecutive message is collapsed because the callback carries no message id`() {
+    fun `identical consecutive messages are two messages`() {
+        // TGFIX-NOTIF / ERROR-1078: the repository fires the inbound callback once per inserted row, so
+        // "ok", "ok" from the same person is two real messages and the shade must show both.
         val history = FlashNotificationConversationHistory()
 
         assertTrue(history.append("conv", "Ada", "hello", 1_000L, 1L))
-        // Same sender + same body = the duplicate the wire cannot distinguish, so it is dropped.
-        assertFalse(history.append("conv", "Ada", "hello", 2_000L, 2L))
-        assertEquals(1, history.entries("conv").size)
+        assertTrue(history.append("conv", "Ada", "hello", 2_000L, 2L))
+        assertEquals(listOf("hello", "hello"), history.entries("conv").map { it.body })
+    }
 
-        // Still one entry when the body differs.
-        assertTrue(history.append("conv", "Ada", "hello there", 3_000L, 3L))
-        assertEquals(listOf("hello", "hello there"), history.entries("conv").map { it.body })
+    @Test
+    fun `the same message id is recorded once`() {
+        val history = FlashNotificationConversationHistory()
 
-        // A repeat that is not adjacent is a real message.
-        assertTrue(history.append("conv", "Ada", "hello", 4_000L, 4L))
-        assertEquals(3, history.entries("conv").size)
+        assertTrue(history.append("conv", "Me", "hi", 1_000L, 1L, messageId = "m-1", fromSelf = true))
+        assertFalse(history.append("conv", "Me", "hi", 2_000L, 2L, messageId = "m-1", fromSelf = true))
+        assertTrue(history.append("conv", "Me", "hi", 3_000L, 3L, messageId = "m-2", fromSelf = true))
+        assertEquals(listOf("m-1", "m-2"), history.entries("conv").map { it.messageId })
+    }
+
+    @Test
+    fun `an own reply that is retried updates its line in place`() {
+        val history = FlashNotificationConversationHistory()
+        history.append("conv", "Ada", "question", 1_000L, 1L)
+        history.upsertOwn("conv", "c-1", "Me", "answer", 2_000L, 2L, NotificationLineState.NotSent, retryable = true)
+        history.append("conv", "Ada", "later", 3_000L, 3L)
+
+        history.upsertOwn("conv", "c-1", "Me", "answer", 4_000L, 4L, NotificationLineState.Shown)
+
+        val entries = history.entries("conv")
+        assertEquals(listOf("question", "answer", "later"), entries.map { it.body })
+        assertEquals(NotificationLineState.Shown, entries[1].state)
+        assertTrue(entries[1].fromSelf)
+    }
+
+    @Test
+    fun `seeding restores a lost transcript only when nothing is tracked`() {
+        val history = FlashNotificationConversationHistory()
+        history.seedIfEmpty("conv", listOf(NotificationMessageEntry("Ada", "old", 1L, 1L)))
+        history.seedIfEmpty("conv", listOf(NotificationMessageEntry("Ada", "ignored", 2L, 2L)))
+
+        assertEquals(listOf("old"), history.entries("conv").map { it.body })
     }
 
     @Test

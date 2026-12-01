@@ -7,7 +7,9 @@ import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -165,6 +167,25 @@ class FlashKeepaliveWorker(
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
+
+        /** Unique name of the one-shot flush queued after a notification reply is committed. */
+        const val OUTBOX_FLUSH_WORK_NAME = "flash-outbox-flush"
+
+        /**
+         * Queues one connect-and-flush run soon, in case the background service could not be started
+         * (Android 12+ may refuse a background start, an OEM may kill the process). A no-op when the engine
+         * is already running by then. Deliberately not expedited: an expedited `CoroutineWorker` on API < 31
+         * needs a `getForegroundInfo` notification this worker does not provide. [ExistingWorkPolicy.KEEP]
+         * collapses a burst of replies into one run.
+         */
+        fun enqueueOutboxFlush(context: Context) {
+            val request = OneTimeWorkRequestBuilder<FlashKeepaliveWorker>()
+                .setConstraints(constraints())
+                .build()
+            runCatching {
+                WorkManager.getInstance(context).enqueueUniqueWork(OUTBOX_FLUSH_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+            }.onFailure { Log.w(TAG, "keepalive: could not queue an outbox flush", it) }
+        }
 
         /**
          * Enqueues the periodic wake-up, keeping any already-scheduled copy so the interval is not

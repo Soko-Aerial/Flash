@@ -1437,10 +1437,29 @@ object DiscoveryEngineHolder {
         val enterpriseTrustStore = object : EnterpriseTrustStore by savedEnterpriseTrustStore {
             override suspend fun clearCredentials() {
                 val wasEnrolled = savedEnterpriseTrustStore.isEnrolled
+                // TGFIX-NOTIF (ERROR-1078): only conversations that exist because of the hub go with the
+                // enrolment — hub groups, and colleagues this device never paired with. Decided BEFORE the
+                // credentials are cleared, because the colleague check needs the enrolment. A paired LAN
+                // chat keeps its notification and shortcut.
+                val hubScoped = if (wasEnrolled) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val chats = chatRepo
+                            FlashNotificationManager.trackedConversationIds(appContext).filter { id ->
+                                chats?.isHubGroup(id) == true || (isOrgPeer(id) && !trustStore.isTrusted(id))
+                            }
+                        }.getOrElse {
+                            Log.w(TAG_DISCOVERY, "Could not classify conversations before unenrolment", it)
+                            emptyList()
+                        }
+                    }
+                } else {
+                    emptyList()
+                }
                 savedEnterpriseTrustStore.clearCredentials()
                 if (wasEnrolled) {
                     withContext(NonCancellable + Dispatchers.IO) {
-                        runCatching { FlashNotificationManager.removeAllConversations(appContext) }
+                        runCatching { FlashNotificationManager.removeConversations(appContext, hubScoped) }
                             .onFailure { Log.w(TAG_DISCOVERY, "Failed to remove conversation shortcuts after unenrolment", it) }
                     }
                 }

@@ -1,5 +1,17 @@
 package com.transfer.flash.notifications
 
+/** Delivery state of a line this device wrote from a notification (inbound lines are always [Shown]). */
+internal enum class NotificationLineState {
+    /** An inbound message, or an own reply the repository committed. */
+    Shown,
+
+    /** An own reply whose persist has not answered yet (the receiver's budget ran out first). */
+    Sending,
+
+    /** An own reply that was not committed; the text stays visible and may be retried. */
+    NotSent,
+}
+
 /**
  * One message as a conversation notification shows it.
  *
@@ -17,6 +29,16 @@ internal data class NotificationMessageEntry(
      * one millisecond), and a stable display order still has to exist, so ties are broken by arrival.
      */
     val arrivalSeq: Long,
+    /**
+     * Identity used for de-duplication when one is known: the client message id of an own reply. Inbound
+     * lines carry none (the repository already fires the callback once per inserted row).
+     */
+    val messageId: String? = null,
+    /** Written by this device; rendered as the style's user, never as a separate person. */
+    val fromSelf: Boolean = false,
+    val state: NotificationLineState = NotificationLineState.Shown,
+    /** Only for [NotificationLineState.NotSent]: whether resending the same text can succeed. */
+    val retryable: Boolean = false,
 )
 
 /**
@@ -27,8 +49,8 @@ internal data class NotificationMessageEntry(
  * single line. The chat repository is not the right source for that here: the inbound callback
  * (`onInboundTextMessageWithGroupTitle`) runs before the UI has projected the row, and reading the
  * database from a notification path would be a disk round trip per message. A small in-memory ring per
- * conversation is enough, and losing it (process death) costs nothing beyond a notification that starts
- * a new thread — the chat itself is unaffected.
+ * conversation is enough. After process death the manager re-seeds it from the notification the system
+ * still shows ([seedIfEmpty]), so the thread is not restarted.
  *
  * ## Thread safety
  * Callbacks arrive from repository/coroutine threads, so every operation takes one lock. The class is
@@ -53,9 +75,11 @@ internal class FlashNotificationConversationHistory(
     /**
      * Records one message for [conversationId].
      *
-     * @return `false` when the entry was dropped because it is identical (same sender, same body) to the
-     * current last line. The inbound callback carries no message id, so a collapsed repeat is the only
-     * way an immediate duplicate can be recognised without inventing an identity the wire does not have.
+     * Two identical messages in a row are two messages ("ok", "ok"): the repository fires the inbound
+     * callback only for rows Room actually inserted, so a replayed frame never reaches this method. Only an
+     * entry with the same non-null [messageId] is a duplicate.
+     *
+     * @return `false` when the entry was dropped because an entry with the same [messageId] exists.
      */
     fun append(
         conversationId: String,
@@ -63,21 +87,60 @@ internal class FlashNotificationConversationHistory(
         body: String,
         timestampMs: Long,
         seq: Long,
+        messageId: String? = null,
+        fromSelf: Boolean = false,
     ): Boolean = synchronized(lock) {
         val entries = conversations.getOrPut(conversationId) { mutableListOf() }
-        val last = entries.lastOrNull()
-        if (last != null && last.senderName == senderName && last.body == body) {
-            return@synchronized false
-        }
-        entries.add(NotificationMessageEntry(senderName, body, timestampMs, seq))
-        while (entries.size > maxEntriesPerConversation) {
-            entries.removeAt(0)
-        }
-        while (conversations.size > maxConversations) {
-            val leastRecent = conversations.keys.firstOrNull() ?: break
-            conversations.remove(leastRecent)
-        }
+        if (messageId != null && entries.any { it.messageId == messageId }) return@synchronized false
+        entries.add(NotificationMessageEntry(senderName, body, timestampMs, seq, messageId, fromSelf))
+        trim(entries)
         true
+    }
+
+    /**
+     * Adds or updates this device's own reply [messageId]. A retry that succeeds turns its "Not sent" line
+     * into an ordinary one instead of adding a second copy; the line keeps its original position.
+     */
+    fun upsertOwn(
+        conversationId: String,
+        messageId: String,
+        senderName: String,
+        body: String,
+        timestampMs: Long,
+        seq: Long,
+        state: NotificationLineState,
+        retryable: Boolean = false,
+    ): Unit = synchronized(lock) {
+        val entries = conversations.getOrPut(conversationId) { mutableListOf() }
+        val index = entries.indexOfFirst { it.messageId == messageId }
+        if (index >= 0) {
+            entries[index] = entries[index].copy(body = body, state = state, retryable = retryable)
+        } else {
+            entries.add(
+                NotificationMessageEntry(
+                    senderName, body, timestampMs, seq, messageId,
+                    fromSelf = true, state = state, retryable = retryable,
+                ),
+            )
+            trim(entries)
+        }
+    }
+
+    /** The own reply [messageId] in [conversationId], if this process still tracks it. */
+    fun own(conversationId: String, messageId: String): NotificationMessageEntry? = synchronized(lock) {
+        conversations[conversationId]?.firstOrNull { it.messageId == messageId }
+    }
+
+    /**
+     * Restores a transcript lost with the process from the lines a still-posted notification carries.
+     * Does nothing when this process already tracks the conversation.
+     */
+    fun seedIfEmpty(conversationId: String, lines: List<NotificationMessageEntry>): Unit = synchronized(lock) {
+        if (lines.isEmpty()) return@synchronized
+        if (!conversations[conversationId].isNullOrEmpty()) return@synchronized
+        val entries = lines.toMutableList()
+        conversations[conversationId] = entries
+        trim(entries)
     }
 
     /** Snapshot of one conversation, oldest first. Reading marks the conversation as recently used. */
@@ -99,5 +162,15 @@ internal class FlashNotificationConversationHistory(
     fun conversationIds(): List<String> = synchronized(lock) {
         // The map is access-ordered, i.e. iterated least-recent-first; the callers want the opposite.
         conversations.keys.toList().asReversed()
+    }
+
+    private fun trim(entries: MutableList<NotificationMessageEntry>) {
+        while (entries.size > maxEntriesPerConversation) {
+            entries.removeAt(0)
+        }
+        while (conversations.size > maxConversations) {
+            val leastRecent = conversations.keys.firstOrNull() ?: break
+            conversations.remove(leastRecent)
+        }
     }
 }
