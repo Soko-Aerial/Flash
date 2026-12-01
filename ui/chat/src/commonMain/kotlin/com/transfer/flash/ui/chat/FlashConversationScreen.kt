@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.core.Animatable
@@ -598,15 +599,15 @@ fun FlashConversationScreen(
         mutableStateOf(emptyList())
     }
     var mediaViewerStartIndex by rememberSaveable { mutableStateOf(0) }
-    // T8: the tapped tile's window bounds, keyed by message id, and the one the open viewer uses.
-    val mediaTileBounds = remember { mutableMapOf<String, Rect>() }
+    // T8 / TGFIX-CHAT-05/-09: the measured rows and photo tiles of THIS conversation - keyed by
+    // (message id, tile index) and by image id, bounded, and forgotten when a row scrolls out. The
+    // viewer's current page resolves its thumbnail with `chatGeometry.boundsForImage(image.id)`.
+    val chatGeometry = remember(conversationId) { FlashChatGeometry() }
     var pendingViewerOrigin by remember { mutableStateOf<Rect?>(null) }
     // T8: send morph and reaction flight geometry, all measured rather than guessed.
     var composerBounds by remember { mutableStateOf<Rect?>(null) }
-    val rowBounds = remember { mutableMapOf<String, Rect>() }
-    var sendMorph by remember { mutableStateOf<SendMorphToken?>(null) }
-    var reactionFlights by remember { mutableStateOf<List<FlashReactionFlight>>(emptyList()) }
-    var reactionFrame by remember { mutableStateOf(0L) }
+    var sendMorph by remember(conversationId) { mutableStateOf<SendMorphToken?>(null) }
+    var reactionFlights by remember(conversationId) { mutableStateOf<List<FlashReactionFlight>>(emptyList()) }
     val emojiBounds = remember { mutableMapOf<String, Rect>() }
     // The content Box's window origin: the overlays below position with window coordinates, but
     // they draw inside this Box, which starts under the header.
@@ -616,19 +617,19 @@ fun FlashConversationScreen(
     // reduced-motion / ultra-low rules as the rest of the motion language; missing geometry skips it.
     fun launchReactionFlight(messageId: String, emoji: String, from: Rect?) {
         if (motion.reduceMotion || ultraLowUi) return
-        val target = rowBounds[messageId] ?: return
+        // TGFIX-CHAT-09: a member of an album lands on its own tile; anything else on its row.
+        val target = FlashReactionFlightMath.landingPoint(chatGeometry, messageId) ?: return
         val start = from?.center ?: return
-        val now = reactionFlightNowMs()
         reactionFlights = FlashReactionFlightMath.add(
             reactionFlights,
             FlashReactionFlight(
                 emoji = emoji,
                 from = start,
-                to = Offset(target.center.x, target.top + 10f),
-                startedAtMs = now,
+                to = target,
+                startedAtMs = reactionFlightNowMs(),
+                targetMessageId = messageId,
             ),
         )
-        reactionFrame = now
     }
     // Task 4: one place that opens the viewer on a video card, so the plain tap and the
     // progressive-probe tap cannot build different items.
@@ -1359,9 +1360,11 @@ fun FlashConversationScreen(
                         selectedMessageIds - ids.toSet()
                     }
                 },
-                onImageBounds = { messageId, bounds -> mediaTileBounds[messageId] = bounds },
+                geometry = chatGeometry,
+                // TGFIX-CHAT layout: the list draws behind the header and composer; it pads its
+                // content (and its floating pill) by their heights instead of being shrunk by them.
+                chromePadding = innerPadding,
                 onRowBounds = { key, bounds ->
-                    rowBounds[key] = bounds
                     val current = sendMorph
                     if (current != null && current.targetId == key && current.to == null) {
                         sendMorph = current.copy(to = bounds)
@@ -1391,8 +1394,9 @@ fun FlashConversationScreen(
                             )
                         }
                         mediaViewerStartIndex = index
-                        // T8: open from the tile that was tapped, when its bounds are known.
-                        pendingViewerOrigin = mediaTileBounds[msg.id]
+                        // T8 / TGFIX-CHAT-05: open from the tile that was actually tapped.
+                        pendingViewerOrigin = chatGeometry.tile(msg.id, index)
+                            ?: msg.images.getOrNull(index)?.let { chatGeometry.boundsForImage(it.id) }
                         mediaViewerVisible = true
                     }
                 },
@@ -1413,7 +1417,7 @@ fun FlashConversationScreen(
                         mediaViewerItems = items
                         mediaViewerStartIndex = index
                         // T8: the album member whose tile was tapped.
-                        pendingViewerOrigin = members.getOrNull(index)?.let { mediaTileBounds[it.id] }
+                        pendingViewerOrigin = members.getOrNull(index)?.let { chatGeometry.tile(it.id, 0) }
                         mediaViewerVisible = true
                     }
                 },
@@ -1514,11 +1518,10 @@ fun FlashConversationScreen(
                 searchQuery = if (isSearchActive) searchQuery else null,
                 conversationKey = conversationId,
                 onLoadMoreHistory = onLoadMoreHistory,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+                modifier = Modifier.fillMaxSize(),
                 // NOTE: no .imePadding() here — the composer bottomBar already grows with
-                // the IME via innerPadding; adding it again doubles the inset (ERROR-009).
+                // the IME, and innerPadding reaches the list as `chromePadding`; adding the IME
+                // again doubles the inset (ERROR-009).
             )
 
             // T8: the send morph overlay. It is drawn above the list, never changes the list's
@@ -1537,16 +1540,19 @@ fun FlashConversationScreen(
                         )
                         if (sendMorph?.targetId == morph.targetId) sendMorph = null
                     }
-                    val rect = FlashSendMorphMath.overlayRect(morph.from, to, progress.value)
+                    // TGFIX-CHAT-08: the progress is read in the layout and draw phases only, so the
+                    // 180 ms morph recomposes nothing per frame (it used to recompose the whole
+                    // content Box, list call included, on every frame).
                     Box(
                         modifier = Modifier
                             .offset {
+                                val rect = FlashSendMorphMath.overlayRect(morph.from, to, progress.value)
                                 IntOffset(
                                     (rect.left - contentOrigin.x).roundToInt(),
                                     (rect.top - contentOrigin.y).roundToInt(),
                                 )
                             }
-                            .alpha(FlashSendMorphMath.overlayAlpha(progress.value))
+                            .graphicsLayer { alpha = FlashSendMorphMath.overlayAlpha(progress.value) }
                             .clip(FlashShapes.bubbleGrouped)
                             .background(FlashTheme.colors.chatBgOutgoing)
                             .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space8),
@@ -1572,34 +1578,17 @@ fun FlashConversationScreen(
 
             // T8: bounded reaction flights, drawn above the list. The glyph and count update
             // immediately; this is only the flourish.
-            val flightNow = reactionFrame
-            reactionFlights.forEach { flight ->
-                val progress = (flightNow - flight.startedAtMs).toFloat() /
-                    FlashReactionFlightMath.DURATION_MS
-                if (progress in 0f..1f) {
-                    val point = FlashReactionFlightMath.pointAt(flight.from, flight.to, progress)
-                    FlashText(
-                        text = flight.emoji,
-                        style = FlashTheme.typography.headingMedium,
-                        color = FlashTheme.colors.textPrimary,
-                        modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    (point.x - contentOrigin.x).roundToInt(),
-                                    (point.y - contentOrigin.y).roundToInt(),
-                                )
-                            }
-                            .alpha(1f - progress * 0.35f),
-                    )
-                }
-            }
-            LaunchedEffect(reactionFlights) {
-                while (reactionFlights.isNotEmpty()) {
-                    withFrameNanos { now -> reactionFrame = now / 1_000_000L }
-                    val live = FlashReactionFlightMath.active(reactionFlights, reactionFrame)
-                    if (live.size != reactionFlights.size) reactionFlights = live
-                    if (live.isEmpty()) break
-                }
+            //
+            // TGFIX-CHAT-08/-09: the frame clock lives inside the overlay and is read only in the
+            // glyphs' layout/draw lambdas, so a flight no longer recomposes this whole content Box
+            // every frame. A flight whose target row scrolled out is dropped at once.
+            if (reactionFlights.isNotEmpty()) {
+                FlashReactionFlightOverlay(
+                    flights = reactionFlights,
+                    contentOrigin = { contentOrigin },
+                    targetVisible = chatGeometry::hasRowFor,
+                    onFlightsChanged = { live -> reactionFlights = live },
+                )
             }
 
             if (displayedMessages.isEmpty() && !hasScrollableBanners) {
@@ -1607,6 +1596,7 @@ fun FlashConversationScreen(
                     kind = FlashStateCopy.EmptyKind.ConversationEmpty,
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .padding(innerPadding)
                         .padding(bottom = FlashSpacing.space40),
                 )
             }
@@ -2439,3 +2429,51 @@ private data class SendMorphToken(
 private val reactionFlightClock = kotlin.time.TimeSource.Monotonic.markNow()
 
 private fun reactionFlightNowMs(): Long = reactionFlightClock.elapsedNow().inWholeMilliseconds
+
+/**
+ * TGFIX-CHAT-08/-09: the reaction flights, drawn above the list. Owns its frame clock so that only
+ * the glyphs' offset and alpha lambdas read it; the caller recomposes only when a flight starts or
+ * ends. [targetVisible] drops a flight whose destination row has left the screen.
+ */
+@Composable
+private fun FlashReactionFlightOverlay(
+    flights: List<FlashReactionFlight>,
+    contentOrigin: () -> Offset,
+    targetVisible: (String) -> Boolean,
+    onFlightsChanged: (List<FlashReactionFlight>) -> Unit,
+) {
+    val clock = remember { androidx.compose.runtime.mutableLongStateOf(reactionFlightNowMs()) }
+    val currentFlights by rememberUpdatedState(flights)
+    val currentOnChanged by rememberUpdatedState(onFlightsChanged)
+    LaunchedEffect(Unit) {
+        while (true) {
+            withFrameNanos { clock.longValue = reactionFlightNowMs() }
+            val all = currentFlights
+            val live = FlashReactionFlightMath.live(all, clock.longValue, targetVisible)
+            if (live.size != all.size) currentOnChanged(live)
+            if (live.isEmpty()) break
+        }
+    }
+    flights.forEach { flight ->
+        val typography = FlashTheme.typography
+        FlashText(
+            text = flight.emoji,
+            style = typography.headingMedium,
+            color = FlashTheme.colors.textPrimary,
+            modifier = Modifier
+                .offset {
+                    val progress = flightProgress(flight, clock.longValue)
+                    val point = FlashReactionFlightMath.pointAt(flight.from, flight.to, progress)
+                    val origin = contentOrigin()
+                    IntOffset((point.x - origin.x).roundToInt(), (point.y - origin.y).roundToInt())
+                }
+                .graphicsLayer {
+                    val raw = (clock.longValue - flight.startedAtMs).toFloat() / FlashReactionFlightMath.DURATION_MS
+                    alpha = if (raw < 0f || raw > 1f) 0f else 1f - raw * 0.35f
+                },
+        )
+    }
+}
+
+private fun flightProgress(flight: FlashReactionFlight, nowMs: Long): Float =
+    ((nowMs - flight.startedAtMs).toFloat() / FlashReactionFlightMath.DURATION_MS).coerceIn(0f, 1f)
