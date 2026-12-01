@@ -12,7 +12,6 @@ import com.transfer.flash.ui.shims.FlashProgressiveMedia
 import com.transfer.flash.ui.shims.Moov
 import com.transfer.flash.ui.shims.Mp4BoxIndex
 import java.io.RandomAccessFile
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Pure policy for "may this file be played while it is still arriving?" (Task 4).
@@ -77,6 +76,17 @@ internal object ProgressiveMediaPolicy {
      * row is the only way to find the final file, so it is served as a plain (complete) source.
      */
     fun shouldServeSettled(state: FlashTransferState): Boolean = state == FlashTransferState.Completed
+
+    /**
+     * Whether a probed file may be handed to a player (ERROR-1072).
+     *
+     * Only a **positive** answer streams: `moov` fully readable and ahead of any `mdat`. `NotYet`
+     * used to be accepted, but with several streams chunk 0 can still be missing while later chunks
+     * land, so `NotYet(8)` says nothing about the layout and a camera (`moov`-last) file slipped
+     * through. The caller re-probes as the frontier grows. A settled (Completed) file is whole, so
+     * the ordinary demuxer can read any layout and no probe is needed.
+     */
+    fun acceptsProbe(moov: Moov?, settled: Boolean): Boolean = settled || moov is Moov.Ready
 }
 
 /** The two repository questions [AndroidProgressiveMedia] asks, as a seam a unit test can fake. */
@@ -110,8 +120,12 @@ internal class AndroidProgressiveMedia(
 
     private val ioLock = Any()
 
-    /** One per handed-out owner. Starts at 1 for the creator. */
-    private val references = AtomicInteger(1)
+    /**
+     * One per handed-out owner. Starts at 1 for the creator. Read and written **only** under
+     * [ProgressiveMediaRegistry]'s lock (ERROR-1072 follow-up, finding 6): the decrement to zero and
+     * the registry removal are one step, so `acquire` can never hand out a handle that is closing.
+     */
+    internal var references: Int = 1
 
     @Volatile
     private var closed: Boolean = false
@@ -136,10 +150,7 @@ internal class AndroidProgressiveMedia(
     private var everComplete: Boolean = false
 
     /** Adds one owner; the returned instance is the same handle and must be closed by the caller. */
-    fun retain(): AndroidProgressiveMedia {
-        references.incrementAndGet()
-        return this
-    }
+    fun retain(): AndroidProgressiveMedia = ProgressiveMediaRegistry.retain(this)
 
     override fun contiguousBytes(): Long {
         if (everComplete) return totalBytes
@@ -189,15 +200,14 @@ internal class AndroidProgressiveMedia(
     }
 
     override fun close() {
-        val remaining = references.decrementAndGet()
-        // A double close of the final reference must not re-run the release.
-        if (remaining > 0 || remaining < 0) return
+        // The registry decides, under its lock, whether this was the last reference and removes the
+        // handle from the cache in the same step. A double close of the final reference is a no-op.
+        if (!ProgressiveMediaRegistry.releaseReference(transferId, this)) return
         synchronized(ioLock) {
             if (closed) return
             closed = true
             runCatching { file.close() }
         }
-        ProgressiveMediaRegistry.release(transferId, this)
     }
 }
 
@@ -214,24 +224,47 @@ internal object ProgressiveMediaRegistry {
     private val lock = Any()
     private val open = mutableMapOf<String, AndroidProgressiveMedia>()
 
-    /** A new reference for [transferId], or null. The caller must close it. */
-    fun acquire(transferId: String): AndroidProgressiveMedia? =
-        synchronized(lock) { open[transferId]?.retain() }
+    /**
+     * A new reference for [transferId], or null. The caller must close it. A handle whose last
+     * reference is being released is never returned: both transitions happen under [lock].
+     */
+    fun acquire(transferId: String): AndroidProgressiveMedia? = synchronized(lock) {
+        open[transferId]?.takeIf { it.references > 0 }?.also { it.references++ }
+    }
+
+    /** Adds one owner to [media]; the same instance is returned. */
+    fun retain(media: AndroidProgressiveMedia): AndroidProgressiveMedia = synchronized(lock) {
+        check(media.references > 0) { "retain() on a released progressive handle" }
+        media.references++
+        media
+    }
 
     /** Returns a reference owning [transferId]; the loser (if any) is closed here. */
     fun put(transferId: String, media: AndroidProgressiveMedia): AndroidProgressiveMedia {
-        val winner = synchronized(lock) { open.getOrPut(transferId) { media } }
-        if (winner !== media) {
-            media.close()
-            return winner.retain()
+        val winner = synchronized(lock) {
+            val existing = open[transferId]?.takeIf { it.references > 0 }
+            if (existing != null) {
+                existing.references++
+                existing
+            } else {
+                open[transferId] = media
+                media
+            }
         }
+        if (winner !== media) media.close()
         return winner
     }
 
-    fun release(transferId: String, media: AndroidProgressiveMedia) {
-        synchronized(lock) {
-            if (open[transferId] === media) open.remove(transferId)
-        }
+    /**
+     * Drops one reference of [media]. True exactly once: when this call released the last one, in
+     * which case the handle has also left the cache and the caller must close the file.
+     */
+    fun releaseReference(transferId: String, media: AndroidProgressiveMedia): Boolean = synchronized(lock) {
+        if (media.references <= 0) return@synchronized false
+        media.references--
+        if (media.references > 0) return@synchronized false
+        if (open[transferId] === media) open.remove(transferId)
+        true
     }
 
     /** Test seam: how many transfer handles are open right now. */
@@ -354,10 +387,12 @@ internal fun progressiveMediaFor(
         playableUri = currentPath,
     )
     // moov-last (most camera MP4s) can never start progressively, and a container this walk cannot
-    // parse must not be handed to a player that would then fail on the first frame. `NotYet` is fine:
-    // the reader waits for the frontier to reach the index. A settled move is a whole file, so its
-    // index is already complete and the same probe simply confirms it is playable.
-    if (Mp4BoxIndex.probe(media) is Moov.Impossible) {
+    // parse must not be handed to a player that would then fail on the first frame. Only a positive
+    // `Ready` streams (ERROR-1072): `NotYet` means "probe again once more has arrived", and the
+    // viewer does exactly that while it shows its waiting state. A settled move is a whole file:
+    // the ordinary demuxer reads any layout, so it is not probed at all.
+    val moov = if (settledMove && !streamable) null else runCatching { Mp4BoxIndex.probe(media) }.getOrNull()
+    if (!ProgressiveMediaPolicy.acceptsProbe(moov, settled = settledMove && !streamable)) {
         media.close()
         return null
     }

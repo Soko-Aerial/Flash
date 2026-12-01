@@ -75,8 +75,9 @@ public data class ChunkPlan(
  * A resume never re-reads the confirmed prefix if it does not have to. [openChunkStream] asks a
  * [SeekableChunkSource] for the offset of `startIndex` and opens there when the answer is
  * non-null; a source that answers null (pipe, sub-section provider, generated payload) is opened
- * once and advanced with a linear read-and-discard skip instead, so the initial refusal costs one
- * linear skip rather than one probe per hole. A provider that starts answering and then refuses
+ * once at byte 0 and its prefix is read **and hashed** ([ChunkStream.primeHashed]), so the digest
+ * guard stays live on the fallback (ERROR-1074) and the refusal costs one linear pass, not one
+ * probe per hole. A provider that starts answering and then refuses
  * mid-stream is retried per hole, because the next hole may succeed; each refusal then costs one
  * linear skip for that hole.
  *
@@ -235,27 +236,38 @@ public class Chunker {
         } else {
             null
         }
-        val stream = when {
-            opened != null -> opened.buffer()
-            startIndex > 0 -> source.open().buffer().also {
-                try {
-                    it.skip(offset)
-                } catch (failure: Throwable) {
-                    runCatching { it.close() }
-                    throw failure
-                }
-            }
-            else -> source.open().buffer()
+        if (opened != null) {
+            return ChunkStream(
+                stream = opened.buffer(),
+                meta = meta,
+                plan = plan,
+                expectFileSha256Hex = expectFileSha256Hex,
+                initialIndex = startIndex,
+                initialOffset = offset,
+                seekSource = seekable,
+            )
         }
-        return ChunkStream(
-            stream = stream,
+        // No positional open (a plain source, a provider that answered null, or one that threw):
+        // open at byte 0 and READ AND HASH the confirmed prefix, so the whole-file digest guard
+        // stays live (ERROR-1074). The old fallback skipped the prefix unhashed, which turned the
+        // guard off on exactly the path where nothing else re-checks the source.
+        val chunkStream = ChunkStream(
+            stream = source.open().buffer(),
             meta = meta,
             plan = plan,
             expectFileSha256Hex = expectFileSha256Hex,
-            initialIndex = startIndex,
-            initialOffset = offset,
-            seekSource = seekable.takeIf { opened != null },
+            initialIndex = 0,
+            initialOffset = 0L,
         )
+        if (startIndex > 0) {
+            try {
+                chunkStream.primeHashed(startIndex)
+            } catch (failure: Throwable) {
+                chunkStream.close()
+                throw failure
+            }
+        }
+        return chunkStream
     }
 }
 
@@ -361,6 +373,44 @@ public class ChunkStream internal constructor(
         val frame = buffered ?: throw NoSuchElementException("chunk stream exhausted")
         buffered = null
         return frame
+    }
+
+    /**
+     * True when the stream started hashing at byte 0, so [validateEnd] compares the whole-file
+     * digest. A caller that skips a confirmed tail must still drain it in that case.
+     */
+    public val digestGuardLive: Boolean
+        get() = initialIndex == 0
+
+    /**
+     * Advances a stream opened at byte 0 to [targetIndex], hashing every byte (ERROR-1074). A
+     * source that ends early fails with okio's `EOFException`, exactly like the old linear skip did.
+     */
+    internal fun primeHashed(targetIndex: Int) {
+        check(initialIndex == 0 && nextIndex == 0) { "primeHashed only applies to a fresh stream at chunk 0" }
+        var remaining = 0L
+        var index = 0
+        while (index < targetIndex && index < plan.totalChunks) {
+            remaining += expectedChunkLength(index)
+            index++
+        }
+        val buffer = ChunkBufferPool.acquire(Chunker.MAX_CHUNK_SIZE_BYTES)
+        try {
+            while (remaining > 0L) {
+                val want = minOf(remaining, buffer.size.toLong()).toInt()
+                // `require` throws okio's EOFException on a short source; after it the bytes are
+                // buffered, so the read loop below cannot block or come up short.
+                stream.require(want.toLong())
+                var filled = 0
+                while (filled < want) filled += stream.read(buffer, filled, want - filled)
+                fileDigest.update(buffer, 0, want)
+                bytesRead += want
+                remaining -= want
+            }
+        } finally {
+            ChunkBufferPool.release(buffer)
+        }
+        nextIndex = index
     }
 
     /** Valid only after full consumption (or asserted via [expectFileSha256Hex]). */

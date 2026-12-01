@@ -183,4 +183,82 @@ class ReceiveAvailabilityTest {
         assertNull(repo.receiveAvailability("t1"))
         assertEquals(FlashTransferState.Cancelled, repo.receiveTransferState("t1"))
     }
+
+    @Test
+    fun `a chunk size change between attempts makes the done-set unusable as bytes`() {
+        // ERROR-1073: the done-set stores indexes, not bytes. Attempt one recorded 16 KiB chunks;
+        // attempt two negotiates 64 KiB. Reading index 3 as 3 * 64 KiB would hand the player zeros.
+        val repo = newRepo()
+        repo.startReceive("t1", totalBytes = 64L * 16384, chunkSize = 16384)
+        repo.onIncomingChunkConfirmed("t1", listOf(0, 1, 2, 3))
+        assertEquals(4L * 16384, repo.receiveAvailability("t1")!!.contiguousBytes)
+
+        repo.prepareLanReceiveResume(
+            transferId = "t1",
+            fileId = "file-t1",
+            fileName = "clip.mp4",
+            totalBytes = 64L * 16384,
+            senderDeviceId = "peer-1",
+            chunkSize = 65536,
+        )
+
+        assertNull(repo.receiveAvailability("t1"))
+        // Later chunks do not launder the old indexes back into the new unit.
+        repo.onIncomingChunkConfirmed("t1", listOf(4))
+        assertNull(repo.receiveAvailability("t1"))
+    }
+
+    @Test
+    fun `the same chunk size on a later attempt keeps the done-set usable`() {
+        val repo = newRepo()
+        repo.startReceive("t1", totalBytes = 8L * 4096, chunkSize = 4096)
+        repo.onIncomingChunkConfirmed("t1", listOf(0, 1))
+        repo.prepareLanReceiveResume(
+            transferId = "t1",
+            fileId = "file-t1",
+            fileName = "clip.mp4",
+            totalBytes = 8L * 4096,
+            senderDeviceId = "peer-1",
+            chunkSize = 4096,
+        )
+        repo.onIncomingChunkConfirmed("t1", listOf(2))
+
+        assertEquals(3L * 4096, repo.receiveAvailability("t1")!!.contiguousBytes)
+    }
+
+    @Test
+    fun `a checkpoint that replaces the done-set resets the cached frontier`() {
+        // ERROR-1071: the frontier is cached; a replacement with fewer chunks must not keep the old one.
+        val repo = newRepo()
+        repo.startReceive("t1", totalBytes = 10L * 4096, chunkSize = 4096)
+        repo.onIncomingChunkConfirmed("t1", listOf(0, 1, 2, 3, 4))
+        assertEquals(5L * 4096, repo.receiveAvailability("t1")!!.contiguousBytes)
+
+        repo.prepareLanReceiveResume(
+            transferId = "t1",
+            fileId = "file-t1",
+            fileName = "clip.mp4",
+            totalBytes = 10L * 4096,
+            senderDeviceId = "peer-1",
+            chunkSize = 4096,
+            verifiedIndexes = listOf(0, 1),
+        )
+
+        assertEquals(2L * 4096, repo.receiveAvailability("t1")!!.contiguousBytes)
+    }
+
+    @Test
+    fun `the cached frontier advances across many confirmations without rewalking`() {
+        val repo = newRepo()
+        val chunks = 4096
+        repo.startReceive("t1", totalBytes = chunks.toLong() * 1024, chunkSize = 1024)
+        // Out of order, in two halves: the frontier stalls at the hole, then jumps over the run.
+        repo.onIncomingChunkConfirmed("t1", (1 until chunks).toList())
+        assertEquals(0L, repo.receiveAvailability("t1")!!.contiguousBytes)
+        repo.onIncomingChunkConfirmed("t1", listOf(0))
+        val availability = repo.receiveAvailability("t1")!!
+        assertEquals(chunks.toLong() * 1024, availability.contiguousBytes)
+        assertTrue(availability.complete)
+        repeat(10_000) { repo.receiveAvailability("t1") }
+    }
 }
