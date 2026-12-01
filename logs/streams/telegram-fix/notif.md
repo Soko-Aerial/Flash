@@ -276,7 +276,7 @@ ignore it (androidx.core 1.10.1). `VISIBILITY_PRIVATE` + `setPublicVersion` gove
 
 **Verification: not run, owed.** The owner stopped all Gradle builds partway through this stream.
 
-What did run, through the lock (`toolslash-gradle.cmd`, `FLASH_JDK` set to the JBR 21 under
+What did run, through the lock (`tools\flash-gradle.cmd`, `FLASH_JDK` set to the JBR 21 under
 `E:\AndroidDev\Gradle\jdks`, because the lock script's default `~/.gradle/jdks` path no longer exists on
 this PC):
 
