@@ -109,13 +109,15 @@ class FlashAlbumWiringSourceTest {
 
         assertTrue(album.contains("FlashImageGrid("), "the mosaic must reuse FlashImageGrid")
         assertTrue(album.contains("FlashReactionsDock("), "the album must reuse FlashReactionsDock")
+        // TGFIX-CHAT-02: which members a chip edits and which one the details open on are
+        // behaviour-tested in FlashAlbumFixesTest; this pins that the surface uses them.
         assertTrue(
-            album.contains("reactionOwner(emoji)"),
-            "F7: a reaction must be attributed to the member that actually carries the emoji",
+            album.contains("FlashAlbumReactionMath.toggleTargets(currentMessages, emoji)"),
+            "F7: a reaction must be attributed to the members that actually carry the emoji",
         )
         assertTrue(
-            album.contains("reactionOwner(reaction.emoji)"),
-            "F7: the details sheet must open on the member carrying that reaction",
+            album.contains("FlashAlbumReactionMath.detailsOwner(currentMessages, emoji)"),
+            "F7: the details sheet must open on a member carrying that reaction",
         )
         assertTrue(
             album.contains("onImageClick(currentMessages, index)"),

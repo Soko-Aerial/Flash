@@ -306,9 +306,11 @@ class FlashAlbumMathTest {
     }
 
     @Test
-    fun `a failed or pending outgoing photo keeps its own retryable row`() {
+    fun `a failed outgoing photo keeps its own retryable row while a pending one folds`() {
         assertFalse(FlashAlbumMath.isAlbumEligible(photo("failed", 1_000L, isMine = true, deliveryStatus = FlashMessageStatus.Failed)))
-        assertFalse(FlashAlbumMath.isAlbumEligible(photo("pending", 1_000L, isMine = true, deliveryStatus = FlashMessageStatus.Pending)))
+        // TGFIX-CHAT-07: a pending photo has no retry action to hide, so a send batch folds at once;
+        // FlashAlbumFixesTest pins that the album then shows the pending clock.
+        assertTrue(FlashAlbumMath.isAlbumEligible(photo("pending", 1_000L, isMine = true, deliveryStatus = FlashMessageStatus.Pending)))
         assertTrue(FlashAlbumMath.isAlbumEligible(photo("sent", 1_000L, isMine = true, deliveryStatus = FlashMessageStatus.Sent)))
     }
 
