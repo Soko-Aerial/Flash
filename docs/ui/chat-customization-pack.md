@@ -98,3 +98,14 @@ timestamps) out of the user's hands.
   content-type.
 - Device-only: import/export dialogs, 320 dp sheets, AMOLED legibility, viewport wash frame cost,
   album scrolling and TalkBack. Those are the `P1W2-*` cases; nothing here is device-verified yet.
+
+## Revision 2 — 2026-12-01 (Telegram-audit fix stream, `agent/tg-theme`)
+
+Status: IMPLEMENTED, NOT BUILT OR TESTED in this stream (the owner stopped Gradle; every check is owed).
+
+- **Bubble wash (UI-078).** It is now a single window-tall vertical shader, cached in `FlashViewportAnchor` and rebuilt only when the window height or the wash tokens change. Each outgoing bubble (`Modifier.flashBubbleWash`, a `Modifier.Node`) draws the shader translated by its own window top. The bubble records its position in `onGloballyPositioned` and invalidates only its own draw when it moves at least 1 px. A scroll frame allocates no `Brush`, `Path` or list, and nothing reads `LazyListState.layoutInfo`. Expected frame impact: one translated path fill per visible outgoing bubble, the same as a plain background plus one canvas translate (not measured).
+- **Wash contrast.** `FlashBubbleGradientMath.safeMix` clamps the accent mix so body text and the timestamp keep 4.5:1 and the read tick 3:1 against every colour between the stops. Default light's read tick is already 3.05:1 on the plain fill, so the light Default wash is effectively flat after the clamp. The previous 18 % wash took the tick to about 2.4:1. Dark Default keeps a visible 4–14 % wash. This is a design consequence the owner should judge on a device.
+- **Theme library (UI-075).** `FlashThemeLibrary` keeps up to 8 imported themes in the existing `theme_preset_imported` slot, stored as a JSON array; a legacy single document still reads. It strips a UTF-8 BOM, and a re-imported built-in is selected instead of refused. Each chip shows a 30×22 dp mini chat preview, and the selection ring grows on a spring (dampingRatio 0.55, stiffness 500) that snaps under reduced motion and on the low tiers. Delete appears when an imported chip is selected.
+- **Palette crossfade.** `FlashTheme(animatePalette = true)` crossfades every `FlashColors` slot over 350 ms (FastOutSlowIn) from a single `Animatable`, starting from the colours currently shown. It switches instantly under reduced motion, `minimalChrome` or `ultraLowUi`. A circular reveal was rejected because it needs a screenshot of the old frame. Only the desktop main window opts in so far. **The wallpaper crossfade was NOT built.**
+- **Chrome glass (ADR-380).** There is one honest mode (`None`/`Tint`), switched by the user's "Translucent chat bars" preference (`FlashTheme.chromeGlass`). The row is disabled with a reason when the tier or motion gates force it off.
+- **Dynamic accent.** When a preset is selected, the row shows OFF, is disabled, and says "Paused while the X theme is selected".
