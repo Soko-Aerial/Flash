@@ -76,8 +76,13 @@ public data class DesktopSettings(
     val announcementNotifications: Boolean = true,
     /** Task 7a: the selected shareable `.flashtheme` document, or "" for the default palette. */
     val themePreset: String = "",
-    /** Task 7a (F6): the last imported `.flashtheme` document, kept across preset switches. */
+    /**
+     * Task 7a (F6): the imported `.flashtheme` library. Since 2026-12-01 a JSON array of up to
+     * `FlashThemeLibrary.MAX_IMPORTED` documents; an older single document still reads.
+     */
     val themePresetImported: String = "",
+    /** Settings -> Appearance -> "Translucent chat bars" (ADR-380 amendment 2026-12-01). */
+    val chromeGlass: Boolean = true,
 )
 
 /**
@@ -160,6 +165,7 @@ internal class DesktopSettingsStore(
             announcementNotifications = props.getProperty(KEY_ANNOUNCEMENT_NOTIFICATIONS, "true").toBoolean(),
             themePreset = props.getProperty(KEY_THEME_PRESET, ""),
             themePresetImported = props.getProperty(KEY_THEME_PRESET_IMPORTED, ""),
+            chromeGlass = props.getProperty(KEY_CHROME_GLASS, "true").toBoolean(),
         )
     }
 
@@ -214,6 +220,7 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_ANNOUNCEMENT_NOTIFICATIONS, settings.announcementNotifications.toString())
             props.setProperty(KEY_THEME_PRESET, settings.themePreset)
             props.setProperty(KEY_THEME_PRESET_IMPORTED, settings.themePresetImported)
+            props.setProperty(KEY_CHROME_GLASS, settings.chromeGlass.toString())
             if (settings.performanceMode != null) {
                 props.setProperty(KEY_PERFORMANCE_MODE, settings.performanceMode.name)
             } else {
@@ -289,6 +296,8 @@ internal class DesktopSettingsStore(
         const val KEY_THEME_PRESET: String = "theme_preset"
         /** Task 7a (F6): same token as Android's `Keys.themePresetImported`. */
         const val KEY_THEME_PRESET_IMPORTED: String = "theme_preset_imported"
+        /** 2026-12-01: same token as Android's `Keys.chromeGlass`. */
+        const val KEY_CHROME_GLASS: String = "chrome_glass"
 
         /** Same three tokens `FlashSettingsDataStore.THEME_MODE_*` uses. */
         const val THEME_MODE_SYSTEM: String = "system"

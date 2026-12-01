@@ -13,9 +13,6 @@ import com.transfer.flash.ui.theme.FlashChromeMaterial
 import com.transfer.flash.ui.theme.FlashChromeRole
 import com.transfer.flash.ui.theme.FlashTheme
 
-/** The platform's API level (0 on desktop), used only by the chrome-glass capability policy. */
-internal expect fun flashPlatformApiLevel(): Int
-
 /**
  * T9: the translucent chrome material for the chat header and composer.
  *
@@ -24,8 +21,9 @@ internal expect fun flashPlatformApiLevel(): Int
  * password, security or enrolment sheet (the policy test pins the call sites).
  *
  * The mode comes from [FlashChromeGlassPolicy]: reduced motion, minimal chrome, the ultra-low tier
- * or a disabled preference keep the current opaque [fallback]. Below API 31 the tint is the crisp
- * static surface; the blur/AGSL backdrop path is not shipped yet (see ADR-380).
+ * or the "Translucent chat bars" preference ([FlashTheme.chromeGlass]) keep the opaque [fallback].
+ * The material is the same crisp tint on every platform; a backdrop blur is not shipped (ADR-380
+ * amendment 2026-12-01: it would need the content captured into a layer every frame).
  */
 @Composable
 internal fun Modifier.flashChromeGlass(
@@ -35,11 +33,10 @@ internal fun Modifier.flashChromeGlass(
     val colors = FlashTheme.colors
     val tokens = FlashChromeMaterial.tokens(role)
     val mode = FlashChromeGlassPolicy.mode(
-        apiLevel = flashPlatformApiLevel(),
         minimalChrome = FlashTheme.minimalChrome,
         ultraLowUi = FlashTheme.ultraLowUi,
         reduceMotion = FlashTheme.motion.reduceMotion,
-        userEnabled = true,
+        userEnabled = FlashTheme.chromeGlass,
     )
     if (mode == FlashChromeGlassMode.None) return background(fallback)
     return background(fallback.copy(alpha = tokens.surfaceAlpha))

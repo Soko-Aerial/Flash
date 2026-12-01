@@ -1,80 +1,65 @@
 package com.transfer.flash.ui.theme
 
+import androidx.compose.ui.graphics.Color
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** T9: the chrome-glass capability policy, its cache key and the material's contrast. */
+/** T9 (amended 2026-12-01): the chrome-glass policy and the material's contrast over any content. */
 class FlashChromeGlassPolicyTest {
 
     @Test
     fun `reduced motion, minimal chrome, the ultra-low tier and a disabled preference all opt out`() {
         assertEquals(
             FlashChromeGlassMode.None,
-            FlashChromeGlassPolicy.mode(33, minimalChrome = false, ultraLowUi = false, reduceMotion = true, userEnabled = true),
+            FlashChromeGlassPolicy.mode(minimalChrome = false, ultraLowUi = false, reduceMotion = true, userEnabled = true),
         )
         assertEquals(
             FlashChromeGlassMode.None,
-            FlashChromeGlassPolicy.mode(33, minimalChrome = true, ultraLowUi = false, reduceMotion = false, userEnabled = true),
+            FlashChromeGlassPolicy.mode(minimalChrome = true, ultraLowUi = false, reduceMotion = false, userEnabled = true),
         )
         assertEquals(
             FlashChromeGlassMode.None,
-            FlashChromeGlassPolicy.mode(33, minimalChrome = false, ultraLowUi = true, reduceMotion = false, userEnabled = true),
+            FlashChromeGlassPolicy.mode(minimalChrome = false, ultraLowUi = true, reduceMotion = false, userEnabled = true),
         )
         assertEquals(
             FlashChromeGlassMode.None,
-            FlashChromeGlassPolicy.mode(33, minimalChrome = false, ultraLowUi = false, reduceMotion = false, userEnabled = false),
+            FlashChromeGlassPolicy.mode(minimalChrome = false, ultraLowUi = false, reduceMotion = false, userEnabled = false),
         )
     }
 
     @Test
-    fun `the mode follows the API level`() {
-        fun mode(api: Int) = FlashChromeGlassPolicy.mode(
-            apiLevel = api,
-            minimalChrome = false,
-            ultraLowUi = false,
-            reduceMotion = false,
-            userEnabled = true,
+    fun `the high tier with the preference on gets the tint on every platform`() {
+        assertEquals(
+            FlashChromeGlassMode.Tint,
+            FlashChromeGlassPolicy.mode(minimalChrome = false, ultraLowUi = false, reduceMotion = false, userEnabled = true),
         )
-
-        assertEquals(FlashChromeGlassMode.Tint, mode(24))
-        assertEquals(FlashChromeGlassMode.Tint, mode(30))
-        assertEquals(FlashChromeGlassMode.Blur, mode(31))
-        assertEquals(FlashChromeGlassMode.Blur, mode(32))
-        assertEquals(FlashChromeGlassMode.Blur, mode(33))
-        // Desktop (API 0) keeps the crisp tint.
-        assertEquals(FlashChromeGlassMode.Tint, mode(0))
+        assertEquals(listOf(FlashChromeGlassMode.None, FlashChromeGlassMode.Tint), FlashChromeGlassMode.entries)
     }
 
     @Test
-    fun `AGSL capability starts at API 33`() {
-        assertFalse(FlashChromeGlassPolicy.supportsAgsl(32))
-        assertTrue(FlashChromeGlassPolicy.supportsAgsl(33))
-        assertTrue(FlashChromeGlassPolicy.supportsAgsl(34))
+    fun `availability ignores the preference and follows the tier`() {
+        assertTrue(FlashChromeGlassPolicy.available(minimalChrome = false, ultraLowUi = false, reduceMotion = false))
+        assertFalse(FlashChromeGlassPolicy.available(minimalChrome = true, ultraLowUi = false, reduceMotion = false))
+        assertFalse(FlashChromeGlassPolicy.available(minimalChrome = false, ultraLowUi = true, reduceMotion = false))
+        assertFalse(FlashChromeGlassPolicy.available(minimalChrome = false, ultraLowUi = false, reduceMotion = true))
     }
 
     @Test
-    fun `the cache key changes only with bounds, theme or tint`() {
-        val key = FlashChromeGlassPolicy.cacheKey(1080, 180, isDark = false, tintArgb = 0xFF102030)
-        assertEquals(key, FlashChromeGlassPolicy.cacheKey(1080, 180, isDark = false, tintArgb = 0xFF102030))
-        assertTrue(key != FlashChromeGlassPolicy.cacheKey(1081, 180, isDark = false, tintArgb = 0xFF102030))
-        assertTrue(key != FlashChromeGlassPolicy.cacheKey(1080, 181, isDark = false, tintArgb = 0xFF102030))
-        assertTrue(key != FlashChromeGlassPolicy.cacheKey(1080, 180, isDark = true, tintArgb = 0xFF102030))
-        assertTrue(key != FlashChromeGlassPolicy.cacheKey(1080, 180, isDark = false, tintArgb = 0xFF102031))
-    }
-
-    @Test
-    fun `the chrome keeps the theme's primary text above AA on both themes`() {
+    fun `the chrome keeps primary and secondary text above AA over any content behind it`() {
+        val grounds = listOf(Color.Black, Color.White, Color(0xFFFF0000), Color(0xFF0D9488))
         for (colors in listOf(FlashColors.light(), FlashColors.dark())) {
-            val tokens = FlashChromeMaterial.Header
-            val ratio = FlashChromeGlassPolicy.foregroundRatio(
-                tokens = tokens,
-                surface = colors.backgroundSurface,
-                ground = colors.backgroundApp,
-                foreground = colors.textPrimary,
-            )
-            assertTrue(ratio >= 4.5f, "header text contrast was $ratio")
+            for (role in FlashChromeRole.entries) {
+                val tokens = FlashChromeMaterial.tokens(role)
+                val surface = if (role == FlashChromeRole.Composer) colors.composerSurface else colors.backgroundSurface
+                for (ground in grounds + listOf(colors.chatBgOutgoing, colors.chatBgIncoming, colors.backgroundApp)) {
+                    for (foreground in listOf(colors.textPrimary, colors.textSecondary)) {
+                        val ratio = FlashChromeGlassPolicy.foregroundRatio(tokens, surface, ground, foreground)
+                        assertTrue(ratio >= 4.5f, "$role text $foreground over $ground was $ratio")
+                    }
+                }
+            }
         }
     }
 
@@ -86,7 +71,6 @@ class FlashChromeGlassPolicyTest {
             assertTrue(tokens.surfaceAlpha in 0.8f..0.98f, "$role surfaceAlpha=${tokens.surfaceAlpha}")
             assertTrue(tokens.rimAlpha in 0f..0.2f)
             assertTrue(tokens.hairlineAlpha in 0f..0.8f)
-            assertTrue(tokens.blurRadiusDp in 8f..24f)
         }
         // The composer is the most opaque because text is typed into it.
         assertTrue(FlashChromeMaterial.Composer.surfaceAlpha >= FlashChromeMaterial.Header.surfaceAlpha)
