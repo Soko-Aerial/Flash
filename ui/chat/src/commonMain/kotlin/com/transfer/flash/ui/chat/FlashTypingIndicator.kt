@@ -219,7 +219,7 @@ fun FlashHeaderTypingStatus(
         FlashText(
             text = "typing",
             style = typography.captionEmphasis.copy(fontSize = 11.sp),
-            color = colors.accentPrimary,
+            color = colors.textLink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

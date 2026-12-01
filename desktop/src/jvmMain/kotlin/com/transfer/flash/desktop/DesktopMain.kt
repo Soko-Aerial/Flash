@@ -363,6 +363,9 @@ public fun main(args: Array<String> = emptyArray()) {
                     ultraLowUi = effectivePerformanceMode.ultraLowUi,
                     motion = rememberFlashMotion(reduceMotionResolved),
                     colors = themedColors,
+                    chromeGlass = desktopSettings.chromeGlass,
+                    // 2026-12-01: a theme or light/dark change crossfades (HIGH tier only).
+                    animatePalette = true,
                 ) {
                     // Baseline text colour for the whole desktop window.
                     CompositionLocalProvider(LocalContentColor provides FlashTheme.colors.textPrimary) {

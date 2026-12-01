@@ -127,7 +127,7 @@ private fun FlashChatFolderChip(
         FlashText(
             text = label,
             style = FlashTheme.typography.captionDefault,
-            color = if (selected) colors.accentPrimary else colors.textSecondary,
+            color = if (selected) colors.textLink else colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -155,7 +155,7 @@ private fun FlashChatFolderManageChip(
         FlashText(
             text = "Edit",
             style = FlashTheme.typography.captionDefault,
-            color = colors.accentPrimary,
+            color = colors.textLink,
             maxLines = 1,
         )
     }

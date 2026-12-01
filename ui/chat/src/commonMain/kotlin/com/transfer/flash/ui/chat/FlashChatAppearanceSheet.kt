@@ -336,7 +336,7 @@ public fun FlashChatAppearanceSheet(
                 FlashText(
                     text = "Undo",
                     style = typography.metadataEmphasis,
-                    color = colors.accentPrimary,
+                    color = colors.textLink,
                     modifier = Modifier
                         .clip(RoundedCornerShape(FlashShapes.radius8))
                         .clickable {

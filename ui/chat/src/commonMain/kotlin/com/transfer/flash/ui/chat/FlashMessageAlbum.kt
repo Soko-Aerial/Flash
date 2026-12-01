@@ -19,9 +19,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawOutline
@@ -85,8 +83,8 @@ public fun FlashMessageAlbumRow(
     isHighlighted: Boolean = false,
     /** F7: this row's viewport position, so the outgoing wash matches a normal bubble's. */
     viewportAnchor: FlashViewportAnchor? = null,
-    /** F7: this row's lazy-list index for [viewportAnchor]. -1 means "no index". */
-    layoutIndex: Int = -1,
+    /** No longer read (2026-12-01): the wash uses window coordinates. Kept for the list's call site. */
+    @Suppress("UNUSED_PARAMETER") layoutIndex: Int = -1,
     /** T8: reports a tile's window bounds when tapped, so the viewer opens from the thumbnail. */
     onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
@@ -161,20 +159,10 @@ public fun FlashMessageAlbumRow(
         minimalChrome = FlashTheme.minimalChrome,
         ultraLowUi = FlashTheme.ultraLowUi,
     )
-    val surfaceModifier = if (gradientEnabled) {
+    // Task 7d (2026-12-01): the same shared wash the bubble uses (FlashViewportAnchor).
+    val surfaceModifier = if (gradientEnabled && viewportAnchor != null) {
         Modifier
-            .drawWithCache {
-                val outline = shape.createOutline(size, layoutDirection, this)
-                onDrawBehind {
-                    val fraction = viewportAnchor?.centreFraction(layoutIndex) ?: 0.5f
-                    drawOutline(
-                        outline = outline,
-                        brush = Brush.verticalGradient(
-                            FlashBubbleGradientMath.stops(colors, isDark, fraction),
-                        ),
-                    )
-                }
-            }
+            .flashBubbleWash(viewportAnchor, shape, colors, isDark)
             .then(
                 if (selectionTint != null) {
                     Modifier.background(selectionTint, shape)

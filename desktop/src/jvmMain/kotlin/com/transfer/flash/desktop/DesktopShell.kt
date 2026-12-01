@@ -147,9 +147,8 @@ import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.FlashThemeLibrary
 import com.transfer.flash.ui.theme.FlashThemePresetCodec
-import com.transfer.flash.ui.theme.FlashThemePresetMath
-import com.transfer.flash.ui.theme.FlashThemePresetNames
 import com.transfer.flash.ui.transfers.FlashTransferDirection
 import com.transfer.flash.ui.transfers.FlashTransferItemUi
 import com.transfer.flash.ui.transfers.FlashTransferState
@@ -4621,34 +4620,18 @@ private fun DesktopSettingsDestination(
     val themePreset = remember(desktopSettings.themePreset) {
         FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
     }
-    // F6: the imported document is kept separately from the active selection, so choosing a
-    // built-in preset does not erase the user's own theme.
-    val importedThemePreset = remember(desktopSettings.themePresetImported) {
-        FlashThemePresetCodec.decodeSelection(desktopSettings.themePresetImported)
+    // F6 / 2026-12-01: the imported library (up to FlashThemeLibrary.MAX_IMPORTED documents) is kept
+    // separately from the active selection, so choosing a built-in never erases the user's themes.
+    val importedThemePresets = remember(desktopSettings.themePresetImported) {
+        FlashThemeLibrary.decodeImported(desktopSettings.themePresetImported)
     }
-    val builtInThemePresets = remember { FlashThemePresetMath.builtInPresets }
-    val themePresetNames = remember(importedThemePreset, builtInThemePresets) {
-        builtInThemePresets.map { it.name } + listOfNotNull(
-            importedThemePreset?.name?.takeIf { name ->
-                builtInThemePresets.none { it.name.equals(name, ignoreCase = true) }
-            },
-        )
-    }
+    val themePresetCatalog = remember(importedThemePresets) { FlashThemeLibrary.catalog(importedThemePresets) }
     val themePresetDark = FlashSettingsMath.resolveDarkTheme(
         mode = themeMode,
         systemDark = androidx.compose.foundation.isSystemInDarkTheme(),
     )
     val themePresetNotice = remember(themePreset, themePresetDark) {
-        // Built-ins are the app's own palette; the clamp is real but the notice reads like a defect.
-        themePreset
-            ?.takeIf { preset -> FlashThemePresetMath.builtInPresets.none { it.name == preset.name } }
-            ?.let { preset ->
-                if (FlashThemePresetMath.clampReport(preset, themePresetDark).clamped) {
-                    "Accent adjusted for contrast"
-                } else {
-                    null
-                }
-            }
+        FlashThemeLibrary.clampNotice(themePreset, themePresetDark)
     }
     val pairing = remember(engine, ready) { engine.readyPairing }
     val trustedPeersCount by remember(pairing, isActive) {
@@ -4728,8 +4711,13 @@ private fun DesktopSettingsDestination(
             receivedFilesBytes = receivedBytes,
             trustedPeerCount = trustedPeersCount,
             themeMode = themeMode,
-            themePresets = themePresetNames,
+            themePresets = themePresetCatalog.map { it.name },
             selectedThemePreset = themePreset?.name,
+            themePresetCatalog = themePresetCatalog,
+            deletableThemePresets = importedThemePresets.mapTo(HashSet()) { it.name },
+            // Desktop has no wallpaper palette, but the switch must still not read ON under a preset.
+            dynamicAccentBlockedBy = themePreset?.name,
+            chromeGlass = desktopSettings.chromeGlass,
             discoveryMode = desktopSettings.discoveryMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
             showWindowsContextMenu = WindowsContextMenuManager.isSupported,
@@ -4800,27 +4788,24 @@ private fun DesktopSettingsDestination(
     }
 
     // F6: one import path for the paste dialog and the file picker, so both validate identically.
+    // 2026-12-01: FlashThemeLibrary decides (BOM, built-in re-import, cap, same-name replace).
     val importThemePresetText: (String) -> Unit = { text ->
-        val imported = FlashThemePresetCodec.decode(text)
-        when {
-            imported == null -> scope.launch {
-                snackbarHostState.showSnackbar("That file is not a Flash theme", duration = SnackbarDuration.Short)
-            }
-            FlashThemePresetNames.isReserved(imported.name) -> scope.launch {
-                // Selecting by name cannot distinguish the two, so the imported one would be unreachable.
-                snackbarHostState.showSnackbar(
-                    "A theme called ${imported.name} already exists. Rename the file and try again.",
-                    duration = SnackbarDuration.Short,
-                )
-            }
-            else -> scope.launch {
-                // The imported document is kept even when the user later picks a built-in preset.
-                engine.updateSettings {
+        val result = FlashThemeLibrary.import(text, importedThemePresets)
+        scope.launch {
+            when (result) {
+                is FlashThemeLibrary.ImportResult.Saved -> engine.updateSettings {
                     it.copy(
-                        themePreset = FlashThemePresetCodec.encodeSelection(imported),
-                        themePresetImported = FlashThemePresetCodec.encodeSelection(imported),
+                        themePreset = FlashThemePresetCodec.encodeSelection(result.preset),
+                        themePresetImported = FlashThemeLibrary.encodeImported(result.imported),
                     )
                 }
+                is FlashThemeLibrary.ImportResult.SelectBuiltIn -> engine.updateSettings {
+                    it.copy(themePreset = FlashThemePresetCodec.encodeSelection(result.preset))
+                }
+                else -> Unit
+            }
+            FlashThemeLibrary.importMessage(result)?.let { message ->
+                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
             }
         }
     }
@@ -4847,17 +4832,29 @@ private fun DesktopSettingsDestination(
             scope.launch { engine.updateSettings { it.copy(dynamicAccent = next) } }
         },
         onSelectThemePreset = { name ->
-            val selectedPreset = if (name == null) {
-                null
-            } else {
-                FlashThemePresetMath.builtInPresets.firstOrNull { it.name == name }
-                    ?: importedThemePreset?.takeIf { it.name == name }
-            }
+            val selectedPreset = FlashThemeLibrary.resolve(name, importedThemePresets)
             scope.launch {
                 engine.updateSettings { it.copy(themePreset = FlashThemePresetCodec.encodeSelection(selectedPreset)) }
             }
         },
         onImportThemePreset = importThemePresetText,
+        onDeleteThemePreset = { name ->
+            scope.launch {
+                engine.updateSettings {
+                    val remaining = FlashThemeLibrary.delete(name, FlashThemeLibrary.decodeImported(it.themePresetImported))
+                    val selectedName = FlashThemePresetCodec.decodeSelection(it.themePreset)?.name
+                    it.copy(
+                        themePresetImported = FlashThemeLibrary.encodeImported(remaining),
+                        // Deleting the theme in use falls back to Default rather than keeping a ghost.
+                        themePreset = if (selectedName == name) "" else it.themePreset,
+                    )
+                }
+                snackbarHostState.showSnackbar("Deleted $name", duration = SnackbarDuration.Short)
+            }
+        },
+        onChromeGlassChanged = { next ->
+            scope.launch { engine.updateSettings { it.copy(chromeGlass = next) } }
+        },
         onPickThemeFile = {
             val chooser = javax.swing.JFileChooser().apply {
                 dialogTitle = "Import a Flash theme"
@@ -4872,11 +4869,21 @@ private fun DesktopSettingsDestination(
                 if (file != null) {
                     scope.launch {
                         val text = withContext(Dispatchers.IO) {
-                            if (file.length() > FlashThemePresetCodec.MAX_BYTES) {
-                                null
-                            } else {
-                                runCatching { file.readText() }.getOrNull()
-                            }
+                            // Fix 8 (2026-12-01): read at most MAX_BYTES + 1 bytes whatever
+                            // `file.length()` claims (a FIFO, a device or a growing file lies).
+                            runCatching {
+                                file.inputStream().use { input ->
+                                    val limit = FlashThemePresetCodec.MAX_BYTES + 1
+                                    val buffer = ByteArray(limit)
+                                    var read = 0
+                                    while (read < limit) {
+                                        val n = input.read(buffer, read, limit - read)
+                                        if (n < 0) break
+                                        read += n
+                                    }
+                                    if (read > FlashThemePresetCodec.MAX_BYTES) null else buffer.decodeToString(0, read)
+                                }
+                            }.getOrNull()
                         }
                         if (text == null) {
                             snackbarHostState.showSnackbar(

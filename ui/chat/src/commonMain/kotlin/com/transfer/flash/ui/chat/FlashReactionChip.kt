@@ -246,7 +246,7 @@ fun FlashReactionChip(
                             typography.numericDefault
                         },
                         color = if (reaction.isSelfReacted) {
-                            colors.accentPrimary
+                            colors.textLink
                         } else {
                             colors.textSecondary
                         },

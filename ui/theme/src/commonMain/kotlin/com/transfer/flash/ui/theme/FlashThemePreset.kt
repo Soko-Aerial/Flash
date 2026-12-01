@@ -118,7 +118,10 @@ public object FlashThemePresetCodec {
     }
 
     /** Decodes `.flashtheme` JSON, or returns null for anything invalid. Never throws. */
-    public fun decode(text: String): FlashThemePreset? {
+    public fun decode(raw: String): FlashThemePreset? {
+        // A UTF-8 BOM is what Notepad and many Windows editors put in front of a saved file; the
+        // JSON parser rejects it, so a hand-edited theme used to read as "not a Flash theme".
+        val text = raw.removePrefix("﻿")
         // UTF-8 size is >= char count, so the cheap bound is checked first and the exact one only
         // when it could matter (same pattern as RelayFrameCodec).
         if (text.length > MAX_BYTES || text.encodeToByteArray().size > MAX_BYTES) return null
@@ -248,16 +251,6 @@ public object FlashThemePresetMath {
         }
         val rgb = raw.substring(1).toIntOrNull(radix = 16) ?: return null
         return Color(0xFF000000.toInt() or rgb)
-    }
-
-    /**
-     * Builds a preset that captures the supplied palette's accent pair. Both variants carry the
-     * same accent so exporting the current selection and applying it back reproduces the same
-     * clamped fill and link.
-     */
-    public fun presetFromCurrent(name: String, colors: FlashColors): FlashThemePreset {
-        val accent = FlashThemeAccent(accent = colors.accentPrimary, accentSecondary = colors.accentSecondary)
-        return FlashThemePreset(name = name, light = accent, dark = accent)
     }
 
     /**

@@ -801,7 +801,14 @@ private fun FlashBottomNavItemCell(
         label = "flashNavItemTint",
     )
     val tint by tintState
-    val labelColorProducer = remember(tintState) { ColorProducer { tintState.value } }
+    // 2026-12-01 (ERROR-1086): the label is text, so it animates to the 4.5:1 textLink; the icon keeps
+    // the 3:1 accentPrimary above.
+    val labelTintState = animateColorAsState(
+        targetValue = if (isSelected) colors.textLink else colors.textSecondary,
+        animationSpec = motion.tweenFastSpec(),
+        label = "flashNavItemLabelTint",
+    )
+    val labelColorProducer = remember(labelTintState) { ColorProducer { labelTintState.value } }
     val labelWeight by animateIntAsState(
         targetValue = if (isSelected) LabelWeightSelected else LabelWeightIdle,
         animationSpec = motion.tweenFastSpec(),
