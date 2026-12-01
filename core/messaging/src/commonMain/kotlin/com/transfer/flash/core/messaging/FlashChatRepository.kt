@@ -57,6 +57,22 @@ public interface FlashChatRepository {
     public suspend fun sendTextToPersisted(conversationId: String, text: String): Boolean = false
 
     /**
+     * Idempotent form of [sendTextToPersisted] for callers that may repeat the same send (a notification reply
+     * retried after a timeout). [clientMessageId] becomes the message's local id; a second call with an id that
+     * is already stored as this device's message in [conversationId] commits nothing and returns `true`.
+     * The default ignores the id, which is only correct for implementations without durable storage.
+     */
+    public suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean =
+        sendTextToPersisted(conversationId, text)
+
+    /**
+     * Advances [conversationId]'s read cursor to its newest message and tells the author(s), exactly as opening
+     * the chat would (a `ReadReceipt`, or a group `Read` frame per active member). Used after a reply typed in a
+     * notification: answering a message means it was read. Default no-op.
+     */
+    public fun markConversationReadFromNotification(conversationId: String) {}
+
+    /**
      * Retry sending a previously failed message (#21, ERROR-089).
      * Re-inserts the message into the outbox with attempts reset and now as createdAt.
      */

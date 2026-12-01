@@ -3475,6 +3475,9 @@ public class RealFlashChatRepository(
     private sealed interface QueuedText {
         data object Direct : QueuedText
         data class Group(val recipientCount: Int, val signed: Boolean) : QueuedText
+
+        /** An idempotent send whose client id was already committed by an earlier attempt: nothing new was written. */
+        data object AlreadyQueued : QueuedText
     }
 
     private suspend fun enqueueGroupTextInTransaction(
@@ -3548,9 +3551,23 @@ public class RealFlashChatRepository(
         replyToId: String? = null,
         replyToPreview: String? = null,
         requireExistingConversation: Boolean = false,
+        idempotent: Boolean = false,
     ): QueuedText? {
         var queued: QueuedText? = null
         runInTransaction {
+            // A retried notification reply carries the id of its first attempt. Checked inside the
+            // transaction so two racing attempts cannot both commit a row and an outbox entry.
+            if (idempotent) {
+                val existing = messageDao.getByLocalId(localId)
+                if (existing != null) {
+                    if (existing.conversationId == conversationId && existing.senderId == localDeviceId &&
+                        existing.deletedAt == null
+                    ) {
+                        queued = QueuedText.AlreadyQueued
+                    }
+                    return@runInTransaction
+                }
+            }
             // A reply from an old notification must not recreate a conversation deleted before
             // this transaction. The same transaction commits the message and its delivery state.
             val conversation = conversationDao.get(conversationId)
@@ -3614,6 +3631,44 @@ public class RealFlashChatRepository(
                 ?: return@withContext false
             scope.launch(ioDispatcher) { drainQueuedText(conversationId, queued) }
             true
+        }
+    }
+
+    override suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean {
+        if (clientMessageId.isBlank() || clientMessageId.length > MAX_CLIENT_MESSAGE_ID_LENGTH) {
+            return sendTextToPersisted(conversationId, text)
+        }
+        val capped = boundedOutgoingText(text, "sendText") ?: return false
+        val now = timeSource.nowMs()
+        return withContext(ioDispatcher) {
+            val queued = enqueueText(
+                conversationId, capped, now, clientMessageId,
+                requireExistingConversation = true,
+                idempotent = true,
+            ) ?: return@withContext false
+            if (queued != QueuedText.AlreadyQueued) {
+                scope.launch(ioDispatcher) { drainQueuedText(conversationId, queued) }
+            }
+            true
+        }
+    }
+
+    override fun markConversationReadFromNotification(conversationId: String) {
+        scope.launch(ioDispatcher) {
+            val conversation = conversationDao.get(conversationId) ?: return@launch
+            val newest = messageDao.newestLocalId(conversationId) ?: return@launch
+            val newestInbound = messageDao.historyBefore(
+                conversationId = conversationId,
+                cursorSentAt = Long.MAX_VALUE,
+                cursorLocalId = "\uFFFF",
+                limit = NOTIFICATION_READ_SCAN_LIMIT,
+            ).firstOrNull { it.senderId != localDeviceId }?.localId
+            val read = OpenConversationReadState(conversationId).apply {
+                isGroup = conversation.isGroup
+                shownNewestMessageId = newest
+                shownNewestInboundId = newestInbound
+            }
+            acknowledgeShown(read)
         }
     }
 
@@ -8379,6 +8434,12 @@ public class RealFlashChatRepository(
     }
 
     private companion object {
+        /** A notification client id is a UUID; anything longer is not one of ours and is not used as a row id. */
+        const val MAX_CLIENT_MESSAGE_ID_LENGTH: Int = 64
+
+        /** How far back a notification reply looks for the newest inbound message to acknowledge. */
+        const val NOTIFICATION_READ_SCAN_LIMIT: Int = 50
+
         /** OPT-O25-04: Cached regex for extracting quoted tokens from JSON string arrays. */
         private val JSON_QUOTED_REGEX = Regex("\"([^\"]*)\"")
 

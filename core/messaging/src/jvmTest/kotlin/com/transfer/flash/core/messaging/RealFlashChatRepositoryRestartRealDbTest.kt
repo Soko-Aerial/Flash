@@ -10,6 +10,7 @@ import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.persistence.db.FlashDatabase
 import com.transfer.flash.core.persistence.db.entity.ConversationEntity
 import com.transfer.flash.core.persistence.db.entity.GroupMemberEntity
+import com.transfer.flash.core.persistence.db.entity.MessageEntity
 import com.transfer.flash.core.persistence.db.entity.OrgDirectoryMemberEntity
 import com.transfer.flash.core.persistence.db.entity.OrgSyncStateEntity
 import com.transfer.flash.core.persistence.db.openEncryptedFlashDatabase
@@ -327,6 +328,71 @@ class RealFlashChatRepositoryRestartRealDbTest {
         }
     }
 
+    @Test
+    fun `a notification reply retried with the same client id is stored once`(): Unit = runBlocking {
+        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repo = notificationTestRepository(db, repoScope)
+        try {
+            db.conversationDao().upsert(ConversationEntity("peer", "Peer", isGroup = false))
+            val clientId = "9f4c1d1e-0000-4000-8000-000000000001"
+
+            assertTrue(repo.sendTextToPersisted("peer", "Only once", clientId))
+            assertTrue(repo.sendTextToPersisted("peer", "Only once", clientId))
+
+            val stored = db.messageDao().historyBefore("peer", Long.MAX_VALUE, "\uFFFF", 10)
+            assertEquals(listOf(clientId), stored.map { it.localId })
+            assertEquals(listOf(clientId), db.outboxDao().dueForDelivery(Long.MAX_VALUE, 10).map { it.localId })
+            // The id of another conversation's message is not "already sent" here.
+            db.conversationDao().upsert(ConversationEntity("other", "Other", isGroup = false))
+            assertFalse(repo.sendTextToPersisted("other", "Only once", clientId))
+        } finally {
+            repo.close()
+            repoScope.coroutineContext[Job]?.join()
+            db.close()
+        }
+    }
+
+    @Test
+    fun `replying from a notification marks the chat read and tells the author`(): Unit = runBlocking {
+        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val receipts = Channel<MessageWireFrame.ReadReceipt>(Channel.UNLIMITED)
+        val repo = notificationTestRepository(db, repoScope, sink = MessageTransportSink { _, frame ->
+            if (frame is MessageWireFrame.ReadReceipt) receipts.trySend(frame)
+            true
+        })
+        try {
+            db.conversationDao().upsert(ConversationEntity("peer", "Peer", isGroup = false))
+            db.messageDao().insert(
+                MessageEntity(
+                    localId = "inbound-1",
+                    conversationId = "peer",
+                    senderId = "peer",
+                    senderName = "Peer",
+                    text = "Question",
+                    sentAt = 1_000L,
+                    status = "DELIVERED",
+                ),
+            )
+            assertTrue(repo.sendTextToPersisted("peer", "Answer", "9f4c1d1e-0000-4000-8000-000000000002"))
+
+            repo.markConversationReadFromNotification("peer")
+
+            val receipt = withTimeout(5_000) { receipts.receive() }
+            assertEquals("inbound-1", receipt.upToMessageId)
+            assertEquals("self-device", receipt.memberId)
+            assertEquals(
+                "9f4c1d1e-0000-4000-8000-000000000002",
+                assertNotNull(db.conversationDao().get("peer")).lastReadCursor,
+            )
+        } finally {
+            repo.close()
+            repoScope.coroutineContext[Job]?.join()
+            db.close()
+        }
+    }
+
     private suspend fun seedNotificationGroupMembers(db: FlashDatabase, groupId: String) {
         for (id in listOf("self-device", "peer")) {
             db.groupMemberDao().upsert(GroupMemberEntity(groupId, id, id, joinedAt = 1, membershipVersion = 1, operationId = id))
@@ -337,6 +403,7 @@ class RealFlashChatRepositoryRestartRealDbTest {
         db: FlashDatabase,
         scope: CoroutineScope,
         transaction: suspend (block: suspend () -> Unit) -> Unit = { db.runInWriteTransaction(it) },
+        sink: MessageTransportSink? = null,
     ): RealFlashChatRepository = RealFlashChatRepository(
         localDeviceId = "self-device",
         localDisplayName = "Self",
@@ -352,5 +419,6 @@ class RealFlashChatRepositoryRestartRealDbTest {
         isTrustedPeer = { true },
         scope = scope,
         runInTransaction = transaction,
+        transportSink = sink,
     )
 }
