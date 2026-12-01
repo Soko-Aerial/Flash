@@ -194,6 +194,9 @@ public class EnterpriseHub(
     private val callIceRefreshLock = Mutex()
     @Volatile private var callIceFetchedAtMs: Long = 0L
 
+    /** Bumped by every completed fetch attempt (success or failure), under [callIceRefreshLock]. */
+    @Volatile private var callIceRefreshGeneration: Long = 0L
+
     /** HR9: Last Hub-provided STUN/TURN configuration fetched for off-LAN calling (null when unconfigured or offline). */
     public val callIceConfig: StateFlow<HubIceConfigDto?> = _callIceConfig.asStateFlow()
 
@@ -209,6 +212,10 @@ public class EnterpriseHub(
 
     /** Returns an unexpired ICE config, proactively refreshing when past 75% of TTL or when missing. */
     public suspend fun ensureFreshCallIceConfig(): HubIceConfigDto? {
+        // Read before deciding: a refresh that completes while this caller waits for the lock answers it
+        // too (ADR-381). A group call resolves its members concurrently, and with the hub unreachable each
+        // member used to pay its own network timeout, one after another.
+        val observedGeneration = callIceRefreshGeneration
         val now = clock()
         val current = _callIceConfig.value
         val fetchedAt = callIceFetchedAtMs
@@ -219,23 +226,38 @@ public class EnterpriseHub(
             fetchedAt <= 0L ||
             (ttlMs > 0L && (now - fetchedAt) >= (ttlMs * 3L) / 4L)
         if (!needsRefresh) return current
-        refreshCallIceConfig()
+        callIceRefreshLock.withLock {
+            if (callIceRefreshGeneration == observedGeneration) fetchCallIceConfigLocked()
+        }
         return validCallIceConfig(clock())
     }
 
     /** HR9: Refreshes [callIceConfig] from `/api/v1/calls/ice-config`. */
     public suspend fun refreshCallIceConfig(): HubIceConfigDto? = callIceRefreshLock.withLock {
+        fetchCallIceConfigLocked()
+    }
+
+    /** One fetch attempt; the caller holds [callIceRefreshLock]. */
+    private suspend fun fetchCallIceConfigLocked(): HubIceConfigDto? {
+        try {
+            return fetchCallIceConfigAttempt()
+        } finally {
+            callIceRefreshGeneration++
+        }
+    }
+
+    private suspend fun fetchCallIceConfigAttempt(): HubIceConfigDto? {
         val fetched = runSuspendCatching { session.fetchCallIceConfig() }.getOrNull()
         if (fetched != null) {
             callIceFetchedAtMs = clock()
             _callIceConfig.value = fetched
-            return@withLock fetched
+            return fetched
         }
         if (validCallIceConfig(clock()) == null) {
             callIceFetchedAtMs = 0L
             _callIceConfig.value = null
         }
-        null
+        return null
     }
 
     /**

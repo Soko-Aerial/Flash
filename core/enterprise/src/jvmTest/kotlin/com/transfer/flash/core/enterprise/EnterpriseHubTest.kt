@@ -17,7 +17,9 @@ import com.transfer.flash.core.security.enterprise.EnterpriseTrustStore
 import com.transfer.flash.core.security.enterprise.MemoryEnterpriseTrustStore
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -527,5 +529,38 @@ class EnterpriseHubTest {
 
         hub.shutdown()
         scope.cancel()
+    }
+
+    /**
+     * ADR-381 (finding 7): a group call resolves its members concurrently and each may ask for a fresh
+     * ICE config. Callers that were already waiting while a fetch ran must take its answer instead of
+     * fetching again one after another — with the hub unreachable each extra fetch was another timeout.
+     */
+    @Test
+    fun concurrentEnsureFreshCallIceConfigCallersShareOneFetch() = hubTest {
+        val r = newRig(this)
+        r.enrolled(); r.scriptAuth()
+        r.fake.on("GET", HubContract.PATH_CALL_ICE) {
+            HttpStatusCode.ServiceUnavailable to FakeHub.error("ERR_INTERNAL")
+        }
+        // The first fetch hangs inside the hub's refresh lock while three more callers arrive.
+        r.fake.hangingPaths += HubContract.PATH_CALL_ICE
+        val first = launch { r.hub.ensureFreshCallIceConfig() }
+        runCurrent()
+        assertEquals(1, r.fake.count(HubContract.PATH_CALL_ICE), "the first caller is fetching")
+        val waiters = List(3) { async { r.hub.ensureFreshCallIceConfig() } }
+        runCurrent()
+
+        // The first attempt ends (here: cancelled, the shape of a client timeout) and releases the lock.
+        r.fake.hangingPaths.clear()
+        first.cancel()
+        runCurrent()
+        waiters.forEach { assertNull(it.await()) }
+
+        assertEquals(1, r.fake.count(HubContract.PATH_CALL_ICE), "waiting callers must reuse the attempt that just ran")
+
+        // A later, separate request is not coalesced with the finished one: it fetches again.
+        assertNull(r.hub.ensureFreshCallIceConfig())
+        assertEquals(2, r.fake.count(HubContract.PATH_CALL_ICE))
     }
 }

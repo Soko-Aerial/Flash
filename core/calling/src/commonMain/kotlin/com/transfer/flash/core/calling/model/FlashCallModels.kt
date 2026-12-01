@@ -445,6 +445,12 @@ public data class FlashCallLogEntry(
     public val durationMs: Long,
     /** Epoch ms when the call ended. */
     public val endedAt: Long,
+    /**
+     * The group thread the row belongs to, or null for a 1:1 call (the row then goes into [peerId]'s
+     * thread). Set for an incoming group invite this device had to decline (ADR-381), so the
+     * missed call is visible in the group instead of only in a log.
+     */
+    public val groupId: String? = null,
 ) {
     /**
      * True when an incoming call never carried media — the one case that deserves a

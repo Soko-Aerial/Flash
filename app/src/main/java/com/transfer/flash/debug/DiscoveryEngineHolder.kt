@@ -91,6 +91,8 @@ import com.transfer.flash.core.calling.CallRouteCapabilities
 import com.transfer.flash.core.calling.FEATURE_VIDEO_UPGRADE
 import com.transfer.flash.core.calling.FlashCalling
 import com.transfer.flash.core.calling.FlashWebRtcEngine
+import com.transfer.flash.core.calling.HubCallIceSnapshot
+import com.transfer.flash.core.calling.resolvePeerCallIce
 import com.transfer.flash.core.calling.OffLanCallEligibility
 import com.transfer.flash.core.calling.parseCallMediaPathPolicy
 import com.transfer.flash.core.calling.model.FlashCallDirection
@@ -493,10 +495,29 @@ object DiscoveryEngineHolder {
      * ICE may be offered at all: when it is on and a TURN relay exists, calls are forced through
      * `IceTransportPolicy.Relay`; when it is on and no relay exists, a call is refused rather than
      * quietly going direct — which is what the user asked to prevent. A change applies to the NEXT
-     * call: a live connection's candidate pool is latched (JSEP).
+     * call: a live call keeps the policy it started with (ADR-381).
+     *
+     * TGFIX finding 1: this used to be a `var` defaulting to `false` whose only writer was `AppEngine`,
+     * so a process booted by the background service, the keepalive worker or a notification action
+     * resolved every call with the switch OFF. It is now [relayOnlyGate]: unknown until the persisted
+     * value is read, unknown fails closed, and a cold-process copy is loaded at engine boot.
      */
+    val relayOnlyGate: RelayOnlyCallsGate = RelayOnlyCallsGate(
+        readCached = { relayOnlyFlagsContext?.let { readRelayOnlyFlag(it) } },
+        writeCached = { enabled -> relayOnlyFlagsContext?.let { writeRelayOnlyFlag(it, enabled) } },
+    )
+
     @Volatile
-    var relayOnlyCalls: Boolean = false
+    private var relayOnlyFlagsContext: Context? = null
+
+    /** The relay-only value to enforce right now: unknown counts as ON (fail closed). */
+    val relayOnlyCalls: Boolean get() = relayOnlyGate.effective
+
+    /** The single writer, called by `AppEngine` with the settings store's value. */
+    fun setRelayOnlyCalls(context: Context, enabled: Boolean) {
+        relayOnlyFlagsContext = context.applicationContext
+        relayOnlyGate.set(enabled)
+    }
 
     /**
      * ERROR-033: the device's performance tier, mirrored from `FlashSettingsDataStore` by
@@ -777,6 +798,9 @@ object DiscoveryEngineHolder {
     private const val PREFS_FLAGS = "flash_flags"
     private const val KEY_KEEP_LISTENING = "keep_listening_in_background"
 
+    /** Cold-process copy of "Calls only through a relay"; see [relayOnlyGate]. */
+    private const val KEY_CALLS_RELAY_ONLY = "calls_relay_only"
+
     private val _discoveryMode = MutableStateFlow(FlashDiscoveryMode.STANDARD)
     val discoveryMode: kotlinx.coroutines.flow.StateFlow<FlashDiscoveryMode> = _discoveryMode
 
@@ -821,6 +845,19 @@ object DiscoveryEngineHolder {
      * [keepListeningInBackground] instead: a broken read must never silently switch off an opt-in
      * the user chose, and the cost of being wrong that way is one engine boot per 15 minutes.
      */
+    private fun writeRelayOnlyFlag(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_FLAGS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CALLS_RELAY_ONLY, enabled)
+            .apply()
+    }
+
+    /** `null` when the copy was never written (the relay gate then stays unknown, i.e. fails closed). */
+    private fun readRelayOnlyFlag(context: Context): Boolean? {
+        val prefs = context.getSharedPreferences(PREFS_FLAGS, Context.MODE_PRIVATE)
+        return if (prefs.contains(KEY_CALLS_RELAY_ONLY)) prefs.getBoolean(KEY_CALLS_RELAY_ONLY, true) else null
+    }
+
     private fun readKeepListeningFlag(context: Context): Boolean =
         context.getSharedPreferences(PREFS_FLAGS, Context.MODE_PRIVATE)
             .getBoolean(KEY_KEEP_LISTENING, false)
@@ -882,6 +919,10 @@ object DiscoveryEngineHolder {
         if (!appScope.isActive) appScope = newAppScope()
         val appContext = context.applicationContext
         appContextRef = appContext
+        // TGFIX finding 1: a background boot never reaches AppEngine, so read the relay-only copy now.
+        if (relayOnlyFlagsContext == null) relayOnlyFlagsContext = appContext
+        relayOnlyGate.loadCachedIfUnknown()
+        Log.i(TAG_WS, "CALL_ICE relayOnly boot known=${relayOnlyGate.value != null} effective=$relayOnlyCalls")
         // Power locks first: everything below (socket bind, NSD registration, first sessions) needs
         // an awake CPU and a fully-powered radio, and they now outlive any single service instance.
         // Audit S3: TLS is mandatory and is built BEFORE any side effect (power locks, receivers,
@@ -1859,6 +1900,11 @@ object DiscoveryEngineHolder {
                 // not be offered for any chat kind.
                 relayOnlyCalls && !hasTurnRelay(hub.validCallIceConfig())
             },
+            // TGFIX finding 7: the two lambdas above are read when the header recomputes; re-run it when
+            // any of their inputs changes so the call buttons follow the switch, the TURN config and the relay.
+            callRouteInputs = combine(relayOnlyGate.flow, hub.callIceConfig, hub.relay.state) { a, b, c ->
+                Triple(a, b, c.canSend)
+            },
             allowPersonalHubLink = { groupPolicyMonitor.currentPolicy().allowPersonalHubLink },
             groupE2eeMode = { groupPolicyMonitor.currentPolicy().groupE2eeMode },
             onRequestOrgSync = { reason, force -> orgSnapshotCoordinator.requestSync(reason, force) },
@@ -2032,54 +2078,23 @@ object DiscoveryEngineHolder {
             },
             // G2: Ethernet or the connected Wi-Fi band, cached by AndroidNetworkBand.
             networkBand = { AndroidNetworkBand.read(appContext) },
-            callIceResolver = { peerId ->
-                val isRevoked = trustStore.isRevoked(FlashDeviceId(peerId)) ||
-                    (enterpriseTrustStore.isEnrolled && orgPeerResolver.isRevokedColleague(peerId))
-                val hasLanSession = networkImpl.activeSessions.value.containsKey(FlashDeviceId(peerId))
-                val discoveredOnLan = engine.discoveredEndpoints.value.any { it.deviceId.value == peerId }
-                if (isRevoked) {
-                    CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_REVOKED)
-                } else {
-                    // One capability build for every path, LAN included. The LAN case used to short-circuit
-                    // with `isHubConnected = false` and no servers, which is fine for a direct call but leaves
-                    // a forced-relay call with no TURN server to use — and would refuse it even though the
-                    // hub has one. Only an unenrolled device skips the hub lookup (there is nothing to ask).
-                    //
-                    // A hub fetch is network I/O (bounded by the client's timeouts, not by the call UI), so it
-                    // is only made when it can change the answer: a direct LAN call that is not forced through
-                    // the relay uses the CACHED config (no I/O) — otherwise an unreachable hub would stall every
-                    // ordinary LAN call before falling back to direct.
-                    val directLan = hasLanSession || !enterpriseTrustStore.isEnrolled
-                    val cfg = when {
-                        !enterpriseTrustStore.isEnrolled -> null
-                        directLan && !relayOnlyCalls -> hub.validCallIceConfig()
-                        else -> hub.ensureFreshCallIceConfig() ?: hub.validCallIceConfig()
-                    }
-                    val caps = CallRouteCapabilities(
-                        // A device with no hub can still only call directly, exactly as before; an enrolled
-                        // device is direct only while it actually holds a session to the peer.
-                        isDirectLanReachable = directLan,
-                        isHubConnected = hub.relay.state.value.canSend,
-                        hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
-                        peerSupportsOffLanCalling = orgPeerResolver.isOrgPeer(peerId) ||
-                            peerId in hub.hubOnlinePeerIds.value,
-                        isPeerRevoked = false,
-                        mediaPolicy = parseCallMediaPathPolicy(cfg?.mediaPolicy),
-                        iceServers = cfg?.iceServers.orEmpty()
-                            .filter { it.urls.isNotEmpty() }
-                            .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-                        userRelayOnly = relayOnlyCalls,
-                    )
-                    val resolved = caps.resolveCallIce(ttlSeconds = cfg?.ttlSeconds)
-                    // "Discovered on LAN ⇒ retry as direct" exists to rescue a call the hub could not carry.
-                    // It must NOT run while the user forces relay: the retry would turn the refused forced-relay
-                    // call into a direct one and expose exactly the address the setting protects.
-                    if (resolved is CallIceResolution.Unavailable && discoveredOnLan && !relayOnlyCalls) {
-                        caps.copy(isDirectLanReachable = true).resolveCallIce()
-                    } else {
-                        resolved
-                    }
-                }
+            // ADR-381: the coordinator passes the relay-only value it froze at call start; the rule itself
+            // lives in core:calling (resolvePeerCallIce) so Android and Desktop cannot drift.
+            userRelayOnly = { relayOnlyGate.value },
+            callRouteResolver = { peerId, relayOnly ->
+                resolvePeerCallIce(
+                    userRelayOnly = relayOnly,
+                    isRevoked = trustStore.isRevoked(FlashDeviceId(peerId)) ||
+                        (enterpriseTrustStore.isEnrolled && orgPeerResolver.isRevokedColleague(peerId)),
+                    isEnrolled = enterpriseTrustStore.isEnrolled,
+                    hasLanSession = networkImpl.activeSessions.value.containsKey(FlashDeviceId(peerId)),
+                    discoveredOnLan = engine.discoveredEndpoints.value.any { it.deviceId.value == peerId },
+                    isHubConnected = hub.relay.state.value.canSend,
+                    peerSupportsOffLanCalling = orgPeerResolver.isOrgPeer(peerId) ||
+                        peerId in hub.hubOnlinePeerIds.value,
+                    cachedConfig = { hub.validCallIceConfig().toCallIceSnapshot() },
+                    freshConfig = { hub.ensureFreshCallIceConfig().toCallIceSnapshot() },
+                )
             },
             sendFrame = { frame, peerId ->
                 val encoded = CallFrameCodec.encode(frame)
@@ -2155,6 +2170,7 @@ object DiscoveryEngineHolder {
                     video = entry.video,
                     durationMs = entry.durationMs,
                     endedAt = entry.endedAt,
+                    groupId = entry.groupId,
                 )
             },
         )
@@ -3852,6 +3868,18 @@ object DiscoveryEngineHolder {
 
 
     /** Whether the cached hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */
+    private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.toCallIceSnapshot(): HubCallIceSnapshot? =
+        this?.let { cfg ->
+            HubCallIceSnapshot(
+                offLanCallingSupported = cfg.offLanCallingSupported,
+                mediaPolicy = cfg.mediaPolicy,
+                iceServers = cfg.iceServers
+                    .filter { it.urls.isNotEmpty() }
+                    .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+                ttlSeconds = cfg.ttlSeconds,
+            )
+        }
+
     private fun hasTurnRelay(cfg: com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?): Boolean =
         cfg?.iceServers.orEmpty().any { server ->
             server.urls.any { url ->

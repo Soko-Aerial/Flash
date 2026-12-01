@@ -20,6 +20,17 @@ import com.transfer.flash.core.common.perf.FlashPerformanceMode
  *   quota and the handset's radio, and it is gathered again on every refreshed credential.
  * - A group call opens one `PeerConnection` per leg, so the cost multiplies by the number of peers.
  *
+ * ## Why a group leg gets a *smaller* pool than a 1:1 call (ADR-381)
+ *
+ * Every connection runs `BundlePolicy.MaxBundle` + `RtcpMuxPolicy.Require`, so a connection uses
+ * exactly one ICE transport. The pool holds pre-gathered port-allocator sessions: the transport takes
+ * one when it starts gathering, and an ICE restart takes the next one if any is left. A 1:1 relayed
+ * call therefore keeps [RELAY_ROUTE] = 2 (the initial transport plus one ICE restart, the renewal
+ * path of ADR-373). A group leg keeps [GROUP_LEG_ROUTE] = 1: N legs already hold N TURN allocations,
+ * and a second pooled set per leg would double the hub's TURN quota for a restart that a group leg
+ * can simply gather fresh. The old rule (2 × legs, capped at 4 *per leg*) did the opposite — it made
+ * a five-person call hold up to 16 pooled allocations of which at most 4 were ever used.
+ *
  * ## Why low-power wins over everything
  *
  * On a constrained device the pool is pure background work on the same cores that capture and
@@ -42,6 +53,12 @@ public object CallIcePolicy {
     /** Per relay leg: enough pre-gathered candidates to hide one TURN allocation round trip. */
     public const val RELAY_ROUTE: Int = 2
 
+    /**
+     * Per leg of a group call (two or more legs): the initial transport only. See the class KDoc —
+     * with MaxBundle a leg uses one transport, and a restart on one leg of many can gather fresh.
+     */
+    public const val GROUP_LEG_ROUTE: Int = 1
+
     /** The ceiling: more pre-gathered candidates than this are wasted work on a phone. */
     public const val MAX_POOL: Int = 4
 
@@ -50,8 +67,9 @@ public object CallIcePolicy {
      *
      * @param lowPower the device tier forbids background pre-gathering ([isLowPower]).
      * @param lanOnly the leg has no relay servers (direct/LAN path).
-     * @param groupLegs how many peer connections the call opens; a group call gathers per leg, so
-     *   two or more legs already hit [MAX_POOL].
+     * @param groupLegs how many peer connections the call opens. Each leg has its own pool, so two
+     *   or more legs each get [GROUP_LEG_ROUTE] — the total pre-gathered work grows with the group,
+     *   the per-leg pool does not.
      */
     public fun iceCandidatePoolSizeFor(
         lowPower: Boolean,
@@ -61,7 +79,8 @@ public object CallIcePolicy {
         // Low power first: it is the one input that must never be overridden by a relay route.
         if (lowPower) return NO_PREFETCH
         if (lanOnly) return DIRECT_ROUTE
-        return (RELAY_ROUTE * maxOf(1, groupLegs)).coerceAtMost(MAX_POOL)
+        val pool = if (groupLegs >= 2) GROUP_LEG_ROUTE else RELAY_ROUTE
+        return pool.coerceAtMost(MAX_POOL)
     }
 
     /**

@@ -954,18 +954,19 @@ private const val LAUNCH_SETTING_READ_TIMEOUT_MS: Long = 1_000L
 /** ADR-102: how long a screen-share start waits for the system consent dialog before it gives up. */
 private const val SCREEN_CAPTURE_CONSENT_TIMEOUT_MS: Long = 5L * 60L * 1_000L
 
-/** Toast when a group call could not be placed at all (ERROR-095); a call that starts but leaves someone out names them on its screen. */
-private const val GROUP_CALL_NOT_STARTED: String =
-    "Couldn't start the group call: none of its members can be called from this device " +
-        "(you must be paired with them, or a call is already running)"
-
 /**
- * A 1:1 call refused before any media started. The two reachable causes are a revoked pairing and a
- * "Calls only through a relay" setting with no TURN relay; both used to be silent on this path.
+ * TGFIX finding 4: the toast for a call the coordinator refused names its real cause
+ * ([com.transfer.flash.core.calling.CallStartRefusal]) instead of the old fixed "must be paired"
+ * sentences, which blamed pairing when the hub was simply down. Shared with Desktop.
  */
-private const val CALL_NOT_STARTED: String =
-    "Couldn't start the call. Check that the device is still paired and that a relay is configured " +
-        "if calls are set to go through a relay only."
+private fun callRefusalMessage(engine: AppEngine, video: Boolean, group: Boolean): String =
+    FlashCallRefusalText.forRefusal(
+        refusal = engine.calls?.lastStartRefusal,
+        relayOnly = DiscoveryEngineHolder.relayOnlyCalls,
+        relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+        video = video,
+        group = group,
+    )
 
 /** #14: maps the UI theme enum to/from the persisted DataStore string keys (pure, JVM-testable). */
 object SettingsKeys {
@@ -1534,8 +1535,9 @@ private fun FlashShell(
                     // A refusal is a real outcome (revoked pairing, or force-relay with no TURN).
                     // Dropping it made the Call tap look like nothing happened.
                     if (started == false) {
+                        val message = callRefusalMessage(engine, video = call.video, group = false)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(callCtx, CALL_NOT_STARTED, Toast.LENGTH_LONG).show()
+                            Toast.makeText(callCtx, message, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -1547,16 +1549,7 @@ private fun FlashShell(
                         video = call.video,
                     )
                     if (started == false) {
-                        // Name the relay-only cause: the generic sentence tells the user to check
-                        // pairings, which is not what refused the call.
-                        val message = if (
-                            DiscoveryEngineHolder.relayOnlyCalls &&
-                            !engine.enterpriseHub?.validCallIceConfig().hasTurnRelay()
-                        ) {
-                            FlashCallRefusalText.RELAY_ONLY_WITHOUT_RELAY
-                        } else {
-                            GROUP_CALL_NOT_STARTED
-                        }
+                        val message = callRefusalMessage(engine, video = call.video, group = true)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(callCtx, message, Toast.LENGTH_LONG).show()
                         }
@@ -1570,14 +1563,7 @@ private fun FlashShell(
                         video = call.video,
                     )
                     if (joined == false) {
-                        val message = if (
-                            DiscoveryEngineHolder.relayOnlyCalls &&
-                            !engine.enterpriseHub?.validCallIceConfig().hasTurnRelay()
-                        ) {
-                            FlashCallRefusalText.RELAY_ONLY_WITHOUT_RELAY
-                        } else {
-                            GROUP_CALL_NOT_STARTED
-                        }
+                        val message = callRefusalMessage(engine, video = call.video, group = true)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(callCtx, message, Toast.LENGTH_LONG).show()
                         }
@@ -4495,7 +4481,9 @@ private suspend fun persistSettingsChange(
     }
     if (updated.callsRelayOnly != previous.callsRelayOnly) {
         // Turning the privacy switch OFF is always allowed; turning it ON is only written while the hub
-        // offers a TURN relay, so a stale "true" cannot travel to a later call and refuse it silently.
+        // offers a TURN relay. A stored "on" CAN still outlive the relay (the hub may later drop TURN or
+        // the device may leave the hub); such a call is then refused, and the refusal names the cause
+        // (FlashCallRefusalText.RELAY_ONLY_WITHOUT_RELAY), rather than going direct.
         if (!updated.callsRelayOnly || updated.relayAvailable) {
             store.setCallsRelayOnly(updated.callsRelayOnly)
         }

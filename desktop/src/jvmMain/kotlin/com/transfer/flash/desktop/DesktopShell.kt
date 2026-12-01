@@ -442,9 +442,11 @@ public fun DesktopShell(
             if (!ok) {
                 snackbarHostState.showSnackbar(
                     message = FlashCallRefusalText.forRefusal(
+                        refusal = calls?.lastStartRefusal,
                         relayOnly = engine.settings.value.callsRelayOnly,
                         relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
                         video = false,
+                        group = isGroup,
                     ),
                     duration = SnackbarDuration.Short,
                 )
@@ -475,9 +477,11 @@ public fun DesktopShell(
             if (!ok) {
                 snackbarHostState.showSnackbar(
                     message = FlashCallRefusalText.forRefusal(
+                        refusal = calls?.lastStartRefusal,
                         relayOnly = engine.settings.value.callsRelayOnly,
                         relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
                         video = true,
+                        group = isGroup,
                     ),
                     duration = SnackbarDuration.Short,
                 )
@@ -945,9 +949,11 @@ public fun DesktopShell(
             if (calls?.startCall(id, name, video = false) != true) {
                 snackbarHostState.showSnackbar(
                     message = FlashCallRefusalText.forRefusal(
+                        refusal = calls?.lastStartRefusal,
                         relayOnly = engine.settings.value.callsRelayOnly,
                         relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
                         video = false,
+                        group = false,
                     ),
                     duration = SnackbarDuration.Short,
                 )
@@ -3447,9 +3453,11 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
                         // A refused join used to be silent on Desktop.
                         args.snackbarHostState.showSnackbar(
                             message = FlashCallRefusalText.forRefusal(
+                                refusal = calls?.lastStartRefusal,
                                 relayOnly = engine.settings.value.callsRelayOnly,
                                 relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
                                 video = video,
+                                group = true,
                             ),
                             duration = SnackbarDuration.Short,
                         )

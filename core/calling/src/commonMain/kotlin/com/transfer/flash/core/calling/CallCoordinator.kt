@@ -25,6 +25,9 @@ import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -159,6 +162,19 @@ public class CallCoordinator(
      * or explicit refusal when a route is unavailable). When null, falls back to [iceConfigProvider].
      */
     private val callIceResolver: (suspend (peerId: String) -> CallIceResolution)? = null,
+    /**
+     * ADR-381: reads Settings -> Calling -> "Calls only through a relay" once per call. **Null means
+     * the host has not loaded the persisted value yet**; resolvers must treat it as "on" (fail
+     * closed, [resolvePeerCallIce]). The value read when a call starts is frozen for that call's
+     * whole life and handed to [callRouteResolver] on every later resolution (TURN renewal, leg
+     * rebuild, ICE restart), so a mid-call toggle applies to the next call, as documented.
+     */
+    private val userRelayOnly: () -> Boolean? = { false },
+    /**
+     * ADR-381: the per-peer resolver that takes the call's frozen relay-only value. Preferred over
+     * [callIceResolver] when both are supplied; hosts wire it to [resolvePeerCallIce].
+     */
+    private val callRouteResolver: (suspend (peerId: String, userRelayOnly: Boolean?) -> CallIceResolution)? = null,
 ) : FlashCalling {
     /** When each refusal line (see [logRefusal]) was last written. */
     private val refusalLoggedAt = SyncMap<String, Long>()
@@ -234,8 +250,26 @@ public class CallCoordinator(
 
     private var stateCollector: Job? = null
 
-    private suspend fun resolveCallIce(peerId: String, groupLegs: Int = 1): CallIceResolution {
-        val resolved = callIceResolver?.let { it(peerId) } ?: fallbackCallIce(peerId)
+    @Volatile
+    private var _lastStartRefusal: CallStartRefusal? = null
+
+    override val lastStartRefusal: CallStartRefusal?
+        get() = _lastStartRefusal
+
+    /** Records why a start/join was refused and returns false, so every refusal sets a cause. */
+    private fun refuse(refusal: CallStartRefusal): Boolean {
+        _lastStartRefusal = refusal
+        return false
+    }
+
+    private suspend fun resolveCallIce(
+        peerId: String,
+        groupLegs: Int = 1,
+        relayOnly: Boolean? = userRelayOnly(),
+    ): CallIceResolution {
+        val resolved = callRouteResolver?.let { it(peerId, relayOnly) }
+            ?: callIceResolver?.let { it(peerId) }
+            ?: fallbackCallIce(peerId)
         if (resolved !is CallIceResolution.Ready) return resolved
         // Pre-gather only where it hides a real STUN/TURN round trip and the device can afford it
         // (see [CallIcePolicy]). Every caller of this funnel — 1:1 and group legs alike — gets the
@@ -277,15 +311,53 @@ public class CallCoordinator(
         )
     }
 
+    /**
+     * Where one call's ICE configurations come from, for its whole life (ADR-381).
+     *
+     * - [relayOnly] is the relay-only value read when the call started; every later resolution
+     *   (TURN renewal, a group leg's rebuild, an inbound re-offer, an ICE restart) passes the same
+     *   value, so the call's transport policy never changes mid-call while its credentials still
+     *   refresh.
+     * - `initial` holds the resolutions the pre-flight already made (a group plan). Each is handed
+     *   out **once** - to the leg's first connection - and every later request resolves afresh.
+     *   Returning the snapshot forever was the F5 regression: a TURN renewal or a leg rebuild got
+     *   the pre-call credentials back and never renewed.
+     * - [groupLegs] is the same number for every resolution of the call, so the pre-flight and a
+     *   rebuilt leg compute the same candidate pool.
+     */
+    internal inner class CallIceSource(
+        private val relayOnly: Boolean?,
+        initial: Map<String, CallIceResolution> = emptyMap(),
+        private val groupLegs: Int = 1,
+    ) {
+        private val pending = SyncMap<String, CallIceResolution>().also { map ->
+            initial.forEach { (id, res) -> map[id] = res }
+        }
+
+        suspend fun resolve(peerId: String): CallIceResolution =
+            pending.remove(peerId) ?: resolveCallIce(peerId, groupLegs = groupLegs, relayOnly = relayOnly)
+    }
+
+    /** Test seam: the ICE source a call started with [relayOnly] and pre-flight [initial] would use. */
+    internal fun iceSourceForTesting(
+        relayOnly: Boolean?,
+        initial: Map<String, CallIceResolution> = emptyMap(),
+        groupLegs: Int = 1,
+    ): CallIceSource = CallIceSource(relayOnly, initial, groupLegs)
+
     /** Outgoing call entry point (chat header call / video-call buttons). */
     override suspend fun startCall(peerId: String, peerName: String, video: Boolean): Boolean {
-        if (!isTrustedPeer(peerId)) return false // trust gate: only paired peers are callable
+        _lastStartRefusal = null
+        // trust gate: only paired peers are callable
+        if (!isTrustedPeer(peerId)) return refuse(CallStartRefusal.NotCallable)
         clearEndedGroupSession()
-        if (currentSession != null || currentGroupSession != null) return false // one call at a time
-        val iceRes = resolveCallIce(peerId)
+        // one call at a time
+        if (currentSession != null || currentGroupSession != null) return refuse(CallStartRefusal.Busy)
+        val iceSource = CallIceSource(relayOnly = userRelayOnly())
+        val iceRes = iceSource.resolve(peerId)
         if (iceRes is CallIceResolution.Unavailable) {
             FlashLog.w("CALL_OFFLAN", "Outgoing call to $peerId refused: ${iceRes.reason}")
-            return false
+            return refuse(CallStartRefusal.NoRoute(iceRes.reason))
         }
         val resolvedName = peerNameResolver(peerId)?.ifBlank { null }
             ?: peerName.takeIf { it.isNotBlank() && it != peerId }
@@ -297,6 +369,7 @@ public class CallCoordinator(
             direction = FlashCallDirection.OUTGOING,
             video = video,
             iceResolution = iceRes as CallIceResolution.Ready,
+            iceSource = iceSource,
         )
         currentSession = session
         observeSession(session)
@@ -310,25 +383,28 @@ public class CallCoordinator(
         memberIds: List<String>,
         video: Boolean,
     ): Boolean {
+        _lastStartRefusal = null
         clearEndedGroupSession()
-        if (currentSession != null || currentGroupSession != null) return false // one call at a time
+        // one call at a time
+        if (currentSession != null || currentGroupSession != null) return refuse(CallStartRefusal.Busy)
         val callable = callMembers(groupId, memberIds, "start")
         val members = callable.members
         if (members.isEmpty()) {
             FlashLog.w("GROUP_CALL", "Group call refused: group=$groupId has no member this device may call (${memberIds.size} listed)")
-            return false
+            return refuse(CallStartRefusal.NotCallable)
         }
 
         // Resolve every leg before a session exists: a call that no member can be reached for (a
         // relay-only switch with no TURN server, a disconnected hub, an unenrolled peer) must be
         // refused before the microphone opens or a single GroupInvite is fanned out.
-        val plan = resolveGroupIce(members, "start", groupId)
+        val relayOnly = userRelayOnly()
+        val plan = resolveGroupIce(members, "start", groupId, relayOnly)
         val reachable = plan.reachable
         if (reachable.isEmpty()) {
             FlashLog.w("GROUP_CALL", "Group call refused: group=$groupId has no member with a usable ICE route (relay-only or hub route unavailable)")
-            return false
+            return refuse(CallStartRefusal.NoRoute(plan.firstRefusal ?: NO_ROUTE))
         }
-        val iceByPeer = plan.resolved
+        val iceSource = CallIceSource(relayOnly, plan.resolved, groupLegs = members.size)
         val unavailable = callable.leftOut +
             members.filterNot { it in reachable }.associateWith { NO_USABLE_ROUTE_NOTE }
 
@@ -356,9 +432,7 @@ public class CallCoordinator(
             smallerVideoForMany = smallerVideoForMany,
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
-            iceConfigForPeer = { peerId ->
-                iceByPeer[peerId] ?: resolveCallIce(peerId, groupLegs = reachable.size)
-            },
+            iceConfigForPeer = iceSource::resolve,
         )
         currentGroupSession = session
         observeGroupSession(session)
@@ -372,23 +446,25 @@ public class CallCoordinator(
         memberIds: List<String>,
         video: Boolean,
     ): Boolean {
+        _lastStartRefusal = null
         clearEndedGroupSession()
-        if (currentSession != null || currentGroupSession != null) return false
+        if (currentSession != null || currentGroupSession != null) return refuse(CallStartRefusal.Busy)
         val members = callMembers(groupId, memberIds, "join").members
         if (members.isEmpty()) {
             FlashLog.w("GROUP_CALL", "Group call join refused: group=$groupId call=$callId has no member this device may call (${memberIds.size} listed)")
-            return false
+            return refuse(CallStartRefusal.NotCallable)
         }
 
         // Same pre-flight as startGroupCall: no session, no microphone and no GroupJoin until at
         // least one member has a usable route.
-        val plan = resolveGroupIce(members, "join", groupId)
+        val relayOnly = userRelayOnly()
+        val plan = resolveGroupIce(members, "join", groupId, relayOnly)
         val reachable = plan.reachable
         if (reachable.isEmpty()) {
             FlashLog.w("GROUP_CALL", "Group call join refused: group=$groupId call=$callId has no member with a usable ICE route")
-            return false
+            return refuse(CallStartRefusal.NoRoute(plan.firstRefusal ?: NO_ROUTE))
         }
-        val iceByPeer = plan.resolved
+        val iceSource = CallIceSource(relayOnly, plan.resolved, groupLegs = members.size)
 
         val groupCallUi = _ongoingGroupCalls.value[groupId]
         val groupName = groupCallUi?.groupName ?: "Group Call"
@@ -412,9 +488,7 @@ public class CallCoordinator(
             smallerVideoForMany = smallerVideoForMany,
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
-            iceConfigForPeer = { peerId ->
-                iceByPeer[peerId] ?: resolveCallIce(peerId, groupLegs = reachable.size)
-            },
+            iceConfigForPeer = iceSource::resolve,
         )
         currentGroupSession = session
         observeGroupSession(session)
@@ -765,6 +839,7 @@ public class CallCoordinator(
         direction: FlashCallDirection,
         video: Boolean,
         iceResolution: CallIceResolution.Ready,
+        iceSource: CallIceSource,
     ): FlashCallSession {
         return FlashCallSession(
             callId = callId,
@@ -788,7 +863,9 @@ public class CallCoordinator(
             // setLocalDescription, and a mid-call settings change applies to the next call.
             iceCandidatePoolSize = iceResolution.rtcConfiguration.iceCandidatePoolSize,
             initialIceTtlSeconds = iceResolution.ttlSeconds,
-            refreshIceConfig = { resolveCallIce(peerId) },
+            // ADR-381: the same source the call started from, so a renewal keeps the relay-only value
+            // frozen at call start (the transport policy cannot change mid-call; credentials can).
+            refreshIceConfig = { iceSource.resolve(peerId) },
             onEnded = { ended ->
                 offLanSignalGuard.markCallTerminal(ended.callId)
                 publishCallLog(ended)
@@ -889,15 +966,18 @@ public class CallCoordinator(
     }
 
     private suspend fun startIncoming(peerId: String, frame: CallWireFrame.Invite) {
-        val iceRes = resolveCallIce(peerId)
-        if (iceRes is CallIceResolution.Unavailable) {
-            FlashLog.w("CALL_OFFLAN", "Incoming call ${frame.callId} from $peerId declined: ${iceRes.reason}")
-            sendFrame(CallWireFrame.Decline(callId = frame.callId, from = localDeviceId), peerId)
-            return
-        }
+        val iceSource = CallIceSource(relayOnly = userRelayOnly())
+        val iceRes = iceSource.resolve(peerId)
         val resolvedName = peerNameResolver(peerId)?.ifBlank { null }
             ?: frame.callerName.takeIf { it.isNotBlank() && it != peerId }
             ?: peerId
+        if (iceRes is CallIceResolution.Unavailable) {
+            FlashLog.w("CALL_OFFLAN", "Incoming call ${frame.callId} from $peerId declined: ${iceRes.reason}")
+            sendFrame(CallWireFrame.Decline(callId = frame.callId, from = localDeviceId), peerId)
+            // The local user must learn a call was turned away for them: a missed-call row in the thread.
+            publishRefusedIncoming(frame.callId, peerId, resolvedName, frame.video, groupId = null)
+            return
+        }
         val session = newSession(
             callId = frame.callId,
             peerId = peerId,
@@ -905,9 +985,38 @@ public class CallCoordinator(
             direction = FlashCallDirection.INCOMING,
             video = frame.video,
             iceResolution = iceRes as CallIceResolution.Ready,
+            iceSource = iceSource,
         )
         currentSession = session
         observeSession(session)
+    }
+
+    /**
+     * An incoming call (1:1 or group) this device declined because it had no usable ICE route (the
+     * relay-only switch, a disconnected hub, an unenrolled peer). The decline used to be a log line
+     * only, so the user never knew someone had tried: it now becomes a missed-call row through the
+     * same [onCallLog] port every finished call uses (zero duration + INCOMING = "Missed").
+     */
+    private fun publishRefusedIncoming(
+        callId: String,
+        peerId: String,
+        peerName: String,
+        video: Boolean,
+        groupId: String?,
+    ) {
+        onCallLog(
+            FlashCallLogEntry(
+                callId = callId,
+                peerId = peerId,
+                peerName = peerName,
+                direction = FlashCallDirection.INCOMING,
+                video = video,
+                endReason = FlashCallEndReason.ERROR,
+                durationMs = 0L,
+                endedAt = SystemTimeSource.nowMs(),
+                groupId = groupId,
+            ),
+        )
     }
 
     /**
@@ -926,29 +1035,45 @@ public class CallCoordinator(
     internal class GroupIcePlan(
         val reachable: List<String>,
         val resolved: Map<String, CallIceResolution>,
+        /** The first member's refusal reason, for the host's sentence when nobody is reachable. */
+        val firstRefusal: OffLanCallEligibility.Unavailable.Reason? = null,
     )
 
+    /**
+     * Resolves every member **concurrently**: each resolution may refresh the hub's ICE config, and
+     * done one after another an unreachable hub cost one network timeout per member before the user
+     * learned anything. In parallel the waits overlap, and the hub client coalesces concurrent
+     * refreshes into one fetch (`EnterpriseHub.ensureFreshCallIceConfig`). The result keeps the
+     * members' order.
+     */
     internal suspend fun resolveGroupIce(
         members: List<String>,
         purpose: String,
         groupId: String,
+        relayOnly: Boolean? = userRelayOnly(),
     ): GroupIcePlan {
         val reachable = ArrayList<String>(members.size)
         val resolved = LinkedHashMap<String, CallIceResolution>(members.size)
-        for (id in members) {
-            val ice = resolveCallIce(id, groupLegs = members.size)
+        var firstRefusal: OffLanCallEligibility.Unavailable.Reason? = null
+        val answers = coroutineScope {
+            members.map { id ->
+                async { id to resolveCallIce(id, groupLegs = members.size, relayOnly = relayOnly) }
+            }.awaitAll()
+        }
+        for ((id, ice) in answers) {
             if (ice is CallIceResolution.Ready) {
                 reachable += id
                 resolved[id] = ice
             } else {
                 val reason = (ice as? CallIceResolution.Unavailable)?.reason
+                if (firstRefusal == null) firstRefusal = reason
                 FlashLog.w(
                     "GROUP_CALL",
                     "Group call $purpose group=$groupId: member $id has no usable ICE route (reason=$reason)",
                 )
             }
         }
-        return GroupIcePlan(reachable, resolved)
+        return GroupIcePlan(reachable, resolved, firstRefusal)
     }
 
     internal suspend fun callMembers(groupId: String, memberIds: List<String>, purpose: String): CallMembers {
@@ -1060,9 +1185,22 @@ public class CallCoordinator(
     }
 
     private suspend fun startIncomingGroup(peerId: String, frame: CallWireFrame.GroupInvite) {
-        if (resolveCallIce(peerId) is CallIceResolution.Unavailable) {
-            FlashLog.w("GROUP_CALL", "Incoming group call ${frame.callId} from $peerId declined: ICE route unavailable")
+        // The legs this device would open: every other member the invite names (at least the caller).
+        val groupLegs = frame.members.count { it != localDeviceId }.coerceAtLeast(1)
+        val iceSource = CallIceSource(relayOnly = userRelayOnly(), groupLegs = groupLegs)
+        val firstIce = iceSource.resolve(peerId)
+        if (firstIce is CallIceResolution.Unavailable) {
+            FlashLog.w("GROUP_CALL", "Incoming group call ${frame.callId} from $peerId declined: ICE route unavailable (reason=${firstIce.reason})")
             sendFrame(CallWireFrame.GroupDecline(callId = frame.callId, from = localDeviceId, groupId = frame.groupId), peerId)
+            // Retries of this invite are stale now: one missed-call row, not one per retry.
+            rememberEndedGroupCall(frame.callId)
+            publishRefusedIncoming(
+                callId = frame.callId,
+                peerId = peerId,
+                peerName = peerNameResolver(peerId)?.ifBlank { null } ?: frame.callerName,
+                video = frame.video,
+                groupId = frame.groupId,
+            )
             return
         }
         warmRosterNames(frame.groupId)
@@ -1084,7 +1222,7 @@ public class CallCoordinator(
             smallerVideoForMany = smallerVideoForMany,
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
-            iceConfigForPeer = ::resolveCallIce,
+            iceConfigForPeer = iceSource::resolve,
         )
         currentGroupSession = session
         observeGroupSession(session)
@@ -1100,6 +1238,8 @@ public class CallCoordinator(
 
         /** What a caller reads on the tile of a member whose ICE route could not be resolved. */
         const val NO_USABLE_ROUTE_NOTE = "No usable call route"
+
+        val NO_ROUTE = OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE
 
         /** How long an ended group call is remembered; longer than an invite rings (45 s) and its retries. */
         const val ENDED_CALL_MEMORY_MS = 120_000L

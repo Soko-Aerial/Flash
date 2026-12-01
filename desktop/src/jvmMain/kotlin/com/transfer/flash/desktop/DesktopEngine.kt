@@ -12,6 +12,8 @@ import com.transfer.flash.core.common.model.FlashDeviceId
 import com.transfer.flash.core.common.model.FlashDeviceKind
 import com.transfer.flash.core.common.protocol.FlashTextFraming
 import com.transfer.flash.core.calling.model.FlashCallState
+import com.transfer.flash.core.calling.HubCallIceSnapshot
+import com.transfer.flash.core.calling.resolvePeerCallIce
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.calling.CallCoordinator
 import com.transfer.flash.core.calling.CallIceResolution
@@ -2011,6 +2013,12 @@ public class DesktopEngine(
                     // Relay-only with no TURN refuses every path, LAN included (resolveCallIce).
                     _settings.value.callsRelayOnly && !hubHasTurnRelay(hub.validCallIceConfig())
                 },
+                // TGFIX finding 7: re-run the header when the switch, the TURN config or the relay changes.
+                callRouteInputs = combine(
+                    _settings.map { it.callsRelayOnly }.distinctUntilChanged(),
+                    hub.callIceConfig,
+                    hub.relay.state,
+                ) { a, b, c -> Triple(a, b, c.canSend) },
                 allowPersonalHubLink = { groupPolicyMonitor.currentPolicy().allowPersonalHubLink },
                 groupE2eeMode = { groupPolicyMonitor.currentPolicy().groupE2eeMode },
                 onRequestOrgSync = { reason, force -> orgSnapshotCoordinator.requestSync(reason, force) },
@@ -2133,9 +2141,13 @@ public class DesktopEngine(
             // G2: Ethernet or the Wi-Fi band, cached (netsh is a process spawn) and never blocking.
             networkBand = DesktopNetworkBand(scope).also { it.start() }::current,
             sendFrame = { frame, peerId -> sendCallFrame(network, peerId, frame) },
-            callIceResolver = { peerId ->
+            // ADR-381: the desktop loads its settings synchronously, so the value is always known; the
+            // coordinator freezes it at call start.
+            userRelayOnly = { _settings.value.callsRelayOnly },
+            callRouteResolver = { peerId, relayOnly ->
                 resolveCallIceForPeer(
                     peerId = peerId,
+                    relayOnly = relayOnly,
                     hasLanSession = network.activeSessions.value.containsKey(FlashDeviceId(peerId)),
                     discoveredOnLan = discovery.discoveredEndpoints.value.any { it.deviceId.value == peerId },
                 )
@@ -2157,6 +2169,7 @@ public class DesktopEngine(
                     video = entry.video,
                     durationMs = entry.durationMs,
                     endedAt = entry.endedAt,
+                    groupId = entry.groupId,
                 )
             },
         )
@@ -2880,49 +2893,38 @@ public class DesktopEngine(
 
     private suspend fun resolveCallIceForPeer(
         peerId: String,
+        relayOnly: Boolean?,
         hasLanSession: Boolean,
         discoveredOnLan: Boolean,
     ): CallIceResolution {
-        val isRevoked = trustStore.isRevoked(FlashDeviceId(peerId)) ||
-            (enterpriseTrustStore.isEnrolled && orgPeerResolverRef?.isRevokedColleague(peerId) == true)
-        if (isRevoked) {
-            return CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_REVOKED)
-        }
-        val relayOnly = _settings.value.callsRelayOnly
-        // A device with no hub can still only call directly, exactly as before; an enrolled device is
-        // direct only while it holds a session to the peer. The LAN case keeps the hub's servers so a
-        // forced-relay call has a TURN server to use; the non-forced LAN branch ignores them.
-        val direct = hasLanSession || !enterpriseTrustStore.isEnrolled
         val hub = enterpriseHubRef
-        // Only fetch when the answer can change: a direct LAN call that is not forced through the relay
-        // reads the cached config, so an unreachable hub cannot stall an ordinary LAN call on I/O.
-        val cfg = when {
-            !enterpriseTrustStore.isEnrolled -> null
-            direct && !relayOnly -> hub?.validCallIceConfig()
-            else -> hub?.let { it.ensureFreshCallIceConfig() ?: it.validCallIceConfig() }
-        }
-        val caps = CallRouteCapabilities(
-            isDirectLanReachable = direct,
+        // The rule is shared with Android (core:calling resolvePeerCallIce, ADR-381).
+        return resolvePeerCallIce(
+            userRelayOnly = relayOnly,
+            isRevoked = trustStore.isRevoked(FlashDeviceId(peerId)) ||
+                (enterpriseTrustStore.isEnrolled && orgPeerResolverRef?.isRevokedColleague(peerId) == true),
+            isEnrolled = enterpriseTrustStore.isEnrolled,
+            hasLanSession = hasLanSession,
+            discoveredOnLan = discoveredOnLan,
             isHubConnected = hub?.relay?.state?.value?.canSend == true,
-            hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
             peerSupportsOffLanCalling = orgPeerResolverRef?.isOrgPeer(peerId) == true ||
                 hub?.hubOnlinePeerIds?.value?.contains(peerId) == true,
-            isPeerRevoked = false,
-            mediaPolicy = parseCallMediaPathPolicy(cfg?.mediaPolicy),
-            iceServers = cfg?.iceServers.orEmpty()
-                .filter { it.urls.isNotEmpty() }
-                .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-            userRelayOnly = relayOnly,
+            cachedConfig = { hub?.validCallIceConfig().toCallIceSnapshot() },
+            freshConfig = { hub?.ensureFreshCallIceConfig().toCallIceSnapshot() },
         )
-        val resolved = caps.resolveCallIce(ttlSeconds = cfg?.ttlSeconds)
-        // "Discovered on LAN ⇒ retry as direct" must never run while the user forces relay: the retry
-        // would convert a refused forced-relay call into a direct one.
-        return if (resolved is CallIceResolution.Unavailable && discoveredOnLan && !relayOnly) {
-            caps.copy(isDirectLanReachable = true).resolveCallIce()
-        } else {
-            resolved
-        }
     }
+
+    private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.toCallIceSnapshot(): HubCallIceSnapshot? =
+        this?.let { cfg ->
+            HubCallIceSnapshot(
+                offLanCallingSupported = cfg.offLanCallingSupported,
+                mediaPolicy = cfg.mediaPolicy,
+                iceServers = cfg.iceServers
+                    .filter { it.urls.isNotEmpty() }
+                    .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+                ttlSeconds = cfg.ttlSeconds,
+            )
+        }
 
     /**
      * Outbound call signaling frame → text, mirroring the app host. An invite races session

@@ -468,6 +468,13 @@ public class RealFlashChatRepository(
      * call when the hub is simply unavailable.
      */
     private val callsForbiddenByRelayOnly: () -> Boolean = { false },
+    /**
+     * ADR-381: emits whenever an input of [offLanCallSupported] / [callsForbiddenByRelayOnly] changes
+     * (the relay-only setting, the hub's ICE config, the relay link). Those two are plain reads, so
+     * without this an open chat kept the call buttons of the moment it was opened: toggling Settings
+     * did not show or hide them until something else re-ran the header. The value is ignored.
+     */
+    private val callRouteInputs: Flow<Any?> = flowOf(Unit),
     /** Hub policy: whether personal/local groups may be linked to the Hub. Default true. */
     private val allowPersonalHubLink: () -> Boolean = { true },
     /** Hub policy: "E2EE_REQUIRED" (default, fail-closed) or "HUB_INSPECTABLE". */
@@ -1990,7 +1997,9 @@ public class RealFlashChatRepository(
             } else {
                 flowOf(emptyList())
             }
-            val rosterFlow = combine(rawRosterFlow, conversationRefreshTrigger) { roster, _ -> roster }
+            // The call-route inputs ride the roster slot too (the outer combine is at its typed limit): a relay-only
+            // toggle or a new hub ICE config re-runs the header so its call buttons match what a tap would do.
+            val rosterFlow = combine(rawRosterFlow, conversationRefreshTrigger, callRouteInputs) { roster, _, _ -> roster }
             // UI-052: how many catch-up messages have arrived, for the banner; nothing for a direct chat.
             val rawSyncFlow = if (isGroupConversation) {
                 groupSyncActivity.map { all -> all[conversationId]?.let { SyncBanner(it.received, it.expected) } }.distinctUntilChanged()
@@ -4078,6 +4087,12 @@ public class RealFlashChatRepository(
         video: Boolean,
         durationMs: Long,
         endedAt: Long,
+        /**
+         * ADR-381: the group thread for a group call row (an incoming group invite this device had to
+         * decline). Null keeps the 1:1 behaviour: the row goes into [peerDeviceId]'s thread. A group
+         * row is written only into an existing group conversation, never into a new direct chat.
+         */
+        groupId: String? = null,
     ) {
         if (peerDeviceId.isBlank() || callId.isBlank()) return
         // durationMs is zero unless media actually flowed, which is what separates a real
@@ -4092,6 +4107,24 @@ public class RealFlashChatRepository(
         val at = if (endedAt > 0L) endedAt else timeSource.nowMs()
         val resolvedPeerName = peerNameResolver(peerDeviceId)?.ifBlank { null }
             ?: peerName?.ifBlank { null }
+        if (groupId != null) {
+            scope.launch(ioDispatcher) {
+                if (conversationDao.get(groupId)?.isGroup != true) return@launch
+                messageDao.insert(
+                    MessageEntity(
+                        localId = callId,
+                        conversationId = groupId,
+                        senderId = if (outgoing) localDeviceId else peerDeviceId,
+                        senderName = if (outgoing) localDisplayName else resolvedPeerName,
+                        text = encodeCallMeta(kind, video, durationMs),
+                        sentAt = at,
+                        status = "DELIVERED",
+                    ),
+                )
+                touchConversation(groupId, at)
+            }
+            return
+        }
         scope.launch(ioDispatcher) {
             messageDao.insert(
                 MessageEntity(

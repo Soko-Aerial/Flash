@@ -55,6 +55,13 @@ public interface FlashCalling {
         get() = MutableStateFlow(emptyMap())
 
     /**
+     * Why the most recent `startCall`/`startGroupCall`/`joinGroupCall` returned false, or null when
+     * it succeeded (or the implementation does not report causes). Read by a host right after a
+     * refusal so the sentence it shows names the real cause ([FlashCallRefusalText.forRefusal]).
+     */
+    public val lastStartRefusal: CallStartRefusal? get() = null
+
+    /**
      * Renderable media for the active call, or null when no call is in flight. Split out from
      * [activeCall] because tracks and statistics are not state a `data class` can carry — they
      * are live objects bound to the platform renderer.
