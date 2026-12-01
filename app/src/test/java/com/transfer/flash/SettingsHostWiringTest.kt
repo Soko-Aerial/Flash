@@ -135,7 +135,7 @@ class SettingsHostWiringTest {
         assertTrue(chatListCall.contains("onSelectFolder = { folderId -> selectedChatFolderId = folderId }"))
         assertTrue(chatListCall.contains("onFoldersChanged = {"))
         // Decode on read, encode on write, both through the shared codec, both in the list scope.
-        assertTrue(main.contains("FlashChatFolderCodec.decode(chatFoldersText)"))
+        assertTrue(main.contains("FlashChatFolderCodec.decode(chatFoldersText.orEmpty())"))
         assertTrue(main.contains("FlashChatFolderCodec.encodeOrNull(next)"))
         assertTrue(main.contains("store.setChatFolders(encoded)"))
         assertTrue(main.contains("folderWriteMutex.withLock"))

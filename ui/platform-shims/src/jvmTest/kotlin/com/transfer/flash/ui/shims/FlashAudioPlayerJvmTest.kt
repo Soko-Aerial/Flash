@@ -581,8 +581,20 @@ class FlashAudioPlayerJvmTest {
             assertTrue(awaitUntil(3_000) { player.positionMs() > 0L }, "accepted audio was not published")
 
             player.pause()
-            // Let the block that was already produced reach the sink, then take the baseline.
-            Thread.sleep(150)
+            // Let the block that was already accepted reach the sink and be published, then take the
+            // baseline once the position has stopped moving. A fixed sleep is not enough on a loaded
+            // machine: one in-flight block (about 93 ms) can land after it.
+            var settled = player.positionMs()
+            var stableSince = System.nanoTime()
+            val settleDeadline = System.nanoTime() + 5_000_000_000L
+            while (System.nanoTime() - stableSince < 200_000_000L && System.nanoTime() < settleDeadline) {
+                Thread.sleep(20)
+                val now = player.positionMs()
+                if (now != settled) {
+                    settled = now
+                    stableSince = System.nanoTime()
+                }
+            }
             val pausedPosition = player.positionMs()
             val pausedFrames = sink.framesWritten
             assertTrue(pausedPosition > 0L, "pause was taken before any audio played")

@@ -60,7 +60,9 @@ class FlashBubbleGradientMathTest {
         val colors = FlashColors.dark()
         val mixes = FlashBubbleGradientMath.viewportStops(colors, dark = true)
             .map { mixFraction(it, colors.chatBgOutgoing, colors.accentFill) }
-        assertTrue(mixes.first() >= 0.04f - 0.002f, "top of the dark wash: $mixes")
+        // Stops are 8-bit colours, so mixFraction reports the lowest mix that rounds to the same
+        // colour (0.036 for the real 0.04 here). The tolerance is that quantisation, not slack.
+        assertTrue(mixes.first() >= 0.04f - 0.006f, "top of the dark wash: $mixes")
         assertTrue(mixes.last() > mixes.first() + 0.05f, "the dark wash must grow: $mixes")
     }
 

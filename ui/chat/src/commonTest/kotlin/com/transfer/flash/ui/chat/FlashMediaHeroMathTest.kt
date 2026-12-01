@@ -129,7 +129,8 @@ class FlashMediaHeroMathTest {
         near(0.5f, FlashMediaHeroMath.chromeAlpha(1f, 240f, threshold))
         near(0f, FlashMediaHeroMath.chromeAlpha(1f, 480f, threshold))
         near(0f, FlashMediaHeroMath.scrimAlpha(1f, 5000f, threshold))
-        near(0.5f, FlashMediaHeroMath.scrimAlpha(0.5f, 0f, threshold), "the scrim follows the open progress")
+        // The scrim follows the open progress.
+        near(0.5f, FlashMediaHeroMath.scrimAlpha(0.5f, 0f, threshold))
         near(FlashMediaHeroMath.DRAG_MIN_SCALE, FlashMediaHeroMath.dragScale(-960f, threshold))
         near(1f, FlashMediaHeroMath.dragScale(0f, threshold))
     }
