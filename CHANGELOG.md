@@ -7,6 +7,17 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+## [2.4.0] - 2026-12-02
+
+Library-only release from 2.3.2 for host apps. Every new hook is off by default; an app that sets nothing behaves as on 2.3.2, apart from the two fixes.
+
+- **PTT recipients:** `FlashEngine.setPttTargets` limits who hears a transmission (for example one team). Trusted, connected peers only; no wire change (ADR-381).
+- **Host trust policy:** `FlashConfig.trustPolicy` trusts a peer without the pairing code when the host approves the key it proved in TLS. A user's revoke, a manual pairing or a changed key always wins; `reevaluateTrust()` takes back only the trust the policy gave (ADR-382).
+- **App data:** `FlashConfig.enableAppData` and `FlashEngine.appData` carry small host messages to trusted peers, sealed when a pairing key exists. Peers advertise `ad1`; older peers are skipped (ADR-383).
+- **Identity namespaces:** `FlashConfig.identityNamespace` keeps one identity per signed-in user; `Flash.deleteIdentity` / `FlashDesktop.deleteIdentity` remove one (ADR-384).
+- **Fix:** TLS offers only Flash's identity key, never another key in the app's keystore (ERROR-1100).
+- **Fix:** the library engine frees the PTT floor when a talking peer's session drops (ERROR-1101).
+
 ## [2.3.2] - 2026-11-24
 
 - **Hub chat** shows a security-key banner beside the composer. When outgoing messages are waiting, it prompts you to verify the new key. Compare the code with your contact before trusting it. Your own code appears in Hub connection details.

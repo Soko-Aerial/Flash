@@ -17892,3 +17892,17 @@ RESOLVED 2026-11-08 — proven cause, fix and focused regressions in the working
   passed (1,455 cases); Android compilation passed. Playback was inspected and left unchanged.
 - **Status:** OPEN pending VOICE-BTN-01..06 and confirmation that the locked control is the one
   from the user's report. Short taps on the idle mic still follow the approved hold-to-record design.
+
+## ERROR-1100 — TLS could present any key in the app's AndroidKeyStore
+
+- **Date / area:** 2026-12-02, Android `Flash.create` TLS setup (found in the SigTrack F-UP read-only check).
+- **Cause:** `KeyManagerFactory.init(AndroidKeyStore, null)` gives the TLS key manager every entry in the app's keystore. With only Flash's `flash_identity` EC key present this worked. A host app that keeps its own EC key, or a second Flash identity, could have that key chosen for the handshake instead; the peer then pins the wrong key and later sessions fail the pin check or look like a key change.
+- **Fix:** `AliasPinnedKeyManager` offers exactly the identity alias, for EC key types only; the key and chain are read once when TLS is built (ADR-384). Covered by `AliasPinnedKeyManagerTest`.
+- **Status:** FIXED in source on `feature/sigtrack-host-hooks`; needs a two-device handshake check on hardware (an existing pairing must still connect without a pin change).
+
+## ERROR-1101 — Library engine left PTT speakers attached after a session dropped
+
+- **Date / area:** 2026-12-02, Android `Flash.create` session-down handling.
+- **Cause:** The Flash app's own wiring calls `ptt.onPeerDisconnected` when a session ends, but the library wiring in `Flash.kt` did not. A peer whose session dropped mid-transmission could stay listed as the active speaker (floor held) until a timeout.
+- **Fix:** After `FlashSessionCoordinator.onSessionDown`, the library calls `facade.ptt.onPeerDisconnected(peerId)` when no replacement session for that peer is live.
+- **Status:** FIXED in source; needs a hardware check (drop Wi-Fi on a talking peer, floor frees at once).

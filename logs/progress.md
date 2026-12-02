@@ -22376,3 +22376,28 @@ The initial matrix intentionally marks every row `UNVERIFIED`; a successful comp
 ### Next AI
 Start with build/dependency/test evidence, then trace security, persistence, protocol, lifecycle, UI, platform, and packaging cases. Do not mark runtime or device behavior `PASS` from compilation alone.
 
+
+## 2026-12-02 — Opt-in host hooks for SigTrack (ADR-381..384, ERROR-1100/1101)
+
+Branch `feature/sigtrack-host-hooks` from tag `v2.3.2` (worktree `E:\FlashWork\sigtrack-host-hooks`). Uncommitted; not pushed or tagged. Intended release: v2.4.0. Every change is off by default; a host that sets nothing gets v2.3.2 behaviour, apart from the two fixes.
+
+### Changed
+- **PTT targets (ADR-381):** `FlashEngine.setPttTargets` / `pttTargetIds`; the Android and desktop member snapshots filter by it. No wire change.
+- **Trust policy (ADR-382):** `FlashConfig.trustPolicy`, `FlashTrustPolicy`, `trust/TrustPolicyGate` (+ ledgers `AndroidPolicyTrustLedger`, `DesktopPolicyTrustLedger`), `FlashEngine.reevaluateTrust()`, `FlashPairingCoordinator.reloadTrusted()`.
+- **App data (ADR-383):** `FlashConfig.enableAppData`, `FlashEngine.appData`, `FlashAppData` (`FLASH_APPD` frames, `ad1` capability), router step 6b after `FLASH_SEC` decryption.
+- **Identity namespace (ADR-384):** `FlashConfig.identityNamespace`, `FlashIdentityNamespace`, `AndroidIdentityNames`, `Flash.deleteIdentity`, `FlashDesktop.deleteIdentity`; optional name parameters on `KeystoreFlashCrypto`, `KeystorePassphraseProvider`, `AndroidPreferencesEnterpriseTrustStore`, `FlashDatabaseOpener.openEncrypted`, `EncryptedDatabaseRecovery.openRecoveringLostKey`.
+- **Fixes:** TLS offers only the identity key (`tls/AliasPinnedKeyManager`, ERROR-1100); the library engine frees PTT on session loss (ERROR-1101).
+- **Tests added:** `TrustPolicyGateTest` (11), `FlashAppDataTest` (7), `FlashIdentityNamespaceTest` (3), `AndroidIdentityNamesTest` (2), `AliasPinnedKeyManagerTest` (2), one new `DefaultFlashEngineTest` case.
+
+### Verification
+- `:core:engine:compileAndroidMain`, `:desktop:compileKotlinJvm`: PASS.
+- `:core:engine:testAndroidHostTest` 158/158; `:core:engine:jvmTest` 216/217 (the one failure is `SwarmInteropTest`'s 60 s timeout, also seen before these changes, under heavy memory pressure); `:core:security` jvm 183 (2 skipped) + host 275; `:core:enterprise:jvmTest` 289; `:core:persistence:testAndroidHostTest` 57; `:core:ptt:jvmTest` 153. All PASS.
+- Second run after freeing memory: `:desktop:jvmTest` 324 (3 skipped, 0 failed); `:app:assembleDebug` PASS. `:sample:consumer-desktop` resolves published artifacts from mavenLocal and cannot build from this tree.
+- `SwarmInteropTest` is flaky in v2.3.2 itself: on a clean `v2.3.2` worktree it failed 2 of 3 runs with the same `piece 68 hash mismatch` and 60 s timeout; this branch failed 3 of 3. Not caused by these changes; worth its own ERROR entry on `dev` if it still fails there.
+
+### Remaining
+- Hardware: an existing pairing still connects after the key manager change (no pin change); PTT floor frees when a talking peer drops; two namespaces on one phone get two device ids.
+- Owner: review, commit, push, tag `v2.4.0`.
+
+### Next AI
+Do not merge into `dev` without the owner. Log numbers here (ADR-381..384, ERROR-1100/1101) were picked above `dev`'s latest (ADR-380, ERROR-1099) so a merge does not collide.

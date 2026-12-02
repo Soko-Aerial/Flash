@@ -8827,3 +8827,36 @@ admins. Repeating the cleanup after restart does not advance the version again.
 The Android SDK supplies the same revocation-cache readiness gate as both apps. The linked
 group receive path can retry while the cache loads instead of acknowledging a transient
 trust refusal. Device checks are HUBREADY-04 and REL22-02.
+
+## ADR-381 — Host-chosen PTT recipients (opt-in)
+
+**Accepted and implemented 2026-12-02 on `feature/sigtrack-host-hooks` (from v2.3.2).** `FlashEngine.setPttTargets(provider)` lets a host limit who hears a push-to-talk transmission, for example to the members of one team. The provider is read on every transmission, so the host's live roster applies without re-attaching PTT. The engine still sends only to trusted, connected peers; the host set can narrow that, never widen it. A null provider (the default) keeps today's behaviour: every trusted, connected peer.
+
+The filter sits in the facade's member snapshot (Android `Flash.create` and desktop), so `PttSessionEngine` and the wire are unchanged. Alternatives: a per-call recipient list on `PttSessionEngine.start` would change a stable API and every caller; a "PTT group" wire concept would need both sides upgraded. Neither was needed for the SigTrack case.
+
+## ADR-382 — Host trust policy: automatic trust for proven, host-approved keys (opt-in)
+
+**Accepted and implemented 2026-12-02.** `FlashConfig.trustPolicy: FlashTrustPolicy?` lets a host that already knows its users (a signed-in team roster) trust their devices without the pairing code. On each session the engine passes the policy the peer's device id and the SHA-256 fingerprint of the key the peer proved in the TLS handshake (`peerPublicKeyEncoded`, the same uppercase-hex form as the stored pin). If the policy says yes, the engine pins that key first, checks the pin stuck, and only then trusts and marks the peer verified (`pairVerifiedColleague`).
+
+Rules, all enforced in `TrustPolicyGate` and covered by `TrustPolicyGateTest`:
+- A user's revoke wins: a revoked peer is never auto-trusted (no tombstone is cleared).
+- A peer whose stored pin differs from the presented key is never auto-trusted (no silent key change).
+- A peer trusted by manual pairing is never taken back by the policy.
+- Trust the policy granted is recorded in a separate ledger (`flash_trust_policy` prefs on Android, `trust-policy.properties` on desktop). When the policy later says no (`reevaluateTrust()` or the next session), only those peers lose trust. The removal uses `revokeTrust` + `clearRevocation`, so no tombstone is left and no `PairRevoke` is sent: the peer is trusted again if it rejoins the team.
+- A policy that throws counts as no. No key, no trust.
+
+Null (default) keeps pairing-only trust. Policy-trusted peers have no pairing session key, so their traffic relies on the pinned TLS session (as before for any TOFU-pinned peer without a key).
+
+## ADR-383 — Host app-data messages over Flash sessions (opt-in, `ad1`)
+
+**Accepted and implemented 2026-12-02.** `FlashConfig.enableAppData` exposes `FlashEngine.appData` (`FlashAppData`): a host can send small typed messages (type `[a-z0-9._-]{1,32}`, payload up to 192 KiB) to trusted peers and collect inbound ones as a `SharedFlow`. Frames are `FLASH_APPD` text frames on the existing session, sealed in `FLASH_SEC` when a pairing session key exists, otherwise carried by the pinned TLS session. The inbound router offers them to the host only after `FLASH_SEC` decryption; a plaintext app-data frame from a keyed peer is dropped as a downgrade, matching chat.
+
+Compatibility: an engine with the feature on advertises the `ad1` HELLO capability, and `send` refuses peers without it. A v2.3.2 peer ignores unknown text frames without closing the session, so nothing breaks either way; the capability check just avoids silent loss. `PROTOCOL_VERSION` is unchanged. There is no outbox, retry or receipt: a host that needs store-and-forward keeps its own queue (SigTrack already has Firestore for that). Off by default: no capability, no handler, behaviour as before.
+
+## ADR-384 — Per-identity storage namespaces and an alias-pinned TLS key
+
+**Accepted and implemented 2026-12-02.** `FlashConfig.identityNamespace: String?` gives a host one Flash identity per signed-in user. Null (default) keeps every storage name exactly as before, so existing installs keep their device id and pairings. A value maps every per-identity name to `<name>_<first 16 hex of SHA-256(namespace)>`: identity prefs and keystore alias, trust and enterprise prefs, the database passphrase prefs and keystore alias, the database file (`flash_<hash>.db`), settings, Hub revocations and the trust-policy ledger. Desktop uses `<stateDir>/identities/<hash>`. The raw namespace (often a user id) is never written to a file name. One engine per namespace may be open; a second `create` is refused. The keystore seal key for trust secrets is shared because it holds no identity; received files are not namespaced.
+
+`Flash.deleteIdentity(context, namespace)` / `FlashDesktop.deleteIdentity(namespace)` remove a namespace's storage. They refuse a blank value (the default identity cannot be deleted this way) and refuse while that namespace's engine is open.
+
+TLS now offers only the engine's identity key through `AliasPinnedKeyManager` (always on, not only with a namespace). `KeyManagerFactory.init(AndroidKeyStore)` handed TLS every key in the app's keystore, so a host's own EC key, or a second identity, could be presented and then pinned by the peer (ERROR-1100). The identity key and its certificate chain are read once from the keystore when TLS is built. Storage constructors gained optional name parameters (`KeystoreFlashCrypto`, `KeystorePassphraseProvider`, `AndroidPreferencesEnterpriseTrustStore`, a named `FlashDatabaseOpener.openEncrypted` overload) with `@JvmOverloads` defaults that keep the old signatures.
