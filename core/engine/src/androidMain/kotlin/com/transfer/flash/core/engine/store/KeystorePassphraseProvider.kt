@@ -23,9 +23,15 @@ import javax.crypto.spec.GCMParameterSpec
  * The prefs file and key alias intentionally match the app-layer provider so a host that mixes
  * `Flash.create` with the legacy holder wiring unwraps the same passphrase (identical DB).
  */
-public class KeystorePassphraseProvider(context: Context) : PassphraseProvider {
+public class KeystorePassphraseProvider @JvmOverloads constructor(
+    context: Context,
+    /** Prefs file holding the wrapped passphrase; per-identity hosts pass their own. */
+    prefsName: String = PREFS,
+    /** AndroidKeyStore alias of the wrapping key; per-identity hosts pass their own. */
+    private val keyAlias: String = KEY_ALIAS,
+) : PassphraseProvider {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
     private val keeper = PassphraseKeeper(
         readStored = { prefs.getString(KEY_WRAPPED, null) },
@@ -80,11 +86,11 @@ public class KeystorePassphraseProvider(context: Context) : PassphraseProvider {
 
     private fun secretKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        (ks.getEntry(keyAlias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -95,7 +101,7 @@ public class KeystorePassphraseProvider(context: Context) : PassphraseProvider {
         return generator.generateKey()
     }
 
-    private companion object {
+    internal companion object {
         const val PREFS = "flash_db_secure"
         const val KEY_WRAPPED = "wrapped_passphrase"
         const val KEY_ALIAS = "flash_db_passphrase_key"

@@ -32,13 +32,14 @@ public object EncryptedDatabaseRecovery {
         context: Context,
         provider: KeystorePassphraseProvider = KeystorePassphraseProvider(context),
         nowMs: () -> Long = System::currentTimeMillis,
+        databaseName: String = FlashDatabase.DATABASE_NAME,
     ): FlashDatabase {
         // The passphrase is only held back here: if it was minted, the OLD wrapper stays on disk until the old database
         // is out of the way and the new one exists. A transient keystore failure throws (PassphraseUnavailableException)
         // and touches nothing.
         val passphrase = provider.passphraseDeferringCommit()
         val minted = provider.mintedNewPassphrase
-        val dbFile = context.applicationContext.getDatabasePath(FlashDatabase.DATABASE_NAME)
+        val dbFile = context.applicationContext.getDatabasePath(databaseName)
         val moved = quarantineIfUnreadable(dbFile, minted, nowMs())
         if (moved.isNotEmpty()) {
             FlashLog.e(
@@ -53,7 +54,7 @@ public object EncryptedDatabaseRecovery {
                 "the stored passphrase was left untouched"
         }
         // A fresh copy per call: SQLCipher may clear the array it is handed.
-        val db = FlashDatabaseOpener.openEncrypted(context, { passphrase.copyOf() }, *FlashMigrations.ALL)
+        val db = FlashDatabaseOpener.openEncrypted(context, { passphrase.copyOf() }, databaseName, *FlashMigrations.ALL)
         if (minted) {
             // Room opens lazily; force the new file into existence before the wrapper that can open it replaces the old one.
             db.openHelper.writableDatabase

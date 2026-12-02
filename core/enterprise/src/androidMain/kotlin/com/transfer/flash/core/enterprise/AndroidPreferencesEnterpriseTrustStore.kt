@@ -20,11 +20,13 @@ import java.io.IOException
  * keeps `commit()` too but only reports a failure through [storageError].
  */
 @FlashInternalApi
-public class AndroidPreferencesEnterpriseTrustStore(
+public class AndroidPreferencesEnterpriseTrustStore @JvmOverloads constructor(
     context: Context,
+    /** Prefs file; per-identity hosts pass their own. */
+    prefsName: String = PREFS_NAME,
 ) : EnterpriseTrustStore {
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val lock = Any()
 
     private val _storageError = MutableStateFlow<String?>(null)
@@ -132,7 +134,7 @@ public class AndroidPreferencesEnterpriseTrustStore(
     }
 
     public companion object {
-        private const val PREFS_NAME = "flash_enterprise_trust"
+        public const val PREFS_NAME: String = "flash_enterprise_trust"
         private const val KEY_CREDENTIALS = "enterprise_credentials_json"
         private const val KEY_LINKED_GROUPS = "enterprise_linked_groups"
         private const val KEY_PREVIOUS_ROOT = "enterprise_previous_links_root"

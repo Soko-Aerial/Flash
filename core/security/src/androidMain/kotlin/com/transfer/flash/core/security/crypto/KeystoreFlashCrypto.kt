@@ -43,7 +43,11 @@ import javax.security.auth.x500.X500Principal
  * https://android.googlesource.com/platform/frameworks/base/+/master/keystore/java/android/security/keystore/AndroidKeyStoreKeyPairGeneratorSpi.java).
  * [selfSignedCertificate] retrieves it — no BouncyCastle dependency needed (ADR recorded in docs/decisions.md).
  */
-public class KeystoreFlashCrypto(private val context: Context) : FlashCrypto {
+public class KeystoreFlashCrypto @JvmOverloads constructor(
+    private val context: Context,
+    /** The AndroidKeyStore alias of the identity key; a host with several identities passes its own. */
+    private val identityAlias: String = FlashCrypto.IDENTITY_KEY_ALIAS,
+) : FlashCrypto {
 
     private val identityKeyPair: KeyPair by lazy { loadOrGenerateIdentityKey() }
 
@@ -74,7 +78,7 @@ public class KeystoreFlashCrypto(private val context: Context) : FlashCrypto {
     public fun selfSignedCertificate(): X509Certificate {
         ensureIdentityKeyLoaded()
         val keyStore = openKeyStore()
-        return keyStore.getCertificate(FlashCrypto.IDENTITY_KEY_ALIAS) as? X509Certificate
+        return keyStore.getCertificate(identityAlias) as? X509Certificate
             ?: error("Flash identity certificate missing after key generation")
     }
 
@@ -87,29 +91,32 @@ public class KeystoreFlashCrypto(private val context: Context) : FlashCrypto {
 
     private fun loadOrGenerateIdentityKey(): KeyPair {
         val keyStore = openKeyStore()
-        if (keyStore.containsAlias(FlashCrypto.IDENTITY_KEY_ALIAS)) {
+        if (keyStore.containsAlias(identityAlias)) {
             // Verify that the existing key supports NONEwithECDSA required by Conscrypt TLS handshake. R-09: only a DEFINITE
             // verdict regenerates (the key's parameters were read and lack DIGEST_NONE, or the alias holds no private key).
             // A probe that merely failed (a transient KeyStoreException / ProviderException, a daemon restart) is retried and
             // then throws with the key untouched: deleting it would change the device identity and break every pairing.
-            val action = IdentityKeyCheck.decide { IdentityKeyCheck.inspect(AndroidIdentityKeyInspector(keyStore)) }
+            val action = IdentityKeyCheck.decide { IdentityKeyCheck.inspect(AndroidIdentityKeyInspector(keyStore, identityAlias)) }
             if (action == IdentityKeyAction.REGENERATE) {
                 Log.w(TAG, "Existing identity key lacks DIGEST_NONE (required for TLS Conscrypt handshake) or has no private key; regenerating.")
-                keyStore.deleteEntry(FlashCrypto.IDENTITY_KEY_ALIAS)
+                keyStore.deleteEntry(identityAlias)
                 generateIdentityKey()
             }
         } else {
             generateIdentityKey()
         }
-        val certificate = keyStore.getCertificate(FlashCrypto.IDENTITY_KEY_ALIAS)
+        val certificate = keyStore.getCertificate(identityAlias)
             ?: error("Flash identity key missing after generation")
-        val privateKey = keyStore.getKey(FlashCrypto.IDENTITY_KEY_ALIAS, null) as PrivateKey
+        val privateKey = keyStore.getKey(identityAlias, null) as PrivateKey
         return KeyPair(certificate.publicKey, privateKey)
     }
 
     /** The real probe: [KeyInfo] for the parameters, a `NONEwithECDSA` signing operation as the fallback. */
-    private class AndroidIdentityKeyInspector(private val keyStore: KeyStore) : IdentityKeyInspector {
-        override fun privateKey(): PrivateKey? = keyStore.getKey(FlashCrypto.IDENTITY_KEY_ALIAS, null) as? PrivateKey
+    private class AndroidIdentityKeyInspector(
+        private val keyStore: KeyStore,
+        private val alias: String,
+    ) : IdentityKeyInspector {
+        override fun privateKey(): PrivateKey? = keyStore.getKey(alias, null) as? PrivateKey
 
         override fun digests(key: PrivateKey): Set<String> {
             val info = KeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE).getKeySpec(key, KeyInfo::class.java)
@@ -137,7 +144,7 @@ public class KeystoreFlashCrypto(private val context: Context) : FlashCrypto {
     private fun generateKeyPair(strongBox: Boolean) {
         val now = System.currentTimeMillis()
         val builder = KeyGenParameterSpec.Builder(
-            FlashCrypto.IDENTITY_KEY_ALIAS,
+            identityAlias,
             KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
         )
             .setAlgorithmParameterSpec(ECGenParameterSpec(FlashCrypto.EC_CURVE))

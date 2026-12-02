@@ -46,6 +46,14 @@ public object FlashDatabaseOpener {
         context: Context,
         passphraseProvider: PassphraseProvider,
         vararg migrations: Migration,
+    ): FlashDatabase = openEncrypted(context, passphraseProvider, FlashDatabase.DATABASE_NAME, *migrations)
+
+    /** [openEncrypted] on the database file [databaseName] (a host with several identities keeps one each). */
+    public fun openEncrypted(
+        context: Context,
+        passphraseProvider: PassphraseProvider,
+        databaseName: String,
+        vararg migrations: Migration,
     ): FlashDatabase {
         System.loadLibrary("sqlcipher")
         val openHelperFactory = SupportOpenHelperFactory(passphraseProvider.passphrase())
@@ -58,7 +66,7 @@ public object FlashDatabaseOpener {
         return Room.databaseBuilder(
             context.applicationContext,
             FlashDatabase::class.java,
-            FlashDatabase.DATABASE_NAME,
+            databaseName,
         )
             .openHelperFactory(openHelperFactory)
             .addMigrations(*migrations)
