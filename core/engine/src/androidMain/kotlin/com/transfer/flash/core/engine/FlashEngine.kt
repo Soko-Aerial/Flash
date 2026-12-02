@@ -35,6 +35,8 @@ public class AndroidFlashEngine(
     onUpdateFriendlyName: ((String) -> Boolean)? = null,
     swarmFactory: ((FlashSwarmConfig) -> FlashSwarm)? = null,
     pairing: FlashPairing? = null,
+    onReevaluateTrust: (() -> Set<String>)? = null,
+    appData: FlashAppData? = null,
 ) : DefaultFlashEngine(
     chats = chats,
     transfers = transfers,
@@ -46,6 +48,8 @@ public class AndroidFlashEngine(
     onUpdateFriendlyName = onUpdateFriendlyName,
     swarmFactory = swarmFactory,
     pairing = pairing,
+    onReevaluateTrust = onReevaluateTrust,
+    appData = appData,
 ), java.io.Closeable
 
 /**
@@ -67,6 +71,8 @@ public fun DefaultFlashEngine(
     onUpdateFriendlyName: ((String) -> Boolean)? = null,
     swarmFactory: ((FlashSwarmConfig) -> FlashSwarm)? = null,
     pairing: FlashPairing? = null,
+    onReevaluateTrust: (() -> Set<String>)? = null,
+    appData: FlashAppData? = null,
 ): AndroidFlashEngine = AndroidFlashEngine(
     chats = chats,
     transfers = transfers,
@@ -79,6 +85,8 @@ public fun DefaultFlashEngine(
     onUpdateFriendlyName = onUpdateFriendlyName,
     swarmFactory = swarmFactory,
     pairing = pairing,
+    onReevaluateTrust = onReevaluateTrust,
+    appData = appData,
 )
 
 /**

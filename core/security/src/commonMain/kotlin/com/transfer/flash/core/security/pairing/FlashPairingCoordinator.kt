@@ -307,6 +307,11 @@ public class FlashPairingCoordinator(
         return true
     }
 
+    /** Re-reads [trustedPeers] after trust changed outside pairing (a host trust policy took it back). */
+    public fun reloadTrusted() {
+        _trustedPeers.value = loadTrusted()
+    }
+
     /** Forget a trusted peer, tell it when it speaks `pr1`, then drop the session (ADR-351). */
     override fun revoke(peerId: String) {
         if (PairingWireCodec.FEATURE_PAIR_REVOKE in peerFeatures(peerId)) {

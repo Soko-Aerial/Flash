@@ -137,10 +137,16 @@ public object FlashInboundRouter {
         incomingOwners: Map<String, String>? = null,
         /** ADR-351: called (rate-limited) when a sealed frame arrives with no key, so the host can resend the revoke. */
         onUnreadableSecuredFrame: ((peerDeviceId: String) -> Unit)? = null,
+        /**
+         * Host app-data frames (`FLASH_APPD`, [FlashAppData]), offered the text after `FLASH_SEC`
+         * decryption. Null (default): such frames fall through and are dropped, as before.
+         */
+        appDataHandler: ((peerDeviceId: String, plainText: String) -> Boolean)? = null,
     ): Boolean = try {
         routeText(
             peerDeviceId, text, callHandler, presenceHandler, modeHandler, pttProvider, pairingHandler,
             sessionKeyLookup, chatSink, transferRepository, customHandler, incomingOwners, onUnreadableSecuredFrame,
+            appDataHandler,
         )
     } catch (t: Throwable) {
         if (t is CancellationException) throw t
@@ -162,6 +168,7 @@ public object FlashInboundRouter {
         customHandler: (suspend (peerDeviceId: String, text: String) -> Boolean)?,
         incomingOwners: Map<String, String>?,
         onUnreadableSecuredFrame: ((peerDeviceId: String) -> Unit)?,
+        appDataHandler: ((peerDeviceId: String, plainText: String) -> Boolean)?,
     ): Boolean {
         // 1. Calling signaling (ADR-025): most latency-sensitive frame class
         if (isCallFrameText(text)) {
@@ -228,6 +235,15 @@ public object FlashInboundRouter {
                 return true
             }
             text
+        }
+
+        // 6b. Host app data (FlashAppData). Plaintext from a keyed peer is a downgrade, as for chat.
+        if (appDataHandler != null && AppDataCodec.matches(plainText)) {
+            if (plainText === text && sessionKey != null) {
+                FlashLog.w(TAG, "Dropped plaintext app-data frame from keyed peer $peerDeviceId (downgrade)")
+                return true
+            }
+            if (appDataHandler(peerDeviceId, plainText)) return true
         }
 
         // 7. Direct message action

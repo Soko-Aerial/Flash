@@ -41,4 +41,30 @@ public data class FlashConfig(
      * Absolute filesystem path for received files. When null, a platform-specific default is used.
      */
     public val receivedFilesPath: String? = null,
+
+    /**
+     * Host-defined automatic trust (opt-in). When null (default) peers are trusted only by pairing,
+     * exactly as before. When set, a peer whose handshake-proven key the policy approves is trusted
+     * without a pairing code, and loses that trust when the policy stops approving it. See
+     * [FlashTrustPolicy] for the rules the engine always keeps.
+     */
+    public val trustPolicy: FlashTrustPolicy? = null,
+
+    /**
+     * Host-defined messages over peer sessions ([FlashEngine.appData], opt-in). When false (default)
+     * the engine neither offers nor advertises them, and inbound ones are ignored as before.
+     */
+    public val enableAppData: Boolean = false,
+
+    /**
+     * Keeps this engine's identity (device id, identity key, pins, trust, chat database, settings) apart
+     * from other namespaces in the same app, e.g. one per signed-in user. Null (default) uses the
+     * original storage names, unchanged. A non-null value must not be blank; the same value always
+     * maps to the same storage. Only one engine per namespace may be open at a time. Received files
+     * are not namespaced: they go where [receivedFilesDir] / [receivedFilesPath] say.
+     *
+     * Remove a namespace's storage with `Flash.deleteIdentity` (Android) or
+     * `FlashDesktop.deleteIdentity` (desktop) after its engine is closed.
+     */
+    public val identityNamespace: String? = null,
 )

@@ -217,6 +217,10 @@ public class DesktopEngine(
      */
     private val autoAcceptIncoming: Boolean = false,
     private val enableResume: Boolean = true,
+    /** Host trust policy (from FlashConfig); null keeps pairing-only trust. See [FlashTrustPolicy]. */
+    private val trustPolicy: com.transfer.flash.core.engine.FlashTrustPolicy? = null,
+    /** Host app data (from FlashConfig): [appData] and the `ad1` capability; off by default. */
+    private val enableAppData: Boolean = false,
 ) : FlashEngine, FlashReadiness {
     // OPT-O14-06: Bound engine background scope concurrency via Dispatchers.IO.limitedParallelism(8).
     // Prevents idle thread fragmentation across independent engine subsystems and coroutines.
@@ -752,8 +756,11 @@ public class DesktopEngine(
                 localName = { friendlyName },
                 isTrustedPeer = { peerId -> trustStoreImpl.isTrusted(FlashDeviceId(peerId)) },
                 snapshotMembers = {
+                    val targets = pttTargetIds() // a talkgroup, or null for everyone
                     net.activeSessions.value.keys.mapNotNull { deviceId ->
-                        deviceId.value.takeIf { it != localId && trustStoreImpl.isTrusted(deviceId) }
+                        deviceId.value.takeIf {
+                            it != localId && trustStoreImpl.isTrusted(deviceId) && (targets == null || it in targets)
+                        }
                     }
                 },
                 sendControl = { peerId, text ->
@@ -786,6 +793,46 @@ public class DesktopEngine(
             return ptt
         }
     }
+
+    @Volatile
+    private var pttTargets: (() -> Set<String>?)? = null
+
+    override fun setPttTargets(targets: (() -> Set<String>?)?) {
+        pttTargets = targets
+    }
+
+    override fun pttTargetIds(): Set<String>? = pttTargets?.invoke()
+
+    /** Applies [trustPolicy] to sessions; null when no policy is configured. */
+    private val trustPolicyGate: com.transfer.flash.core.engine.trust.TrustPolicyGate? by lazy {
+        trustPolicy?.let { policy ->
+            com.transfer.flash.core.engine.trust.TrustPolicyGate(
+                policy = policy,
+                trustStore = trustStoreImpl,
+                ledger = DesktopPolicyTrustLedger(File(stateDir, "trust-policy.properties")),
+                grant = { peerId, name -> pairing.pairVerifiedColleague(peerId, name) },
+                onRemoved = { peerId ->
+                    pairing.reloadTrusted()
+                    scope.launch { networkImpl?.disconnect(FlashDeviceId(peerId)) }
+                },
+            )
+        }
+    }
+
+    override fun reevaluateTrust(): Set<String> = trustPolicyGate?.reevaluate().orEmpty()
+
+    private val appDataImpl: com.transfer.flash.core.engine.DefaultFlashAppData? =
+        if (!enableAppData) null else com.transfer.flash.core.engine.DefaultFlashAppData(
+            isTrusted = { peerId -> trustStoreImpl.isTrusted(FlashDeviceId(peerId)) },
+            peerFeatures = { peerId -> networkImpl?.activeSessions?.value?.get(FlashDeviceId(peerId))?.peer?.features.orEmpty() },
+            sessionKey = { peerId -> trustStoreImpl.getSessionKey(FlashDeviceId(peerId)) },
+            sendText = { peerId, text ->
+                val session = networkImpl?.activeSessions?.value?.get(FlashDeviceId(peerId)) as? WsSession
+                session != null && session.connection.sendText(text)
+            },
+        )
+
+    override val appData: com.transfer.flash.core.engine.FlashAppData? get() = appDataImpl
 
     override fun attachPtt(engine: FlashPtt) {
         synchronized(this) {
@@ -1398,6 +1445,7 @@ public class DesktopEngine(
                 buildSet {
                     addAll(setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, "pr1"))
                     if (swarmBinding != null) add("sw1")
+                    if (enableAppData) add(com.transfer.flash.core.engine.AppDataCodec.FEATURE)
                     if (bindRevocationSession != null) add(HubRevocationGossip.FEATURE)
                 }
             },
@@ -2438,6 +2486,16 @@ public class DesktopEngine(
                                 "id=${session.peerDeviceId.value} outbound=${session.isOutbound} " +
                                 "— sending pairing hello",
                         )
+                        trustPolicyGate?.let { gate ->
+                            scope.launch {
+                                val outcome = gate.onSessionUp(
+                                    peerId = session.peerDeviceId.value,
+                                    name = session.peer.friendlyName,
+                                    identityKey = session.connection.peerPublicKeyEncoded,
+                                )
+                                FlashLog.i(TAG_WS, "Trust policy peer=${session.peerDeviceId.value} outcome=$outcome")
+                            }
+                        }
                         FlashSessionCoordinator.onSessionUp(
                             peerDeviceId = session.peerDeviceId.value,
                             chatRepository = chatImpl,
@@ -2727,6 +2785,7 @@ public class DesktopEngine(
             chatRepository = chatImpl,
             transferRepository = transferImpl,
             incomingOwners = incomingOwners,
+            appDataHandler = appDataImpl?.let { impl -> { pid, t -> impl.onInboundText(pid, t) } },
             onUnreadableSecuredFrame = { peerId ->
                 val session = networkImpl?.activeSessions?.value?.get(FlashDeviceId(peerId)) as? WsSession
                 if (session != null && PairingWireCodec.FEATURE_PAIR_REVOKE in session.peer.features) {
@@ -2987,6 +3046,21 @@ public class DesktopEngine(
          */
         internal fun registerFactory() {
             FlashDesktop.registerFactory { config -> createFromConfig(config) }
+            FlashDesktop.registerIdentityDeleter { namespace -> deleteIdentityDir(namespace) }
+        }
+
+        /** The state directory for [namespace] under [base]: `identities/<hash>`; [base] itself for the default. */
+        internal fun stateDirFor(base: File, namespace: String?): File =
+            if (namespace == null) base else File(File(base, "identities"), com.transfer.flash.core.engine.FlashIdentityNamespace.hash(namespace))
+
+        private fun deleteIdentityDir(namespace: String): Boolean {
+            val dir = stateDirFor(factoryOptions?.stateDir ?: DesktopPaths.stateDir(), namespace)
+            val key = runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
+            return synchronized(liveStateDirs) {
+                val owner = liveStateDirs[key]
+                check(owner == null || owner.closed) { "Close the engine for this identityNamespace before deleting it." }
+                !dir.exists() || dir.deleteRecursively()
+            }
         }
 
         /**
@@ -2996,7 +3070,7 @@ public class DesktopEngine(
          */
         private fun createFromConfig(config: FlashConfig): DesktopEngine {
             val options = factoryOptions
-            val stateDir = options?.stateDir ?: DesktopPaths.stateDir()
+            val stateDir = stateDirFor(options?.stateDir ?: DesktopPaths.stateDir(), config.identityNamespace)
             val key = runCatching { stateDir.canonicalPath }.getOrElse { stateDir.absolutePath }
             val engine = synchronized(liveStateDirs) {
                 val owner = liveStateDirs[key]
@@ -3012,6 +3086,8 @@ public class DesktopEngine(
                     displayName = config.displayName,
                     autoAcceptIncoming = config.autoAcceptIncoming,
                     enableResume = config.enableResume,
+                    trustPolicy = config.trustPolicy,
+                    enableAppData = config.enableAppData,
                 ).also { liveStateDirs[key] = it }
             }
             try {
