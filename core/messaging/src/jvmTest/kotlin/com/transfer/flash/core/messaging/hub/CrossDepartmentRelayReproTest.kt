@@ -19,6 +19,7 @@ import com.transfer.flash.core.enterprise.HubDirectoryApi
 import com.transfer.flash.core.enterprise.HubPeerDirectory
 import com.transfer.flash.core.enterprise.HubPeerStanding
 import com.transfer.flash.core.enterprise.PeoplePage
+import com.transfer.flash.core.messaging.model.FlashHubNoticeKind
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.security.crypto.FlashCrypto
@@ -114,13 +115,26 @@ class CrossDepartmentRelayReproTest {
             sealingSignature = sealingKey.bindingSignature(crypto, id),
             hidden = hiddenFromCaller,
         )
+        fun redactedGroupMember(): EnterpriseDirectoryMember = EnterpriseDirectoryMember(
+            deviceId = id,
+            friendlyName = id,
+            department = "",
+            role = "",
+            online = false,
+            subjectPublicKey = Base64.encode(crypto.identityPublicKeyEncoded),
+            sealingPublicKey = Base64.encode(sealingKey.publicKeyEncoded),
+            sealingSignature = sealingKey.bindingSignature(crypto, id),
+            hidden = hiddenFromCaller,
+        )
     }
 
     private class ScriptedOrgDirectory(
         private val members: MutableMap<String, DeviceState>,
+        private val hubLinkedGroups: MutableMap<String, Set<String>> = mutableMapOf(),
     ) : HubDirectoryApi, DirectoryPrivacyApi {
         var departmentListingCalls: Int = 0
         var lookupPersonCalls: Int = 0
+        var lookupGroupMemberCalls: Int = 0
 
         override suspend fun fetchVisibleGroups(
             hubUrl: String,
@@ -184,6 +198,29 @@ class CrossDepartmentRelayReproTest {
             val row = members[deviceId]?.takeUnless { it.hiddenFromCaller }?.directoryMember()
             return FlashResult.Success(row)
         }
+
+        override suspend fun lookupGroupMember(
+            hubUrl: String,
+            deviceId: String,
+        ): FlashResult<EnterpriseDirectoryMember?> {
+            lookupGroupMemberCalls++
+            val target = members[deviceId] ?: return FlashResult.Success(null)
+            if (!target.hiddenFromCaller) return FlashResult.Success(target.directoryMember())
+            val inSharedHubGroup = hubLinkedGroups.values.any { deviceId in it }
+            return FlashResult.Success(if (inSharedHubGroup) target.redactedGroupMember() else null)
+        }
+
+        override suspend fun fetchGroupMembers(
+            hubUrl: String,
+            groupId: String,
+        ): FlashResult<List<EnterpriseDirectoryMember>> {
+            val ids = hubLinkedGroups[groupId].orEmpty()
+            val list = ids.mapNotNull { id ->
+                val state = members[id] ?: return@mapNotNull null
+                if (state.hiddenFromCaller) state.redactedGroupMember() else state.directoryMember()
+            }
+            return FlashResult.Success(list)
+        }
     }
 
     private class RecordingSink : HubInboundSink {
@@ -209,6 +246,10 @@ class CrossDepartmentRelayReproTest {
         pairedIdentityFingerprint: (String) -> String? = { null },
         orgStatementIdentityFingerprint: (String) -> String? = { null },
         onAutoRotated: (suspend (HubKeyRotationEvent) -> Unit)? = null,
+        groupLinked: (String) -> Boolean = { false },
+        groupE2ee: HubGroupE2eeCoordinator? = null,
+        groupMembershipProvider: suspend (String) -> Pair<Set<String>, Long>? = { null },
+        groupMemberAllowed: suspend (String, String) -> Boolean = { _, _ -> false },
     ): NodeHarness {
         val clock = object : FlashTimeSource {
             override fun nowMs(): Long = nowMs()
@@ -230,6 +271,8 @@ class CrossDepartmentRelayReproTest {
             orgStatementIdentityFingerprint = orgStatementIdentityFingerprint,
             refresh = { id -> peers.refresh(id) },
             onAutoRotated = onAutoRotated,
+            groupMemberLookup = { groupId, id -> peers.lookupGroupMember(groupId, id) },
+            groupMemberRefresh = { groupId, id -> peers.refreshGroupMember(groupId, id) },
             lookup = { id -> peers.lookup(id) },
         )
         val bridge = HubChatBridge(
@@ -240,6 +283,10 @@ class CrossDepartmentRelayReproTest {
             sealing = sealing,
             standing = { id -> peers.standing(id) },
             isPaired = isPaired,
+            groupLinked = groupLinked,
+            groupE2ee = groupE2ee,
+            groupMembershipProvider = groupMembershipProvider,
+            groupMemberAllowed = groupMemberAllowed,
             refreshPeer = { id -> peers.refresh(id) },
         )
         return NodeHarness(
@@ -580,7 +627,7 @@ class CrossDepartmentRelayReproTest {
     }
 
     @Test
-    fun r3_hiddenDepartment_standingUnknownLeavesSilentWaitAndBreaksGroupE2eeAsLegacy() = runTest {
+    fun r3_hiddenDepartment_setsNotVisibleReasonAndHandlesGroupVisibilityWithoutLegacyMisclassification() = runTest {
         var now = 1_700_000_000_000L
         val desktop = DeviceState("desktop-d", "dept-a")
         val alice = DeviceState("alice-a", "dept-a")
@@ -594,9 +641,10 @@ class CrossDepartmentRelayReproTest {
         // Verify directory is online/loaded (alice is visible in dept-a -> loadedAtMs is set).
         assertEquals(HubPeerStanding.MEMBER, d.peers.standing(alice.id))
 
-        // 1:1 path: P is hidden -> standing UNKNOWN -> canSignal/canCarry false with NO waiting reason (silent wait).
+        // 1:1 path: P is hidden -> standing UNKNOWN -> canSignal/canCarry false and waiting is NOT_VISIBLE (never silent).
         assertEquals(HubPeerStanding.UNKNOWN, d.peers.standing(phone.id))
         assertFalse(d.bridge.canSignal(phone.id))
+        assertEquals(HubWaitReason.NOT_VISIBLE, d.bridge.waiting.value[phone.id])
         assertFalse(d.bridge.canCarry(phone.id))
         assertFalse(
             d.bridge.sendDirect(
@@ -607,36 +655,73 @@ class CrossDepartmentRelayReproTest {
             ),
         )
         assertTrue(d.relay.sent.isEmpty())
-        assertNull(d.bridge.waiting.value[phone.id], "canCarry returns before setting any HubWaitReason")
-        assertNull(
-            HubNoticeMath.notice(
-                conversationId = phone.id,
-                isGroup = false,
-                groupLinkedToHub = false,
-                contentViaHub = false,
-                peerName = "Phone",
-                peerOnline = false,
-                waiting = d.bridge.waiting.value[phone.id],
-                changedKey = null,
-            ),
-            "no user-facing banner is shown for a hidden/not-visible peer",
+        assertEquals(HubWaitReason.NOT_VISIBLE, d.bridge.waiting.value[phone.id])
+        val notice = HubNoticeMath.notice(
+            conversationId = phone.id,
+            isGroup = false,
+            groupLinkedToHub = false,
+            contentViaHub = false,
+            peerName = "Phone",
+            peerOnline = false,
+            waiting = d.bridge.waiting.value[phone.id],
+            changedKey = null,
         )
+        assertEquals(FlashHubNoticeKind.PEER_NOT_VISIBLE, notice?.kind)
 
-        // Group path corollary (ERROR-1096): DirectoryHubSealing reports NOT_PUBLISHED for invisible member,
-        // causing HubGroupE2eeCoordinator to report LEGACY_MEMBERS_PRESENT.
-        assertEquals(HubSealingStatus.NOT_PUBLISHED, d.sealing.statusFor(phone.id))
+        // Group path (ERROR-1096): when a member has no visible group-directory key either,
+        // DirectoryHubSealing reports NOT_VISIBLE (never NOT_PUBLISHED), and HubGroupE2eeCoordinator
+        // reports NOT_VISIBLE (never LEGACY_MEMBERS_PRESENT) while still allowing sends to visible members.
+        assertEquals(HubSealingStatus.NOT_VISIBLE, d.sealing.statusFor(phone.id))
         val groupCoordinator = HubGroupE2eeCoordinator(desktop.id, desktop.crypto, MemoryHubGroupEpochKeyStore())
-        val groupState = groupCoordinator.evaluateGroup(
+        val groupBridge = buildNode(
+            desktop,
+            serverDir,
+            nowMs = { now },
+            groupLinked = { it == "g-cross" },
+            groupE2ee = groupCoordinator,
+            groupMembershipProvider = { if (it == "g-cross") setOf(desktop.id, alice.id, phone.id) to 1L else null },
+            groupMemberAllowed = { gid, id -> gid == "g-cross" && id in setOf(desktop.id, alice.id, phone.id) },
+        )
+        val groupStateWithoutSharedHubGrant = groupCoordinator.evaluateGroup(
             groupId = "g-cross",
             activeMembers = setOf(desktop.id, alice.id, phone.id),
-            sealing = d.sealing,
+            sealing = groupBridge.sealing,
         )
-        assertEquals(GroupE2eeCompatStatus.LEGACY_MEMBERS_PRESENT, groupState.status)
-        assertEquals(listOf(phone.id), groupState.legacyMembers)
+        assertEquals(GroupE2eeCompatStatus.NOT_VISIBLE, groupStateWithoutSharedHubGrant.status)
+        assertEquals(listOf(phone.id), groupStateWithoutSharedHubGrant.notVisibleMembers)
+        assertTrue(groupStateWithoutSharedHubGrant.legacyMembers.isEmpty())
+        assertTrue(groupStateWithoutSharedHubGrant.canSendEncrypted)
+        assertTrue(groupStateWithoutSharedHubGrant.userDisclosure().contains("1 member can't be reached through the Hub"))
+        val grpFrame = GroupWireFrame.Message("g-cross", "gm-r3", desktop.id, "Desktop", now, "team update")
+        assertTrue(groupBridge.bridge.sendGroup(alice.id, "gm-r3", now, grpFrame), "visible member alice still receives")
+        assertFalse(groupBridge.bridge.sendGroup(phone.id, "gm-r3", now, grpFrame), "not-visible phone is skipped")
+
+        // Q2b: when the server's group-aware /members?deviceId= route returns the redacted key for a shared hub group,
+        // groupMemberStatusFor resolves AVAILABLE while 1:1 standing remains UNKNOWN / NOT_VISIBLE.
+        val q2bDir = ScriptedOrgDirectory(
+            mutableMapOf(desktop.id to desktop, alice.id to alice, phone.id to phone),
+            hubLinkedGroups = mutableMapOf("g-cross" to setOf(desktop.id, alice.id, phone.id)),
+        )
+        val q2bNode = buildNode(
+            desktop,
+            q2bDir,
+            nowMs = { now },
+            groupLinked = { it == "g-cross" },
+            groupE2ee = HubGroupE2eeCoordinator(desktop.id, desktop.crypto, MemoryHubGroupEpochKeyStore()),
+            groupMembershipProvider = { if (it == "g-cross") setOf(desktop.id, alice.id, phone.id) to 1L else null },
+            groupMemberAllowed = { gid, id -> gid == "g-cross" && id in setOf(desktop.id, alice.id, phone.id) },
+        )
+        assertEquals(HubSealingStatus.AVAILABLE, q2bNode.sealing.groupMemberStatusFor("g-cross", phone.id))
+        assertEquals(GroupE2eeCompatStatus.ENCRYPTED, q2bNode.bridge.evaluateGroupE2ee("g-cross")?.status)
+        assertTrue(q2bNode.bridge.canCarry(phone.id, group = true, groupId = "g-cross"))
+        assertTrue(q2bNode.bridge.sendGroup(phone.id, "gm-q2b", now, grpFrame))
+        assertEquals(HubPeerStanding.UNKNOWN, q2bNode.peers.standing(phone.id))
+        assertFalse(q2bNode.bridge.canCarry(phone.id))
+        assertEquals(HubWaitReason.NOT_VISIBLE, q2bNode.bridge.waiting.value[phone.id])
     }
 
     @Test
-    fun r3_hiddenDepartment_preservesStaleWaitingReasonWhenPeerBecomesUnknown() = runTest {
+    fun r3_hiddenDepartment_updatesStaleWaitingReasonToNotVisibleWhenPeerBecomesUnknown() = runTest {
         var now = 1_700_000_000_000L
         val desktop = DeviceState("desktop-d", "dept-a")
         val phone = DeviceState("phone-p", "dept-a")
@@ -651,12 +736,12 @@ class CrossDepartmentRelayReproTest {
         assertEquals(HubWaitReason.KEY_CHANGED, d.bridge.waiting.value[phone.id])
 
         // Now P moves to a hidden department and cache expires -> standing becomes UNKNOWN.
-        // canCarry exits on !canSignal(phone.id) without updating waiting[phone.id], leaving the old reason.
+        // Phase 4 replaces the stale waiting reason with HubWaitReason.NOT_VISIBLE.
         phone.hiddenFromCaller = true
         now += HubPeerDirectory.DEFAULT_TTL_MS + 1L
         assertEquals(HubPeerStanding.UNKNOWN, d.peers.standing(phone.id))
         assertFalse(d.bridge.canCarry(phone.id))
-        assertEquals(HubWaitReason.KEY_CHANGED, d.bridge.waiting.value[phone.id])
+        assertEquals(HubWaitReason.NOT_VISIBLE, d.bridge.waiting.value[phone.id])
     }
 
     @Test

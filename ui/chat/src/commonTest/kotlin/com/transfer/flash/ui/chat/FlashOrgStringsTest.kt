@@ -97,6 +97,13 @@ class FlashOrgStringsTest {
             FlashOrgStrings.ORG_GROUP_UNSEALED,
             "org_group_unsealed must match Plan B §9 verbatim",
         )
+        assertEquals(
+            "This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments.",
+            FlashOrgStrings.HUB_PEER_NOT_VISIBLE_BODY,
+            "hub_peer_not_visible_body must match CROSS-DEPARTMENT-RELAY-FIX §2.5 verbatim",
+        )
+        assertEquals("1 member can't be reached through the Hub", FlashOrgStrings.groupMembersNotVisibleText(1))
+        assertEquals("3 members can't be reached through the Hub", FlashOrgStrings.groupMembersNotVisibleText(3))
     }
 
     @Test

@@ -32,7 +32,8 @@ import kotlin.concurrent.Volatile
  * is remembered even while the directory cannot be read, so a missing answer never downgrades to a plain message.
  *
  * Until a colleague publishes a key ([EnterpriseDirectoryMember.sealingPublicKey] is null) the status is
- * [HubSealingStatus.NOT_PUBLISHED] and the bridge follows the user's content-via-hub choice.
+ * [HubSealingStatus.NOT_PUBLISHED] and the bridge follows the user's content-via-hub choice. When the directory
+ * lookup finds no visible record at all (`null`), the status is [HubSealingStatus.NOT_VISIBLE] (D6/D7, ERROR-1096).
  *
  * @param ownKey this device's own sealing key for opening messages (loaded from the key store on demand); null when
  *   the device has none yet.
@@ -46,6 +47,9 @@ import kotlin.concurrent.Volatile
  * @param refresh targeted single-peer refresh invoked before reporting [HubSealingStatus.KEY_CHANGED] (D2a) or on an
  *   envelope open failure (D2b). Defaults to [lookup] when null.
  * @param onAutoRotated optional callback invoked once per auto-accepted sealing key rotation (D3).
+ * @param groupMemberLookup group-aware member lookup (`/api/v1/directory/members?deviceId=` / `?groupId=`) for
+ *   hub-linked groups (Q2b, ERROR-1096) so hidden-department group mates still resolve their sealing and identity keys.
+ * @param groupMemberRefresh targeted refresh for a group member when [groupMemberLookup] misses or suspects a key change.
  * @param lookup the directory entry of a device (cached by the caller).
  */
 @FlashInternalApi
@@ -58,6 +62,8 @@ public class DirectoryHubSealing(
     private val orgStatementIdentityFingerprint: (deviceId: String) -> String? = { null },
     private val refresh: (suspend (deviceId: String) -> EnterpriseDirectoryMember?)? = null,
     private val onAutoRotated: (suspend (HubKeyRotationEvent) -> Unit)? = null,
+    private val groupMemberLookup: (suspend (groupId: String, deviceId: String) -> EnterpriseDirectoryMember?)? = null,
+    private val groupMemberRefresh: (suspend (groupId: String, deviceId: String) -> EnterpriseDirectoryMember?)? = null,
     private val lookup: suspend (deviceId: String) -> EnterpriseDirectoryMember?,
 ) : HubSealingPort {
 
@@ -150,7 +156,10 @@ public class DirectoryHubSealing(
             val verdict = pinStore.check(deviceId, servedFp)
             return if (verdict == HubKeyVerdict.CHANGED) HubSealingStatus.KEY_CHANGED else HubSealingStatus.AVAILABLE
         }
-        // Even when the directory gave nothing now, a change that was never confirmed keeps holding.
+        if (member == null) {
+            return if (hasPendingKeyChange(deviceId)) HubSealingStatus.KEY_CHANGED else HubSealingStatus.NOT_VISIBLE
+        }
+        // Even when the directory gave a member row without a sealing key, a pending key change keeps holding.
         return if (hasPendingKeyChange(deviceId)) HubSealingStatus.KEY_CHANGED else HubSealingStatus.NOT_PUBLISHED
     }
 
@@ -201,8 +210,41 @@ public class DirectoryHubSealing(
         return sealingStatus(deviceId, member, identity, key) to key
     }
 
+    private suspend fun resolveGroupMemberStatusAndKey(groupId: String, deviceId: String): Pair<HubSealingStatus, ByteArray?> {
+        val primary = lookup(deviceId)
+        val member = primary ?: groupMemberLookup?.invoke(groupId, deviceId)
+        if (member != null) {
+            val identity = member.identityKey()
+            if (identityMismatch(deviceId, identity)) return HubSealingStatus.IDENTITY_MISMATCH to null
+            val key = verifiedSealingKey(deviceId, member, identity)
+            if (isSuspectedKeyChange(deviceId, key)) {
+                val refreshedMember = groupMemberRefresh?.invoke(groupId, deviceId) ?: effectiveRefresh(deviceId)
+                val refreshedIdentity = refreshedMember?.identityKey()
+                if (identityMismatch(deviceId, refreshedIdentity)) return HubSealingStatus.IDENTITY_MISMATCH to null
+                val refreshedKey = verifiedSealingKey(deviceId, refreshedMember, refreshedIdentity)
+                return sealingStatus(deviceId, refreshedMember, refreshedIdentity, refreshedKey) to refreshedKey
+            }
+            return sealingStatus(deviceId, member, identity, key) to key
+        }
+        if (hasPendingKeyChange(deviceId)) {
+            return HubSealingStatus.KEY_CHANGED to null
+        }
+        val refreshedMember = when {
+            groupMemberRefresh != null -> groupMemberRefresh.invoke(groupId, deviceId)
+            refresh != null -> refresh.invoke(deviceId)
+            else -> null
+        } ?: return HubSealingStatus.NOT_VISIBLE to null
+        val refreshedIdentity = refreshedMember.identityKey()
+        if (identityMismatch(deviceId, refreshedIdentity)) return HubSealingStatus.IDENTITY_MISMATCH to null
+        val refreshedKey = verifiedSealingKey(deviceId, refreshedMember, refreshedIdentity)
+        return sealingStatus(deviceId, refreshedMember, refreshedIdentity, refreshedKey) to refreshedKey
+    }
+
     override suspend fun statusFor(recipientDeviceId: String): HubSealingStatus =
         resolveStatusAndKey(recipientDeviceId).first
+
+    override suspend fun groupMemberStatusFor(groupId: String, recipientDeviceId: String): HubSealingStatus =
+        resolveGroupMemberStatusAndKey(groupId, recipientDeviceId).first
 
     override val pendingKeyChanges: StateFlow<Map<String, HubSealingPin>>
         get() = pins?.blocked ?: super.pendingKeyChanges
@@ -226,9 +268,23 @@ public class DirectoryHubSealing(
         return HubSealing.seal(crypto, localDeviceId, recipientDeviceId, recipient, msgId, sentAt, innerType, body)
     }
 
+    override suspend fun sealForGroupMember(
+        groupId: String,
+        recipientDeviceId: String,
+        msgId: String,
+        sentAt: Long,
+        innerType: String,
+        body: String,
+    ): String? {
+        val (status, recipient) = resolveGroupMemberStatusAndKey(groupId, recipientDeviceId)
+        if (status != HubSealingStatus.AVAILABLE || recipient == null) return null
+        return HubSealing.seal(crypto, localDeviceId, recipientDeviceId, recipient, msgId, sentAt, innerType, body)
+    }
+
     override suspend fun open(senderDeviceId: String, msgId: String, sentAt: Long, payload: String): UnsealedPayload? {
         val key = ownKey() ?: return null
         val sender = identityPublicKeyEncoded(senderDeviceId)
+            ?: groupMemberLookup?.invoke("", senderDeviceId)?.identityKey()?.takeUnless { identityMismatch(senderDeviceId, it) }
         if (sender != null) {
             val opened = HubSealing.open(key, sender, senderDeviceId, localDeviceId, msgId, sentAt, payload)
             if (opened != null) return opened
@@ -236,6 +292,7 @@ public class DirectoryHubSealing(
         // D2(b): open failed (missing or stale sender identity). Trigger one targeted refresh (rate-limited by
         // D1's per-id interval) and retry once if a different verified identity arrived.
         val refreshedMember = effectiveRefresh(senderDeviceId)
+            ?: groupMemberRefresh?.invoke("", senderDeviceId)
         val refreshedSender = refreshedMember?.identityKey()?.takeUnless { identityMismatch(senderDeviceId, it) }
             ?: return null
         if (sender != null && refreshedSender.contentEquals(sender)) return null
@@ -248,6 +305,15 @@ public class DirectoryHubSealing(
     override suspend fun identityPublicKeyEncoded(deviceId: String): ByteArray? {
         val identity = lookup(deviceId)?.identityKey()
         return identity?.takeUnless { identityMismatch(deviceId, it) }
+    }
+
+    override suspend fun groupMemberIdentityPublicKeyEncoded(groupId: String, deviceId: String): ByteArray? {
+        val member = lookup(deviceId) ?: groupMemberLookup?.invoke(groupId, deviceId)
+        val identity = member?.identityKey()
+        if (identity != null) return identity.takeUnless { identityMismatch(deviceId, it) }
+        val refreshed = groupMemberRefresh?.invoke(groupId, deviceId)
+            ?: refresh?.invoke(deviceId)
+        return refreshed?.identityKey()?.takeUnless { identityMismatch(deviceId, it) }
     }
 }
 

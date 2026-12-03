@@ -674,6 +674,12 @@ public enum class FlashHubNoticeKind {
 
     /** The hub's directory contradicts the key saved when this device paired with the colleague directly (ADR-164b). */
     IDENTITY_MISMATCH,
+
+    /** The colleague is not visible in the organisation directory (e.g. hidden or closed department, D6/D7). */
+    PEER_NOT_VISIBLE,
+
+    /** Some members of a hub-linked group cannot be reached through the Hub while others still receive (ERROR-1096). */
+    GROUP_PARTIAL_NOT_VISIBLE,
 }
 
 /**
@@ -689,6 +695,8 @@ public data class FlashHubNoticeUi(
     val oldCode: String? = null,
     /** Full fingerprint of the key displayed as [newCode], for exact confirmation. */
     val pendingFingerprint: String? = null,
+    /** Number of group members that cannot be reached through the Hub (only for [FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE]). */
+    val notVisibleCount: Int = 0,
 )
 
 /**

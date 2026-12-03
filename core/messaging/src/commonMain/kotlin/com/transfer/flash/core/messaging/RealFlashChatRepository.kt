@@ -894,7 +894,7 @@ public class RealFlashChatRepository(
         if (lan) return@GroupTransportSink true
         val chatLevel = frame is GroupWireFrame.Message || frame is GroupWireFrame.Receipt ||
             frame is GroupWireFrame.Read || frame is GroupWireFrame.DeleteForEveryone
-        if (!chatLevel || !canRouteGroupViaHub(frame.groupId) || !hubBridge.canCarry(target, group = true)) {
+        if (!chatLevel || !canRouteGroupViaHub(frame.groupId) || !hubBridge.canCarry(target, group = true, groupId = frame.groupId)) {
             return@GroupTransportSink false
         }
         hubBridge.sendGroup(target, hubGroupFrameId(frame), timeSource.nowMs(), frame)
@@ -1345,6 +1345,7 @@ public class RealFlashChatRepository(
             changedKey = inputs.changed[conversationId],
             groupE2eeEnabled = hubGroupE2ee != null,
             groupE2eeStatus = inputs.groupE2ee[conversationId]?.status,
+            groupNotVisibleCount = inputs.groupE2ee[conversationId]?.notVisibleMembers?.size ?: 0,
         )
     }
 
@@ -8873,12 +8874,12 @@ public class RealFlashChatRepository(
         if (isRevokedForHubGroup(frame.groupId, memberId)) return false
         val lanOk = lan.send(memberId, frame)
         if (bridge == null || !linked || !canRouteGroupViaHub(frame.groupId)) return lanOk
-        if (!lanOk) return bridge.canCarry(memberId, group = true) && bridge.sendGroup(memberId, messageId, sentAt, frame)
+        if (!lanOk) return bridge.canCarry(memberId, group = true, groupId = frame.groupId) && bridge.sendGroup(memberId, messageId, sentAt, frame)
         scheduleHubFallback("$messageId|$memberId", pending = {
             groupDeliveryDao?.pendingForMessage(messageId)?.any { it.memberId == memberId } == true
         }) {
             if (!isRevokedForHubGroup(frame.groupId, memberId) && canRouteGroupViaHub(frame.groupId) &&
-                bridge.canCarry(memberId, group = true) && !bridge.isHubAccepted(messageId)
+                bridge.canCarry(memberId, group = true, groupId = frame.groupId) && !bridge.isHubAccepted(messageId)
             ) bridge.sendGroup(memberId, messageId, sentAt, frame)
         }
         return true
@@ -8911,9 +8912,14 @@ public class RealFlashChatRepository(
             "message" to FlashProbe.short(event.id),
             "kind" to event.kind.name,
         )
-        bridge.onAck(event, peerNameResolver(recipient))
+        val shouldRetryOnce = bridge.onAckAndCheckRetry(event, peerNameResolver(recipient))
         if (message == null || !event.kind.isFailure) return
         if (conversationDao.get(message.conversationId)?.isGroup == true) return
+        if (shouldRetryOnce && recipient.isNotBlank()) {
+            outboxDao.makePendingDueForPeer(recipient, localDeviceId, timeSource.nowMs())
+            notifyOutboxDrain()
+            return
+        }
         messageDao.updateStatusIfUnacknowledged(event.id, "FAILED")
         outboxDao.delete(event.id)
     }

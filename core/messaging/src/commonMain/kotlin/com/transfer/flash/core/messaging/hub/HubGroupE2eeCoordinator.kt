@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 public enum class GroupE2eeCompatStatus {
     ENCRYPTED,
     LEGACY_MEMBERS_PRESENT,
+    NOT_VISIBLE,
     BLOCKED_KEY_CHANGED,
     BLOCKED_IDENTITY_MISMATCH,
     NOT_ENROLLED_OR_UNAVAILABLE,
@@ -34,8 +35,11 @@ public data class GroupE2eeGroupState(
     public val activeMembers: Set<String>,
     public val legacyMembers: List<String> = emptyList(),
     public val blockedMembers: List<String> = emptyList(),
+    public val notVisibleMembers: List<String> = emptyList(),
 ) {
-    public val canSendEncrypted: Boolean get() = status == GroupE2eeCompatStatus.ENCRYPTED
+    public val canSendEncrypted: Boolean
+        get() = status == GroupE2eeCompatStatus.ENCRYPTED ||
+            (status == GroupE2eeCompatStatus.NOT_VISIBLE && activeMembers.size > notVisibleMembers.size + 1)
 
     public fun userDisclosure(isEncryptedEnforced: Boolean = true): String = when (status) {
         GroupE2eeCompatStatus.ENCRYPTED ->
@@ -44,6 +48,11 @@ public data class GroupE2eeGroupState(
             "End-to-end encryption paused (fail-closed): ${legacyMembers.size} active member(s) have not published encryption keys yet (older app or offline sync). Hub sending is held rather than falling back to readable text."
         } else {
             "Confidentiality disclosure: This group is in legacy unencrypted mode because ${legacyMembers.size} member(s) lack encryption keys."
+        }
+        GroupE2eeCompatStatus.NOT_VISIBLE -> {
+            val count = notVisibleMembers.size.coerceAtLeast(1)
+            val noun = if (count == 1) "member" else "members"
+            "$count $noun can't be reached through the Hub. Other members still receive end-to-end encrypted messages."
         }
         GroupE2eeCompatStatus.BLOCKED_KEY_CHANGED ->
             "End-to-end encryption paused: a group member's encryption key changed and needs confirmation before sending through the Hub."
@@ -63,6 +72,11 @@ public sealed interface GroupSealResult {
         public val epochKey: GroupEpochKey,
         public val sealedEnvelope: String,
         public val keyDistForRecipient: GroupKeyDistPayload?,
+        public val state: GroupE2eeGroupState = GroupE2eeGroupState(
+            status = GroupE2eeCompatStatus.ENCRYPTED,
+            currentEpoch = epochKey.epoch,
+            activeMembers = epochKey.memberDeviceIds,
+        ),
     ) : GroupSealResult
 
     public data class Blocked(
@@ -143,12 +157,14 @@ public class HubGroupE2eeCoordinator(
             )
         }
         val legacy = ArrayList<String>()
+        val notVisible = ArrayList<String>()
         val keyChanged = ArrayList<String>()
         val identityMismatch = ArrayList<String>()
         for (member in remoteMembers) {
-            when (sealing.statusFor(member)) {
+            when (sealing.groupMemberStatusFor(groupId, member)) {
                 HubSealingStatus.AVAILABLE -> Unit
                 HubSealingStatus.NOT_PUBLISHED -> legacy += member
+                HubSealingStatus.NOT_VISIBLE -> notVisible += member
                 HubSealingStatus.KEY_CHANGED -> keyChanged += member
                 HubSealingStatus.IDENTITY_MISMATCH -> identityMismatch += member
             }
@@ -171,6 +187,12 @@ public class HubGroupE2eeCoordinator(
                 currentEpoch = currentEpoch,
                 activeMembers = activeMembers,
                 legacyMembers = legacy,
+            )
+            notVisible.isNotEmpty() -> GroupE2eeGroupState(
+                status = GroupE2eeCompatStatus.NOT_VISIBLE,
+                currentEpoch = currentEpoch,
+                activeMembers = activeMembers,
+                notVisibleMembers = notVisible,
             )
             else -> GroupE2eeGroupState(
                 status = GroupE2eeCompatStatus.ENCRYPTED,
@@ -230,6 +252,9 @@ public class HubGroupE2eeCoordinator(
         sealing: HubSealingPort?,
     ): GroupSealResult {
         val state = evaluateGroup(groupId, activeMembers, sealing)
+        if (recipientDeviceId in state.notVisibleMembers) {
+            return GroupSealResult.Blocked(state, "member not visible through the Hub")
+        }
         if (!state.canSendEncrypted) {
             return GroupSealResult.Blocked(state, "group E2EE cannot send (${state.status})")
         }
@@ -299,7 +324,7 @@ public class HubGroupE2eeCoordinator(
                     createdAtMs = canonical.createdAtMs,
                 )
             }
-            GroupSealResult.Ready(canonical, sealed, keyDist)
+            GroupSealResult.Ready(canonical, sealed, keyDist, state.copy(currentEpoch = canonical.epoch))
         }
     }
 
@@ -426,7 +451,7 @@ public class HubGroupE2eeCoordinator(
         if (senderDeviceId !in key.memberDeviceIds || localDeviceId !in key.memberDeviceIds) {
             return GroupOpenResult.Rejected("member excluded from epoch ${meta.epoch}")
         }
-        val senderIdentity = sealing?.identityPublicKeyEncoded(senderDeviceId)
+        val senderIdentity = sealing?.groupMemberIdentityPublicKeyEncoded(expectedGroupId, senderDeviceId)
             ?: return GroupOpenResult.RetryUnavailableIdentity
 
         val opened = GroupRelaySealing.open(

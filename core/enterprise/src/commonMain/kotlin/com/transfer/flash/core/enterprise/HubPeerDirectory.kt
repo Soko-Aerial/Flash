@@ -48,6 +48,8 @@ public class HubPeerDirectory(
     private var loadedAtMs: Long = Long.MIN_VALUE
     private var lastAttemptMs: Long = Long.MIN_VALUE
     private var lastPeerRefreshMs: Map<String, Long> = emptyMap()
+    private var groupMembers: Map<String, Pair<EnterpriseDirectoryMember, Long>> = emptyMap()
+    private var lastGroupPeerRefreshMs: Map<String, Long> = emptyMap()
 
     /** The member entry for [deviceId], reading the directory when the cache is stale or does not know the id. */
     public suspend fun lookup(deviceId: String): EnterpriseDirectoryMember? = lock.withLock {
@@ -146,12 +148,117 @@ public class HubPeerDirectory(
         }
     }
 
+    /**
+     * Group-aware member lookup for hub-linked groups (Q2b, ERROR-1096).
+     *
+     * Resolves via `GET /api/v1/directory/members?deviceId=<deviceId>` (or `?groupId=<groupId>`) so a member
+     * in a hidden, closed department who shares a hub-linked group still resolves their sealing and identity
+     * keys. Cached separately from [members] so 1:1 [standing] and [lookup] stay closed for hidden departments.
+     */
+    public suspend fun lookupGroupMember(groupId: String, deviceId: String): EnterpriseDirectoryMember? {
+        if (deviceId.isBlank()) return null
+        lock.withLock {
+            val now = clock()
+            val freshDirect = loadedAtMs != Long.MIN_VALUE && now - loadedAtMs < ttlMs
+            if (freshDirect) {
+                members[deviceId]?.let { if (it.sealingPublicKey != null) return it }
+            }
+            groupMembers[deviceId]?.let { (cached, cachedAt) ->
+                if (now - cachedAt < ttlMs) return cached
+            }
+        }
+        return refreshGroupMember(groupId, deviceId)
+    }
+
+    /**
+     * Targeted refresh for a group member's sealing/identity key record via `/api/v1/directory/members?deviceId=`
+     * (falling back to `?groupId=` when [groupId] is non-blank), enforcing the per-id [minPeerRefreshMs] interval.
+     * Never writes to [members] so 1:1 [standing] stays isolated.
+     */
+    public suspend fun refreshGroupMember(groupId: String, deviceId: String): EnterpriseDirectoryMember? {
+        if (deviceId.isBlank()) return null
+        val url: String
+        val existing: EnterpriseDirectoryMember?
+        lock.withLock {
+            existing = groupMembers[deviceId]?.first ?: members[deviceId]
+            val now = clock()
+            val last = lastGroupPeerRefreshMs[deviceId]
+            if (last != null && now - last in 0 until minPeerRefreshMs) {
+                return existing
+            }
+            val currentUrl = hubUrl() ?: return existing
+            lastGroupPeerRefreshMs = lastGroupPeerRefreshMs + (deviceId to now)
+            url = currentUrl
+        }
+
+        val byDeviceResult = try {
+            directory.lookupGroupMember(url, deviceId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return existing
+        }
+
+        when (byDeviceResult) {
+            is FlashResult.Success -> {
+                val hit = byDeviceResult.value
+                if (hit != null) {
+                    return lock.withLock {
+                        groupMembers = groupMembers + (deviceId to (hit to clock()))
+                        hit
+                    }
+                }
+            }
+            is FlashResult.Failure -> return existing
+        }
+
+        if (groupId.isNotBlank()) {
+            val byGroupResult = try {
+                directory.fetchGroupMembers(url, groupId)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return existing
+            }
+            when (byGroupResult) {
+                is FlashResult.Success -> {
+                    val list = byGroupResult.value
+                    return lock.withLock {
+                        val now = clock()
+                        if (list.isNotEmpty()) {
+                            val updated = LinkedHashMap(groupMembers)
+                            for (m in list) {
+                                updated[m.deviceId] = m to now
+                            }
+                            if (list.none { it.deviceId == deviceId }) {
+                                updated.remove(deviceId)
+                            }
+                            groupMembers = updated
+                            list.firstOrNull { it.deviceId == deviceId }
+                        } else {
+                            groupMembers = groupMembers - deviceId
+                            null
+                        }
+                    }
+                }
+                is FlashResult.Failure -> return existing
+            }
+        }
+
+        return lock.withLock {
+            groupMembers = groupMembers - deviceId
+            null
+        }
+    }
+
     /** Drops the cache (after enrol, unenrol or a revocation) so the next lookup reads the directory again. */
     public suspend fun invalidate(): Unit = lock.withLock {
         members = emptyMap()
         loadedAtMs = Long.MIN_VALUE
         lastAttemptMs = Long.MIN_VALUE
         lastPeerRefreshMs = emptyMap()
+        groupMembers = emptyMap()
+        lastGroupPeerRefreshMs = emptyMap()
     }
 
     private suspend fun refreshLocked(now: Long) {

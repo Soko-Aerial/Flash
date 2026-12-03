@@ -30,4 +30,8 @@
     <string name="org_readonly">You are no longer part of this organisation. Your old messages stay here.</string>
     <string name="org_waiting_sync">Waiting for your next company sync.</string>
     <string name="org_group_unsealed">Group messages sent through your company\'s server can be read by it. Messages sent directly between phones are encrypted.</string>
+    <string name="hub_peer_not_visible_title">Colleague not reachable through the Hub</string>
+    <string name="hub_peer_not_visible_body">This colleague can\'t be reached through the Hub. Their department may be hidden or closed to other departments.</string>
+    <string name="hub_group_members_not_visible_one">%d member can\'t be reached through the Hub</string>
+    <string name="hub_group_members_not_visible_other">%d members can\'t be reached through the Hub</string>
 </resources>

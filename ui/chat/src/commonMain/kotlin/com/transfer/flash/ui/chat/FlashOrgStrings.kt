@@ -22,6 +22,21 @@ public object FlashOrgStrings {
     public const val ORG_READONLY: String = "You are no longer part of this organisation. Your old messages stay here."
     public const val ORG_WAITING_SYNC: String = "Waiting for your next company sync."
     public const val ORG_GROUP_UNSEALED: String = "Group messages sent through your company's server can be read by it. Messages sent directly between phones are encrypted."
+    public const val HUB_PEER_NOT_VISIBLE_TITLE: String = "Colleague not reachable through the Hub"
+    public const val HUB_PEER_NOT_VISIBLE_BODY: String =
+        "This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments."
+    public const val HUB_GROUP_MEMBERS_NOT_VISIBLE_ONE: String = "%d member can't be reached through the Hub"
+    public const val HUB_GROUP_MEMBERS_NOT_VISIBLE_OTHER: String = "%d members can't be reached through the Hub"
+
+    /** Returns the formatted partial-reachability label for a Hub-linked group (ERROR-1096). */
+    public fun groupMembersNotVisibleText(count: Int): String {
+        val safeCount = count.coerceAtLeast(1)
+        return if (safeCount == 1) {
+            "1 member can't be reached through the Hub"
+        } else {
+            "$safeCount members can't be reached through the Hub"
+        }
+    }
 
     /** Returns the formatted chip label for an organisation peer. */
     public fun chipText(orgName: String?): String {

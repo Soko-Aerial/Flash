@@ -1675,6 +1675,8 @@ public class DesktopEngine(
                 },
                 orgStatementIdentityFingerprint = { id -> orgPeerResolver.resolve(id)?.keyFingerprint },
                 refresh = { hub.peers.refresh(it) },
+                groupMemberLookup = { groupId, deviceId -> hub.peers.lookupGroupMember(groupId, deviceId) },
+                groupMemberRefresh = { groupId, deviceId -> hub.peers.refreshGroupMember(groupId, deviceId) },
                 lookup = { hub.peers.lookup(it) },
             )
             val hubGroupE2ee = com.transfer.flash.core.messaging.hub.HubGroupE2eeCoordinator(

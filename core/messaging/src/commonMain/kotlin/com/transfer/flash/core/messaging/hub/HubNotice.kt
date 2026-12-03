@@ -42,15 +42,25 @@ public object HubNoticeMath {
         changedKey: HubSealingPin?,
         groupE2eeEnabled: Boolean = false,
         groupE2eeStatus: GroupE2eeCompatStatus? = null,
+        groupNotVisibleCount: Int = 0,
     ): FlashHubNoticeUi? {
         if (isGroup) {
             if (!groupLinkedToHub) return null
             if (groupE2eeEnabled) {
+                if (groupE2eeStatus == GroupE2eeCompatStatus.NOT_VISIBLE) {
+                    return FlashHubNoticeUi(
+                        kind = FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE,
+                        peerId = conversationId,
+                        peerName = "",
+                        notVisibleCount = groupNotVisibleCount.coerceAtLeast(1),
+                    )
+                }
                 val kind = when (groupE2eeStatus) {
                     GroupE2eeCompatStatus.LEGACY_MEMBERS_PRESENT,
                     GroupE2eeCompatStatus.BLOCKED_KEY_CHANGED,
                     GroupE2eeCompatStatus.BLOCKED_IDENTITY_MISMATCH,
                     -> FlashHubNoticeKind.GROUP_E2EE_BLOCKED
+                    GroupE2eeCompatStatus.NOT_VISIBLE -> FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE
                     GroupE2eeCompatStatus.ENCRYPTED,
                     GroupE2eeCompatStatus.NOT_ENROLLED_OR_UNAVAILABLE,
                     null -> FlashHubNoticeKind.GROUP_ENCRYPTED
@@ -76,6 +86,7 @@ public object HubNoticeMath {
             HubWaitReason.NEEDS_UPDATE -> FlashHubNoticeUi(FlashHubNoticeKind.PEER_NEEDS_UPDATE, conversationId, peerName)
             HubWaitReason.SWITCHED_OFF -> FlashHubNoticeUi(FlashHubNoticeKind.HUB_SWITCHED_OFF, conversationId, peerName)
             HubWaitReason.IDENTITY_MISMATCH -> FlashHubNoticeUi(FlashHubNoticeKind.IDENTITY_MISMATCH, conversationId, peerName)
+            HubWaitReason.NOT_VISIBLE -> FlashHubNoticeUi(FlashHubNoticeKind.PEER_NOT_VISIBLE, conversationId, peerName)
             HubWaitReason.KEY_CHANGED, null -> null
         }
     }

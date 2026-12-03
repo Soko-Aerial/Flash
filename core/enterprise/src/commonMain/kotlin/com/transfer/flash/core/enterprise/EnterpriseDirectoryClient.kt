@@ -197,6 +197,21 @@ public interface HubDirectoryApi {
     /** Fetches organization group policy flags from `GET /api/v1/hub`. */
     public suspend fun fetchHubGroupPolicy(hubUrl: String): FlashResult<HubGroupPolicy> =
         FlashResult.Success(HubGroupPolicy())
+
+    /**
+     * Looks up a single member's sealing/identity key record via `GET /api/v1/directory/members?deviceId=<deviceId>`,
+     * which succeeds for hidden-department peers who share a hub-linked group with the caller (Q2b, ERROR-1096).
+     * Returns null on 404 (not visible or no shared hub-linked group).
+     */
+    public suspend fun lookupGroupMember(hubUrl: String, deviceId: String): FlashResult<EnterpriseDirectoryMember?> =
+        FlashResult.Success(null)
+
+    /**
+     * Fetches members of a hub group via `GET /api/v1/directory/members?groupId=<groupId>`,
+     * including key-only redacted entries for hidden-department group mates (Q2b, ERROR-1096).
+     */
+    public suspend fun fetchGroupMembers(hubUrl: String, groupId: String): FlashResult<List<EnterpriseDirectoryMember>> =
+        FlashResult.Success(emptyList())
 }
 
 /**
@@ -372,6 +387,50 @@ public class EnterpriseDirectoryClient(
     override suspend fun fetchDepartmentMembers(hubUrl: String, departmentId: String): FlashResult<List<EnterpriseDirectoryMember>> =
         hubGet(hubUrl, HubContract.PATH_DIRECTORY_MEMBERS, mapOf("departmentId" to departmentId)) { body ->
             HubRestCodec.decodeList<MemberDto>(body).map { it.toDirectoryMember() }
+        }
+
+    override suspend fun lookupGroupMember(hubUrl: String, deviceId: String): FlashResult<EnterpriseDirectoryMember?> =
+        withContext(ioDispatcher) {
+            if (deviceId.isBlank()) return@withContext FlashResult.Success(null)
+            val reply = when (
+                val r = execute(hubUrl) { base, bearer ->
+                    httpClient.get("$base${HubContract.PATH_DIRECTORY_MEMBERS}") {
+                        parameter("deviceId", deviceId)
+                        authorize(bearer)
+                    }
+                }
+            ) {
+                is FlashResult.Failure -> return@withContext r
+                is FlashResult.Success -> r.value
+            }
+            val status = reply.response.status
+            if (status == HttpStatusCode.NotFound) return@withContext FlashResult.Success(null)
+            if (status != HttpStatusCode.OK) return@withContext friendlyHttpFailure(status)
+            val decoded = runCatching { HubRestCodec.decodeList<MemberDto>(reply.body) }.getOrNull()
+                ?: return@withContext FlashResult.Failure(FlashError.Unknown("The hub sent an answer this app does not understand."))
+            FlashResult.Success(decoded.firstOrNull { it.deviceId == deviceId }?.toDirectoryMember())
+        }
+
+    override suspend fun fetchGroupMembers(hubUrl: String, groupId: String): FlashResult<List<EnterpriseDirectoryMember>> =
+        withContext(ioDispatcher) {
+            if (groupId.isBlank()) return@withContext FlashResult.Success(emptyList())
+            val reply = when (
+                val r = execute(hubUrl) { base, bearer ->
+                    httpClient.get("$base${HubContract.PATH_DIRECTORY_MEMBERS}") {
+                        parameter("groupId", groupId)
+                        authorize(bearer)
+                    }
+                }
+            ) {
+                is FlashResult.Failure -> return@withContext r
+                is FlashResult.Success -> r.value
+            }
+            val status = reply.response.status
+            if (status == HttpStatusCode.NotFound) return@withContext FlashResult.Success(emptyList())
+            if (status != HttpStatusCode.OK) return@withContext friendlyHttpFailure(status)
+            val decoded = runCatching { HubRestCodec.decodeList<MemberDto>(reply.body) }.getOrNull()
+                ?: return@withContext FlashResult.Failure(FlashError.Unknown("The hub sent an answer this app does not understand."))
+            FlashResult.Success(decoded.map { it.toDirectoryMember() })
         }
 
     override suspend fun fetchPeople(

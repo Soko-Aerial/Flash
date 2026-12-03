@@ -39,6 +39,8 @@ class HubNoticeMathTest {
         assertEquals(FlashHubNoticeKind.PEER_NEEDS_UPDATE, direct(waiting = HubWaitReason.NEEDS_UPDATE)?.kind)
         assertNull(direct(online = true, waiting = HubWaitReason.NEEDS_UPDATE))
         assertEquals(FlashHubNoticeKind.HUB_SWITCHED_OFF, direct(waiting = HubWaitReason.SWITCHED_OFF)?.kind)
+        assertEquals(FlashHubNoticeKind.PEER_NOT_VISIBLE, direct(waiting = HubWaitReason.NOT_VISIBLE)?.kind)
+        assertNull(direct(online = true, waiting = HubWaitReason.NOT_VISIBLE))
     }
 
     @Test
@@ -52,10 +54,25 @@ class HubNoticeMathTest {
         val off = HubNoticeMath.notice("g-1", true, true, false, "", false, null, null)
         val e2ee = HubNoticeMath.notice("g-1", true, true, false, "", false, null, null, groupE2eeEnabled = true, groupE2eeStatus = GroupE2eeCompatStatus.ENCRYPTED)
         val e2eeBlocked = HubNoticeMath.notice("g-1", true, true, true, "", false, null, null, groupE2eeEnabled = true, groupE2eeStatus = GroupE2eeCompatStatus.LEGACY_MEMBERS_PRESENT)
+        val e2eePartialNotVisible = HubNoticeMath.notice(
+            "g-1",
+            isGroup = true,
+            groupLinkedToHub = true,
+            contentViaHub = true,
+            peerName = "",
+            peerOnline = false,
+            waiting = null,
+            changedKey = null,
+            groupE2eeEnabled = true,
+            groupE2eeStatus = GroupE2eeCompatStatus.NOT_VISIBLE,
+            groupNotVisibleCount = 2,
+        )
         assertEquals(FlashHubNoticeKind.GROUP_READABLE, on?.kind)
         assertEquals(FlashHubNoticeKind.GROUP_HUB_OFF, off?.kind)
         assertEquals(FlashHubNoticeKind.GROUP_ENCRYPTED, e2ee?.kind)
         assertEquals(FlashHubNoticeKind.GROUP_E2EE_BLOCKED, e2eeBlocked?.kind)
+        assertEquals(FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE, e2eePartialNotVisible?.kind)
+        assertEquals(2, e2eePartialNotVisible?.notVisibleCount)
     }
 
     @Test
