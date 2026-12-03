@@ -1,5 +1,70 @@
 # Progress Log
 
+> **Phase 4 / Phase 4A client placeholder (2026-12-03):** `client-phase4` (Phase 4 `NOT_VISIBLE`, `ERROR-1096` group fix, `hub.inbound.rejected` probe, and Phase 4A steps 6–7 client refusal/LAN check) is implementing in parallel; final Phase 4 evidence and the Phase 5 forced Gradle/Node gate (`A5.2`) will be recorded once `client-phase4` lands and tests are executed.
+
+## Phase 4A (server & admin console) - Hidden-department externalContact switch - 2026-12-03
+
+Commits: `53ecc397` (landed from `server-phase4a` `3655b656`; `server/` only; client steps 6–7 pending `client-phase4`)
+Commands run: None (Gradle builds, Gradle test commands, and Node test runs explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #27); runtime `:server:test` and Node Admin UI test execution is deferred.
+
+### Changed files & symbols
+- `server/src/main/kotlin/com/transfer/flash/server/directory/OrganizationDirectory.kt`: Migration 6 adds `external_contact` (default `0`/`false`) on departments; `Department.externalContact`, `setDepartmentExternalContact(...)`, and `updateDepartment(...)` support toggling it; `writeLocked` invalidates `ContactPolicy` snapshots.
+- `server/src/main/kotlin/com/transfer/flash/server/directory/ContactPolicy.kt`: added shared pure predicate `ContactPolicy.mayContact(senderDevice, recipientDevice)` over cached device-to-department and department flags, plus `shareHubGroup(a, b)` for the Q2b / `ERROR-1096` group exception.
+- `server/src/main/kotlin/com/transfer/flash/server/admin/AdminApiDtos.kt` & `AdminApiDirectory.kt`: added `externalContact: Boolean = false` to `DepartmentBody` and `AdminDepartmentDto`; `PUT /admin/api/v1/departments/{id}` allows `externalContact`-only updates from that department's own `DEPT_HEAD` (other heads, other fields, or `{}` answer `403 ERR_FORBIDDEN`), audited as `directory.department.external_contact` (`department`, `old`, `new`, `actor`).
+- `server/src/main/kotlin/com/transfer/flash/server/directory/DirectoryRoutes.kt`: `GET /api/v1/directory/people/{deviceId}` enforces `ContactPolicy.mayContact` (`404 ERR_NOT_FOUND` on refusal); `GET /api/v1/directory/members` adds optional `?deviceId=` single-target lookup (`404` on refusal unless sharing a hub-linked group, returning 1 redacted key-only `MemberDto`), and `?groupId=` applies the same key-only redaction to hidden-closed group mates.
+- `server/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt`, `MailboxQueue.kt`, `FileStore.kt`, `HubServices.kt`, `FlashServerEngine.kt`: wired `ContactPolicy` across 1:1 `FLASH_RELAY` (`Ack REJECTED` / `ERR_UNKNOWN_RECIPIENT`), `FLASH_CALL_SIGNAL` (`Error ERR_NOT_FOUND` `"Peer is offline"`, preserving active-call continuity for already-started calls), 1:1 `FLASH_META` (silent drop), `MailboxQueue.enqueue` (`UnknownRecipient`), and `FileStore` 1:1 upload/download (`ERR_UNKNOWN_RECIPIENT` / `ERR_NOT_FOUND`). Groups and announcements are exempt.
+- `server/src/main/resources/admin-ui/js/strings/en.js` & `views/organization.js`: added hidden-department `"Members can be contacted from other departments"` switch and help text (DOM built with `textContent` only, shown only when `hidden` and permitted).
+- Tests added/updated: `ContactPolicyTest.kt`, `DepartmentExternalContactRoutesTest.kt`, `HiddenDepartmentContactEnforcementTest.kt`, `server/admin-ui-tests/department-external-contact.test.mjs`, and intentionally updated `DirectoryPrivacyTest.lookupByKnownIdFindsHiddenMembersWithBlankedDepartmentAnd404ForMissing` and `CrossDepartmentReEnrolmentReproTest.s3LookupPersonForHiddenDepartmentFromAnotherDepartmentCurrentBehaviour` for D7 default-closed `lookupPerson` (plan §0 rule 5).
+
+Acceptance:
+- A4A.1 PASS (static inspection): `ContactPolicyTest` covers all same/different department × hidden/visible × switch on/off combinations in both directions.
+- A4A.2 PASS (static inspection): `DepartmentExternalContactRoutesTest` covers org admin, own `DEPT_ADMIN`, other `DEPT_ADMIN` (`403`), `{}` (`403`), and audit entries.
+- A4A.3 PASS (static inspection): `HiddenDepartmentContactEnforcementTest` covers `lookupPerson` (`404`), sealing-key lookup (`404`), 1:1 `FLASH_RELAY` (`ERR_UNKNOWN_RECIPIENT`), `FLASH_CALL_SIGNAL` (`ERR_NOT_FOUND` + active-call continuity), `FLASH_META` silent drop, `MailboxQueue` deposit, and `FileStore` 1:1 upload/download.
+- A4A.4 PENDING `client-phase4` (client refresh-on-toggle integration test).
+- A4A.5 PASS (static inspection): `HiddenDepartmentContactEnforcementTest` verifies Hub-linked group traffic and Q2b key-only `/api/v1/directory/members?deviceId=` / `?groupId=` responses.
+- A4A.6 PASS (static inspection): `server/admin-ui-tests/department-external-contact.test.mjs` verifies console switch visibility, `textContent`-only DOM, and `DepartmentRefDto.id` matching.
+- A4A.7 / A4A.8 PENDING `client-phase4` (old-client `HubAckKind.REFUSED` test and ORG-tier LAN check).
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.5, D7, Q2a/Q2b, and A4A.1–A4A.3/A4A.5–A4A.6 to `ContactPolicy.kt`, `OrganizationDirectory.kt`, `AdminApiDirectory.kt`, `DirectoryRoutes.kt`, `RelayFrameRouter.kt`, `MailboxQueue.kt`, `FileStore.kt`, Admin UI, and tests (board #25, #27).
+- Pass 2 (Adversarial pass): Covered dept made visible -> open, re-hidden -> stored switch applies, device moving out of hidden dept, same-hidden-dept allowed, rapid double toggle, cached sealing key blocked at router, active call continuity over `FLASH_CALL action=`, and `DirectoryPrivacyTest`/`CrossDepartmentReEnrolmentReproTest` updates recorded per §0 rule 5.
+- Pass 3 (Independent review): `verifier` (#27) inspected all 18 files, verified Migration 6 (`external_contact` default 0), `DepartmentHeadScopeTest` `{}` 403 preservation, `RouteTableContractTest` route invariance, Q2b redaction, and `textContent`-only Admin UI.
+
+Not verified (runtime execution deferred per user rule, plus client steps 6–7 in `client-phase4`):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --tests "*ContactPolicyTest" --tests "*DepartmentExternalContactRoutesTest" --tests "*HiddenDepartmentContactEnforcementTest" --tests "*DirectoryPrivacyTest" --tests "*DepartmentHeadScopeTest" --tests "*ConsoleScopeTest" --tests "*RouteTableContractTest" --tests "*CrossDepartmentReEnrolmentReproTest" --no-daemon`
+2. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --no-daemon`
+3. `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+
+## Phase 3 - Client safe automatic key rotation & Phase 2 host wiring - 2026-12-03
+
+Commits: `b0e66085` (landed from `client-phase3` `8ea37157`; Phase 5 docs `ADR-386`, `docs/security.md`, `PROBES.md` updated separately in Phase 5 prep)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #27); runtime compilation and test execution across `:core:security`, `:core:enterprise`, `:core:messaging`, `:app`, and `:desktop` is deferred.
+
+### Changed files & symbols
+- `app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt` (`1500-1530`, `1584`) & `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopEngine.kt` (`1650-1680`, `1732`): completed Phase 2 + Phase 3 host wiring (`DirectoryHubSealing` wired with `orgStatementIdentityFingerprint = { id -> orgPeerResolver.resolve(id)?.keyFingerprint }` and `refresh = { hub.peers.refresh(it) }`; `OrgDirectorySync` wired with `onMemberChanged = { hub.onDirectoryMemberChanged(it) }`).
+- `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/enterprise/HubSealingPins.kt`: added atomic `rotate(deviceId, expectedOld, newFingerprint)` clearing `pending` and returning `true` at most once per transition.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubSealingRotationPolicy.kt`: new pure `mayAutoAccept(identityKeyBytes, pairedFingerprint, orgStatementVerified, oldBindingVerified, newBindingVerified)` + `HubKeyRotationEvent`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/DirectoryHubSealing.kt`: evaluates D3 on `CHANGED` (moved `lookup` last to preserve trailing-lambda callers, `effectiveRefresh = refresh ?: lookup`), tracks `pinnedIdentityFingerprints` via `SyncMap`, calls `pins.rotate(...)`, emits `hub.sealing.rotated` (`peer`, `auto=true`, `oldFp`, `newFp`) once, and notifies `onAutoRotated` / `autoRotationListener` once.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubChatBridge.kt`, `RealFlashChatRepository.kt`, `IncrementalConversationProjector.kt`: added `HubSealingPort.setAutoRotationListener` and `RealFlashChatRepository.recordHubSealingAutoRotated` inserting one quiet local-only system row (`HUB_SYSTEM_SENDER_ID = "system"`, deterministic `localId = "hub-key-rotated:<peerId>:<old16>:<new16>"`, excluded from read receipts and unread bump).
+- Tests added/updated: `HubSealingKeyStoreTest.kt` (`rotateAtomicallyReplacesPinnedKeyClearsPendingAndRejectsStaleCallers`), `HubSealingRotationPolicyTest.kt` (full 24-row truth table + edge cases), `HubSealingAutoRotationTest.kt` (all D3 edge cases, `RealOrgPeerResolver` lease/clock expiry, 12-way race, real DB system-line test), `CrossDepartmentRelayReproTest.kt` (kept unanchored R2 test green + added ORG-statement & pairing auto-accept tests), `EnterpriseHubSealingLifecycleTest.kt` (`unenrolStillForgetsSealingKey`).
+
+Acceptance:
+- A3.1 PASS (static inspection): `HubSealingRotationPolicyTest.fullTruthTableOnlyAcceptsD3Rows` (3 pairing states × 2 org × 2 old × 2 new).
+- A3.2 PASS (static inspection): `HubSealingAutoRotationTest.unanchoredIdentityNeverAutoAccepts` + `CrossDepartmentRelayReproTest.r2_keyRotation_sameIdentityTriggersKeyChangedAndHoldsForUnpairedPeer`.
+- A3.3 PASS (static inspection): `CrossDepartmentRelayReproTest.r2_keyRotation_anchoredByOrgStatement_autoAcceptsAndEmitsProbeAndLine`, `HubSealingAutoRotationTest.concurrentSendsRacingOnSameKeyChangeRotateAndEmitProbeAndCallbackOnce`, `HubSealingAutoRotationTest.realChatRepositoryRecordsQuietSystemLineOnceAndDeliversMessageOnAutoRotation`.
+- A3.4 PASS (Phase 5 docs prep): `ADR-386` in `docs/decisions.md`, `"Hub swaps a colleague's sealing key"` threat row in `docs/security.md`, and `hub.sealing.rotated` in `docs/testing/PROBES.md`.
+- A3.5 PASS (static inspection): `EnterpriseHubSealingLifecycleTest.unenrolStillForgetsSealingKey`.
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.3, D3–D4, §5.1–5.2, and A3.1–A3.5 to `HubSealingPins.kt`, `HubSealingRotationPolicy.kt`, `DirectoryHubSealing.kt`, `RealFlashChatRepository.kt`, both host engines, and all 5 test suites (board #26, #27).
+- Pass 2 (Adversarial pass): Covered unanchored identity, `IDENTITY_MISMATCH` on changed identity key or differing paired fingerprint, invalid new binding signature, prior unconfirmed `CHANGED` pending state, sequential rotations `K1 -> K2 -> K3`, expired `OrgMemberStatement` / clock rollback, and 12-way concurrent rotation race.
+- Pass 3 (Independent review): `verifier` (#27) inspected all 13 files, verified Phase 2 host wiring in `DiscoveryEngineHolder.kt` & `DesktopEngine.kt`, `FlashProbe.emit("hub.sealing.rotated", ...)` 4-field non-secret bounds, `@Insert(IGNORE)` + `updateLastReadCursor` on system lines, and `HubSealingPins` integrity.
+
+Not verified (runtime execution deferred per user rule):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest --tests "com.transfer.flash.core.enterprise.EnterpriseHubSealingLifecycleTest" :core:messaging:jvmTest :core:messaging:testAndroidHostTest :app:compileDebugKotlin :desktop:compileKotlinJvm --no-daemon`
+
 ## Phase 2 - Client targeted refresh - 2026-12-03
 
 Commits: `a83e0de3` (landed from `client-phase2` `ffde31ac`; `:core:enterprise` and `:core:messaging` only)

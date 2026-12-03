@@ -18502,12 +18502,14 @@ Follow Phases 1–5 of `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`:
 
 ### Verification
 
-Phase 0 repro/guard/probe tests authored and static-verified (`verifier`, board #11); runtime Gradle execution deferred per user rule:
-- `a25518f1`: `HubCarryProbeTest` (`core/messaging/src/jvmTest/.../HubCarryProbeTest.kt`)
-- `1ae176f4`: `CrossDepartmentRelayReproTest` (`core/messaging/src/jvmTest/.../CrossDepartmentRelayReproTest.kt`)
-- `f569bc4f`: `CrossDepartmentReEnrolmentReproTest` (`server/src/test/.../e2e/CrossDepartmentReEnrolmentReproTest.kt`)
-- `d6161593`: `OrgDirectorySyncReEnrolCheckTest` (`core/enterprise/src/sharedTest/.../OrgDirectorySyncReEnrolCheckTest.kt`)
+Phase 1..3 & 4A server fixed in code (`93e6109f`, `a83e0de3`, `b0e66085`, `53ecc397`); static-verified by `verifier` (board #19, #27); runtime Gradle/Node execution deferred per user rule and Phase 4 client work (`client-phase4`) is in progress:
+- Phase 0 (`a25518f1`, `1ae176f4`, `f569bc4f`, `d6161593`): `HubCarryProbeTest`, `CrossDepartmentRelayReproTest`, `CrossDepartmentReEnrolmentReproTest`, `OrgDirectorySyncReEnrolCheckTest`.
+- Phase 1 (`93e6109f`): `ReEnrolmentDirectoryTest`, `AdminConsoleApiTest.movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships`.
+- Phase 2 (`a83e0de3`, host wiring completed in `b0e66085`): `HubPeerDirectoryRefreshTest`, `OrgDirectorySyncMemberChangeTest`, `TargetedRefreshIntegrationTest`, `HubChatBridgeRefreshTest`, `CrossDepartmentRelayReproTest` (`r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes`).
+- Phase 3 (`b0e66085`): `HubSealingKeyStoreTest`, `HubSealingRotationPolicyTest`, `HubSealingAutoRotationTest`, `CrossDepartmentRelayReproTest` (ORG-statement & pairing auto-accept tests), `EnterpriseHubSealingLifecycleTest.unenrolStillForgetsSealingKey`.
+- Phase 4A server & console (`53ecc397`): `ContactPolicyTest`, `DepartmentExternalContactRoutesTest`, `HiddenDepartmentContactEnforcementTest`, `server/admin-ui-tests/department-external-contact.test.mjs`.
+  - **Intentionally updated tests (plan §0 rule 5):** `DirectoryPrivacyTest.lookupByKnownIdFindsHiddenMembersWithBlankedDepartmentAnd404ForMissing` and `CrossDepartmentReEnrolmentReproTest.s3LookupPersonForHiddenDepartmentFromAnotherDepartmentCurrentBehaviour` were updated in `53ecc397` to assert HTTP `404` when `externalContact == false` and HTTP `200` with blanked department fields once `externalContact == true`, reflecting D7 default-closed `lookupPerson`.
 
 ### Status
 
-OPEN.
+OPEN (Phase 1..3 & 4A server fixed in code; keep `OPEN` until Phase 4 client lands, forced Gradle/Node gate passes, and physical-device test `XDEPT-01` passes).

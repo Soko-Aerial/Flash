@@ -9498,3 +9498,87 @@ checks capture evidence and verify the future fixes.
 - **Pass:** `avDrift` stays in double-digit to low three-digit milliseconds, never six or seven digits.
 - **Source:** ERROR-1092; audit §3.1.
 - **Status:** TODO.
+
+## 2026-12-03 — Cross-department relay fix (XDEPT-01..10)
+
+Source: `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` §10 (`ADR-386`, `ERROR-1100`, `ERROR-1096`). Device/manual acceptance tests for re-enrolment across departments, anchored sealing-key rotation, and hidden-department `externalContact` enforcement.
+
+### XDEPT-01 — Cross-department re-enrolment reaches peer via relay within 60 s
+
+- **Setup:** Phone P and desktop D enrolled in departments A and A of the same Hub; chat works. Disconnect LAN (relay only).
+- **Steps:** P leaves the organisation and re-enrols into department B via invite. Within 60 s, D sends text to P and P sends text to D through the relay.
+- **Pass:** Both messages arrive. `chat.path path=hub` on the sender. No manual key confirmation is needed if P and D are paired or ORG-anchored (D3); `hub.sealing.rotated` appears when rotating.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, ADR-386, ERROR-1100.
+- **Status:** TODO.
+
+### XDEPT-02 — Unanchored peer still requires manual key confirmation
+
+- **Setup:** Same as `XDEPT-01`, except P and D have never paired and D has no verified `OrgMemberStatement` for P.
+- **Steps:** P leaves and re-enrols into B; D sends to P through the relay.
+- **Pass:** D shows `"security key changed, confirm"` (`HubWaitReason.KEY_CHANGED`). After confirming, the message delivers.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D3, ADR-386.
+- **Status:** TODO.
+
+### XDEPT-03 — Hidden closed department shows honest reason and blocks Hub traffic
+
+- **Setup:** P's new department B is marked hidden, and B's head has NOT enabled `"Members can be contacted from other departments"` (`externalContact = false`).
+- **Steps:** D (in department A) attempts to send a message to P through the Hub, and P attempts to send to D.
+- **Pass:** D shows `"This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments."` (never a silent wait). Nothing is delivered through the Hub in either direction.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D6–D7, ADR-386.
+- **Status:** TODO.
+
+### XDEPT-04 — Queued messages during re-enrolment arrive once in order
+
+- **Setup:** Phone P and desktop D enrolled on the Hub, LAN disconnected.
+- **Steps:** D sends 10 sequential messages to P while P is leaving and re-enrolling into department B.
+- **Pass:** All 10 messages arrive at P once, in order, after the move completes.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, §2.7.
+- **Status:** TODO.
+
+### XDEPT-05 — Re-enrolling back into original department leaves no stale department state
+
+- **Setup:** Continuation of `XDEPT-01` (P in department B).
+- **Steps:** P leaves and re-enrols back into department A; D chats with P via relay within 60 s.
+- **Pass:** Same as `XDEPT-01`; no stale department B appears anywhere on D.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D1/D5.
+- **Status:** TODO.
+
+### XDEPT-06 — Hub restart between unenrol and re-enrol
+
+- **Setup:** Phone P and desktop D enrolled on the Hub, LAN disconnected.
+- **Steps:** P leaves (`unenrol`), restart the Hub server, then P re-enrols into department B and D chats with P via relay.
+- **Pass:** Same as `XDEPT-01`.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, Phase 1.
+- **Status:** TODO.
+
+### XDEPT-07 — Hub-linked group works across hidden closed department (Q2b / ERROR-1096)
+
+- **Setup:** A Hub-linked group containing P and D (`GROUP_SEALED_V1`).
+- **Steps:** P moves to hidden department B (with `externalContact` off), then P and D send group messages both ways.
+- **Pass:** Group messages flow both ways without blocking on `LEGACY_MEMBERS_PRESENT`. Closes `ERROR-1096` once verified.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, Q2b, ERROR-1096.
+- **Status:** TODO.
+
+### XDEPT-08 — Admin console lists re-enrolled device only under new department
+
+- **Setup:** P moved from department A to department B via re-enrolment.
+- **Steps:** Open the Hub Admin Console and inspect Devices and People.
+- **Pass:** P is listed under department B only, in both Devices and People, with no old department A admin/group scope remaining.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, Phase 1.
+- **Status:** TODO.
+
+### XDEPT-09 — Enabling external contact opens relay reachability without restart
+
+- **Setup:** Continuation of `XDEPT-03` (B hidden, `externalContact = false`, D and P open).
+- **Steps:** B's head switches on `"Members can be contacted from other departments"` in the Admin Console; do not restart either app.
+- **Pass:** Within 60 s, D and P chat both ways through the relay with no app restart.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D7 / Phase 4A.
+- **Status:** TODO.
+
+### XDEPT-10 — Another department's head cannot toggle external contact
+
+- **Setup:** Two departments A and B with separate department heads (`DEPT_ADMIN`).
+- **Steps:** A head of department A attempts to change department B's `externalContact` switch via the API or console.
+- **Pass:** Request is refused (`403 ERR_FORBIDDEN`); department B's setting is unchanged, and the audit log records no change.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D7 / Phase 4A.
+- **Status:** TODO.

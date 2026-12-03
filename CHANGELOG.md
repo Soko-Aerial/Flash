@@ -7,6 +7,10 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- **Cross-department Hub relay reachability & targeted peer refresh (`ADR-386`, `ERROR-1100`, `ERROR-1096`):** Active re-enrolment (`POST /api/v1/enroll`) with an existing device ID now bumps the directory version, clears prior department admin/group scope, revokes old bearer tokens, and kicks live relay sessions (`re_enrolled`). Clients perform rate-limited per-ID directory refreshes (`HubPeerDirectory.refresh`) before reporting `KEY_CHANGED`, on envelope open failure, on directory/presence updates, and after >2 min unchanged wait, recovering cross-department relay delivery within 60 s without lowering the global directory TTL.
+- **Anchored sealing-key auto-rotation (`ADR-386`):** `HubSealingRotationPolicy` automatically rotates a colleague's pinned Hub sealing key (`HubSealingPins.rotate`) only when their identity key is anchored by direct pairing or a verified `OrgMemberStatement` under the pinned organisation root and both old and new sealing keys bind to that unchanged identity; unanchored keys still require explicit user confirmation.
+- **Hidden-department contactability switch (`externalContact`, D7):** Hidden departments are default-closed (`externalContact = false`) to outsiders across Hub directory lookups, 1:1 relay chat, call signalling, mailbox deposit, and 1:1 Hub files (returning non-leaking "not found" / `ERR_UNKNOWN_RECIPIENT` / `ERR_NOT_FOUND` answers), while organisation admins and a hidden department's own head can open cross-department contact from the Admin Console (`PUT /admin/api/v1/departments/{id}`). Shared Hub-linked groups (redacted key-only `/api/v1/directory/members?deviceId=` / `?groupId=`) and explicit LAN pairing remain exempt.
+
 ## [2.3.2] - 2026-11-24
 
 - **Hub chat** shows a security-key banner beside the composer. When outgoing messages are waiting, it prompts you to verify the new key. Compare the code with your contact before trusting it. Your own code appears in Hub connection details.
