@@ -6,6 +6,7 @@ import com.transfer.flash.core.common.id.UuidIdGenerator
 import com.transfer.flash.core.common.result.FlashError
 import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.core.common.time.FlashTimeSource
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.security.crypto.secureRandomBytes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -170,7 +171,7 @@ public class DefaultFlashPairingProtocol(
                 FlashPairingFrame.PairRequest(
                     requestId = requestId,
                     senderDeviceId = localDeviceId,
-                    senderName = localName,
+                    senderName = HubNames.clean(localName) ?: localDeviceId.take(8),
                     senderModel = localModel,
                     senderFingerprintHex = localFingerprintHex,
                     senderEphemeralPublicKey = localEpk,
@@ -239,7 +240,7 @@ public class DefaultFlashPairingProtocol(
                     PairingSessionEvent.RequestReceived(
                         requestId = frame.requestId,
                         peerDeviceId = frame.senderDeviceId,
-                        peerName = frame.senderName,
+                        peerName = HubNames.clean(frame.senderName) ?: frame.senderDeviceId.take(8),
                         peerFingerprintHex = frame.senderFingerprintHex,
                         peerEphemeralPublicKey = frame.senderEphemeralPublicKey,
                         receivedAtMs = timeSource.nowMs(),
@@ -301,7 +302,7 @@ public class DefaultFlashPairingProtocol(
                         FlashPairingEvent.RequestReceived(
                             requestId = s.requestId!!,
                             peerDeviceId = s.peerDeviceId!!,
-                            peerName = s.peerName ?: s.peerDeviceId!!,
+                            peerName = s.peerName?.let(HubNames::clean) ?: s.peerDeviceId!!,
                             code6 = s.code6!!,
                             expiresAtMs = s.expiresAtMs!!,
                         ),

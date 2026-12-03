@@ -359,4 +359,51 @@ class DefaultFlashPairingProtocolTest {
         val clock = FakeClock(0)
         assertTrue(bob(clock).protocol.respondAccept() is FlashResult.Failure)
     }
+
+    @Test
+    fun `inbound PairRequest cleans dirty senderName and falls back on control-only`() = runTest {
+        val clock = FakeClock(1_000)
+        val initiator = alice(clock)
+        val responder = bob(clock)
+        val events = mutableListOf<FlashPairingEvent>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { responder.protocol.events.collect { events += it } }
+
+        initiator.protocol.beginRequest("dev-b", "Bob", bobFp)
+        initiator.flushTo(responder) { frame ->
+            if (frame is FlashPairingFrame.PairRequest) {
+                frame.copy(senderName = "  \u202EAlice\u0007\u200B   Phone  ")
+            } else {
+                frame
+            }
+        }
+        responder.flushTo(initiator)
+        initiator.flushTo(responder)
+        testScheduler.runCurrent()
+
+        val req = events.filterIsInstance<FlashPairingEvent.RequestReceived>().single()
+        assertEquals("Alice Phone", req.peerName)
+        assertEquals("Alice Phone", responder.protocol.session.value.peerName)
+        job.cancel()
+
+        val responder2 = bob(clock)
+        val initiator2 = alice(clock)
+        val events2 = mutableListOf<FlashPairingEvent>()
+        val job2 = launch(start = CoroutineStart.UNDISPATCHED) { responder2.protocol.events.collect { events2 += it } }
+
+        initiator2.protocol.beginRequest("dev-b", "Bob", bobFp)
+        initiator2.flushTo(responder2) { frame ->
+            if (frame is FlashPairingFrame.PairRequest) {
+                frame.copy(senderName = "\u0000\u0007\u202E\u200B   ")
+            } else {
+                frame
+            }
+        }
+        responder2.flushTo(initiator2)
+        initiator2.flushTo(responder2)
+        testScheduler.runCurrent()
+
+        val req2 = events2.filterIsInstance<FlashPairingEvent.RequestReceived>().single()
+        assertEquals("dev-a", req2.peerName)
+        job2.cancel()
+    }
 }

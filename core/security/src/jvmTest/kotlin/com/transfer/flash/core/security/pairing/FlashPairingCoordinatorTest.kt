@@ -4,6 +4,7 @@ package com.transfer.flash.core.security.pairing
 
 import com.transfer.flash.core.common.model.FlashDeviceId
 import com.transfer.flash.core.common.result.FlashResult
+import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.security.trust.FlashTrustStore
 import com.transfer.flash.core.security.trust.VouchVerdict
 import java.util.concurrent.ConcurrentHashMap
@@ -93,6 +94,8 @@ class FlashPairingCoordinatorTest {
         pinned: Boolean = true,
         /** True: both sides advertise `pr1`, so a local revoke sends the ADR-351 notice. */
         pr1: Boolean = false,
+        peerNameResolverB: (String) -> String? = { null },
+        rewriteAToB: (String) -> String = { it },
     ) {
         val trustA = RecordingTrustStore()
         val trustB = RecordingTrustStore()
@@ -130,7 +133,7 @@ class FlashPairingCoordinatorTest {
                 onPeerRevoked = { revokedA += it },
                 sendToPeer = { _, text ->
                     if (deliverable) {
-                        b.onInbound(ID_A, text)
+                        b.onInbound(ID_A, rewriteAToB(text))
                         true
                     } else {
                         false
@@ -148,6 +151,7 @@ class FlashPairingCoordinatorTest {
                 observedPeerPin = { id -> fpA.takeIf { !pinned && id == ID_A } },
                 peerFeatures = { if (pr1) setOf(PairingWireCodec.FEATURE_PAIR_REVOKE) else emptySet() },
                 onPeerRevoked = { revokedB += it },
+                peerNameResolver = peerNameResolverB,
                 sendToPeer = { _, text ->
                     a.onInbound(ID_B, text)
                     true
@@ -440,6 +444,152 @@ class FlashPairingCoordinatorTest {
         delay(2_100L)
         assertEquals(PairingPhase.AwaitingLocalDecision, pair.a.pairing.value?.phase)
         assertEquals(PairingPhase.RequestReceived, pair.b.pairing.value?.phase)
+    }
+
+    @Test
+    fun inboundPairingRequestName_isCleanedViaHubNamesBeforeDisplayAndStorage() = runBlocking {
+        val pair = Pair(
+            rewriteAToB = { line ->
+                val decoded = PairingWireCodec.decode(line)
+                if (decoded is PairingWireCodec.Inbound.Frame && decoded.frame is FlashPairingFrame.PairRequest) {
+                    val overlongDirty = "  \u202EAlice\u009B\u200B   e\u0301  " + "x".repeat(200)
+                    PairingWireCodec.encode(decoded.frame.copy(senderName = overlongDirty))
+                } else {
+                    line
+                }
+            },
+        )
+        pair.a.onSessionUp(ID_B)
+        pair.b.onSessionUp(ID_A)
+
+        pair.a.beginPair(ID_B, "Harness B")
+        waitUntil("B must see cleaned request name") {
+            pair.b.pairing.value?.phase == PairingPhase.RequestReceived
+        }
+        val expected = "Alice é " + "x".repeat(HubContract.MAX_NAME_LENGTH - "Alice é ".length)
+        assertEquals(expected, pair.b.pairing.value?.peerName)
+
+        pair.b.acceptLocal()
+        pair.a.acceptLocal()
+        waitUntil("both sides trust each other") {
+            pair.trustB.trusted.containsKey(FlashDeviceId(ID_A)) &&
+                pair.b.trustedPeers.value.any { it.id == ID_A } &&
+                pair.messagesB.any { it.startsWith("Paired with ") }
+        }
+        assertEquals(expected, pair.trustB.trusted[FlashDeviceId(ID_A)])
+        assertEquals(expected, pair.b.trustedPeers.value.single { it.id == ID_A }.name)
+        assertTrue(pair.messagesB.any { it == "Paired with $expected." })
+    }
+
+    @Test
+    fun inboundGarbagePairingRequestName_keepsExistingTrustedName() = runBlocking {
+        val pair = Pair(
+            rewriteAToB = { line ->
+                val decoded = PairingWireCodec.decode(line)
+                if (decoded is PairingWireCodec.Inbound.Frame && decoded.frame is FlashPairingFrame.PairRequest) {
+                    PairingWireCodec.encode(
+                        decoded.frame.copy(senderName = "\u0085\u009B\u202E\u200B\uFEFF   "),
+                    )
+                } else {
+                    line
+                }
+            },
+        )
+        pair.trustB.trustPeer(FlashDeviceId(ID_A), "Existing Alice")
+        pair.a.onSessionUp(ID_B)
+        pair.b.onSessionUp(ID_A)
+
+        pair.a.beginPair(ID_B, "Harness B")
+        waitUntil("B must see existing stored name") {
+            pair.b.pairing.value?.phase == PairingPhase.RequestReceived
+        }
+        assertEquals("Existing Alice", pair.b.pairing.value?.peerName)
+
+        pair.b.acceptLocal()
+        pair.a.acceptLocal()
+        waitUntil("pairing completes") {
+            pair.b.pairing.value?.phase == PairingPhase.Confirmed &&
+                pair.b.trustedPeers.value.any { it.id == ID_A } &&
+                pair.messagesB.any { it.startsWith("Paired with ") }
+        }
+        assertEquals("Existing Alice", pair.trustB.trusted[FlashDeviceId(ID_A)])
+        assertEquals("Existing Alice", pair.b.trustedPeers.value.single { it.id == ID_A }.name)
+    }
+
+    @Test
+    fun inboundGarbagePairingRequestName_forUnknownPeer_fallsBackToShortId() = runBlocking {
+        val pair = Pair(
+            rewriteAToB = { line ->
+                val decoded = PairingWireCodec.decode(line)
+                if (decoded is PairingWireCodec.Inbound.Frame && decoded.frame is FlashPairingFrame.PairRequest) {
+                    PairingWireCodec.encode(
+                        decoded.frame.copy(senderName = "\u0085\u009B\u202E\u200B\uFEFF   "),
+                    )
+                } else {
+                    line
+                }
+            },
+        )
+        pair.a.onSessionUp(ID_B)
+        pair.b.onSessionUp(ID_A)
+
+        pair.a.beginPair(ID_B, "Harness B")
+        waitUntil("B must see short id fallback") {
+            pair.b.pairing.value?.phase == PairingPhase.RequestReceived
+        }
+        val expectedFallback = ID_A.take(8)
+        assertEquals(expectedFallback, pair.b.pairing.value?.peerName)
+
+        pair.b.acceptLocal()
+        pair.a.acceptLocal()
+        waitUntil("pairing completes") {
+            pair.trustB.trusted.containsKey(FlashDeviceId(ID_A)) &&
+                pair.b.trustedPeers.value.any { it.id == ID_A }
+        }
+        assertEquals(expectedFallback, pair.trustB.trusted[FlashDeviceId(ID_A)])
+    }
+
+    @Test
+    fun updateLocalName_cleansDirtyName_andIgnoresControlOnlyInput() = runBlocking {
+        val pair = Pair()
+        pair.a.onSessionUp(ID_B)
+        pair.b.onSessionUp(ID_A)
+
+        pair.a.updateLocalName("  \u202EAda\u0007\u200B  Desktop  ")
+        pair.a.updateLocalName("\u0000\u0007\u202E\u200B   ")
+        pair.a.beginPair(ID_B, "Harness B")
+
+        waitUntil("B sees cleaned name, not overwritten by garbage") {
+            pair.b.pairing.value?.phase == PairingPhase.RequestReceived
+        }
+        assertEquals("Ada Desktop", pair.b.pairing.value?.peerName)
+    }
+
+    @Test
+    fun pairVerifiedColleague_cleansName_andKeepsExistingOnGarbage() {
+        val pair = Pair()
+        assertTrue(pair.a.pairVerifiedColleague(ID_B, "  \u202EBob\u0007   Corp  "))
+        assertEquals("Bob Corp", pair.trustA.trusted[FlashDeviceId(ID_B)])
+
+        assertTrue(pair.a.pairVerifiedColleague(ID_B, "\u0000\u0007\u202E\u200B   "))
+        assertEquals("Bob Corp", pair.trustA.trusted[FlashDeviceId(ID_B)])
+    }
+
+    @Test
+    fun revokeNotice_usesPeerNameResolverWhenProvided() = runBlocking {
+        val pair = Pair(
+            pr1 = true,
+            peerNameResolverB = { id -> if (id == ID_A) "Alice Hub Corp" else null },
+        )
+        pair.trustB.trustPeer(FlashDeviceId(ID_A), "Stale Local Name")
+
+        pair.a.revoke(ID_B)
+
+        waitUntil("B must receive revoke notice") { pair.revokedB.contains(ID_A) }
+        assertTrue(
+            pair.messagesB.any { it == "Alice Hub Corp no longer trusts you. Pair again to reconnect." },
+            "expected resolved name in revoke notice; messages=${pair.messagesB}",
+        )
     }
 
     /** Drives a pair to the point where the responder displays its code, and returns it. */

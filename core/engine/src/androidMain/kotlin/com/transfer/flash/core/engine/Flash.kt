@@ -23,7 +23,10 @@ import com.transfer.flash.core.engine.store.RoomTransferStore
 import com.transfer.flash.core.enterprise.HubGroupRosters
 import com.transfer.flash.core.enterprise.HubRevocationCache
 import com.transfer.flash.core.enterprise.HubRevocationGossip
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.core.messaging.DefaultPeerNameDirectory
 import com.transfer.flash.core.messaging.RealFlashChatRepository
+import com.transfer.flash.core.messaging.refreshPeerNameIfChanged
 import com.transfer.flash.core.messaging.protocol.ChatTextFrameCodec
 import com.transfer.flash.core.security.crypto.E2eFrameCodec
 import com.transfer.flash.core.messaging.protocol.DirectMessageActionCodec
@@ -271,8 +274,8 @@ private class Wiring(
         val stored = AndroidPreferencesIdentityStore(appContext).getIdentity()
         val identity = FlashAdvertisedIdentity(
             deviceId = FlashDeviceId(stored.deviceId.value.ifBlank { UUID.randomUUID().toString() }),
-            friendlyName = config.displayName?.ifBlank { null }
-                ?: stored.friendlyName.ifBlank { "Flash Device" },
+            friendlyName = (config.displayName?.ifBlank { null }
+                ?: stored.friendlyName.ifBlank { "Flash Device" }).let { HubNames.clean(it) ?: "Flash Device" },
             deviceModel = android.os.Build.MODEL ?: "unknown",
             protocolVersion = 2,
             // Declares this endpoint's kind so a desktop's Nearby row can say "Phone" rather than
@@ -592,6 +595,14 @@ private class Wiring(
             },
         )
         orgPeerResolverRef = orgPeerResolver
+        val peerNameDirectory = DefaultPeerNameDirectory(
+            trustStore = trustStore,
+            orgPeerResolver = orgPeerResolver,
+            sessionName = { id -> networkImpl.activeSessions.value[FlashDeviceId(id)]?.peer?.friendlyName },
+            discoveredName = { id ->
+                engine.discoveredEndpoints.value.firstOrNull { it.deviceId.value == id }?.friendlyName
+            },
+        )
 
         val chatImpl = RealFlashChatRepository(
             scope = scope,
@@ -635,7 +646,7 @@ private class Wiring(
             reachablePeerIds = combine(engine.discoveredEndpoints, presence.reachablePeerIds) { endpoints, reported ->
                 endpoints.mapTo(HashSet()) { it.deviceId.value } + reported
             },
-            peerNameResolver = { id -> trustStore.getTrustedPeers()[FlashDeviceId(id)] ?: orgPeerResolver.displayName(id) },
+            peerNameResolver = peerNameDirectory::nameOf,
             attachmentProgress = transferImpl.activeTransfers.map { transfers ->
                 transfers.associate { t ->
                     t.id.value to com.transfer.flash.core.messaging.model.FlashAttachmentProgress(
@@ -765,6 +776,7 @@ private class Wiring(
                 )
                 scope.launch { networkImpl.disconnect(FlashDeviceId(peerId)) }
             },
+            peerNameResolver = peerNameDirectory::nameOf,
         )
         this.pairingRef = pairingCoordinator
         val cleanupInbound: (String, String) -> Unit = { transferId, reason ->
@@ -888,6 +900,16 @@ private class Wiring(
                             onSignalingRestored = { pid -> facade?.onCallSignalingRestored(pid) },
                             onPairingHello = { pid -> pairingRef?.onSessionUp(pid) },
                         )
+                        scope.launch {
+                            refreshPeerNameIfChanged(
+                                peerId = session.peerDeviceId.value,
+                                rawNewName = session.peer.friendlyName,
+                                trustStore = trustStore,
+                                conversationDao = db.conversationDao(),
+                                groupMemberDao = db.groupMemberDao(),
+                                orgPeerResolver = orgPeerResolver,
+                            )
+                        }
                         // Restart sends the peer's last disconnect killed. Byte-accurate resume
                         // already existed and nothing called it (ERROR-035).
                         scope.launch {
@@ -924,7 +946,8 @@ private class Wiring(
                                     pausedIntakeIds.first { it.isEmpty() }
                                     val data = runSuspendCatching { session.awaitBinaryFrame() }.getOrElse { break }
                                     handleInboundBinary(
-                                        transferImpl, receivePipeline, session.peer.friendlyName,
+                                        transferImpl, receivePipeline,
+                                        peerNameDirectory.nameOrId(session.peerDeviceId.value),
                                         session.peerDeviceId.value, data,
                                         { bytes -> session.connection.sendBinaryConsuming(bytes) },
                                     )
@@ -1017,18 +1040,19 @@ private class Wiring(
                 )
             },
             onUpdateFriendlyName = { newName ->
-                val trimmed = newName.trim()
-                if (trimmed.isEmpty()) false
+                val cleaned = HubNames.clean(newName)
+                if (cleaned == null) false
                 else {
-                    currentFriendlyName = trimmed
-                    networkImpl.localFriendlyName = trimmed
+                    currentFriendlyName = cleaned
+                    networkImpl.localFriendlyName = cleaned
+                    pairingCoordinator.updateLocalName(cleaned)
                     scope.launch {
-                        runSuspendCatching { chatImpl.updateLocalDisplayName(trimmed) }
+                        runSuspendCatching { chatImpl.updateLocalDisplayName(cleaned) }
                     }
                     val id = localId
                     val newIdentity = FlashAdvertisedIdentity(
                         deviceId = FlashDeviceId(id),
-                        friendlyName = trimmed,
+                        friendlyName = cleaned,
                         deviceModel = android.os.Build.MODEL ?: "unknown",
                         protocolVersion = 2,
                         capabilities = setOf(FlashDeviceKind.CAP_MOBILE),
