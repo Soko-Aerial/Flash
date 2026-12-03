@@ -8,6 +8,7 @@ import com.transfer.flash.core.common.result.runSuspendCatching
 import com.transfer.flash.core.common.time.SystemTimeSource
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.RenewalPolicy
 import com.transfer.flash.core.hubprotocol.certs.RevocationList
 import com.transfer.flash.core.hubprotocol.rest.AuthChallengeResponse
@@ -242,14 +243,16 @@ public class HubSession(
     /**
      * Renews the certificate when it is inside the renewal window. Returns the new credentials (already stored) or
      * the reason it did not work. A failure is also kept in [renewalFailure] for the status line.
+     *
+     * [friendlyName] is optional; when provided and clean, it is forwarded on [RenewRequest] (never part of the signature).
      */
-    public suspend fun renew(): EnrollmentOutcome = withContext(ioDispatcher) {
+    public suspend fun renew(friendlyName: String? = null): EnrollmentOutcome = withContext(ioDispatcher) {
         val creds = credentials() ?: return@withContext EnrollmentOutcome.Failed(EnrollFailureReason.INVITE_REJECTED, "not enrolled")
         val outcome = mutex.withLock {
             // 2026-10-22 review F3: the credentials are read under the lock; a sign-in or renewal that ran first may have replaced them.
             val lockedCreds = credentials() ?: return@withLock EnrollmentOutcome.Failed(EnrollFailureReason.INVITE_REJECTED, "not enrolled")
             // CLI-02: bounded like the sign-in; a hub that never answers is "unreachable", not a held lock.
-            val result = withTimeoutOrNull(NETWORK_BUDGET_MS) { renewLocked(lockedCreds) }
+            val result = withTimeoutOrNull(NETWORK_BUDGET_MS) { renewLocked(lockedCreds, friendlyName) }
                 ?: EnrollmentOutcome.Failed(EnrollFailureReason.UNREACHABLE, "timeout")
             // 2026-10-22 review F5: the token belongs to the OLD certificate serial, so it is dropped inside the lock. Clearing it after the lock let a
             // coroutine that acquired the mutex next hand out the stale token before the write landed.
@@ -260,7 +263,7 @@ public class HubSession(
         outcome
     }
 
-    private suspend fun renewLocked(creds: EnrollmentCredentials): EnrollmentOutcome {
+    private suspend fun renewLocked(creds: EnrollmentCredentials, friendlyName: String? = null): EnrollmentOutcome {
         val now = clock()
         if (!RenewalPolicy.isRenewable(creds.deviceCert, now)) {
             // Before the window: nothing to do. After the grace: only a new invite helps.
@@ -287,6 +290,7 @@ public class HubSession(
             signature = HubClientAuth.signRenew(
                 crypto, challenge.serverId, challenge.serverNonce, clientNonce, creds.deviceId, creds.deviceCert.serial, subjectKey,
             ),
+            friendlyName = friendlyName?.let { HubNames.clean(it) },
         )
         val reply = runSuspendCatching {
             val response = httpClient.post("$base${HubContract.PATH_ENROLL_RENEW}") {

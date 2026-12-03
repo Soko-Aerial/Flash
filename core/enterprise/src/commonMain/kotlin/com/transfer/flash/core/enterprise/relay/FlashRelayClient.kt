@@ -50,7 +50,7 @@ import kotlin.random.Random
 @FlashInternalApi
 public class FlashRelayClient(
     public val deviceId: String,
-    public val friendlyName: String,
+    private val friendlyNameProvider: () -> String,
     hubUrl: String,
     /**
      * Supplies the identity to authenticate with, read on every (re)connect so a renewed certificate is picked up.
@@ -64,6 +64,32 @@ public class FlashRelayClient(
     /** Returns a value in `0..maxInclusive`; injectable so tests are deterministic. */
     private val jitter: (Long) -> Long = { max -> if (max <= 0L) 0L else Random.nextLong(max + 1) },
 ) {
+
+    /** Compatibility constructor taking a fixed [friendlyName] string. */
+    public constructor(
+        deviceId: String,
+        friendlyName: String,
+        hubUrl: String,
+        identityProvider: () -> RelayIdentity? = { null },
+        transport: RelayTransport = KtorRelayTransport(),
+        timeSource: FlashTimeSource = SystemTimeSource,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+        jitter: (Long) -> Long = { max -> if (max <= 0L) 0L else Random.nextLong(max + 1) },
+    ) : this(
+        deviceId = deviceId,
+        friendlyNameProvider = { friendlyName },
+        hubUrl = hubUrl,
+        identityProvider = identityProvider,
+        transport = transport,
+        timeSource = timeSource,
+        ioDispatcher = ioDispatcher,
+        scope = scope,
+        jitter = jitter,
+    )
+
+    /** Current display name read live from [friendlyNameProvider]. */
+    public val friendlyName: String get() = friendlyNameProvider()
 
     private val hubUrlState = MutableStateFlow(hubUrl)
 
@@ -322,7 +348,21 @@ public class FlashRelayClient(
         var backoffMs = INITIAL_BACKOFF_MS
         while (isActive && running) {
             val url = hubUrl
-            val identity = identityProvider()
+            val rawIdentity = identityProvider()
+            val liveName = friendlyNameProvider()
+            val identity = if (rawIdentity != null && liveName.isNotBlank() && rawIdentity.friendlyName != liveName) {
+                RelayIdentity(
+                    deviceId = rawIdentity.deviceId,
+                    friendlyNameProvider = friendlyNameProvider,
+                    deviceCert = rawIdentity.deviceCert,
+                    delegationChain = rawIdentity.delegationChain,
+                    expectedServerId = rawIdentity.expectedServerId,
+                    signer = rawIdentity.signer,
+                    nonceSource = rawIdentity.nonceSource,
+                )
+            } else {
+                rawIdentity
+            }
             if (url.isBlank() || identity == null) {
                 _nextRetryAtMs.value = null
                 waitForWake(IDLE_POLL_MS)

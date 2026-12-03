@@ -154,12 +154,25 @@ class FakeHub {
     @Volatile
     var online: Boolean = true
     val routes = mutableMapOf<String, (RecordedRequest) -> Pair<HttpStatusCode, String>>()
+    val suspendRoutes = mutableMapOf<String, suspend (RecordedRequest) -> Triple<HttpStatusCode, Headers, String>>()
 
     /** Paths that accept the request and then never answer (a hub that holds the connection open). */
     val hangingPaths = mutableSetOf<String>()
 
     fun on(method: String, path: String, handler: (RecordedRequest) -> Pair<HttpStatusCode, String>) {
-        routes["$method $path"] = handler
+        val key = "$method $path"
+        suspendRoutes.remove(key)
+        routes[key] = handler
+    }
+
+    fun onSuspendWithHeaders(
+        method: String,
+        path: String,
+        handler: suspend (RecordedRequest) -> Triple<HttpStatusCode, Headers, String>,
+    ) {
+        val key = "$method $path"
+        routes.remove(key)
+        suspendRoutes[key] = handler
     }
 
     fun respond(method: String, path: String, status: HttpStatusCode, body: String) = on(method, path) { status to body }
@@ -179,10 +192,18 @@ class FakeHub {
             val request = RecordedRequest(data.method.value, data.url.encodedPath, data.headers["Authorization"], text)
             hub.requests += request
             if (request.path in hub.hangingPaths) kotlinx.coroutines.awaitCancellation()
-            val handler = hub.routes["${request.method} ${request.path}"]
-            val (status, body) = handler?.invoke(request) ?: (HttpStatusCode.NotFound to HubRestCodec.encode(ErrorBody(HubErrorCodes.ERR_NOT_FOUND)))
+            val key = "${request.method} ${request.path}"
+            val suspendHandler = hub.suspendRoutes[key]
+            val (status, headers, body) = if (suspendHandler != null) {
+                suspendHandler.invoke(request)
+            } else {
+                val handler = hub.routes[key]
+                val (s, b) = handler?.invoke(request)
+                    ?: (HttpStatusCode.NotFound to HubRestCodec.encode(ErrorBody(HubErrorCodes.ERR_NOT_FOUND)))
+                Triple(s, Headers.Empty, b)
+            }
             return HttpResponseData(
-                status, GMTDate(), Headers.Empty, HttpProtocolVersion.HTTP_1_1, ByteReadChannel(body.toByteArray()), callContext(),
+                status, GMTDate(), headers, HttpProtocolVersion.HTTP_1_1, ByteReadChannel(body.toByteArray()), callContext(),
             )
         }
     }

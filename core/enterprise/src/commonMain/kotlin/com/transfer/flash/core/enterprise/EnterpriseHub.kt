@@ -10,6 +10,8 @@ import com.transfer.flash.core.common.result.FlashError
 import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.core.common.result.runSuspendCatching
 import com.transfer.flash.core.common.time.SystemTimeSource
+import com.transfer.flash.core.hubprotocol.HubContract
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite
 import com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto
 import com.transfer.flash.core.enterprise.announcements.HubAnnouncementsApi
@@ -17,16 +19,19 @@ import com.transfer.flash.core.enterprise.announcements.RealHubAnnouncementsApi
 import com.transfer.flash.core.enterprise.relay.FlashRelayClient
 import com.transfer.flash.core.enterprise.relay.RelayFailureKind
 import com.transfer.flash.core.enterprise.relay.RelayIdentity
+import com.transfer.flash.core.enterprise.relay.withRelayLock
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.core.security.enterprise.EnrollmentCredentials
 import com.transfer.flash.core.security.enterprise.EnterpriseTrustStore
 import com.transfer.flash.core.security.enterprise.HubClientAuth
 import com.transfer.flash.core.security.enterprise.HubSealingKeyStore
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,6 +66,19 @@ public enum class UnenrolResult {
     STORAGE_FAILED,
 }
 
+/** Sync state of this device's display name with the enrolled Hub, for Settings UI. */
+@FlashInternalApi
+public enum class DeviceNameSyncState {
+    /** Not enrolled, or the Hub holds the current local name. */
+    IDLE,
+
+    /** A local rename is queued and will be sent when the Hub is reachable. */
+    QUEUED,
+
+    /** An administrator locked this device's display name on the Hub. */
+    ADMIN_LOCKED,
+}
+
 /**
  * The one object both hosts use for everything about the organisation hub (CLI-01, -07, -08, -09, -12, -13).
  *
@@ -80,7 +98,7 @@ public enum class UnenrolResult {
 @FlashInternalApi
 public class EnterpriseHub(
     public val deviceId: String,
-    public val friendlyName: String,
+    private val friendlyNameProvider: () -> String,
     private val crypto: FlashCrypto,
     public val trustStore: EnterpriseTrustStore,
     private val scope: CoroutineScope,
@@ -115,7 +133,53 @@ public class EnterpriseHub(
     private val callIceRetryMaxMs: Long = 60_000L,
     /** Consecutive unreadable Hub presence polls before clearing cached [hubOnlinePeerIds]. */
     private val maxConsecutivePresenceFailures: Int = DEFAULT_MAX_PRESENCE_FAILURES,
+    /** Invoked when the Hub reports an admin-locked display name so the host can adopt it without re-sending. */
+    private val onAdminLockedName: ((String) -> Unit)? = null,
 ) {
+    /** Compatibility constructor taking a fixed [friendlyName] string. */
+    public constructor(
+        deviceId: String,
+        friendlyName: String,
+        crypto: FlashCrypto,
+        trustStore: EnterpriseTrustStore,
+        scope: CoroutineScope,
+        httpClient: HttpClient = EnterpriseEnrollmentClient.createDefaultClient(),
+        ownsHttpClient: Boolean = true,
+        allowCleartext: () -> Boolean = { false },
+        clock: () -> Long = { SystemTimeSource.nowMs() },
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        sealingKeyStore: HubSealingKeyStore? = null,
+        relayFactory: ((identityProvider: () -> RelayIdentity?) -> FlashRelayClient)? = null,
+        hubPresencePollMs: Long = HubPresenceDefaults.POLL_MS,
+        tickMs: Long = 60_000L,
+        maintenanceEveryMs: Long = 5L * 60L * 1000L,
+        reauthJitterMs: (() -> Long)? = null,
+        callIceRetryInitialMs: Long = 2_000L,
+        callIceRetryMaxMs: Long = 60_000L,
+        maxConsecutivePresenceFailures: Int = DEFAULT_MAX_PRESENCE_FAILURES,
+        onAdminLockedName: ((String) -> Unit)? = null,
+    ) : this(
+        deviceId = deviceId,
+        friendlyNameProvider = { friendlyName },
+        crypto = crypto,
+        trustStore = trustStore,
+        scope = scope,
+        httpClient = httpClient,
+        ownsHttpClient = ownsHttpClient,
+        allowCleartext = allowCleartext,
+        clock = clock,
+        ioDispatcher = ioDispatcher,
+        sealingKeyStore = sealingKeyStore,
+        relayFactory = relayFactory,
+        hubPresencePollMs = hubPresencePollMs,
+        tickMs = tickMs,
+        maintenanceEveryMs = maintenanceEveryMs,
+        reauthJitterMs = reauthJitterMs,
+        callIceRetryInitialMs = callIceRetryInitialMs,
+        callIceRetryMaxMs = callIceRetryMaxMs,
+        maxConsecutivePresenceFailures = maxConsecutivePresenceFailures,
+        onAdminLockedName = onAdminLockedName,
+    )
     public val session: HubSession = if (reauthJitterMs == null) {
         HubSession(httpClient, { trustStore.credentials.value }, crypto, trustStore, ioDispatcher, clock, allowCleartext)
     } else {
@@ -172,15 +236,41 @@ public class EnterpriseHub(
     private val identityProvider: () -> RelayIdentity? = {
         trustStore.credentials.value
             ?.takeIf { HubUrlPolicy.check(it.hubUrl, allowCleartext()) == HubUrlPolicy.Verdict.OK }
-            ?.let { RelayIdentity.from(it, friendlyName, crypto) }
+            ?.let { RelayIdentity.from(it, friendlyNameProvider, crypto) }
     }
 
     public val relay: FlashRelayClient = relayFactory?.invoke(identityProvider) ?: FlashRelayClient(
         deviceId = deviceId,
-        friendlyName = friendlyName,
+        friendlyNameProvider = friendlyNameProvider,
         hubUrl = trustStore.credentials.value?.hubUrl.orEmpty(),
         identityProvider = identityProvider,
     )
+
+    /**
+     * Guards all pending-name state ([nameSeq], [namePutInFlight], [nameFailures], [nameUnsupportedUntilRestart],
+     * [lastHubConfirmedName], and trust-store name/lock writes) so concurrent renames and in-flight PUT completions
+     * stay strictly ordered (D7, §5.2).
+     */
+    private val nameStateLock = Any()
+    private var nameSeq: Long = 0L
+    private var namePutInFlight: Boolean = false
+    private var nameFailures: Int = 0
+    private var nameUnsupportedUntilRestart: Boolean = false
+    private var lastHubConfirmedName: String? =
+        if (trustStore.getPendingDeviceName() == null) HubNames.clean(friendlyNameProvider()) else null
+    private val nameWake = Channel<Unit>(Channel.CONFLATED)
+
+    private val _deviceNameSyncState = MutableStateFlow(deriveInitialNameSyncState())
+
+    /** Live sync state for this device's display name on the Hub (Settings UI). */
+    public val deviceNameSyncState: StateFlow<DeviceNameSyncState> = _deviceNameSyncState.asStateFlow()
+
+    private fun deriveInitialNameSyncState(): DeviceNameSyncState {
+        if (!trustStore.isEnrolled) return DeviceNameSyncState.IDLE
+        if (trustStore.isDeviceNameLocked()) return DeviceNameSyncState.ADMIN_LOCKED
+        if (trustStore.getPendingDeviceName() != null) return DeviceNameSyncState.QUEUED
+        return DeviceNameSyncState.IDLE
+    }
 
     private val revokedNotice = MutableStateFlow(false)
     private val addressRefused = MutableStateFlow(false)
@@ -333,7 +423,24 @@ public class EnterpriseHub(
             }
         }
         val presenceJob = if (hubPresencePollMs > 0) scope.launch { pollHubPresence() } else null
-        jobs = listOfNotNull(credentialJob, statusJob, revokeJob, tickJob, sealingJob, iceJob, presenceJob)
+        val nameSyncJob = scope.launch { runNameSyncLoop() }
+        val nameConnectJob = scope.launch {
+            relay.state.map { it.canSend }.distinctUntilChanged().collect { canSend ->
+                if (canSend) {
+                    withRelayLock(nameStateLock) {
+                        nameFailures = 0
+                        if (!nameUnsupportedUntilRestart && trustStore.getPendingDeviceName() != null) {
+                            nameWake.trySend(Unit)
+                        }
+                    }
+                    syncDeviceNameFromHub()
+                }
+            }
+        }
+        jobs = listOfNotNull(
+            credentialJob, statusJob, revokeJob, tickJob, sealingJob, iceJob, presenceJob,
+            nameSyncJob, nameConnectJob,
+        )
     }
 
     /**
@@ -423,6 +530,9 @@ public class EnterpriseHub(
             hubOnline.value = emptySet()
             callIceFetchedAtMs = 0L
             _callIceConfig.value = null
+            withRelayLock(nameStateLock) {
+                _deviceNameSyncState.value = DeviceNameSyncState.IDLE
+            }
             relay.stop()
             return
         }
@@ -434,6 +544,12 @@ public class EnterpriseHub(
             return
         }
         addressRefused.value = false
+        withRelayLock(nameStateLock) {
+            _deviceNameSyncState.value = deriveInitialNameSyncState()
+            if (!nameUnsupportedUntilRestart && trustStore.getPendingDeviceName() != null) {
+                nameWake.trySend(Unit)
+            }
+        }
         relay.hubUrl = creds.hubUrl
         relay.start()
     }
@@ -444,11 +560,31 @@ public class EnterpriseHub(
      */
     public suspend fun enroll(invite: EnrollmentInvite): EnrollmentOutcome {
         val before = trustStore.credentials.value
-        val outcome = enrollment.enroll(invite, deviceId, friendlyName, crypto)
+        val rawName = friendlyNameProvider()
+        val enrollName = HubNames.clean(rawName) ?: rawName.take(HubContract.MAX_NAME_LENGTH)
+        val outcome = enrollment.enroll(invite, deviceId, enrollName, crypto)
         if (outcome is EnrollmentOutcome.Enrolled) {
+            val orgChanged = before != null &&
+                !before.rootFingerprint.equals(outcome.credentials.rootFingerprint, ignoreCase = true)
             // A key published to one organisation is never carried over to another.
-            if (before != null && !before.rootFingerprint.equals(outcome.credentials.rootFingerprint, ignoreCase = true)) {
+            if (orgChanged) {
                 sealingKeys?.forget(tellHub = false)
+            }
+            withRelayLock(nameStateLock) {
+                if (orgChanged) {
+                    nameSeq++
+                    trustStore.setPendingDeviceName(null)
+                    trustStore.setDeviceNameLocked(false)
+                    lastHubConfirmedName = HubNames.clean(enrollName)
+                } else if (trustStore.getPendingDeviceName() == null) {
+                    lastHubConfirmedName = HubNames.clean(enrollName)
+                }
+                nameUnsupportedUntilRestart = false
+                nameFailures = 0
+                _deviceNameSyncState.value = deriveInitialNameSyncState()
+                if (trustStore.getPendingDeviceName() != null) {
+                    nameWake.trySend(Unit)
+                }
             }
             revokedNotice.value = false
             session.invalidate()
@@ -485,6 +621,15 @@ public class EnterpriseHub(
             if (told == UnenrollOutcome.UNREACHABLE) runSuspendCatching { trustStore.savePendingUnenrol(null) }
             return UnenrolResult.STORAGE_FAILED
         }
+        withRelayLock(nameStateLock) {
+            nameSeq++
+            nameFailures = 0
+            nameUnsupportedUntilRestart = false
+            lastHubConfirmedName = null
+            trustStore.setPendingDeviceName(null)
+            trustStore.setDeviceNameLocked(false)
+            _deviceNameSyncState.value = DeviceNameSyncState.IDLE
+        }
         // A join request that was waiting for approval belongs to the organisation we just left.
         trustStore.pendingJoins.value.keys.forEach { id -> runSuspendCatching { trustStore.setPendingJoin(id, null) } }
         // The local key goes as soon as the device is signed out, whatever the hub answered.
@@ -499,6 +644,12 @@ public class EnterpriseHub(
     /** Connects now (after a failure, a revoke that was not confirmed, or a "Retry now" tap) and retries a pending unenrol. */
     public fun retryNow() {
         relay.retryNow()
+        withRelayLock(nameStateLock) {
+            nameFailures = 0
+            if (!nameUnsupportedUntilRestart && trustStore.getPendingDeviceName() != null) {
+                nameWake.trySend(Unit)
+            }
+        }
         scope.launch { maintenanceOnce(force = true) }
     }
 
@@ -534,7 +685,20 @@ public class EnterpriseHub(
     public suspend fun renewIfDue(): EnrollmentOutcome? {
         val creds = trustStore.credentials.value ?: return null
         if (!creds.needsRenewalAt(clock())) return null
-        return session.renew()
+        val localName = if (trustStore.isDeviceNameLocked()) null else HubNames.clean(friendlyNameProvider())
+        val outcome = session.renew(friendlyName = localName)
+        if (outcome is EnrollmentOutcome.Enrolled) {
+            withRelayLock(nameStateLock) {
+                nameFailures = 0
+                if (localName != null && trustStore.getPendingDeviceName() == null && !namePutInFlight) {
+                    lastHubConfirmedName = localName
+                }
+                if (!nameUnsupportedUntilRestart && trustStore.getPendingDeviceName() != null) {
+                    nameWake.trySend(Unit)
+                }
+            }
+        }
+        return outcome
     }
 
     /** One maintenance round: pending unenrol retry and renewal. [force] ignores the minimum interval. */
@@ -575,11 +739,235 @@ public class EnterpriseHub(
         if (list == null || !list.isRevoked(creds.deviceCert)) return false
         revokedNotice.value = true
         val cleared = runSuspendCatching { trustStore.clearCredentials() }
+        if (cleared.isSuccess) {
+            withRelayLock(nameStateLock) {
+                nameSeq++
+                nameFailures = 0
+                nameUnsupportedUntilRestart = false
+                lastHubConfirmedName = null
+                trustStore.setPendingDeviceName(null)
+                trustStore.setDeviceNameLocked(false)
+                _deviceNameSyncState.value = DeviceNameSyncState.IDLE
+            }
+        }
         // A removed device keeps nothing it could be sealed to; the hub dropped the public half when it revoked the device.
         sealingKeys?.forget(tellHub = false)
         session.invalidate()
         peers.invalidate()
         return cleared.isSuccess
+    }
+
+    /**
+     * Records a local device rename and schedules an upload to the Hub (D7).
+     *
+     * Cleaned via [HubNames.clean] (blank/control-only inputs are ignored). Ignored while not enrolled.
+     * Under [nameStateLock], a monotonically increasing sequence number ensures an older in-flight
+     * `PUT /api/v1/device/name` cannot clear or overwrite a newer rename. Never blocks the caller.
+     */
+    public fun onLocalNameChanged(newName: String) {
+        val cleaned = HubNames.clean(newName) ?: return
+        withRelayLock(nameStateLock) {
+            if (trustStore.credentials.value == null) return@withRelayLock
+            if (nameUnsupportedUntilRestart) return@withRelayLock
+            val pending = trustStore.getPendingDeviceName()
+            if (cleaned == lastHubConfirmedName && !namePutInFlight) {
+                if (pending != null) {
+                    nameSeq++
+                    nameFailures = 0
+                    trustStore.setPendingDeviceName(null)
+                    _deviceNameSyncState.value = if (trustStore.isDeviceNameLocked()) {
+                        DeviceNameSyncState.ADMIN_LOCKED
+                    } else {
+                        DeviceNameSyncState.IDLE
+                    }
+                }
+                return@withRelayLock
+            }
+            nameSeq++
+            nameFailures = 0
+            trustStore.setPendingDeviceName(cleaned)
+            _deviceNameSyncState.value = if (trustStore.isDeviceNameLocked()) {
+                DeviceNameSyncState.ADMIN_LOCKED
+            } else {
+                DeviceNameSyncState.QUEUED
+            }
+            nameWake.trySend(Unit)
+        }
+    }
+
+    /**
+     * Fetches `/api/v1/directory/me` to reconcile admin-lock / admin-rename state with the Hub.
+     * When the Hub reports `nameLocked == true`, clears any pending rename, persists the lock, and
+     * invokes [onAdminLockedName] if the Hub's display name differs from the local name.
+     */
+    public suspend fun syncDeviceNameFromHub() {
+        val creds = trustStore.credentials.value ?: return
+        if (HubUrlPolicy.check(creds.hubUrl, allowCleartext()) != HubUrlPolicy.Verdict.OK) return
+        val meResult = runSuspendCatching { directory.fetchMe(creds.hubUrl) }.getOrNull()
+        val me = (meResult as? FlashResult.Success)?.value ?: return
+        val cleanedHubName = HubNames.clean(me.displayName)
+        val localCleaned = HubNames.clean(friendlyNameProvider())
+        var callbackNameToInvoke: String? = null
+        withRelayLock(nameStateLock) {
+            if (trustStore.credentials.value == null) return@withRelayLock
+            if (cleanedHubName != null && (me.nameLocked || (trustStore.getPendingDeviceName() == null && !namePutInFlight))) {
+                lastHubConfirmedName = cleanedHubName
+            }
+            if (me.nameLocked) {
+                nameSeq++
+                nameFailures = 0
+                trustStore.setPendingDeviceName(null)
+                trustStore.setDeviceNameLocked(true)
+                _deviceNameSyncState.value = DeviceNameSyncState.ADMIN_LOCKED
+                if (cleanedHubName != null && cleanedHubName != localCleaned) {
+                    callbackNameToInvoke = cleanedHubName
+                }
+            } else if (trustStore.isDeviceNameLocked()) {
+                trustStore.setDeviceNameLocked(false)
+                _deviceNameSyncState.value = if (trustStore.getPendingDeviceName() != null) {
+                    DeviceNameSyncState.QUEUED
+                } else {
+                    DeviceNameSyncState.IDLE
+                }
+            }
+        }
+        callbackNameToInvoke?.let { onAdminLockedName?.invoke(it) }
+    }
+
+    private sealed interface NameWorkItem {
+        data object Wait : NameWorkItem
+        data class Send(val seq: Long, val hubUrl: String, val name: String) : NameWorkItem
+    }
+
+    private suspend fun runNameSyncLoop() {
+        while (currentCoroutineContext().isActive) {
+            nameWake.tryReceive()
+            val work = withRelayLock(nameStateLock) {
+                val creds = trustStore.credentials.value
+                val pending = trustStore.getPendingDeviceName()
+                when {
+                    creds == null || nameUnsupportedUntilRestart || pending == null -> NameWorkItem.Wait
+                    HubUrlPolicy.check(creds.hubUrl, allowCleartext()) != HubUrlPolicy.Verdict.OK -> NameWorkItem.Wait
+                    else -> {
+                        namePutInFlight = true
+                        NameWorkItem.Send(seq = nameSeq, hubUrl = creds.hubUrl, name = pending)
+                    }
+                }
+            }
+
+            when (work) {
+                NameWorkItem.Wait -> nameWake.receive()
+                is NameWorkItem.Send -> {
+                    val putResult = try {
+                        directory.putDeviceName(work.hubUrl, work.name)
+                    } catch (ce: CancellationException) {
+                        withRelayLock(nameStateLock) { namePutInFlight = false }
+                        throw ce
+                    } catch (t: Throwable) {
+                        DeviceNamePutResult.RetryableFailure(t::class.simpleName ?: "error")
+                    }
+
+                    val fallbackHubName: String? = if (putResult is DeviceNamePutResult.Locked && putResult.hubName.isBlank()) {
+                        val stillCurrentBeforeMe = withRelayLock(nameStateLock) { nameSeq == work.seq }
+                        if (stillCurrentBeforeMe) {
+                            (runSuspendCatching { directory.fetchMe(work.hubUrl) }.getOrNull() as? FlashResult.Success)
+                                ?.value
+                                ?.displayName
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+
+                    var callbackNameToInvoke: String? = null
+                    var retryDelayMs: Long? = null
+
+                    withRelayLock(nameStateLock) {
+                        namePutInFlight = false
+                        val stillCurrent = (nameSeq == work.seq)
+                        when (putResult) {
+                            is DeviceNamePutResult.Updated -> {
+                                val confirmed = HubNames.clean(putResult.name) ?: work.name
+                                lastHubConfirmedName = confirmed
+                                if (stillCurrent) {
+                                    trustStore.setPendingDeviceName(null)
+                                    trustStore.setDeviceNameLocked(putResult.locked)
+                                    nameFailures = 0
+                                    _deviceNameSyncState.value = if (putResult.locked) {
+                                        DeviceNameSyncState.ADMIN_LOCKED
+                                    } else {
+                                        DeviceNameSyncState.IDLE
+                                    }
+                                    if (putResult.locked && confirmed != work.name) {
+                                        callbackNameToInvoke = confirmed
+                                    }
+                                }
+                            }
+                            is DeviceNamePutResult.Locked -> {
+                                if (stillCurrent) {
+                                    val resolved = HubNames.clean(putResult.hubName)
+                                        ?: fallbackHubName?.let { HubNames.clean(it) }
+                                    trustStore.setPendingDeviceName(null)
+                                    trustStore.setDeviceNameLocked(true)
+                                    nameFailures = 0
+                                    _deviceNameSyncState.value = DeviceNameSyncState.ADMIN_LOCKED
+                                    if (resolved != null) {
+                                        lastHubConfirmedName = resolved
+                                        callbackNameToInvoke = resolved
+                                    }
+                                }
+                            }
+                            is DeviceNamePutResult.NotEnrolled -> {
+                                if (stillCurrent) {
+                                    trustStore.setPendingDeviceName(null)
+                                    nameFailures = 0
+                                    _deviceNameSyncState.value = if (trustStore.isDeviceNameLocked()) {
+                                        DeviceNameSyncState.ADMIN_LOCKED
+                                    } else {
+                                        DeviceNameSyncState.IDLE
+                                    }
+                                }
+                            }
+                            is DeviceNamePutResult.Unsupported -> {
+                                nameUnsupportedUntilRestart = true
+                                trustStore.setPendingDeviceName(null)
+                                nameFailures = 0
+                                _deviceNameSyncState.value = if (trustStore.isDeviceNameLocked()) {
+                                    DeviceNameSyncState.ADMIN_LOCKED
+                                } else {
+                                    DeviceNameSyncState.IDLE
+                                }
+                            }
+                            is DeviceNamePutResult.RateLimited -> {
+                                if (stillCurrent) {
+                                    retryDelayMs = putResult.retryAfterMs.coerceAtLeast(1L)
+                                }
+                            }
+                            is DeviceNamePutResult.RetryableFailure -> {
+                                if (stillCurrent) {
+                                    val step = nameFailures.coerceAtMost(NAME_MAX_BACKOFF_STEPS)
+                                    nameFailures++
+                                    retryDelayMs = (NAME_FIRST_RETRY_MS shl step).coerceAtMost(NAME_MAX_BACKOFF_MS)
+                                }
+                            }
+                        }
+                    }
+
+                    callbackNameToInvoke?.let { lockedName ->
+                        onAdminLockedName?.invoke(lockedName)
+                    }
+
+                    val waitMs = retryDelayMs
+                    if (waitMs != null) {
+                        val hasNewer = withRelayLock(nameStateLock) { nameSeq != work.seq }
+                        if (!hasNewer) {
+                            withTimeoutOrNull(waitMs.coerceAtLeast(1L)) { nameWake.receive() }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -639,3 +1027,6 @@ public class EnterpriseHub(
 }
 
 private const val WITHDRAW_TIMEOUT_MS: Long = 5_000L
+private const val NAME_FIRST_RETRY_MS: Long = HubSealingKeyManager.FIRST_RETRY_MS
+private const val NAME_MAX_BACKOFF_MS: Long = HubSealingKeyManager.MAX_BACKOFF_MS
+private const val NAME_MAX_BACKOFF_STEPS: Int = 8

@@ -50,6 +50,9 @@ public class JvmFileEnterpriseTrustStore(
     private val _pendingJoins = MutableStateFlow<Map<String, String>>(emptyMap())
     override val pendingJoins: StateFlow<Map<String, String>> = _pendingJoins.asStateFlow()
 
+    private val _pendingDeviceName = MutableStateFlow<String?>(null)
+    private val _deviceNameLocked = MutableStateFlow(false)
+
     /** What a write would store; built from the CURRENT state plus the one change being made. */
     private data class Snapshot(
         val credentials: EnrollmentCredentials?,
@@ -57,6 +60,8 @@ public class JvmFileEnterpriseTrustStore(
         val previous: PreviousHubLinks?,
         val pending: EnrollmentCredentials?,
         val pendingJoins: Map<String, String> = emptyMap(),
+        val pendingDeviceName: String? = null,
+        val deviceNameLocked: Boolean = false,
     )
 
     init {
@@ -64,7 +69,15 @@ public class JvmFileEnterpriseTrustStore(
         load()
     }
 
-    private fun current() = Snapshot(_credentials.value, _linkedHubGroups.value, _previousHubLinks.value, _pendingUnenrol.value, _pendingJoins.value)
+    private fun current() = Snapshot(
+        _credentials.value,
+        _linkedHubGroups.value,
+        _previousHubLinks.value,
+        _pendingUnenrol.value,
+        _pendingJoins.value,
+        _pendingDeviceName.value,
+        _deviceNameLocked.value,
+    )
 
     private fun load() = synchronized(lock) {
         if (!file.isFile) return@synchronized
@@ -85,6 +98,8 @@ public class JvmFileEnterpriseTrustStore(
             props.getProperty(KEY_PENDING_UNENROL)?.takeIf { it.isNotBlank() }?.let {
                 _pendingUnenrol.value = EnterpriseCredentialCodec.parse(it)
             }
+            _pendingDeviceName.value = props.getProperty(KEY_PENDING_DEVICE_NAME)?.takeIf { it.isNotEmpty() }
+            _deviceNameLocked.value = props.getProperty(KEY_DEVICE_NAME_LOCKED)?.toBooleanStrictOrNull() ?: false
         } catch (_: Throwable) {
             _storageError.value = UNREADABLE
         }
@@ -102,6 +117,8 @@ public class JvmFileEnterpriseTrustStore(
             }
             if (snapshot.pendingJoins.isNotEmpty()) props.setProperty(KEY_PENDING_JOINS, PendingJoinsCodec.encode(snapshot.pendingJoins))
             snapshot.pending?.let { props.setProperty(KEY_PENDING_UNENROL, EnterpriseCredentialCodec.serialize(it)) }
+            snapshot.pendingDeviceName?.let { props.setProperty(KEY_PENDING_DEVICE_NAME, it) }
+            if (snapshot.deviceNameLocked) props.setProperty(KEY_DEVICE_NAME_LOCKED, "true")
 
             stateDir.mkdirs()
             FileOutputStream(tmpFile).use { out ->
@@ -131,10 +148,20 @@ public class JvmFileEnterpriseTrustStore(
         val old = _credentials.value
         val linked = _linkedHubGroups.value
         val previous = if (old != null && linked.isNotEmpty()) PreviousHubLinks(old.rootFingerprint, linked) else _previousHubLinks.value
-        write(current().copy(credentials = null, linked = emptySet(), previous = previous))
+        write(
+            current().copy(
+                credentials = null,
+                linked = emptySet(),
+                previous = previous,
+                pendingDeviceName = null,
+                deviceNameLocked = false,
+            ),
+        )
         _credentials.value = null
         _linkedHubGroups.value = emptySet()
         _previousHubLinks.value = previous
+        _pendingDeviceName.value = null
+        _deviceNameLocked.value = false
     }
 
     override suspend fun linkGroupToHub(groupId: String): Unit = synchronized(lock) {
@@ -167,6 +194,22 @@ public class JvmFileEnterpriseTrustStore(
         Unit
     }
 
+    override fun getPendingDeviceName(): String? = synchronized(lock) { _pendingDeviceName.value }
+
+    override fun setPendingDeviceName(name: String?): Unit = synchronized(lock) {
+        _pendingDeviceName.value = name
+        runCatching { write(current()) }
+        Unit
+    }
+
+    override fun isDeviceNameLocked(): Boolean = synchronized(lock) { _deviceNameLocked.value }
+
+    override fun setDeviceNameLocked(locked: Boolean): Unit = synchronized(lock) {
+        _deviceNameLocked.value = locked
+        runCatching { write(current()) }
+        Unit
+    }
+
     public companion object {
         public const val FILE_NAME: String = "enterprise_trust.properties"
         private const val KEY_CREDENTIALS = "credentials"
@@ -175,6 +218,8 @@ public class JvmFileEnterpriseTrustStore(
         private const val KEY_PREVIOUS_GROUPS = "previous_links_groups"
         private const val KEY_PENDING_UNENROL = "pending_unenrol"
         private const val KEY_PENDING_JOINS = "pending_joins"
+        private const val KEY_PENDING_DEVICE_NAME = "pending_device_name"
+        private const val KEY_DEVICE_NAME_LOCKED = "device_name_locked"
         private const val UNREADABLE = "The saved organisation settings on this computer could not be read. You can enrol again."
         private const val WRITE_FAILED = "Flash could not save the organisation settings on this computer. Check the free disk space and try again."
     }

@@ -15,6 +15,8 @@ import com.transfer.flash.core.hubprotocol.rest.CreateGroupJoinLinkBody
 import com.transfer.flash.core.hubprotocol.rest.GroupJoinLinkTarget
 import com.transfer.flash.core.hubprotocol.rest.GroupJoinLinkToken
 import com.transfer.flash.core.hubprotocol.rest.DepartmentDto
+import com.transfer.flash.core.hubprotocol.rest.DeviceNameRequest
+import com.transfer.flash.core.hubprotocol.rest.DeviceNameResponse
 import com.transfer.flash.core.hubprotocol.rest.GroupDto
 import com.transfer.flash.core.hubprotocol.rest.GroupMemberBody
 import com.transfer.flash.core.hubprotocol.rest.HubDirectoryValues
@@ -93,6 +95,17 @@ public enum class SealingPublishResult {
 
     /** Any other answer (5xx). */
     SERVER_ERROR,
+}
+
+/** Outcome of `PUT /api/v1/device/name`. */
+@FlashInternalApi
+public sealed interface DeviceNamePutResult {
+    public data class Updated(public val name: String, public val locked: Boolean = false) : DeviceNamePutResult
+    public data class Locked(public val hubName: String) : DeviceNamePutResult
+    public data object NotEnrolled : DeviceNamePutResult
+    public data object Unsupported : DeviceNamePutResult
+    public data class RateLimited(public val retryAfterMs: Long) : DeviceNamePutResult
+    public data class RetryableFailure(public val message: String) : DeviceNamePutResult
 }
 
 /**
@@ -508,6 +521,57 @@ public class EnterpriseDirectoryClient(
         hubGet(hubUrl, HubContract.PATH_DIRECTORY_ME) { body ->
             HubRestCodec.decodeOrNull<MeDto>(body)
         }
+
+    /** Caller's own directory identity mapped to [EnterpriseMe]. */
+    public suspend fun fetchEnterpriseMe(hubUrl: String): FlashResult<EnterpriseMe> = when (val result = fetchMe(hubUrl)) {
+        is FlashResult.Success -> FlashResult.Success(result.value.toEnterpriseMe())
+        is FlashResult.Failure -> result
+    }
+
+    /** Updates this device's display name on the Hub (`PUT /api/v1/device/name`). */
+    public suspend fun putDeviceName(hubUrl: String, name: String): DeviceNamePutResult = withContext(ioDispatcher) {
+        val body = HubRestCodec.encode(DeviceNameRequest(name = name))
+        val reply = when (
+            val r = execute(hubUrl) { base, bearer ->
+                httpClient.put("$base${HubContract.PATH_DEVICE_NAME}") {
+                    contentType(ContentType.Application.Json)
+                    authorize(bearer)
+                    setBody(body)
+                }
+            }
+        ) {
+            is FlashResult.Failure -> {
+                val msg = (r.error as? FlashError.NetworkUnavailable)?.message
+                    ?: (r.error as? FlashError.Unknown)?.message
+                    ?: "The hub could not be reached."
+                return@withContext DeviceNamePutResult.RetryableFailure(msg)
+            }
+            is FlashResult.Success -> r.value
+        }
+        when (reply.response.status.value) {
+            200 -> {
+                val dto = HubRestCodec.decodeOrNull<DeviceNameResponse>(reply.body)
+                    ?: return@withContext DeviceNamePutResult.RetryableFailure("Malformed device name response")
+                DeviceNamePutResult.Updated(name = dto.name, locked = dto.locked)
+            }
+            409 -> {
+                val dto = HubRestCodec.decodeOrNull<DeviceNameResponse>(reply.body)
+                DeviceNamePutResult.Locked(hubName = dto?.name.orEmpty())
+            }
+            403 -> DeviceNamePutResult.NotEnrolled
+            404, 405 -> DeviceNamePutResult.Unsupported
+            429 -> {
+                val retryAfterSec = reply.response.headers[HttpHeaders.RetryAfter]?.trim()?.toLongOrNull()
+                val retryAfterMs = if (retryAfterSec != null && retryAfterSec > 0L) {
+                    retryAfterSec * 1000L
+                } else {
+                    HubSealingKeyManager.RATE_LIMIT_WAIT_MS
+                }
+                DeviceNamePutResult.RateLimited(retryAfterMs)
+            }
+            else -> DeviceNamePutResult.RetryableFailure("Hub returned HTTP ${reply.response.status.value}")
+        }
+    }
 
     override suspend fun createHubGroup(
         hubUrl: String,

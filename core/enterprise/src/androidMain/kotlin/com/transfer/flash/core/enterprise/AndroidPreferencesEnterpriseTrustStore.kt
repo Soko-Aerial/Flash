@@ -45,11 +45,34 @@ public class AndroidPreferencesEnterpriseTrustStore(
     private val _pendingJoins = MutableStateFlow(PendingJoinsCodec.decode(prefs.getString(KEY_PENDING_JOINS, null)))
     override val pendingJoins: StateFlow<Map<String, String>> = _pendingJoins.asStateFlow()
 
+    private val _pendingDeviceName = MutableStateFlow(prefs.getString(KEY_PENDING_DEVICE_NAME, null))
+    private val _deviceNameLocked = MutableStateFlow(prefs.getBoolean(KEY_DEVICE_NAME_LOCKED, false))
+
     override suspend fun setPendingJoin(groupId: String, name: String?): Unit = synchronized(lock) {
         val updated = if (name == null) _pendingJoins.value - groupId else _pendingJoins.value + (groupId to name)
         _pendingJoins.value = updated
         runCatching {
             commitOrThrow { if (updated.isEmpty()) remove(KEY_PENDING_JOINS) else putString(KEY_PENDING_JOINS, PendingJoinsCodec.encode(updated)) }
+        }
+        Unit
+    }
+
+    override fun getPendingDeviceName(): String? = synchronized(lock) { _pendingDeviceName.value }
+
+    override fun setPendingDeviceName(name: String?): Unit = synchronized(lock) {
+        _pendingDeviceName.value = name
+        runCatching {
+            commitOrThrow { if (name == null) remove(KEY_PENDING_DEVICE_NAME) else putString(KEY_PENDING_DEVICE_NAME, name) }
+        }
+        Unit
+    }
+
+    override fun isDeviceNameLocked(): Boolean = synchronized(lock) { _deviceNameLocked.value }
+
+    override fun setDeviceNameLocked(locked: Boolean): Unit = synchronized(lock) {
+        _deviceNameLocked.value = locked
+        runCatching {
+            commitOrThrow { if (!locked) remove(KEY_DEVICE_NAME_LOCKED) else putBoolean(KEY_DEVICE_NAME_LOCKED, true) }
         }
         Unit
     }
@@ -95,7 +118,10 @@ public class AndroidPreferencesEnterpriseTrustStore(
         val linked = _linkedHubGroups.value
         val previous = if (old != null && linked.isNotEmpty()) PreviousHubLinks(old.rootFingerprint, linked) else _previousHubLinks.value
         commitOrThrow {
-            remove(KEY_CREDENTIALS).remove(KEY_LINKED_GROUPS)
+            remove(KEY_CREDENTIALS)
+                .remove(KEY_LINKED_GROUPS)
+                .remove(KEY_PENDING_DEVICE_NAME)
+                .remove(KEY_DEVICE_NAME_LOCKED)
             if (previous != null) {
                 putString(KEY_PREVIOUS_ROOT, previous.rootFingerprint)
                 putStringSet(KEY_PREVIOUS_GROUPS, previous.groupIds)
@@ -104,6 +130,8 @@ public class AndroidPreferencesEnterpriseTrustStore(
         _credentials.value = null
         _linkedHubGroups.value = emptySet()
         _previousHubLinks.value = previous
+        _pendingDeviceName.value = null
+        _deviceNameLocked.value = false
     }
 
     override suspend fun linkGroupToHub(groupId: String): Unit = synchronized(lock) {
@@ -139,6 +167,8 @@ public class AndroidPreferencesEnterpriseTrustStore(
         private const val KEY_PREVIOUS_GROUPS = "enterprise_previous_links_groups"
         private const val KEY_PENDING_UNENROL = "enterprise_pending_unenrol_json"
         private const val KEY_PENDING_JOINS = "enterprise_pending_joins"
+        private const val KEY_PENDING_DEVICE_NAME = "enterprise_pending_device_name"
+        private const val KEY_DEVICE_NAME_LOCKED = "enterprise_device_name_locked"
         private const val UNREADABLE = "The saved organisation settings on this phone could not be read. You can enrol again."
         private const val WRITE_FAILED = "Flash could not save the organisation settings on this phone. Free some storage space and try again."
     }

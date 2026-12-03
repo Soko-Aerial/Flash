@@ -3,6 +3,7 @@
 package com.transfer.flash.core.enterprise
 
 import com.transfer.flash.core.hubprotocol.HubContract
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.GroupRosterStatement
 import com.transfer.flash.core.hubprotocol.certs.RosterStatus
 import com.transfer.flash.core.hubprotocol.rest.GroupRosterDto
@@ -154,6 +155,7 @@ public class OrgDirectorySync(
     private val onClockSkewDetected: ((skewMs: Long) -> Unit)? = null,
     private val onHardSecurityError: ((reason: String) -> Unit)? = null,
     private val onMemberChanged: (suspend (DirectoryMemberChange) -> Unit)? = null,
+    private val onDisplayNameChanged: (suspend (deviceId: String, newDisplayName: String) -> Unit)? = null,
 ) {
     private val singleFlightMutex = Mutex()
     private var inFlightSync: Deferred<OrgSyncOutcome>? = null
@@ -432,6 +434,28 @@ public class OrgDirectorySync(
         // OPT-O16-02: Stream and project entities on-demand during Room insertion instead of
         // preallocating 20,000 serialized statement byte arrays and folded strings in heap memory.
         val nonConflicted = accumulatedMembers.values.filterNot { it.isConflict }.toList()
+        val conflictedIds = accumulatedMembers.filterValues { it.isConflict }.keys
+        val memberIdsToDelete = (accumulatedRemovedMemberIds + conflictedIds).toList()
+        val previousById = if (onMemberChanged != null || onDisplayNameChanged != null) {
+            loadPreviousMemberSummaries(
+                fullResync = isFullResync,
+                upserted = nonConflicted,
+                deletedIds = memberIdsToDelete,
+            )
+        } else {
+            val uncleanedIds = nonConflicted.mapNotNull { staged ->
+                if (HubNames.clean(staged.member.displayName) == null) staged.member.deviceId else null
+            }
+            if (uncleanedIds.isEmpty()) {
+                emptyMap()
+            } else {
+                val map = LinkedHashMap<String, OrgMemberSummary>(uncleanedIds.size)
+                for (id in uncleanedIds) {
+                    orgDirectoryDao.findMemberByDeviceId(id)?.let { map[it.deviceId] = it.toSummary() }
+                }
+                map
+            }
+        }
         val membersToUpsert = object : AbstractList<OrgDirectoryMemberEntity>() {
             override val size: Int get() = nonConflicted.size
             override fun get(index: Int): OrgDirectoryMemberEntity {
@@ -439,11 +463,12 @@ public class OrgDirectorySync(
                 val member = staged.member
                 val statement = member.statement
                 val fingerprintHex = subjectFingerprintHex(statement.subjectPublicKeyBytes)
-                val folded = foldForSearch(member.displayName.ifBlank { member.deviceId })
+                val resolvedName = resolveDisplayName(member, previousById)
+                val folded = foldForSearch(resolvedName)
                 val statementBytes = HubRestCodec.encode(statement).encodeToByteArray()
                 return OrgDirectoryMemberEntity(
                     deviceId = member.deviceId,
-                    displayName = member.displayName.ifBlank { member.deviceId },
+                    displayName = resolvedName,
                     displayNameFolded = folded,
                     departmentId = member.departmentId,
                     role = member.role,
@@ -455,17 +480,6 @@ public class OrgDirectorySync(
                     lastSyncedAtMs = now,
                 )
             }
-        }
-        val conflictedIds = accumulatedMembers.filterValues { it.isConflict }.keys
-        val memberIdsToDelete = (accumulatedRemovedMemberIds + conflictedIds).toList()
-        val previousById = if (onMemberChanged != null) {
-            loadPreviousMemberSummaries(
-                fullResync = isFullResync,
-                upserted = nonConflicted,
-                deletedIds = memberIdsToDelete,
-            )
-        } else {
-            emptyMap()
         }
         val clampedGraceDays = responseOfflineGraceDays.coerceIn(
             DirectorySyncDto.MIN_OFFLINE_GRACE_DAYS,
@@ -528,7 +542,8 @@ public class OrgDirectorySync(
         }
 
         val memberCallback = onMemberChanged
-        if (memberCallback != null) {
+        val nameCallback = onDisplayNameChanged
+        if (memberCallback != null || nameCallback != null) {
             val changes = computeMemberChanges(
                 fullResync = isFullResync,
                 previousById = previousById,
@@ -536,12 +551,26 @@ public class OrgDirectorySync(
                 deletedIds = memberIdsToDelete,
             )
             for (change in changes) {
-                try {
-                    memberCallback(change)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    FlashLog.w("ORG_SYNC", "onMemberChanged failed for id=${FlashProbe.short(change.deviceId)}: ${t::class.simpleName}")
+                if (memberCallback != null) {
+                    try {
+                        memberCallback(change)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        FlashLog.w("ORG_SYNC", "onMemberChanged failed for id=${FlashProbe.short(change.deviceId)}: ${t::class.simpleName}")
+                    }
+                }
+                if (nameCallback != null && change.displayNameChanged) {
+                    val updatedName = change.displayName
+                    if (updatedName != null) {
+                        try {
+                            nameCallback(change.deviceId, updatedName)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            FlashLog.w("ORG_SYNC", "onDisplayNameChanged failed for id=${FlashProbe.short(change.deviceId)}: ${t::class.simpleName}")
+                        }
+                    }
                 }
             }
         }
@@ -699,6 +728,13 @@ public class OrgDirectorySync(
         return orgDirectoryDao.listMemberSummaries().associateBy { it.deviceId }
     }
 
+    private fun resolveDisplayName(
+        member: DirectoryMemberSyncDto,
+        previousById: Map<String, OrgMemberSummary>,
+    ): String = HubNames.clean(member.displayName)
+        ?: previousById[member.deviceId]?.displayName?.takeIf { it.isNotBlank() }
+        ?: member.deviceId
+
     private fun computeMemberChanges(
         fullResync: Boolean,
         previousById: Map<String, OrgMemberSummary>,
@@ -715,7 +751,7 @@ public class OrgDirectorySync(
             if (!fullResync && prev != null && statement.statementSerial < prev.statementSerial) {
                 continue
             }
-            val incomingName = member.displayName.ifBlank { member.deviceId }
+            val incomingName = resolveDisplayName(member, previousById)
             val incomingFp = subjectFingerprintHex(statement.subjectPublicKeyBytes)
             if (prev == null) {
                 if (!fullResync) {

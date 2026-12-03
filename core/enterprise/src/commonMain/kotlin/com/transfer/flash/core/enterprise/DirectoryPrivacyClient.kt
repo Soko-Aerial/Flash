@@ -6,6 +6,7 @@ import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.result.FlashError
 import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.core.hubprotocol.HubContract
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.PeoplePageDto
 import com.transfer.flash.core.hubprotocol.rest.PersonDto
@@ -40,7 +41,7 @@ public data class PeoplePage(
 @FlashInternalApi
 public fun PersonDto.toDirectoryMember(): EnterpriseDirectoryMember = EnterpriseDirectoryMember(
     deviceId = deviceId,
-    friendlyName = displayName.ifBlank { deviceId },
+    friendlyName = HubNames.clean(displayName) ?: deviceId,
     department = departmentId,
     role = role,
     online = online ?: false,

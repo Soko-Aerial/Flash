@@ -45,10 +45,14 @@ class JvmFileEnterpriseTrustStoreTest {
             store1.saveCredentials(creds)
             store1.linkGroupToHub("grp-alpha")
             store1.linkGroupToHub("grp-beta")
+            store1.setPendingDeviceName("Aurora")
+            store1.setDeviceNameLocked(true)
 
             assertTrue(store1.isEnrolled)
             assertTrue(store1.isGroupLinkedToHub("grp-alpha"))
             assertTrue(store1.isGroupLinkedToHub("grp-beta"))
+            assertEquals("Aurora", store1.getPendingDeviceName())
+            assertTrue(store1.isDeviceNameLocked())
 
             // Reload in new instance
             val store2 = JvmFileEnterpriseTrustStore(tempDir)
@@ -57,19 +61,26 @@ class JvmFileEnterpriseTrustStoreTest {
             assertEquals("Operations", store2.getCredentials()?.department)
             assertTrue(store2.isGroupLinkedToHub("grp-alpha"))
             assertTrue(store2.isGroupLinkedToHub("grp-beta"))
+            assertEquals("Aurora", store2.getPendingDeviceName())
+            assertTrue(store2.isDeviceNameLocked())
 
             store2.unlinkGroupFromHub("grp-alpha")
+            store2.setPendingDeviceName(null)
             assertFalse(store2.isGroupLinkedToHub("grp-alpha"))
 
             val store3 = JvmFileEnterpriseTrustStore(tempDir)
             assertFalse(store3.isGroupLinkedToHub("grp-alpha"))
             assertTrue(store3.isGroupLinkedToHub("grp-beta"))
+            assertEquals(null, store3.getPendingDeviceName())
+            assertTrue(store3.isDeviceNameLocked())
 
             store3.clearCredentials()
             assertFalse(store3.isEnrolled)
 
             val store4 = JvmFileEnterpriseTrustStore(tempDir)
             assertFalse(store4.isEnrolled)
+            assertEquals(null, store4.getPendingDeviceName())
+            assertFalse(store4.isDeviceNameLocked())
         } finally {
             tempDir.deleteRecursively()
         }

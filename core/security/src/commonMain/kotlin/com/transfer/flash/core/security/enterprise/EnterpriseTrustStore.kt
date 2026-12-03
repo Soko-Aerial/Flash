@@ -83,6 +83,18 @@ public interface EnterpriseTrustStore {
 
     /** Records (or, with a null [name], removes) a pending join. Best effort: a failed write is reported by [storageError]. */
     public suspend fun setPendingJoin(groupId: String, name: String?)
+
+    /** Returns the device display name queued for upload to the hub, or null if none is pending (D7). */
+    public fun getPendingDeviceName(): String? = null
+
+    /** Persists (or, with null, clears) the pending device display name queued for the hub (D7). */
+    public fun setPendingDeviceName(name: String?) {}
+
+    /** True when the hub administrator has locked this device's display name against self-rename (D5). */
+    public fun isDeviceNameLocked(): Boolean = false
+
+    /** Persists whether the hub administrator has locked this device's display name (D5). */
+    public fun setDeviceNameLocked(locked: Boolean) {}
 }
 
 /** Text form of [EnterpriseTrustStore.pendingJoins] for the stores' single string value. */
@@ -132,8 +144,23 @@ public class MemoryEnterpriseTrustStore(
     private val _pendingJoins = MutableStateFlow<Map<String, String>>(emptyMap())
     override val pendingJoins: StateFlow<Map<String, String>> = _pendingJoins.asStateFlow()
 
+    private val _pendingDeviceName = MutableStateFlow<String?>(null)
+    private val _deviceNameLocked = MutableStateFlow(false)
+
     override suspend fun setPendingJoin(groupId: String, name: String?) {
         _pendingJoins.value = if (name == null) _pendingJoins.value - groupId else _pendingJoins.value + (groupId to name)
+    }
+
+    override fun getPendingDeviceName(): String? = _pendingDeviceName.value
+
+    override fun setPendingDeviceName(name: String?) {
+        _pendingDeviceName.value = name
+    }
+
+    override fun isDeviceNameLocked(): Boolean = _deviceNameLocked.value
+
+    override fun setDeviceNameLocked(locked: Boolean) {
+        _deviceNameLocked.value = locked
     }
 
     override suspend fun saveCredentials(credentials: EnrollmentCredentials) {
@@ -146,6 +173,8 @@ public class MemoryEnterpriseTrustStore(
         if (old != null && groups.isNotEmpty()) _previousHubLinks.value = PreviousHubLinks(old.rootFingerprint, groups)
         _credentials.value = null
         _linkedHubGroups.value = emptySet()
+        _pendingDeviceName.value = null
+        _deviceNameLocked.value = false
     }
 
     override suspend fun linkGroupToHub(groupId: String) {
