@@ -18549,18 +18549,20 @@ Twelve structural causes (`F1`–`F12`) verified against the pre-fix codebase (`
 
 ### Fix & current status
 
-**Core/protocol/server phases landed and statically verified (`b9ac975f..e30ee7b3`, `verifier` board #56); host wiring (`app`/`desktop`) and runtime Gradle/Node/device verification still pending:**
+**All code phases (Phases 1–4, `b9ac975f..dd423cf1`) landed and statically verified by `verifier` (board #43, #56, #64, #70); runtime Gradle/Node host gate (`A5.2`) and physical-device verification (`NAME-01..10`) pending:**
 - **Phase 1 (`b9ac975f`):** Added `HubNames.clean` (`:core:hub-protocol`) with NFC normalisation, control/bidi/zero-width stripping, Q2 ZWJ-between-emoji handling, and 128-code-point surrogate-safe truncation.
 - **Phase 2 (`7b905cf9`, `ce007158`):** Added `PUT /api/v1/device/name` (`DeviceNameRoutes`), optional `RenewRequest.friendlyName` (`AuthRoutes`), `DeviceNameService` authoritative 64-stripe writer, Migration 5 `name_locked_by_admin` + `POST /admin/api/v1/devices/{id}/unlock-name` + Admin UI lock controls, `HubServices.reconcileDirectory` drift heal (`directory.name.healed`), presence-only `RelayFrameRouter` `Hello`, and `NameWritesGoThroughServiceTest`.
 - **Phase 3 core (`daafeec3`):** Converted `EnterpriseHub`, `FlashRelayClient`, and `RelayIdentity` to `friendlyNameProvider: () -> String`, added persistent offline pending rename & admin-lock state (`EnterpriseTrustStore`), latest-wins `nameStateLock` + `nameSeq` sync/409-adoption (`onAdminLockedName`), and `OrgDirectorySync` cleaning + `onDisplayNameChanged`.
 - **Phase 4 messaging core (`e30ee7b3`):** Added `PeerNameDirectory` (`DefaultPeerNameDirectory`, D8 6-level precedence), `refreshPeerNameIfChanged` / `reconcilePeerNameFromDirectory`, `PeerNameDisambiguator` (4-char fingerprint suffix), and `HubNames.clean` inbound sanitisation across `RealFlashChatRepository`, `HubFacade`, `HubFileMessages`, and `SignedGroups`.
-- **Remaining:** `app` and `desktop` Phase 3/4 host wiring (`DiscoveryEngineHolder`, `DesktopEngine`, Settings lock/queued UI strings, notification/shortcut checks), full Gradle/Node verification (`A5.2`), and physical-device checks `NAME-01..10`.
+- **Phase 3/4 UI + engine/security cleanups (`706a0263`, `fea6996f`):** Added `FlashOrgStrings` `DEVICE_NAME_*` constants, `FlashDisplayNameMath` / `cleanName` / `isAdminLocked` in `FlashDisplayNameDialog`, and `FlashDeviceNameSyncStatus` + locked `IdentityRow` in `FlashSettingsScreen` (`706a0263`); wired `DefaultPeerNameDirectory` in `Flash.kt`, eliminated `getTrustedPeers()[...]` in `Flash`/`FlashPairingCoordinator`, and cleaned inbound/outbound pairing names in `FlashPairingCoordinator`/`FlashPairingProtocol` (`fea6996f`).
+- **Phase 3/4 Desktop + Android host wiring (`9607ddbd`, `dd423cf1`):** Wired `HubNames.clean`, `fromHub` ping-pong guards, `EnterpriseHub` `friendlyNameProvider`/`onAdminLockedName`, `DefaultPeerNameDirectory` (zero `getTrustedPeers()[...]` lookups remaining in `desktop/src/jvmMain/` and `app/src/main/`), live `activeSessions` / `OrgDirectorySync` / `orgSnapshotCoordinator` peer-name refreshes, Settings sync-status/lock UI + `strings.xml`, and `PeerNameDisambiguator` across `DesktopEngine`, `DesktopShell`, `DiscoveryEngineHolder`, `AppEngine`, `MainActivity`, and `PairingCoordinator`, plus `FlashNotificationManager.onConversationTitleChanged` dynamic shortcut & silent notification refresh.
+- **Remaining:** A5.2 host verification gate (`:server:test`, `:core:*`, `:ui:*`, `:desktop`, `:app`, `:app:lintDebug`, and `node --no-warnings --test server/admin-ui-tests/*.test.mjs`) and physical-device/desktop checks `NAME-01..10`.
 
 ### Verification
 
-- Static verification PASS by `verifier` (board #56) for `b9ac975f`, `7b905cf9`, `ce007158`, `daafeec3`, and `e30ee7b3`.
+- Static verification PASS by `verifier` across all code and Phase 5 docs commits (`b9ac975f..dd423cf1`, board #43, #56, #64, #70).
 - Runtime Gradle/Node execution deferred per user rule; physical-device matrix tracked in `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`).
 
 ### Status
 
-OPEN (core/server/messaging fixes statically verified in `b9ac975f..e30ee7b3`; keep `OPEN` pending `app`/`desktop` host wiring, A5.2 host test gate, and physical-device verification `NAME-01..10`).
+OPEN (all Phases 1–4 code fixes statically verified in `b9ac975f..dd423cf1`; keep `OPEN` pending A5.2 host test gate and physical-device verification `NAME-01..10`).

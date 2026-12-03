@@ -1,5 +1,45 @@
 # Progress Log
 
+## Name-Change Integration — Phase 5 final wrap-up (static verification complete; A5.2 host gate deferred) - 2026-12-03
+
+Commits: `b9ac975f..dd423cf1` (with `571b6cf4` landing `ADR-387`, `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md` `NAME-01..10`, `CHANGELOG.md`, and earlier `logs/progress.md`/`logs/errors.md` entries), plus this docs wrap-up commit (`logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, `AGENTS.md` §29)
+Commands run: None (Gradle builds and Gradle/Node test commands explicitly prohibited by user rule during this session)
+Results: All Phases 1–5 implemented and statically verified by `verifier` (board #43, #56, #64, #70); runtime compilation and test execution deferred.
+Acceptance:
+- A5.1 PASS (static inspection): `ADR-387` (`docs/decisions.md`), `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`), `CHANGELOG.md`, `logs/progress.md`, `logs/errors.md` (`ERROR-1101`), `logs/handoff.md`, and `AGENTS.md` §29 updated.
+- A5.2 DEFERRED: Final forced cross-module gate, `:app:lintDebug`, and Admin UI Node tests deferred per user rule:
+  - `tools\flash-gradle.cmd :server:test :core:hub-protocol:jvmTest :core:hub-protocol:testAndroidHostTest :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:engine:jvmTest :core:engine:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :core:calling:jvmTest :core:calling:testAndroidHostTest :core:transfer:jvmTest :ui:theme:jvmTest :ui:platform-shims:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :desktop:compileKotlinJvm :app:testDebugUnitTest :app:assembleDebug --rerun-tasks --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+  - `tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+  - `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+Not verified: A5.2 host gate above and physical-device/desktop checks `NAME-01..10` in `docs/testing/TEST-BACKLOG.md` (owed before closing `ERROR-1101`).
+
+## Phase 3/4 (Desktop + Android host wiring) - Hub name sync, PeerNameDirectory, session refresh & shortcut updates - 2026-12-03
+
+Commits: `9607ddbd` (`desktop/`, 3 files, from `70557160`) and `dd423cf1` (`app/`, 9 files, from `37ac8f7d`)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #70; see #68, #69 for file/test traces); runtime `:desktop` and `:app` execution deferred.
+Acceptance:
+- A3.7 PASS (static inspection): `DesktopEngine.kt` (`HubNames.clean`, `fromHub` guard on `applyLocalName`, `EnterpriseHub` `friendlyNameProvider`/`onAdminLockedName`, live `attachPtt`/`assemble()` updates across network/pairing/chat/discovery) and `DiscoveryEngineHolder.kt`/`AppEngine.kt` (`updateFriendlyName(newName, fromHub = false)` updating `WsFlashNetwork`, `CompositeDiscovery`, `PairingCoordinator`, `RealFlashChatRepository`, `settingsStore`, and `EnterpriseHub.onLocalNameChanged` only when `!fromHub`); verified by `DesktopNameRefreshTest` and `NameChangeHostWiringTest`.
+- A3.8 PASS (static inspection): `DesktopShell.kt` and `MainActivity.kt` map `deviceNameSyncState` -> `FlashDeviceNameSyncStatus`, pass `cleanName = HubNames::clean` & `isAdminLocked` to `FlashDisplayNameDialog`, lock-guard/clean renames, and add `app/src/main/res/values/strings.xml` `device_name_*` strings (`DesktopNameRefreshTest`, `NameChangeHostWiringTest`).
+- A4.1 PASS (static inspection): Both `DesktopEngine.kt` and `DiscoveryEngineHolder.kt` construct `DefaultPeerNameDirectory` (`peerNames`) and replace all ad-hoc `getTrustedPeers()[...]` lookups (`rg -n "getTrustedPeers\(\)\[" desktop/src/jvmMain/ app/src/main/` = 0 hits; guarded in `DesktopNameRefreshTest` and `NameChangeHostWiringTest`).
+- A4.3 / A4.4 PASS (static inspection): `DesktopEngine.kt` and `DiscoveryEngineHolder.kt` wire `activeSessions` -> `refreshPeerNameIfChanged`, `OrgDirectorySync.onDisplayNameChanged`, and `orgSnapshotCoordinator.refreshResolver` -> `reconcilePeerNameFromDirectory` (`DesktopNameRefreshTest`).
+- A4.6 PASS (static inspection): `DesktopShell.kt` (`nearbyUiStateOf`) and `PairingCoordinator.kt` (`loadTrusted()`) apply `PeerNameDisambiguator.disambiguate` (`DesktopNameRefreshTest`, `PairingCoordinatorNameTest`).
+- A4.7 PASS (static inspection): `FlashNotificationManager.kt` resolves live `peerNameResolver` at post time and in `showPairingRequest`, and `onConversationTitleChanged` invalidates `lastPublishedShortcut`, republishes the dynamic shortcut, and silently refreshes active notifications (`FlashNotificationNameRefreshTest`).
+- A3.9 / A4.8 DEFERRED: `:desktop:compileKotlinJvm`, `:desktop:jvmTest`, `:app:testDebugUnitTest`, `:app:assembleDebug`, and `:app:lintDebug` deferred.
+Triple check: pass1 mapped A3.7–A3.8 and A4.1/A4.3–A4.4/A4.6–A4.7 across all 12 host/test files; pass2 covered `fromHub` no-ping-pong, zero-hit `getTrustedPeers()[` source guards, duplicate Nearby suffixes, and silent notification/shortcut refresh; pass3 `verifier` (#70) verified DTO/DAO/cert signatures, imports, constructors, and `CallCoordinator`'s remaining boot-time `localName` parameter note.
+Not verified: `tools\flash-gradle.cmd :desktop:compileKotlinJvm :desktop:jvmTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon --max-workers=1`
+
+## Phase 3/4 (UI + engine/security cleanups) - Sync status strings, Flash PeerNameDirectory & inbound pairing clean - 2026-12-03
+
+Commits: `706a0263` (`ui/chat/`, 6 files, from `5c603bf9`) and `fea6996f` (`core/engine/` + `core/security/`, 5 files, from `ddf48d4d`)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #64); runtime `:ui:chat`, `:core:engine`, and `:core:security` execution deferred.
+Acceptance:
+- A3.8 PARTIAL (static inspection): `FlashOrgStrings.kt` adds canonical `DEVICE_NAME_*` constants (`"Name set by your organisation"`, `"Will update when connected to your hub"`), `FlashDisplayNameDialog.kt` adds `FlashDisplayNameMath` + defaulted `cleanName` & `isAdminLocked`, and `FlashSettingsScreen.kt` adds `FlashDeviceNameSyncStatus`, `FlashSettingsModel.deviceNameSyncStatus`, non-clickable locked `IdentityRow` with `FlashIcons.Encryption`, and TalkBack/search helpers (`FlashOrgStringsTest`, `FlashDisplayNameDialogLogicTest`, `FlashSettingsLogicTest`).
+- A4.1 / A4.3 / A4.5 PARTIAL (static inspection): `Flash.kt` builds `DefaultPeerNameDirectory`, replaces `getTrustedPeers()[...]` in `peerNameResolver`, wires `peerNameDirectory::nameOf` into `FlashPairingCoordinator` and `peerNameDirectory.nameOrId` into `handleInboundBinary`, calls `refreshPeerNameIfChanged` on active sessions, and cleans startup/`onUpdateFriendlyName` via `HubNames.clean` (`pairingCoordinator.updateLocalName`); `FlashPairingCoordinator.kt` & `FlashPairingProtocol.kt` drop `getTrustedPeers()[...]` in `handlePeerRevoked` and clean local/inbound/verified pairing names (`FlashPairingCoordinatorTest`, `DefaultFlashPairingProtocolTest`).
+Triple check: pass1 mapped A3.8 and A4.1/A4.3/A4.5 across 11 files; pass2 covered `:ui:chat` `isAtDefaults` preservation, `explicitApi()` + `@FlashInternalApi` in `:core:engine`/`:core:security`, and keeping stored trusted names when inbound pairing names clean to `null`; pass3 `verifier` (#64) verified zero `getTrustedPeers()[` matches in `core/engine/` and `core/security/`.
+Not verified: `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:core:engine:jvmTest`, `:core:engine:testAndroidHostTest`, `:core:security:jvmTest`, `:core:security:testAndroidHostTest`
+
 ## Name-Change Integration — Phase 5 docs (pre-host-gate prep) - 2026-12-03
 
 Commits: pending commit on `swarm-name-docs-phase5-bb944aab` (after `e30ee7b3`)
