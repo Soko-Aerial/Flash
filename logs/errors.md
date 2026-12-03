@@ -18354,13 +18354,13 @@ Add a separate status, for example `NOT_VISIBLE`, with its own user-facing sente
 
 Also check that the `Blocked` branch's `setWaiting` does not overwrite a 1:1 waiting reason. This was not traced.
 
-### Verification
+### Fix and verification
 
-Not done. Add a unit test in which one member's lookup returns null; the group state must be the new status, not LEGACY. Then run a device check with a member in a hidden department.
+Fixed in code (`53ecc397` server Q2b key-only `/api/v1/directory/members?deviceId=` / `?groupId=` group exception + `08f1e5e7` client `HubSealingStatus.NOT_VISIBLE`, `GroupE2eeCompatStatus.NOT_VISIBLE`, partial invisible-member skip, 1:1 `waiting` isolation, and `HubPeerDirectoryGroupLookupTest` / `Phase4VisibilityAndRefusalTest` / `CrossDepartmentRelayReproTest`); static-verified by `verifier` (board #27, #33); runtime Gradle execution deferred per user rule.
 
 ### Status
 
-OPEN.
+OPEN (keep `OPEN` pending the A5.2 forced Gradle/Node gate and physical-device check `XDEPT-07`).
 
 ## ERROR-1097 - One refused hub file logs ten hubfile.ticket.dropped lines
 
@@ -18502,14 +18502,15 @@ Follow Phases 1–5 of `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`:
 
 ### Verification
 
-Phase 1..3 & 4A server fixed in code (`93e6109f`, `a83e0de3`, `b0e66085`, `53ecc397`); static-verified by `verifier` (board #19, #27); runtime Gradle/Node execution deferred per user rule and Phase 4 client work (`client-phase4`) is in progress:
+All code phases (Phases 1, 2, 3, 4, 4A) and Phase 5 docs prep are now fixed in code (`93e6109f`, `a83e0de3`, `b0e66085`, `53ecc397`, `08f1e5e7`, `325a337b`); static-verified by `verifier` (board #19, #27, #33); runtime Gradle/Node execution deferred per user rule:
 - Phase 0 (`a25518f1`, `1ae176f4`, `f569bc4f`, `d6161593`): `HubCarryProbeTest`, `CrossDepartmentRelayReproTest`, `CrossDepartmentReEnrolmentReproTest`, `OrgDirectorySyncReEnrolCheckTest`.
 - Phase 1 (`93e6109f`): `ReEnrolmentDirectoryTest`, `AdminConsoleApiTest.movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships`.
 - Phase 2 (`a83e0de3`, host wiring completed in `b0e66085`): `HubPeerDirectoryRefreshTest`, `OrgDirectorySyncMemberChangeTest`, `TargetedRefreshIntegrationTest`, `HubChatBridgeRefreshTest`, `CrossDepartmentRelayReproTest` (`r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes`).
 - Phase 3 (`b0e66085`): `HubSealingKeyStoreTest`, `HubSealingRotationPolicyTest`, `HubSealingAutoRotationTest`, `CrossDepartmentRelayReproTest` (ORG-statement & pairing auto-accept tests), `EnterpriseHubSealingLifecycleTest.unenrolStillForgetsSealingKey`.
 - Phase 4A server & console (`53ecc397`): `ContactPolicyTest`, `DepartmentExternalContactRoutesTest`, `HiddenDepartmentContactEnforcementTest`, `server/admin-ui-tests/department-external-contact.test.mjs`.
-  - **Intentionally updated tests (plan §0 rule 5):** `DirectoryPrivacyTest.lookupByKnownIdFindsHiddenMembersWithBlankedDepartmentAnd404ForMissing` and `CrossDepartmentReEnrolmentReproTest.s3LookupPersonForHiddenDepartmentFromAnotherDepartmentCurrentBehaviour` were updated in `53ecc397` to assert HTTP `404` when `externalContact == false` and HTTP `200` with blanked department fields once `externalContact == true`, reflecting D7 default-closed `lookupPerson`.
+- Phase 4 & 4A client (`08f1e5e7`): `HubPeerDirectoryGroupLookupTest`, `OrgDirectorySyncHiddenDeptSnapshotTest`, `Phase4VisibilityAndRefusalTest`, `HubNoticeMathTest`, `FlashHubNoticeMathTest`, `FlashOrgStringsTest`, `HubStringsResourcesTest`, `DesktopHubNoticeStringsTest`, and `CrossDepartmentRelayReproTest` (`r3_hiddenDepartment_setsNotVisibleReasonAndHandlesGroupVisibilityWithoutLegacyMisclassification`, `r3_hiddenDepartment_updatesStaleWaitingReasonToNotVisibleWhenPeerBecomesUnknown`).
+  - **Intentionally updated tests (plan §0 rule 5):** `DirectoryPrivacyTest.lookupByKnownIdFindsHiddenMembersWithBlankedDepartmentAnd404ForMissing` and `CrossDepartmentReEnrolmentReproTest.s3LookupPersonForHiddenDepartmentFromAnotherDepartmentCurrentBehaviour` were updated in `53ecc397` to assert HTTP `404` when `externalContact == false` and HTTP `200` with blanked department fields once `externalContact == true` (D7 default-closed `lookupPerson`); `CrossDepartmentRelayReproTest.r3_hiddenDepartment_setsNotVisibleReasonAndHandlesGroupVisibilityWithoutLegacyMisclassification` and `r3_hiddenDepartment_updatesStaleWaitingReasonToNotVisibleWhenPeerBecomesUnknown` were updated in `08f1e5e7` for Phase 4 fixed behavior.
 
 ### Status
 
-OPEN (Phase 1..3 & 4A server fixed in code; keep `OPEN` until Phase 4 client lands, forced Gradle/Node gate passes, and physical-device test `XDEPT-01` passes).
+OPEN (all code phases fixed in `93e6109f`, `a83e0de3`, `b0e66085`, `53ecc397`, `08f1e5e7`, `325a337b`; keep `OPEN` pending the A5.2 forced Gradle/Node gate and physical-device test `XDEPT-01`).

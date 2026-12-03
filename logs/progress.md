@@ -1,6 +1,63 @@
 # Progress Log
 
-> **Phase 4 / Phase 4A client placeholder (2026-12-03):** `client-phase4` (Phase 4 `NOT_VISIBLE`, `ERROR-1096` group fix, `hub.inbound.rejected` probe, and Phase 4A steps 6–7 client refusal/LAN check) is implementing in parallel; final Phase 4 evidence and the Phase 5 forced Gradle/Node gate (`A5.2`) will be recorded once `client-phase4` lands and tests are executed.
+## Phase 5 - Docs & final gate (code-complete, build deferred) - 2026-12-03
+
+Commits: `325a337b` (`docs-phase5-prep`), `08f1e5e7` (Phase 4 & 4A client), plus final docs wrap-up commit (`logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, `AGENTS.md` §29)
+Commands run: None (Gradle builds, Gradle test commands, and Node test runs explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #33 for `325a337b` and `08f1e5e7`, plus final `verifier` review of this docs commit); runtime A5.2 forced Gradle/Node gate and physical/live checks (`XDEPT-01..10`) are deferred.
+
+### Changed files & symbols
+- `325a337b`: `CHANGELOG.md`, `docs/decisions.md` (`ADR-386`), `docs/security.md` (sealing-key swap threat row), `docs/protocol.md`, `docs/testing/PROBES.md` (`hub.carry` `NOT_VISIBLE`, `hub.sealing.rotated`, `hub.inbound.rejected`), `docs/testing/TEST-BACKLOG.md` (`XDEPT-01..10`), `logs/errors.md` (`ERROR-1100`), `logs/progress.md`.
+- Final docs wrap-up: `logs/progress.md` (Phase 4 & 4A client + Phase 5 entries), `logs/errors.md` (`ERROR-1100` updated for all code phases fixed + `CrossDepartmentRelayReproTest` renamed `r3_*` tests; `ERROR-1096` updated with `53ecc397` + `08f1e5e7`), `logs/handoff.md`, `AGENTS.md` (§29).
+
+Acceptance:
+- A5.1 PASS (static inspection): `ADR-386`, `docs/security.md`, `docs/protocol.md`, `docs/testing/PROBES.md`, `docs/testing/TEST-BACKLOG.md` (`XDEPT-01..10`), `CHANGELOG.md`, `logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, and `AGENTS.md` §29 updated.
+- A5.2 DEFERRED (no Gradle/Node runs per user rule; see Not verified).
+
+Triple check:
+- Pass 1 (Requirements trace): Mapped A5.1 across all Phase 5 documentation targets and cross-referenced Phases 0–4A commits (`a25518f1..08f1e5e7` + final docs commit).
+- Pass 2 (Adversarial pass): Verified no runtime pass counts are fabricated, `ERROR-1100` and `ERROR-1096` remain `Status: OPEN` pending A5.2 and `XDEPT-01`/`XDEPT-07`, and all cited symbol and test names match the committed source.
+- Pass 3 (Independent review): `verifier` (#33) verified `325a337b` across all 8 doc files and `08f1e5e7` across all 22 client files; final docs wrap-up commit submitted to `verifier` for independent review.
+
+Not verified (full A5.2 deferred forced gate + physical device checks):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test :core:hub-protocol:allTests :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :desktop:compileKotlinJvm :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --rerun-tasks --no-daemon`
+2. `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+3. Physical/live Hub checks `XDEPT-01..10` in `docs/testing/TEST-BACKLOG.md` (required before closing `ERROR-1100` and `ERROR-1096`).
+
+## Phase 4 & 4A client - Visibility, ERROR-1096 Q2b, refusal handling & ORG-tier LAN check - 2026-12-03
+
+Commits: `08f1e5e7` (landed from `client-phase4` `d1cf512e`; 22 files across `core/enterprise`, `core/messaging`, `ui/chat`, `app`, `desktop`)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #33); runtime compilation and test execution across `:core:enterprise`, `:core:messaging`, `:ui:chat`, `:desktop`, and `:app` is deferred.
+
+### Changed files & symbols
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/EnterpriseDirectoryClient.kt`: added `HubDirectoryApi.lookupGroupMember` (`/api/v1/directory/members?deviceId=`) and `fetchGroupMembers` (`?groupId=`).
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubPeerDirectory.kt`: added `lookupGroupMember` and `refreshGroupMember` backed by an isolated `groupMembers` cache and per-id 10 s rate limit so 1:1 `standing` remains `UNKNOWN`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/model/FlashMessagingModels.kt`: added `FlashHubNoticeKind.PEER_NOT_VISIBLE`, `GROUP_PARTIAL_NOT_VISIBLE`, and `FlashHubNoticeUi.notVisibleCount`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/DirectoryHubSealing.kt`: separated `HubSealingStatus.NOT_VISIBLE` from `NOT_PUBLISHED`; added `groupMemberStatusFor`, `sealForGroupMember`, `groupMemberIdentityPublicKeyEncoded`, and `open` fallback for hidden group mate `GROUP_KEY_DIST_V1`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubGroupE2eeCoordinator.kt`: added `GroupE2eeCompatStatus.NOT_VISIBLE` and `notVisibleMembers`, skipping only invisible recipients instead of reporting `LEGACY_MEMBERS_PRESENT`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubChatBridge.kt`: added `HubWaitReason.NOT_VISIBLE`, `canSignal`/`canCarry`/`sendPayload` mapping, `hub.inbound.rejected` probe (`peer=<8 chars>`, `reason=unknown_sender`), Q2b inbound exemption, `setWaiting` isolation in group `Blocked`/`canCarry(group=true)`, and `onAck`/`onAckAndCheckRetry` handling for `HubAckKind.REFUSED` (`ERR_UNKNOWN_RECIPIENT`).
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubNotice.kt` & `RealFlashChatRepository.kt`: updated `HubNoticeMath.notice`, passed `groupId` to `canCarry(group=true)` with `groupNotVisibleCount`, and wired `onHubAck` 1-shot retry via `outboxDao.makePendingDueForPeer` on `ERR_UNKNOWN_RECIPIENT` refresh.
+- `ui/chat/`, `app/`, `desktop/`: updated `FlashOrgStrings.kt`, `FlashHubNotice.kt` (`FlashHubNoticeMath`), `app/src/main/res/values/strings.xml`, `DiscoveryEngineHolder.kt`, and `DesktopEngine.kt` (`groupMemberLookup` & `groupMemberRefresh` wiring).
+- Tests added/updated: `HubPeerDirectoryGroupLookupTest.kt`, `OrgDirectorySyncHiddenDeptSnapshotTest.kt`, `HubNoticeMathTest.kt`, `Phase4VisibilityAndRefusalTest.kt`, `FlashHubNoticeMathTest.kt`, `FlashOrgStringsTest.kt`, `HubStringsResourcesTest.kt`, `DesktopHubNoticeStringsTest.kt`, and updated `CrossDepartmentRelayReproTest.kt` (`r3_hiddenDepartment_setsNotVisibleReasonAndHandlesGroupVisibilityWithoutLegacyMisclassification`, `r3_hiddenDepartment_updatesStaleWaitingReasonToNotVisibleWhenPeerBecomesUnknown` per plan §0 rule 5).
+
+Acceptance:
+- A4.1 PASS (static inspection): `HubWaitReason.NOT_VISIBLE` set in `canSignal` & `canCarry` (`HubChatBridge.kt`) and mapped via `HubNoticeMath`, `FlashHubNoticeMath`, `FlashOrgStrings`, and Android `strings.xml` to `"This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments."` (`HubNoticeMathTest`, `FlashHubNoticeMathTest`, `FlashOrgStringsTest`, `HubStringsResourcesTest`, `DesktopHubNoticeStringsTest`, `CrossDepartmentRelayReproTest`).
+- A4.2 PASS (static inspection): covers both directory lookup `null` (`UNKNOWN` -> `NOT_VISIBLE`) and Hub `HubAckKind.REFUSED` (`ERR_UNKNOWN_RECIPIENT` -> rate-limited `refreshPeer` -> `NOT_VISIBLE`) (`Phase4VisibilityAndRefusalTest.a4_2_and_a4a_4_hubUnknownRecipientRefusalTriggersRateLimitedRefreshAndMapsOrRetriesWithoutRestart`).
+- A4.3 PASS (static inspection): `HubChatBridge.process` emits `FlashProbe.emit("hub.inbound.rejected", "peer" to FlashProbe.short(d.from), "reason" to "unknown_sender")` with 8-char id and zero content while keeping `REJECTED` + `recvAck` (`Phase4VisibilityAndRefusalTest.a4_3_inboundUnknownSenderEmitsProbeWithoutContentAndRejects`).
+- A4.4 (`ERROR-1096`) PASS (static inspection): `HubSealingStatus.NOT_VISIBLE` separated from `NOT_PUBLISHED`; `DirectoryHubSealing` resolves hidden Q2b mates via `/api/v1/directory/members?deviceId=` / `?groupId=`; remaining invisible members yield `GroupE2eeCompatStatus.NOT_VISIBLE` (`"<n> member(s) can't be reached through the Hub"`), skipping only that member without blocking the group or marking `LEGACY_MEMBERS_PRESENT`; `sendGroup` `Blocked` & `canCarry(group=true)` keep 1:1 `waiting` isolated (`HubPeerDirectoryGroupLookupTest`, `CrossDepartmentRelayReproTest`, `Phase4VisibilityAndRefusalTest.a4_4_groupSkipsOnlyInvisibleMemberIsolatesSetWaitingAndPreservesQ2bAndMoveRegression`).
+- A4A.4 PASS (static inspection): `externalContact = true` -> targeted refresh (`peers.refresh` / `onAckAndCheckRetry` 1-shot retry via `outboxDao.makePendingDueForPeer`) transitions peer to `MEMBER` and sends sealed without restart (`Phase4VisibilityAndRefusalTest.a4_2_and_a4a_4_...`).
+- A4A.5 PASS (static inspection): Q2b bidirectional Hub group traffic (`GROUP_KEY_DIST_V1` + `GROUP_SEALED_V1`) works for hidden, closed group mates while 1:1 stays `NOT_VISIBLE` (`CrossDepartmentRelayReproTest`, `Phase4VisibilityAndRefusalTest.a4_4_...`).
+- A4A.7 PASS (static inspection): wire `RelayFrame.Ack(REJECTED, ERR_UNKNOWN_RECIPIENT)` -> `FlashRelayHubPort.acks` -> `HubAckKind.REFUSED` marks `FAILED`, deletes from outbox, no crash and no retry storm (`Phase4VisibilityAndRefusalTest.a4a_7_wireUnknownRecipientAckMapsCleanlyToRefusedWithNoCrashOrRetryStorm`).
+- A4A.8 PASS (static inspection — ORG-tier LAN check): **CANNOT reach without pairing.** Server `/api/v1/directory/sync` (`OrganizationDirectory.kt:1579`, `DirectoryVisibility.canListMember` `:186-199`) omits hidden-department rows from outsiders' snapshots regardless of `externalContact`, so `OrgDirectorySync` stores nothing for hidden-closed peers, `RealOrgPeerResolver.resolve`/`isOrgPeer` returns `null`/`false` even if TOFU TLS pins exist, and `PeerTrustPolicy.mayChat(isPaired=false, isOrg=false)` denies LAN chat while explicit pairing (`isPaired=true`) remains allowed (Q2a) (`OrgDirectorySyncHiddenDeptSnapshotTest`, `Phase4VisibilityAndRefusalTest.a4a_8_orgTierLanChatCannotReachHiddenClosedDepartmentWithoutPairingWhilePairedLanWorks`).
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.5, D6, D7, Q2a/Q2b, and A4.1–A4.4 / A4A.4–A4A.5 / A4A.7–A4A.8 across all 22 changed files (board #32, #33).
+- Pass 2 (Adversarial pass): Covered `HubPeerDirectory` `fetchGroupMembers` fallback, per-id 10 s rate limit & failure row retention, `groupMembers` isolation from 1:1 `standing`, stale prior `waiting` reason replaced by `NOT_VISIBLE`, `ERR_UNKNOWN_RECIPIENT` 1-shot retry without storm, `setWaiting` isolation in partial group sends, and intentional `CrossDepartmentRelayReproTest` `r3_hiddenDepartment_*` updates recorded per §0 rule 5.
+- Pass 3 (Independent review): `verifier` (#33) inspected all 22 files, verified `DirectoryRoutes.kt` `List<MemberDto>` decoding, lock-free I/O in `HubPeerDirectory`, exhaustive `when` branches across `core/`, `ui/`, `app/`, `desktop/`, host Q2b wiring in `DiscoveryEngineHolder.kt` & `DesktopEngine.kt`, `hub.inbound.rejected` non-secret bounds, and `HubSealingPins` integrity.
+
+Not verified (runtime execution deferred per user rule):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :app:testDebugUnitTest --no-daemon`
 
 ## Phase 4A (server & admin console) - Hidden-department externalContact switch - 2026-12-03
 
