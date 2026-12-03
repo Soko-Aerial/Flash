@@ -166,6 +166,7 @@ data class DeviceDto(
     val inviteId: String? = null,
     val replacementState: String? = null,
     val replacementInviteId: String? = null,
+    val nameLocked: Boolean = false,
 )
 
 @Serializable

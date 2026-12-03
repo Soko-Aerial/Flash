@@ -13,6 +13,8 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.OkResponse
 import com.transfer.flash.core.hubprotocol.rest.RenewRequest
 import com.transfer.flash.server.directory.OrganizationDirectory
+import com.transfer.flash.server.identity.DeviceNameService
+import com.transfer.flash.server.identity.NameChangeSource
 import com.transfer.flash.server.relay.HubPrincipalResolver
 import com.transfer.flash.server.relay.RelayFrameRouter
 import io.ktor.http.ContentType
@@ -65,6 +67,8 @@ fun Route.authRoutes(
     groupE2eeMode: () -> String = { HubContract.GROUP_E2EE_REQUIRED },
     /** Live relay router used to kick stale sessions on re-enrolment. */
     router: RelayFrameRouter? = null,
+    /** Authoritative device-name writer used for best-effort `friendlyName` sync during renewal (D2). */
+    deviceNames: DeviceNameService? = null,
 ) {
     // GET /enroll: the browser landing page. Always shows the CONFIGURED hub address (a `?server=` parameter is ignored:
     // it would let a link point a browser, and the app it opens, at an attacker's hub), and says the same thing for an
@@ -259,6 +263,16 @@ fun Route.authRoutes(
             }
             enrollmentService.renew(request.deviceCert, clock()).fold(
                 onSuccess = { renewal ->
+                    request.friendlyName?.let { rawName ->
+                        runCatching {
+                            deviceNames?.setName(
+                                deviceId = request.deviceId,
+                                rawName = rawName,
+                                actor = request.deviceId,
+                                source = NameChangeSource.DEVICE,
+                            )
+                        }
+                    }
                     audit.record(
                         actor = request.deviceId,
                         action = "device.renew",

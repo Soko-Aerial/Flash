@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.server.auth.SecretBox
 import com.transfer.flash.server.auth.SecureFiles
 import com.transfer.flash.server.storage.Migration
@@ -668,7 +669,7 @@ class AdminAuthService(
             conn.update("DELETE FROM admin_console_keys WHERE username = ?", username)
             conn.update(
                 "INSERT INTO admin_console_keys(key_id, username, spki, label, created_at) VALUES(?,?,?,?,?)",
-                keyId, username, spkiBase64, label?.filter { it.code >= 0x20 && it.code != 0x7F }?.trim()?.take(64), clock(),
+                keyId, username, spkiBase64, label?.let { HubNames.clean(it)?.take(64) }, clock(),
             )
             conn.update("UPDATE admin_users SET enrolled_device_id = ? WHERE username = ?", keyId, username)
         }
@@ -982,7 +983,7 @@ class AdminAuthService(
         require(USERNAME.matches(username.trim())) { "Username must be 3-64 letters, digits or . _ @ -" }
         require(password.length >= MIN_PASSWORD_CHARS) { "Password must be at least $MIN_PASSWORD_CHARS characters" }
         require(displayName.trim().length <= 60) { "Display name is too long" }
-        val cleanName = displayName.trim().filter { it.code >= 0x20 && it.code != 0x7F }
+        val cleanName = HubNames.clean(displayName) ?: ""
         val secret = generateTotpSecret()
         val admin = AdminUser(
             username.trim(), hashPassword(password), secret, AdminUser.ROLE_DEPT_HEAD, null, false, clock(), createdBy,

@@ -1,5 +1,6 @@
 package com.transfer.flash.server.identity
 
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.DeviceCert
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
@@ -43,6 +44,7 @@ data class DeviceRecord(
     val statusChangedAt: Long,
     val delegationSerial: Long,
     val inviteId: String?,
+    val nameLockedByAdmin: Boolean = false,
 )
 
 enum class InviteState { PENDING, USED, EXPIRED, REVOKED }
@@ -283,7 +285,7 @@ class IdentityStore(private val db: ServerDatabase) {
         val serial = nextSerial(conn)
         val cert = issue(serial, invite)
         conn.update("UPDATE hub_invites SET uses = uses + 1 WHERE invite_id = ?", invite.inviteId)
-        val name = friendlyName?.trim()?.take(MAX_NAME)?.takeIf { it.isNotEmpty() } ?: existing?.name.orEmpty()
+        val name = HubNames.clean(friendlyName ?: "") ?: existing?.name.orEmpty()
         conn.update(
             "INSERT INTO hub_devices(device_id, subject_public_key, serial, name, department, role, enrolled_at, cert_expiry, " +
                 "last_seen_at, status, status_changed_at, delegation_serial, invite_id) VALUES(?,?,?,?,?,?,?,?,NULL,'ACTIVE',?,?,?) " +
@@ -405,8 +407,33 @@ class IdentityStore(private val db: ServerDatabase) {
         conn.update("UPDATE hub_devices SET status = ?, status_changed_at = ? WHERE device_id = ?", status.name, nowMs, deviceId) > 0
     }
 
-    fun rename(deviceId: String, name: String): Boolean = db.withConnection { conn ->
-        conn.update("UPDATE hub_devices SET name = ? WHERE device_id = ?", name.trim().take(MAX_NAME), deviceId) > 0
+    /**
+     * Updates `hub_devices.name` to `HubNames.clean(name)`.
+     *
+     * Only [DeviceNameService] should call this in production code so `hub_devices.name`,
+     * `name_locked_by_admin`, and the `dir_members.display_name` projection remain synchronized (D4).
+     */
+    fun rename(deviceId: String, name: String): Boolean {
+        val cleaned = HubNames.clean(name) ?: return false
+        return db.withConnection { conn ->
+            conn.update("UPDATE hub_devices SET name = ? WHERE device_id = ?", cleaned, deviceId) > 0
+        }
+    }
+
+    /** Sets or clears the admin name-lock flag (`name_locked_by_admin`) on [deviceId]. */
+    fun setNameLocked(deviceId: String, locked: Boolean): Boolean = db.withConnection { conn ->
+        conn.update(
+            "UPDATE hub_devices SET name_locked_by_admin = ? WHERE device_id = ?",
+            if (locked) 1 else 0,
+            deviceId,
+        ) > 0
+    }
+
+    /** Returns true when an administrator has locked [deviceId]'s display name against self-rename. */
+    fun isNameLocked(deviceId: String): Boolean = db.withConnection { conn ->
+        conn.queryOne("SELECT name_locked_by_admin FROM hub_devices WHERE device_id = ?", deviceId) {
+            it.getInt(1) != 0
+        } ?: false
     }
 
     /**
@@ -699,6 +726,7 @@ class IdentityStore(private val db: ServerDatabase) {
         statusChangedAt = rs.getLong("status_changed_at"),
         delegationSerial = rs.getLong("delegation_serial"),
         inviteId = rs.getString("invite_id"),
+        nameLockedByAdmin = rs.getInt("name_locked_by_admin") != 0,
     )
 
     private fun replacementRow(rs: ResultSet) = DeviceReplacementRecord(
@@ -815,6 +843,11 @@ class IdentityStore(private val db: ServerDatabase) {
                             "note TEXT, reason TEXT NOT NULL, requested_by TEXT NOT NULL, state TEXT NOT NULL, " +
                             "failure_reason TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
                     )
+                }
+            },
+            Migration(5, "identity: admin name lock flag") { conn ->
+                conn.createStatement().use { st ->
+                    st.execute("ALTER TABLE hub_devices ADD COLUMN name_locked_by_admin INTEGER NOT NULL DEFAULT 0")
                 }
             },
         )

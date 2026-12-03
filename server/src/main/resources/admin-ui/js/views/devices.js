@@ -28,6 +28,22 @@ export function statusBadge(status) {
   return badge(t('status.unenrolled'), 'warn');
 }
 
+/** Renders the admin-lock badge and unlock button when [device.nameLocked] is true (textContent only). */
+export function renderNameLockControls(device, { onUnlock } = {}) {
+  if (!device || !device.nameLocked) return null;
+  const unlockBtn = button({
+    label: t('devices.nameLocked.unlock'),
+    size: 'sm',
+    variant: 'secondary',
+    on: {
+      click: () => {
+        if (onUnlock) onUnlock(unlockBtn);
+      },
+    },
+  });
+  return h('div', { class: 'inline-form' }, badge(t('devices.nameLocked.badge'), 'accent'), unlockBtn);
+}
+
 export function moveDevice(deviceId, department) {
   const path = '/devices/' + encodeURIComponent(deviceId);
   const change = { department, moveToDepartment: true };
@@ -583,7 +599,7 @@ export function mountDevices(container, ctx) {
       if (!hex) return;
       mount(fingerprintHost, renderFingerprint(hex, { label: t('devices.fingerprint.visual'), pixel: 10 }), h('div', { class: 'stack tight' }, mono(groupText(hex, 8), 'wrap'), copyButton({ text: hex, label: t('devices.fingerprint.copy') })));
     });
-    const name = textInput({ value: device.name, maxlength: 64 });
+    const name = textInput({ value: device.name, maxlength: 128 });
     const nf = field({ label: t('devices.rename'), control: name });
     const saveName = button({ label: t('common.save'), size: 'sm', variant: 'secondary' });
     saveName.addEventListener('click', () =>
@@ -601,6 +617,20 @@ export function mountDevices(container, ctx) {
         return undefined;
       }),
     );
+    const unlockRow = renderNameLockControls(device, {
+      onUnlock: (btn) =>
+        withBusy(btn, async () => {
+          try {
+            const updated = await api.post('/devices/' + encodeURIComponent(device.deviceId) + '/unlock-name', {});
+            replaceDevice(updated);
+            toast(t('devices.nameLocked.unlocked'), { kind: 'success' });
+            renderDrawer(body, updated);
+          } catch (e) {
+            toastError(e);
+          }
+          return undefined;
+        }),
+    });
     const dept = selectInput([{ value: '', label: t('devices.move.none') }, ...departments.map((d) => ({ value: d.id, label: d.name }))], device.department || '', { ariaLabel: t('devices.move.label') });
     const df = field({ label: t('devices.move.label'), control: dept, hint: t('devices.move.hint') });
     const saveDept = button({ label: t('common.save'), size: 'sm', variant: 'secondary' });
@@ -656,7 +686,7 @@ export function mountDevices(container, ctx) {
     }[device.replacementState];
     mount(
       body,
-      h('div', { class: 'drawer-status' }, statusBadge(device.status), device.online ? badge(t('devices.online'), 'ok') : null),
+      h('div', { class: 'drawer-status' }, statusBadge(device.status), device.online ? badge(t('devices.online'), 'ok') : null, device.nameLocked ? badge(t('devices.nameLocked.badge'), 'accent') : null),
       replacementLabel ? banner({
         tone: device.replacementState === 'FAILED' ? 'bad' : 'info',
         text: t(replacementLabel),
@@ -671,6 +701,7 @@ export function mountDevices(container, ctx) {
       ]),
       actions.length ? h('div', { class: 'form-actions start' }, actions) : null,
       h('div', { class: 'inline-form' }, nf.el, saveName),
+      unlockRow,
       orgAdmin ? h('div', { class: 'inline-form' }, df.el, saveDept) : null,
       orgAdmin ? h('h3', { class: 'subhead', text: t('devices.history') }) : null,
       orgAdmin ? history : null,

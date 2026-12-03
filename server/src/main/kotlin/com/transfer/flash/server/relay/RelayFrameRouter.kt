@@ -5,6 +5,7 @@ package com.transfer.flash.server.relay
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.RevocationList
 import com.transfer.flash.core.hubprotocol.relay.AckStatus
 import com.transfer.flash.core.hubprotocol.relay.QueueEvent
@@ -815,9 +816,11 @@ public class RelayFrameRouter(
 
         // 4. WELCOME, then register, then drain. WELCOME is queued first so no other frame can precede it, and the
         // session is `draining` from the start so nothing live overtakes the mailbox.
+        // Hello is presence-only: it never writes hub_devices or dir_members, and falls back to stored/principal name if clean() is null.
+        val storedName = directory?.getDepartmentMember(principal.deviceId)?.displayName?.takeIf { it.isNotBlank() }
         val relaySession = RelaySession(
             deviceId = principal.deviceId,
-            friendlyName = sanitizeName(hello.name, principal.deviceId),
+            friendlyName = sanitizeName(hello.name, storedName ?: principal.deviceId),
             role = principal.role,
             remoteAddress = remoteAddress,
             websocketSession = session,
@@ -1155,10 +1158,8 @@ public class RelayFrameRouter(
         else -> MESSAGE_AUTH_FAILED
     }
 
-    private fun sanitizeName(raw: String, fallback: String): String {
-        val cleaned = raw.filter { it.code >= 0x20 && it.code != 0x7F }.trim().take(HubContract.MAX_NAME_LENGTH)
-        return cleaned.ifBlank { fallback }
-    }
+    private fun sanitizeName(raw: String, fallback: String): String =
+        HubNames.clean(raw) ?: fallback
 
     public companion object {
         // Fixed sentences: the wire never carries exception text or a certificate detail (SEC-16).

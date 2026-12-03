@@ -76,6 +76,7 @@ fun Route.directoryRoutes(
     offlineGraceDays: () -> Int = { 30 },
     groupJoinLinks: HubGroupJoinLinks? = null,
     contactPolicy: ContactPolicy = directory.contactPolicy,
+    isNameLocked: (String) -> Boolean = { false },
 ) {
     route(HubContract.PATH_API) {
         route("/directory") {
@@ -133,6 +134,7 @@ fun Route.directoryRoutes(
                         groupIds = groups.map { it.id },
                         adminOfDepartments = directory.listDepartments().filter { principal.deviceId in it.adminDeviceIds }.map { it.id },
                         certSerial = principal.certSerial,
+                        nameLocked = isNameLocked(principal.deviceId),
                     ),
                 )
             }

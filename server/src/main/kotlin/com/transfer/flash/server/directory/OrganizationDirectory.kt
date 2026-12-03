@@ -1,6 +1,7 @@
 package com.transfer.flash.server.directory
 
 import com.transfer.flash.core.hubprotocol.HubContract
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.GroupRosterStatement
 import com.transfer.flash.core.hubprotocol.certs.HubRoles
@@ -1082,7 +1083,7 @@ class OrganizationDirectory(
         val stored = member.copy(
             deviceId = member.deviceId.trim(),
             departmentId = member.departmentId.trim(),
-            displayName = member.displayName.trim().take(128),
+            displayName = HubNames.clean(member.displayName).orEmpty(),
             version = newVer,
         )
         persist { c ->
