@@ -118,6 +118,7 @@ flush contracts, not device logging latency, compression, wear or frame rate.
 | `chat.path` | `RealFlashChatRepository` (`:core:messaging`, ERROR-869) | one 1:1 text finished the send path: which path carried it, or that none did. One line per attempt, so a message that never leaves the device is visible at all | `peer` (8), `message` (8), `path` (`lan`, `hub`, `radio`, `radio_refused`, `hub_mailbox`, `none`) |
 | `hub.online` | `EnterpriseHub.pollHubPresence` (`:core:enterprise`, ADR-229) | the hub's presence poll answered (or could not be read), which is what decides whether a hub send is a delivery or a mailbox deposit | `result` (`read`, `unreadable`), `count` |
 | `hub.ack` | `RealFlashChatRepository.onHubAck` (`:core:messaging`, ADR-229) | the hub's own verdict on a message it took; before this "held in a mailbox" and "delivered" looked identical in a log | `peer` (8), `message` (8), `kind` (`DELIVERED`, `HELD`, `UNDELIVERABLE`, `QUOTA`, `REFUSED`, `EXPIRED`, `DROPPED`) |
+| `hub.carry` | `HubChatBridge.canCarry` (`:core:messaging`) | `canCarry` refuses a 1:1 peer, emitted once per peer per change of reason (reset when carried or key change confirmed) | `peer` (8), `result=refused`, `reason` (`KEY_CHANGED`, `IDENTITY_MISMATCH`, `NEEDS_UPDATE`, `SWITCHED_OFF`, `STANDING_UNKNOWN`, `STANDING_UNAVAILABLE`, `NOT_USABLE`) |
 
 ### Offline Organization Trust probes (Plan B)
 

@@ -4,6 +4,7 @@ package com.transfer.flash.core.messaging.hub
 
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.logging.FlashLog
+import com.transfer.flash.core.common.logging.FlashProbe
 import com.transfer.flash.core.common.time.FlashTimeSource
 import com.transfer.flash.core.common.time.SystemTimeSource
 import com.transfer.flash.core.messaging.protocol.ChatTextFrameCodec
@@ -266,6 +267,9 @@ public class HubChatBridge(
     /** Per colleague: why content for them is held back from the hub right now. Updated by [canCarry]. */
     public val waiting: StateFlow<Map<String, HubWaitReason>> = _waiting.asStateFlow()
 
+    // Last 1:1 carry refusal reason emitted per peer, so retry loops do not repeat identical hub.carry probes.
+    private val lastCarryRefusalReason = MutableStateFlow<Map<String, String>>(emptyMap())
+
     private val _groupE2eeStates = MutableStateFlow<Map<String, GroupE2eeGroupState>>(emptyMap())
     /** Per groupId: live E2EE status and compatibility/blocking state for UI and fail-closed controls (HR10). */
     public val groupE2eeStates: StateFlow<Map<String, GroupE2eeGroupState>> = _groupE2eeStates.asStateFlow()
@@ -295,10 +299,49 @@ public class HubChatBridge(
         }
     }
 
+    private fun recordCarryRefusal(recipientDeviceId: String, reason: String) {
+        var shouldEmit = false
+        lastCarryRefusalReason.update { current ->
+            if (current[recipientDeviceId] == reason) {
+                shouldEmit = false
+                current
+            } else {
+                shouldEmit = true
+                current + (recipientDeviceId to reason)
+            }
+        }
+        if (shouldEmit) {
+            FlashProbe.emit(
+                "hub.carry",
+                "peer" to FlashProbe.short(recipientDeviceId),
+                "result" to "refused",
+                "reason" to reason,
+            )
+        }
+    }
+
+    private fun clearCarryRefusal(recipientDeviceId: String) {
+        lastCarryRefusalReason.update { current ->
+            if (recipientDeviceId in current) current - recipientDeviceId else current
+        }
+    }
+
+    private suspend fun carrySignalRefusalReason(recipientDeviceId: String): String? {
+        if (!port.usable) return "NOT_USABLE"
+        return when (standing(recipientDeviceId)) {
+            HubPeerStanding.MEMBER -> null
+            HubPeerStanding.UNKNOWN -> "STANDING_UNKNOWN"
+            HubPeerStanding.UNAVAILABLE -> "STANDING_UNAVAILABLE"
+        }
+    }
+
     /** The user confirmed the new key of [recipientDeviceId]. True when a change was waiting; the hold is lifted at once. */
     public suspend fun confirmKeyChange(recipientDeviceId: String, expectedFingerprint: String): Boolean {
         val confirmed = sealing?.confirmKeyChange(recipientDeviceId, expectedFingerprint) == true
-        if (confirmed) setWaiting(recipientDeviceId, null)
+        if (confirmed) {
+            setWaiting(recipientDeviceId, null)
+            clearCarryRefusal(recipientDeviceId)
+        }
         return confirmed
     }
 
@@ -316,33 +359,47 @@ public class HubChatBridge(
      * [waiting] so the chat can say so.
      */
     public suspend fun canCarry(recipientDeviceId: String, group: Boolean = false): Boolean {
-        if (!canSignal(recipientDeviceId)) return false
-        if (group && groupE2eeMode() == GROUP_E2EE_MODE_HUB_INSPECTABLE) {
-            setWaiting(recipientDeviceId, null)
-            return true
+        if (group) {
+            if (!canSignal(recipientDeviceId)) return false
+            if (groupE2eeMode() == GROUP_E2EE_MODE_HUB_INSPECTABLE) {
+                setWaiting(recipientDeviceId, null)
+                return true
+            }
+        } else {
+            val signalRefusal = carrySignalRefusalReason(recipientDeviceId)
+            if (signalRefusal != null) {
+                recordCarryRefusal(recipientDeviceId, signalRefusal)
+                return false
+            }
         }
         val legacyGroupPlain = group && groupE2ee == null
         val status = if (legacyGroupPlain || sealing == null) HubSealingStatus.NOT_PUBLISHED else sealing.statusFor(recipientDeviceId)
         return when {
             status == HubSealingStatus.KEY_CHANGED -> {
                 setWaiting(recipientDeviceId, HubWaitReason.KEY_CHANGED)
+                if (!group) recordCarryRefusal(recipientDeviceId, HubWaitReason.KEY_CHANGED.name)
                 false
             }
             status == HubSealingStatus.IDENTITY_MISMATCH -> {
                 setWaiting(recipientDeviceId, HubWaitReason.IDENTITY_MISMATCH)
+                if (!group) recordCarryRefusal(recipientDeviceId, HubWaitReason.IDENTITY_MISMATCH.name)
                 false
             }
             status == HubSealingStatus.AVAILABLE -> {
                 setWaiting(recipientDeviceId, null)
+                if (!group) clearCarryRefusal(recipientDeviceId)
                 true
             }
             (!group || legacyGroupPlain) && contentViaHub() -> {
                 setWaiting(recipientDeviceId, null)
+                if (!group) clearCarryRefusal(recipientDeviceId)
                 true
             }
             else -> {
                 if (!legacyGroupPlain) {
-                    setWaiting(recipientDeviceId, if (sealing != null) HubWaitReason.NEEDS_UPDATE else HubWaitReason.SWITCHED_OFF)
+                    val waitReason = if (sealing != null) HubWaitReason.NEEDS_UPDATE else HubWaitReason.SWITCHED_OFF
+                    setWaiting(recipientDeviceId, waitReason)
+                    if (!group) recordCarryRefusal(recipientDeviceId, waitReason.name)
                 }
                 false
             }
