@@ -1,5 +1,69 @@
 # Progress Log
 
+## Phase 2 - Client targeted refresh - 2026-12-03
+
+Commits: `a83e0de3` (landed from `client-phase2` `ffde31ac`; `:core:enterprise` and `:core:messaging` only)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #19); runtime execution across `:core:enterprise` and `:core:messaging` is deferred.
+
+### Changed files & symbols
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubPeerDirectory.kt`: added `refresh(deviceId)` with per-id `minPeerRefreshMs` (`DEFAULT_MIN_PEER_REFRESH_MS` = 10 s, negative clock delta allowed), lock-free network I/O, single-row replace/remove (retains old row on `FlashResult.Failure`/exception, removes only `deviceId` on `null` -> `UNKNOWN`, rethrows `CancellationException`), `isCached(deviceId)`, `lookupByKnownIdLocked` stamping `lastPeerRefreshMs` on hit, and `invalidate()` clearing `lastPeerRefreshMs`.
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/OrgDirectorySync.kt`: added `DirectoryMemberChange` and `onMemberChanged` callback reporting `ADDED`/`UPDATED`/`REMOVED` with `departmentChanged`, `keyFingerprintChanged`, `statusChanged`, `serialChanged`, `displayNameChanged`, and `shouldRefreshPeerCache`.
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/EnterpriseHub.kt`: wired `pollHubPresence()` status transitions (after baseline) to `peers.refresh(id)` for cached peers, and added `onDirectoryMemberChanged(change)`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/DirectoryHubSealing.kt`: added `refresh` parameter (default `= lookup`); `resolveStatusAndKey` refreshes once before returning `KEY_CHANGED` (D2a) and passes the refreshed key to `seal()`; `open()` triggers one rate-limited refresh on missing/failed sender identity (D2b).
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubChatBridge.kt`: added `refreshPeer` parameter, D2(b) `refreshPeer?.invoke(d.from)` on `open()` failure, D2(e) `STALE_WAIT_REFRESH_MS` (2 min) unchanged-reason wait refresh in `canCarry`, and `refreshIfWaitStale(peer, queuedForMs)` (skips `NOT_USABLE`).
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt`: wired `refreshPeer = { id -> peers.refresh(id) }` and `hubBridge?.refreshIfWaitStale(message.conversationId, queuedForMs)` in `drainOutboxOnce()`.
+- Tests added/updated: `HubPeerDirectoryRefreshTest.kt`, `OrgDirectorySyncMemberChangeTest.kt`, `CrossDepartmentRelayReproTest.kt` (added `r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes`, kept `r1_staleCache_sealsToDiscardedK1WithinTtlAndHitsKeyChangedAfterTtl` green), `TargetedRefreshIntegrationTest.kt`, `HubChatBridgeRefreshTest.kt`.
+- **Host wiring note (pending with Phase 3):** `DiscoveryEngineHolder.kt` (`1500-1509`, `1578-1585`) and `DesktopEngine.kt` (`1650-1659`, `1726-1733`) were outside the Phase 2 module slice; wiring `DirectoryHubSealing(..., refresh = { hub.peers.refresh(it) })` and `OrgDirectorySync(..., onMemberChanged = { hub.onDirectoryMemberChanged(it) })` is being added alongside Phase 3.
+
+Acceptance:
+- A2.1 PASS (static inspection in `:core:enterprise`/`:core:messaging`; host wiring being added with Phase 3): `CrossDepartmentRelayReproTest.r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes`, `TargetedRefreshIntegrationTest.d2a_refreshesStaleRowBeforeReportingKeyChangedAndSealsWithRefreshedKey`.
+- A2.2 PASS (static inspection): `TargetedRefreshIntegrationTest.a2_2_hundredQueuedSendsToKeyChangedPeerCauseAtMostOneLookupPersonCall`, `HubPeerDirectoryRefreshTest.refreshEnforcesPerIdIntervalAndAllowsOtherIdsAndNegativeClockDelta`.
+- A2.3 PASS (static inspection): `HubPeerDirectoryRefreshTest.refreshFailureAndExceptionKeepOldRowWithoutThrowingAndRetryNextInterval` (covers `FlashResult.Failure`, runtime exception, `CancellationException` propagation), `refreshNullRemovesOnlyTargetRowSoStandingBecomesUnknown`.
+- A2.4 PASS (static inspection): `HubPeerDirectoryRefreshTest.concurrentLookupAndRefreshFromFiftyCoroutinesNeverDeadlocks` (50 coroutines + re-entrant `isCached` check inside `lookupPerson`).
+- A2.5 PASS (static inspection): `TargetedRefreshIntegrationTest.a2_5_openFailureFromSenderTriggersExactlyOneRefreshAndRecoversCacheForNextSend`, `HubChatBridgeRefreshTest.d2bOpenFailureInvokesRefreshPeerForSender`.
+- A2.6 DEFERRED (no Gradle run per user rule; see Not verified).
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.1/2.4, D1, D2(a)/(b)/(d)/(e) (D2(c) skipped in Phase 0), and A2.1–A2.5 to `HubPeerDirectory.kt`, `OrgDirectorySync.kt`, `EnterpriseHub.kt`, `DirectoryHubSealing.kt`, `HubChatBridge.kt`, `RealFlashChatRepository.kt`, and all 5 test suites (board #18–#19).
+- Pass 2 (Adversarial pass): Covered 100-send refresh storm suppression, negative clock delta, failure/exception retaining the old row for next-interval retry, `CancellationException` rethrow, `null` removing only the target row (`UNKNOWN`), 50-coroutine `lookup`/`refresh` concurrency + re-entrant `isCached` without deadlock, D2(d) dept/key/serial/removal/presence hooks (`OrgDirectorySyncMemberChangeTest`), and D2(e) `STALE_WAIT_REFRESH_MS` boundary, reset on reason change, `NOT_USABLE` skip, and post-restart `refreshIfWaitStale`.
+- Pass 3 (Independent review): `verifier` (#19) compile-checked `:core:enterprise` + `:core:messaging` changes and all 5 test files (`OrgMemberSummary`, `TestOrg.credentialsFor`, `FakeHub`, `ScriptedRelayTransport`, `limitedParallelism`), confirmed `HubSealingPins` intact and `r1_staleCache...` unweakened, and flagged the host wiring gap in `DiscoveryEngineHolder.kt` (`1500-1509`, `1578-1585`) and `DesktopEngine.kt` (`1650-1659`, `1726-1733`) tracked alongside Phase 3.
+
+Not verified (runtime execution deferred per user rule, plus host wiring alongside Phase 3):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest --no-daemon`
+2. Host constructor wiring in `app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt` and `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopEngine.kt` (being added alongside Phase 3).
+
+## Phase 1 - Server re-enrolment visibility - 2026-12-03
+
+Commits: `93e6109f` (landed from `server-phase1` `0f8326de`)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #19); runtime `:server:test` execution is deferred.
+
+### Changed files & symbols
+- `server/src/main/kotlin/com/transfer/flash/server/directory/OrganizationDirectory.kt`: added `removeFromDepartmentScope(departmentId, deviceId)` (strips old dept admins, dept-scoped group members/admins, `dir_preauth`, pending `dir_join_requests`, leaving org-wide `""` groups intact); updated `applyEnrollment` to call `removeFromDepartmentScope` on department change and `removeFromAdmins` on same-dept `DEPT_ADMIN` -> `MEMBER` demotion before `registerMember`.
+- `server/src/main/kotlin/com/transfer/flash/server/HubServices.kt`: extracted shared `cleanupDepartmentTransition(...)`; wired `router = routerRef` into `authRoutes(...)`; updated `reconcileDirectory` when `existing != null` and `existing.departmentId != targetDept` to call `removeFromDepartmentScope`, `registerMember` (preserving `displayName`), and `addDepartmentAdmin`.
+- `server/src/main/kotlin/com/transfer/flash/server/admin/AdminApi.kt`: replaced inline `PUT /devices/{id}` move cleanup with `cleanupDepartmentTransition(..., kickReason = "department_changed", revokeSession = registryBefore != targetDepartment)`.
+- `server/src/main/kotlin/com/transfer/flash/server/auth/AuthRoutes.kt`: added `router: RelayFrameRouter? = null`; on `POST /api/v1/enroll` success, calls `cleanupDepartmentTransition(..., kickReason = "re_enrolled", revokeSession = true)`.
+- `server/src/main/kotlin/com/transfer/flash/server/core/FlashServerEngine.kt`: passed `router = relayFrameRouter` in legacy `authRoutes(...)`.
+- `server/src/test/kotlin/com/transfer/flash/server/admin/AdminConsoleApiTest.kt`: added `movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships`.
+- `server/src/test/kotlin/com/transfer/flash/server/e2e/ReEnrolmentDirectoryTest.kt`: new Phase 1 E2E & edge-case suite (14 tests).
+
+Acceptance:
+- A1.1 PASS (static inspection): `OrganizationDirectory.applyEnrollment` -> `registerMember` bumps `member.version` + `dir.currentVersion`, updates `department_id`, and re-signs `OrgMemberStatement`; `ReEnrolmentDirectoryTest.reEnrolmentIntoNewDepartmentBumpsVersionUpdatesDepartmentAndServesNewKey`, `sameDepartmentReEnrolmentStillBumpsVersionAndKicksRelaySession`, `secondIdenticalReEnrolmentIsIdempotentAndBumpsVersionOnce`.
+- A1.2 PASS (static inspection): `AuthRoutes.kt` `post("/enroll")` -> `cleanupDepartmentTransition(..., kickReason = "re_enrolled", revokeSession = true)` revokes old bearer tokens and kicks open relay sessions (`HubServices.kt` & `FlashServerEngine.kt` pass `router`); `ReEnrolmentDirectoryTest.activeReEnrolmentKicksOpenRelaySessionAndRevokesOldBearerTokens`.
+- A1.3 PASS (static inspection): shared `cleanupDepartmentTransition` + `OrganizationDirectory.removeFromDepartmentScope` reused by `AdminApi` and `AuthRoutes`; `ReEnrolmentDirectoryTest.activeReEnrolmentClearsOldDeptAdminsGroupsPreAuthPendingAndAutoJoinsNewDeptGroups`, `sharedCleanupDepartmentTransitionRemovesOldScopeAndKicksSession`, `AdminConsoleApiTest.movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships`.
+- A1.4 PASS (static inspection): `HubServices.reconcileDirectory` repairs mismatched `departmentId` while preserving matching devices and `displayName`, and removes unenrolled stale members; `ReEnrolmentDirectoryTest.startupReconcileRepairsStaleDepartmentCleansOldScopeAndPreservesMatchingDevices`, `reconcileDirectoryRemovesUnenrolledStaleMemberOnRestart`.
+- A1.5 DEFERRED (no Gradle run per user rule; see Not verified).
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.1/2.6/2.7, D5, and A1.1–A1.4 to `OrganizationDirectory.kt`, `HubServices.kt`, `AdminApi.kt`, `AuthRoutes.kt`, `FlashServerEngine.kt`, `AdminConsoleApiTest.kt`, and `ReEnrolmentDirectoryTest.kt` (board #17, #19).
+- Pass 2 (Adversarial pass): Covered same-dept re-enrol, double quick 3-dept re-enrol, mid-delivery in-flight spill & exact-once replay, Hub restart between unenrol & re-enrol, sealing key DELETE + trigger clearing `hub_sealing_retired` + re-publish, failed re-enrol (`INVITE_EXPIRED`/`DEVICE_CONFLICT`) leaving session/bearer/dept intact, `DEPT_ADMIN` -> `MEMBER` demotion in same dept, and startup `reconcileDirectory` repair/removal.
+- Pass 3 (Independent review): `verifier` (#19) checked `OrganizationDirectory.removeFromDepartmentScope` + reentrant `writeLocked` (`lock.writeHoldCount == 1`), `cleanupDepartmentTransition` reuse across `AdminApi` and `AuthRoutes`, `routerRef` initialization before `start()`, `reconcileDirectory` preserving `displayName`, and all test signatures/imports (`EnrollRequest`, `HubAuth.enrollProofBytes`, `RelaySession.inFlight`, `BearerTokenStore.resolve`, `JoinRequestResult`).
+
+Not verified (runtime execution deferred per user rule):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --tests "com.transfer.flash.server.e2e.ReEnrolmentDirectoryTest" --tests "com.transfer.flash.server.e2e.CrossDepartmentReEnrolmentReproTest" --tests "com.transfer.flash.server.admin.AdminConsoleApiTest" --no-daemon`
+2. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --no-daemon`
+
 ## Phase 0 - Confirm the cause - 2026-12-03
 
 Commits: `a25518f1` (`hub.carry` diagnostic probe), `1ae176f4` (R1–R4 messaging repro tests), `f569bc4f` (S1–S3 server re-enrolment repro & guard tests), `d6161593` (C1 `OrgDirectorySync` guard tests)
