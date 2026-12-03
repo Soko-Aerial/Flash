@@ -328,6 +328,7 @@ public class FlashServerEngine(
                     bearerTokens = bearerTokens,
                     allowPersonalHubLink = { com.transfer.flash.server.admin.effectiveAllowPersonalHubLink(adminAuthService, config) },
                     groupE2eeMode = { com.transfer.flash.server.admin.effectiveGroupE2eeMode(adminAuthService, config) },
+                    router = relayFrameRouter,
                 )
             }
         }

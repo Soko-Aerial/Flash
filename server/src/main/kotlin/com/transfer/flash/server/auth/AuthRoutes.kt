@@ -14,6 +14,7 @@ import com.transfer.flash.core.hubprotocol.rest.OkResponse
 import com.transfer.flash.core.hubprotocol.rest.RenewRequest
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.relay.HubPrincipalResolver
+import com.transfer.flash.server.relay.RelayFrameRouter
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
@@ -62,6 +63,8 @@ fun Route.authRoutes(
     allowPersonalHubLink: () -> Boolean = { true },
     /** Group E2EE policy: `E2EE_REQUIRED` (default) or `HUB_INSPECTABLE`. */
     groupE2eeMode: () -> String = { HubContract.GROUP_E2EE_REQUIRED },
+    /** Live relay router used to kick stale sessions on re-enrolment. */
+    router: RelayFrameRouter? = null,
 ) {
     // GET /enroll: the browser landing page. Always shows the CONFIGURED hub address (a `?server=` parameter is ignored:
     // it would let a link point a browser, and the app it opens, at an attacker's hub), and says the same thing for an
@@ -186,6 +189,7 @@ fun Route.authRoutes(
                 return@post
             }
 
+            val previousDepartment = directory?.getDepartmentMember(request.deviceId)?.departmentId
             val result = enrollmentService.enrollDevice(
                 token = request.token,
                 deviceId = request.deviceId,
@@ -197,6 +201,16 @@ fun Route.authRoutes(
 
             result.fold(
                 onSuccess = { enrollment ->
+                    com.transfer.flash.server.cleanupDepartmentTransition(
+                        deviceId = request.deviceId,
+                        previousDepartment = previousDepartment,
+                        newDepartment = enrollment.deviceCert.department,
+                        directory = directory,
+                        bearerTokens = bearerTokens,
+                        router = router,
+                        kickReason = "re_enrolled",
+                        revokeSession = true,
+                    )
                     audit.record(
                         actor = request.deviceId,
                         action = if (enrollment.reissued) "device.enroll.reissued" else "device.enroll",

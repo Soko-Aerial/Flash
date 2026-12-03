@@ -461,6 +461,43 @@ class AdminConsoleApiTest {
         assertEquals("department_changed", kick.reason)
     }
 
+    @Test
+    fun movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships() = testApplication {
+        val r = Realm()
+        mount(r)
+        val s = client.signIn(r)
+        val console = com.transfer.flash.server.directory.DirectoryActor.CONSOLE
+        r.directory.createDepartment("dept-a", "Alpha", emptyList(), isOrgAdmin = true)
+        r.directory.createDepartment("dept-b", "Bravo", emptyList(), isOrgAdmin = true)
+        r.directory.createGroup(
+            "grp-a", "Alpha Group", "dept-a",
+            com.transfer.flash.server.directory.GroupVisibility.LISTED,
+            com.transfer.flash.server.directory.JoinMode.OPEN_IN_SCOPE,
+            emptyList(), console,
+        )
+        r.directory.createGroup(
+            "grp-org", "All Staff", "",
+            com.transfer.flash.server.directory.GroupVisibility.LISTED,
+            com.transfer.flash.server.directory.JoinMode.OPEN_IN_SCOPE,
+            emptyList(), console,
+        )
+        r.enrolIn("dev-1", "dept-a")
+        r.directory.addDepartmentMember("dept-a", "dev-1", "Device One")
+        r.directory.addDepartmentAdmin("dept-a", "dev-1")
+        r.directory.addMemberToGroup("grp-a", "dev-1", console)
+        r.directory.addMemberToGroup("grp-org", "dev-1", console)
+
+        val key = FlashCrypto.generateEcKeyPair()
+        assertEquals(HttpStatusCode.OK, client.enrolKey(r, s, key).status)
+        val moveProof = client.confirm(s, key, StepUpActions.MOVE_DEVICE, "dev-1", p1363 = true)
+        val moved = client.putDevice("dev-1", s, DeviceUpdateBody(department = "dept-b", moveToDepartment = true), moveProof)
+        assertEquals(HttpStatusCode.OK, moved.status, moved.bodyAsText())
+        assertEquals("dept-b", r.directory.getDepartmentMember("dev-1")!!.departmentId)
+        assertFalse("dev-1" in r.directory.getDepartment("dept-a")!!.adminDeviceIds)
+        assertFalse("dev-1" in r.directory.getGroup("grp-a")!!.memberDeviceIds)
+        assertTrue("dev-1" in r.directory.getGroup("grp-org")!!.memberDeviceIds, "org-wide group preserved")
+    }
+
     private companion object {
         const val SETUP_TOKEN = "test-setup-token-0123456789abcdef"
     }

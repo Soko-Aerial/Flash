@@ -511,6 +511,7 @@ class HubServices private constructor(
                             offLanCallingSupported = { callIce.isSupported },
                             allowPersonalHubLink = { com.transfer.flash.server.admin.effectiveAllowPersonalHubLink(admins, config) },
                             groupE2eeMode = { com.transfer.flash.server.admin.effectiveGroupE2eeMode(admins, config) },
+                            router = routerRef,
                         )
                     }
                 },
@@ -606,7 +607,26 @@ class HubServices private constructor(
                         directory.removeDevice(device.deviceId)
                         continue
                     }
-                    if (directory.getDepartmentMember(device.deviceId) != null) continue
+                    val existing = directory.getDepartmentMember(device.deviceId)
+                    if (existing != null) {
+                        val targetDept = device.department.orEmpty()
+                        if (existing.departmentId != targetDept) {
+                            if (existing.departmentId.isNotBlank()) {
+                                directory.removeFromDepartmentScope(existing.departmentId, device.deviceId)
+                            }
+                            directory.registerMember(
+                                existing.copy(
+                                    departmentId = targetDept,
+                                    role = roleOf(device.role),
+                                    subjectPublicKey = device.subjectPublicKey,
+                                ),
+                            )
+                            if (device.role == HubRoles.DEPT_ADMIN) {
+                                directory.addDepartmentAdmin(targetDept, device.deviceId)
+                            }
+                        }
+                        continue
+                    }
                     directory.applyEnrollment(
                         DepartmentMember(
                             deviceId = device.deviceId,
@@ -626,5 +646,33 @@ class HubServices private constructor(
                 offset += page.size
             }
         }
+    }
+}
+
+/**
+ * Shared department-move and re-enrolment cleanup:
+ * - When [previousDepartment] is non-blank and differs from [newDepartment], strips [deviceId] from
+ *   [previousDepartment]'s admin list and all groups scoped to [previousDepartment].
+ * - When [revokeSession] is true, revokes cached bearer tokens for [deviceId] and kicks any open relay
+ *   session with [kickReason] so the device re-authenticates under its updated principal.
+ */
+internal suspend fun cleanupDepartmentTransition(
+    deviceId: String,
+    previousDepartment: String?,
+    newDepartment: String?,
+    directory: OrganizationDirectory?,
+    bearerTokens: BearerTokenStore?,
+    router: RelayFrameRouter?,
+    kickReason: String,
+    revokeSession: Boolean = previousDepartment?.trim().orEmpty() != newDepartment?.trim().orEmpty(),
+) {
+    val prev = previousDepartment?.trim().orEmpty()
+    val next = newDepartment?.trim().orEmpty()
+    if (prev.isNotEmpty() && prev != next) {
+        directory?.removeFromDepartmentScope(prev, deviceId)
+    }
+    if (revokeSession) {
+        bearerTokens?.revokeDevice(deviceId)
+        router?.kick(deviceId, kickReason)
     }
 }

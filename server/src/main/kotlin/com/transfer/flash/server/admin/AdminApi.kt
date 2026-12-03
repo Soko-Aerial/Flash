@@ -472,18 +472,22 @@ private fun Route.deviceRoutes(d: AdminApiDeps) {
                 if (b.moveToDepartment) {
                     val previous = d.directory.getDepartmentMember(id)?.departmentId
                     val registryBefore = device.department.orEmpty()
+                    val targetDepartment = target.orEmpty()
                     d.identities.setDepartment(id, target)
-                    d.directory.getDepartmentMember(id)?.let { d.directory.registerMember(it.copy(departmentId = target.orEmpty())) }
-                    if (previous != null && previous != target.orEmpty()) {
-                        d.directory.removeFromAdmins(previous, id)
-                    }
-                    changes += "department=${target.orEmpty()}"
-                    if (registryBefore != target.orEmpty()) {
-                        // The principal now comes from the registry (DEV-01): drop the old scope everywhere it is cached
-                        // so the device's next handshake carries the new department. The device reconnects by itself.
-                        d.bearerTokens?.revokeDevice(id)
-                        d.router?.kick(id, "department_changed")
-                    }
+                    d.directory.getDepartmentMember(id)?.let { d.directory.registerMember(it.copy(departmentId = targetDepartment)) }
+                    changes += "department=$targetDepartment"
+                    // The principal now comes from the registry (DEV-01): drop old department scope and, when
+                    // the registry department changed, revoke cached bearers and kick the live relay session.
+                    com.transfer.flash.server.cleanupDepartmentTransition(
+                        deviceId = id,
+                        previousDepartment = previous,
+                        newDepartment = targetDepartment,
+                        directory = d.directory,
+                        bearerTokens = d.bearerTokens,
+                        router = d.router,
+                        kickReason = "department_changed",
+                        revokeSession = registryBefore != targetDepartment,
+                    )
                 }
                 d.audit.log(session.username, "device.update", "device=${device.deviceId} ${changes.joinToString(" ")}")
                 call.respondJson(d.identities.device(id)!!.toDto(d.directory.isOnline(id)))

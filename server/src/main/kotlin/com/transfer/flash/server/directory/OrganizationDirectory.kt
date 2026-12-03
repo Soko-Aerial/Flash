@@ -587,6 +587,70 @@ class OrganizationDirectory(
     }
 
     /**
+     * Removes [deviceId] from [departmentId]'s admin list and from every group scoped to [departmentId]
+     * (member/admin lists, pre-authorisations, and pending join requests). Org-wide groups (`departmentId == ""`)
+     * are untouched. Idempotent; bumps [currentVersion] at most once when anything changed.
+     */
+    fun removeFromDepartmentScope(departmentId: String, deviceId: String) {
+        val deptId = departmentId.trim()
+        val devId = deviceId.trim()
+        if (deptId.isEmpty() || devId.isEmpty()) return
+        writeLocked {
+            val dept = departments[deptId]?.takeIf { devId in it.adminDeviceIds }
+            val affectedGroups = groups.values.filter {
+                it.departmentId == deptId && (devId in it.memberDeviceIds || devId in it.adminDeviceIds)
+            }
+            val affectedPreAuth = preAuthorized.filter { (groupId, d) ->
+                d == devId && groups[groupId]?.departmentId == deptId
+            }
+            val affectedPending = joinRequests.values.filter {
+                it.deviceId == devId && it.status == JoinRequestStatus.PENDING && groups[it.groupId]?.departmentId == deptId
+            }
+            if (dept == null && affectedGroups.isEmpty() && affectedPreAuth.isEmpty() && affectedPending.isEmpty()) {
+                return@writeLocked
+            }
+            val v = bumpVersionLocked()
+            persist { c ->
+                if (dept != null) {
+                    c.update(
+                        "UPDATE dir_departments SET admin_ids = ?, version = ? WHERE id = ?",
+                        encodeList(dept.adminDeviceIds - devId), v, deptId,
+                    )
+                }
+                for (g in affectedGroups) {
+                    c.update("DELETE FROM dir_group_members WHERE group_id = ? AND device_id = ?", g.id, devId)
+                    c.update(
+                        "UPDATE dir_groups SET admin_ids = ?, version = ? WHERE id = ?",
+                        encodeList(g.adminDeviceIds - devId), v, g.id,
+                    )
+                }
+                for ((groupId, _) in affectedPreAuth) {
+                    c.update("DELETE FROM dir_preauth WHERE group_id = ? AND device_id = ?", groupId, devId)
+                }
+                for (req in affectedPending) {
+                    c.update("DELETE FROM dir_join_requests WHERE id = ?", req.id)
+                }
+            }
+            if (dept != null) {
+                departments[deptId] = dept.copy(adminDeviceIds = dept.adminDeviceIds - devId, version = v)
+            }
+            for (g in affectedGroups) {
+                groups[g.id] = g.copy(
+                    memberDeviceIds = g.memberDeviceIds - devId,
+                    adminDeviceIds = g.adminDeviceIds - devId,
+                    version = v,
+                )
+            }
+            for (pair in affectedPreAuth) {
+                preAuthorized.remove(pair)
+            }
+            for (req in affectedPending) {
+                joinRequests.remove(req.id)
+            }
+        }
+    }
+
+    /**
      * Adds [deviceId] to the admin list of [departmentId] (head enrolment, Plan A1 §3.8; idempotent).
      * No-op when the department does not exist (the enrolment validation already refused unknown departments).
      */
@@ -1037,21 +1101,31 @@ class OrganizationDirectory(
         allowedGroups: Set<String>,
     ) {
         writeLocked {
+            val devId = member.deviceId.trim()
+            val nextDept = member.departmentId.trim()
+            val previous = members[devId]
+            if (previous != null && previous.departmentId.isNotBlank() && previous.departmentId != nextDept) {
+                removeFromDepartmentScope(previous.departmentId, devId)
+            } else if (previous != null && previous.departmentId == nextDept &&
+                previous.role == MemberRole.DEPT_ADMIN && member.role != MemberRole.DEPT_ADMIN && nextDept.isNotBlank()
+            ) {
+                removeFromAdmins(nextDept, devId)
+            }
             registerMember(member)
             for (groupId in autoJoinGroups) {
                 val group = groups[groupId] ?: continue
-                if (member.deviceId !in group.memberDeviceIds) {
+                if (devId !in group.memberDeviceIds) {
                     val v = bumpVersionLocked()
                     persist { c ->
-                        insertGroupMember(c, groupId, member.deviceId)
+                        insertGroupMember(c, groupId, devId)
                         c.update("UPDATE dir_groups SET version = ? WHERE id = ?", v, groupId)
                     }
-                    groups[groupId] = group.copy(memberDeviceIds = group.memberDeviceIds + member.deviceId, version = v)
+                    groups[groupId] = group.copy(memberDeviceIds = group.memberDeviceIds + devId, version = v)
                 }
             }
             for (groupId in allowedGroups) {
-                if (groups.containsKey(groupId) && preAuthorized.add(groupId to member.deviceId)) {
-                    persist { c -> c.update("INSERT OR IGNORE INTO dir_preauth(group_id, device_id) VALUES(?,?)", groupId, member.deviceId) }
+                if (groups.containsKey(groupId) && preAuthorized.add(groupId to devId)) {
+                    persist { c -> c.update("INSERT OR IGNORE INTO dir_preauth(group_id, device_id) VALUES(?,?)", groupId, devId) }
                 }
             }
         }
