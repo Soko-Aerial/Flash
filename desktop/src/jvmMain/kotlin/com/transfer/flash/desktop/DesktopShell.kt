@@ -64,6 +64,9 @@ import com.transfer.flash.core.common.model.FlashTransportType
 import com.transfer.flash.core.discovery.FlashDiscoveredEndpoint
 import com.transfer.flash.core.discovery.FlashDiscoveryState
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
+import com.transfer.flash.core.enterprise.DeviceNameSyncState
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.core.messaging.PeerNameDisambiguator
 import com.transfer.flash.ui.shims.rememberFlashFilePickerLauncher
 import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DnDConstants
@@ -134,6 +137,7 @@ import com.transfer.flash.core.network.FlashSession
 import com.transfer.flash.core.network.sweep.SweepRefusal
 import com.transfer.flash.core.network.sweep.SweepState
 import com.transfer.flash.ui.settings.FlashHubStatusMath
+import com.transfer.flash.ui.settings.FlashDeviceNameSyncStatus
 import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.settings.FlashSettingsModel
 import com.transfer.flash.ui.settings.FlashSettingsScreen
@@ -1558,6 +1562,7 @@ public fun DesktopShell(
 
         if (showRenameDialog) {
             val currentDisplayName by engine.localFriendlyNameState.collectAsState()
+            val deviceNameSyncState by engine.deviceNameSyncState.collectAsState()
             FlashDisplayNameDialog(
                 initial = currentDisplayName,
                 onDismiss = { showRenameDialog = false },
@@ -1565,6 +1570,8 @@ public fun DesktopShell(
                     showRenameDialog = false
                     scope.launch { engine.renameLocalDevice(name) }
                 },
+                cleanName = HubNames::clean,
+                isAdminLocked = deviceNameSyncState == DeviceNameSyncState.ADMIN_LOCKED,
             )
         }
         if (showEncryptionSheet) {
@@ -2136,6 +2143,8 @@ internal fun nearbyUiStateOf(
     localAddresses: List<String> = emptyList(),
     failureReason: String? = null,
     activeSessionPeerIds: Set<String> = emptySet(),
+    peerFingerprint: (String) -> String? = { null },
+    peerNameResolver: (String) -> String? = { null },
 ): NearbyUiState {
     val trustedIds = trusted.mapTo(HashSet()) { it.id }
     // Every discovered peer as a row, BEFORE the trusted filter — the join in `withDeviceKinds`
@@ -2153,6 +2162,13 @@ internal fun nearbyUiStateOf(
             orgName = if (isColleague) orgName else null,
         )
     }
+    val untrustedPeers = PeerNameDisambiguator.disambiguate(
+        items = discoveredRows.filter { it.id !in trustedIds },
+        deviceIdOf = { it.id },
+        nameOf = { it.name },
+        fingerprintOf = { peerFingerprint(it.id) },
+        applyName = { row, disambiguated -> row.copy(name = disambiguated) },
+    )
     return NearbyUiState(
         identity = NearbyIdentityUi(
             displayName = localFriendlyName,
@@ -2165,9 +2181,21 @@ internal fun nearbyUiStateOf(
         radiosAvailable = !ready || localAddresses.isNotEmpty() || !localAddressLabel.isNullOrBlank() ||
             discovered.isNotEmpty() || liveSessions > 0,
         isLoading = !ready,
-        peers = discoveredRows.filter { it.id !in trustedIds },
+        peers = untrustedPeers,
         trustedPeers = FlashNearbyMath.withDeviceKinds(
-            trusted = trusted.map { NearbyTrustedPeerUi(id = it.id, name = it.name, verified = it.verified) },
+            trusted = PeerNameDisambiguator.disambiguate(
+                items = trusted.map {
+                    NearbyTrustedPeerUi(
+                        id = it.id,
+                        name = peerNameResolver(it.id) ?: it.name,
+                        verified = it.verified,
+                    )
+                },
+                deviceIdOf = { it.id },
+                nameOf = { it.name },
+                fingerprintOf = { peerFingerprint(it.id) },
+                applyName = { row, disambiguated -> row.copy(name = disambiguated) },
+            ),
             discovered = discoveredRows,
             activeSessionPeerIds = activeSessionPeerIds,
         ),
@@ -3878,7 +3906,7 @@ private fun DesktopNearbyTabPane(
         if (isActive) engine.localFriendlyNameState else flowOf(engine.localFriendlyNameState.value)
     }.collectAsState(initial = engine.localFriendlyNameState.value)
 
-    val nearby by remember(engine, engine.discovery, isActive) {
+    val nearby by remember(engine, engine.discovery, pairing, isActive) {
         derivedStateOf {
             nearbyUiStateOf(
                 trusted = trustedPeersByCoordinator,
@@ -3895,6 +3923,12 @@ private fun DesktopNearbyTabPane(
                 orgName = engine.enterpriseTrustStore.getCredentials()?.hubName,
                 localAddresses = localLanAddresses,
                 failureReason = lastPairingFailureMessage,
+                peerFingerprint = { peerId ->
+                    engine.trustStore.getPin(FlashDeviceId(peerId))
+                        ?: engine.orgPeerResolver?.resolve(peerId)?.keyFingerprint
+                        ?: pairing?.getPeerFingerprint(peerId)
+                },
+                peerNameResolver = engine.peerNames::nameOf,
             )
         }
     }
@@ -4008,7 +4042,7 @@ private fun DesktopNearbyDetailHost(
 
     val nearby = remember(
         trustedPeers, discoveredEndpoints, discoveryState, pairingUi, ready,
-        localFriendlyName, activeSessions, sweepState, lastPairingFailureMessage,
+        localFriendlyName, activeSessions, sweepState, lastPairingFailureMessage, pairing,
     ) {
         nearbyUiStateOf(
             trusted = trustedPeers,
@@ -4024,6 +4058,12 @@ private fun DesktopNearbyDetailHost(
             isOrgPeer = { peerId -> engine.hasAuthenticatedOrgSession(peerId) },
             orgName = enterpriseCredentials?.hubName,
             failureReason = lastPairingFailureMessage,
+            peerFingerprint = { peerId ->
+                engine.trustStore.getPin(FlashDeviceId(peerId))
+                    ?: engine.orgPeerResolver?.resolve(peerId)?.keyFingerprint
+                    ?: pairing?.getPeerFingerprint(peerId)
+            },
+            peerNameResolver = engine.peerNames::nameOf,
         )
     }
     val selectedPeer = remember(selectedNearbyPeerId, nearby, discoveredEndpoints, activeSessions, enterpriseCredentials) {
@@ -4613,6 +4653,12 @@ private fun DesktopSettingsDestination(
     val localFriendlyName by remember(engine, isActive) {
         if (isActive) engine.localFriendlyNameState else flowOf(engine.localFriendlyNameState.value)
     }.collectAsState(initial = engine.localFriendlyNameState.value)
+    val deviceNameSyncState by remember(engine, isActive) {
+        if (isActive) engine.deviceNameSyncState else flowOf(engine.deviceNameSyncState.value)
+    }.collectAsState(initial = engine.deviceNameSyncState.value)
+    val deviceNameSyncStatus = remember(deviceNameSyncState) {
+        deviceNameSyncState.toFlashSettingsStatus()
+    }
     val desktopSettings by remember(engine, isActive) {
         if (isActive) engine.settings else flowOf(engine.settings.value)
     }.collectAsState(initial = engine.settings.value)
@@ -4700,11 +4746,12 @@ private fun DesktopSettingsDestination(
     } == true
     val settings = remember(
         engine, ready, receivedBytes, themeMode, trustedPeersCount, desktopSettings,
-        localFriendlyName, enterpriseCredentials, hubStatus, hubRelinkable,
+        localFriendlyName, deviceNameSyncStatus, enterpriseCredentials, hubStatus, hubRelinkable,
         hubSealingKeyState, hubSecurityCode, hubDropped, orgTrustState, radioUiState.enabled, relayAvailable
     ) {
         FlashSettingsModel(
             displayName = localFriendlyName,
+            deviceNameSyncStatus = deviceNameSyncStatus,
             deviceIdShort = engine.localDeviceId.take(8).ifBlank { "00000000" },
             appVersion = engine.appVersionName,
             protocolVersion = engine.protocolVersionLabel,
@@ -5046,6 +5093,12 @@ private fun DesktopSettingsDestination(
         listState = settingsScroll,
         bottomInset = tabBottomInset,
     )
+}
+
+internal fun DeviceNameSyncState.toFlashSettingsStatus(): FlashDeviceNameSyncStatus = when (this) {
+    DeviceNameSyncState.IDLE -> FlashDeviceNameSyncStatus.IDLE
+    DeviceNameSyncState.QUEUED -> FlashDeviceNameSyncStatus.QUEUED
+    DeviceNameSyncState.ADMIN_LOCKED -> FlashDeviceNameSyncStatus.ADMIN_LOCKED
 }
 
 internal fun isDesktopGroupInviteLink(invite: String): Boolean =
