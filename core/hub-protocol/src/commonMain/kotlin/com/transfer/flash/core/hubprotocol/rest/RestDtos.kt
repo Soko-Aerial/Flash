@@ -103,6 +103,9 @@ public data class EnrollResponse(
 /**
  * Body of `POST /api/v1/enroll/renew`. Same signed form as [AuthVerifyRequest] with the renew tag
  * (`HubAuth.renewProofBytes`); [deviceCert] may be expired by up to the renewal grace.
+ *
+ * [friendlyName] is optional and is NOT part of `HubAuth.renewProofBytes` (matching [EnrollRequest.friendlyName]);
+ * older clients omit it and older hubs ignore it.
  */
 @FlashInternalApi
 @Serializable
@@ -113,6 +116,7 @@ public data class RenewRequest(
     public val deviceCert: DeviceCert,
     public val delegationChain: List<DelegationCert> = emptyList(),
     public val signature: String,
+    public val friendlyName: String? = null,
 )
 
 // ---- directory -----------------------------------------------------------------------------------------------
@@ -192,6 +196,24 @@ public data class SealingKeyRequest(
 @Serializable
 public data class OkResponse(
     public val ok: Boolean = true,
+)
+
+/** Body of `PUT /api/v1/device/name`: updates this device's display name on the hub. */
+@FlashInternalApi
+@Serializable
+public data class DeviceNameRequest(
+    public val name: String,
+)
+
+/**
+ * Response of `PUT /api/v1/device/name`: [name] is the cleaned name stored by the hub; [locked] is `true`
+ * when an administrator has locked the device name against self-rename.
+ */
+@FlashInternalApi
+@Serializable
+public data class DeviceNameResponse(
+    public val name: String,
+    public val locked: Boolean = false,
 )
 
 /** Body of `POST /api/v1/groups/join-request`. */
