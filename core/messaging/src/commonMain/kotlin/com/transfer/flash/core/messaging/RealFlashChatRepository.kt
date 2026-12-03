@@ -4861,7 +4861,7 @@ public class RealFlashChatRepository(
                                 groupId = frame.groupId,
                                 messageId = frame.messageId,
                                 senderId = frame.from,
-                                senderName = senderName,
+                                senderName = senderName ?: frame.from,
                             )
                         } catch (ce: kotlinx.coroutines.CancellationException) {
                             throw ce

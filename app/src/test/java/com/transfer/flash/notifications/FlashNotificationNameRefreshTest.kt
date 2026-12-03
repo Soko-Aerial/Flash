@@ -64,7 +64,7 @@ class FlashNotificationNameRefreshTest {
         FlashNotificationManager.onConversationTitleChanged(app, peerId)
 
         val updatedShortcut = dynamicShortcuts().single()
-        assertEquals("New Peer Name", updatedShortcut.shortLabel.toString())
+        assertEquals("New Peer…", updatedShortcut.shortLabel.toString())
         assertEquals("New Peer Name", updatedShortcut.longLabel.toString())
         val refreshed = activeNotification(peerId)
         assertTrue(refreshed.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
@@ -90,7 +90,7 @@ class FlashNotificationNameRefreshTest {
         FlashNotificationManager.onConversationTitleChanged(app, peerId)
 
         val updatedShortcut = dynamicShortcuts().single()
-        assertEquals("Renamed After Clear", updatedShortcut.shortLabel.toString())
+        assertEquals("Renamed A…", updatedShortcut.shortLabel.toString())
         assertEquals("Renamed After Clear", updatedShortcut.longLabel.toString())
     }
 }

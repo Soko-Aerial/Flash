@@ -3,6 +3,7 @@ package com.transfer.flash.server.admin
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.HubAuth
+import com.transfer.flash.core.hubprotocol.certs.OrgMemberStatement
 import com.transfer.flash.core.hubprotocol.relay.HubPrincipal
 import com.transfer.flash.core.hubprotocol.rest.DeviceNameRequest
 import com.transfer.flash.core.hubprotocol.rest.DeviceNameResponse
@@ -25,6 +26,7 @@ import com.transfer.flash.server.auth.sign
 import com.transfer.flash.server.auth.toBase64Spki
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.directory.DirectoryActor
+import com.transfer.flash.server.directory.OrgMemberStatementSigner
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.directory.directoryRoutes
 import com.transfer.flash.server.identity.DeviceNameService
@@ -77,7 +79,7 @@ class AdminDeviceRenameDirectoryTest {
         val identities = IdentityStore.open(db)
         val directory = OrganizationDirectory.open(db, clock = { now })
         val revocations = SqliteRevocationService(db, rootKey.toBase64Spki(), clock = { now })
-        val tokens = BearerTokenStore(revocations = revocations, clock = { now })
+        val tokens = BearerTokenStore(revocations = revocations)
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, clock = { now }, passwordIterations = 1000)
         val audit = AuditLogger(db, clock = { now })
         val deviceNames = DeviceNameService(identities, directory, audit)
@@ -110,6 +112,18 @@ class AdminDeviceRenameDirectoryTest {
         val headTotp: String
 
         init {
+            directory.statementSigner = OrgMemberStatementSigner { deviceId, subjectPublicKey, departmentId, role, nowMs, serial ->
+                val statement = OrgMemberStatement.issue(
+                    issuerPrivateKey = serverKey.private,
+                    deviceId = deviceId,
+                    subjectPublicKey = subjectPublicKey,
+                    departmentId = departmentId,
+                    role = role,
+                    issuedAtMs = nowMs,
+                    statementSerial = serial,
+                )
+                statement to delegation.serial
+            }
             admins.addAdminDirectlyForTesting(AdminUser("boss", admins.hashPassword(bossPassword), bossTotp))
             directory.createDepartment("dept-a", "Alpha", emptyList(), DirectoryActor.CONSOLE)
             directory.createDepartment("dept-b", "Beta", emptyList(), DirectoryActor.CONSOLE)
@@ -162,7 +176,12 @@ class AdminDeviceRenameDirectoryTest {
             installHubApiGate(HubApiGate(resolver, HubRateLimits.unlimited()))
             routing {
                 adminApiRoutes(r.deps)
-                directoryRoutes(r.directory, resolver, isNameLocked = r.identities::isNameLocked)
+                directoryRoutes(
+                    r.directory,
+                    resolver,
+                    delegationChain = { listOf(r.delegation) },
+                    isNameLocked = r.identities::isNameLocked,
+                )
                 deviceNameRoutes(r.deviceNames, resolver, HubRateLimits.unlimited())
             }
         }

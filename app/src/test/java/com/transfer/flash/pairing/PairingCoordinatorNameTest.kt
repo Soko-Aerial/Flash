@@ -11,6 +11,7 @@ import com.transfer.flash.core.security.trust.FlashTrustStore
 import com.transfer.flash.core.security.trust.VouchVerdict
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -124,7 +125,7 @@ class PairingCoordinatorNameTest {
             coordinator.refreshTrustedPeers()
             assertEquals("Hub Updated", coordinator.trustedPeers.value.single().name)
 
-            val nextMessage = async { withTimeout(2_000L) { coordinator.messages.first() } }
+            val nextMessage = async(start = CoroutineStart.UNDISPATCHED) { withTimeout(2_000L) { coordinator.messages.first() } }
             coordinator.onInbound(peerId, PairingWireCodec.encode(FlashPairingFrame.PairRevoke()))
             assertEquals("Hub Updated no longer trusts you. Pair again to reconnect.", nextMessage.await())
         } finally {

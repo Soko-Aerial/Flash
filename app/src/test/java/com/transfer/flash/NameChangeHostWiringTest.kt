@@ -47,13 +47,13 @@ class NameChangeHostWiringTest {
     }
 
     private fun repoFile(relativePath: String): File {
-        val base = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+        val base = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
             .first { File(it, relativePath).isFile }
         return File(base, relativePath)
     }
 
     private fun repoDir(relativePath: String): File {
-        val base = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+        val base = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
             .first { File(it, relativePath).isDirectory }
         return File(base, relativePath)
     }
@@ -77,7 +77,7 @@ class NameChangeHostWiringTest {
         override fun verify(signature: ByteArray, data: ByteArray, peerPublicKey: ByteArray): Boolean = false
         override fun generateEphemeralEcdhKeyPair(): FlashEcKeyPair =
             throw UnsupportedOperationException("Not used in name wiring test")
-        override fun ecdhSessionKey(selfEphemeral: FlashEcKeyPair, peerPublicKey: ByteArray): ByteArray = ByteArray(32)
+        override fun ecdhSessionKey(selfEphemeral: FlashEcKeyPair, peerEphemeralPublicKey: ByteArray): ByteArray = ByteArray(32)
     }
 
     private fun enrolledCredentials(): EnrollmentCredentials = EnrollmentCredentials(

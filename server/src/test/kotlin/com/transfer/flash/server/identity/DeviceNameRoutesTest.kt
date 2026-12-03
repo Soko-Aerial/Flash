@@ -67,7 +67,7 @@ class DeviceNameRoutesTest {
             delegatePublicKey = serverKey.toBase64Spki(),
             scopes = setOf(DelegationCert.SCOPE_ENROL_MEMBER, DelegationCert.SCOPE_REVOKE_MEMBER),
             validFrom = now - 60_000,
-            validTo = now + 400L * 24 * 3600 * 1000,
+            validTo = now + 5 * 365L * 24 * 3600 * 1000,
             maxDevices = 50,
             serial = 1L,
         )
@@ -75,7 +75,7 @@ class DeviceNameRoutesTest {
         val identities = IdentityStore.open(db)
         val directory = OrganizationDirectory.open(db, clock = { now })
         val revocations = SqliteRevocationService(db, rootKey.toBase64Spki(), clock = { now })
-        val tokens = BearerTokenStore(revocations = revocations, clock = { now })
+        val tokens = BearerTokenStore(revocations = revocations)
         val audit = AuditLogger(db, clock = { now })
         val deviceNames = DeviceNameService(identities, directory, audit)
         val challengeAuth = ChallengeResponseAuth(
@@ -306,6 +306,7 @@ class DeviceNameRoutesTest {
         w.now = enrolled.deviceCert.validTo - 24 * 60 * 60 * 1000L
 
         suspend fun renewWith(cert: com.transfer.flash.core.hubprotocol.certs.DeviceCert, name: String?): EnrollResponse {
+            w.now = maxOf(w.now, cert.validTo - 24 * 60 * 60 * 1000L)
             val ch = w.challengeAuth.generateChallenge(w.now)
             val cn = "client-nonce-${w.now++}"
             val sig = FlashCrypto.sign(

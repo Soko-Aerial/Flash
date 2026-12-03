@@ -56,6 +56,7 @@ import com.transfer.flash.core.security.trust.FlashTrustStore
 import com.transfer.flash.core.security.trust.VouchVerdict
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -121,9 +122,16 @@ class Phase4VisibilityAndRefusalTest {
     @AfterTest
     fun tearDown() {
         openRepos.forEach { it.close() }
+        openScopes.forEach { scope ->
+            scope.cancel()
+            runBlocking { scope.coroutineContext[Job]?.join() }
+        }
         openDbs.forEach { it.close() }
-        openScopes.forEach { it.cancel() }
+        openRepos.clear()
+        openScopes.clear()
+        openDbs.clear()
         tempDirs.forEach { it.deleteRecursively() }
+        tempDirs.clear()
         FlashLog.setMinLevel(previousLevel)
         FlashLog.installSink(FlashLogSink { _, _, _, _ -> })
     }
@@ -505,6 +513,7 @@ class Phase4VisibilityAndRefusalTest {
         )
         val relay = FakeHubRelay()
         val trust = MemoryEnterpriseTrustStore(testCredentials(desktop.id, desktop.crypto, "dept-a"))
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { openScopes += it }
         val repo = RealFlashChatRepository(
             localDeviceId = desktop.id,
             localDisplayName = "Desktop",
@@ -522,6 +531,7 @@ class Phase4VisibilityAndRefusalTest {
             isOrgPeer = { false },
             peerNameResolver = { "Phone" },
             transportSink = MessageTransportSink { _, _ -> false },
+            scope = repoScope,
             runInTransaction = { block -> db.runInWriteTransaction(block) },
             enterpriseTrustStore = trust,
             hubRelay = relay,
@@ -721,6 +731,7 @@ class Phase4VisibilityAndRefusalTest {
         )
         resolver.refreshFromSnapshot()
 
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { openScopes += it }
         val repo = RealFlashChatRepository(
             localDeviceId = desktop.id,
             localDisplayName = "Desktop",
@@ -739,6 +750,7 @@ class Phase4VisibilityAndRefusalTest {
             orgPeerResolver = resolver,
             peerNameResolver = { id -> resolver.displayName(id) },
             transportSink = MessageTransportSink { _, _ -> false },
+            scope = repoScope,
             runInTransaction = { block -> db.runInWriteTransaction(block) },
         ).also { openRepos += it }
 
