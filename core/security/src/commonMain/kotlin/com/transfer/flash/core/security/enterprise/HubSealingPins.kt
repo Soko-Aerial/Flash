@@ -136,6 +136,23 @@ public class HubSealingPins(private val store: HubSealingPinStore) {
         true
     }
 
+    /**
+     * Atomically rotates [deviceId]'s pinned key from [expectedOld] to [newFingerprint] and clears any pending
+     * unconfirmed change (D3). Returns true only for the caller that performed the transition, false if [deviceId]
+     * had no pin, its pinned key no longer matches [expectedOld], or it was already [newFingerprint].
+     */
+    public suspend fun rotate(
+        deviceId: String,
+        expectedOld: String,
+        newFingerprint: String,
+    ): Boolean = lock.withLock {
+        ensureLoaded()
+        val current = pins[deviceId] ?: return@withLock false
+        if (current.pinned != expectedOld || current.pinned == newFingerprint) return@withLock false
+        put(deviceId, HubSealingPin(pinned = newFingerprint, pending = null))
+        true
+    }
+
     /** What is remembered for [deviceId], or null. */
     public suspend fun pinOf(deviceId: String): HubSealingPin? = lock.withLock {
         ensureLoaded()

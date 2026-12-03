@@ -119,6 +119,9 @@ public interface HubSealingPort {
 
     /** Verified X.509 SPKI identity public key of [deviceId], or null when unavailable or mismatched with a pairing pin. */
     public suspend fun identityPublicKeyEncoded(deviceId: String): ByteArray? = null
+
+    /** Registers a listener invoked once whenever a sealing-key rotation is auto-accepted (D3). */
+    public fun setAutoRotationListener(listener: (suspend (HubKeyRotationEvent) -> Unit)?) {}
 }
 
 /** What happened to one hub delivery, for tests and counters. */

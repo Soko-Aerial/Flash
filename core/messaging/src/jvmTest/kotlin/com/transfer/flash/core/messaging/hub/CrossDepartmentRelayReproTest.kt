@@ -206,6 +206,9 @@ class CrossDepartmentRelayReproTest {
         pinStore: MemoryHubSealingPinStore = MemoryHubSealingPinStore(),
         isPaired: (String) -> Boolean = { false },
         contentViaHub: () -> Boolean = { false },
+        pairedIdentityFingerprint: (String) -> String? = { null },
+        orgStatementIdentityFingerprint: (String) -> String? = { null },
+        onAutoRotated: (suspend (HubKeyRotationEvent) -> Unit)? = null,
     ): NodeHarness {
         val clock = object : FlashTimeSource {
             override fun nowMs(): Long = nowMs()
@@ -223,8 +226,11 @@ class CrossDepartmentRelayReproTest {
             localDeviceId = device.id,
             ownKey = { device.sealingKey },
             pins = pins,
-            lookup = { id -> peers.lookup(id) },
+            pairedIdentityFingerprint = pairedIdentityFingerprint,
+            orgStatementIdentityFingerprint = orgStatementIdentityFingerprint,
             refresh = { id -> peers.refresh(id) },
+            onAutoRotated = onAutoRotated,
+            lookup = { id -> peers.lookup(id) },
         )
         val bridge = HubChatBridge(
             localDeviceId = device.id,
@@ -428,6 +434,149 @@ class CrossDepartmentRelayReproTest {
         assertEquals(1, d.relay.sent.size, "m-2 must be held while KEY_CHANGED is unconfirmed")
         assertTrue(d.bridge.wouldHold("m-2", phone.id))
         assertEquals(HubSealingPin(pinned = k1Fp, pending = k2Fp), d.pins.pinOf(phone.id))
+    }
+
+    @Test
+    fun r2_keyRotation_anchoredByOrgStatement_autoAcceptsAndEmitsProbeAndLine() = runTest {
+        var now = 1_700_000_000_000L
+        val desktop = DeviceState("desktop-d-org", "dept-a")
+        val phone = DeviceState("phone-p-org", "dept-a")
+        val serverDir = ScriptedOrgDirectory(mutableMapOf(desktop.id to desktop, phone.id to phone))
+        val phoneIdentityFp = HubSealingRotationPolicy.sha256Hex(phone.crypto.identityPublicKeyEncoded)
+        val rotations = mutableListOf<HubKeyRotationEvent>()
+        val capturedProbes = mutableListOf<String>()
+        val previousLevel = FlashLog.minLevel()
+        FlashLog.setMinLevel(FlashLogLevel.INFO)
+        FlashLog.installSink(
+            FlashLogSink { _, tag, message, _ ->
+                if (tag == com.transfer.flash.core.common.logging.FlashProbe.TAG) capturedProbes += message
+            },
+        )
+        try {
+            val d = buildNode(
+                device = desktop,
+                serverDirectory = serverDir,
+                nowMs = { now },
+                isPaired = { false },
+                orgStatementIdentityFingerprint = { id -> if (id == phone.id) phoneIdentityFp else null },
+                onAutoRotated = { rotations += it },
+            )
+            val p = buildNode(phone, serverDir, nowMs = { now })
+
+            val k1Fp = HubSealingFingerprint.of(phone.sealingKey.publicKeyEncoded)
+            assertTrue(d.bridge.canCarry(phone.id))
+            assertTrue(
+                d.bridge.sendDirect(
+                    phone.id,
+                    "m-1",
+                    now,
+                    MessageWireFrame.TextMessage("m-1", phone.id, desktop.id, "Desktop", "before move", now),
+                ),
+            )
+            assertEquals(HubSealingPin(pinned = k1Fp, pending = null), d.pins.pinOf(phone.id))
+
+            // P re-enrols into dept-b with K2 signed by the same ORG-anchored identity key.
+            now += 60_000L
+            val k2 = phone.reEnrollInto("dept-b")
+            val k2Fp = HubSealingFingerprint.of(k2.publicKeyEncoded)
+            now += HubPeerDirectory.DEFAULT_TTL_MS + 1L
+
+            // Phase 3 (D3): auto-accepted without user confirmation, pin updated to K2, probe + system event emitted once.
+            assertTrue(d.bridge.canCarry(phone.id))
+            assertNull(d.bridge.waiting.value[phone.id])
+            assertTrue(d.sealing.pendingKeyChanges.value.isEmpty())
+            assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id))
+            assertTrue(
+                d.bridge.sendDirect(
+                    phone.id,
+                    "m-2",
+                    now,
+                    MessageWireFrame.TextMessage("m-2", phone.id, desktop.id, "Desktop", "after anchored rotation", now),
+                ),
+            )
+            assertEquals(2, d.relay.sent.size)
+            val rotatedWire = d.relay.sent.last()
+            assertEquals(
+                HubInboundOutcome.STORED,
+                p.bridge.handleInbound(
+                    HubInbound(desktop.id, rotatedWire.id, rotatedWire.type, rotatedWire.sentAt, rotatedWire.payload),
+                    p.sink,
+                ),
+            )
+            assertEquals(
+                "after anchored rotation",
+                (p.sink.direct.single().first as MessageWireFrame.TextMessage).text,
+            )
+            assertEquals(1, rotations.size)
+            assertEquals(k1Fp, rotations.single().oldFingerprint)
+            assertEquals(k2Fp, rotations.single().newFingerprint)
+            val rotatedProbes = capturedProbes.filter { it.startsWith("hub.sealing.rotated ") }
+            assertEquals(1, rotatedProbes.size)
+            val probe = rotatedProbes.single()
+            assertTrue("auto=true" in probe, "expected auto=true in $probe")
+            assertTrue("peer=phone-p-" in probe, "expected 8-char peer id in $probe")
+            assertFalse(phone.id in probe, "probe must truncate peer id to 8 chars: $probe")
+            assertFalse(k2Fp in probe, "probe must truncate fingerprints to 16 chars: $probe")
+        } finally {
+            FlashLog.setMinLevel(previousLevel)
+            FlashLog.installSink(
+                FlashLogSink { level, tag, message, throwable ->
+                    System.err.println("${level.name.first()}/$tag: $message")
+                    throwable?.printStackTrace(System.err)
+                },
+            )
+        }
+    }
+
+    @Test
+    fun r2_keyRotation_anchoredByPairing_autoAcceptsWithoutUserAction() = runTest {
+        var now = 1_700_000_000_000L
+        val desktop = DeviceState("desktop-d-pair", "dept-a")
+        val phone = DeviceState("phone-p-pair", "dept-a")
+        val serverDir = ScriptedOrgDirectory(mutableMapOf(desktop.id to desktop, phone.id to phone))
+        val phoneIdentityFp = HubSealingRotationPolicy.sha256Hex(phone.crypto.identityPublicKeyEncoded)
+        val rotations = mutableListOf<HubKeyRotationEvent>()
+
+        val d = buildNode(
+            device = desktop,
+            serverDirectory = serverDir,
+            nowMs = { now },
+            isPaired = { it == phone.id },
+            pairedIdentityFingerprint = { id -> if (id == phone.id) phoneIdentityFp else null },
+            onAutoRotated = { rotations += it },
+        )
+        val p = buildNode(phone, serverDir, nowMs = { now }, isPaired = { it == desktop.id })
+
+        assertTrue(d.bridge.canCarry(phone.id))
+        assertTrue(
+            d.bridge.sendDirect(
+                phone.id,
+                "m-1",
+                now,
+                MessageWireFrame.TextMessage("m-1", phone.id, desktop.id, "Desktop", "before move", now),
+            ),
+        )
+
+        val k2 = phone.reEnrollInto("dept-b")
+        val k2Fp = HubSealingFingerprint.of(k2.publicKeyEncoded)
+        now += HubPeerDirectory.DEFAULT_TTL_MS + 1L
+
+        assertTrue(d.bridge.canCarry(phone.id))
+        assertTrue(
+            d.bridge.sendDirect(
+                phone.id,
+                "m-2",
+                now,
+                MessageWireFrame.TextMessage("m-2", phone.id, desktop.id, "Desktop", "after paired move", now),
+            ),
+        )
+        assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id))
+        assertEquals(1, rotations.size)
+        val wire = d.relay.sent.last()
+        assertEquals(
+            HubInboundOutcome.STORED,
+            p.bridge.handleInbound(HubInbound(desktop.id, wire.id, wire.type, wire.sentAt, wire.payload), p.sink),
+        )
     }
 
     @Test

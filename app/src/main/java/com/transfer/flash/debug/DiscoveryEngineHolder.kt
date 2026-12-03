@@ -1492,6 +1492,24 @@ object DiscoveryEngineHolder {
         enterpriseHubRef = hub
         hub.start()
 
+        val orgPeerResolver = com.transfer.flash.core.enterprise.RealOrgPeerResolver(
+            dao = db.orgDirectoryDao(),
+            trustStore = trustStore,
+            isEnrolled = { enterpriseTrustStore.isEnrolled },
+            permitsOrg = hubRevocations::permitsOrg,
+            revocations = hubRevocations::current,
+            enrolledRoot = { enterpriseTrustStore.credentials.value?.rootFingerprint },
+            localDeviceId = identity.deviceId.value,
+            ownFingerprintProvider = {
+                crypto.identityPublicKeyEncoded.let {
+                    com.transfer.flash.core.security.crypto.FlashFingerprint.fingerprint(it).joinToString("") { b ->
+                        (b.toInt() and 0xFF).toString(16).padStart(2, '0').uppercase()
+                    }
+                }
+            },
+        )
+        orgPeerResolverRef = orgPeerResolver
+
         // ADR-126: end-to-end sealing of hub chat content, with the colleague key pins that notice a changed key.
         val hubSealingPins = com.transfer.flash.core.security.enterprise.HubSealingPins(
             com.transfer.flash.core.security.enterprise.AndroidHubSealingPinStore(appContext),
@@ -1505,6 +1523,8 @@ object DiscoveryEngineHolder {
             pairedIdentityFingerprint = { id ->
                 if (trustStore.isTrusted(id) && trustStore.isVerified(com.transfer.flash.core.common.model.FlashDeviceId(id))) trustStore.getPin(id) else null
             },
+            orgStatementIdentityFingerprint = { id -> orgPeerResolver.resolve(id)?.keyFingerprint },
+            refresh = { hub.peers.refresh(it) },
             lookup = { hub.peers.lookup(it) },
         )
         val hubGroupE2ee = com.transfer.flash.core.messaging.hub.HubGroupE2eeCoordinator(
@@ -1525,24 +1545,6 @@ object DiscoveryEngineHolder {
                 )
             }
         }
-
-        val orgPeerResolver = com.transfer.flash.core.enterprise.RealOrgPeerResolver(
-            dao = db.orgDirectoryDao(),
-            trustStore = trustStore,
-            isEnrolled = { enterpriseTrustStore.isEnrolled },
-            permitsOrg = hubRevocations::permitsOrg,
-            revocations = hubRevocations::current,
-            enrolledRoot = { enterpriseTrustStore.credentials.value?.rootFingerprint },
-            localDeviceId = identity.deviceId.value,
-            ownFingerprintProvider = {
-                crypto.identityPublicKeyEncoded.let {
-                    com.transfer.flash.core.security.crypto.FlashFingerprint.fingerprint(it).joinToString("") { b ->
-                        (b.toInt() and 0xFF).toString(16).padStart(2, '0').uppercase()
-                    }
-                }
-            },
-        )
-        orgPeerResolverRef = orgPeerResolver
         // Plan B B4: the hub-signed group rosters (hub groups keep working on the LAN). The chat is built below; the holder
         // lets the directory sync's refresh reach it once it exists.
         var hubRosterChat: RealFlashChatRepository? = null
@@ -1582,6 +1584,7 @@ object DiscoveryEngineHolder {
             verifier = com.transfer.flash.core.security.enterprise.FlashCryptoEcdsaVerifier(crypto),
             revocationsProvider = { hubRevocations.current() },
             scope = appScope,
+            onMemberChanged = { hub.onDirectoryMemberChanged(it) },
         )
         val groupPolicyMonitor = com.transfer.flash.core.enterprise.HubGroupPolicyMonitor(
             credentials = enterpriseTrustStore.credentials,

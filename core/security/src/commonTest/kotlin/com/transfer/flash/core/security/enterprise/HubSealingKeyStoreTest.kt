@@ -126,4 +126,32 @@ class HubSealingKeyStoreTest {
         assertEquals(HubKeyVerdict.CHANGED, pins.check("bob", "k2"))
         assertTrue(pins.isBlocked("bob"))
     }
+
+    @Test
+    fun rotateAtomicallyReplacesPinnedKeyClearsPendingAndRejectsStaleCallers() = runTest {
+        val store = MemoryHubSealingPinStore()
+        val pins = HubSealingPins(store)
+        assertFalse(pins.rotate("bob", "k1", "k2"), "rotation requires an existing pin")
+        assertEquals(HubKeyVerdict.FIRST_USE, pins.check("bob", "k1"))
+        assertEquals(HubKeyVerdict.CHANGED, pins.check("bob", "k-old-pending"))
+        assertTrue(pins.isBlocked("bob"))
+
+        // Stale expectedOld does not rotate.
+        assertFalse(pins.rotate("bob", "wrong", "k2"))
+        assertTrue(pins.isBlocked("bob"))
+
+        // Matching expectedOld rotates k1 -> k2, clears pending block, and returns true once.
+        assertTrue(pins.rotate("bob", "k1", "k2"))
+        assertFalse(pins.rotate("bob", "k1", "k2"), "second concurrent caller sees false")
+        assertFalse(pins.rotate("bob", "k2", "k2"), "no-op same fingerprint returns false")
+        assertFalse(pins.isBlocked("bob"))
+        assertEquals(HubSealingPin(pinned = "k2", pending = null), pins.pinOf("bob"))
+
+        // Second rotation k2 -> k3 in a row succeeds and persists across reload.
+        assertTrue(pins.rotate("bob", "k2", "k3"))
+        val reloaded = HubSealingPins(store)
+        reloaded.load()
+        assertEquals(HubSealingPin(pinned = "k3", pending = null), reloaded.pinOf("bob"))
+        assertFalse(reloaded.isBlocked("bob"))
+    }
 }

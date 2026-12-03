@@ -32,6 +32,7 @@ import com.transfer.flash.core.messaging.hub.HubInboundOutcome
 import com.transfer.flash.core.messaging.hub.HubInboundSink
 import com.transfer.flash.core.messaging.protocol.HubFileFrame
 import com.transfer.flash.core.messaging.hub.HubRelayPort
+import com.transfer.flash.core.messaging.hub.HubKeyRotationEvent
 import com.transfer.flash.core.messaging.hub.HubSealingPort
 import com.transfer.flash.core.enterprise.EnterpriseJoinResult
 import com.transfer.flash.core.enterprise.EnterpriseJoinRequest
@@ -825,6 +826,54 @@ public class RealFlashChatRepository(
     }
 
     /**
+     * Records one quiet, non-blocking system line in the conversation when a colleague's sealing key
+     * rotation is auto-accepted under D3. Uses a deterministic [MessageEntity.localId] so concurrent
+     * callers or retries never duplicate the line.
+     */
+    private suspend fun recordHubSealingAutoRotated(event: HubKeyRotationEvent) {
+        val peerId = event.deviceId
+        if (peerId.isBlank()) return
+        val now = timeSource.nowMs()
+        val storedTitle = conversationDao.get(peerId)?.title?.trim()
+            ?.takeIf { it.isNotEmpty() && it != peerId && it != UNKNOWN_DEVICE_TITLE }
+        val resolvedName = peerNameResolver(peerId)?.trim()
+            ?.takeIf { it.isNotEmpty() && it != peerId && it != UNKNOWN_DEVICE_TITLE }
+            ?: directTitleCache[peerId]?.trim()?.takeIf { it.isNotEmpty() && it != peerId && it != UNKNOWN_DEVICE_TITLE }
+            ?: storedTitle
+            ?: event.peerName?.trim()?.takeIf { it.isNotEmpty() && it != peerId && it != UNKNOWN_DEVICE_TITLE }
+            ?: "Your colleague"
+        val line = "$resolvedName's security key was updated."
+        val localId = "hub-key-rotated:$peerId:${event.oldFingerprint.take(16)}:${event.newFingerprint.take(16)}"
+        runInTransaction {
+            val existingConv = conversationDao.get(peerId)
+            val prevNewest = if (existingConv != null) messageDao.newestLocalId(peerId) else null
+            if (existingConv == null) {
+                upsertDirectConversation(conversationId = peerId, title = resolvedName, sortOrder = now)
+            }
+            val hadNoUnread = existingConv == null ||
+                existingConv.lastReadCursor == prevNewest ||
+                (existingConv.lastReadCursor == null &&
+                    messageDao.historyBefore(peerId, Long.MAX_VALUE, "\uFFFF", 50).none {
+                        it.senderId != localDeviceId && it.senderId != HUB_SYSTEM_SENDER_ID
+                    })
+            val insertedRowId = messageDao.insert(
+                MessageEntity(
+                    localId = localId,
+                    conversationId = peerId,
+                    senderId = HUB_SYSTEM_SENDER_ID,
+                    senderName = "System",
+                    text = line,
+                    sentAt = now,
+                    status = "DELIVERED",
+                ),
+            )
+            if (insertedRowId != -1L && hadNoUnread) {
+                conversationDao.updateLastReadCursor(peerId, localId)
+            }
+        }
+    }
+
+    /**
      * Frames the outbox does not drive (receipts, reactions, deletes, reads) go LAN first and fall back to the hub when
      * there is no LAN session. The outbox itself uses [lanTransportSink] and decides per message (see [sendDirectViaPaths]).
      */
@@ -1475,6 +1524,11 @@ public class RealFlashChatRepository(
     }
 
     init {
+        if (hubBridge != null && hubSealing != null) {
+            hubSealing.setAutoRotationListener { event ->
+                recordHubSealingAutoRotated(event)
+            }
+        }
         // ADR-229: keep the synchronous copy of the hub's online list fresh for path selection. Hosts pass a
         // StateFlow, which [hubOnlineSnapshot] reads directly, so the collector only exists for any other Flow.
         if (hubOnlinePeerIds !is StateFlow<*>) {

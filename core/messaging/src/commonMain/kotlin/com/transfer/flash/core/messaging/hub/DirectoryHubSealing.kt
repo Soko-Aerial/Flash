@@ -3,6 +3,9 @@
 package com.transfer.flash.core.messaging.hub
 
 import com.transfer.flash.core.common.annotation.FlashInternalApi
+import com.transfer.flash.core.common.concurrent.SyncMap
+import com.transfer.flash.core.common.logging.FlashLog
+import com.transfer.flash.core.common.logging.FlashProbe
 import com.transfer.flash.core.common.protocol.Base64
 import com.transfer.flash.core.enterprise.EnterpriseDirectoryMember
 import com.transfer.flash.core.security.crypto.FlashCrypto
@@ -13,7 +16,9 @@ import com.transfer.flash.core.security.enterprise.HubKeyVerdict
 import com.transfer.flash.core.security.enterprise.HubSealingPin
 import com.transfer.flash.core.security.enterprise.HubSealingPins
 import com.transfer.flash.core.security.enterprise.UnsealedPayload
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.concurrent.Volatile
 
 /**
  * [HubSealingPort] backed by the hub directory (ADR-121, ADR-126). A recipient's sealing key is accepted only when the
@@ -21,8 +26,10 @@ import kotlinx.coroutines.flow.StateFlow
  * mint a key the sender would trust.
  *
  * With [pins] the first key seen for a colleague is remembered; a different one later is [HubSealingStatus.KEY_CHANGED]
- * and nothing is sealed or sent to them until [confirmKeyChange]. A pending change is remembered even while the
- * directory cannot be read, so a missing answer never downgrades to a plain message.
+ * unless [HubSealingRotationPolicy.mayAutoAccept] (D3) holds (the colleague's identity is anchored by pairing or a
+ * valid, non-expired `OrgMemberStatement` under the trusted org root, and both old and new sealing keys bind to that
+ * same unchanged identity key). Otherwise nothing is sealed or sent to them until [confirmKeyChange]. A pending change
+ * is remembered even while the directory cannot be read, so a missing answer never downgrades to a plain message.
  *
  * Until a colleague publishes a key ([EnterpriseDirectoryMember.sealingPublicKey] is null) the status is
  * [HubSealingStatus.NOT_PUBLISHED] and the bridge follows the user's content-via-hub choice.
@@ -34,9 +41,12 @@ import kotlinx.coroutines.flow.StateFlow
  * [HubSealingStatus.IDENTITY_MISMATCH]: nothing is sealed, sent or opened for them, and the user cannot click it away,
  * because the directory (the hub) is contradicting what the phone saw with its own eyes.
  *
- * @param lookup the directory entry of a device (cached by the caller).
+ * @param orgStatementIdentityFingerprint returns the SHA-256 identity-key fingerprint certified by a verified,
+ *   non-expired, non-revoked `OrgMemberStatement` under the trusted org root, or null when unverified/expired/absent.
  * @param refresh targeted single-peer refresh invoked before reporting [HubSealingStatus.KEY_CHANGED] (D2a) or on an
- *   envelope open failure (D2b). Defaults to [lookup] for legacy callers without targeted refresh wiring.
+ *   envelope open failure (D2b). Defaults to [lookup] when null.
+ * @param onAutoRotated optional callback invoked once per auto-accepted sealing key rotation (D3).
+ * @param lookup the directory entry of a device (cached by the caller).
  */
 @FlashInternalApi
 public class DirectoryHubSealing(
@@ -45,9 +55,21 @@ public class DirectoryHubSealing(
     private val ownKey: suspend () -> HubSealingKeyPair?,
     private val pins: HubSealingPins? = null,
     private val pairedIdentityFingerprint: (deviceId: String) -> String? = { null },
+    private val orgStatementIdentityFingerprint: (deviceId: String) -> String? = { null },
+    private val refresh: (suspend (deviceId: String) -> EnterpriseDirectoryMember?)? = null,
+    private val onAutoRotated: (suspend (HubKeyRotationEvent) -> Unit)? = null,
     private val lookup: suspend (deviceId: String) -> EnterpriseDirectoryMember?,
-    private val refresh: suspend (deviceId: String) -> EnterpriseDirectoryMember? = lookup,
 ) : HubSealingPort {
+
+    private val effectiveRefresh: suspend (deviceId: String) -> EnterpriseDirectoryMember? = refresh ?: lookup
+    private val pinnedIdentityFingerprints = SyncMap<String, String>()
+
+    @Volatile
+    private var autoRotationListener: (suspend (HubKeyRotationEvent) -> Unit)? = null
+
+    override fun setAutoRotationListener(listener: (suspend (HubKeyRotationEvent) -> Unit)?) {
+        autoRotationListener = listener
+    }
 
     private fun verifiedSealingKey(deviceId: String, member: EnterpriseDirectoryMember?, identity: ByteArray?): ByteArray? {
         if (member == null || identity == null) return null
@@ -66,13 +88,91 @@ public class DirectoryHubSealing(
         return identity != null && identity.sha256Hex() != saved
     }
 
-    private suspend fun sealingStatus(deviceId: String, key: ByteArray?): HubSealingStatus {
+    private suspend fun sealingStatus(
+        deviceId: String,
+        member: EnterpriseDirectoryMember?,
+        identity: ByteArray?,
+        key: ByteArray?,
+    ): HubSealingStatus {
         if (key != null) {
-            val verdict = pins?.check(deviceId, HubSealingFingerprint.of(key))
+            val pinStore = pins ?: return HubSealingStatus.AVAILABLE
+            val servedFp = HubSealingFingerprint.of(key)
+            val currentIdentityFp = identity?.sha256Hex()
+            val existingPin = pinStore.pinOf(deviceId)
+            if (existingPin == null || existingPin.pinned == servedFp) {
+                val verdict = pinStore.check(deviceId, servedFp)
+                if (verdict != HubKeyVerdict.CHANGED && currentIdentityFp != null) {
+                    pinnedIdentityFingerprints.getOrPut(deviceId) { currentIdentityFp }
+                }
+                return if (verdict == HubKeyVerdict.CHANGED) HubSealingStatus.KEY_CHANGED else HubSealingStatus.AVAILABLE
+            }
+            val pairedFp = pairedIdentityFingerprint(deviceId)
+            val orgFp = orgStatementIdentityFingerprint(deviceId)?.normalisedFingerprint()?.takeIf { it.isNotEmpty() }
+            val orgVerified = orgFp != null && currentIdentityFp != null && currentIdentityFp == orgFp
+            val recordedOldIdentityFp = pinnedIdentityFingerprints[deviceId]
+            val oldBindingVerified = recordedOldIdentityFp == null ||
+                (currentIdentityFp != null && recordedOldIdentityFp == currentIdentityFp)
+            val autoAccept = HubSealingRotationPolicy.mayAutoAccept(
+                identityKeyBytes = identity,
+                pairedFingerprint = pairedFp,
+                orgStatementVerified = orgVerified,
+                oldBindingVerified = oldBindingVerified,
+                newBindingVerified = true,
+            )
+            if (autoAccept) {
+                val rotated = pinStore.rotate(
+                    deviceId = deviceId,
+                    expectedOld = existingPin.pinned,
+                    newFingerprint = servedFp,
+                )
+                if (rotated) {
+                    if (currentIdentityFp != null) {
+                        pinnedIdentityFingerprints[deviceId] = currentIdentityFp
+                    }
+                    FlashProbe.emit(
+                        "hub.sealing.rotated",
+                        "peer", FlashProbe.short(deviceId),
+                        "auto", true,
+                        "oldFp", existingPin.pinned.take(16),
+                        "newFp", servedFp.take(16),
+                    )
+                    notifyAutoRotation(
+                        HubKeyRotationEvent(
+                            deviceId = deviceId,
+                            peerName = member?.friendlyName,
+                            oldFingerprint = existingPin.pinned,
+                            newFingerprint = servedFp,
+                        ),
+                    )
+                    return HubSealingStatus.AVAILABLE
+                }
+            }
+            val verdict = pinStore.check(deviceId, servedFp)
             return if (verdict == HubKeyVerdict.CHANGED) HubSealingStatus.KEY_CHANGED else HubSealingStatus.AVAILABLE
         }
         // Even when the directory gave nothing now, a change that was never confirmed keeps holding.
         return if (hasPendingKeyChange(deviceId)) HubSealingStatus.KEY_CHANGED else HubSealingStatus.NOT_PUBLISHED
+    }
+
+    private suspend fun notifyAutoRotation(event: HubKeyRotationEvent) {
+        onAutoRotated?.let { cb ->
+            try {
+                cb(event)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                FlashLog.w("HUB", "auto-rotation listener failed peer=${FlashProbe.short(event.deviceId)}: ${t::class.simpleName}")
+            }
+        }
+        autoRotationListener?.let { listener ->
+            try {
+                listener(event)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                FlashLog.w("HUB", "auto-rotation repository listener failed peer=${FlashProbe.short(event.deviceId)}: ${t::class.simpleName}")
+            }
+        }
     }
 
     private suspend fun isSuspectedKeyChange(deviceId: String, key: ByteArray?): Boolean {
@@ -92,13 +192,13 @@ public class DirectoryHubSealing(
         if (isSuspectedKeyChange(deviceId, key)) {
             // D2(a): before reporting KEY_CHANGED, perform one targeted refresh and re-evaluate so a stale
             // cached directory row never masquerades as a key change, and seal() uses the refreshed key.
-            val refreshedMember = refresh(deviceId)
+            val refreshedMember = effectiveRefresh(deviceId)
             val refreshedIdentity = refreshedMember?.identityKey()
             if (identityMismatch(deviceId, refreshedIdentity)) return HubSealingStatus.IDENTITY_MISMATCH to null
             val refreshedKey = verifiedSealingKey(deviceId, refreshedMember, refreshedIdentity)
-            return sealingStatus(deviceId, refreshedKey) to refreshedKey
+            return sealingStatus(deviceId, refreshedMember, refreshedIdentity, refreshedKey) to refreshedKey
         }
-        return sealingStatus(deviceId, key) to key
+        return sealingStatus(deviceId, member, identity, key) to key
     }
 
     override suspend fun statusFor(recipientDeviceId: String): HubSealingStatus =
@@ -111,8 +211,11 @@ public class DirectoryHubSealing(
 
     override suspend fun hasPendingKeyChange(recipientDeviceId: String): Boolean = pins?.isBlocked(recipientDeviceId) == true
 
-    override suspend fun confirmKeyChange(recipientDeviceId: String, expectedFingerprint: String): Boolean =
-        pins?.confirm(recipientDeviceId, expectedFingerprint) == true
+    override suspend fun confirmKeyChange(recipientDeviceId: String, expectedFingerprint: String): Boolean {
+        val confirmed = pins?.confirm(recipientDeviceId, expectedFingerprint) == true
+        if (confirmed) pinnedIdentityFingerprints.remove(recipientDeviceId)
+        return confirmed
+    }
 
     override suspend fun seal(recipientDeviceId: String, msgId: String, sentAt: Long, innerType: String, body: String): String? {
         val (status, recipient) = resolveStatusAndKey(recipientDeviceId)
@@ -132,7 +235,7 @@ public class DirectoryHubSealing(
         }
         // D2(b): open failed (missing or stale sender identity). Trigger one targeted refresh (rate-limited by
         // D1's per-id interval) and retry once if a different verified identity arrived.
-        val refreshedMember = refresh(senderDeviceId)
+        val refreshedMember = effectiveRefresh(senderDeviceId)
         val refreshedSender = refreshedMember?.identityKey()?.takeUnless { identityMismatch(senderDeviceId, it) }
             ?: return null
         if (sender != null && refreshedSender.contentEquals(sender)) return null
