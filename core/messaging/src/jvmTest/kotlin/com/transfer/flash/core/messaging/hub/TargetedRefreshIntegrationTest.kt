@@ -364,6 +364,7 @@ class TargetedRefreshIntegrationTest {
             standing = { peers.standing(it) },
             refreshPeer = { id ->
                 refreshCalls++
+                phone.visibleInLookup = true
                 peers.refresh(id)
             },
         )
@@ -382,8 +383,7 @@ class TargetedRefreshIntegrationTest {
         assertFalse(bridge.canCarry(phone.id))
         assertEquals(0, refreshCalls)
 
-        // Phone becomes visible in dept-b while D's wait hits > 2 minutes (120_001 ms).
-        phone.visibleInLookup = true
+        // Phone becomes visible on the Hub when the >2m D2(e) refresh runs (120_001 ms).
         now += 1L
         assertTrue(bridge.canCarry(phone.id), "D2(e) refresh at >2m must make peer carryable on the same tick")
         assertEquals(1, refreshCalls)

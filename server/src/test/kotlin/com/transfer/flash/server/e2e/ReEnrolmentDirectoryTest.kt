@@ -283,7 +283,7 @@ class ReEnrolmentDirectoryTest {
         assertFalse("dev-phone" in assertNotNull(dir.getDepartment("dept-a")).adminDeviceIds, "old dept admin cleared")
         assertFalse("dev-phone" in assertNotNull(dir.getGroup("grp-a")).memberDeviceIds, "old dept group member cleared")
         assertFalse("dev-phone" in assertNotNull(dir.getGroup("grp-a")).adminDeviceIds, "old dept group admin cleared")
-        assertTrue(dir.listPendingJoinRequests(DirectoryActor.CONSOLE).none { it.deviceId == "dev-phone" && it.groupId == "grp-a-req" })
+        assertTrue(dir.listPendingJoinRequests("grp-a-req").none { it.deviceId == "dev-phone" && it.groupId == "grp-a-req" })
         val preAuthCount = hub.services.database.withConnection { c ->
             c.prepareStatement("SELECT COUNT(*) FROM dir_preauth WHERE group_id = 'grp-a-pre' AND device_id = 'dev-phone'").use { st ->
                 st.executeQuery().use { rs -> rs.next(); rs.getInt(1) }

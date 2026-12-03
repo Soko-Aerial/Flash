@@ -48,6 +48,7 @@ public class HubPeerDirectory(
     private var loadedAtMs: Long = Long.MIN_VALUE
     private var lastAttemptMs: Long = Long.MIN_VALUE
     private var lastPeerRefreshMs: Map<String, Long> = emptyMap()
+    private var lastPeerMissMs: Map<String, Long> = emptyMap()
     private var groupMembers: Map<String, Pair<EnterpriseDirectoryMember, Long>> = emptyMap()
     private var lastGroupPeerRefreshMs: Map<String, Long> = emptyMap()
 
@@ -116,8 +117,15 @@ public class HubPeerDirectory(
             is FlashResult.Success -> {
                 val hit = result.value
                 lock.withLock {
-                    members = if (hit != null) members + (deviceId to hit) else members - deviceId
-                    if (loadedAtMs == Long.MIN_VALUE) loadedAtMs = clock()
+                    val updatedAt = clock()
+                    if (hit != null) {
+                        members = members + (deviceId to hit)
+                        lastPeerMissMs = lastPeerMissMs - deviceId
+                    } else {
+                        members = members - deviceId
+                        lastPeerMissMs = lastPeerMissMs + (deviceId to updatedAt)
+                    }
+                    if (loadedAtMs == Long.MIN_VALUE) loadedAtMs = updatedAt
                     hit
                 }
             }
@@ -142,8 +150,15 @@ public class HubPeerDirectory(
         if (result !is FlashResult.Success) return existing
         val hit = result.value.firstOrNull { it.deviceId == deviceId }
         return lock.withLock {
-            members = if (hit != null) members + (deviceId to hit) else members - deviceId
-            if (loadedAtMs == Long.MIN_VALUE) loadedAtMs = clock()
+            val updatedAt = clock()
+            if (hit != null) {
+                members = members + (deviceId to hit)
+                lastPeerMissMs = lastPeerMissMs - deviceId
+            } else {
+                members = members - deviceId
+                lastPeerMissMs = lastPeerMissMs + (deviceId to updatedAt)
+            }
+            if (loadedAtMs == Long.MIN_VALUE) loadedAtMs = updatedAt
             hit
         }
     }
@@ -257,6 +272,7 @@ public class HubPeerDirectory(
         loadedAtMs = Long.MIN_VALUE
         lastAttemptMs = Long.MIN_VALUE
         lastPeerRefreshMs = emptyMap()
+        lastPeerMissMs = emptyMap()
         groupMembers = emptyMap()
         lastGroupPeerRefreshMs = emptyMap()
     }
@@ -293,12 +309,16 @@ public class HubPeerDirectory(
      * the listing rows; a miss/404 changes nothing (stays UNKNOWN or UNAVAILABLE).
      */
     private suspend fun lookupByKnownIdLocked(deviceId: String): EnterpriseDirectoryMember? {
+        val now = clock()
+        val lastMiss = lastPeerMissMs[deviceId]
+        if (lastMiss != null && now - lastMiss in 0 until minPeerRefreshMs) return null
         val privacy = directory as? DirectoryPrivacyApi ?: return null
         val url = hubUrl() ?: return null
         val result = privacy.lookupPerson(url, deviceId)
         val hit = (result as? FlashResult.Success)?.value
         if (hit != null) {
             lastPeerRefreshMs = lastPeerRefreshMs + (deviceId to clock())
+            lastPeerMissMs = lastPeerMissMs - deviceId
             members = members + (deviceId to hit)
             return hit
         }

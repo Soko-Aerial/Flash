@@ -377,7 +377,9 @@ class CrossDepartmentReEnrolmentReproTest {
 
         // Phase 4A (D7): while dept-b is hidden and externalContact is false, lookup by known id returns 404 (null).
         assertNull(
-            desktop.client.directory.lookupPerson(hub.url, "dev-phone").ok(),
+            assertIs<FlashResult.Success<com.transfer.flash.core.enterprise.EnterpriseDirectoryMember?>>(
+                desktop.client.directory.lookupPerson(hub.url, "dev-phone"),
+            ).value,
             "hidden closed department member is not resolvable from another department",
         )
         val bearer = assertNotNull(desktop.client.session.bearer(forceRefresh = true))

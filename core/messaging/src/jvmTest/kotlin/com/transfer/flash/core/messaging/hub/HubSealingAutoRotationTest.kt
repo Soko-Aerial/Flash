@@ -29,6 +29,7 @@ import com.transfer.flash.core.messaging.model.FlashHubNoticeKind
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.persistence.db.FlashDatabase
+import com.transfer.flash.core.persistence.db.entity.ConversationEntity
 import com.transfer.flash.core.persistence.db.entity.OrgDirectoryMemberEntity
 import com.transfer.flash.core.persistence.db.entity.OrgSyncStateEntity
 import com.transfer.flash.core.persistence.db.openEncryptedFlashDatabase
@@ -796,6 +797,7 @@ class HubSealingAutoRotationTest {
             hubSealing = sealing,
         ).also { openRepos += it }
 
+        db.conversationDao().upsert(ConversationEntity(id = bob.id, title = "Bob", isGroup = false))
         repo.openConversation(bob.id)
         assertTrue(repo.sendTextToPersisted(bob.id, "hello on k1"))
         val deadline1 = System.currentTimeMillis() + 5_000L

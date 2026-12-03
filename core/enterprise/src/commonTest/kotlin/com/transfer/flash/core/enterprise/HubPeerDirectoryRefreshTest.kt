@@ -35,8 +35,8 @@ import kotlin.test.assertTrue
 class HubPeerDirectoryRefreshTest {
 
     private class ScriptedPrivacyApi(
-        private val deptMembers: MutableList<EnterpriseDirectoryMember> = mutableListOf(),
-        private val people: MutableMap<String, EnterpriseDirectoryMember?> = mutableMapOf(),
+        val deptMembers: MutableList<EnterpriseDirectoryMember> = mutableListOf(),
+        val people: MutableMap<String, EnterpriseDirectoryMember?> = mutableMapOf(),
     ) : HubDirectoryApi, DirectoryPrivacyApi {
         private val statsLock = Mutex()
         var departmentCalls: Int = 0

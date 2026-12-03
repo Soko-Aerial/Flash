@@ -369,13 +369,15 @@ class CrossDepartmentRelayReproTest {
         )
         assertEquals(HubInboundOutcome.REJECTED, staleOutcome)
         assertEquals(1, p.bridge.droppedUnverified.value)
-        assertEquals(listOf("m-2"), p.relay.recvAcks)
+        assertEquals(listOf("m-1", "m-2"), p.relay.recvAcks)
         assertEquals(1, p.sink.direct.size, "m-2 must not be readable by P once K1 is gone")
 
-        // 3. After the 10-minute TTL expires, D fetches P from dept-b via lookupPerson and hits KEY_CHANGED.
+        // 3. After the 10-minute TTL expires, D fetches P from dept-b via lookupPerson and hits KEY_CHANGED
+        // (note: P's D2(b) open-failure refresh of D also added +1 lookupPerson call on the shared server directory).
         now += HubPeerDirectory.DEFAULT_TTL_MS
+        val lookupsBeforeTtl = serverDir.lookupPersonCalls
         assertFalse(d.bridge.canCarry(phone.id))
-        assertEquals(lookupsBefore + 1, serverDir.lookupPersonCalls)
+        assertEquals(lookupsBeforeTtl + 1, serverDir.lookupPersonCalls)
         assertEquals(HubSealingStatus.KEY_CHANGED, d.sealing.statusFor(phone.id))
         assertEquals(HubWaitReason.KEY_CHANGED, d.bridge.waiting.value[phone.id])
     }

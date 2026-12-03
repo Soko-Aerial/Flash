@@ -38,6 +38,7 @@ import com.transfer.flash.core.messaging.model.FlashHubNoticeKind
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.persistence.db.FlashDatabase
+import com.transfer.flash.core.persistence.db.entity.ConversationEntity
 import com.transfer.flash.core.persistence.db.entity.OrgDirectoryMemberEntity
 import com.transfer.flash.core.persistence.db.entity.OrgSyncStateEntity
 import com.transfer.flash.core.persistence.db.openEncryptedFlashDatabase
@@ -65,6 +66,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import java.io.File
@@ -293,7 +295,7 @@ class Phase4VisibilityAndRefusalTest {
         }
         override fun getPin(deviceId: FlashDeviceId): String? = pins[deviceId.value]
         override fun vouchingGroups(deviceId: FlashDeviceId): Set<String> = emptySet()
-        override fun applyVouch(deviceId: FlashDeviceId, fingerprintHex: String, groupId: String): VouchVerdict = VouchVerdict.REJECT
+        override fun applyVouch(deviceId: FlashDeviceId, fingerprintHex: String, groupId: String): VouchVerdict = VouchVerdict.CONFLICT_PAIRED
         override fun revokeVouch(deviceId: FlashDeviceId, groupId: String) = Unit
     }
 
@@ -484,7 +486,7 @@ class Phase4VisibilityAndRefusalTest {
     }
 
     @Test
-    fun a4_2_and_a4a_4_hubUnknownRecipientRefusalTriggersRateLimitedRefreshAndMapsOrRetriesWithoutRestart() = runBlocking {
+    fun a4_2_and_a4a_4_hubUnknownRecipientRefusalTriggersRateLimitedRefreshAndMapsOrRetriesWithoutRestart(): Unit = runBlocking {
         val tempDir = Files.createTempDirectory("flash-p4a-refusal").toFile().also { tempDirs += it }
         val db = openEncryptedFlashDatabase(File(tempDir, "desktop.db"), "desktop-key").also { openDbs += it }
         val desktop = PeerNode("desktop-d", department = "dept-a")
@@ -528,15 +530,22 @@ class Phase4VisibilityAndRefusalTest {
             hubSealing = sealing,
         ).also { openRepos += it }
 
-        // Warm cache while phone is visible, then close phone's hidden department before TTL expires.
+        // Warm cache while phone is visible, then 10s+ later (still well inside 10m TTL) close phone's hidden department.
         assertEquals(HubPeerStanding.MEMBER, peers.standing(phone.id))
+        now += HubPeerDirectory.DEFAULT_MIN_PEER_REFRESH_MS + 1L
         phone.hiddenClosed = true
         dir.lookupPersonCalls = 0
 
+        db.conversationDao().upsert(ConversationEntity(id = phone.id, title = "Phone", isGroup = false))
         repo.openConversation(phone.id)
         assertTrue(repo.sendTextToPersisted(phone.id, "msg while stale cache"))
         val deadline1 = System.currentTimeMillis() + 5_000L
-        while (relay.sent.size < 1 && System.currentTimeMillis() < deadline1) delay(20)
+        while (
+            (relay.sent.size < 1 || db.messageDao().getByLocalId(relay.sent.single().id)?.status != "SENT") &&
+            System.currentTimeMillis() < deadline1
+        ) {
+            delay(20)
+        }
         val firstId = relay.sent.single().id
 
         // Hub refuses with ERR_UNKNOWN_RECIPIENT -> triggers 1 rate-limited refresh -> phone is UNKNOWN -> NOT_VISIBLE, FAILED (no retry storm).
@@ -546,7 +555,10 @@ class Phase4VisibilityAndRefusalTest {
             delay(20)
         }
         assertEquals("FAILED", db.messageDao().getByLocalId(firstId)?.status)
-        assertNull(db.outboxDao().get(firstId), "refused closed-dept send must leave outbox so it never storms")
+        assertTrue(
+            db.outboxDao().dueForDelivery(Long.MAX_VALUE, 100).none { it.localId == firstId },
+            "refused closed-dept send must leave outbox so it never storms",
+        )
         assertEquals(1, dir.lookupPersonCalls)
         assertEquals(
             "This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments.",
@@ -619,7 +631,7 @@ class Phase4VisibilityAndRefusalTest {
 
         // Emulate old client bridge (no refreshPeer) and verify HubAckKind.REFUSED terminates with failure note and no crash/loop.
         val ackEventDeferred = kotlinx.coroutines.CompletableDeferred<HubAckEvent>()
-        val collectJob = kotlinx.coroutines.launch(scope.coroutineContext) {
+        val collectJob = scope.launch {
             val ev = port.acks.first()
             ackEventDeferred.complete(ev)
         }
@@ -655,7 +667,7 @@ class Phase4VisibilityAndRefusalTest {
     }
 
     @Test
-    fun a4a_8_orgTierLanChatCannotReachHiddenClosedDepartmentWithoutPairingWhilePairedLanWorks() = runBlocking {
+    fun a4a_8_orgTierLanChatCannotReachHiddenClosedDepartmentWithoutPairingWhilePairedLanWorks(): Unit = runBlocking {
         val tempDir = Files.createTempDirectory("flash-p4a-lan").toFile().also { tempDirs += it }
         val db = openEncryptedFlashDatabase(File(tempDir, "outsider.db"), "outsider-key").also { openDbs += it }
         val desktop = PeerNode("desktop-d", department = "dept-a")

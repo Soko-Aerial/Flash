@@ -116,7 +116,7 @@ class OrgDirectorySyncHiddenDeptSnapshotTest {
         }
         override fun getPin(deviceId: FlashDeviceId): String? = pins[deviceId.value]
         override fun vouchingGroups(deviceId: FlashDeviceId): Set<String> = emptySet()
-        override fun applyVouch(deviceId: FlashDeviceId, fingerprintHex: String, groupId: String): VouchVerdict = VouchVerdict.REJECT
+        override fun applyVouch(deviceId: FlashDeviceId, fingerprintHex: String, groupId: String): VouchVerdict = VouchVerdict.CONFLICT_PAIRED
         override fun revokeVouch(deviceId: FlashDeviceId, groupId: String) = Unit
     }
 
