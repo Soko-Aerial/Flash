@@ -263,6 +263,14 @@ class AppEngine @Inject constructor(
                 val result = runCatching { DiscoveryEngineHolder.ensureStarted(context) }
                 result
                     .onSuccess {
+                        DiscoveryEngineHolder.onLocalNameAdopted = { cleaned ->
+                            scope.launch { settingsStore.setDisplayName(cleaned) }
+                        }
+                        if (DiscoveryEngineHolder.currentEnterpriseTrustStore()?.isDeviceNameLocked() == true) {
+                            DiscoveryEngineHolder.currentFriendlyName()?.let { lockedName ->
+                                scope.launch { settingsStore.setDisplayName(lockedName) }
+                            }
+                        }
                         // Bug 3: mirror auto-download settings into the holder so the
                         // auto-accept policy in handleInboundBinary can read them without
                         // a reference to the DataStore.

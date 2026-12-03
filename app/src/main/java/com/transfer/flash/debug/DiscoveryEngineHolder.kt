@@ -22,8 +22,13 @@ import com.transfer.flash.core.common.protocol.FlashTextFraming
 import com.transfer.flash.core.discovery.core.CompositeDiscovery
 import com.transfer.flash.core.discovery.core.FlashAdvertisedIdentity
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.core.messaging.DefaultPeerNameDirectory
 import com.transfer.flash.core.messaging.FlashChatRepository
+import com.transfer.flash.core.messaging.PeerNameDirectory
 import com.transfer.flash.core.messaging.RealFlashChatRepository
+import com.transfer.flash.core.messaging.reconcilePeerNameFromDirectory
+import com.transfer.flash.core.messaging.refreshPeerNameIfChanged
 import com.transfer.flash.core.messaging.protocol.ChatTextFrameCodec
 import com.transfer.flash.core.messaging.protocol.DirectChatFamily
 import com.transfer.flash.core.messaging.protocol.DirectMessageActionCodec
@@ -71,6 +76,7 @@ import com.transfer.flash.core.security.crypto.FlashFingerprint
 import com.transfer.flash.core.security.crypto.KeystoreFlashCrypto
 import com.transfer.flash.core.security.crypto.SecureBinaryFrameCodec
 import com.transfer.flash.core.security.enterprise.EnterpriseTrustStore
+import com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore
 import com.transfer.flash.core.engine.FlashPathSanitizer
 import com.transfer.flash.core.engine.bindLanSession
 import com.transfer.flash.core.engine.openSeekableSource
@@ -286,6 +292,15 @@ object DiscoveryEngineHolder {
     /** The one object for everything about the organisation hub (ADR-120); null while the engine is stopped. */
     @Volatile
     private var enterpriseHubRef: EnterpriseHub? = null
+
+    /** Single D8 peer display-name resolver shared across chat, calling, pairing, hub files, and notifications. */
+    @Volatile
+    private var peerNamesRef: PeerNameDirectory? = null
+
+    /** Hook installed by [com.transfer.flash.di.AppEngine] so an admin-locked Hub rename updates DataStore too. */
+    @Volatile
+    internal var onLocalNameAdopted: ((String) -> Unit)? = null
+
     private val offLanCallSignalSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
     /** User opt-in to let the hub carry readable chat content (ADR-121). Default OFF; stored in SharedPreferences. */
@@ -406,6 +421,8 @@ object DiscoveryEngineHolder {
     /** Local display name, cached for the PTT ping frame's senderName field. */
     @Volatile
     private var localDeviceName: String? = null
+    private val _localFriendlyName = MutableStateFlow<String?>(null)
+    val localFriendlyName: StateFlow<String?> = _localFriendlyName.asStateFlow()
 
     /**
      * Attempt budget for restarting roam-killed sends, hoisted to a field so the budget survives
@@ -754,6 +771,17 @@ object DiscoveryEngineHolder {
 
     fun currentEnterpriseHub(): EnterpriseHub? = enterpriseHubRef
 
+    fun currentPeerNames(): PeerNameDirectory? = peerNamesRef
+
+    internal fun installEnterpriseHubForTesting(
+        hub: EnterpriseHub?,
+        initialLocalName: String? = null,
+    ) {
+        enterpriseHubRef = hub
+        localDeviceName = initialLocalName
+        _localFriendlyName.value = initialLocalName
+    }
+
     fun hubContentViaHub(): kotlinx.coroutines.flow.StateFlow<Boolean> = hubContentViaHubFlag
 
     /** Persists the opt-in for readable hub content and applies it at once. */
@@ -862,15 +890,31 @@ object DiscoveryEngineHolder {
         context.getSharedPreferences(PREFS_FLAGS, Context.MODE_PRIVATE)
             .getBoolean(KEY_KEEP_LISTENING, false)
 
-    fun updateFriendlyName(newName: String) {
-        val trimmed = newName.trim()
-        if (trimmed.isBlank()) return
-        localDeviceName = trimmed
-        (network as? WsFlashNetwork)?.localFriendlyName = trimmed
-        pairing?.updateLocalName(trimmed)
+    /**
+     * Updates this device's local display name after sanitising through [HubNames.clean].
+     *
+     * Returns `false` if [newName] cleans to `null` (blank, control-only, or zero-width-only).
+     * When [fromHub] is `false`, notifies [EnterpriseHub.onLocalNameChanged] so the rename reaches
+     * the organisation Hub; when [fromHub] is `true` (admin-locked adoption from the Hub), the Hub
+     * notification is skipped to prevent ping-pong.
+     */
+    fun updateFriendlyName(newName: String, fromHub: Boolean = false): Boolean {
+        val cleaned = HubNames.clean(newName) ?: return false
+        val changed = localDeviceName != cleaned
+        localDeviceName = cleaned
+        _localFriendlyName.value = cleaned
+        appContextRef?.let { ctx ->
+            runCatching { AndroidPreferencesIdentityStore(ctx).updateFriendlyName(cleaned) }
+                .onFailure { Log.w(TAG_DISCOVERY, "Failed to persist updated friendly name", it) }
+        }
+        if (fromHub) {
+            onLocalNameAdopted?.invoke(cleaned)
+        }
+        (network as? WsFlashNetwork)?.localFriendlyName = cleaned
+        pairing?.updateLocalName(cleaned)
         chatRepo?.let { chat ->
             appScope.launch {
-                runCatching { chat.updateLocalDisplayName(trimmed) }
+                runCatching { chat.updateLocalDisplayName(cleaned) }
             }
         }
         val engine = composite
@@ -879,13 +923,14 @@ object DiscoveryEngineHolder {
         if (engine != null && id != null) {
             val newIdentity = FlashAdvertisedIdentity(
                 deviceId = FlashDeviceId(id),
-                friendlyName = trimmed,
+                friendlyName = cleaned,
                 deviceModel = android.os.Build.MODEL ?: "unknown",
                 protocolVersion = 2,
                 capabilities = setOf(FlashDeviceKind.CAP_MOBILE),
             )
+            identityRef = newIdentity
             engine.updateIdentity(newIdentity)
-            if (port > 0) {
+            if (changed && port > 0) {
                 appScope.launch {
                     if (engine.state.value.isAdvertising) {
                         engine.stopAdvertising()
@@ -894,6 +939,10 @@ object DiscoveryEngineHolder {
                 }
             }
         }
+        if (!fromHub) {
+            enterpriseHubRef?.onLocalNameChanged(cleaned)
+        }
+        return true
     }
 
     /**
@@ -957,11 +1006,12 @@ object DiscoveryEngineHolder {
         registerScreenReceiver(appContext)
         registerPttReceiver(appContext)
         val identity0 = AppIdentity(appContext)
+        val cleanedBootName = HubNames.clean(identity0.friendlyName) ?: "Flash Device"
         val identity = FlashAdvertisedIdentity(
             deviceId = FlashDeviceId(
                 value = identity0.deviceId.ifBlank { UUID.randomUUID().toString() },
             ),
-            friendlyName = identity0.friendlyName.ifBlank { "Flash Device" },
+            friendlyName = cleanedBootName,
             deviceModel = android.os.Build.MODEL ?: "unknown",
             protocolVersion = 2,
             capabilities = setOf(FlashDeviceKind.CAP_MOBILE),
@@ -970,6 +1020,7 @@ object DiscoveryEngineHolder {
         Log.i(TAG_DISCOVERY, "Starting Flash discovery with deviceId=${identity.deviceId.value} friendlyName=${identity.friendlyName}")
         localDeviceId = identity.deviceId.value
         localDeviceName = identity.friendlyName
+        _localFriendlyName.value = identity.friendlyName
         identityRef = identity
 
         val transport = com.transfer.flash.core.discovery.nsd.NsdTransport(
@@ -1480,7 +1531,7 @@ object DiscoveryEngineHolder {
         appContextRef = appContext
         val hub = EnterpriseHub(
             deviceId = identity.deviceId.value,
-            friendlyName = identity.friendlyName,
+            friendlyNameProvider = { currentFriendlyName() ?: identity.friendlyName },
             crypto = crypto,
             trustStore = enterpriseTrustStore,
             scope = appScope,
@@ -1488,6 +1539,7 @@ object DiscoveryEngineHolder {
             allowCleartext = { debuggable },
             // ADR-126: this device's own sealing key, wrapped by the Android Keystore, published to the hub after enrolment.
             sealingKeyStore = com.transfer.flash.core.security.enterprise.AndroidHubSealingKeyStore(appContext),
+            onAdminLockedName = { hubName -> updateFriendlyName(hubName, fromHub = true) },
         )
         enterpriseHubRef = hub
         hub.start()
@@ -1509,6 +1561,13 @@ object DiscoveryEngineHolder {
             },
         )
         orgPeerResolverRef = orgPeerResolver
+        val peerNames = DefaultPeerNameDirectory(
+            trustStore = trustStore,
+            orgPeerResolver = orgPeerResolver,
+            sessionName = { peerId -> networkImpl.activeSessions.value[FlashDeviceId(peerId)]?.peer?.friendlyName },
+            discoveredName = { peerId -> engine.discoveredEndpoints.value.firstOrNull { it.deviceId.value == peerId }?.friendlyName },
+        )
+        peerNamesRef = peerNames
 
         // ADR-126: end-to-end sealing of hub chat content, with the colleague key pins that notice a changed key.
         val hubSealingPins = com.transfer.flash.core.security.enterprise.HubSealingPins(
@@ -1587,6 +1646,23 @@ object DiscoveryEngineHolder {
             revocationsProvider = { hubRevocations.current() },
             scope = appScope,
             onMemberChanged = { hub.onDirectoryMemberChanged(it) },
+            onDisplayNameChanged = { deviceId, newDisplayName ->
+                val changed = refreshPeerNameIfChanged(
+                    peerId = deviceId,
+                    rawNewName = newDisplayName,
+                    trustStore = trustStore,
+                    conversationDao = db.conversationDao(),
+                    groupMemberDao = db.groupMemberDao(),
+                    orgPeerResolver = orgPeerResolver,
+                    fromHubDirectory = true,
+                    onTitleChanged = { peerId, cleanedName ->
+                        FlashNotificationManager.onConversationTitleChanged(appContext, peerId, cleanedName)
+                    },
+                )
+                if (changed) {
+                    pairing?.refreshTrustedPeers()
+                }
+            },
         )
         val groupPolicyMonitor = com.transfer.flash.core.enterprise.HubGroupPolicyMonitor(
             credentials = enterpriseTrustStore.credentials,
@@ -1612,6 +1688,27 @@ object DiscoveryEngineHolder {
                 orgPeerResolver.refreshFromSnapshot()
                 val chat = hubRosterChat
                 if (chat == null) hubGroupRosters.refresh() else chat.refreshHubGroupRosters()
+                appScope.launch {
+                    var anyReconciled = false
+                    trustStore.getTrustedPeers().forEach { (deviceId, _) ->
+                        if (peerNames.conflictingDirectoryName(deviceId.value) != null) {
+                            val reconciled = reconcilePeerNameFromDirectory(
+                                peerId = deviceId.value,
+                                trustStore = trustStore,
+                                conversationDao = db.conversationDao(),
+                                groupMemberDao = db.groupMemberDao(),
+                                orgPeerResolver = orgPeerResolver,
+                                onTitleChanged = { peerId, cleanedName ->
+                                    FlashNotificationManager.onConversationTitleChanged(appContext, peerId, cleanedName)
+                                },
+                            )
+                            if (reconciled) anyReconciled = true
+                        }
+                    }
+                    if (anyReconciled) {
+                        pairing?.refreshTrustedPeers()
+                    }
+                }
             },
             clearResolver = {
                 orgPeerResolver.clear()
@@ -1656,7 +1753,7 @@ object DiscoveryEngineHolder {
         val chatImpl = RealFlashChatRepository(
             scope = appScope,
             localDeviceId = identity.deviceId.value,
-            localDisplayName = identity.friendlyName,
+            localDisplayName = currentFriendlyName() ?: identity.friendlyName,
             isOrgPeer = { peerId -> if (enterpriseTrustStore.isEnrolled) orgPeerResolver.isOrgPeer(peerId) else false },
             orgPeerResolver = orgPeerResolver,
             hubGroupRosters = hubGroupRosters,
@@ -1707,7 +1804,7 @@ object DiscoveryEngineHolder {
             radioOnlyPeerIds = radioPort?.radioPeerIds ?: kotlinx.coroutines.flow.emptyFlow(),
             // A conversationId is the peer's device UUID; resolve it to the paired friendly name so
             // the chat list / header show the real name instead of the raw id. Falls back to org snapshot display name.
-            peerNameResolver = { id -> trustStore.getTrustedPeers()[FlashDeviceId(id)] ?: orgPeerResolver.displayName(id) },
+            peerNameResolver = peerNames::nameOf,
             // B4: join live transfer progress onto chat attachment rows so a chat bubble mirrors the
             // Transfers tab (image thumbnail / file card with progress). Completed transfers drop out
             // of activeTransfers; applyAttachment then falls back to the row's stored path so the
@@ -1949,11 +2046,21 @@ object DiscoveryEngineHolder {
         // chat-list snapshot, so a conversation renamed since its last message still notifies under its
         // current title, and a group frame whose title the caller did not pass is still recognised as a
         // group. Archived rows count too: an archived chat still arrives in the shade.
+        FlashNotificationManager.peerNameResolver = peerNames::nameOf
         FlashNotificationManager.conversationDescriptorResolver = { conversationId ->
             val list = chatImpl.chatListState.value
             val item = list.items.firstOrNull { it.id == conversationId }
                 ?: list.archivedItems.firstOrNull { it.id == conversationId }
-            item?.let { FlashConversationDescriptor(title = it.title, isGroup = it.isGroup) }
+            val resolvedPeerName = peerNames.nameOf(conversationId)
+            when {
+                item != null && !item.isGroup ->
+                    FlashConversationDescriptor(title = resolvedPeerName ?: item.title, isGroup = false)
+                item != null ->
+                    FlashConversationDescriptor(title = item.title, isGroup = true)
+                resolvedPeerName != null ->
+                    FlashConversationDescriptor(title = resolvedPeerName, isGroup = false)
+                else -> null
+            }
         }
         FlashNotificationManager.localUserNameResolver = { currentFriendlyName() }
         chatImpl.onConversationsRemoved = { conversationIds ->
@@ -1965,22 +2072,43 @@ object DiscoveryEngineHolder {
         appScope.launch { runCatching { chatImpl.refreshHubGroupRosters() } }
         presenceChat = chatImpl
 
-        // Sync peer friendly name across paired devices when peer connects with an updated name
+        // Sync peer friendly name across paired devices / org colleagues when session reports a changed name.
         appScope.launch {
             networkImpl.activeSessions.collect { sessions ->
+                var anyTrustedRenamed = false
                 sessions.values.forEach { session ->
-                    val peerId = session.peerDeviceId
-                    val reportedName = session.peer.friendlyName.trim()
-                    if (reportedName.isNotBlank() && trustStore.isTrusted(peerId)) {
-                        val knownName = trustStore.getTrustedPeers()[peerId]
-                        if (knownName != reportedName) {
-                            Log.i(TAG_DISCOVERY, "Syncing updated friendly name for trusted peer ${peerId.value}: '$knownName' -> '$reportedName'")
-                            trustStore.trustPeer(peerId, reportedName)
-                            db.conversationDao().updateDirectTitle(peerId.value, reportedName)
-                            // Also update the member's display name in every group they belong to.
-                            db.groupMemberDao()?.updateMemberDisplayName(peerId.value, reportedName)
-                        }
+                    val peerId = session.peerDeviceId.value
+                    val changed = refreshPeerNameIfChanged(
+                        peerId = peerId,
+                        rawNewName = session.peer.friendlyName,
+                        trustStore = trustStore,
+                        conversationDao = db.conversationDao(),
+                        groupMemberDao = db.groupMemberDao(),
+                        orgPeerResolver = orgPeerResolver,
+                        onTitleChanged = { id, cleanedName ->
+                            FlashNotificationManager.onConversationTitleChanged(appContext, id, cleanedName)
+                        },
+                    )
+                    val reconciled = if (peerNames.conflictingDirectoryName(peerId) != null) {
+                        reconcilePeerNameFromDirectory(
+                            peerId = peerId,
+                            trustStore = trustStore,
+                            conversationDao = db.conversationDao(),
+                            groupMemberDao = db.groupMemberDao(),
+                            orgPeerResolver = orgPeerResolver,
+                            onTitleChanged = { id, cleanedName ->
+                                FlashNotificationManager.onConversationTitleChanged(appContext, id, cleanedName)
+                            },
+                        )
+                    } else {
+                        false
                     }
+                    if (changed || reconciled) {
+                        anyTrustedRenamed = true
+                    }
+                }
+                if (anyTrustedRenamed) {
+                    pairing?.refreshTrustedPeers()
                 }
             }
         }
@@ -1998,7 +2126,7 @@ object DiscoveryEngineHolder {
         val pairingCoordinator = PairingCoordinator(
             localFingerprintHex = localFingerprintHex,
             localDeviceId = identity.deviceId.value,
-            localName = identity.friendlyName,
+            localName = currentFriendlyName() ?: identity.friendlyName,
             localModel = identity.deviceModel,
             ephemeralPublicKey = ephemeralPublicKey,
             trustStore = trustStore,
@@ -2042,6 +2170,7 @@ object DiscoveryEngineHolder {
                         .onFailure { Log.w(TAG_DISCOVERY, "Failed to remove a revoked peer shortcut", it) }
                 }
             },
+            peerNameResolver = peerNames::nameOf,
         )
 
         // ---- calling (C7 / ADR-025 / UI-050): WebRTC voice/video, signaling over the same WS
@@ -2068,7 +2197,7 @@ object DiscoveryEngineHolder {
         )
         val callCoordinator = CallCoordinator(
             localDeviceId = identity.deviceId.value,
-            localName = identity.friendlyName,
+            localName = currentFriendlyName() ?: identity.friendlyName,
             scope = appScope,
             // Group Phase 0 trust closure: paired peers and verified ORG colleagues may ring (mayRing).
             isTrustedPeer = { peerId ->
@@ -2096,10 +2225,7 @@ object DiscoveryEngineHolder {
             // ERROR-033: capture size, Opus packetization and the call-recovery windows all come
             // from the device's tier. Read per call for the same reason as above.
             performanceMode = { performanceMode },
-            peerNameResolver = { peerId ->
-                trustStore.getTrustedPeers()[FlashDeviceId(peerId)]
-                    ?: engine.discoveredEndpoints.value.firstOrNull { it.deviceId.value == peerId }?.friendlyName
-            },
+            peerNameResolver = peerNames::nameOf,
             // G2: Ethernet or the connected Wi-Fi band, cached by AndroidNetworkBand.
             networkBand = { AndroidNetworkBand.read(appContext) },
             // ADR-381: the coordinator passes the relay-only value it froze at call start; the rule itself
@@ -2532,7 +2658,7 @@ object DiscoveryEngineHolder {
                 networkImpl.activeSessions.value.containsKey(FlashDeviceId(peerId)) ||
                     engine.discoveredEndpoints.value.any { it.deviceId.value == peerId }
             },
-            peerName = { id -> trustStore.getTrustedPeers()[FlashDeviceId(id)] ?: orgPeerResolver.displayName(id) },
+            peerName = peerNames::nameOf,
             autoDownload = { peerId, mime ->
                 // Voice notes follow their own setting for a verified hub colleague too; every other kind needs a paired sender.
                 (mime.startsWith("audio/") && autoDownloadVoice && orgPeerResolver.isOrgPeer(peerId)) || trustStore.isTrusted(peerId) && when {
@@ -2553,7 +2679,7 @@ object DiscoveryEngineHolder {
             pairingCoordinator.pairing.collect { model ->
                 val ctx = appContextRef ?: return@collect
                 if (model != null && model.phase == com.transfer.flash.ui.chat.FlashPairingPhase.RequestReceived && !FlashNotificationManager.appForeground) {
-                    FlashNotificationManager.showPairingRequest(ctx, model.request.peerName)
+                    FlashNotificationManager.showPairingRequest(ctx, model.request.peerName, model.peerDeviceId)
                 } else if (model == null || model.phase != com.transfer.flash.ui.chat.FlashPairingPhase.RequestReceived) {
                     FlashNotificationManager.clearPairingRequest(ctx)
                 }
@@ -3853,6 +3979,11 @@ object DiscoveryEngineHolder {
         autoConnector = null
         localDeviceId = null
         localDeviceName = null
+        _localFriendlyName.value = null
+        peerNamesRef = null
+        FlashNotificationManager.peerNameResolver = null
+        FlashNotificationManager.conversationDescriptorResolver = null
+        FlashNotificationManager.localUserNameResolver = null
         sendXferControl = null
         sendXferRefuseControl = null
         onIncomingOffer = null

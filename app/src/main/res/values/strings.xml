@@ -34,4 +34,9 @@
     <string name="hub_peer_not_visible_body">This colleague can\'t be reached through the Hub. Their department may be hidden or closed to other departments.</string>
     <string name="hub_group_members_not_visible_one">%d member can\'t be reached through the Hub</string>
     <string name="hub_group_members_not_visible_other">%d members can\'t be reached through the Hub</string>
+
+    <!-- Device Display Name Sync (Name-Change Integration Phase 3) -->
+    <string name="device_name_admin_locked">Name set by your organisation</string>
+    <string name="device_name_queued">Will update when connected to your hub</string>
+    <string name="device_name_invalid">Enter a valid name</string>
 </resources>

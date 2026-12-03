@@ -182,6 +182,9 @@ import com.transfer.flash.ptt.PttSessionOverlay
 import com.transfer.flash.pairing.PairingUiModel
 import com.transfer.flash.ui.calling.FlashCallScreen
 import com.transfer.flash.ui.calling.FlashCallShareHost
+import com.transfer.flash.core.enterprise.DeviceNameSyncState
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.ui.settings.FlashDeviceNameSyncStatus
 import com.transfer.flash.ui.settings.FlashDisplayNameDialog
 import com.transfer.flash.ui.settings.FlashLauncherIconOption
 import com.transfer.flash.ui.settings.FlashLauncherIconPresets
@@ -3000,6 +3003,7 @@ private fun FlashShell(
         val trustedPeers by (engine.pairing?.trustedPeers
             ?: remember { MutableStateFlow(emptyList<NearbyTrustedPeerUi>()) }
             ).collectAsStateWithLifecycle()
+        val nearbyLiveFriendlyName by DiscoveryEngineHolder.localFriendlyName.collectAsStateWithLifecycle()
 
         // A hosted hotspot can gain or lose its LAN address without a ConnectivityManager Network.
         val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -3033,7 +3037,7 @@ private fun FlashShell(
                 }
                 NearbyUiState(
                     identity = NearbyIdentityUi(
-                        displayName = engine.localFriendlyName,
+                        displayName = nearbyLiveFriendlyName ?: engine.localFriendlyName,
                         deviceIdShort = engine.localDeviceId.take(8).ifBlank { "00000000" },
                         port = discoveryState.advertisedPort,
                         localAddresses = localLanAddresses,
@@ -3181,6 +3185,11 @@ private fun FlashShell(
             ).collectAsStateWithLifecycle()
         val currentDiscoveryMode by DiscoveryEngineHolder.discoveryMode.collectAsStateWithLifecycle()
         val hubObject = remember(ready) { engine.enterpriseHub }
+        val deviceNameSyncFallback = remember { MutableStateFlow(DeviceNameSyncState.IDLE) }
+        val deviceNameSyncState by (hubObject?.deviceNameSyncState ?: deviceNameSyncFallback)
+            .collectAsStateWithLifecycle()
+        val deviceNameSyncStatus = deviceNameSyncState.toFlashDeviceNameSyncStatus()
+        val liveFriendlyName by DiscoveryEngineHolder.localFriendlyName.collectAsStateWithLifecycle()
         val hubStatus by remember(hubObject) {
             hubObject?.status ?: MutableStateFlow<com.transfer.flash.core.enterprise.HubStatus?>(null)
         }.collectAsStateWithLifecycle(initialValue = null)
@@ -3275,7 +3284,8 @@ private fun FlashShell(
         }
 
         val settings = FlashSettingsModel(
-            displayName = displayNamePref.ifBlank { engine.localFriendlyName },
+            displayName = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
+            deviceNameSyncStatus = deviceNameSyncStatus,
             themeMode = SettingsKeys.themeModeFromKey(themeModeKey),
             dynamicAccent = dynamicAccent,
             themePresets = themePresetNames,
@@ -4494,12 +4504,17 @@ private suspend fun persistSettingsChange(
     if (updated.performanceMode != previous.performanceMode) {
         store.setPerformanceMode(updated.performanceMode)
     }
-    if (updated.displayName != previous.displayName) {
-        store.setDisplayName(updated.displayName)
-        com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore(
-            settingsContext,
-        ).updateFriendlyName(updated.displayName)
-        DiscoveryEngineHolder.updateFriendlyName(updated.displayName)
+    if (updated.displayName != previous.displayName &&
+        previous.deviceNameSyncStatus != FlashDeviceNameSyncStatus.ADMIN_LOCKED
+    ) {
+        val cleaned = HubNames.clean(updated.displayName)
+        if (cleaned != null) {
+            store.setDisplayName(cleaned)
+            com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore(
+                settingsContext,
+            ).updateFriendlyName(cleaned)
+            DiscoveryEngineHolder.updateFriendlyName(cleaned)
+        }
     }
     if (updated.swarmHelpShare != previous.swarmHelpShare) store.setSwarmHelpShare(updated.swarmHelpShare)
     if (updated.swarmKeepFinishedFiles != previous.swarmKeepFinishedFiles) {
@@ -4603,6 +4618,7 @@ private fun ShellNavigationRailHost(
     }.collectAsStateWithLifecycle(initialValue = 0)
     val hubUnread by chatRepository.hubUnreadAnnouncementCount.collectAsStateWithLifecycle(initialValue = 0)
     val displayNamePref by engine.settingsStore.displayName.collectAsStateWithLifecycle(initialValue = "")
+    val liveFriendlyName by DiscoveryEngineHolder.localFriendlyName.collectAsStateWithLifecycle()
     val ready by engine.ready.collectAsStateWithLifecycle()
     val enterpriseCreds by (engine.enterpriseTrustStore?.credentials
         ?: remember { MutableStateFlow<com.transfer.flash.core.security.enterprise.EnrollmentCredentials?>(null) }
@@ -4618,7 +4634,7 @@ private fun ShellNavigationRailHost(
         tabs = navigationRailTabs,
         selectedTab = selectedTab,
         onTabSelected = onTabSelected,
-        localDisplayName = displayNamePref.ifBlank { engine.localFriendlyName },
+        localDisplayName = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
         onProfileClick = onProfileClick,
     )
 }
@@ -4974,16 +4990,26 @@ private fun RenameDisplayNameDialogHost(
     onDismiss: () -> Unit,
 ) {
     val displayNamePref by store.displayName.collectAsStateWithLifecycle(initialValue = "")
+    val liveFriendlyName by DiscoveryEngineHolder.localFriendlyName.collectAsStateWithLifecycle()
+    val ready by engine.ready.collectAsStateWithLifecycle()
+    val hubObject = remember(ready) { engine.enterpriseHub }
+    val deviceNameSyncFallback = remember { MutableStateFlow(DeviceNameSyncState.IDLE) }
+    val deviceNameSyncState by (hubObject?.deviceNameSyncState ?: deviceNameSyncFallback)
+        .collectAsStateWithLifecycle()
+    val deviceNameSyncStatus = deviceNameSyncState.toFlashDeviceNameSyncStatus()
     FlashDisplayNameDialog(
-        initial = displayNamePref.ifBlank { engine.localFriendlyName },
+        initial = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
         onDismiss = onDismiss,
+        cleanName = HubNames::clean,
+        isAdminLocked = deviceNameSyncStatus == FlashDeviceNameSyncStatus.ADMIN_LOCKED,
         onConfirm = { newName ->
+            val cleaned = HubNames.clean(newName) ?: return@FlashDisplayNameDialog
             persistScope.launch {
-                store.setDisplayName(newName)
+                store.setDisplayName(cleaned)
                 com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore(
                     settingsContext,
-                ).updateFriendlyName(newName)
-                DiscoveryEngineHolder.updateFriendlyName(newName)
+                ).updateFriendlyName(cleaned)
+                DiscoveryEngineHolder.updateFriendlyName(cleaned)
             }
             onDismiss()
         },
@@ -6215,6 +6241,13 @@ private fun NotificationPermissionBanner(
             }
         }
     }
+}
+
+/** Maps Hub [DeviceNameSyncState] onto the Settings UI [FlashDeviceNameSyncStatus]. */
+internal fun DeviceNameSyncState?.toFlashDeviceNameSyncStatus(): FlashDeviceNameSyncStatus = when (this) {
+    DeviceNameSyncState.QUEUED -> FlashDeviceNameSyncStatus.QUEUED
+    DeviceNameSyncState.ADMIN_LOCKED -> FlashDeviceNameSyncStatus.ADMIN_LOCKED
+    DeviceNameSyncState.IDLE, null -> FlashDeviceNameSyncStatus.IDLE
 }
 
 /** Whether the cached hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */

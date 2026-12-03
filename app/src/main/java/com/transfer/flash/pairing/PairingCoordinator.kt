@@ -8,6 +8,8 @@ import com.transfer.flash.core.common.logging.FlashLog
 import com.transfer.flash.core.common.model.FlashDeviceId
 import com.transfer.flash.core.common.time.FlashTimeSource
 import com.transfer.flash.core.common.time.SystemTimeSource
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.core.messaging.PeerNameDisambiguator
 import com.transfer.flash.core.messaging.model.FlashNetworkTransport
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.core.security.crypto.FlashEcKeyPair
@@ -95,11 +97,20 @@ class PairingCoordinator(
     private val peerFeatures: (peerId: String) -> Set<String> = { emptySet() },
     /** Host hook after a revoke; close the session and stop queued sends for [peerId]. */
     private val onPeerRevoked: (peerId: String, initiatedLocally: Boolean) -> Unit = { _, _ -> },
+    /** Optional display-name resolver (e.g. `PeerNameDirectory::nameOf`); falls back to [trustStore]. */
+    private val peerNameResolver: (peerId: String) -> String? = { null },
 ) {
     private val lastRevokeNoticeAt = mutableMapOf<String, Long>()
 
     /** Diagnostic only: suppresses the 1 Hz UI-state line unless the visible snapshot changed. */
     private var lastUiSignature: String? = null
+
+    /** peerId -> identity fingerprint hex, learned from FLASH_PAIR hello frames (initiator needs it). */
+    private val fingerprints = HashMap<String, String>()
+
+    /** peerId -> pairing protocol version from its hello (1 when it advertises none). Guarded by [fingerprints]. */
+    private val peerVersions = HashMap<String, Int>()
+
     private val _pairing = MutableStateFlow<PairingUiModel?>(null)
     val pairing: StateFlow<PairingUiModel?> = _pairing.asStateFlow()
 
@@ -114,12 +125,6 @@ class PairingCoordinator(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = MESSAGE_BUFFER)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    /** peerId -> identity fingerprint hex, learned from FLASH_PAIR hello frames (initiator needs it). */
-    private val fingerprints = HashMap<String, String>()
-
-    /** peerId -> pairing protocol version from its hello (1 when it advertises none). Guarded by [fingerprints]. */
-    private val peerVersions = HashMap<String, Int>()
-
     /**
      * A pair the user tapped "Pair" on before the peer's fingerprint was known. The hello handler
      * completes it the instant the fingerprint arrives (removes the ≤3s race that made Pair look
@@ -130,7 +135,7 @@ class PairingCoordinator(
 
     /** The name a pairing request carries. Changed only by [updateLocalName]; read when a protocol is built. */
     @Volatile
-    private var localName: String = localName
+    private var localName: String = HubNames.clean(localName) ?: localName.trim().ifBlank { "Flash Device" }
 
     @Volatile
     private var protocol: DefaultFlashPairingProtocol = newProtocol()
@@ -147,9 +152,9 @@ class PairingCoordinator(
      * is already under the new name.
      */
     fun updateLocalName(newName: String) {
-        val trimmed = newName.trim()
-        if (trimmed.isEmpty() || trimmed == localName) return
-        localName = trimmed
+        val cleaned = HubNames.clean(newName) ?: return
+        if (cleaned == localName) return
+        localName = cleaned
         if (protocol.session.value.phase == PairingPhase.Idle) resetProtocol()
     }
 
@@ -213,6 +218,7 @@ class PairingCoordinator(
 
     /** Initiator: tap Pair. Needs the peer's fingerprint (from its hello) to derive the shared code. */
     suspend fun beginPair(peerId: String, peerName: String) {
+        val safePeerName = resolvePeerDisplayName(peerId, peerName)
         cancelLinger()
         if (protocol.session.value.phase.isTerminalPhase()) {
             resetProtocol()
@@ -221,23 +227,23 @@ class PairingCoordinator(
         // NOTHING was emitted", which is invisible if only the failure path logs.
         FlashLog.i(
             TAG,
-            "beginPair peer=${peerId.take(SHORT_ID)} name=$peerName " +
+            "beginPair peer=${peerId.take(SHORT_ID)} name=$safePeerName " +
                 "fingerprintKnown=${synchronized(fingerprints) { fingerprints.containsKey(peerId) }} " +
                 "storedPin=${trustStore.getPin(FlashDeviceId(peerId)) != null} " +
                 "observedPin=${observedPeerPin(peerId) != null}",
         )
         synchronized(fingerprints) { fingerprints[peerId] }?.let { fingerprint ->
-            beginIfPeerSupportsV2(peerId, peerName, fingerprint)
+            beginIfPeerSupportsV2(peerId, safePeerName, fingerprint)
             return
         }
         // No fingerprint yet: the session/hello may still be in flight. Record the intent (the hello
         // handler completes it), re-announce our fingerprint to prompt theirs, and tell the user —
         // never fail silently. `sendToPeer` returning false means there is no live session at all.
-        synchronized(pendingLock) { pendingPair = peerId to peerName }
+        synchronized(pendingLock) { pendingPair = peerId to safePeerName }
         val delivered = sendToPeer(peerId, PairingWireCodec.encodeHello(localFingerprintHex, request = true))
         emitMessage(
-            if (delivered) "Connecting to $peerName…"
-            else "Couldn't reach $peerName. Make sure both devices are on the same network, then try again.",
+            if (delivered) "Connecting to $safePeerName…"
+            else "Couldn't reach $safePeerName. Make sure both devices are on the same network, then try again.",
         )
         val fingerprint = awaitFingerprint(peerId)
         // Claim the pending intent: if the hello handler already fired it, this is a no-op.
@@ -246,9 +252,9 @@ class PairingCoordinator(
         }
         if (!claimed) return
         if (fingerprint != null) {
-            beginIfPeerSupportsV2(peerId, peerName, fingerprint)
+            beginIfPeerSupportsV2(peerId, safePeerName, fingerprint)
         } else {
-            emitMessage("Still can't reach $peerName. Check that it's nearby and try Pair again.")
+            emitMessage("Still can't reach $safePeerName. Check that it's nearby and try Pair again.")
         }
     }
 
@@ -303,11 +309,17 @@ class PairingCoordinator(
      * its hub-signed statement. Records the same local trust as a code pairing, without a session key.
      */
     fun pairVerifiedColleague(peerId: String, name: String): Boolean {
-        val r = trustStore.trustPeer(FlashDeviceId(peerId), name)
+        val safeName = resolvePeerDisplayName(peerId, name)
+        val r = trustStore.trustPeer(FlashDeviceId(peerId), safeName)
         if (r !is com.transfer.flash.core.common.result.FlashResult.Success) return false
         trustStore.markVerified(FlashDeviceId(peerId))
         _trustedPeers.value = loadTrusted()
         return true
+    }
+
+    /** Refreshes the published trusted-peer list after an external trust or directory name change. */
+    fun refreshTrustedPeers() {
+        _trustedPeers.value = loadTrusted()
     }
 
     /** Forget a trusted peer, tell it when it speaks `pr1`, then drop the session (ADR-351). */
@@ -345,7 +357,8 @@ class PairingCoordinator(
     private fun handlePeerRevoked(peerId: String) {
         val deviceId = FlashDeviceId(peerId)
         if (trustStore.isRevoked(deviceId)) return
-        val name = trustStore.getTrustedPeers()[deviceId]
+        val name = peerNameResolver(peerId)?.let(HubNames::clean)
+            ?: storedTrustedName(peerId)?.let(HubNames::clean)
         trustStore.revokeTrust(deviceId)
         _trustedPeers.value = loadTrusted()
         if (protocol.session.value.peerDeviceId == peerId) resetProtocol()
@@ -399,7 +412,7 @@ class PairingCoordinator(
                 val s = protocol.session.value
                 FlashLog.i(TAG, "event.confirmed req=${event.requestId.take(SHORT_ID)}")
                 s.peerDeviceId?.let { peerId ->
-                    val name = s.peerName?.ifBlank { null } ?: peerId.take(SHORT_ID)
+                    val name = resolvePeerDisplayName(peerId, s.peerName)
                     trustStore.trustPeer(FlashDeviceId(peerId), name)
                     // The code covered this key (peerIdentityPin), so a finished pairing is what turns the key an inbound
                     // connection presented into a pin (SEC-D02-02: inbound first contact is no longer pinned on its own).
@@ -463,7 +476,9 @@ class PairingCoordinator(
             _pairing.value = null
             return
         }
-        val peerName = s.peerName?.ifBlank { null } ?: s.peerDeviceId?.take(SHORT_ID) ?: "Device"
+        val peerName = s.peerDeviceId?.let { resolvePeerDisplayName(it, s.peerName) }
+            ?: s.peerName?.let(HubNames::clean)
+            ?: "Device"
         _pairing.value = PairingUiModel(
             request = FlashPairingRequestUi(
                 peerName = peerName,
@@ -578,10 +593,36 @@ class PairingCoordinator(
         timeSource = timeSource,
     )
 
-    private fun loadTrusted(): List<NearbyTrustedPeerUi> =
-        trustStore.getTrustedPeers()
-            .map { (id, name) -> NearbyTrustedPeerUi(id = id.value, name = name, verified = trustStore.isVerified(id)) }
+    private fun storedTrustedName(peerId: String): String? {
+        val target = FlashDeviceId(peerId)
+        return trustStore.getTrustedPeers().entries.firstOrNull { it.key == target }?.value
+    }
+
+    private fun resolvePeerDisplayName(peerId: String, rawName: String?): String =
+        rawName?.let(HubNames::clean)
+            ?: storedTrustedName(peerId)?.let(HubNames::clean)
+            ?: peerNameResolver(peerId)?.let(HubNames::clean)
+            ?: peerId.take(SHORT_ID)
+
+    private fun loadTrusted(): List<NearbyTrustedPeerUi> {
+        val rows = trustStore.getTrustedPeers()
+            .map { (id, name) ->
+                val resolved = peerNameResolver(id.value)?.let(HubNames::clean)
+                    ?: HubNames.clean(name)
+                    ?: id.value.take(SHORT_ID)
+                NearbyTrustedPeerUi(id = id.value, name = resolved, verified = trustStore.isVerified(id))
+            }
             .sortedBy { it.name.lowercase() }
+        return PeerNameDisambiguator.disambiguate(
+            items = rows,
+            deviceIdOf = { it.id },
+            nameOf = { it.name },
+            fingerprintOf = {
+                trustStore.getPin(FlashDeviceId(it.id)) ?: synchronized(fingerprints) { fingerprints[it.id] }
+            },
+            applyName = { item, disambiguated -> item.copy(name = disambiguated) },
+        )
+    }
 
     /** User-facing line for a failed pairing; null when the reason needs no explanation. */
     private fun failureMessage(reason: String): String? = when (reason) {

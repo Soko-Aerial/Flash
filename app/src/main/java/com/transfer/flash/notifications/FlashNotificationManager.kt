@@ -126,6 +126,12 @@ object FlashNotificationManager {
     internal var conversationDescriptorResolver: ((conversationId: String) -> FlashConversationDescriptor?)? = null
 
     /**
+     * Resolves a peer device id's current display name (D8 `PeerNameDirectory::nameOf`), installed by the host.
+     */
+    @Volatile
+    internal var peerNameResolver: ((peerId: String) -> String?)? = null
+
+    /**
      * The local display name shown as the "user" of a conversation (the account the messages are *from*).
      *
      * Same reasoning as [conversationDescriptorResolver]: the host installs a lambda reading the live engine
@@ -277,7 +283,12 @@ object FlashNotificationManager {
         // rejecting the style or the shortcut), the message still has to be visible. Same wording as before.
         if (posted.isFailure) {
             posted.exceptionOrNull()?.let { Log.w(TAG, "Falling back to a plain message notice", it) }
-            val content = messageBodyForNotice(conversationId, senderName, text, groupTitle)
+            val content = messageBodyForNotice(
+                conversationId,
+                if (resolution.isGroup) senderName else resolution.title,
+                text,
+                if (resolution.isGroup) resolution.title else groupTitle,
+            )
             postNotice(context, conversationId, content.title, content.body)
         }
     }
@@ -307,10 +318,10 @@ object FlashNotificationManager {
             posted.exceptionOrNull()?.let { Log.w(TAG, "Falling back to a plain attachment notice", it) }
             val content = attachmentNotificationContent(
                 conversationId,
-                senderName,
+                if (resolution.isGroup) senderName else resolution.title,
                 fileName,
                 mimeType,
-                groupTitle,
+                if (resolution.isGroup) resolution.title else groupTitle,
             )
             postNotice(context, conversationId, content.title, content.body)
         }
@@ -833,7 +844,8 @@ object FlashNotificationManager {
     fun showPairingRequest(context: Context, peerName: String?, peerDeviceId: String? = null) {
         val appContext = context.applicationContext
         initChannels(appContext)
-        val name = peerName?.ifBlank { null } ?: "Nearby device"
+        val resolved = peerDeviceId?.let { runCatching { peerNameResolver?.invoke(it) }.getOrNull() }?.ifBlank { null }
+        val name = resolved ?: peerName?.ifBlank { null } ?: "Nearby device"
         val intent = Intent(appContext, MainActivity::class.java).apply {
             action = ACTION_VIEW_NEARBY
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -1421,6 +1433,44 @@ object FlashNotificationManager {
     }
 
     /**
+     * Invalidates cached shortcut state for [conversationId] and immediately republishes its
+     * launcher shortcut label (and refreshes any active notification silently) when its title changes (A4.7).
+     */
+    internal fun onConversationTitleChanged(
+        context: Context,
+        conversationId: String,
+        newTitle: String? = null,
+    ): Unit = synchronized(conversationLock) {
+        val appContext = context.applicationContext
+        if (lastPublishedShortcut?.firstOrNull() == conversationId) {
+            lastPublishedShortcut = null
+        }
+        val existingDescriptor = conversationDescriptors[conversationId]
+        val liveDescriptor = runCatching { conversationDescriptorResolver?.invoke(conversationId) }.getOrNull()
+        val resolvedPeerName = runCatching { peerNameResolver?.invoke(conversationId) }.getOrNull()
+        val resolvedTitle = newTitle?.takeIf { isConversationTitle(conversationId, it) }
+            ?: liveDescriptor?.title?.takeIf { isConversationTitle(conversationId, it) }
+            ?: resolvedPeerName?.takeIf { isConversationTitle(conversationId, it) }
+            ?: return@synchronized
+        val isGroup = liveDescriptor?.isGroup ?: existingDescriptor?.isGroup ?: false
+        if (existingDescriptor != null) {
+            rememberDescriptor(conversationId, resolvedTitle, isGroup)
+        }
+        val shortcutId = shortcutIdFor(conversationId)
+        val hasDynamicShortcut = runCatching {
+            dynamicConversationShortcuts(appContext).any { it.id == shortcutId }
+        }.getOrDefault(false)
+        val active = runCatching { activeConversationNotification(appContext, conversationId) }.getOrNull()
+        if (hasDynamicShortcut || active != null || existingDescriptor != null) {
+            publishShortcut(appContext, conversationId, resolvedTitle)
+        }
+        if (active != null) {
+            restoreTranscript(conversationId, active)
+            postConversationMessage(appContext, conversationId, isGroup, resolvedTitle, alert = false)
+        }
+    }
+
+    /**
      * Title/group-ness/sender for one conversation, using the host resolver when it can answer and the wire
      * fields otherwise. A resolver miss may mean the chat list has not projected the new row yet.
      */
@@ -1432,13 +1482,14 @@ object FlashNotificationManager {
         val descriptor = descriptorFor(conversationId)
         val group = groupTitle?.ifBlank { null }
         val sender = senderName?.ifBlank { null }
+        val isGroup = descriptor?.isGroup ?: (group != null)
         val title = descriptor?.title ?: group ?: sender ?: conversationId
         return ConversationResolution(
             title = title,
-            isGroup = descriptor?.isGroup ?: (group != null),
+            isGroup = isGroup,
             // In a group the line under the title is the member, so the wire sender is kept. In a direct
             // chat the title already *is* the sender.
-            senderName = sender ?: title,
+            senderName = if (isGroup) (sender ?: title) else title,
         )
     }
 
@@ -1470,7 +1521,17 @@ object FlashNotificationManager {
         val live = runCatching {
             conversationDescriptorResolver?.invoke(conversationId)
         }.getOrNull()
-        return live?.takeIf { isConversationTitle(conversationId, it.title) } ?: conversationDescriptors[conversationId]
+        if (live != null && isConversationTitle(conversationId, live.title)) return live
+        val peerName = runCatching {
+            peerNameResolver?.invoke(conversationId)
+        }.getOrNull()?.takeIf { isConversationTitle(conversationId, it) }
+        if (peerName != null) {
+            return FlashConversationDescriptor(
+                title = peerName,
+                isGroup = conversationDescriptors[conversationId]?.isGroup ?: false,
+            )
+        }
+        return conversationDescriptors[conversationId]
     }
 
     private fun isConversationTitle(conversationId: String, title: String): Boolean =
