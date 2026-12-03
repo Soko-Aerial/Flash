@@ -104,6 +104,11 @@ class FlashOrgStringsTest {
         )
         assertEquals("1 member can't be reached through the Hub", FlashOrgStrings.groupMembersNotVisibleText(1))
         assertEquals("3 members can't be reached through the Hub", FlashOrgStrings.groupMembersNotVisibleText(3))
+        assertEquals("Display name", FlashOrgStrings.DEVICE_NAME_TITLE)
+        assertEquals("Visible to nearby devices", FlashOrgStrings.DEVICE_NAME_SUBTITLE)
+        assertEquals("Name set by your organisation", FlashOrgStrings.DEVICE_NAME_ADMIN_LOCKED)
+        assertEquals("Will update when connected to your hub", FlashOrgStrings.DEVICE_NAME_QUEUED)
+        assertEquals("Enter a valid name", FlashOrgStrings.DEVICE_NAME_INVALID)
     }
 
     @Test

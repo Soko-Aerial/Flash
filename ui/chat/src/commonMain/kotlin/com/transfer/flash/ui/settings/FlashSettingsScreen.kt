@@ -87,6 +87,7 @@ import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.chat.FlashConfirmHost
+import com.transfer.flash.ui.chat.FlashOrgStrings
 import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.theme.FlashChromeGlassPolicy
 import com.transfer.flash.ui.theme.FlashColors
@@ -107,9 +108,19 @@ import com.transfer.flash.ui.theme.rememberFlashHaptics
  */
 enum class FlashThemeMode { System, Light, Dark }
 
+/**
+ * Sync status of this device's display name with the organisation Hub.
+ *
+ * Mirrors `DeviceNameSyncState` from `:core:enterprise` so UI layers can render queue/lock copy
+ * without depending on enterprise state-flow internals.
+ */
+public enum class FlashDeviceNameSyncStatus { IDLE, QUEUED, ADMIN_LOCKED }
+
 
 data class FlashSettingsModel(
     val displayName: String = "Flash device",
+    /** Hub sync status for [displayName]: idle, queued for next Hub contact, or admin-locked. */
+    val deviceNameSyncStatus: FlashDeviceNameSyncStatus = FlashDeviceNameSyncStatus.IDLE,
     val themeMode: FlashThemeMode = FlashThemeMode.System,
     val dynamicAccent: Boolean = false,
     /**
@@ -236,6 +247,46 @@ data class FlashSettingsModel(
 
 /** Pure helpers backing the settings page (JVM-testable). */
 object FlashSettingsMath {
+
+    /**
+     * One-line sync status shown beneath the device display name in Settings (A3.8), or null when
+     * no special status applies ([FlashDeviceNameSyncStatus.IDLE]).
+     */
+    fun deviceNameSyncStatusText(status: FlashDeviceNameSyncStatus): String? = when (status) {
+        FlashDeviceNameSyncStatus.IDLE -> null
+        FlashDeviceNameSyncStatus.QUEUED -> FlashOrgStrings.DEVICE_NAME_QUEUED
+        FlashDeviceNameSyncStatus.ADMIN_LOCKED -> FlashOrgStrings.DEVICE_NAME_ADMIN_LOCKED
+    }
+
+    /** True when the user can open the local display-name editor from Settings. */
+    fun isDeviceNameEditable(status: FlashDeviceNameSyncStatus): Boolean =
+        status != FlashDeviceNameSyncStatus.ADMIN_LOCKED
+
+    /** Search terms matched against the Settings identity row. */
+    fun identityRowTerms(
+        displayName: String,
+        syncStatus: FlashDeviceNameSyncStatus = FlashDeviceNameSyncStatus.IDLE,
+    ): List<String> = listOfNotNull(
+        FlashOrgStrings.DEVICE_NAME_TITLE,
+        displayName,
+        "Name",
+        FlashOrgStrings.DEVICE_NAME_SUBTITLE,
+        deviceNameSyncStatusText(syncStatus),
+    )
+
+    /** TalkBack content description for the Settings identity row. */
+    fun identityContentDescription(
+        name: String,
+        syncStatus: FlashDeviceNameSyncStatus = FlashDeviceNameSyncStatus.IDLE,
+    ): String {
+        val statusText = deviceNameSyncStatusText(syncStatus)
+        val suffix = when (syncStatus) {
+            FlashDeviceNameSyncStatus.IDLE -> "edit button"
+            FlashDeviceNameSyncStatus.QUEUED -> "$statusText, edit button"
+            FlashDeviceNameSyncStatus.ADMIN_LOCKED -> "$statusText, locked"
+        }
+        return "${FlashOrgStrings.DEVICE_NAME_TITLE} $name, $suffix"
+    }
 
     fun themeModeLabel(mode: FlashThemeMode): String = when (mode) {
         FlashThemeMode.System -> "System"
@@ -1088,7 +1139,10 @@ fun FlashSettingsScreen(
         enterpriseRole = model.enterpriseRole,
         bannerTerms = bannerTerms,
     )
-    val showIdentity = FlashSettingsMath.matches(query, "Display name", model.displayName, "Name")
+    val showIdentity = FlashSettingsMath.matches(
+        query,
+        *FlashSettingsMath.identityRowTerms(model.displayName, model.deviceNameSyncStatus).toTypedArray(),
+    )
     val showAbout = FlashSettingsMath.matches(
         query,
         "About",
@@ -1125,7 +1179,13 @@ fun FlashSettingsScreen(
         }
         if (showIdentity) {
             item(key = "identity", contentType = "identity") {
-                StaggerIn(1) { IdentityRow(model.displayName, onEditDisplayName) }
+                StaggerIn(1) {
+                    IdentityRow(
+                        name = model.displayName,
+                        syncStatus = model.deviceNameSyncStatus,
+                        onEdit = onEditDisplayName,
+                    )
+                }
             }
         }
 
@@ -1726,16 +1786,19 @@ private fun SettingsCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun IdentityRow(name: String, onEdit: () -> Unit) {
+private fun IdentityRow(
+    name: String,
+    syncStatus: FlashDeviceNameSyncStatus,
+    onEdit: () -> Unit,
+) {
     val colors = FlashTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
-    Row(
+    val editable = FlashSettingsMath.isDeviceNameEditable(syncStatus)
+    val statusText = FlashSettingsMath.deviceNameSyncStatusText(syncStatus)
+    val contentDesc = FlashSettingsMath.identityContentDescription(name, syncStatus)
+    val clickModifier = if (editable) {
         Modifier
-            .fillMaxWidth()
-            .heightIn(min = FlashDimensions.minTouchTarget)
             .flashPressScale(interactionSource)
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurface)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1743,9 +1806,19 @@ private fun IdentityRow(name: String, onEdit: () -> Unit) {
                 onClickLabel = "Edit display name",
                 onClick = onEdit,
             )
+    } else {
+        Modifier
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlashDimensions.minTouchTarget)
+            .clip(FlashShapes.button)
+            .background(colors.backgroundSurface)
+            .then(clickModifier)
             .padding(FlashSpacing.space12)
             .semantics(mergeDescendants = true) {
-                contentDescription = "Display name $name, edit button"
+                contentDescription = contentDesc
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1766,13 +1839,26 @@ private fun IdentityRow(name: String, onEdit: () -> Unit) {
         Column(Modifier.weight(1f)) {
             FlashText(text = name, style = FlashTheme.typography.bodyEmphasis, color = colors.textPrimary)
             FlashText(
-                text = "Visible to nearby devices",
+                text = FlashOrgStrings.DEVICE_NAME_SUBTITLE,
                 style = FlashTheme.typography.metadataDefault,
                 color = colors.textTertiary,
             )
+            if (statusText != null) {
+                FlashText(
+                    text = statusText,
+                    style = FlashTheme.typography.metadataDefault,
+                    color = if (syncStatus == FlashDeviceNameSyncStatus.QUEUED) {
+                        colors.textLink
+                    } else {
+                        colors.textSecondary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         FlashIcon(
-            icon = FlashIcons.Edit,
+            icon = if (editable) FlashIcons.Edit else FlashIcons.Encryption,
             tint = colors.textSecondary,
             size = FlashDimensions.iconSm,
             contentDescription = null,

@@ -28,6 +28,13 @@ public object FlashOrgStrings {
     public const val HUB_GROUP_MEMBERS_NOT_VISIBLE_ONE: String = "%d member can't be reached through the Hub"
     public const val HUB_GROUP_MEMBERS_NOT_VISIBLE_OTHER: String = "%d members can't be reached through the Hub"
 
+    // Device display name & Hub sync status (NAME-CHANGE-INTEGRATION Phase 3 step 6 / A3.8).
+    public const val DEVICE_NAME_TITLE: String = "Display name"
+    public const val DEVICE_NAME_SUBTITLE: String = "Visible to nearby devices"
+    public const val DEVICE_NAME_ADMIN_LOCKED: String = "Name set by your organisation"
+    public const val DEVICE_NAME_QUEUED: String = "Will update when connected to your hub"
+    public const val DEVICE_NAME_INVALID: String = "Enter a valid name"
+
     /** Returns the formatted partial-reachability label for a Hub-linked group (ERROR-1096). */
     public fun groupMembersNotVisibleText(count: Int): String {
         val safeCount = count.coerceAtLeast(1)

@@ -3,10 +3,12 @@
 package com.transfer.flash.ui.settings
 
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
+import com.transfer.flash.ui.chat.FlashOrgStrings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** JVM tests for UI-049 settings-page pure helpers. */
@@ -263,5 +265,47 @@ class FlashSettingsLogicTest {
         assertTrue(FlashSettingsMath.discoveryModeSubtitle("GHOST").contains("Browse only"))
         assertTrue(FlashSettingsMath.discoveryModeSubtitle("ECO").contains("Battery saver"))
         assertTrue(FlashSettingsMath.discoveryModeSubtitle("BOOST").contains("responsiveness"))
+    }
+
+    @Test
+    fun `device name sync status defaults to IDLE and surfaces canonical strings and editability`() {
+        val defaults = FlashSettingsModel()
+        assertEquals(FlashDeviceNameSyncStatus.IDLE, defaults.deviceNameSyncStatus)
+        assertNull(FlashSettingsMath.deviceNameSyncStatusText(FlashDeviceNameSyncStatus.IDLE))
+        assertEquals(
+            FlashOrgStrings.DEVICE_NAME_QUEUED,
+            FlashSettingsMath.deviceNameSyncStatusText(FlashDeviceNameSyncStatus.QUEUED),
+        )
+        assertEquals(
+            FlashOrgStrings.DEVICE_NAME_ADMIN_LOCKED,
+            FlashSettingsMath.deviceNameSyncStatusText(FlashDeviceNameSyncStatus.ADMIN_LOCKED),
+        )
+
+        assertTrue(FlashSettingsMath.isDeviceNameEditable(FlashDeviceNameSyncStatus.IDLE))
+        assertTrue(FlashSettingsMath.isDeviceNameEditable(FlashDeviceNameSyncStatus.QUEUED))
+        assertFalse(FlashSettingsMath.isDeviceNameEditable(FlashDeviceNameSyncStatus.ADMIN_LOCKED))
+    }
+
+    @Test
+    fun `device name sync status updates TalkBack description, search terms, and leaves Reset defaults untouched`() {
+        val idleDesc = FlashSettingsMath.identityContentDescription("Aurora", FlashDeviceNameSyncStatus.IDLE)
+        val queuedDesc = FlashSettingsMath.identityContentDescription("Aurora", FlashDeviceNameSyncStatus.QUEUED)
+        val lockedDesc = FlashSettingsMath.identityContentDescription("Aurora", FlashDeviceNameSyncStatus.ADMIN_LOCKED)
+
+        assertTrue(idleDesc.contains("Aurora") && idleDesc.contains("edit button"))
+        assertTrue(queuedDesc.contains(FlashOrgStrings.DEVICE_NAME_QUEUED) && queuedDesc.contains("edit button"))
+        assertTrue(lockedDesc.contains(FlashOrgStrings.DEVICE_NAME_ADMIN_LOCKED) && lockedDesc.contains("locked"))
+        assertFalse(lockedDesc.contains("edit button"))
+
+        val lockedTerms = FlashSettingsMath.identityRowTerms("Aurora", FlashDeviceNameSyncStatus.ADMIN_LOCKED).toTypedArray()
+        assertTrue(FlashSettingsMath.matches("organisation", *lockedTerms))
+        assertTrue(FlashSettingsMath.matches("Display name", *lockedTerms))
+
+        val queuedTerms = FlashSettingsMath.identityRowTerms("Aurora", FlashDeviceNameSyncStatus.QUEUED).toTypedArray()
+        assertTrue(FlashSettingsMath.matches("connected to your hub", *queuedTerms))
+
+        val d = FlashSettingsModel()
+        assertTrue(FlashSettingsMath.isAtDefaults(d.copy(deviceNameSyncStatus = FlashDeviceNameSyncStatus.QUEUED)))
+        assertTrue(FlashSettingsMath.isAtDefaults(d.copy(deviceNameSyncStatus = FlashDeviceNameSyncStatus.ADMIN_LOCKED)))
     }
 }
