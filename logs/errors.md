@@ -18458,3 +18458,56 @@ Not done. Proposed device check `CALLLOG-01`.
 ### Status
 
 OPEN.
+
+## ERROR-1100 - Re-enrolled device in another department cannot be reached through the Hub relay
+
+### Date and area
+
+2026-12-03 (owner report 2026-12-01; Phase 0 investigation of `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`). Areas: `core/enterprise` (`HubPeerDirectory`, `OrgDirectorySync`), `core/messaging` (`DirectoryHubSealing`, `HubSealingPins`, `HubChatBridge`, `HubGroupE2eeCoordinator`), and `server` (`AuthRoutes`, `HubServices`, `DirectoryRoutes`, `RelayFrameRouter`).
+
+### Symptoms
+
+After a phone (`adb2d87d`) leaves an organisation and re-enrols into a different department, a desktop in the original department cannot chat with it through the Hub relay:
+- In the 2026-12-01 desktop log, message `0c7760ed` logged `chat.path ... path=none` 7 times while `hub.online result=read count=3` showed the relay was up, and `hubfile.send.claimed id=b0e4ad8a ... outcome=refused` was followed by ten `hubfile.ticket.dropped reason=failed` lines.
+- No pre-existing log line distinguished `KEY_CHANGED` from standing `UNKNOWN` when `HubChatBridge.canCarry` returned `false` (addressed in Phase 0 step 1a by `hub.carry` in commit `a25518f1`).
+- Once the phone moved to a hidden or non-visible department, `HubGroupE2eeCoordinator` also reported `LEGACY_MEMBERS_PRESENT` and blocked hub group sends (`ERROR-1096`).
+
+### Root cause
+
+VERIFIED by Phase 0 static code analysis (board #7–#11; runtime Gradle execution deferred per user rule):
+
+**Confirmed reproducing causes (`R1`–`R4`, `S1`/`S2` active re-enrol & reconcile, `S3`):**
+1. **`R1` — 10-minute `DEFAULT_TTL_MS` stale peer cache (`HubPeerDirectory.kt:50-53,120`, `DirectoryHubSealing.kt:92-108`, `HubChatBridge.kt:608-615,565`):** `HubPeerDirectory.lookup` returns cached key `K1` without refetching while age `< 10m`. Outbound messages seal to discarded `K1`; the recipient fails `open()` with `K2` (`openFailureMayClear` returns `false` when the directory still lists a sender identity), drops the frame as `REJECTED` (`droppedUnverified++`), and emits `FLASH_RECV_ACK` (mapped by the Hub to `DELIVERED`). After TTL expiry, `lookupByKnownIdLocked` fetches `K2` and triggers `KEY_CHANGED`.
+2. **`R2` — Unconfirmed sealing-key rotation for ORG-anchored unpaired peers (`HubSealingPins.kt:42-46`, `DirectoryHubSealing.kt:53,66-70`, `HubChatBridge.kt:327-330,491-497`):** `HubSealingPinMath.evaluate` and `DirectoryHubSealing.sealingStatus` return `HubKeyVerdict.CHANGED` -> `HubSealingStatus.KEY_CHANGED` whenever the sealing key fingerprint changes, even when `verifyBinding` passes under the same ORG-verified identity key. `HubChatBridge` holds all sends under `HubWaitReason.KEY_CHANGED` awaiting manual confirmation.
+3. **`R3` — Hidden department standing `UNKNOWN` causes silent wait + `ERROR-1096` (`HubPeerDirectory.kt:63-67,107-116`, `HubChatBridge.kt:318-319,353-354`, `HubNotice.kt:75-80`, `DirectoryHubSealing.kt:72`, `HubGroupE2eeCoordinator.kt:149-154,169-174`):** When `lookupPerson` returns `null`, peer standing becomes `UNKNOWN`. `canSignal` returns `false` and `canCarry` exits early without updating `waiting[peer]` (leaving `null` or a stale prior reason), so `HubNoticeMath.notice` returns `null` (silent wait). Simultaneously `DirectoryHubSealing.sealingStatus` returns `NOT_PUBLISHED`, causing `HubGroupE2eeCoordinator.evaluateGroup` to mark the group `LEGACY_MEMBERS_PRESENT` (`ERROR-1096`).
+4. **`R4` — Inbound messages from hidden/unpaired `UNKNOWN` peers rejected (`HubChatBridge.kt:580-585,778-781,565`):** An unpaired sender with `standing == UNKNOWN` is rejected before `open()` with `"sender is neither paired nor in the organisation directory"` and acked via `recvAck`.
+5. **`S1/S2` — Active re-enrolment & startup reconcile gaps (`HubServices.kt:361,540-556,609`, `AuthRoutes.kt:176-223`, `RelayFrameRouter.kt:959-964`, `FlashRelayClient.kt:352`):**
+   - `HubServices.applyToDirectory` (`HubServices.kt:540-556`) does not remove old department admin entries (`removeFromAdmins`) or old department group memberships when an `ACTIVE` device re-enrols into a new department (unlike `AdminApi.kt:477-478`).
+   - `HubServices.reconcileDirectory` (`HubServices.kt:609`) skips updating `dir_members` when `directory.getDepartmentMember(device.deviceId) != null`, leaving a stale department after a crash between registry and directory writes.
+   - `POST /api/v1/enroll` (`AuthRoutes.kt:176-223`, `HubServices.kt:361`) does not call `RelayFrameRouter.kick` (`RelayFrameRouter.kt:959-964`) or `bearerTokens.revokeDevice` on active re-enrolment, leaving open relay sessions with stale `principal?.departmentId` and old bearer tokens valid until expiry. (`RelayFrameRouter.kt` also has no department contact check on 1:1 frames; only `broadcastAnnouncement` at `1020-1021` checks `departmentId`.)
+6. **`S3` — `lookupPerson` returns HTTP 200 for hidden-department targets (`DirectoryRoutes.kt:211-255`, `OrganizationDirectory.kt:197,236`, `DirectoryPrivacyDtos.kt:14-21`):** Any authenticated outsider (`canLookupMember == true`) calling `GET /api/v1/directory/people/{deviceId}` for a hidden-department member receives HTTP 200 `PersonDto` with `deviceId` and `displayName` populated, `departmentId = ""`, `departmentName = ""`, `online = null`, and no keys — whereas `/members` returns 404 (`DirectoryRoutes.kt:284-287`) and `/people` search + `/sync` omit hidden members (`OrganizationDirectory.kt:841,1386`).
+
+**Non-reproduced guards (kept as regression tests) & skipped path:**
+- **`S1/S2` unenrol → re-enrol (`...Guard`):** Does not reproduce. Unenrol (`AuthRoutes.kt:293-305`, `SqliteRevocationService.kt:185-201`) triggers `RelayFrameRouter.kickIfRevoked`, revokes bearer tokens, deletes the old sealing key (`trg_hub_sealing_on_status` at `IdentityStore.kt:790-794`), and removes the directory member; re-enrol (`IdentityStore.kt:287-296`, `OrganizationDirectory.kt:1034-1058,900-941`) bumps `currentVersion`, updates `department_id`, clears `"member"` tombstones, and serves the new sealing key.
+- **`C1` `OrgDirectorySync` tombstone/stale row (`...Guard`):** Does not reproduce. `accumulatedRemovedMemberIds` (`OrgDirectorySync.kt:196-202`) is per-sync-round local state only with no persistent tombstone; prior-sync removals delete via `DELETE FROM org_directory_member` (`OrgDirectoryDao.kt:18-22`) and same-batch removal + re-enrol replaces the `@PrimaryKey deviceId` row (`OrgDirectorySync.kt:332,436-445`). Phase 1 caveat: `OrgDirectoryDao.kt:136-138` filters delta upserts by `incoming.statementSerial >= existing.statementSerial` (`OrgMemberStatement.kt:16`).
+- **`D2(c)` decrypt-failure `hub.ack`:** Skipped. `HubAckKind` (`HubRelayPort.kt:94-119`), `RelayFrame.kt:146-191,307-336`, and `docs/protocol.md:1322-1351,1688` contain only hub delivery/mailbox verdicts (`DELIVERED`, `HELD`, `UNDELIVERABLE`, `QUOTA`, `REFUSED`, `EXPIRED`, `DROPPED`); no decrypt-failure nack exists.
+
+### Proposed fix
+
+Follow Phases 1–5 of `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`:
+1. **Phase 1 (Server):** Shared move/cleanup helper on active re-enrolment (old department admins/groups), fix `reconcileDirectory` stale `dir_members` overwrite, and call `RelayFrameRouter.kick` + `bearerTokens.revokeDevice` on re-enrolment (preserving `statementSerial >= oldSerial`).
+2. **Phase 2 (Client targeted refresh):** Add rate-limited `HubPeerDirectory.refresh(deviceId)` and wire D2(a), D2(b), D2(d), D2(e).
+3. **Phase 3 (Client safe rotation):** Implement D3 anchored-identity auto-acceptance policy (`HubSealingRotationPolicy.mayAutoAccept`) while keeping unanchored confirmation and `unenrolStillForgetsSealingKey` (D4).
+4. **Phase 4 & 4A (Visibility & hidden-department policy):** Add `HubWaitReason.NOT_VISIBLE` (D6) and `NOT_VISIBLE` sealing status for `ERROR-1096`, emit `hub.inbound.rejected reason=unknown_sender`, and enforce department `externalContact` (`ContactPolicy.mayContact`, D7) across Hub lookup, sealing-key lookup (with shared-group exception), relay, file tickets, and mailbox.
+
+### Verification
+
+Phase 0 repro/guard/probe tests authored and static-verified (`verifier`, board #11); runtime Gradle execution deferred per user rule:
+- `a25518f1`: `HubCarryProbeTest` (`core/messaging/src/jvmTest/.../HubCarryProbeTest.kt`)
+- `1ae176f4`: `CrossDepartmentRelayReproTest` (`core/messaging/src/jvmTest/.../CrossDepartmentRelayReproTest.kt`)
+- `f569bc4f`: `CrossDepartmentReEnrolmentReproTest` (`server/src/test/.../e2e/CrossDepartmentReEnrolmentReproTest.kt`)
+- `d6161593`: `OrgDirectorySyncReEnrolCheckTest` (`core/enterprise/src/sharedTest/.../OrgDirectorySyncReEnrolCheckTest.kt`)
+
+### Status
+
+OPEN.
