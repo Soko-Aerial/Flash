@@ -133,6 +133,7 @@ import com.transfer.flash.core.persistence.db.entity.HubFileStates
 import com.transfer.flash.core.persistence.db.entity.HubAnnouncementStateEntity
 import com.transfer.flash.core.enterprise.announcements.HubAnnouncementsApi
 import com.transfer.flash.core.enterprise.announcements.HubAnnouncementError
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.rest.PostAnnouncementRequestDto
 import com.transfer.flash.core.hubprotocol.rest.UpdateAnnouncementRequestDto
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
@@ -2153,11 +2154,14 @@ public class RealFlashChatRepository(
                         messages = content.messages,
                         draftText = content.draftText,
                         pinnedMessageIds = content.pinnedMessageIds,
-                        members = members.map { member ->
-                            member.toMemberUi(
-                                isOnline = member.deviceId in peers.online || member.deviceId in peers.hubOnline,
-                                introducedBy = introducedByOf(member, ownerName),
-                            )
+                        members = disambiguatedMemberNames(members).let { disambiguated ->
+                            members.map { member ->
+                                member.toMemberUi(
+                                    isOnline = member.deviceId in peers.online || member.deviceId in peers.hubOnline,
+                                    introducedBy = introducedByOf(member, ownerName),
+                                    disambiguatedName = disambiguated[member.deviceId],
+                                )
+                            }
                         },
                         canRemoveMembers = isMemberActive && isV2 && (isOwner || isAdmin),
                         canAddMembers = canAdd,
@@ -2306,9 +2310,9 @@ public class RealFlashChatRepository(
         storedTitle: String?,
         resolvedName: String?,
     ): String {
-        val resolved = resolvedName?.trim()?.takeIf { it.isNotEmpty() && it != conversationId }
+        val resolved = resolvedName?.let(HubNames::clean)?.takeIf { it != conversationId }
         if (resolved != null) return resolved
-        val stored = storedTitle?.trim()?.takeIf { it.isNotEmpty() && it != conversationId }
+        val stored = storedTitle?.let(HubNames::clean)?.takeIf { it != conversationId }
         return stored ?: UNKNOWN_DEVICE_TITLE
     }
 
@@ -3404,9 +3408,14 @@ public class RealFlashChatRepository(
     override suspend fun groupMembers(groupId: String): List<FlashGroupMemberUi> =
         withContext(ioDispatcher) {
             val ownerName = ownerDisplayName(groupId, conversationDao.get(groupId))
-            groupMemberDao?.activeMembers(groupId)
-                ?.map { it.toMemberUi(introducedBy = introducedByOf(it, ownerName)) }
-                .orEmpty()
+            val active = groupMemberDao?.activeMembers(groupId).orEmpty()
+            val disambiguated = disambiguatedMemberNames(active)
+            active.map {
+                it.toMemberUi(
+                    introducedBy = introducedByOf(it, ownerName),
+                    disambiguatedName = disambiguated[it.deviceId],
+                )
+            }
         }
 
     override suspend fun getGroupSettings(groupId: String): GroupSettings =
@@ -3521,11 +3530,16 @@ public class RealFlashChatRepository(
         }
 
     /** Phase B: one shared mapping so the sheet and the state carry identical rows. */
-    private fun GroupMemberEntity.toMemberUi(isOnline: Boolean = false, introducedBy: String? = null): FlashGroupMemberUi =
-        FlashGroupMemberUi(
+    private fun GroupMemberEntity.toMemberUi(
+        isOnline: Boolean = false,
+        introducedBy: String? = null,
+        disambiguatedName: String? = null,
+    ): FlashGroupMemberUi {
+        val cleanBaseName = HubNames.clean(displayName) ?: displayName
+        return FlashGroupMemberUi(
             id = deviceId,
-            name = displayName,
-            initials = computeInitials(displayName),
+            name = disambiguatedName ?: cleanBaseName,
+            initials = computeInitials(cleanBaseName),
             isOnline = isOnline,
             role = when (role) {
                 "owner" -> FlashMemberRole.Owner
@@ -3536,6 +3550,38 @@ public class RealFlashChatRepository(
             transport = if (isOnline) FlashNetworkTransport.Lan else FlashNetworkTransport.Unknown,
             introducedBy = introducedBy,
         )
+    }
+
+    private fun disambiguatedMemberNames(members: List<GroupMemberEntity>): Map<String, String> =
+        PeerNameDisambiguator.disambiguateMap(
+            items = members,
+            deviceIdOf = { it.deviceId },
+            nameOf = { HubNames.clean(it.displayName) ?: it.displayName },
+            fingerprintOf = { memberFingerprint(it) },
+        )
+
+    private fun memberFingerprint(member: GroupMemberEntity): String? {
+        pinnedFingerprint(member.deviceId)?.takeIf { it.isNotBlank() }?.let { return it }
+        orgPeerResolver?.resolve(member.deviceId)?.keyFingerprint?.takeIf { it.isNotBlank() }?.let { return it }
+        val crypto = groupCrypto
+        val rawKey = member.subjectKey
+        if (crypto != null && !rawKey.isNullOrBlank()) {
+            val decoded = GroupCanonical.decode(rawKey)
+            if (decoded != null) {
+                return GroupCanonical.fingerprintHex(crypto, decoded)
+            }
+        }
+        return null
+    }
+
+    private fun cleanInboundSenderName(
+        raw: String?,
+        peerId: String,
+        fallback: String? = null,
+    ): String? =
+        raw?.let(HubNames::clean)
+            ?: fallback?.let(HubNames::clean)
+            ?: peerNameResolver(peerId)?.let(HubNames::clean)
 
     private sealed interface QueuedText {
         data object Direct : QueuedText
@@ -4145,12 +4191,13 @@ public class RealFlashChatRepository(
             // The lookup above recognizes old rows that used random IDs. Concurrent callbacks
             // can both miss that lookup, so the primary key must arbitrate the insert. Scope it
             // to the authenticated sender so a second peer cannot claim the same message ID.
+            val resolvedDirectSender = peerNameResolver(peerDeviceId)?.let(HubNames::clean)
             val insertedRowId = messageDao.insert(
                 MessageEntity(
                     localId = "lan-attachment:${peerDeviceId.length}:$peerDeviceId:$transferId",
                     conversationId = peerDeviceId,
                     senderId = peerDeviceId,
-                    senderName = peerNameResolver(peerDeviceId),
+                    senderName = resolvedDirectSender,
                     text = "",
                     sentAt = now,
                     status = "DELIVERED",
@@ -4166,7 +4213,7 @@ public class RealFlashChatRepository(
                 runCatching {
                     onInboundAttachmentWithGroupTitle(
                         peerDeviceId,
-                        peerNameResolver(peerDeviceId),
+                        resolvedDirectSender,
                         fileName,
                         mimeType,
                         null,
@@ -4216,8 +4263,8 @@ public class RealFlashChatRepository(
             else -> FlashCallEventKind.Missed
         }
         val at = if (endedAt > 0L) endedAt else timeSource.nowMs()
-        val resolvedPeerName = peerNameResolver(peerDeviceId)?.ifBlank { null }
-            ?: peerName?.ifBlank { null }
+        val resolvedPeerName = peerNameResolver(peerDeviceId)?.let(HubNames::clean)
+            ?: peerName?.let(HubNames::clean)
         if (groupId != null) {
             scope.launch(ioDispatcher) {
                 if (conversationDao.get(groupId)?.isGroup != true) return@launch
@@ -4429,12 +4476,17 @@ public class RealFlashChatRepository(
                     )
                 }
                 roster.forEach { entry ->
+                    val existingName = members.member(frame.groupId, entry.deviceId)?.displayName
                     applyMembership(
                         members,
                         GroupMemberEntity(
                             groupId = frame.groupId,
                             deviceId = entry.deviceId,
-                            displayName = if (entry.deviceId == localDeviceId) localDisplayName else entry.displayName,
+                            displayName = if (entry.deviceId == localDeviceId) {
+                                localDisplayName
+                            } else {
+                                cleanInboundSenderName(entry.displayName, entry.deviceId, existingName) ?: entry.deviceId
+                            },
                             role = if (entry.deviceId == creatorId) "owner" else "member",
                             joinedAt = entry.joinedAt,
                             membershipVersion = entry.membershipVersion,
@@ -4459,7 +4511,11 @@ public class RealFlashChatRepository(
                     return
                 }
                 // v2: the author must sign the message, and the name shown is the roster's signed label.
-                var senderName: String? = frame.senderName
+                var senderName: String? = cleanInboundSenderName(
+                    frame.senderName,
+                    frame.from,
+                    members.member(frame.groupId, frame.from)?.displayName,
+                )
                 var groupSig: String? = null
                 if (isV2Group(frame.groupId)) {
                     val label = signedGroups?.verifiedAuthorLabel(
@@ -4471,7 +4527,7 @@ public class RealFlashChatRepository(
                         FlashLog.w("CHAT", "SECURITY: group message dropped, no valid signature (group=${frame.groupId} msg=${frame.messageId} from=${frame.from})")
                         return
                     }
-                    senderName = label
+                    senderName = HubNames.clean(label) ?: label
                     groupSig = frame.signature
                 }
                 val now = timeSource.nowMs()
@@ -4656,7 +4712,11 @@ public class RealFlashChatRepository(
                     )
                     return
                 }
-                var senderName = frame.senderName
+                var senderName: String? = cleanInboundSenderName(
+                    frame.senderName,
+                    frame.from,
+                    members.member(frame.groupId, frame.from)?.displayName,
+                )
                 var groupSig: String? = null
                 if (isV2Group(frame.groupId)) {
                     val label = signedGroups?.verifiedAuthorLabel(
@@ -4668,7 +4728,7 @@ public class RealFlashChatRepository(
                         FlashLog.w("CHAT", "SECURITY: group media dropped, no valid signature (group=${frame.groupId} msg=${frame.messageId} from=${frame.from})")
                         return
                     }
-                    senderName = label
+                    senderName = HubNames.clean(label) ?: label
                     groupSig = frame.signature
                 }
                 val isSwarmOffer = frame.swarm == 1 &&
@@ -4773,7 +4833,7 @@ public class RealFlashChatRepository(
                     FlashLog.w("CHAT", "Group media from unpaired ${frame.from} ignored: not a usable swarm offer (group=${frame.groupId} msg=${frame.messageId})")
                     return
                 }
-                pendingGroupMedia[frame.transferId] = frame.copy(senderName = senderName)
+                pendingGroupMedia[frame.transferId] = frame.copy(senderName = senderName ?: frame.from)
                 val now = timeSource.nowMs()
                 FlashProbe.emit(
                     "group.media.in",
@@ -6339,7 +6399,11 @@ public class RealFlashChatRepository(
         // stored is that member's signed label (fixes F-9 for v2). The author may have left since — a catch-up
         // must still deliver the history they signed before that (F35 of the 2026-10-22 review); their live
         // frames are refused earlier, by the membership gate on the live lanes.
-        var senderName: String? = message.senderName
+        var senderName: String? = cleanInboundSenderName(
+            message.senderName,
+            message.from,
+            groupMemberDao?.member(frame.groupId, message.from)?.displayName,
+        )
         var groupSig: String? = null
         if (isV2Group(frame.groupId)) {
             val label = signedGroups?.verifiedAuthorLabel(
@@ -6354,7 +6418,7 @@ public class RealFlashChatRepository(
                 FlashLog.w("CHAT", "SECURITY: group SyncPush message dropped, no valid signature (group=${frame.groupId} msg=${message.messageId} author=${message.from} relay=${frame.from})")
                 return
             }
-            senderName = label
+            senderName = HubNames.clean(label) ?: label
             groupSig = message.signature
         }
         // ERROR-108: a file the member missed. The author's announcement signature is checked against the roster key
@@ -6797,7 +6861,9 @@ public class RealFlashChatRepository(
                     displayName = if (id == localDeviceId) {
                         localDisplayName
                     } else {
-                        orgPeerResolver?.displayName(id) ?: peerNameResolver(id)?.ifBlank { null } ?: id
+                        orgPeerResolver?.displayName(id)?.let(HubNames::clean)
+                            ?: peerNameResolver(id)?.let(HubNames::clean)
+                            ?: id
                     },
                     role = if (id in roster.adminDeviceIds) "admin" else "member",
                     joinedAt = row?.joinedAt ?: now,
@@ -7000,11 +7066,12 @@ public class RealFlashChatRepository(
                 val threadId = frame.senderId
                 val now = timeSource.nowMs()
                 val boundedSentAt = minOf(frame.sentAt, now)
+                val cleanedSenderName = cleanInboundSenderName(frame.senderName, frame.senderId)
                 val entity = MessageEntity(
                     localId = frame.localId,
                     conversationId = threadId,
                     senderId = frame.senderId,
-                    senderName = frame.senderName,
+                    senderName = cleanedSenderName,
                     text = frame.text,
                     sentAt = boundedSentAt,
                     status = "DELIVERED",
@@ -7021,15 +7088,15 @@ public class RealFlashChatRepository(
                     insertedRowId = messageDao.insert(entity)
                     upsertDirectConversation(
                         conversationId = threadId,
-                        title = peerNameResolver(threadId)?.ifBlank { null }
-                            ?: frame.senderName?.ifBlank { null }
+                        title = peerNameResolver(threadId)?.let(HubNames::clean)
+                            ?: cleanedSenderName
                             ?: frame.senderId,
                         sortOrder = boundedSentAt,
                     )
                 }
                 if (insertedRowId != -1L) {
                     runCatching {
-                        onInboundTextMessageWithGroupTitle(threadId, frame.senderName, frame.text, null)
+                        onInboundTextMessageWithGroupTitle(threadId, cleanedSenderName, frame.text, null)
                     }
                     maybeAutoPairColleague(threadId)
                 }
@@ -7114,7 +7181,7 @@ public class RealFlashChatRepository(
                 }
                 val convTyping = typingStates.getOrPut(typingConversationId) { SyncMap() }
                 if (frame.isTyping) {
-                    convTyping[frame.memberId] = frame.memberName
+                    convTyping[frame.memberId] = cleanInboundSenderName(frame.memberName, frame.memberId) ?: frame.memberId
                     scheduleTypingExpiry(typingConversationId, frame.memberId)
                 } else {
                     convTyping.remove(frame.memberId)
@@ -7893,13 +7960,13 @@ public class RealFlashChatRepository(
         directFallbackTitle: String? = null,
     ) {
         val resolved = (directFallbackTitle ?: peerNameResolver(conversationId))
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() && it != conversationId }
+            ?.let(HubNames::clean)
+            ?.takeIf { it != conversationId }
         val existing = conversationDao.get(conversationId)
         if (existing != null) {
             // ADR-353: keep a known name through a revoke; replace only a blank/raw/placeholder title. A resolver
             // answer is fresh and wins, so a rename is reflected.
-            val stored = existing.title.trim().takeIf { it.isNotEmpty() && it != conversationId }
+            val stored = existing.title.let(HubNames::clean)?.takeIf { it != conversationId }
             val title = resolved ?: stored ?: UNKNOWN_DEVICE_TITLE
             conversationDao.upsert(existing.copy(title = title, sortOrder = now, archived = false))
             return
@@ -7926,11 +7993,11 @@ public class RealFlashChatRepository(
      */
     private suspend fun upsertDirectConversation(conversationId: String, title: String?, sortOrder: Long) {
         val existing = conversationDao.get(conversationId)
-        val resolved = title?.trim()?.takeIf { it.isNotEmpty() && it != conversationId }
+        val resolved = title?.let(HubNames::clean)?.takeIf { it != conversationId }
         if (existing != null) {
             // ADR-353: a revoke clears the name resolver, not the stored name. A known title survives; a raw/blank
             // one is replaced by the new answer or by the neutral placeholder, never by the UUID.
-            val stored = existing.title.trim().takeIf { it.isNotEmpty() && it != conversationId }
+            val stored = existing.title.let(HubNames::clean)?.takeIf { it != conversationId }
             conversationDao.upsert(
                 existing.copy(
                     title = resolved ?: stored ?: UNKNOWN_DEVICE_TITLE,
@@ -9058,8 +9125,8 @@ public class RealFlashChatRepository(
                         GroupMemberEntity(
                             groupId = groupId,
                             deviceId = memberId,
-                            displayName = orgPeerResolver?.displayName(memberId)
-                                ?: peerNameResolver(memberId)?.ifBlank { null }
+                            displayName = orgPeerResolver?.displayName(memberId)?.let(HubNames::clean)
+                                ?: peerNameResolver(memberId)?.let(HubNames::clean)
                                 ?: memberId,
                             role = if (memberId in confirmed.adminDeviceIds) "admin" else "member",
                             joinedAt = now,

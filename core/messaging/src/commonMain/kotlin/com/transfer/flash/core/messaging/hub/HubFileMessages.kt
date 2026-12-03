@@ -7,6 +7,7 @@ import com.transfer.flash.core.common.logging.FlashProbe
 import com.transfer.flash.core.common.time.FlashTimeSource
 import com.transfer.flash.core.enterprise.files.HubFileText
 import com.transfer.flash.core.enterprise.files.HubFileTicket
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.messaging.protocol.HubFileFrame
 import com.transfer.flash.core.persistence.db.dao.HubFileDao
 import com.transfer.flash.core.persistence.db.dao.MessageDao
@@ -204,7 +205,8 @@ internal class HubFileMessages(
         val now = timeSource.nowMs()
         val sentAt = minOf(frame.sentAt, now)
         val expired = ticket.expiresAtMs in 1..now
-        val senderName = frame.senderName.ifBlank { null }
+        val senderName = frame.senderName.let(HubNames::clean)
+            ?: peerName(from)?.let(HubNames::clean)
 
         var result: Accepted = Accepted.Refused
         runInTransaction {
@@ -271,7 +273,7 @@ internal class HubFileMessages(
                     messageId = frame.localId,
                     state = if (expired) HubFileStates.FAILED else HubFileStates.OFFERED,
                     paused = false,
-                    errorText = if (expired) HubFileText.expired(peerName(from) ?: frame.senderName) else null,
+                    errorText = if (expired) HubFileText.expired(peerName(from)?.let(HubNames::clean) ?: senderName ?: from) else null,
                     bytesDone = 0L,
                     localPath = null,
                     createdAtMs = now,
@@ -282,7 +284,7 @@ internal class HubFileMessages(
             if (groupId != null) {
                 if (existing == null) touchGroup(groupId, sentAt)
             } else {
-                upsertConversation(from, peerName(from)?.ifBlank { null } ?: senderName ?: from, sentAt)
+                upsertConversation(from, peerName(from)?.let(HubNames::clean) ?: senderName ?: from, sentAt)
             }
             result = Accepted.Stored(existing == null, frame.fileName, frame.mime)
         }

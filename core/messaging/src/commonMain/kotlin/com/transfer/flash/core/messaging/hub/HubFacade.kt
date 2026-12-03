@@ -13,6 +13,8 @@ import com.transfer.flash.core.enterprise.EnterpriseDirectoryGroup
 import com.transfer.flash.core.enterprise.OrgLease
 import com.transfer.flash.core.enterprise.OrgPeerResolver
 import com.transfer.flash.core.enterprise.OrgSyncOutcome
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.core.messaging.PeerNameDisambiguator
 import com.transfer.flash.core.messaging.model.HubDepartmentUi
 import com.transfer.flash.core.messaging.model.HubGroupMembership
 import com.transfer.flash.core.messaging.model.HubGroupUi
@@ -375,7 +377,7 @@ public class HubFacade(
         }
         return HubPersonUi(
             deviceId = deviceId,
-            displayName = displayName,
+            displayName = disambiguatedName,
             departmentId = departmentId,
             departmentName = departmentName,
             role = role,
@@ -454,6 +456,8 @@ internal data class PersonCore(
     val hiddenPresence: Boolean,
     val sortKey: String,
     val searchText: String,
+    val keyFingerprint: String = "",
+    val disambiguatedName: String = displayName,
 )
 
 internal data class Snapshot(
@@ -542,15 +546,16 @@ internal object HubSnapshotBuilder {
         val headIds: Map<String, List<String>> = visibleDepts.associate { it.id to parseHeadIds(it.headDeviceIdsJson) }
         val headOf = HashSet<String>().also { set -> headIds.values.forEach { set.addAll(it) } }
 
-        val cores = members.asSequence()
+        val rawCores = members.asSequence()
             .filter { it.deviceId == localDeviceId || it.departmentId !in hiddenIds }
             .map { m ->
+                val cleanName = HubNames.clean(m.displayName) ?: m.displayName
                 val role = roleOf(m.role).let { if (it == HubPersonRole.PERSON && m.deviceId in headOf) HubPersonRole.HEAD else it }
                 val deptName = nameById[m.departmentId].orEmpty()
-                val folded = m.displayNameFolded.ifBlank { foldForSearch(m.displayName) }
+                val folded = m.displayNameFolded.ifBlank { foldForSearch(cleanName) }
                 PersonCore(
                     deviceId = m.deviceId,
-                    displayName = m.displayName,
+                    displayName = cleanName,
                     departmentId = m.departmentId,
                     departmentName = deptName,
                     role = role,
@@ -565,12 +570,23 @@ internal object HubSnapshotBuilder {
                             HubPersonRole.PERSON -> Unit
                         }
                     },
+                    keyFingerprint = m.subjectPublicKeyFingerprint,
                 )
             }
             .sortedWith(compareBy<PersonCore>({ it.sortKey }, { it.deviceId }))
             .toList()
+        val disambiguated = PeerNameDisambiguator.disambiguateMap(
+            items = rawCores,
+            deviceIdOf = { it.deviceId },
+            nameOf = { it.displayName },
+            fingerprintOf = { it.keyFingerprint },
+        )
+        val cores = rawCores.map { core ->
+            val uiName = disambiguated[core.deviceId] ?: core.displayName
+            if (uiName == core.displayName) core else core.copy(disambiguatedName = uiName)
+        }
 
-        val nameByDevice = members.associate { it.deviceId to it.displayName }
+        val nameByDevice = members.associate { it.deviceId to (HubNames.clean(it.displayName) ?: it.displayName) }
         val memberCounts = cores.groupingBy { it.departmentId }.eachCount()
         val depts = visibleDepts
             .map { d ->
