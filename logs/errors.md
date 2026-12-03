@@ -18556,13 +18556,15 @@ Twelve structural causes (`F1`–`F12`) verified against the pre-fix codebase (`
 - **Phase 4 messaging core (`e30ee7b3`):** Added `PeerNameDirectory` (`DefaultPeerNameDirectory`, D8 6-level precedence), `refreshPeerNameIfChanged` / `reconcilePeerNameFromDirectory`, `PeerNameDisambiguator` (4-char fingerprint suffix), and `HubNames.clean` inbound sanitisation across `RealFlashChatRepository`, `HubFacade`, `HubFileMessages`, and `SignedGroups`.
 - **Phase 3/4 UI + engine/security cleanups (`706a0263`, `fea6996f`):** Added `FlashOrgStrings` `DEVICE_NAME_*` constants, `FlashDisplayNameMath` / `cleanName` / `isAdminLocked` in `FlashDisplayNameDialog`, and `FlashDeviceNameSyncStatus` + locked `IdentityRow` in `FlashSettingsScreen` (`706a0263`); wired `DefaultPeerNameDirectory` in `Flash.kt`, eliminated `getTrustedPeers()[...]` in `Flash`/`FlashPairingCoordinator`, and cleaned inbound/outbound pairing names in `FlashPairingCoordinator`/`FlashPairingProtocol` (`fea6996f`).
 - **Phase 3/4 Desktop + Android host wiring (`9607ddbd`, `dd423cf1`):** Wired `HubNames.clean`, `fromHub` ping-pong guards, `EnterpriseHub` `friendlyNameProvider`/`onAdminLockedName`, `DefaultPeerNameDirectory` (zero `getTrustedPeers()[...]` lookups remaining in `desktop/src/jvmMain/` and `app/src/main/`), live `activeSessions` / `OrgDirectorySync` / `orgSnapshotCoordinator` peer-name refreshes, Settings sync-status/lock UI + `strings.xml`, and `PeerNameDisambiguator` across `DesktopEngine`, `DesktopShell`, `DiscoveryEngineHolder`, `AppEngine`, `MainActivity`, and `PairingCoordinator`, plus `FlashNotificationManager.onConversationTitleChanged` dynamic shortcut & silent notification refresh.
-- **Remaining:** A5.2 host verification gate (`:server:test`, `:core:*`, `:ui:*`, `:desktop`, `:app`, `:app:lintDebug`, and `node --no-warnings --test server/admin-ui-tests/*.test.mjs`) and physical-device/desktop checks `NAME-01..10`.
+- **Verification fixes (`f2398366`):** `RealFlashChatRepository.kt` `senderName ?: frame.from` in `updateGroupContext`, and test-harness fixes in `AdminDeviceRenameDirectoryTest.kt`, `DeviceNameRoutesTest.kt`, `Phase4VisibilityAndRefusalTest.kt`, `FlashNotificationNameRefreshTest.kt`, `PairingCoordinatorNameTest.kt`, and `NameChangeHostWiringTest.kt`.
+- **Remaining:** Physical-device/desktop + live Hub checks `NAME-01..10`.
 
 ### Verification
 
 - Static verification PASS by `verifier` across all code and Phase 5 docs commits (`b9ac975f..dd423cf1`, board #43, #56, #64, #70).
-- Runtime Gradle/Node execution deferred per user rule; physical-device matrix tracked in `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`).
+- Host A5.2 gate PASS after `f2398366`: **97/97** Admin UI Node tests; **745 Gradle suites, 6,915 tests (6,910 passed, 0 failed, 5 pre-existing skips)** across `:server:test` (`88/781`), `:core:hub-protocol`, `:core:security`, `:core:enterprise`, `:core:engine`, `:core:messaging`, `:core:calling`, `:ui:chat`, `:desktop:jvmTest`, and `:app:testDebugUnitTest`, plus `:desktop:compileKotlinJvm`, `:app:assembleDebug`, and `:app:lintDebug` (**0 errors**, 190 warnings, 1 hint).
+- Physical-device/Hub matrix tracked in `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`).
 
 ### Status
 
-OPEN (all Phases 1–4 code fixes statically verified in `b9ac975f..dd423cf1`; keep `OPEN` pending A5.2 host test gate and physical-device verification `NAME-01..10`).
+OPEN (Phases 1–5 fixes and host A5.2 test/lint/build gates verified in `b9ac975f..f2398366`; keep `OPEN` pending physical-device/Hub verification `NAME-01..10`).

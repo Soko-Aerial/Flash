@@ -1,5 +1,36 @@
 # Progress Log
 
+## Name-Change Integration — A5.2 host verification gate PASS (`f2398366`) - 2026-12-03
+
+Commits: `f2398366` (verification fixes on top of `b9ac975f..bc142e88`), plus this docs update commit.
+Commands run:
+- `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :server:test :core:hub-protocol:jvmTest :core:hub-protocol:testAndroidHostTest :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:engine:jvmTest :core:engine:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :core:calling:jvmTest :core:calling:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :desktop:compileKotlinJvm :app:testDebugUnitTest :app:assembleDebug --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- **Admin UI Node tests:** **97/97 passed** (`0` fail, `0` skip).
+- **Gradle gate (`370/370` tasks):** **745 suites, 6,915 tests — 6,910 passed, 0 failed, 0 errors, 5 pre-existing skips**:
+  - `:server:test`: `88` suites, `781` tests (`781` pass, `0` fail, `0` skip)
+  - `:core:hub-protocol`: `jvmTest` `16`/`138` + `testAndroidHostTest` `14`/`132`
+  - `:core:security`: `jvmTest` `27`/`190` (`188` pass, `2` pre-existing skips) + `testAndroidHostTest` `35`/`277`
+  - `:core:enterprise`: `jvmTest` `36`/`322` + `testAndroidHostTest` `23`/`191`
+  - `:core:engine`: `jvmTest` `23`/`197` + `testAndroidHostTest` `14`/`136`
+  - `:core:messaging`: `jvmTest` `50`/`469` + `testAndroidHostTest` `57`/`743`
+  - `:core:calling`: `jvmTest` `22`/`296` + `testAndroidHostTest` `33`/`424`
+  - `:ui:chat`: `jvmTest` `116`/`1,039` + `testAndroidHostTest` `100`/`984`
+  - `:desktop`: `jvmTest` `57`/`360` (`357` pass, `3` pre-existing skips) + `:desktop:compileKotlinJvm` PASS
+  - `:app`: `testDebugUnitTest` `34`/`236` + `:app:assembleDebug` PASS
+- **`:app:lintDebug`:** PASS (**0 errors**, `190` warnings, `1` hint).
+Verification fixes landed in `f2398366` (without weakening production assertions):
+- `RealFlashChatRepository.kt`: passed `senderName ?: frame.from` to `MessageDao.updateGroupContext` (matching `pendingGroupMedia`).
+- `AdminDeviceRenameDirectoryTest.kt`: removed non-existent `clock = { now }` on `BearerTokenStore` and wired `directory.statementSigner` + `delegationChain = { listOf(r.delegation) }` so `GET /api/v1/directory/sync` returns signed member rows.
+- `DeviceNameRoutesTest.kt`: removed non-existent `clock = { now }` on `BearerTokenStore`, advanced `w.now` into each renewed cert's renewal window inside `renewWith`, and extended test delegation `validTo` to `5 * 365d`.
+- `Phase4VisibilityAndRefusalTest.kt`: passed explicit `repoScope` into `RealFlashChatRepository`, cancelled and `join()`ed `openScopes` before closing `openDbs`, and cleared teardown lists in `@AfterTest` to prevent SQLite close vs `ConversationDao.observeAll` IO race (`UncaughtExceptionsBeforeTest`).
+- `FlashNotificationNameRefreshTest.kt`: aligned the two `shortLabel` assertions with `FlashConversationShortcuts.SHORT_LABEL_MAX = 10` (`"New Peer…"`, `"Renamed A…"`) while keeping full `longLabel` assertions (`"New Peer Name"`, `"Renamed After Clear"`).
+- `PairingCoordinatorNameTest.kt`: started `async` collector with `CoroutineStart.UNDISPATCHED` so `coordinator.messages.first()` subscribes before `onInbound(PairRevoke)` emits.
+- `NameChangeHostWiringTest.kt`: resolved 3 test compiler warnings (`System.getProperty("user.dir") ?: "."`, `peerEphemeralPublicKey` param name).
+Remaining: Physical-device/live-Hub checks `NAME-01..10` in `docs/testing/TEST-BACKLOG.md` before closing `ERROR-1101`; `:core:transfer:jvmTest`, `:ui:theme:jvmTest`, and `:ui:platform-shims:testAndroidHostTest` were not included in this A5.2 run (unchanged by `NAME-CHANGE-INTEGRATION.md`). Next: proceed to `docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` (or `C1–C3` of `docs/plans/CHAT-CUSTOMIZATION-PORT.md`).
+
 ## Name-Change Integration — Phase 5 final wrap-up (static verification complete; A5.2 host gate deferred) - 2026-12-03
 
 Commits: `b9ac975f..dd423cf1` (with `571b6cf4` landing `ADR-387`, `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md` `NAME-01..10`, `CHANGELOG.md`, and earlier `logs/progress.md`/`logs/errors.md` entries), plus this docs wrap-up commit (`logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, `AGENTS.md` §29)
