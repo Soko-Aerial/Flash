@@ -18356,11 +18356,11 @@ Also check that the `Blocked` branch's `setWaiting` does not overwrite a 1:1 wai
 
 ### Fix and verification
 
-Fixed in code (`53ecc397` server Q2b key-only `/api/v1/directory/members?deviceId=` / `?groupId=` group exception + `08f1e5e7` client `HubSealingStatus.NOT_VISIBLE`, `GroupE2eeCompatStatus.NOT_VISIBLE`, partial invisible-member skip, 1:1 `waiting` isolation, and `HubPeerDirectoryGroupLookupTest` / `Phase4VisibilityAndRefusalTest` / `CrossDepartmentRelayReproTest`); static-verified by `verifier` (board #27, #33); runtime Gradle execution deferred per user rule.
+Fixed in code (`53ecc397` server Q2b key-only `/api/v1/directory/members?deviceId=` / `?groupId=` group exception + `08f1e5e7` client `HubSealingStatus.NOT_VISIBLE`, `GroupE2eeCompatStatus.NOT_VISIBLE`, partial invisible-member skip, 1:1 `waiting` isolation, and `HubPeerDirectoryGroupLookupTest` / `Phase4VisibilityAndRefusalTest` / `CrossDepartmentRelayReproTest`); host-verified in A5.2 gate (`:server:test` 763/763, `:core:enterprise` 495/495, `:core:messaging` 1,186/1,186).
 
 ### Status
 
-OPEN (keep `OPEN` pending the A5.2 forced Gradle/Node gate and physical-device check `XDEPT-07`).
+OPEN (host-verified in code; keep `OPEN` pending physical-device check `XDEPT-07`).
 
 ## ERROR-1097 - One refused hub file logs ten hubfile.ticket.dropped lines
 
@@ -18502,7 +18502,7 @@ Follow Phases 1–5 of `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`:
 
 ### Verification
 
-All code phases (Phases 1, 2, 3, 4, 4A) and Phase 5 docs prep are now fixed in code (`93e6109f`, `a83e0de3`, `b0e66085`, `53ecc397`, `08f1e5e7`, `325a337b`); static-verified by `verifier` (board #19, #27, #33); runtime Gradle/Node execution deferred per user rule:
+All code phases (Phases 1, 2, 3, 4, 4A) and verification fixes (`1a73dcb9`) are fixed in code and host-verified in the A5.2 gate (630 Gradle suites / 5,740 passed / 0 failed / 5 pre-existing skips, `:app:lintDebug` 0 errors, Admin UI Node 94/94):
 - Phase 0 (`a25518f1`, `1ae176f4`, `f569bc4f`, `d6161593`): `HubCarryProbeTest`, `CrossDepartmentRelayReproTest`, `CrossDepartmentReEnrolmentReproTest`, `OrgDirectorySyncReEnrolCheckTest`.
 - Phase 1 (`93e6109f`): `ReEnrolmentDirectoryTest`, `AdminConsoleApiTest.movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships`.
 - Phase 2 (`a83e0de3`, host wiring completed in `b0e66085`): `HubPeerDirectoryRefreshTest`, `OrgDirectorySyncMemberChangeTest`, `TargetedRefreshIntegrationTest`, `HubChatBridgeRefreshTest`, `CrossDepartmentRelayReproTest` (`r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes`).
@@ -18513,4 +18513,8 @@ All code phases (Phases 1, 2, 3, 4, 4A) and Phase 5 docs prep are now fixed in c
 
 ### Status
 
-OPEN (all code phases fixed in `93e6109f`, `a83e0de3`, `b0e66085`, `53ecc397`, `08f1e5e7`, `325a337b`; keep `OPEN` pending the A5.2 forced Gradle/Node gate and physical-device test `XDEPT-01`).
+Updated `DirectoryTombstoneTest.migration4AddsTheDepartmentColumnsAndKeepsOldTombstonesVisible` (hardcoded schema version `5` -> `OrganizationDirectory.MIGRATIONS.maxOf { it.version }` = `6`) in `1a73dcb9`.
+
+### Status
+
+OPEN (host-verified across A5.2 gate in `93e6109f..1a73dcb9`; keep `OPEN` pending physical-device test `XDEPT-01`).

@@ -1,28 +1,32 @@
 # Progress Log
 
-## Phase 5 - Docs & final gate (code-complete, build deferred) - 2026-12-03
+## Phase 5 - Docs & final gate (A5.2 host gate verified) - 2026-12-03
 
-Commits: `325a337b` (`docs-phase5-prep`), `08f1e5e7` (Phase 4 & 4A client), plus final docs wrap-up commit (`logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, `AGENTS.md` §29)
-Commands run: None (Gradle builds, Gradle test commands, and Node test runs explicitly prohibited by user rule during this session)
-Results: Static code/diff verification only by `verifier` (board #33 for `325a337b` and `08f1e5e7`, plus final `verifier` review of this docs commit); runtime A5.2 forced Gradle/Node gate and physical/live checks (`XDEPT-01..10`) are deferred.
+Commits: `325a337b` (`docs-phase5-prep`), `08f1e5e7` (Phase 4 & 4A client), `f98b602e` (Phase 5 docs wrap-up), `1a73dcb9` (`HubPeerDirectory` confirmed-miss rate limit + A5.2 test fixes), plus this gate-evidence commit.
+Commands run:
+- `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+- `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:hub-protocol:jvmTest :core:hub-protocol:testAndroidHostTest :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :desktop:compileKotlinJvm :app:testDebugUnitTest :app:assembleDebug --no-daemon --max-workers=1`
+- `tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1`
+- `tools\flash-gradle.cmd :server:test --no-daemon --max-workers=1` (after final `HubPeerDirectory.kt` `lastPeerMissMs` edit)
 
-### Changed files & symbols
-- `325a337b`: `CHANGELOG.md`, `docs/decisions.md` (`ADR-386`), `docs/security.md` (sealing-key swap threat row), `docs/protocol.md`, `docs/testing/PROBES.md` (`hub.carry` `NOT_VISIBLE`, `hub.sealing.rotated`, `hub.inbound.rejected`), `docs/testing/TEST-BACKLOG.md` (`XDEPT-01..10`), `logs/errors.md` (`ERROR-1100`), `logs/progress.md`.
-- Final docs wrap-up: `logs/progress.md` (Phase 4 & 4A client + Phase 5 entries), `logs/errors.md` (`ERROR-1100` updated for all code phases fixed + `CrossDepartmentRelayReproTest` renamed `r3_*` tests; `ERROR-1096` updated with `53ecc397` + `08f1e5e7`), `logs/handoff.md`, `AGENTS.md` (§29).
+Results:
+- **Gradle total: 630 suites, 5,745 tests (5,740 passed, 0 failed, 0 errors, 5 pre-existing skips)** — `:server:test` (82/763), `:core:hub-protocol:jvmTest` (15/126) & `testAndroidHostTest` (13/120), `:core:security:jvmTest` (27/184, 2 skips) & `testAndroidHostTest` (35/276), `:core:enterprise:jvmTest` (34/306) & `testAndroidHostTest` (22/189), `:core:messaging:jvmTest` (47/456) & `testAndroidHostTest` (54/730), `:ui:chat:jvmTest` (115/1,034) & `testAndroidHostTest` (99/979), `:desktop:jvmTest` (56/355, 3 skips), `:app:testDebugUnitTest` (31/227).
+- `:desktop:compileKotlinJvm` & `:app:assembleDebug`: `BUILD SUCCESSFUL`.
+- `:app:lintDebug`: `BUILD SUCCESSFUL` (**0 errors**, 187 warnings, 1 hint).
+- `node --no-warnings --test server/admin-ui-tests/*.test.mjs`: **94/94 passed** (0 failures, 0 skips).
+
+Verification fixes landed in `1a73dcb9`:
+- `HubPeerDirectory.kt`: added `lastPeerMissMs` for confirmed `refresh()` misses (`minPeerRefreshMs = 10 s`) so `HubChatBridge.onAck` / `onAckAndCheckRetry` / burst `REFUSED` acks calling `standing()` do not re-trigger `lookupPerson` within the 10 s cooldown.
+- `DirectoryTombstoneTest.migration4AddsTheDepartmentColumnsAndKeepsOldTombstonesVisible`: updated hardcoded expected schema version `5` to `OrganizationDirectory.MIGRATIONS.maxOf { it.version }` (`6`, matching Migration 6 `external_contact`).
+- `ReEnrolmentDirectoryTest.kt:286`, `HubPeerDirectoryRefreshTest.kt:38-39`, `OrgDirectorySyncHiddenDeptSnapshotTest.kt:119`, `CrossDepartmentReEnrolmentReproTest.kt:380`, `CrossDepartmentRelayReproTest.kt:372,378`, `HubSealingAutoRotationTest.kt:800`, `TargetedRefreshIntegrationTest.kt:366`, `Phase4VisibilityAndRefusalTest.kt:296,488,534,542,625,662`: aligned test helper visibility/imports, `VouchVerdict.CONFLICT_PAIRED`, `ConversationEntity` seeding for `sendTextToPersisted`, D2(b) shared-dir lookup count, and `SENT`/`minPeerRefreshMs` test timing.
+- Note on parallel load: an earlier `--max-workers=2` `:server:test` run hit 2 load-sensitive WebSocket timing failures (`RelayDeliveryContractTest.anOversizedWebSocketFrameClosesTheConnection` and `RelayLoadTest.everyMessageArrivesAtLeastOnceDespiteRandomDisconnects`); standalone `--max-workers=1` `:server:test` passed 763/763 before and after `1a73dcb9`.
 
 Acceptance:
-- A5.1 PASS (static inspection): `ADR-386`, `docs/security.md`, `docs/protocol.md`, `docs/testing/PROBES.md`, `docs/testing/TEST-BACKLOG.md` (`XDEPT-01..10`), `CHANGELOG.md`, `logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, and `AGENTS.md` §29 updated.
-- A5.2 DEFERRED (no Gradle/Node runs per user rule; see Not verified).
+- A5.1 PASS: `ADR-386`, `docs/security.md`, `docs/protocol.md`, `docs/testing/PROBES.md`, `docs/testing/TEST-BACKLOG.md` (`XDEPT-01..10`), `CHANGELOG.md`, `logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, and `AGENTS.md` §29 updated.
+- A5.2 PASS (host-verified): all Gradle test suites (5,740/5,745 with 5 pre-existing skips), `:desktop:compileKotlinJvm`, `:app:assembleDebug`, `:app:lintDebug` (0 errors), and Admin UI Node tests (94/94) passed after the final code edit.
 
-Triple check:
-- Pass 1 (Requirements trace): Mapped A5.1 across all Phase 5 documentation targets and cross-referenced Phases 0–4A commits (`a25518f1..08f1e5e7` + final docs commit).
-- Pass 2 (Adversarial pass): Verified no runtime pass counts are fabricated, `ERROR-1100` and `ERROR-1096` remain `Status: OPEN` pending A5.2 and `XDEPT-01`/`XDEPT-07`, and all cited symbol and test names match the committed source.
-- Pass 3 (Independent review): `verifier` (#33) verified `325a337b` across all 8 doc files and `08f1e5e7` across all 22 client files; final docs wrap-up commit submitted to `verifier` for independent review.
-
-Not verified (full A5.2 deferred forced gate + physical device checks):
-1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test :core:hub-protocol:allTests :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :desktop:compileKotlinJvm :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --rerun-tasks --no-daemon`
-2. `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
-3. Physical/live Hub checks `XDEPT-01..10` in `docs/testing/TEST-BACKLOG.md` (required before closing `ERROR-1100` and `ERROR-1096`).
+Not verified (physical/live checks owed):
+- `XDEPT-01..10` in `docs/testing/TEST-BACKLOG.md` (required before closing `ERROR-1100` and `ERROR-1096`).
 
 ## Phase 4 & 4A client - Visibility, ERROR-1096 Q2b, refusal handling & ORG-tier LAN check - 2026-12-03
 
