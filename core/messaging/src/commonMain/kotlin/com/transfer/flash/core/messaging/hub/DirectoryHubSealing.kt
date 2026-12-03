@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.StateFlow
  * because the directory (the hub) is contradicting what the phone saw with its own eyes.
  *
  * @param lookup the directory entry of a device (cached by the caller).
+ * @param refresh targeted single-peer refresh invoked before reporting [HubSealingStatus.KEY_CHANGED] (D2a) or on an
+ *   envelope open failure (D2b). Defaults to [lookup] for legacy callers without targeted refresh wiring.
  */
 @FlashInternalApi
 public class DirectoryHubSealing(
@@ -44,6 +46,7 @@ public class DirectoryHubSealing(
     private val pins: HubSealingPins? = null,
     private val pairedIdentityFingerprint: (deviceId: String) -> String? = { null },
     private val lookup: suspend (deviceId: String) -> EnterpriseDirectoryMember?,
+    private val refresh: suspend (deviceId: String) -> EnterpriseDirectoryMember? = lookup,
 ) : HubSealingPort {
 
     private fun verifiedSealingKey(deviceId: String, member: EnterpriseDirectoryMember?, identity: ByteArray?): ByteArray? {
@@ -72,12 +75,34 @@ public class DirectoryHubSealing(
         return if (hasPendingKeyChange(deviceId)) HubSealingStatus.KEY_CHANGED else HubSealingStatus.NOT_PUBLISHED
     }
 
-    override suspend fun statusFor(recipientDeviceId: String): HubSealingStatus {
-        val member = lookup(recipientDeviceId)
-        val identity = member?.identityKey()
-        if (identityMismatch(recipientDeviceId, identity)) return HubSealingStatus.IDENTITY_MISMATCH
-        return sealingStatus(recipientDeviceId, verifiedSealingKey(recipientDeviceId, member, identity))
+    private suspend fun isSuspectedKeyChange(deviceId: String, key: ByteArray?): Boolean {
+        val pinStore = pins ?: return false
+        if (key != null) {
+            val current = pinStore.pinOf(deviceId)
+            return current != null && current.pinned != HubSealingFingerprint.of(key)
+        }
+        return pinStore.isBlocked(deviceId)
     }
+
+    private suspend fun resolveStatusAndKey(deviceId: String): Pair<HubSealingStatus, ByteArray?> {
+        val member = lookup(deviceId)
+        val identity = member?.identityKey()
+        if (identityMismatch(deviceId, identity)) return HubSealingStatus.IDENTITY_MISMATCH to null
+        val key = verifiedSealingKey(deviceId, member, identity)
+        if (isSuspectedKeyChange(deviceId, key)) {
+            // D2(a): before reporting KEY_CHANGED, perform one targeted refresh and re-evaluate so a stale
+            // cached directory row never masquerades as a key change, and seal() uses the refreshed key.
+            val refreshedMember = refresh(deviceId)
+            val refreshedIdentity = refreshedMember?.identityKey()
+            if (identityMismatch(deviceId, refreshedIdentity)) return HubSealingStatus.IDENTITY_MISMATCH to null
+            val refreshedKey = verifiedSealingKey(deviceId, refreshedMember, refreshedIdentity)
+            return sealingStatus(deviceId, refreshedKey) to refreshedKey
+        }
+        return sealingStatus(deviceId, key) to key
+    }
+
+    override suspend fun statusFor(recipientDeviceId: String): HubSealingStatus =
+        resolveStatusAndKey(recipientDeviceId).first
 
     override val pendingKeyChanges: StateFlow<Map<String, HubSealingPin>>
         get() = pins?.blocked ?: super.pendingKeyChanges
@@ -90,11 +115,8 @@ public class DirectoryHubSealing(
         pins?.confirm(recipientDeviceId, expectedFingerprint) == true
 
     override suspend fun seal(recipientDeviceId: String, msgId: String, sentAt: Long, innerType: String, body: String): String? {
-        val member = lookup(recipientDeviceId)
-        val identity = member?.identityKey()
-        if (identityMismatch(recipientDeviceId, identity)) return null
-        val recipient = verifiedSealingKey(recipientDeviceId, member, identity) ?: return null
-        if (sealingStatus(recipientDeviceId, recipient) != HubSealingStatus.AVAILABLE) return null
+        val (status, recipient) = resolveStatusAndKey(recipientDeviceId)
+        if (status != HubSealingStatus.AVAILABLE || recipient == null) return null
         // A published key can be unusable even though its binding signature verifies (the signature covers the
         // bytes, it does not validate them as a P-256 point), so this null means "cannot seal now" and the bridge
         // keeps the message queued rather than sending it readable (F65 of the 2026-10-22 review).
@@ -103,8 +125,18 @@ public class DirectoryHubSealing(
 
     override suspend fun open(senderDeviceId: String, msgId: String, sentAt: Long, payload: String): UnsealedPayload? {
         val key = ownKey() ?: return null
-        val sender = identityPublicKeyEncoded(senderDeviceId) ?: return null
-        return HubSealing.open(key, sender, senderDeviceId, localDeviceId, msgId, sentAt, payload)
+        val sender = identityPublicKeyEncoded(senderDeviceId)
+        if (sender != null) {
+            val opened = HubSealing.open(key, sender, senderDeviceId, localDeviceId, msgId, sentAt, payload)
+            if (opened != null) return opened
+        }
+        // D2(b): open failed (missing or stale sender identity). Trigger one targeted refresh (rate-limited by
+        // D1's per-id interval) and retry once if a different verified identity arrived.
+        val refreshedMember = refresh(senderDeviceId)
+        val refreshedSender = refreshedMember?.identityKey()?.takeUnless { identityMismatch(senderDeviceId, it) }
+            ?: return null
+        if (sender != null && refreshedSender.contentEquals(sender)) return null
+        return HubSealing.open(key, refreshedSender, senderDeviceId, localDeviceId, msgId, sentAt, payload)
     }
 
     override suspend fun openFailureMayClear(senderDeviceId: String): Boolean =

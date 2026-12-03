@@ -229,6 +229,7 @@ public class HubChatBridge(
         standing(deviceId) == HubPeerStanding.MEMBER || isPaired(deviceId)
     },
     private val groupE2eeMode: () -> String = { GROUP_E2EE_MODE_REQUIRED },
+    private val refreshPeer: (suspend (String) -> Unit)? = null,
 ) {
     private val seenLock = Mutex()
     // Keyed by (sender, id): ids are chosen by the sender, so two senders may use the same one (ERROR-396, REV-08 on the hub side).
@@ -269,6 +270,15 @@ public class HubChatBridge(
 
     // Last 1:1 carry refusal reason emitted per peer, so retry loops do not repeat identical hub.carry probes.
     private val lastCarryRefusalReason = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    private data class PeerWaitState(
+        val reason: String,
+        val sinceMs: Long,
+        val refreshed: Boolean = false,
+    )
+
+    private val waitStateLock = Mutex()
+    private var peerWaitStates: Map<String, PeerWaitState> = emptyMap()
 
     private val _groupE2eeStates = MutableStateFlow<Map<String, GroupE2eeGroupState>>(emptyMap())
     /** Per groupId: live E2EE status and compatibility/blocking state for UI and fail-closed controls (HR10). */
@@ -327,12 +337,68 @@ public class HubChatBridge(
     }
 
     private suspend fun carrySignalRefusalReason(recipientDeviceId: String): String? {
-        if (!port.usable) return "NOT_USABLE"
+        if (!port.usable) return NOT_USABLE_REASON
         return when (standing(recipientDeviceId)) {
             HubPeerStanding.MEMBER -> null
             HubPeerStanding.UNKNOWN -> "STANDING_UNKNOWN"
             HubPeerStanding.UNAVAILABLE -> "STANDING_UNAVAILABLE"
         }
+    }
+
+    private suspend fun noteWaitAndCheckStale(
+        recipientDeviceId: String,
+        reason: String,
+        queuedForMs: Long = 0L,
+    ): Boolean {
+        val now = timeSource.nowMs()
+        if (reason == NOT_USABLE_REASON) {
+            waitStateLock.withLock {
+                val prev = peerWaitStates[recipientDeviceId]
+                if (prev == null || prev.reason != reason || now < prev.sinceMs) {
+                    peerWaitStates = peerWaitStates + (recipientDeviceId to PeerWaitState(reason, now, refreshed = false))
+                }
+            }
+            return false
+        }
+        return waitStateLock.withLock {
+            val prev = peerWaitStates[recipientDeviceId]
+            if (prev == null || prev.reason != reason || now < prev.sinceMs) {
+                val refreshNow = queuedForMs > STALE_WAIT_REFRESH_MS
+                peerWaitStates = peerWaitStates + (recipientDeviceId to PeerWaitState(reason, now, refreshed = refreshNow))
+                refreshNow
+            } else if (!prev.refreshed && (now - prev.sinceMs > STALE_WAIT_REFRESH_MS || queuedForMs > STALE_WAIT_REFRESH_MS)) {
+                peerWaitStates = peerWaitStates + (recipientDeviceId to prev.copy(refreshed = true))
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private suspend fun clearStaleWait(recipientDeviceId: String) {
+        waitStateLock.withLock {
+            if (recipientDeviceId in peerWaitStates) {
+                peerWaitStates = peerWaitStates - recipientDeviceId
+            }
+        }
+    }
+
+    /**
+     * D2(e): triggers one targeted peer refresh when a queued 1:1 send to [recipientDeviceId] has waited longer than
+     * [STALE_WAIT_REFRESH_MS] (2 minutes) with an unchanged refusal reason (for example after process restart where
+     * [queuedForMs] exceeds 2 minutes before the first local [canCarry] tick). Respects D1's per-id interval.
+     */
+    public suspend fun refreshIfWaitStale(recipientDeviceId: String, queuedForMs: Long): Boolean {
+        if (queuedForMs <= STALE_WAIT_REFRESH_MS || !port.usable || refreshPeer == null) return false
+        val shouldRefresh = waitStateLock.withLock {
+            val prev = peerWaitStates[recipientDeviceId] ?: return@withLock false
+            if (prev.reason == NOT_USABLE_REASON || prev.refreshed) return@withLock false
+            peerWaitStates = peerWaitStates + (recipientDeviceId to prev.copy(refreshed = true))
+            true
+        }
+        if (!shouldRefresh) return false
+        refreshPeer.invoke(recipientDeviceId)
+        return true
     }
 
     /** The user confirmed the new key of [recipientDeviceId]. True when a change was waiting; the hold is lifted at once. */
@@ -341,6 +407,7 @@ public class HubChatBridge(
         if (confirmed) {
             setWaiting(recipientDeviceId, null)
             clearCarryRefusal(recipientDeviceId)
+            clearStaleWait(recipientDeviceId)
         }
         return confirmed
     }
@@ -349,6 +416,35 @@ public class HubChatBridge(
 
     /** True once the hub has taken [messageId] (delivered or held): the sender then waits instead of resending quickly. */
     public suspend fun isHubAccepted(messageId: String): Boolean = acceptedLock.withLock { messageId in accepted }
+
+    private suspend fun evaluateDirectCarry(recipientDeviceId: String): Pair<Boolean, String?> {
+        val signalRefusal = carrySignalRefusalReason(recipientDeviceId)
+        if (signalRefusal != null) return false to signalRefusal
+        val status = if (sealing == null) HubSealingStatus.NOT_PUBLISHED else sealing.statusFor(recipientDeviceId)
+        return when {
+            status == HubSealingStatus.KEY_CHANGED -> {
+                setWaiting(recipientDeviceId, HubWaitReason.KEY_CHANGED)
+                false to HubWaitReason.KEY_CHANGED.name
+            }
+            status == HubSealingStatus.IDENTITY_MISMATCH -> {
+                setWaiting(recipientDeviceId, HubWaitReason.IDENTITY_MISMATCH)
+                false to HubWaitReason.IDENTITY_MISMATCH.name
+            }
+            status == HubSealingStatus.AVAILABLE -> {
+                setWaiting(recipientDeviceId, null)
+                true to null
+            }
+            contentViaHub() -> {
+                setWaiting(recipientDeviceId, null)
+                true to null
+            }
+            else -> {
+                val waitReason = if (sealing != null) HubWaitReason.NEEDS_UPDATE else HubWaitReason.SWITCHED_OFF
+                setWaiting(recipientDeviceId, waitReason)
+                false to waitReason.name
+            }
+        }
+    }
 
     /**
      * True when the hub may carry content to [recipientDeviceId] right now: the relay is usable, the directory says the
@@ -359,47 +455,60 @@ public class HubChatBridge(
      * [waiting] so the chat can say so.
      */
     public suspend fun canCarry(recipientDeviceId: String, group: Boolean = false): Boolean {
-        if (group) {
-            if (!canSignal(recipientDeviceId)) return false
-            if (groupE2eeMode() == GROUP_E2EE_MODE_HUB_INSPECTABLE) {
-                setWaiting(recipientDeviceId, null)
+        if (!group) {
+            val (initialAllowed, initialReason) = evaluateDirectCarry(recipientDeviceId)
+            if (initialAllowed) {
+                clearCarryRefusal(recipientDeviceId)
+                clearStaleWait(recipientDeviceId)
                 return true
             }
-        } else {
-            val signalRefusal = carrySignalRefusalReason(recipientDeviceId)
-            if (signalRefusal != null) {
-                recordCarryRefusal(recipientDeviceId, signalRefusal)
+            val reason = initialReason!!
+            if (refreshPeer != null && noteWaitAndCheckStale(recipientDeviceId, reason)) {
+                refreshPeer.invoke(recipientDeviceId)
+                val (retriedAllowed, retriedReason) = evaluateDirectCarry(recipientDeviceId)
+                if (retriedAllowed) {
+                    clearCarryRefusal(recipientDeviceId)
+                    clearStaleWait(recipientDeviceId)
+                    return true
+                }
+                val finalReason = retriedReason!!
+                if (finalReason != reason) {
+                    noteWaitAndCheckStale(recipientDeviceId, finalReason)
+                }
+                recordCarryRefusal(recipientDeviceId, finalReason)
                 return false
             }
+            recordCarryRefusal(recipientDeviceId, reason)
+            return false
         }
-        val legacyGroupPlain = group && groupE2ee == null
+        if (!canSignal(recipientDeviceId)) return false
+        if (groupE2eeMode() == GROUP_E2EE_MODE_HUB_INSPECTABLE) {
+            setWaiting(recipientDeviceId, null)
+            return true
+        }
+        val legacyGroupPlain = groupE2ee == null
         val status = if (legacyGroupPlain || sealing == null) HubSealingStatus.NOT_PUBLISHED else sealing.statusFor(recipientDeviceId)
         return when {
             status == HubSealingStatus.KEY_CHANGED -> {
                 setWaiting(recipientDeviceId, HubWaitReason.KEY_CHANGED)
-                if (!group) recordCarryRefusal(recipientDeviceId, HubWaitReason.KEY_CHANGED.name)
                 false
             }
             status == HubSealingStatus.IDENTITY_MISMATCH -> {
                 setWaiting(recipientDeviceId, HubWaitReason.IDENTITY_MISMATCH)
-                if (!group) recordCarryRefusal(recipientDeviceId, HubWaitReason.IDENTITY_MISMATCH.name)
                 false
             }
             status == HubSealingStatus.AVAILABLE -> {
                 setWaiting(recipientDeviceId, null)
-                if (!group) clearCarryRefusal(recipientDeviceId)
                 true
             }
-            (!group || legacyGroupPlain) && contentViaHub() -> {
+            legacyGroupPlain && contentViaHub() -> {
                 setWaiting(recipientDeviceId, null)
-                if (!group) clearCarryRefusal(recipientDeviceId)
                 true
             }
             else -> {
                 if (!legacyGroupPlain) {
                     val waitReason = if (sealing != null) HubWaitReason.NEEDS_UPDATE else HubWaitReason.SWITCHED_OFF
                     setWaiting(recipientDeviceId, waitReason)
-                    if (!group) recordCarryRefusal(recipientDeviceId, waitReason.name)
                 }
                 false
             }
@@ -664,6 +773,9 @@ public class HubChatBridge(
                 sealed = true
                 val opened = sealing?.open(d.from, d.id, d.sentAt, d.payload)
                 if (opened == null) {
+                    // D2(b): open failed (missing or stale sender identity/sealing state); trigger one targeted
+                    // refresh (rate-limited by D1's per-id interval) before deciding whether to retry or reject.
+                    refreshPeer?.invoke(d.from)
                     // A sender the directory cannot be asked about right now is not a forgery: keep it for the next delivery.
                     if (sealing != null && (standing(d.from) == HubPeerStanding.UNAVAILABLE || sealing.openFailureMayClear(d.from))) {
                         return HubInboundOutcome.RETRY_LATER
@@ -858,6 +970,11 @@ public class HubChatBridge(
 
         public const val GROUP_E2EE_MODE_REQUIRED: String = "E2EE_REQUIRED"
         public const val GROUP_E2EE_MODE_HUB_INSPECTABLE: String = "HUB_INSPECTABLE"
+
+        /** D2(e): minimum unchanged wait duration before triggering one targeted peer refresh on retry. */
+        public const val STALE_WAIT_REFRESH_MS: Long = 2L * 60L * 1000L
+
+        private const val NOT_USABLE_REASON: String = "NOT_USABLE"
     }
 }
 

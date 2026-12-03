@@ -688,6 +688,7 @@ public class RealFlashChatRepository(
                 }
             },
             groupE2eeMode = groupE2eeMode,
+            refreshPeer = hubPeers?.let { peers -> { id -> peers.refresh(id) } },
         )
     }
 
@@ -7274,6 +7275,8 @@ public class RealFlashChatRepository(
                 // [onInboundWireFrame]), which makes the reschedule below double as the resend
                 // timer for a frame that was written but never arrived.
                 messageDao.updateStatusIfUnacknowledged(item.localId, "SENT")
+            } else {
+                hubBridge?.refreshIfWaitStale(message.conversationId, queuedForMs)
             }
             // Both outcomes re-arm on the same ladder (#21): a refused send backs off instead of
             // hammering the peer on every pass, and an accepted-but-unacknowledged send resends on

@@ -344,17 +344,27 @@ public class EnterpriseHub(
      */
     private suspend fun pollHubPresence() {
         var consecutiveFailures = 0
+        var lastReadOnlineIds: Set<String>? = null
         val failureLimit = maxConsecutivePresenceFailures.coerceAtLeast(1)
         while (currentCoroutineContext().isActive) {
             val credentials = trustStore.credentials.value
             if (credentials == null) {
                 consecutiveFailures = 0
+                lastReadOnlineIds = null
                 if (hubOnline.value.isNotEmpty()) hubOnline.value = emptySet()
             } else {
                 val ids = hubOnlineDeviceIds(directory, credentials.hubUrl)
                 if (ids != null) {
                     consecutiveFailures = 0
+                    val previousRead = lastReadOnlineIds
+                    lastReadOnlineIds = ids
                     if (ids != hubOnline.value) hubOnline.value = ids
+                    if (previousRead != null && ids != previousRead) {
+                        val changedIds = (ids - previousRead) + (previousRead - ids)
+                        for (id in changedIds) {
+                            if (peers.isCached(id)) peers.refresh(id)
+                        }
+                    }
                 } else {
                     consecutiveFailures++
                     if (consecutiveFailures >= failureLimit && hubOnline.value.isNotEmpty()) {
@@ -570,6 +580,16 @@ public class EnterpriseHub(
         session.invalidate()
         peers.invalidate()
         return cleared.isSuccess
+    }
+
+    /**
+     * D2(d): refreshes [peers] when an [OrgDirectorySync] batch reports a changed key fingerprint, department,
+     * status, or statement serial for a colleague.
+     */
+    public suspend fun onDirectoryMemberChanged(change: DirectoryMemberChange) {
+        if (change.shouldRefreshPeerCache) {
+            peers.refresh(change.deviceId)
+        }
     }
 
     /**

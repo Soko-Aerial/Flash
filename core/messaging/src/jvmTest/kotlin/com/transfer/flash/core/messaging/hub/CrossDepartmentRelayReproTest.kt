@@ -224,6 +224,7 @@ class CrossDepartmentRelayReproTest {
             ownKey = { device.sealingKey },
             pins = pins,
             lookup = { id -> peers.lookup(id) },
+            refresh = { id -> peers.refresh(id) },
         )
         val bridge = HubChatBridge(
             localDeviceId = device.id,
@@ -233,6 +234,7 @@ class CrossDepartmentRelayReproTest {
             sealing = sealing,
             standing = { id -> peers.standing(id) },
             isPaired = isPaired,
+            refreshPeer = { id -> peers.refresh(id) },
         )
         return NodeHarness(
             device = device,
@@ -323,6 +325,55 @@ class CrossDepartmentRelayReproTest {
         assertEquals(lookupsBefore + 1, serverDir.lookupPersonCalls)
         assertEquals(HubSealingStatus.KEY_CHANGED, d.sealing.statusFor(phone.id))
         assertEquals(HubWaitReason.KEY_CHANGED, d.bridge.waiting.value[phone.id])
+    }
+
+    @Test
+    fun r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes() = runTest {
+        var now = 1_700_000_000_000L
+        val desktop = DeviceState("desktop-d", "dept-a")
+        val phone = DeviceState("phone-p", "dept-a")
+        val serverDir = ScriptedOrgDirectory(mutableMapOf(desktop.id to desktop, phone.id to phone))
+
+        val d = buildNode(desktop, serverDir, nowMs = { now })
+        val p = buildNode(phone, serverDir, nowMs = { now })
+
+        // D caches P in dept-a with K1 (standing check before first send, no pin recorded yet).
+        assertEquals(HubPeerStanding.MEMBER, d.peers.standing(phone.id))
+        assertEquals("dept-a", d.peers.lookup(phone.id)?.department)
+
+        // Within 1 minute (< 10m TTL), P leaves and re-enrols into dept-b with K2.
+        now += 60_000L
+        val k2 = phone.reEnrollInto("dept-b")
+        val k2Fp = HubSealingFingerprint.of(k2.publicKeyEncoded)
+        val lookupsBefore = serverDir.lookupPersonCalls
+
+        // One targeted refresh (e.g. triggered by D2d sync/presence) fetches K2 via lookupPerson
+        // without waiting 10 minutes, and D's next send immediately seals to K2.
+        val refreshed = d.peers.refresh(phone.id)
+        assertEquals("dept-b", refreshed?.department)
+        assertEquals(lookupsBefore + 1, serverDir.lookupPersonCalls)
+        assertTrue(d.bridge.canCarry(phone.id))
+        assertTrue(
+            d.bridge.sendDirect(
+                phone.id,
+                "m-after-refresh",
+                now,
+                MessageWireFrame.TextMessage("m-after-refresh", phone.id, desktop.id, "Desktop", "hello in dept-b", now),
+            ),
+        )
+        assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id))
+
+        val wire = d.relay.sent.single()
+        assertEquals(HubSealing.ENVELOPE_TYPE, wire.type)
+        assertEquals(
+            HubInboundOutcome.STORED,
+            p.bridge.handleInbound(HubInbound(desktop.id, wire.id, wire.type, wire.sentAt, wire.payload), p.sink),
+        )
+        assertEquals(1, p.sink.direct.size)
+        assertEquals(
+            "hello in dept-b",
+            (p.sink.direct.single().first as MessageWireFrame.TextMessage).text,
+        )
     }
 
     @Test

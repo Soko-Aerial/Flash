@@ -5,6 +5,7 @@ package com.transfer.flash.core.enterprise
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.core.common.time.SystemTimeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -40,11 +41,13 @@ public class HubPeerDirectory(
     private val ttlMs: Long = DEFAULT_TTL_MS,
     private val minRefreshMs: Long = DEFAULT_MIN_REFRESH_MS,
     private val departmentId: (() -> String?)? = null,
+    private val minPeerRefreshMs: Long = DEFAULT_MIN_PEER_REFRESH_MS,
 ) {
     private val lock = Mutex()
     private var members: Map<String, EnterpriseDirectoryMember> = emptyMap()
     private var loadedAtMs: Long = Long.MIN_VALUE
     private var lastAttemptMs: Long = Long.MIN_VALUE
+    private var lastPeerRefreshMs: Map<String, Long> = emptyMap()
 
     /** The member entry for [deviceId], reading the directory when the cache is stale or does not know the id. */
     public suspend fun lookup(deviceId: String): EnterpriseDirectoryMember? = lock.withLock {
@@ -66,11 +69,89 @@ public class HubPeerDirectory(
         return if (loadedAtMs == Long.MIN_VALUE) HubPeerStanding.UNAVAILABLE else HubPeerStanding.UNKNOWN
     }
 
+    /** True when the directory currently holds a cached row for [deviceId]. */
+    public suspend fun isCached(deviceId: String): Boolean = lock.withLock { deviceId in members }
+
+    /**
+     * Targeted refresh for a single [deviceId] (D1), bypassing the global [ttlMs] cache while enforcing a per-id
+     * minimum interval ([minPeerRefreshMs]) so loops or repeated failures cannot hammer the Hub.
+     *
+     * Never calls [lookup] and never holds [lock] across network I/O. Replaces or removes only [deviceId]'s cached
+     * row (never the whole cache). On lookup failure (including non-cancellation exceptions), keeps the existing
+     * cached row and returns it without throwing. On a confirmed null result (peer removed or hidden), removes only
+     * [deviceId] from the cache so [standing] reports [HubPeerStanding.UNKNOWN].
+     */
+    public suspend fun refresh(deviceId: String): EnterpriseDirectoryMember? {
+        if (deviceId.isBlank()) return null
+        val url: String
+        val existing: EnterpriseDirectoryMember?
+        lock.withLock {
+            existing = members[deviceId]
+            val now = clock()
+            val last = lastPeerRefreshMs[deviceId]
+            if (last != null && now - last in 0 until minPeerRefreshMs) {
+                return existing
+            }
+            val currentUrl = hubUrl() ?: return existing
+            lastPeerRefreshMs = lastPeerRefreshMs + (deviceId to now)
+            url = currentUrl
+        }
+
+        val privacy = directory as? DirectoryPrivacyApi
+        if (privacy == null) {
+            return refreshViaDepartmentListing(url, deviceId, existing)
+        }
+
+        val result = try {
+            privacy.lookupPerson(url, deviceId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return existing
+        }
+
+        return when (result) {
+            is FlashResult.Success -> {
+                val hit = result.value
+                lock.withLock {
+                    members = if (hit != null) members + (deviceId to hit) else members - deviceId
+                    if (loadedAtMs == Long.MIN_VALUE) loadedAtMs = clock()
+                    hit
+                }
+            }
+            is FlashResult.Failure -> existing
+        }
+    }
+
+    private suspend fun refreshViaDepartmentListing(
+        url: String,
+        deviceId: String,
+        existing: EnterpriseDirectoryMember?,
+    ): EnterpriseDirectoryMember? {
+        val dept = departmentId?.invoke()?.trim()
+        if (dept != null && dept.isEmpty()) return existing
+        val result = try {
+            directory.fetchDepartmentMembers(url, dept.orEmpty())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return existing
+        }
+        if (result !is FlashResult.Success) return existing
+        val hit = result.value.firstOrNull { it.deviceId == deviceId }
+        return lock.withLock {
+            members = if (hit != null) members + (deviceId to hit) else members - deviceId
+            if (loadedAtMs == Long.MIN_VALUE) loadedAtMs = clock()
+            hit
+        }
+    }
+
     /** Drops the cache (after enrol, unenrol or a revocation) so the next lookup reads the directory again. */
     public suspend fun invalidate(): Unit = lock.withLock {
         members = emptyMap()
         loadedAtMs = Long.MIN_VALUE
         lastAttemptMs = Long.MIN_VALUE
+        lastPeerRefreshMs = emptyMap()
     }
 
     private suspend fun refreshLocked(now: Long) {
@@ -110,6 +191,7 @@ public class HubPeerDirectory(
         val result = privacy.lookupPerson(url, deviceId)
         val hit = (result as? FlashResult.Success)?.value
         if (hit != null) {
+            lastPeerRefreshMs = lastPeerRefreshMs + (deviceId to clock())
             members = members + (deviceId to hit)
             return hit
         }
@@ -119,5 +201,6 @@ public class HubPeerDirectory(
     public companion object {
         public const val DEFAULT_TTL_MS: Long = 10L * 60L * 1000L
         public const val DEFAULT_MIN_REFRESH_MS: Long = 30L * 1000L
+        public const val DEFAULT_MIN_PEER_REFRESH_MS: Long = 10L * 1000L
     }
 }
