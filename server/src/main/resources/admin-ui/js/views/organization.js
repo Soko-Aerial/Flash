@@ -5,16 +5,41 @@ import { h, mount } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../app.js';
 import { formatNumber, shortId, slugify } from '../format.js';
-import { pageHeader, button, badge, banner, emptyState, textInput, selectInput, field, withBusy, timeEl, tabs, skeleton, errorState, mono, dl } from '../ui/widgets.js';
+import { pageHeader, button, badge, banner, emptyState, textInput, selectInput, switchInput, field, withBusy, timeEl, tabs, skeleton, errorState, mono, dl } from '../ui/widgets.js';
 import { createTable } from '../ui/table.js';
 import { openDialog, openDrawer, confirmDialog } from '../ui/dialog.js';
 import { toast, toastError } from '../ui/toast.js';
 import { setActiveTable } from '../shortcuts.js';
 import { devicePicker, loadDeviceNames, deviceLabel } from './devicepicker.js';
 import { moveDevice, statusBadge } from './devices.js';
-import { isOrgAdmin } from '../state.js';
+import { isOrgAdmin, session } from '../state.js';
 import { icon } from '../icons.js';
 import { iconButton } from '../ui/widgets.js';
+
+/** True when the console user may view/toggle cross-department contact for [dept] (hidden departments only). */
+export function canEditDepartmentExternalContact(dept, orgAdmin = isOrgAdmin(), headDepartments = session.departments) {
+  if (!dept || !dept.hidden) return false;
+  if (orgAdmin) return true;
+  return Array.isArray(headDepartments) && headDepartments.some((d) => d && d.id === dept.id);
+}
+
+/** Builds the hidden-department external-contact switch and help text using textContent only. */
+export function renderDepartmentExternalContactControl(
+  dept,
+  { orgAdmin = isOrgAdmin(), headDepartments = session.departments, onToggle } = {},
+) {
+  if (!canEditDepartmentExternalContact(dept, orgAdmin, headDepartments)) return null;
+  const sw = switchInput({
+    label: t('org.dept.externalContact'),
+    checked: !!dept.externalContact,
+    on: {
+      change: (ev) => {
+        if (onToggle) onToggle(!!ev.target.checked, ev.target);
+      },
+    },
+  });
+  return h('div', { class: 'field' }, sw, h('p', { class: 'hint', text: t('org.dept.externalContact.help') }));
+}
 
 function joinModeBadge(mode) {
   return badge(t('org.join.' + mode), mode === 'OPEN_IN_SCOPE' ? 'ok' : mode === 'ADMIN_ONLY' ? 'neutral' : 'accent');
@@ -146,8 +171,28 @@ export function mountOrganization(container, ctx) {
           ),
         )
       : h('p', { class: 'muted small', text: t('org.dept.details.noGroups') });
+    const extMessage = h('div', { 'aria-live': 'polite' });
+    const extControl = renderDepartmentExternalContactControl(dept, {
+      onToggle: async (next, input) => {
+        input.disabled = true;
+        mount(extMessage);
+        try {
+          const updated = await api.put('/departments/' + encodeURIComponent(dept.id), { externalContact: next });
+          dept.externalContact = !!(updated && updated.externalContact);
+          const row = departments.find((x) => x.id === dept.id);
+          if (row) row.externalContact = dept.externalContact;
+          input.checked = dept.externalContact;
+          toast(t('org.dept.externalContact.saved'), { kind: 'success' });
+        } catch (e) {
+          input.checked = !next;
+          mount(extMessage, banner({ tone: 'bad', text: (e && e.message) || t('error.generic') }));
+        } finally {
+          input.disabled = false;
+        }
+      },
+    });
     const membersHost = h('div', { 'aria-live': 'polite' }, skeleton('table', 3));
-    mount(body, summary, h('h3', { class: 'subhead', text: t('org.dept.admins') }), admins, h('h3', { class: 'subhead', text: t('org.dept.members') }), membersHost, h('h3', { class: 'subhead', text: t('org.dept.details.groups') }), groupList);
+    mount(body, summary, extControl, extMessage, h('h3', { class: 'subhead', text: t('org.dept.admins') }), admins, h('h3', { class: 'subhead', text: t('org.dept.members') }), membersHost, h('h3', { class: 'subhead', text: t('org.dept.details.groups') }), groupList);
 
     api
       .get('/devices', { query: { department: dept.id, limit: 500 } })
@@ -181,6 +226,12 @@ export function mountOrganization(container, ctx) {
     if (dept && dept.hidden) hiddenBox.checked = true;
     const hiddenField = field({ label: t('org.dept.hidden'), control: hiddenBox, hint: t('org.dept.hidden.help') });
     hiddenField.el.appendChild(h('p', { class: 'muted small', text: t('org.dept.hidden.note') }));
+    const extSwitch = switchInput({ label: t('org.dept.externalContact'), checked: !!(dept && dept.externalContact) });
+    const extInput = extSwitch.querySelector('input');
+    const extWrap = h('div', { class: 'field', hidden: !hiddenBox.checked }, extSwitch, h('p', { class: 'hint', text: t('org.dept.externalContact.help') }));
+    hiddenBox.addEventListener('change', () => {
+      extWrap.hidden = !hiddenBox.checked;
+    });
     let admins = dept ? [...dept.adminDeviceIds] : [];
     const adminHost = h('div');
     const draw = () => mount(adminHost, deviceChips(admins, names, (id) => { admins = admins.filter((x) => x !== id); draw(); }, t('org.dept.admins')));
@@ -266,7 +317,7 @@ export function mountOrganization(container, ctx) {
     const del = !isNew ? button({ label: t('org.dept.delete'), icon: 'trash', variant: 'danger', on: { click: () => deleteDepartment(dept, dlg) } }) : null;
     const dlg = openDialog({
       title: isNew ? t('org.dept.create') : t('org.dept.edit', { name: dept.name }),
-      body: [nf.el, hiddenField.el, h('h3', { class: 'subhead', text: t('org.dept.admins') }), h('p', { class: 'muted small', text: t('org.dept.admins.hint') }), adminHost, picker.el, ...memberSection, message],
+      body: [nf.el, hiddenField.el, extWrap, h('h3', { class: 'subhead', text: t('org.dept.admins') }), h('p', { class: 'muted small', text: t('org.dept.admins.hint') }), adminHost, picker.el, ...memberSection, message],
       actions: [del, button({ label: t('common.cancel'), variant: 'ghost', on: { click: () => dlg.close() } }), save],
     });
     save.addEventListener('click', () =>
@@ -281,10 +332,11 @@ export function mountOrganization(container, ctx) {
         const proceed = !hiddenChanged || (await confirmDialog({ title: t('org.dept.hidden.confirm.title'), message: t('org.dept.hidden.confirm.text'), detail: t('org.dept.hidden.help'), confirmLabel: t('org.dept.hidden.confirm.ok'), danger: false }));
         if (!proceed) return undefined;
         try {
+          const wantExternal = !!extInput.checked;
           if (isNew) {
-            await createWithUniqueId((id) => api.post('/departments', { id, name: name.value.trim(), adminDeviceIds: admins, hidden: wantHidden }), name.value);
+            await createWithUniqueId((id) => api.post('/departments', { id, name: name.value.trim(), adminDeviceIds: admins, hidden: wantHidden, externalContact: wantExternal }), name.value);
           } else {
-            await api.put('/departments/' + encodeURIComponent(dept.id), { name: name.value.trim(), adminDeviceIds: admins, hidden: wantHidden });
+            await api.put('/departments/' + encodeURIComponent(dept.id), { name: name.value.trim(), adminDeviceIds: admins, hidden: wantHidden, externalContact: wantExternal });
           }
           dlg.close();
           toast(t(isNew ? 'org.dept.created' : 'org.dept.saved'), { kind: 'success' });

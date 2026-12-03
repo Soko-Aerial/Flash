@@ -36,7 +36,7 @@ private val CONSOLE = DirectoryActor.CONSOLE
 // ---------------------------------------------------------------------------------------------------------- directory
 
 private fun Department.toAdminDto(d: AdminApiDeps) =
-    AdminDepartmentDto(id, name, adminDeviceIds, d.directory.memberCount(id), d.directory.groupCount(id), hidden)
+    AdminDepartmentDto(id, name, adminDeviceIds, d.directory.memberCount(id), d.directory.groupCount(id), hidden, externalContact)
 
 private fun GroupCharter.toAdminDto(d: AdminApiDeps) = AdminGroupDto(
     id, name, departmentId, visibility.name, joinMode.name, adminDeviceIds, memberDeviceIds,
@@ -70,28 +70,60 @@ internal fun Route.adminDirectoryRoutes(d: AdminApiDeps) {
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val b = call.body<DepartmentBody>() ?: return@post
             call.guarded {
-                val created = if (b.hidden == null) {
+                val created = if (b.hidden == null && b.externalContact == null) {
                     d.directory.createDepartment(b.id.orEmpty(), b.name.orEmpty(), b.adminDeviceIds.orEmpty(), CONSOLE)
                 } else {
-                    d.directory.createDepartment(b.id.orEmpty(), b.name.orEmpty(), b.adminDeviceIds.orEmpty(), b.hidden, CONSOLE)
+                    d.directory.createDepartment(
+                        b.id.orEmpty(),
+                        b.name.orEmpty(),
+                        b.adminDeviceIds.orEmpty(),
+                        b.hidden ?: false,
+                        b.externalContact ?: false,
+                        CONSOLE,
+                    )
                 }
                 d.audit.log(session.username, "department.create", "department=${created.id}")
                 if (created.hidden) d.audit.log(session.username, "directory.department.hidden", "department=${created.id} hidden=true")
+                if (created.externalContact) {
+                    d.audit.log(
+                        session.username,
+                        "directory.department.external_contact",
+                        "department=${created.id} old=false new=true actor=${session.username}",
+                    )
+                }
                 call.respondJson(created.toAdminDto(d), HttpStatusCode.Created)
             }
         }
 
         put("/{id}") {
             val session = call.adminSession(d) ?: return@put
-            if (!call.requireOrg(d.scopeOf(session))) return@put
+            val scope = d.scopeOf(session)
             val id = call.parameters["id"].orEmpty()
             val b = call.body<DepartmentBody>() ?: return@put
+            val externalContactOnly = b.externalContact != null &&
+                b.name == null &&
+                b.adminDeviceIds == null &&
+                b.hidden == null
+            if (scope !is ConsoleScope.Org && (!externalContactOnly || !scope.allows(id))) {
+                return@put call.respondError(HttpStatusCode.Forbidden, HubErrorCodes.ERR_FORBIDDEN, MSG_FORBIDDEN)
+            }
             call.guarded {
-                val before = d.directory.getDepartment(id)?.hidden
-                val updated = d.directory.updateDepartment(id, b.name, b.adminDeviceIds, b.hidden, CONSOLE)
+                val before = d.directory.getDepartment(id)
+                val updated = if (scope is ConsoleScope.Org) {
+                    d.directory.updateDepartment(id, b.name, b.adminDeviceIds, b.hidden, b.externalContact, CONSOLE)
+                } else {
+                    d.directory.setDepartmentExternalContact(id, b.externalContact!!, CONSOLE)
+                }
                 d.audit.log(session.username, "department.update", "department=$id")
-                if (b.hidden != null && b.hidden != before) {
+                if (before != null && b.hidden != null && b.hidden != before.hidden) {
                     d.audit.log(session.username, "directory.department.hidden", "department=$id hidden=${updated.hidden}")
+                }
+                if (before != null && b.externalContact != null && updated.externalContact != before.externalContact) {
+                    d.audit.log(
+                        session.username,
+                        "directory.department.external_contact",
+                        "department=$id old=${before.externalContact} new=${updated.externalContact} actor=${session.username}",
+                    )
                 }
                 call.respondJson(updated.toAdminDto(d))
             }

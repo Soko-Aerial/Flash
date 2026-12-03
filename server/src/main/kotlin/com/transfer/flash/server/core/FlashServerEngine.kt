@@ -170,6 +170,7 @@ public class FlashServerEngine(
         mailboxTtlMs = { mailboxTtlMs },
         audit = auditLogger,
         groupE2eeMode = { com.transfer.flash.server.admin.effectiveGroupE2eeMode(adminAuthService, config) },
+        contactPolicy = directory.contactPolicy,
     )
 
     public val ttlSweeper: TtlSweeper? =
@@ -290,6 +291,7 @@ public class FlashServerEngine(
                 directory = directory,
                 principalResolver = resolver,
                 isOnline = connectionPool::isConnected,
+                contactPolicy = directory.contactPolicy,
             )
             val callIce = CallIceService(
                 stunUrls = config.stunUrls,

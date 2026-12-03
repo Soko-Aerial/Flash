@@ -375,10 +375,21 @@ class CrossDepartmentReEnrolmentReproTest {
         val desktop = newDevice(hub, "dev-desktop").enrolAndConnect(department = "dept-a")
         newDevice(hub, "dev-phone").enrolAndConnect(department = "dept-b")
 
-        // Today (F10, DirectoryRoutes.kt:211-255): lookup by known id from another department resolves a hidden member
-        // with HTTP 200 and blanked department/presence fields (and no keys, since PersonDto carries none).
+        // Phase 4A (D7): while dept-b is hidden and externalContact is false, lookup by known id returns 404 (null).
+        assertNull(
+            desktop.client.directory.lookupPerson(hub.url, "dev-phone").ok(),
+            "hidden closed department member is not resolvable from another department",
+        )
+        val bearer = assertNotNull(desktop.client.session.bearer(forceRefresh = true))
+        val closedLookup = http.get("${hub.url}${HubContract.PATH_DIRECTORY_PEOPLE}/dev-phone") {
+            header("Authorization", "Bearer $bearer")
+        }
+        assertEquals(404, closedLookup.status.value, closedLookup.bodyAsText())
+
+        // Once dept-b enables externalContact, lookup resolves with blanked department/presence fields.
+        dir.setDepartmentExternalContact("dept-b", true, DirectoryActor.CONSOLE)
         val lookup = desktop.client.directory.lookupPerson(hub.url, "dev-phone").ok()
-        assertNotNull(lookup, "today GET /api/v1/directory/people/{id} returns a member even for a hidden department")
+        assertNotNull(lookup, "once externalContact is enabled, lookup resolves the member")
         assertEquals("dev-phone", lookup.deviceId)
         assertEquals("Test dev-phone", lookup.friendlyName)
         assertEquals("", lookup.department, "departmentId is blanked for outsiders")
@@ -387,7 +398,6 @@ class CrossDepartmentReEnrolmentReproTest {
         assertNull(lookup.subjectPublicKey)
         assertNull(lookup.sealingPublicKey)
 
-        val bearer = assertNotNull(desktop.client.session.bearer(forceRefresh = true))
         val rawLookup = http.get("${hub.url}${HubContract.PATH_DIRECTORY_PEOPLE}/dev-phone") {
             header("Authorization", "Bearer $bearer")
         }

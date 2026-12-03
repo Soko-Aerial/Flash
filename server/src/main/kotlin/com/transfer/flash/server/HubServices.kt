@@ -297,6 +297,7 @@ class HubServices private constructor(
                 knownDevice = { deviceId ->
                     identities.device(deviceId)?.status == DeviceStatus.ACTIVE
                 },
+                mayContact = directory.contactPolicy::mayContact,
             )
 
             val stepUp = StepUpAuth(admins, identities, clock = clock)
@@ -317,6 +318,7 @@ class HubServices private constructor(
                 metrics = metrics,
                 secrets = dataSecrets,
                 enforceGroupMembership = true,
+                mayContact = directory.contactPolicy::mayContact,
             )
             // OPS-01: scrapes and the console overview read a short-lived snapshot, never the pool, on their own thread.
             val mailboxStatsView = com.transfer.flash.server.observability.CachedMailboxStats(mailbox, clock = clock)
@@ -470,6 +472,7 @@ class HubServices private constructor(
                         delegationChain = { delegations.current?.let { listOf(it) } ?: emptyList() },
                         offlineGraceDays = { admins.getSetting("offlineGraceDays")?.toIntOrNull() ?: 30 },
                         groupJoinLinks = joinLinks,
+                        contactPolicy = directory.contactPolicy,
                     )
                     sealingKeyRoutes(
                         identities = identities,

@@ -251,7 +251,7 @@ class DirectoryPrivacyTest {
         )
     }
 
-    // PRIV-U05: single lookup behaviour + rate limit shape.
+    // PRIV-U05 + Phase 4A (D7): single lookup refuses hidden closed departments with 404 (identical to missing) and resolves with blanked department once externalContact is true.
     @Test
     fun lookupByKnownIdFindsHiddenMembersWithBlankedDepartmentAnd404ForMissing() = testApplication {
         val w = World()
@@ -259,6 +259,9 @@ class DirectoryPrivacyTest {
         val alice = w.token("alice-01")
         w.dir.setDepartmentHidden("dept-b", true, DirectoryActor.CONSOLE)
         var r = client.getAs("/api/v1/directory/people/bob-01", alice)
+        assertEquals(HttpStatusCode.NotFound, r.status)
+        w.dir.setDepartmentExternalContact("dept-b", true, DirectoryActor.CONSOLE)
+        r = client.getAs("/api/v1/directory/people/bob-01", alice)
         assertEquals(HttpStatusCode.OK, r.status)
         val person = HubRestCodec.decode<PersonDto>(r.bodyAsText())
         assertEquals("bob-01", person.deviceId)
