@@ -9582,3 +9582,87 @@ Source: `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` §10 (`ADR-386`, `ERROR-1100`
 - **Pass:** Request is refused (`403 ERR_FORBIDDEN`); department B's setting is unchanged, and the audit log records no change.
 - **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D7 / Phase 4A.
 - **Status:** TODO.
+
+## 2026-12-03 — Name-change integration (NAME-01..10)
+
+Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). Device/manual acceptance tests for device rename propagation to Hub, directory, Admin Console, and colleagues across Android and Desktop, including offline queueing, admin lock/unlock, hostile input cleaning, and duplicate disambiguation.
+
+### NAME-01 — Enrolled Android rename reaches Hub console and People within 10 s
+
+- **Setup:** Enrolled Android phone A connected to Hub.
+- **Steps:** Settings -> rename device to `"Aurora"`.
+- **Pass:** Within 10 s Hub Admin Console Devices shows `"Aurora"`; People list shows `"Aurora"`; log records `PUT /api/v1/device/name` `200`.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, ADR-387, ERROR-1101.
+- **Status:** TODO.
+
+### NAME-02 — Colleague sees updated name across People, chat, and call screens
+
+- **Setup:** After `NAME-01`, enrolled phone B (colleague on the same Hub).
+- **Steps:** Open People and a chat/call screen with phone A on phone B.
+- **Pass:** Phone B shows `"Aurora"` after at most one sync interval; no screen shows the old name.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D8, ADR-387.
+- **Status:** TODO.
+
+### NAME-03 — Enrolled Desktop rename reaches Hub, phones, and LAN without restart
+
+- **Setup:** Enrolled Desktop and enrolled phones A and B on the same Hub and LAN.
+- **Steps:** Rename Desktop in Desktop Settings.
+- **Pass:** Hub, phone A, and phone B show the new name; Desktop's own hello and Nearby entry on LAN show it without restart.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D6, ADR-387.
+- **Status:** TODO.
+
+### NAME-04 — Offline rename queues persistently and flushes on reconnect
+
+- **Setup:** Enrolled phone A with Hub connection active.
+- **Steps:** Put phone A in airplane mode, rename device, then disable airplane mode to reconnect.
+- **Pass:** New name reaches the Hub after reconnect; no error toast is shown; Hub audit log records one `device.name.change`.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D7, ADR-387.
+- **Status:** TODO.
+
+### NAME-05 — Admin rename locks device name until admin unlocks
+
+- **Setup:** Enrolled phone A connected to Hub; admin signed into Hub Admin Console.
+- **Steps:** Admin renames A in the console; inspect A's Settings and attempt a self-rename on A; then admin clicks `"Unlock name"` and A renames again.
+- **Pass:** Hub, directory, and peers update; A shows `"Name set by your organisation"` and self-rename is refused (`409`) with that notice; after `"Unlock name"`, A can rename itself again.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D5, ADR-387.
+- **Status:** TODO.
+
+### NAME-06 — Paired-only (non-ORG) LAN rename updates both Android and Desktop
+
+- **Setup:** Paired-only (not enrolled in ORG) peers on LAN (Android and Desktop).
+- **Steps:** Peer renames on LAN, then starts a new session.
+- **Pass:** Paired peer's chat title, group member rows, notification, and call screen update at next session on BOTH Android and Desktop.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, Phase 4, ADR-387.
+- **Status:** TODO.
+
+### NAME-07 — Hostile rename input is sanitised and bounded without layout break
+
+- **Setup:** Enrolled device (Android or Desktop).
+- **Steps:** Rename to a hostile string containing control chars, RTL bidi override, 500 chars, and ZWJ emoji.
+- **Pass:** Stored and displayed name is cleaned by `HubNames.clean`, at most 128 Unicode code points, never blank, and causes no layout break.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D3, ADR-387.
+- **Status:** TODO.
+
+### NAME-08 — Identical peer names show 4-character disambiguator
+
+- **Setup:** Two distinct enrolled or paired devices with the same display name.
+- **Steps:** Open People, Nearby, and shared group-member lists.
+- **Pass:** Lists show the 4-character fingerprint disambiguator suffix (e.g. `"Sam (a1f3)"`) on both distinct entries, while unique names remain unsuffixed.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D8, ADR-387.
+- **Status:** TODO.
+
+### NAME-09 — New app against pre-change Hub degrades gracefully
+
+- **Setup:** Old Hub build (without `PUT /api/v1/device/name`, returning `404`/`405`) + new app build.
+- **Steps:** Rename the enrolled device locally in Settings and observe app logs.
+- **Pass:** Rename works locally; no error is shown to the user; no retry storm appears in the log.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, §5.3, D7.
+- **Status:** TODO.
+
+### NAME-10 — Rapid burst of 5 renames converges on last name without spam
+
+- **Setup:** Enrolled device connected to Hub.
+- **Steps:** Rename the device 5 times quickly in succession.
+- **Pass:** Hub ends with the 5th (last) name; peers converge on it; Hub log shows no more than a few `PUT /api/v1/device/name` calls.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D7, ADR-387.
+- **Status:** TODO.

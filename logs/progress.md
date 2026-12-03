@@ -1,5 +1,63 @@
 # Progress Log
 
+## Name-Change Integration — Phase 5 docs (pre-host-gate prep) - 2026-12-03
+
+Commits: pending commit on `swarm-name-docs-phase5-bb944aab` (after `e30ee7b3`)
+Commands run: None (Gradle builds and Gradle/Node test commands explicitly prohibited by user rule during this session)
+Results: Documentation and logs updated for `docs/plans/NAME-CHANGE-INTEGRATION.md` Phase 5 (`ADR-387`, `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md`, `CHANGELOG.md`, `logs/progress.md`, `logs/errors.md`).
+Acceptance:
+- A5.1 PARTIAL: `ADR-387` (`docs/decisions.md`), `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`), `CHANGELOG.md`, `logs/progress.md`, and `logs/errors.md` (`ERROR-1101`) updated; `logs/handoff.md` and `AGENTS.md` §29 intentionally deferred until `app`/`desktop` Phase 3–4 host wiring lands.
+- A5.2 DEFERRED: Final cross-module Gradle gate and `:app:lintDebug` deferred to host verification after `app`/`desktop` Phase 3–4 host wiring lands.
+Not verified: Runtime compilation/tests for Phases 1–4 and `NAME-01..10` physical-device checks.
+
+## Phase 4 (messaging core) - PeerNameDirectory, name refresher, disambiguator & inbound cleaning - 2026-12-03
+
+Commits: `e30ee7b3` (from `name-messaging-phase4` `f69f9f25`; `core/messaging/` only, 10 files)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #56; see #51 for file/test trace); runtime Gradle execution deferred.
+Acceptance:
+- A4.1 PENDING host wiring (`app`/`desktop` `getTrustedPeers()[...]` replacement pending `app`/`desktop` Phase 4 host slice).
+- A4.2 PASS (static inspection): `PeerNameDirectory` / `DefaultPeerNameDirectory` table-tested across all 6 D8 levels (`localAlias` > valid-lease `orgPeerResolver` > non-revoked `trustStore` > `sessionName` > `discoveredName` > `deviceId` via `nameOrId`) and Hub-vs-trust conflict (`PeerNameDirectoryTest`).
+- A4.3 / A4.4 PASS (static inspection, messaging core): `refreshPeerNameIfChanged` & `reconcilePeerNameFromDirectory` update trust store, direct conversation title, and legacy (`certSig == null`) group member rows once per real change, ignoring unchanged/whitespace/garbage inputs (`NameRefreshOnSessionTest`); desktop/Android host wiring pending.
+- A4.5 PASS (static inspection): `HubNames.clean` applied across `RealFlashChatRepository` (`TextMessage`, `TypingFrame`, `GroupWireFrame`, `onInboundAttachment`, `recordCallEvent`, `refreshHubGroupRosters`, `createHubGroup`, `directChatTitle`, `touchConversationInTransaction`, `upsertDirectConversation`), `HubFileMessages`, and `SignedGroups` (`NameRefreshOnSessionTest`).
+- A4.6 PASS (static inspection): `PeerNameDisambiguator` appends 4-char fingerprint (or `deviceId` tail) suffix in `HubFacade.people` and `RealFlashChatRepository.groupMembers` only for distinct-ID collisions (`NameDisambiguatorTest`).
+- A4.7 / A4.8 DEFERRED: Notification/shortcut host check and `:core:messaging:jvmTest` / `testAndroidHostTest` / `:ui:chat` runs deferred (`app`/`desktop` host wiring + Gradle prohibition).
+Triple check: pass1 mapped D8/A4.2–A4.6 to `PeerNameDirectory.kt`, `PeerNameRefresher.kt`, `PeerNameDisambiguator.kt`, `HubFacade.kt`, `RealFlashChatRepository.kt`, `HubFileMessages.kt`, `SignedGroups.kt`; pass2 covered 10 KB RTL/ZW garbage, revoked/untrusted guards, v2 `certSig != null` group protection, hidden-dept isolation in `HubFacade`, local-name collision exemption; pass3 `verifier` (#56) verified `explicitApi()`/`@FlashInternalApi`, zero-write comparisons, and `:core:hub-protocol` transitive visibility.
+Not verified: `app`/`desktop` host wiring + `tools\flash-gradle.cmd :core:messaging:jvmTest :core:messaging:testAndroidHostTest --no-daemon --max-workers=2`
+
+## Phase 3 (core) - Live device name provider & persistent queued hub rename - 2026-12-03
+
+Commits: `daafeec3` (from `name-enterprise-phase3` `b7820c67` / `e9c1a6e3`; `core/security/` and `core/enterprise/`, 18 files)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #56, after fixing `io.ktor.http.Headers` import in `EnterpriseHubNameTest.kt`; see #49); runtime Gradle execution deferred.
+Acceptance:
+- A3.1 PASS (static inspection): `EnterpriseHub`, `FlashRelayClient`, and `RelayIdentity` read `friendlyNameProvider: () -> String` with compat constructors and zero stale captured copies (`rg -n "friendlyName" core/enterprise`).
+- A3.2–A3.6 PASS (static inspection): `EnterpriseHubNameTest` covers online `PUT /api/v1/device/name`, offline persistence across `EnterpriseTrustStore` (`Memory`/`AndroidPreferences`/`JvmFile`, cleared on `clearCredentials()`), rapid double rename (`nameStateLock` + `nameSeq` guard), `409` / `MeDto.nameLocked` adoption via `onAdminLockedName` without ping-pong, `403` drop, `429 Retry-After` + `HubSealingKeyManager`-aligned backoff, and `404`/`405` old-hub pause until restart; `OrgDirectorySyncNameChangeTest` covers inbound `HubNames.clean` and `onDisplayNameChanged`.
+- A3.7 / A3.8 / A3.9 DEFERRED: Android/desktop host wiring (`DiscoveryEngineHolder`, `DesktopEngine`), Settings UI strings, and `:core:security` / `:core:enterprise` / `:desktop` / `:app` Gradle runs deferred.
+Triple check: pass1 mapped D6–D7 and A3.1–A3.6 across `EnterpriseTrustStore.kt`, `AndroidPreferencesEnterpriseTrustStore.kt`, `JvmFileEnterpriseTrustStore.kt`, `EnterpriseDirectoryClient.kt`, `HubSession.kt`, `EnterpriseEnrollmentClient.kt`, `RelayIdentity.kt`, `KtorRelayTransport.kt`, `FlashRelayClient.kt`, `EnterpriseHub.kt`, `OrgDirectorySync.kt`; pass2 covered credential clearing, `nameSeq` in-flight ordering, `RenewRequest.friendlyName` forwarding, and `OrgDirectorySync` garbage fallback; pass3 `verifier` (#56) caught missing `Headers` import in `EnterpriseHubNameTest.kt` (fixed in `e9c1a6e3`).
+Not verified: `app`/`desktop` host wiring + `tools\flash-gradle.cmd :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest`
+
+## Phase 2 (contract + server) - PUT /api/v1/device/name, admin lock/unlock & drift heal - 2026-12-03
+
+Commits: `7b905cf9` (Phase 2 contract DTOs, from `8ba1ae8d`), `ce007158` (Phase 2 server + Admin UI, from `7c140c06` / `b8e1f55b`; 23 server/UI/route files)
+Commands run: None (Gradle builds, Gradle test commands, and Node test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #56, after fixing `E2eDeviceNameContractTest.kt` `legacyIdentity` helper; see #43, #53); runtime `:server:test`, `:core:hub-protocol`, and Admin UI Node runs deferred.
+Acceptance:
+- A2.1–A2.8, A2.10–A2.11 PASS (static inspection): `HubContract.PATH_DEVICE_NAME`, `DeviceNameRequest`, `DeviceNameResponse`, `RenewRequest.friendlyName` (excluded from `HubAuth.renewProofBytes`), `IdentityStore` Migration 5 (`name_locked_by_admin`), `DeviceNameService` (64-stripe lock, `dir_members` then `hub_devices` write, `field=name` audit hygiene), `DeviceNameRoutes` (`200`/`400`/`403`/`409`/`413`/`429` via `HubRateLimits.deviceName` 10/min), `AuthRoutes` best-effort renew sync, `AdminApi` rename + `POST /admin/api/v1/devices/{id}/unlock-name` (`OWN` scope) + `DeviceDto.nameLocked`, `DirectoryRoutes` `MeDto.nameLocked`, `HubServices.reconcileDirectory` drift heal (`directory.name.healed count=N`), `RelayFrameRouter` presence-only Hello + `HubNames.clean`, `docs/protocol-routes.txt` sorted entry, Admin UI `devices.js` / `en.js` / `devices-name-lock.test.mjs`, and `DeviceNameServiceTest` / `DeviceNameRoutesTest` / `AdminDeviceRenameDirectoryTest` / `DirectoryReconcileHealsNamesTest` / `E2eDeviceNameContractTest` / `NameWritesGoThroughServiceTest`.
+- A2.9 DEFERRED: `:server:test` and `node --test server/admin-ui-tests/*.test.mjs` execution deferred.
+Triple check: pass1 mapped D1–D5 and A2.1–A2.11; pass2 covered 200-iteration 2-thread concurrency (`DeviceNameServiceTest`), departmentless devices, cursor pagination (`E2eDeviceNameContractTest`), old-client Hello/renew compatibility, and Migration 5 upgrade path; pass3 `verifier` (#56) caught invalid `RelayIdentity.copy()` in `E2eDeviceNameContractTest.kt` (fixed in `b8e1f55b`).
+Not verified: `tools\flash-gradle.cmd :server:test --no-daemon --max-workers=2` and `node --test server/admin-ui-tests/*.test.mjs`
+
+## Phase 1 - Shared name cleaner (`:core:hub-protocol`) - 2026-12-03
+
+Commits: `b9ac975f` (from `name-protocol` `bd1cc973`, 5 files)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification by `name-protocol` and `verifier` (board #43); runtime `:core:hub-protocol:jvmTest` & `testAndroidHostTest` deferred.
+Acceptance:
+- A1.1–A1.4 PASS (static inspection): `HubNames.clean(raw: String): String?` (`@FlashInternalApi`, `explicitApi()`-compliant, KDoc-documented) added with `expect/actual normalizeNfc` (`java.text.Normalizer` Form.NFC in `jvmMain`/`androidMain`), bounded prefix scan (`MAX_NAME_LENGTH * 4 = 512`), Q2 ZWJ-between-emoji rule, 128-code-point surrogate-safe truncation, `HubNamesTest` (all edge cases, `< 100 ms` 1M-char test, 1,000-case property loop), and untouched `core/hub-protocol/build.gradle.kts`.
+Triple check: pass1 mapped D3 and A1.1–A1.4; pass2 covered empty/blank, control/zero-width/bidi, combining marks, surrogate boundary 128, trailing ZWJ/space idempotency, 1M-char bound, 1,000-case property loop; pass3 `rg -n "HubNames"` verified clean isolation before Phase 2.
+Not verified: `tools\flash-gradle.cmd :core:hub-protocol:jvmTest :core:hub-protocol:testAndroidHostTest --no-daemon --max-workers=2`
+
 ## Phase 5 - Docs & final gate (A5.2 host gate verified) - 2026-12-03
 
 Commits: `325a337b` (`docs-phase5-prep`), `08f1e5e7` (Phase 4 & 4A client), `f98b602e` (Phase 5 docs wrap-up), `1a73dcb9` (`HubPeerDirectory` confirmed-miss rate limit + A5.2 test fixes), plus this gate-evidence commit.

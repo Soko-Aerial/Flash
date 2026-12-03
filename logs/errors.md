@@ -18518,3 +18518,49 @@ Updated `DirectoryTombstoneTest.migration4AddsTheDepartmentColumnsAndKeepsOldTom
 ### Status
 
 OPEN (host-verified across A5.2 gate in `93e6109f..1a73dcb9`; keep `OPEN` pending physical-device test `XDEPT-01`).
+
+## ERROR-1101 - Device name changes do not propagate to Hub, directory, or peers consistently
+
+### Date and area
+
+2026-12-03 (owner problem statement 2026-12-01; `docs/plans/NAME-CHANGE-INTEGRATION.md`). Areas: `:core:hub-protocol` (`HubNames`, `HubContract`, `RestDtos`), `server` (`IdentityStore`, `DeviceNameService`, `DeviceNameRoutes`, `AdminApi`, `AuthRoutes`, `HubServices`, `RelayFrameRouter`), `:core:enterprise` (`EnterpriseHub`, `EnterpriseTrustStore`, `EnterpriseDirectoryClient`, `OrgDirectorySync`), `:core:messaging` (`PeerNameDirectory`, `PeerNameRefresher`, `PeerNameDisambiguator`), and host wiring (`app`, `desktop`).
+
+### Symptoms
+
+When a user renames an enrolled device in Settings (or an administrator renames a device in the Hub Admin Console), the updated name does not propagate reliably to the Hub, the organisation directory, or colleagues' Android and desktop screens:
+- Device self-renames update local LAN/NSD adverts only and never reach the Hub.
+- Admin renames update `hub_devices.name` without updating `dir_members.display_name` or bumping the directory version.
+- Drifted `dir_members.display_name` rows are never repaired on Hub restart.
+- Desktop sessions do not refresh peer display names on live connect, and different screens show conflicting names for the same peer.
+
+### Root cause
+
+Twelve structural causes (`F1`–`F12`) verified against the pre-fix codebase (`docs/plans/NAME-CHANGE-INTEGRATION.md` §1):
+1. **`F1` / `F2` — Split storage without a shared writer (`IdentityStore.kt`, `HubServices.kt`, `OrganizationDirectory.kt`):** `hub_devices.name` (written only at enrolment and admin rename) and `dir_members.display_name` (written from enrolment `applyToDirectory` and `registerMember`) had no single authoritative writer.
+2. **`F3` — Admin rename skipped the directory (`AdminApi.kt`):** `PUT /admin/api/v1/devices/{id}` called `identities.rename(...)` only, leaving `dir_members.display_name` stale and omitting any directory version bump.
+3. **`F4` — Startup reconcile skipped drifted names (`HubServices.kt` `reconcileDirectory`):** Existing `dir_members` rows were skipped (`continue`), so name drift between `hub_devices.name` and `dir_members.display_name` persisted across restarts.
+4. **`F5` — No device rename route (`HubContract.kt`):** No `/api/v1/device/name` endpoint existed for an enrolled device to push its name change to the Hub.
+5. **`F6` — Static `friendlyName` captured at boot (`EnterpriseHub.kt`, `KtorRelayTransport.kt`, `RelayIdentity.kt`):** `EnterpriseHub.friendlyName` was an immutable constructor `val`, so reconnect `FLASH_HUB_HELLO` and renewal kept announcing the startup name until app restart.
+6. **`F7` — Three inconsistent cleaners (`RelayFrameRouter.kt`, `AdminAuthService.kt`, `IdentityStore.kt`):** Relay `Hello`, admin display names, and enrolment/admin rename each applied ad-hoc filters/truncation with differing control/bidi/whitespace rules.
+7. **`F8` — Display name outside `OrgMemberStatement` (`OrgMemberStatement.kt`, `OrgDirectorySync.kt`):** `flash-org-member-v1` does not sign `displayName`; peers must treat directory names as presentation metadata governed by key-based trust and precedence rather than relying on statement signatures.
+8. **`F9` — Android rename did not notify the Hub (`MainActivity.kt`, `DiscoveryEngineHolder.kt`):** `DiscoveryEngineHolder.updateFriendlyName` updated NSD, pairing hello, and local chat repo display name, never `EnterpriseHub`.
+9. **`F10` / `F11` — Missing desktop session name refresh (`DesktopEngine.kt`):** Desktop lacked Android's live session peer-name refresh (`trustStore`, `updateDirectTitle`, `updateMemberDisplayName`) and had boot-captured name reads.
+10. **`F12` — Divergent per-screen name resolution (`DiscoveryEngineHolder.kt`, `DesktopEngine.kt`):** Ad-hoc `peerNameResolver` / `getTrustedPeers()` lookups differed across screens, and colliding peer names had no disambiguator.
+
+### Fix & current status
+
+**Core/protocol/server phases landed and statically verified (`b9ac975f..e30ee7b3`, `verifier` board #56); host wiring (`app`/`desktop`) and runtime Gradle/Node/device verification still pending:**
+- **Phase 1 (`b9ac975f`):** Added `HubNames.clean` (`:core:hub-protocol`) with NFC normalisation, control/bidi/zero-width stripping, Q2 ZWJ-between-emoji handling, and 128-code-point surrogate-safe truncation.
+- **Phase 2 (`7b905cf9`, `ce007158`):** Added `PUT /api/v1/device/name` (`DeviceNameRoutes`), optional `RenewRequest.friendlyName` (`AuthRoutes`), `DeviceNameService` authoritative 64-stripe writer, Migration 5 `name_locked_by_admin` + `POST /admin/api/v1/devices/{id}/unlock-name` + Admin UI lock controls, `HubServices.reconcileDirectory` drift heal (`directory.name.healed`), presence-only `RelayFrameRouter` `Hello`, and `NameWritesGoThroughServiceTest`.
+- **Phase 3 core (`daafeec3`):** Converted `EnterpriseHub`, `FlashRelayClient`, and `RelayIdentity` to `friendlyNameProvider: () -> String`, added persistent offline pending rename & admin-lock state (`EnterpriseTrustStore`), latest-wins `nameStateLock` + `nameSeq` sync/409-adoption (`onAdminLockedName`), and `OrgDirectorySync` cleaning + `onDisplayNameChanged`.
+- **Phase 4 messaging core (`e30ee7b3`):** Added `PeerNameDirectory` (`DefaultPeerNameDirectory`, D8 6-level precedence), `refreshPeerNameIfChanged` / `reconcilePeerNameFromDirectory`, `PeerNameDisambiguator` (4-char fingerprint suffix), and `HubNames.clean` inbound sanitisation across `RealFlashChatRepository`, `HubFacade`, `HubFileMessages`, and `SignedGroups`.
+- **Remaining:** `app` and `desktop` Phase 3/4 host wiring (`DiscoveryEngineHolder`, `DesktopEngine`, Settings lock/queued UI strings, notification/shortcut checks), full Gradle/Node verification (`A5.2`), and physical-device checks `NAME-01..10`.
+
+### Verification
+
+- Static verification PASS by `verifier` (board #56) for `b9ac975f`, `7b905cf9`, `ce007158`, `daafeec3`, and `e30ee7b3`.
+- Runtime Gradle/Node execution deferred per user rule; physical-device matrix tracked in `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`).
+
+### Status
+
+OPEN (core/server/messaging fixes statically verified in `b9ac975f..e30ee7b3`; keep `OPEN` pending `app`/`desktop` host wiring, A5.2 host test gate, and physical-device verification `NAME-01..10`).
