@@ -1,5 +1,26 @@
 # Progress Log
 
+## Phase 0 - Bubble upgrade research, design, ADR-388 & baseline (`B1–B7`) - 2026-12-04
+
+Commits: pending docs-only commit (`docs(ui): bubble upgrade research, design and ADR (B1-B7)`)
+Commands run:
+- `search_web` queries against `github.com/DrKLO/Telegram`, `github.com/telegramdesktop/tdesktop`, `github.com/signalapp/Signal-Android`, WhatsApp UX docs, and `developer.android.com` Compose docs (`2026-12-04`)
+- Read-only inspection of `FlashMessageBubble.kt`, `FlashShapes.kt`, `FlashAvatar.kt`, `FlashColors.kt`, `FlashDimensions.kt`, `FlashTypography.kt`, `FlashQuotedReplyCard.kt`, `FlashReactionsDock.kt`, `FlashReactionChip.kt`, `FlashSheetHost.kt`, `FlashConversationScreen.kt`, `RealFlashChatRepository.kt`, `ui/chat/build/compose_compiler/metrics/android/main/chat-module.json`, `chat-composables.txt`, and `TEST-com.transfer.flash.ui.chat.FlashStressLogicTest.xml`
+- `adb devices` + `adb shell dumpsys package com.transfer.flash` (`ZX89924000195`, V760, Android 13, `2.3.2`)
+Results: Documentation-only phase; **0 product code files modified** (`A0.5`). Host baseline captured from verified pre-change artifacts (`chat-module.json`: 2,884 composables / 1,471 skippable / 29,350 known-stable of 29,668 args; `FlashStressLogicTest`: 2,000-message generation = `77 ms`).
+Acceptance:
+- A0.1 PASS: `docs/ui/message-bubble.md` updated with `## Upgrade 2026-12 (B1-B7)` marked **DESIGNED (2026-12-04)**, labelled **verified** / **reported** sources, URLs, and dates (`2026-12-04`).
+- A0.2 PASS: At least 3 approaches compared for each of B1–B7 (including D1–D9 and §34 requirements) with Flash tokens mapped.
+- A0.3 PASS: `ADR-388` added to `docs/decisions.md` covering D1–D9 and explicit out-of-scope items (8–10 + link previews); `docs/ui/ui-research-index.md` `UI-005` row updated.
+- A0.4 PASS: Baseline recorded in `EXP-144` (`logs/experiments.md`) with exact host Compose/StressMath metrics plus honest explanation of why live V760 2,000-message scroll frame stats require `BUB-PERF-01` (added to `docs/testing/TEST-BACKLOG.md`).
+- A0.5 PASS: Verified zero changes outside documentation/logs/AGENTS.md (`git diff --name-only` docs-only).
+Triple check:
+- Pass 1 (requirements trace): Verified F1–F16 line numbers & symbols against live files (`FlashMessageBubble.kt:1226/698/939/953`, `FlashShapes.kt`, `FlashAvatar.kt:35`, `FlashQuotedReplyCard.kt:82`, `FlashColors.kt`, `FlashConfirmHost`, `RealFlashChatRepository.toggleReaction`).
+- Pass 2 (adversarial + 5 extra checks): Verified `senderId` vs `senderName` seed alignment between `FlashAvatar`, `FlashMessageSenderHeader`, and `FlashQuotedReplyUi`; checked KMP `expect/actual` constraint in `:ui:chat` `commonMain` for `IDN.toASCII` (B6); checked `FlashConfirmHost` 2-slot vs 3-action layout (`Open`/`Copy`/`Cancel` via `dismissButton` row); checked multi-reaction toggle semantics (`RealFlashChatRepository.kt:7853-7860`); checked V760 (`ZX89924000195`) `versionName=2.3.2` lacks app route to `FlashStressTestScreen` so `BUB-PERF-01` stays `TODO` without violating A0.5.
+- Pass 3 (independent diff review): Self-audited docs diff cleanly against rules 1–11 (no Telegram code/values/assets copied; all Flash values mapped to `:ui:theme` tokens; `UI-005` status upgraded to note `Upgrade 2026-12 (B1–B7) DESIGNED`).
+Performance: Baseline recorded in `EXP-144` (`77 ms` 2,000-msg generation, `98.93 %` known-stable Compose args in `:ui:chat`); physical device scroll baseline owed under `BUB-PERF-01`.
+Not verified: Physical-device & Desktop 2,000-message scroll frame baseline (`BUB-PERF-01`, requires seeded debug/benchmark build); Phases 1–7 code/tests not started yet.
+
 ## Name-Change Integration — A5.2 host verification gate PASS (`f2398366`) - 2026-12-03
 
 Commits: `f2398366` (verification fixes on top of `b9ac975f..bc142e88`), plus this docs update commit.

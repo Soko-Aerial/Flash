@@ -395,3 +395,85 @@ test/.../FlashMessageInsertionTest.kt  decision-function unit tests
 ## What makes this Flash?
 
 Flash's insertion is deliberately quiet: a 4% scale and a quarter-height rise over 200ms — engineered, not playful. Where iMessage performs and WhatsApp merely appears, Flash treats arrival as a pulse: the bubble surfaces from below the fold like a signal edge, siblings glide apart on a no-bounce spring, and the list never takes the reader's place away. Motion tokens, reduce-motion parity, and P2P-friendly restraint (works identically over LAN lag or Wi‑Fi Direct bursts) make the feel part of the product story rather than decoration.
+
+---
+
+# Upgrade 2026-12 (B1-B7) — Bubble Geometry, Inline Meta, Emoji, Links, Reactions
+
+**Status:** DESIGNED (2026-12-04) — Phase 0 complete; no B1–B7 product code implemented yet  
+**Plan:** [CHAT-BUBBLES-TELEGRAM-UPGRADE.md](../plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md) (Phases 0–8)  
+**ADR:** **ADR-388** in [decisions.md](../decisions.md)  
+**Affected modules:** `:ui:theme`, `:ui:chat` (pure UI only; zero Room/wire/repository schema changes)
+
+## 1. Comparative research (sources checked 2026-12-04)
+
+| App / Source | Area studied | Finding & rationale | Label / URL / Date |
+|---|---|---|---|
+| Telegram Android (`DrKLO/Telegram`) | `ChatMessageCell.java`, `Theme.java` (`MessageDrawable`), `MessageObject.java`, `ReactionsLayoutInBubble.java` | Custom canvas measurement/drawing in `ChatMessageCell`: measures text layout line count and trailing width (`timeWidth`) against available line space to place timestamps inline on the last line or wrap to a new line; scales emoji-only messages (`<= 3` emoji) larger without a bubble frame; groups consecutive same-sender bubbles with tighter inner-edge corners and tail only on the end of a run; renders inline `ReactionButton` chips in `ReactionsLayoutInBubble` inside the bubble when horizontal space allows or on a row below text; applies `Theme.keys_avatar_*` palette colors for sender names and reply accents; triggers a quick reaction on double-tap. | **verified** (`github.com/DrKLO/Telegram`, checked 2026-12-04) |
+| Telegram Desktop (`telegramdesktop/tdesktop`) | `history_view_message.cpp` | Grouped media/message geometry flattens inner-edge radii and places trailing time metadata inline inside the text layout when last-line width permits; handles double-click safely without unwanted word-selection regressions when configured as quick-react; coordinates inline/attached reaction strip layout inside bubble bounds. | **verified** (`github.com/telegramdesktop/tdesktop`, checked 2026-12-04) |
+| Signal Android (`signalapp/Signal-Android`) | `ConversationItem.java`, `BodyBubbleLayout`, jumbomoji & link confirmation | Visual grouping adjusts corner radii across consecutive same-sender messages (`ConversationItem` + `BodyBubbleLayout`); renders standalone emoji runs ("jumbomoji") at enlarged sizes without standard bubble framing; shows explicit security confirmation prompts before opening suspicious/external links rather than launching browsers blindly. | **verified** (`github.com/signalapp/Signal-Android`, checked 2026-12-04) |
+| WhatsApp Android (public UX documentation & screenshots) | Conversation bubble stack UX | Consecutive messages stack into one cohesive block with smaller inner corners and tail only on the final bubble; time + checkmarks tuck into trailing space on the last line of text; 1–3 standalone emoji scale up proportionally without bubble background. | **reported** (public UX patterns, checked 2026-12-04) |
+| Android Developers — Jetpack Compose docs | `LinkAnnotation.Clickable`, `TextLayoutResult`, `combinedClickable` | `LinkAnnotation.Url`/`Clickable` in `AnnotatedString` replaces deprecated `ClickableText` and integrates natively with TalkBack link semantics (`Clickable` intercepts taps cleanly without auto-launching URIs, enabling mandatory confirmation dialogs); `TextLayoutResult.lineCount` / `getLineRight(lastLine)` + paragraph direction expose single-pass text tail metrics without `SubcomposeLayout`; `combinedClickable(onDoubleClick = ...)` adds a tap disambiguation delay when non-null, so setting `onDoubleClick = null` keeps selection-mode single taps instantaneous. | **verified** (`developer.android.com/develop/ui/compose`, checked 2026-12-04) |
+
+> Licensing guardrail: Zero GPL-2.0/3.0 code, drawables, 9-patches, icons, strings, or palettes are copied from Telegram or Signal. Flash reproduces only observable UX patterns using Flash tokens and original Compose code.
+
+## 2. Approach comparisons and decisions (`B1–B7`)
+
+### B1 — Grouped bubble corners (D2)
+
+- **Approach A (Current status quo):** All `TOP`/`MIDDLE` bubbles use uniform `RoundedCornerShape(radius20)`; only `SINGLE`/`BOTTOM` use `FlashBubbleShape`. Fails visual cohesion because gaps on the sender side still read as detached pills. *Rejected.*
+- **Approach B (`Outline.Generic` custom `Shape` for every position):** Draw all 4 positions via bespoke `Path` shapes. Works visually, but forces slower generic path clipping/border strokes on every bubble in the viewport (`F4`). *Rejected.*
+- **Approach C (Chosen — hybrid `RoundedCornerShape` + inner-radius `FlashBubbleShape`):** `TOP` and `MIDDLE` use cached `RoundedCornerShape` instances (`Outline.Rounded`, fast GPU clip path) with outer corners at `FlashShapes.radius20` (20 dp) and sender-side abutting corners at a new token `FlashShapes.bubbleInnerRadius` (`6.dp`). `SINGLE` uses `FlashBubbleShape(..., cornerRadius = radius20)` and `BOTTOM` passes top-inner corner radius `bubbleInnerRadius` (sender-side top = 6 dp, outer corners = 20 dp) + tail scoop (`bubbleTailSize = 8.dp`). Cached map/table of <=16 shapes eliminates recomposition allocations. `minimalChrome` drops the tail and applies inner radii via `RoundedCornerShape`; `ultraLowUi` keeps `FlashShapes.attachment`. *Selected.*
+
+### B2 — Inline timestamp and delivery status (D3)
+
+- **Approach A (Current `Column` footer):** Always renders `FlashMessageTimestampRow` on a new line below text (`F6`), wasting a full vertical line on short messages like `"ok"`. *Rejected.*
+- **Approach B (`SubcomposeLayout` per bubble):** Subcomposes text + meta to measure fit. Introduces per-row child slot table overhead during flings (`F7`, prohibited by D3). *Rejected.*
+- **Approach C (Chosen — single-pass custom `Layout` + `TextLayoutResult`):** Capture `TextLayoutResult` via `onTextLayout`, measure the text once at bubble max width and measure the meta row once, then consult `FlashInlineMetaMath.place(lastLineRight, lastLineWidthLimit, metaWidth, gap, rtl)` (using the last line's paragraph direction so mixed BiDi/RTL works accurately). When trailing room holds `gap + metaWidth`, meta sits inline on the last baseline band and bubble width is `max(textWidth, lastLineRight + gap + metaWidth)`; otherwise meta drops to the trailing bottom line right-aligned (`Alignment.End`). Text ending with `\n`, invite cards, media-with-caption fallbacks, and `ultraLowUi` cleanly force `NEW_LINE`. *Selected.*
+
+### B3 — Large emoji-only messages (D4)
+
+- **Approach A (Normal bubble + body text):** Standalone `😀` renders at 16 sp inside a padded teal/white box. Flat feel. *Rejected.*
+- **Approach B (Regex emoji match + unframed text):** Fragile against ZWJ families (`👨‍👩‍👧‍👦`), regional-indicator flags (`🇹🇿`), skin tones (`👍🏽`), variation selectors (`❤️`), keycaps (`1️⃣`), or ASCII digits (`1`, `#`, `*`). Also hard to read time against custom gradient wallpapers. *Rejected.*
+- **Approach C (Chosen — pure grapheme scanner `FlashEmojiOnly.count(text): Int?` + backgroundless hero + translucent meta pill):** Counts 1–3 extended emoji clusters with zero non-emoji text (ignoring permitted whitespace between emoji, trimming leading/trailing spaces, rejecting digits/`#`/`*`/lone ZWJ/lone regional indicator/non-emoji ASCII). Eligible when count is 1..3 AND no `replyTo`, no attachments, no `callEvent`, and not a forward. Token sizes (derived cleanly in `FlashTypography` / `FlashEmojiTokens`): 1 emoji = `44.sp` / `52.sp` line height, 2 emoji = `36.sp` / `44.sp`, 3 emoji = `28.sp` / `36.sp` (at `1.0×` font scale, respecting system scaling without clipping). No bubble fill/border/wash; timestamp/status sits in a subtle translucent pill (`backgroundSurface.copy(alpha = 0.72f)` with hairline border) underneath; `minimalChrome` renders without the backdrop pill; `ultraLowUi` falls back to standard bubble at `bodyDefault`. Selection highlight renders behind the emoji slot; gestures & TalkBack semantics remain intact. *Selected.*
+
+### B4 — Per-sender colors in groups (D5)
+
+- **Approach A (Single `colors.chatTextUsername` / `colors.accentFill`):** Every member looks identical in group headers (`F9`) while `FlashAvatar` already hashes colors. *Rejected.*
+- **Approach B (Separate color generator in `:ui:chat`):** Risks avatar circle and sender name showing two different colors for the same person (`F10`, `FlashMessageBubble.kt:945`). *Rejected.*
+- **Approach C (Chosen — shared index in `:ui:theme` `FlashColors.senderColor(seed, isDark)` + WCAG contrast clamp + accent override):** Extract `flashAvatarPaletteIndex(seed, size)` into `:ui:theme` so `FlashAvatar` and `senderColor` use the exact same `abs(seed.hashCode().toLong()) % size` mapping (guaranteed identical across 1,000+ seeds). Pick the corresponding palette foreground/hue and clamp via `adjustColorToward` / `FlashContrast.ratio`: `>= 4.5:1` for sender name text against `colors.chatBgIncoming` (both light and dark) and `>= 3.0:1` for the reply bar. Seed priority: `senderId.ifBlank { senderName }` in BOTH `FlashMessageSenderHeader`'s `FlashAvatar` and `senderColor` (so avatar and name never disagree even after renames, while distinct devices with the same name diverge); quoted reply bar/sender resolves quoted message's `senderId` when present in list and falls back to `reply.senderName`. When a per-chat accent (`ADR-375`) is active, `senderAccent`/`quoteBarAccent`/`quoteSenderAccent` override sender colors per owner decision Q2 (clearing the accent immediately restores sender colors). `ultraLowUi` keeps `colors.chatTextUsername`. *Selected.*
+
+### B5 — Double-tap quick reaction (D6)
+
+- **Approach A (No double-tap; long-press menu only):** Extra gesture overhead for casual acknowledgments (`F8`). *Rejected.*
+- **Approach B (Unconditional `pointerInput` `detectTapGestures`):** Delays or interferes with selection-mode rapid taps and breaks accessibility unless manually duplicated. *Rejected.*
+- **Approach C (Chosen — `combinedClickable(onDoubleClick = ...)` gated by `!inSelectionMode && reactionsAllowed` + custom semantics action):** Constant `FlashQuickReaction.EMOJI = "👍"` (owner decision Q1) wired through the existing repository `toggleReaction(messageId, emoji)` path (which supports multiple independent emoji per user per `RealFlashChatRepository.kt:7853-7860`, toggling self-reaction on/off under `reactionToggleLock` and guarding via `PeerTrustPolicy.mayReact`). Dispatched at both `combinedClickable` sites (`FlashBubbleSurface` and `FlashMessageBubbleUltraLow`), plus `FlashImageGrid` double-tap guard so media viewer does not open twice, and Desktop double-click guard (no unwanted text selection). When `inSelectionMode` or `!reactionsAllowed` (e.g., failed/pending or `mayReact == false`), `onDoubleClick = null` so selection stays zero-delay and non-reactable rows emit no haptic. Custom semantics action `"React with 👍"` exposes the action cleanly in TalkBack. *Selected.*
+
+### B6 — Confirmed links in message text (D7)
+
+- **Approach A (`ClickableText` + direct `uriHandler.openUri`):** Deprecated Compose API and silently launches URLs on tap without spoofing protection (`F5`). *Rejected.*
+- **Approach B (`LinkAnnotation.Url`):** Auto-opens URIs without confirmation, violating owner decision Q3 ("Every link tap asks before opening"). *Rejected.*
+- **Approach C (Chosen — pure `FlashLinkify.find(text)` + `LinkAnnotation.Clickable` + `FlashConfirmHost` IDN check):** `FlashLinkify.find` detects `http://`, `https://`, `www.`, bare domains/IP:port, `mailto:`, `tel:`, and unknown schemes (e.g., `ftp://`), excluding trailing punctuation (`.`, `,`, `)`, `]`, etc.), balanced parens, and explicitly rejecting dangerous schemes like `javascript:`. Builds one cached `remember(text, query, linkColor, highlightColor)` `AnnotatedString` combining search highlights (`UI-023`) and links. Link color enforces `>= 4.5:1` contrast against incoming, outgoing, and worst-case outgoing wash stop. Only `http`, `https`, `mailto`, and `tel` are openable (other styled schemes stay inert/non-openable). Group invite links (`flash://g/...` / invite URLs matching `FlashGroupInviteJoinMath`) bypass the link sheet and trigger the existing in-app join dialog (`FlashInlineInviteCard`). All other openable links pop a mandatory `FlashConfirmHost` sheet (`"Open this link?"`, full URL with scheme & host emphasized plus punycode `xn--` display whenever `FlashLinkConfirmMath.toAsciiHost` finds a non-ASCII host via KMP `expect/actual` `java.net.IDN.toASCII`, and actions **Open**, **Copy**, **Cancel**). Long-press adds a contextual **Copy link** action inside the existing `FlashMessageContextMenu` without introducing a second popup. Quoted reply previews stay non-clickable. *Selected.*
+
+### B7 — Reactions inside the bubble when they fit (D8)
+
+- **Approach A (Always docked below):** Every single reaction adds ~36 dp of vertical height outside the bubble (`F12`), expanding scroll height even on short bubbles. *Rejected.*
+- **Approach B (Always forced inside bubble):** Wraps multi-chip reactions unpredictably inside narrow text bubbles. *Rejected.*
+- **Approach C (Chosen — measured-width placement `INLINE_WITH_REACTIONS`, `REACTIONS_ROW`, `DOCKED`):** Extend the Phase 2 layout math with total measured width of up to fit-eligible reaction chips (`<= 1`–`2` chips or measured chip strip width + meta row). If reactions + gap + meta fit alongside the last line (or inside max bubble width as one inner `REACTIONS_ROW` above/beside meta without exceeding the bubble width ceiling and while remaining clean against wash/bubble colors at `>= 3.0:1`), draw them inside the bubble; if too wide, if message is media-only/emoji-only, or in `ultraLowUi`/`minimalChrome`, dock them below in `FlashReactionsDock` as today (never both). Animated size/anchor stability tested against `DT-05` scroll anchor when a reaction is added to the last visible bubble. *Selected.*
+
+## 3. Tokens, accessibility, tiers, and performance budget
+
+| Item | New / Updated Flash tokens | `ultraLowUi` | `minimalChrome` | Primary tests |
+|---|---|---|---|---|
+| B1 | `FlashShapes.bubbleInnerRadius = 6.dp`; `FlashBubbleShape(..., cornerRadius, topInnerCorner)` | `FlashShapes.attachment` | Inner radii via `RoundedCornerShape`, no tail | `FlashBubbleCornersTest` + wiring + shape cache |
+| B2 | `FlashInlineMetaMath` (`gap = FlashSpacing.space8`) | Separate footer row | Inline layout active | `FlashInlineMetaMathTest`, `FlashAlbumMath`, `DT-05`, paging |
+| B3 | `FlashEmojiOnly`, `FlashTypography`/emoji display scale (`44/36/28.sp`), pill alpha token | Normal 16 sp bubble | Hero emoji without backdrop pill | `FlashEmojiOnlyTest` + background-skip test |
+| B4 | `flashAvatarPaletteIndex`, `FlashColors.senderColor(seed, isDark)` (4.5:1 text / 3:1 bar) | Single `chatTextUsername` | Sender colors active | Palette index parity (1,000 seeds), WCAG matrix test, accent override |
+| B5 | `FlashQuickReaction.EMOJI = "👍"` | Enabled unless disabled; no flight | Enabled; no flight | Enable-rule test, repo toggle test, semantics `"React with 👍"` |
+| B6 | `FlashLinkify`, `FlashLinkConfirmMath` + `toAsciiHost` (`expect/actual`), `FlashConfirmHost` | Styled + confirm sheet | Styled + confirm sheet | `FlashLinkifyTest`, `FlashLinkConfirmMathTest`, highlight+link merge test |
+| B7 | Extended `FlashInlineMetaMath` placement (`INLINE_WITH_REACTIONS`, `REACTIONS_ROW`, `DOCKED`) | Always `DOCKED` | Always `DOCKED` | Placement table test, `DT-05` reaction anchor stability test |
+
+Performance budget: Zero per-frame or per-recomposition heap allocations; all `Shape`, `AnnotatedString`, emoji counts, and sender colors memoized with exact `remember` keys; all new parameters `@Immutable` per `compose_compiler_config.conf`; `BoxWithConstraints` never re-introduced; P90 frame duration & jank % within Phase 0 baseline + 5 % (`EXP-144` / `BUB-PERF-01`).
+
+---
+*Phase 0 baseline recorded in `EXP-144` (`logs/experiments.md`) and `BUB-PERF-01` (`docs/testing/TEST-BACKLOG.md`).*

@@ -9666,3 +9666,13 @@ Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). 
 - **Pass:** Hub ends with the 5th (last) name; peers converge on it; Hub log shows no more than a few `PUT /api/v1/device/name` calls.
 - **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D7, ADR-387.
 - **Status:** TODO.
+
+## 2026-12-04 — Chat bubble upgrade baseline & verification (`BUB-*`)
+
+### BUB-PERF-01 — 2,000-message scroll frame baseline vs B1–B7 comparison (slowest phone & desktop)
+
+- **Setup:** Installed release/benchmark build of Flash on the slowest owned Android device (and Windows desktop host) with a seeded 2,000-message mixed conversation (`FlashStressMath` mix: grouped text runs, jumbo emoji, links, quoted replies, media, inline & docked reactions).
+- **Steps:** Clear frame stats (`adb shell dumpsys gfxinfo com.transfer.flash reset`), perform repeated flings across the 2,000-message thread (and run `:benchmark` `FrameTimingMetric` when seeded conversation title is provided), then capture `dumpsys gfxinfo` and Desktop frame timings.
+- **Pass:** Frame time P90 and janky-frame percentage are no worse than the Phase 0 baseline + 5 %, with smooth 60 Hz scroll and zero per-frame allocation spikes.
+- **Source:** `CHAT-BUBBLES-TELEGRAM-UPGRADE.md` §5.4, §10, `EXP-144`, `ADR-388`.
+- **Status:** TODO (pre-change baseline cannot be captured in Phase 0 without product-code test wiring on V760 `2.3.2` — see `EXP-144`).
