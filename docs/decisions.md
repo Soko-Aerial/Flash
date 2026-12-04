@@ -9021,3 +9021,27 @@ Device checks: `NAME-01..10`.
 9. **D9 — Simpler paths & out-of-scope deferral.** `ultraLowUi` keeps plain rounded corners (`FlashShapes.attachment`), separate footer line, standard-size emoji, single `chatTextUsername`, and docked reactions; `minimalChrome` drops tails, the B3 pill, and inline reactions. Explicitly **out of scope** (future, requires wire/data-model protocol work): (8) "Edited" label, (9) forwarded-from header, (10) rich text entities/markdown/spoilers, and remote link previews. Overflow menu parity (`M1`/`M2`) is governed separately by `TELEGRAM-PARITY-STANDARD.md` in Phases 9–10.
 
 Device/host checks: `BUB-PERF-01` (Phase 0 baseline, `EXP-144`) and `BUB-01..12` (Phases 1–8).
+
+---
+
+## ADR-389 — Conversation overflow popup menu (`M1`, `UI-079`) and `M2` parity gate (`CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 9)
+
+### Decision
+Replace Material 3 `DropdownMenu` / `DropdownMenuItem` / `HorizontalDivider` in `FlashConversationMenu` (`M1`) with a Flash-owned `FlashPopupMenu` built directly on `androidx.compose.ui.window.Popup`, `FlashPopupMenuMath`, and `FlashPopupMenuTokens` (`:ui:theme`), while preserving `FlashConversationMenu`'s public signature, `FlashConversationMenuItem`, `FlashConversationMenuMath`, and `FlashHaptic.Tick`. Hold Phase 10 (`M2` — migrating the remaining 5 `F22` `DropdownMenu` call sites) until physical 240 fps Android + Desktop 60 Hz captures and `PARITY-OVF-SIGNOFF` pass.
+
+### Context
+`FlashConversationMenu` relied on M3 `DropdownMenu` with a fixed `252.dp` width, M3 `Scale`/`Fade` transition, and zero per-item staggered reveal. `docs/plans/TELEGRAM-PARITY-STANDARD.md` requires measurable geometric/motion parity against Telegram Android (`Telegram-Android@21f7d10`) and Desktop (`tdesktop@c2d0ad9`), single-clock animation read exclusively in graphics/layout phases, immediate click dispatch on tap without waiting for the 150 ms close fade/slide, and zero per-frame recompositions or allocations.
+
+No physical Android phone (`adb devices -l` empty) or `ffmpeg` binary is available in the current host environment (`EXP-145`). Under owner-approved Option 1, `M1` is implemented from verified upstream source geometry/timing tokens (`docs/ui/parity/overflow-menu/geometry.md`), explicitly labeled **built, parity unproven** (`A9.10`), and `M2` migration is blocked behind `PARITY-OVF-SIGNOFF`.
+
+### Intentional Deviations from Reference (see `docs/ui/conversation-overflow-menu.md`)
+1. **Window clipping & edge behavior (`D-OVF-01`):** `Popup` uses Compose clip bounds (`RoundedCornerShape(12.dp)` + vertical clip fraction `clipFraction`) plus `PopupPositionProvider` flip-above-anchor and `>= 8.dp` window edge clamping instead of Android `NinePatch` bitmap shadows (`popup_fixed_alert`).
+2. **Container width (`D-OVF-02`):** Adaptive width `min = 196.dp`, `max = 300.dp`, capped at `windowWidth - 40.dp` (instead of Flash's old fixed `252.dp` or `tdesktop`'s narrower `156px` floor) to prevent crowding across compact/tablet/desktop viewports (`200%` font scale safe).
+3. **Scroll & focus restoration (`D-OVF-03`):** Scrollable column inside max height (`windowHeight - 32.dp`) + Desktop hover/keyboard navigation (`Up`/`Down`/`Home`/`End`/`Enter`/`Space`/`Esc`) + anchor focus restoration; haptic remains `FlashHaptic.Tick` (Q5).
+
+### Rejected Alternatives
+- **Keep M3 `DropdownMenu` and wrap in custom `AnimatedVisibility`:** Rejected (`A9.2`, `D10` — retains M3 container chrome, `252.dp` lock, and conflicting open/close transitions).
+- **`SubcomposeLayout` two-pass item measurement inside every frame:** Rejected (risks per-frame measurement overhead; single-pass `PopupPositionProvider` + `remember` / reusable `ContainerState` & `ItemState` avoids allocations).
+- **Proceed immediately to `M2` without physical captures:** Rejected (`PARITY-OVF-SIGNOFF` gate).
+
+Device/host checks owed (`TODO` in `docs/testing/TEST-BACKLOG.md`): `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF`.

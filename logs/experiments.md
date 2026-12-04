@@ -1,5 +1,29 @@
 # Experiments Log
 
+## EXP-145 — Overflow menu Telegram parity baseline (`M1`, source-derived; hardware captures NOT MEASURED, 2026-12-04)
+
+### Environment & Scope
+- Branch: `feature/telegram-audit-p1w2-p2`
+- Reference checkouts inspected:
+  - `Telegram-Android` commit `21f7d10` (`ActionBarPopupWindow.java`, `ActionBarMenuSubItem.java`, `ActionBarMenuItem.java`)
+  - `tdesktop` commit `c2d0ad9` (`popup_menu.cpp`, `widgets.style`, `panel_animation.cpp`)
+- Attached Android devices (`adb devices -l`): **0 devices (`NOT MEASURED`)**
+- Host `ffmpeg`: **not installed (`NOT MEASURED`)**
+- Desktop screen recording (`PARITY-OVF-DESK`): **`NOT MEASURED`**
+
+### Source-Derived Timing & Geometry Baseline (`docs/ui/parity/overflow-menu/geometry.md`)
+- Container corner radius: `12.dp` (Android `dp(12)`), vertical outer pad `8.dp`, gap separator height `6.dp`, min width `196.dp`, max width `300.dp` (clamped `<= windowWidth - 40.dp`), min edge margin `8.dp`.
+- Item row: min height `48.dp` (`56.dp` multiline cap), horizontal pad `18.dp`, icon `24.dp`, icon-to-label gap `19.dp` (`dp(43) - dp(24)`), selector corner `12.dp`, press scale `0.97f`.
+- Open duration formula: `min(360, 150 + 16 * itemCount)` ms with `DecelerateInterpolator` (`1 - (1 - t)^2`) over `backScaleY` vertical clip-reveal (`transformOrigin` top-end LTR / top-start RTL, flipped bottom when above anchor).
+- Per-item cascade: `waveLength = 4f`, top-down entry (`bottom-up` when `shownAbove`), fade alpha `<= itemProgress` and vertical offset `(1 - itemProgress) * -6.dp` (`+6.dp` when `shownAbove`).
+- Close duration: `150` ms decelerate alpha fade + `-5.dp` upward drift (`+5.dp` when `shownAbove`) with synchronous action dispatch on click.
+
+### Hardware & Frame Measurements (`T1..T12`)
+- **All physical telemetry (`T1..T12`, 240 fps Pixel/Samsung captures, 120 Hz macrobenchmark `StartupBenchmark`, Desktop 60 Hz pointer/keyboard captures): `NOT MEASURED`.**
+- Phase 9 `M1` parity status remains **built, parity unproven** until `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, and `PARITY-OVF-SIGNOFF` are recorded and passed.
+
+---
+
 ## EXP-144 — Chat-bubble upgrade Phase 0 performance baseline (`CHAT-BUBBLES-TELEGRAM-UPGRADE.md`, 2026-12-04)
 
 - **Purpose:** Establish the mandatory pre-change baseline before Phases 1–7 (`B1–B7`) modify bubble layout, text spans, or shapes (`docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` §5.4, A0.4, `AGENTS.md` §23).
