@@ -1,14 +1,27 @@
 package com.transfer.flash.desktop
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.model.FlashMessageGroupPosition
+import com.transfer.flash.core.messaging.model.FlashMessageUi
 import com.transfer.flash.ui.chat.FlashBubbleCorners
+import com.transfer.flash.ui.chat.FlashMessageBubble
 import com.transfer.flash.ui.theme.FlashBubbleShape
 import com.transfer.flash.ui.theme.FlashShapes
+import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.rememberFlashMotion
+import javax.swing.SwingUtilities
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -67,5 +80,72 @@ class DesktopBubbleShapeTest {
                 }
             }
         }
+    }
+
+    private fun measureBubbleHeight(
+        message: FlashMessageUi,
+        ultraLowUi: Boolean = false,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+        searchQuery: String? = null,
+    ): Int {
+        var measuredHeight = -1
+        lateinit var scene: ImageComposeScene
+        SwingUtilities.invokeAndWait {
+            scene = ImageComposeScene(width = 360, height = 240, density = Density(1f)) {
+                CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                    FlashTheme(
+                        ultraLowUi = ultraLowUi,
+                        motion = rememberFlashMotion(reduceMotion = true),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(340.dp)
+                                .onGloballyPositioned { measuredHeight = it.size.height },
+                        ) {
+                            FlashMessageBubble(
+                                message = message,
+                                onOpenActions = {},
+                                searchQuery = searchQuery,
+                                suppressSenderHeader = true,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            SwingUtilities.invokeAndWait {
+                scene.render(0L)?.close()
+            }
+        } finally {
+            SwingUtilities.invokeAndWait { scene.close() }
+        }
+        return measuredHeight
+    }
+
+    @Test
+    fun `inline time makes short bubble shorter than ultraLowUi and trailing newline`() {
+        val shortMsg = FlashMessageUi(
+            id = "m-short",
+            senderName = "Alex",
+            senderInitials = "AL",
+            timeLabel = "10:30",
+            text = "ok",
+            isMine = false,
+        )
+        val trailingNewlineMsg = shortMsg.copy(id = "m-nl", text = "ok\n")
+        val rtlMsg = shortMsg.copy(id = "m-rtl", text = "نعم")
+
+        val inlineHeight = measureBubbleHeight(shortMsg, ultraLowUi = false)
+        val ultraLowHeight = measureBubbleHeight(shortMsg, ultraLowUi = true)
+        val newlineHeight = measureBubbleHeight(trailingNewlineMsg, ultraLowUi = false)
+        val searchHeight = measureBubbleHeight(shortMsg, ultraLowUi = false, searchQuery = "ok")
+        val rtlInlineHeight = measureBubbleHeight(rtlMsg, ultraLowUi = false, layoutDirection = LayoutDirection.Rtl)
+
+        assertTrue(inlineHeight > 0 && ultraLowHeight > 0)
+        assertTrue(inlineHeight < ultraLowHeight, "inlineHeight=$inlineHeight should be < ultraLowHeight=$ultraLowHeight")
+        assertTrue(inlineHeight < newlineHeight, "inlineHeight=$inlineHeight should be < newlineHeight=$newlineHeight")
+        assertEquals(inlineHeight, searchHeight, "search highlight must keep inline height")
+        assertTrue(rtlInlineHeight in 1 until ultraLowHeight, "rtlInlineHeight=$rtlInlineHeight should be < ultraLowHeight=$ultraLowHeight")
     }
 }

@@ -1,5 +1,28 @@
 # Progress Log
 
+## Phase 2 - Inline message time and status (`B2`) - 2026-12-04
+
+Commits: pending Phase 2 commit (`feat(ui): inline message time and status`, on top of Phase 1 `e9cea055`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `120` suites, `1,052/1,052` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `102` suites, `995/995` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `363` tests (`360` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A2.1 PASS (`FlashInlineMetaMathTest`: inline fit, 0 px spare boundary, 1 px short fallback, multi-line short last line, RTL mirroring, trailing newline, stretched sibling card, 200% font scale tall meta).
+- A2.2 PASS (`FlashInlineMetaWiringTest.bubble wires FlashInlineTextAndMeta to FlashInlineMetaMath without SubcomposeLayout` + `DesktopBubbleShapeTest.inline time makes short bubble shorter than ultraLowUi and trailing newline` via real `ImageComposeScene` height measurement across LTR, RTL, search highlight, trailing newline, and `ultraLowUi`).
+- A2.3 PASS (`FlashAlbumMathTest`, `FlashAlbumFixesTest`, and `FlashChatPagingAndAnchorTest` all passed unchanged; 0 expected values modified).
+- A2.4 PASS (`FlashInlineMetaWiringTest` + `FlashMessageBubbleUltraLow` keeps `FlashMessageTimestampRowUltraLow` on its separate row; verified in `DesktopBubbleShapeTest` height comparison).
+Triple check:
+- Pass 1: Traced B2 / D3 / A2.1–A2.4 to `FlashText.kt` (`onTextLayout`), `FlashInlineMetaMath.kt` (`place(...)`), and `FlashMessageBubble.kt` (`FlashInlineTextAndMeta`, `FlashBubbleBodyText`).
+- Pass 2: Checked edge cases — BiDi / RTL `getLineLeft` inward measurement when `LayoutDirection.Rtl`, trailing `\n`/`\r`, long wrapping single word, search highlighting `AnnotatedString`, invite card forcing meta below card, stretched wide sibling card (`replyTo`/media/file/voice) keeping meta flush right, 200% tall meta clamping `totalHeight >= metaY + metaHeight`.
+- Pass 3: Audited full diff — plain `TextLayoutRef` (no `mutableStateOf`), zero `SubcomposeLayout`, text measured once per constraint pass, zero hardcoded colours/dp, KDoc on new public declarations, no weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed). Zero recomposition/subcomposition per bubble pass.
+Not verified: Physical-device & Desktop visual check (`BUB-03`, `BUB-11`).
+
 ## Phase 1 - Grouped bubble corners (`B1`) - 2026-12-04
 
 Commits: pending Phase 1 commit (`feat(ui): grouped bubble corners`, on top of Phase 0 `e7b69f3a`)

@@ -42,6 +42,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,8 +50,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 // Compile repair, not part of OPT-O03-05's intent: the per-card lambda hoist rewrote the file and
@@ -815,47 +818,60 @@ private fun FlashBubbleSurface(
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
-            if (message.text.isNotBlank()) {
+            val inviteUrl = if (message.text.isNotBlank()) {
+                remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
+            } else {
+                null
+            }
+            if (message.text.isNotBlank() && inviteUrl == null) {
                 val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
-                if (searchQuery.isNullOrBlank()) {
-                    FlashText(
+                val hasWideSibling = message.replyTo != null ||
+                    message.images.isNotEmpty() ||
+                    message.fileAttachments.isNotEmpty() ||
+                    message.voiceAttachments.isNotEmpty()
+                FlashInlineTextAndMeta(
+                    text = message.text,
+                    searchQuery = searchQuery,
+                    bodyStyle = typography.bodyDefault,
+                    bodyColor = bodyColor,
+                    stretchToLimit = hasWideSibling,
+                    highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
+                ) {
+                    FlashMessageTimestampRow(
+                        message = message,
+                        deliveryStatus = deliveryStatus,
+                        onOpenActions = onOpenActions,
+                        onOpenMessageInfo = onOpenMessageInfo,
+                        onRetryMessage = onRetryMessage,
+                    )
+                }
+            } else {
+                if (message.text.isNotBlank()) {
+                    val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
+                    FlashBubbleBodyText(
                         text = message.text,
+                        searchQuery = searchQuery,
                         style = typography.bodyDefault,
                         color = bodyColor,
+                        highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
                     )
-                } else {
-                    // UI-023: highlight every occurrence of the active query.
-                    val highlightColor = colors.accentPrimary.copy(alpha = 0.35f)
-                    val highlightedText = remember(message.text, searchQuery, highlightColor) {
-                        buildHighlightedMessageText(
-                            text = message.text,
-                            query = searchQuery,
-                            highlightColor = highlightColor,
+                    if (inviteUrl != null) {
+                        Spacer(modifier = Modifier.height(FlashSpacing.space8))
+                        FlashInlineInviteCard(
+                            inviteUrl = inviteUrl,
+                            onJoinInvite = { onJoinInvite?.invoke(it) },
                         )
                     }
-                    FlashText(
-                        text = highlightedText,
-                        style = typography.bodyDefault,
-                        color = bodyColor,
-                    )
                 }
-                val inviteUrl = remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
-                if (inviteUrl != null) {
-                    Spacer(modifier = Modifier.height(FlashSpacing.space8))
-                    FlashInlineInviteCard(
-                        inviteUrl = inviteUrl,
-                        onJoinInvite = { onJoinInvite?.invoke(it) },
-                    )
-                }
+                FlashMessageTimestampRow(
+                    message = message,
+                    modifier = Modifier.align(Alignment.End).padding(top = FlashSpacing.space2),
+                    deliveryStatus = deliveryStatus,
+                    onOpenActions = onOpenActions,
+                    onOpenMessageInfo = onOpenMessageInfo,
+                    onRetryMessage = onRetryMessage,
+                )
             }
-            FlashMessageTimestampRow(
-                message = message,
-                modifier = Modifier.align(Alignment.End).padding(top = FlashSpacing.space2),
-                deliveryStatus = deliveryStatus,
-                onOpenActions = onOpenActions,
-                onOpenMessageInfo = onOpenMessageInfo,
-                onRetryMessage = onRetryMessage,
-            )
             FlashMessageFailedRetryRow(
                 message = message,
                 onRetryMessage = onRetryMessage,
@@ -866,6 +882,147 @@ private fun FlashBubbleSurface(
                 modifier = Modifier.align(Alignment.End),
                 onStopRadioRetry = onStopRadioRetry,
             )
+        }
+    }
+}
+
+@Composable
+private fun FlashBubbleBodyText(
+    text: String,
+    searchQuery: String?,
+    style: TextStyle,
+    color: Color,
+    highlightColor: Color,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+) {
+    if (searchQuery.isNullOrBlank()) {
+        FlashText(
+            text = text,
+            style = style,
+            color = color,
+            onTextLayout = onTextLayout,
+        )
+    } else {
+        // UI-023: highlight every occurrence of the active query.
+        val highlightedText = remember(text, searchQuery, highlightColor) {
+            buildHighlightedMessageText(
+                text = text,
+                query = searchQuery,
+                highlightColor = highlightColor,
+            )
+        }
+        FlashText(
+            text = highlightedText,
+            style = style,
+            color = color,
+            onTextLayout = onTextLayout,
+        )
+    }
+}
+
+private class TextLayoutRef {
+    var value: TextLayoutResult? = null
+}
+
+/**
+ * Measures the message text and its timestamp/status metadata row in one pass and places the
+ * metadata row inline on the last text line when trailing space allows (B2, D3, ADR-388).
+ */
+@Composable
+private fun FlashInlineTextAndMeta(
+    text: String,
+    searchQuery: String?,
+    bodyStyle: TextStyle,
+    bodyColor: Color,
+    stretchToLimit: Boolean,
+    highlightColor: Color,
+    metaContent: @Composable () -> Unit,
+) {
+    val layoutRef = remember { TextLayoutRef() }
+    val onTextLayout: (TextLayoutResult) -> Unit = remember {
+        { result -> layoutRef.value = result }
+    }
+    val endsWithNewline = text.endsWith('\n') || text.endsWith('\r')
+
+    Layout(
+        content = {
+            FlashBubbleBodyText(
+                text = text,
+                searchQuery = searchQuery,
+                style = bodyStyle,
+                color = bodyColor,
+                highlightColor = highlightColor,
+                onTextLayout = onTextLayout,
+            )
+            metaContent()
+        },
+    ) { measurables, constraints ->
+        val textMeasurable = measurables[0]
+        val metaMeasurable = measurables[1]
+        val availableWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val childConstraints = constraints.copy(minWidth = 0, maxWidth = availableWidth)
+
+        val textPlaceable = textMeasurable.measure(childConstraints)
+        val metaPlaceable = metaMeasurable.measure(childConstraints)
+
+        val isRtl = layoutDirection == LayoutDirection.Rtl
+        val gapPx = with(this) { FlashSpacing.space8.roundToPx() }
+        val newLineGapPx = with(this) { FlashSpacing.space2.roundToPx() }
+
+        val textLayout = layoutRef.value?.takeIf {
+            it.lineCount > 0 && it.layoutInput.text.text == text
+        }
+        val limitForMath = if (constraints.hasBoundedWidth) {
+            availableWidth
+        } else {
+            textPlaceable.width + gapPx + metaPlaceable.width
+        }
+
+        val placement = if (textLayout != null) {
+            val lastLine = textLayout.lineCount - 1
+            val lastLineOccupied = if (isRtl) {
+                (textPlaceable.width.toFloat() - textLayout.getLineLeft(lastLine)).coerceAtLeast(0f)
+            } else {
+                textLayout.getLineRight(lastLine).coerceAtLeast(0f)
+            }
+            FlashInlineMetaMath.place(
+                lastLineRight = lastLineOccupied,
+                lastLineWidthLimit = limitForMath,
+                metaWidth = metaPlaceable.width,
+                gap = gapPx,
+                rtl = isRtl,
+                textWidth = textPlaceable.width,
+                textHeight = textPlaceable.height,
+                metaHeight = metaPlaceable.height,
+                lastLineTop = kotlin.math.floor(textLayout.getLineTop(lastLine)).toInt(),
+                lastLineBottom = kotlin.math.ceil(textLayout.getLineBottom(lastLine)).toInt(),
+                newLineGap = newLineGapPx,
+                forceNewLine = endsWithNewline,
+                stretchToLimit = stretchToLimit,
+            )
+        } else {
+            FlashInlineMetaMath.place(
+                lastLineRight = textPlaceable.width.toFloat(),
+                lastLineWidthLimit = limitForMath,
+                metaWidth = metaPlaceable.width,
+                gap = gapPx,
+                rtl = isRtl,
+                textWidth = textPlaceable.width,
+                textHeight = textPlaceable.height,
+                metaHeight = metaPlaceable.height,
+                newLineGap = newLineGapPx,
+                forceNewLine = true,
+                stretchToLimit = stretchToLimit,
+            )
+        }
+
+        val resolvedWidth = placement.bubbleContentWidthPx.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val resolvedHeight = placement.totalHeightPx.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val metaX = if (isRtl) 0 else (resolvedWidth - metaPlaceable.width).coerceAtLeast(0)
+
+        layout(resolvedWidth, resolvedHeight) {
+            textPlaceable.placeRelative(0, 0)
+            metaPlaceable.place(metaX, placement.metaY)
         }
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +36,7 @@ fun FlashText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     textAlign: TextAlign? = null,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
     val resolvedColor = if (color.isSpecified) {
         color
@@ -49,6 +51,7 @@ fun FlashText(
         style = if (textAlign == null) style else style.copy(textAlign = textAlign),
         maxLines = maxLines,
         overflow = overflow,
+        onTextLayout = onTextLayout,
         color = rememberFlashTextColor(resolvedColor),
     )
 }
@@ -66,6 +69,7 @@ fun FlashText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     textAlign: TextAlign? = null,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
     val resolvedColor = if (color.isSpecified) {
         color
@@ -80,6 +84,7 @@ fun FlashText(
         style = if (textAlign == null) style else style.copy(textAlign = textAlign),
         maxLines = maxLines,
         overflow = overflow,
+        onTextLayout = onTextLayout,
         color = rememberFlashTextColor(resolvedColor),
     )
 }
