@@ -1,5 +1,26 @@
 # Progress Log
 
+## Phase 3 - Large emoji-only messages (`B3`) - 2026-12-04
+
+Commits: pending Phase 3 commit (`feat(ui): large emoji-only messages`, on top of Phase 2 `dffd3f02`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `122` suites, `1,056/1,056` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `103` suites, `998/998` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `364` tests (`361` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A3.1 PASS (`FlashEmojiOnlyTest`: `plan required table matches exact counts and rejections`, `additional sequences spacing and adversarial non-emoji text are handled cleanly`, `eligibility gates exclude replies attachments call events search and ultraLowUi`).
+- A3.2 PASS (`FlashEmojiOnlyWiringTest.bubble wires FlashEmojiOnly and skips bubble background for 1 to 3 emoji` + `DesktopBubbleShapeTest.jumbo emoji message renders taller without bubble fill while ultraLowUi keeps standard bubble` via real `ImageComposeScene` height comparison).
+Triple check:
+- Pass 1: Traced B3 / A3.1–A3.2 to `FlashTypography.kt` (`FlashEmojiTokens`), `FlashEmojiOnly.kt` (`count`, `eligibleCount`), and `FlashMessageBubble.kt` (`FlashBubbleSurface`, jumbo emoji + translucent `backgroundSurface` timestamp pill, selection/long-press/swipe/desktop right-click preserved).
+- Pass 2: Checked edge cases — 1/2/3 emoji sizing (`44/36/28 sp`), ZWJ family sequences, skin tone modifiers, flag pairs, keycaps, tag sequences, VS16, `>3` fallback, lone RI/ZWJ/digits/symbols rejection, unpaired surrogates, replies/attachments/call events/active search/`ultraLowUi` exclusion, and `minimalChrome` keeping pill-less inline time.
+- Pass 3: Audited full diff — pure Kotlin grapheme walker with zero regex/per-frame allocations, token-backed font/alpha constants in `FlashEmojiTokens`, KDoc on new public declarations, no weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed).
+Not verified: Physical-device & Desktop visual check (`BUB-04`).
+
 ## Phase 2 - Inline message time and status (`B2`) - 2026-12-04
 
 Commits: pending Phase 2 commit (`feat(ui): inline message time and status`, on top of Phase 1 `e9cea055`)

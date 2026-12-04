@@ -72,6 +72,7 @@ import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.radio.FlashRadioChatMath
 import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashDimensions
+import com.transfer.flash.ui.theme.FlashEmojiTokens
 import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
@@ -626,7 +627,19 @@ private fun FlashBubbleSurface(
         }
     }
 
-    val shape = bubbleShapeFor(message, FlashTheme.minimalChrome, FlashTheme.ultraLowUi)
+    val emojiCount = remember(message.text) { FlashEmojiOnly.count(message.text) }
+    val jumboEmojiCount = FlashEmojiOnly.eligibleCount(
+        emojiCount = emojiCount,
+        hasReply = message.replyTo != null,
+        hasAttachments = message.images.isNotEmpty() ||
+            message.fileAttachments.isNotEmpty() ||
+            message.voiceAttachments.isNotEmpty(),
+        hasCallEvent = message.callEvent != null,
+        hasSearchQuery = !searchQuery.isNullOrBlank(),
+        ultraLowUi = FlashTheme.ultraLowUi,
+    )
+    val isJumboEmoji = jumboEmojiCount != null
+    val shape = if (isJumboEmoji) FlashShapes.bubbleGrouped else bubbleShapeFor(message, FlashTheme.minimalChrome, FlashTheme.ultraLowUi)
     // OPT-O03-13: Hoist and memoize BorderStroke instances to avoid allocation on every recomposition.
     val highlightBorder = remember(colors.accentPrimary) {
         BorderStroke(1.5.dp, colors.accentPrimary)
@@ -636,7 +649,7 @@ private fun FlashBubbleSurface(
     }
     val selectionBorder = when {
         isHighlighted || isSelected -> highlightBorder
-        !message.isMine -> incomingBorder
+        !message.isMine && !isJumboEmoji -> incomingBorder
         else -> null
     }
     val baseBackground = if (message.isMine) colors.chatBgOutgoing else colors.chatBgIncoming
@@ -649,7 +662,7 @@ private fun FlashBubbleSurface(
         else -> null
     }
     val surfaceBackground = selectionTint?.compositeOver(baseBackground) ?: baseBackground
-    val gradientEnabled = FlashBubbleGradientMath.enabled(
+    val gradientEnabled = !isJumboEmoji && FlashBubbleGradientMath.enabled(
         isMine = message.isMine,
         minimalChrome = FlashTheme.minimalChrome,
         ultraLowUi = FlashTheme.ultraLowUi,
@@ -659,8 +672,9 @@ private fun FlashBubbleSurface(
     // list's ONE shared wash shader (FlashViewportAnchor); the node tracks the bubble's window top
     // in a plain field and allocates nothing per scroll frame. Every other bubble keeps today's
     // single flat background. The highlighted/selected tint is a second layer on top in both cases.
-    val surfaceModifier = if (gradientEnabled && viewportAnchor != null) {
-        Modifier
+    val surfaceModifier = when {
+        isJumboEmoji -> if (selectionTint != null) Modifier.background(selectionTint, shape) else Modifier
+        gradientEnabled && viewportAnchor != null -> Modifier
             .flashBubbleWash(viewportAnchor, shape, colors, isDark)
             .then(
                 if (selectionTint != null) {
@@ -669,8 +683,7 @@ private fun FlashBubbleSurface(
                     Modifier
                 },
             )
-    } else {
-        Modifier.background(surfaceBackground, shape)
+        else -> Modifier.background(surfaceBackground, shape)
     }
     val currentOnOpenActions by rememberUpdatedState(onOpenActions)
 
@@ -741,7 +754,52 @@ private fun FlashBubbleSurface(
                 }
             },
     ) {
-        Column(
+        if (jumboEmojiCount != null) {
+            Column(
+                modifier = Modifier.padding(vertical = FlashSpacing.space2),
+                horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
+            ) {
+                FlashText(
+                    text = remember(message.text) { message.text.trim() },
+                    style = FlashEmojiTokens.styleForCount(jumboEmojiCount),
+                    color = colors.textPrimary,
+                    modifier = Modifier.padding(
+                        horizontal = FlashSpacing.space4,
+                        vertical = FlashSpacing.space2,
+                    ),
+                )
+                val pillModifier = if (FlashTheme.minimalChrome) {
+                    Modifier.padding(top = FlashSpacing.space2)
+                } else {
+                    Modifier
+                        .padding(top = FlashSpacing.space2)
+                        .clip(CircleShape)
+                        .background(colors.backgroundSurface.copy(alpha = FlashEmojiTokens.PILL_SURFACE_ALPHA))
+                        .border(FlashDimensions.borderHairline, colors.borderSubtle, CircleShape)
+                        .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space2)
+                }
+                Box(modifier = pillModifier) {
+                    FlashMessageTimestampRow(
+                        message = message,
+                        deliveryStatus = deliveryStatus,
+                        onOpenActions = onOpenActions,
+                        onOpenMessageInfo = onOpenMessageInfo,
+                        onRetryMessage = onRetryMessage,
+                    )
+                }
+                FlashMessageFailedRetryRow(
+                    message = message,
+                    onRetryMessage = onRetryMessage,
+                    modifier = Modifier.align(Alignment.End),
+                )
+                FlashRadioDeliveryLine(
+                    message = message,
+                    modifier = Modifier.align(Alignment.End),
+                    onStopRadioRetry = onStopRadioRetry,
+                )
+            }
+        } else {
+            Column(
             modifier = Modifier.padding(
                 start = FlashSpacing.space12,
                 end = FlashSpacing.space12,
@@ -882,6 +940,7 @@ private fun FlashBubbleSurface(
                 modifier = Modifier.align(Alignment.End),
                 onStopRadioRetry = onStopRadioRetry,
             )
+            }
         }
     }
 }

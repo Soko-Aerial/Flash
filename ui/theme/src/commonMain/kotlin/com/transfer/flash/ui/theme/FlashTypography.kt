@@ -133,3 +133,19 @@ data class FlashTypography(
         }
     }
 }
+
+/**
+ * Display scale and pill tokens for standalone 1–3 emoji bubbles (B3, D4, ADR-388).
+ */
+object FlashEmojiTokens {
+    val size1: TextStyle = TextStyle(fontSize = 44.sp, lineHeight = 52.sp)
+    val size2: TextStyle = TextStyle(fontSize = 36.sp, lineHeight = 44.sp)
+    val size3: TextStyle = TextStyle(fontSize = 28.sp, lineHeight = 36.sp)
+    const val PILL_SURFACE_ALPHA: Float = 0.72f
+
+    fun styleForCount(count: Int): TextStyle = when (count) {
+        1 -> size1
+        2 -> size2
+        else -> size3
+    }
+}

@@ -148,4 +148,23 @@ class DesktopBubbleShapeTest {
         assertEquals(inlineHeight, searchHeight, "search highlight must keep inline height")
         assertTrue(rtlInlineHeight in 1 until ultraLowHeight, "rtlInlineHeight=$rtlInlineHeight should be < ultraLowHeight=$ultraLowHeight")
     }
+
+    @Test
+    fun `jumbo emoji message renders taller without bubble fill while ultraLowUi keeps standard bubble`() {
+        val emojiMsg = FlashMessageUi(
+            id = "m-emoji",
+            senderName = "Alex",
+            senderInitials = "AL",
+            timeLabel = "10:30",
+            text = "😀",
+            isMine = true,
+        )
+        val fourEmojiMsg = emojiMsg.copy(id = "m-emoji-4", text = "😀😀😀😀")
+        val jumboHeight = measureBubbleHeight(emojiMsg, ultraLowUi = false)
+        val fourEmojiHeight = measureBubbleHeight(fourEmojiMsg, ultraLowUi = false)
+        val ultraLowHeight = measureBubbleHeight(emojiMsg, ultraLowUi = true)
+
+        assertTrue(jumboHeight > fourEmojiHeight, "jumbo 1-emoji ($jumboHeight) should be taller than 4-emoji inline ($fourEmojiHeight)")
+        assertTrue(jumboHeight > ultraLowHeight, "jumbo 1-emoji ($jumboHeight) should be taller than ultraLow ($ultraLowHeight)")
+    }
 }
