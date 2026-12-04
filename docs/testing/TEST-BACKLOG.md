@@ -9736,3 +9736,54 @@ Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). 
 - **Setup:** Low-brightness dark theme on OLED device with TalkBack focus traversal and large text/display size.
 - **Pass:** Focus order moves logically through bubble body, links, in-bubble chips, and metadata; contrast targets (`4.5:1` text/links/counts, `3:1` bars/chips) hold visually on dark surfaces.
 - **Status:** TODO.
+
+---
+
+## 2026-12-04 — Overflow menu Telegram parity captures & `M2` gate (`PARITY-OVF-*`)
+
+> **Phase 10 (`M2` — migrating the remaining 5 `F22` `DropdownMenu` sites) is HELD until `PARITY-OVF-SIGNOFF` passes (`ADR-389` / `A9.10`).**
+
+### PARITY-OVF-01 — Reference vs Flash static geometry & anchor `screencap` (`T1–T2`)
+- **Setup:** Capture Telegram Android and Flash (`M1` `FlashConversationMenu`) on a physical Android phone in LTR & RTL plus near bottom anchor; measure popup width, corner radius, paddings, icon size, row height, and `⋮` anchor offset (`±1 dp` / `±2 dp`).
+- **Pass:** Measured pixels match `docs/ui/parity/overflow-menu/geometry.md` within `T1` (`±1 dp`) and `T2` (`±2 dp`), or tokens are adjusted + `docs/ui/parity/overflow-menu/geometry.md` updated.
+- **Status:** TODO (blocked on attached phone).
+
+### PARITY-OVF-02 — 240 fps open reveal, decelerate curve & per-item cascade (`T3–T7`)
+- **Setup:** Record 240 fps video (`ffmpeg` frame dump to `E:\FlashWork\parity\overflow-menu\`) tapping `⋮` on Telegram and Flash; extract `t_first`, `t_50`, `t_settle`, overshoot, curve RMS, and item stagger order/offsets.
+- **Pass:** Meets `TELEGRAM-PARITY-STANDARD.md` §4 tolerances `T3–T7`; numeric frame measurements recorded in `EXP-145` & `docs/ui/parity/overflow-menu/README.md`.
+- **Status:** TODO (blocked on attached phone + `ffmpeg`).
+
+### PARITY-OVF-03 — Dismiss choreography & immediate action dispatch (`T8` / `G2–G5`)
+- **Setup:** Record 240 fps dismiss paths: item tap (e.g. `Search in conversation`), outside tap, system Back gesture/button, and rapid anchor re-tap.
+- **Pass:** Selected action runs synchronously on tap frame without waiting for the 150 ms exit slide/fade; close timing & -5 dp drift satisfy `T3–T8`.
+- **Status:** TODO (blocked on attached phone + `ffmpeg`).
+
+### PARITY-OVF-04 — Mid-flight interruption & spam stress (`T9` / `G6`)
+- **Setup:** Interrupt open at ~50% (`expanded` flip to `false`), reopen mid-close, and toggle 10× rapidly on physical phone.
+- **Pass:** Zero visible frame step jump `> 2%`, zero stuck invisible menu, zero crash.
+- **Status:** TODO (blocked on attached phone).
+
+### PARITY-OVF-05 — Slowest phone jank (`dumpsys gfxinfo` / allocation profiler, `T10–T11`)
+- **Setup:** Run `dumpsys gfxinfo` reset/framestats and Studio allocation profiler over 10 consecutive open/close cycles on the slowest phone (`EXP-145`).
+- **Pass:** Flash jank % <= Telegram, `P90` frame overrun <= 0, and 0 per-frame heap allocations during steady open/close frames.
+- **Status:** TODO (blocked on attached phone).
+
+### PARITY-OVF-06 — TalkBack, 200% font scaling & `reduceMotion` on device
+- **Setup:** Enable TalkBack + `200%` font scale + Android `ANIMATOR_DURATION_SCALE = 0` on phone; traverse and dismiss `FlashConversationMenu`.
+- **Pass:** Pane title announces `"Conversation menu"`, every item stays single-node `Button` `>= 48.dp`, wraps cleanly at `200%`, and snaps immediately when `reduceMotion` is on.
+- **Status:** TODO (blocked on attached phone).
+
+### PARITY-OVF-120HZ — `StartupBenchmark.conversationOverflowMenu120Hz` on 120 Hz phone (`:benchmark`)
+- **Setup:** Attach 120 Hz phone and run `:benchmark:connectedBenchmarkAndroidTest` filtering `conversationOverflowMenu120Hz` with `flash.benchmark.conversationTitle` seeded.
+- **Pass:** 20 open/close cycles complete with zero missed/jank frame spikes above reference baseline in `EXP-145`.
+- **Status:** TODO (blocked on attached 120 Hz device).
+
+### PARITY-OVF-DESK — Desktop 60 Hz pointer, hover, keyboard, `640x480` & `150%` DPI capture (`T12`)
+- **Setup:** Capture side-by-side 60 Hz video of `tdesktop` vs Flash Desktop (`100%` & `150%` DPI, `640x480` viewport): hover highlight, `Up`/`Down`/`Home`/`End`, `Enter` activation, `Esc` focus return to `⋮`.
+- **Pass:** Pointer, keyboard, and DPI behavior match Desktop parity checklist in `docs/ui/conversation-overflow-menu.md` with zero clipping.
+- **Status:** TODO.
+
+### PARITY-OVF-SIGNOFF — Owner side-by-side 1× & 0.25× sign-off (unlocks Phase 10 `M2`)
+- **Setup:** Produce 1× & 0.25× side-by-side comparison videos (`Android` + `Desktop`) from `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, and `PARITY-OVF-DESK` for owner review.
+- **Pass:** Owner explicitly marks `PARITY-OVF-SIGNOFF` PASS before starting Phase 10 (`M2` migration of the 5 `F22` `DropdownMenu` sites).
+- **Status:** TODO (GATE FOR PHASE 10 `M2`).

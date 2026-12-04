@@ -1,5 +1,32 @@
 # Progress Log
 
+## Phase 9 (`M1`) - Conversation overflow popup menu (built, parity unproven) - 2026-12-04
+
+Commits: `c0b96c99` (`docs(ui): overflow menu parity design from source`), `9bfa8a05` (`feat(ui): Flash popup menu with source-derived Telegram-parity motion`), plus this Phase 9 documentation wrap-up commit (`docs(ui): overflow menu parity evidence`).
+Scope policy (owner-approved Option 1 due to unattached physical phone + missing host `ffmpeg`): built `M1` (`UI-079`, `ADR-389`, `EXP-145`) from verified local `Telegram-Android@21f7d10` and `tdesktop@c2d0ad9` source tokens (`docs/ui/parity/overflow-menu/geometry.md`), explicitly labeled **built, parity unproven**, and **held Phase 10 (`M2` — 5 `F22` `DropdownMenu` sites)** behind `PARITY-OVF-SIGNOFF`.
+
+### Parity Evidence Block (`TELEGRAM-PARITY-STANDARD.md` §9)
+- Reference inspected: Telegram Android (`ActionBarPopupWindow.java`, `ActionBarMenuSubItem.java`, `ActionBarMenuItem.java`, `AndroidUtilities.java` @ `21f7d10`) and Telegram Desktop (`widgets.style`, `popup_menu.cpp`, `panel_animation.cpp` @ `c2d0ad9`); source-derived tokens recorded in `docs/ui/parity/overflow-menu/geometry.md` & `EXP-145`.
+- Device / Desktop captures (`T1–T12`, `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF`): **`NOT MEASURED`** (no Android device connected; `ffmpeg` not installed; owner sign-off pending).
+- Host gate commands run after final edit (`--no-daemon --max-workers=1`, `FLASH_JDK = E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2`):
+  - `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; .\tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :app:testDebugUnitTest :desktop:jvmTest :benchmark:compileDebugKotlin :benchmark:compileBenchmarkKotlin :app:assembleDebug :desktop:compileKotlinJvm --no-daemon --max-workers=1` -> **PASS**
+  - `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; .\tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1` -> **PASS**
+- Exact JUnit XML + Lint counts (`A9.3` / `A9.8`):
+  - `:ui:theme:jvmTest`: `15` suites, `112/112` passed (`0` fail, `0` skip)
+  - `:ui:theme:testAndroidHostTest`: `15` suites, `112/112` passed (`0` fail, `0` skip)
+  - `:ui:chat:jvmTest`: `132` suites, `1,083/1,083` passed (`0` fail, `0` skip)
+  - `:ui:chat:testAndroidHostTest`: `108` suites, `1,018/1,018` passed (`0` fail, `0` skip)
+  - `:app:testDebugUnitTest`: `34` suites, `236/236` passed (`0` fail, `0` skip)
+  - `:desktop:jvmTest`: `59` suites, `370` tests (`367` passed, `0` fail, `3` pre-existing skips)
+  - **Combined Phase 9 total:** `363` suites, `2,931` tests (`2,928` passed, `0` failed, `3` pre-existing skips)
+  - `:benchmark:compileDebugKotlin`, `:benchmark:compileBenchmarkKotlin`, `:app:assembleDebug`, `:desktop:compileKotlinJvm`: **PASS**
+  - `:app:lintDebug`: **PASS** (`0` errors, `190` warnings, `1` note/hint via `app/build/reports/lint-results-debug.sarif`)
+- Automated parity/regression guards shipped:
+  - `FlashPopupMenuTokensTest` (`:ui:theme`), `FlashPopupMenuMathTest` (`:ui:chat` commonTest), `FlashPopupMenuWiringTest` (`:ui:chat` jvmTest), `FlashConversationMenuMathTest` unchanged (`:ui:chat`), `DesktopPopupMenuTest` (`:desktop` Skia `ImageComposeScene` proving `0` extra item recompositions across open/close frames, synchronous click dispatch before exit completes, Esc anchor focus restore, Up/Down/Enter keyboard nav, dynamic item list stability, `640x480` + `fontScale=2f`, and outside click dismiss), and `StartupBenchmark.conversationOverflowMenu120Hz` (`:benchmark`).
+- Remaining (`M2` gated):
+  - `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF` (`Status: TODO` in `docs/testing/TEST-BACKLOG.md`).
+  - Phase 10 (`M2` — 5 `F22` `DropdownMenu` sites) stays HELD until `PARITY-OVF-SIGNOFF` passes.
+
 ## Phase 8 - Chat Bubbles Upgrade (`B1–B7`) final host verification & documentation - 2026-12-04
 
 Commits: `e7b69f3a` (Phase 0), `e9cea055` (Phase 1 `B1`), `dffd3f02` (Phase 2 `B2`), `874cdb5c` (Phase 3 `B3`), `373347a7` (Phase 4 `B4`), `d4be3c2d` (Phase 5 `B5`), `796535dc` (Phase 6 `B6`), `914689a7` (Phase 7 `B7`), plus this Phase 8 docs commit (`docs: bubble upgrade results, backlog, handoff`). Zero product code modified in Phase 8.

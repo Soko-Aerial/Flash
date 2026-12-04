@@ -1,6 +1,6 @@
 # Conversation Overflow Menu (`FlashPopupMenu` / `FlashConversationMenu`)
 
-**Status:** DESIGNED (2026-12-04 — Phase 9 Step 1 source research complete; awaiting implementation in Step 2 and physical device captures per `TELEGRAM-PARITY-STANDARD.md`)  
+**Status:** IMPLEMENTED (2026-12-04 — **built, parity unproven** under `A9.10`: `M1` code + unit/Desktop tests shipped in `9bfa8a05`; physical 240 fps Android + Desktop 60 Hz captures per `TELEGRAM-PARITY-STANDARD.md` remain `NOT MEASURED` / `TODO`)  
 **Component ID:** UI-079  
 **Last updated:** 2026-12-04  
 **Owner phase:** `CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 9 (`M1`) + Phase 10 (`M2` gated by `PARITY-OVF-SIGNOFF`)  
@@ -77,10 +77,10 @@ All numeric values live in `FlashPopupMenuTokens` (`ui/theme/.../FlashPopupMenuT
 ## Implementation targets & Verification checklist
 
 - [x] `docs/ui/parity/overflow-menu/geometry.md` & `README.md` (source tokens + T1–T12 tracker)
-- [ ] `ui/theme/.../FlashPopupMenuTokens.kt` (`Parity: measured in EXP-145` / source-derived until hardware capture)
-- [ ] `ui/chat/.../FlashPopupMenuMath.kt`
-- [ ] `ui/chat/.../FlashPopupMenu.kt`
-- [ ] `ui/chat/.../FlashConversationMenu.kt` (remove M3 `DropdownMenu` & `252.dp`)
-- [ ] `benchmark/.../FlashBenchmarkJourneys.kt` + `StartupBenchmark.kt` overflow 20-cycle journey
-- [ ] Unit, token, wiring, recomposition-count, immediate-dispatch, and desktop keyboard tests
-- [ ] Physical device captures & side-by-side owner sign-off (`PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF`)
+- [x] `ui/theme/.../FlashPopupMenuTokens.kt` (`Parity: source-derived in EXP-145`; physical captures `PARITY-OVF-01..05` pending)
+- [x] `ui/chat/.../FlashPopupMenuMath.kt`
+- [x] `ui/chat/.../FlashPopupMenu.kt`
+- [x] `ui/chat/.../FlashConversationMenu.kt` (removed M3 `DropdownMenu`, `DropdownMenuItem`, `HorizontalDivider`, and `252.dp`)
+- [x] `benchmark/.../FlashBenchmarkJourneys.kt` + `StartupBenchmark.kt` overflow 20-cycle journey (`compileDebugKotlin` & `compileBenchmarkKotlin` green)
+- [x] Unit, token, wiring, recomposition-count, immediate-dispatch, and desktop keyboard tests (`363` suites, `2,928` passed across cross-module gate)
+- [ ] Physical device captures & side-by-side owner sign-off (`PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF` — holds Phase 10 `M2`)
