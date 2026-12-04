@@ -8,6 +8,7 @@ import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.PACKAGE_NAME
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.cycleConversationOverflowMenuIfConfigured
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.navigateAndScrollAllTabs
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.openAndScrollSeededConversationIfConfigured
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.waitForShellReady
@@ -39,6 +40,22 @@ class StartupBenchmark {
     fun tabNavigationAndScrollBaselineProfile() = measureTabNavigationAndScroll(
         CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
     )
+
+    @Test
+    fun conversationOverflowMenu120Hz() = benchmarkRule.measureRepeated(
+        packageName = PACKAGE_NAME,
+        metrics = listOf(FrameTimingMetric()),
+        compilationMode = CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
+        startupMode = StartupMode.WARM,
+        iterations = 3,
+        setupBlock = {
+            pressHome()
+            startActivityAndWait()
+            waitForShellReady()
+        },
+    ) {
+        cycleConversationOverflowMenuIfConfigured(cycles = 20)
+    }
 
     private fun measureColdStartup(compilationMode: CompilationMode) = benchmarkRule.measureRepeated(
         packageName = PACKAGE_NAME,

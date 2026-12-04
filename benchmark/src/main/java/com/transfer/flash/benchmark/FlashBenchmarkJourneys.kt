@@ -100,6 +100,45 @@ internal object FlashBenchmarkJourneys {
         device.waitForIdle()
     }
 
+    /**
+     * Optional M1 overflow-menu open/close frame-timing journey (`PARITY-OVF-120HZ`): opens the
+     * seeded conversation matching `flash.benchmark.conversationTitle` and cycles opening and
+     * dismissing the top-right overflow menu (`Conversation menu`) [cycles] times.
+     */
+    fun MacrobenchmarkScope.cycleConversationOverflowMenuIfConfigured(cycles: Int = 20) {
+        val conversationTitle = InstrumentationRegistry.getArguments()
+            .getString(ARG_CONVERSATION_TITLE)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+
+        selectTabAndAssert("Chats")
+        val row = device.wait(Until.findObject(By.text(conversationTitle)), CONVERSATION_OPEN_TIMEOUT_MS)
+        checkNotNull(row) {
+            "Seeded conversation '$conversationTitle' was not found on the Chats tab"
+        }
+        row.click()
+        check(device.wait(Until.hasObject(By.desc("View conversation info")), CONVERSATION_OPEN_TIMEOUT_MS)) {
+            "Conversation '$conversationTitle' did not open"
+        }
+        device.waitForIdle()
+
+        repeat(cycles) {
+            val menuButton = device.wait(Until.findObject(By.desc("Conversation menu")), TAB_SWITCH_TIMEOUT_MS)
+            checkNotNull(menuButton) { "Overflow menu button ('Conversation menu') not found" }
+            menuButton.click()
+            check(device.wait(Until.hasObject(By.text("Search in conversation")), TAB_SWITCH_TIMEOUT_MS)) {
+                "Overflow menu did not open ('Search in conversation' missing)"
+            }
+            device.pressBack()
+            device.wait(Until.gone(By.text("Search in conversation")), TAB_SWITCH_TIMEOUT_MS)
+            device.waitForIdle()
+        }
+
+        device.pressBack()
+        device.waitForIdle()
+    }
+
     private fun MacrobenchmarkScope.selectTabAndAssert(tabLabel: String) {
         val tabSelector = By.descStartsWith("$tabLabel tab")
         val tab = device.wait(Until.findObject(tabSelector), TAB_SWITCH_TIMEOUT_MS)

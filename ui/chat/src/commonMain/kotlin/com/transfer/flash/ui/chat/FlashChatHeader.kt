@@ -19,10 +19,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -384,10 +387,17 @@ private fun FlashChatHeaderActions(
             }
         }
         Box {
-            FlashHeaderIconButton(onClick = onMenuClick, description = "Conversation menu") {
+            val menuAnchorFocusRequester = remember { FocusRequester() }
+            FlashHeaderIconButton(
+                onClick = onMenuClick,
+                description = "Conversation menu",
+                modifier = Modifier.focusRequester(menuAnchorFocusRequester),
+            ) {
                 FlashIcon(icon = FlashIcons.More)
             }
-            menuContent()
+            CompositionLocalProvider(LocalFlashPopupAnchorFocusRequester provides menuAnchorFocusRequester) {
+                menuContent()
+            }
         }
     }
 }
@@ -397,11 +407,12 @@ private fun FlashChatHeaderActions(
 private fun FlashHeaderIconButton(
     onClick: () -> Unit,
     description: String,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(FlashDimensions.minTouchTarget)
             // House press feel instead of a Material ripple, matching FlashChatListRow.
             .flashPressScale(interaction)
