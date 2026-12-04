@@ -1,5 +1,26 @@
 # Progress Log
 
+## Phase 6 - Tappable links in messages (`B6`) - 2026-12-04
+
+Commits: pending Phase 6 commit (`feat(ui): tappable links in messages`, on top of Phase 5 `d4be3c2d`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"` (rerun after a single transient 30s timeout flake in unrelated `DesktopDiscoveryDownscaleTest.idle inactive window uses ECO and restores selected mode`)
+Results:
+- `:ui:chat:jvmTest`: `128` suites, `1,070/1,070` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `106` suites, `1,009/1,009` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `365` tests (`362` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A6.1 PASS (`FlashLinkifyTest`: `detects standard schemes www bare domains ipv4 email phone and invite urls`, `strips trailing punctuation while preserving balanced parentheses in wikipedia urls`, `rejects dangerous schemes plain filenames and version numbers`, `classifies group invite urls as INVITE and handles ftp as OTHER_SCHEME`, `caps scanning cleanly on 10k plus character messages without catastrophic backtracking`).
+- A6.2 PASS (`FlashLinkConfirmMathTest`: `builds link confirmation with normalized uri scheme host and punycode warning for IDN` including Cyrillic homograph `аррӏе.com` -> `xn--80ak6aa92e.com` via `IDN.ALLOW_UNASSIGNED`, `resolved link color meets WCAG AA contrast across incoming outgoing and gradient wash stops`, `merged annotated text preserves both link annotations and search highlights and omits links when inert`).
+- A6.3 PASS (`FlashLinkWiringTest`: confirms selection-mode inert links, `Copy link` item on context menu + `messageActionLabels`, `"Open this link?"` confirm dialog with scheme/host/Punycode/Cancel/Copy/Open, safe `uriHandler.openUri` error handling, and invite links routing to `onJoinInviteGroup`).
+- A6.4 PASS (`FlashLinkWiringTest` verifies `FlashQuotedReplyCard` does not use `FlashLinkify`/`buildBubbleBodyAnnotatedText`; `DesktopBubbleShapeTest.linkified bubble with search highlight renders cleanly inline on desktop` verifies real Skia layout + `go.dev` inline timestamp fit).
+Triple check:
+- Pass 1: Traced B6 / D7 / Q3 / A6.1–A6.4 to `FlashLinkify.kt`, `FlashLinkConfirmMath.kt`, `FlashLinkConfirmPlatform.{android,jvm}.kt`, `FlashMessageBubble.kt`, `FlashMessageContextMenu.kt`, `FlashMessageList.kt`, and `FlashConversationScreen.kt`.
+- Pass 2: Checked edge cases — Unicode >= 5.0 IDN homograph (`аррӏе.com` Cyrillic palochka fixed with `IDN.ALLOW_UNASSIGNED`), balanced Wikipedia parens, trailing sentence punctuation, `javascript:/data:/vbscript:/about:/blob:`, filenames & version numbers ignored, selection-mode disabling `LinkAnnotation` so taps toggle selection immediately, search highlight + link overlap, non-openable `ftp://` safe info toast, contextual `"Copy link"`, non-clickable quoted replies, `10_000` char cap.
+- Pass 3: Audited full diff — plain `FlashText` fast path when no links/search query, KDoc on public types/functions, contrast-verified link tokens across all gradient stops, zero weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed). Plain text fast-path avoids `AnnotatedString` allocation when no links/search active.
+Not verified: Physical-device & Desktop visual/tap check (`BUB-09`).
+
 ## Phase 5 - Double-tap quick reaction (`B5`) - 2026-12-04
 
 Commits: pending Phase 5 commit (`feat(ui): double-tap quick reaction`, on top of Phase 4 `373347a7`)

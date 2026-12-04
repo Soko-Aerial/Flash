@@ -102,6 +102,7 @@ fun FlashMessageFocusOverlay(
     onMessageInfo: (() -> Unit)? = null,
     onPin: (() -> Unit)? = null,
     isPinned: Boolean = false,
+    onCopyLink: (() -> Unit)? = null,
     /** T8: reports each quick emoji's window bounds, for the reaction flight. */
     onEmojiBounds: ((String, Rect) -> Unit)? = null,
 ) {
@@ -230,6 +231,12 @@ fun FlashMessageFocusOverlay(
                         }
                     },
                     isPinned = isPinned,
+                    onCopyLink = onCopyLink?.let { copyLink ->
+                        {
+                            copyLink()
+                            onDismiss()
+                        }
+                    },
                 )
             }
         }
@@ -457,6 +464,7 @@ fun FlashContextMenuCard(
     onMessageInfo: (() -> Unit)? = null,
     onPin: (() -> Unit)? = null,
     isPinned: Boolean = false,
+    onCopyLink: (() -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val hasCopyableText = message.text.isNotBlank()
@@ -479,6 +487,13 @@ fun FlashContextMenuCard(
                 icon = FlashIcons.Copy,
                 label = "Copy Text",
                 onClick = onCopy,
+            )
+        }
+        if (onCopyLink != null) {
+            FlashContextMenuItem(
+                icon = FlashIcons.Copy,
+                label = "Copy link",
+                onClick = onCopyLink,
             )
         }
         FlashContextMenuItem(
@@ -542,9 +557,11 @@ internal fun messageActionLabels(
     canPin: Boolean = false,
     canStopRadioRetry: Boolean = false,
     hasText: Boolean = true,
+    hasLink: Boolean = false,
 ): List<String> = buildList {
     add("Reply")
     if (hasText) add("Copy Text")
+    if (hasLink) add("Copy link")
     add("Forward")
     if (canPin) add("Pin")
     add("Select Multiple")

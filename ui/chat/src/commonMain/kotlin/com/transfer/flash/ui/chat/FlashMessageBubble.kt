@@ -194,6 +194,8 @@ fun FlashMessageBubble(
     onStopRadioRetry: (() -> Unit)? = null,
     /** UI-054 (O-14): join action triggered from an inline group invite card. */
     onJoinInvite: ((String) -> Unit)? = null,
+    /** B6 (D7, Q3): callback when an inline message link span is tapped. Disabled in selection mode. */
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
     /**
      * Task 7b: the optional per-conversation accent, already resolved for the active theme. The
      * sender name, the quoted-reply bar and the quoted-reply sender take these colours; body text,
@@ -251,6 +253,7 @@ fun FlashMessageBubble(
     } else {
         null
     }
+    val effectiveLinkClick = if (inSelectionMode) null else onLinkClick
 
     // H-17: while messages are being selected a tap on an attachment toggles the selection like a tap on text does. Before, a photo
     // opened the viewer and a file card ran its action, so a message with an attachment could not be picked.
@@ -323,6 +326,7 @@ fun FlashMessageBubble(
                 onRetryMessage = onRetryMessage,
                 onStopRadioRetry = onStopRadioRetry,
                 onJoinInvite = onJoinInvite,
+                onLinkClick = effectiveLinkClick,
                 quoteBarAccent = effectiveQuoteBarAccent,
                 quoteSenderAccent = effectiveQuoteSenderAccent,
                 onTileBounds = onTileBounds,
@@ -355,6 +359,7 @@ fun FlashMessageBubble(
                     onRetryMessage = onRetryMessage,
                     onStopRadioRetry = onStopRadioRetry,
                     onJoinInvite = onJoinInvite,
+                    onLinkClick = effectiveLinkClick,
                     quoteBarAccent = effectiveQuoteBarAccent,
                     quoteSenderAccent = effectiveQuoteSenderAccent,
                     viewportAnchor = viewportAnchor,
@@ -400,6 +405,7 @@ private fun FlashMessageBubbleUltraLow(
     onRetryMessage: ((String) -> Unit)? = null,
     onStopRadioRetry: (() -> Unit)? = null,
     onJoinInvite: ((String) -> Unit)? = null,
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
     quoteBarAccent: Color? = null,
     quoteSenderAccent: Color? = null,
     onTileBounds: ((Int, Rect) -> Unit)? = null,
@@ -538,10 +544,19 @@ private fun FlashMessageBubbleUltraLow(
             }
             if (message.text.isNotBlank()) {
                 val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
-                FlashText(
+                val linkColor = FlashLinkConfirmMath.resolveLinkColor(
+                    colors = colors,
+                    isMine = message.isMine,
+                    isDark = FlashTheme.isDark,
+                )
+                FlashBubbleBodyText(
                     text = message.text,
+                    searchQuery = searchQuery,
                     style = typography.bodyDefault,
                     color = bodyColor,
+                    linkColor = linkColor,
+                    highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
+                    onLinkClick = onLinkClick,
                 )
                 val inviteUrl = remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
                 if (inviteUrl != null) {
@@ -638,6 +653,7 @@ private fun FlashBubbleSurface(
     onRetryMessage: ((String) -> Unit)? = null,
     onStopRadioRetry: (() -> Unit)? = null,
     onJoinInvite: ((String) -> Unit)? = null,
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
     quoteBarAccent: Color? = null,
     quoteSenderAccent: Color? = null,
     viewportAnchor: FlashViewportAnchor? = null,
@@ -954,6 +970,11 @@ private fun FlashBubbleSurface(
             }
             if (message.text.isNotBlank() && inviteUrl == null) {
                 val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
+                val linkColor = FlashLinkConfirmMath.resolveLinkColor(
+                    colors = colors,
+                    isMine = message.isMine,
+                    isDark = FlashTheme.isDark,
+                )
                 val hasWideSibling = message.replyTo != null ||
                     message.images.isNotEmpty() ||
                     message.fileAttachments.isNotEmpty() ||
@@ -963,8 +984,10 @@ private fun FlashBubbleSurface(
                     searchQuery = searchQuery,
                     bodyStyle = typography.bodyDefault,
                     bodyColor = bodyColor,
+                    linkColor = linkColor,
                     stretchToLimit = hasWideSibling,
                     highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
+                    onLinkClick = onLinkClick,
                 ) {
                     FlashMessageTimestampRow(
                         message = message,
@@ -977,12 +1000,19 @@ private fun FlashBubbleSurface(
             } else {
                 if (message.text.isNotBlank()) {
                     val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
+                    val linkColor = FlashLinkConfirmMath.resolveLinkColor(
+                        colors = colors,
+                        isMine = message.isMine,
+                        isDark = FlashTheme.isDark,
+                    )
                     FlashBubbleBodyText(
                         text = message.text,
                         searchQuery = searchQuery,
                         style = typography.bodyDefault,
                         color = bodyColor,
+                        linkColor = linkColor,
                         highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
+                        onLinkClick = onLinkClick,
                     )
                     if (inviteUrl != null) {
                         Spacer(modifier = Modifier.height(FlashSpacing.space8))
@@ -1022,10 +1052,13 @@ private fun FlashBubbleBodyText(
     searchQuery: String?,
     style: TextStyle,
     color: Color,
+    linkColor: Color,
     highlightColor: Color,
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
-    if (searchQuery.isNullOrBlank()) {
+    val links = remember(text) { FlashLinkify.find(text) }
+    if (links.isEmpty() && searchQuery.isNullOrBlank()) {
         FlashText(
             text = text,
             style = style,
@@ -1033,16 +1066,19 @@ private fun FlashBubbleBodyText(
             onTextLayout = onTextLayout,
         )
     } else {
-        // UI-023: highlight every occurrence of the active query.
-        val highlightedText = remember(text, searchQuery, highlightColor) {
-            buildHighlightedMessageText(
+        // UI-023 + B6: merge search highlights and tappable link spans in one AnnotatedString.
+        val annotatedText = remember(text, links, searchQuery, linkColor, highlightColor, onLinkClick) {
+            buildBubbleBodyAnnotatedText(
                 text = text,
-                query = searchQuery,
+                links = links,
+                searchQuery = searchQuery,
+                linkColor = linkColor,
                 highlightColor = highlightColor,
+                onLinkClick = onLinkClick,
             )
         }
         FlashText(
-            text = highlightedText,
+            text = annotatedText,
             style = style,
             color = color,
             onTextLayout = onTextLayout,
@@ -1064,8 +1100,10 @@ private fun FlashInlineTextAndMeta(
     searchQuery: String?,
     bodyStyle: TextStyle,
     bodyColor: Color,
+    linkColor: Color,
     stretchToLimit: Boolean,
     highlightColor: Color,
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
     metaContent: @Composable () -> Unit,
 ) {
     val layoutRef = remember { TextLayoutRef() }
@@ -1081,7 +1119,9 @@ private fun FlashInlineTextAndMeta(
                 searchQuery = searchQuery,
                 style = bodyStyle,
                 color = bodyColor,
+                linkColor = linkColor,
                 highlightColor = highlightColor,
+                onLinkClick = onLinkClick,
                 onTextLayout = onTextLayout,
             )
             metaContent()

@@ -167,4 +167,29 @@ class DesktopBubbleShapeTest {
         assertTrue(jumboHeight > fourEmojiHeight, "jumbo 1-emoji ($jumboHeight) should be taller than 4-emoji inline ($fourEmojiHeight)")
         assertTrue(jumboHeight > ultraLowHeight, "jumbo 1-emoji ($jumboHeight) should be taller than ultraLow ($ultraLowHeight)")
     }
+
+    @Test
+    fun `linkified bubble with search highlight renders cleanly inline on desktop`() {
+        val linkMsg = FlashMessageUi(
+            id = "m-link",
+            senderName = "Alex",
+            senderInitials = "AL",
+            timeLabel = "10:30",
+            text = "See https://example.com/docs",
+            isMine = false,
+        )
+        val plainLinkHeight = measureBubbleHeight(linkMsg, ultraLowUi = false, searchQuery = null)
+        val highlightedLinkHeight = measureBubbleHeight(linkMsg, ultraLowUi = false, searchQuery = "docs")
+
+        assertTrue(plainLinkHeight > 0)
+        assertEquals(plainLinkHeight, highlightedLinkHeight)
+
+        val shortLinkMsg = linkMsg.copy(id = "m-link-short", text = "go.dev")
+        val shortInlineHeight = measureBubbleHeight(shortLinkMsg, ultraLowUi = false, searchQuery = null)
+        val shortUltraLowHeight = measureBubbleHeight(shortLinkMsg, ultraLowUi = true, searchQuery = "dev")
+        assertTrue(
+            shortInlineHeight < shortUltraLowHeight,
+            "Short link should place time inline ($shortInlineHeight < $shortUltraLowHeight)",
+        )
+    }
 }

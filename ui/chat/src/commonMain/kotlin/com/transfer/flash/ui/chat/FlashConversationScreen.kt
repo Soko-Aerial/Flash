@@ -587,6 +587,7 @@ fun FlashConversationScreen(
         }
     }
     var focusedMessage by remember { mutableStateOf<FlashMessageUi?>(null) }
+    var pendingLinkConfirm by remember { mutableStateOf<FlashLinkConfirmationUi?>(null) }
     var emojiPickerMessage by remember { mutableStateOf<FlashMessageUi?>(null) }
     var reactionDetailsTarget by remember { mutableStateOf<Pair<FlashMessageUi, String?>?>(null) }
     // UI-051: the message whose info sheet is open (its id, so the content follows the live list).
@@ -1350,6 +1351,13 @@ fun FlashConversationScreen(
                 selectedMessageIds = selectedMessageIds,
                 inSelectionMode = inSelectionMode,
                 onJoinInvite = onJoinInviteGroup,
+                onLinkClick = { span ->
+                    if (span.kind == FlashLinkify.Kind.INVITE && onJoinInviteGroup != null) {
+                        onJoinInviteGroup(span.normalizedUri)
+                    } else {
+                        pendingLinkConfirm = FlashLinkConfirmMath.build(span)
+                    }
+                },
                 onSelectToggle = { id ->
                     selectedMessageIds = if (id in selectedMessageIds) {
                         selectedMessageIds - id
@@ -1659,6 +1667,11 @@ fun FlashConversationScreen(
             },
             onCopy = {
                 copyText(msg.text)
+            },
+            onCopyLink = remember(msg.id, msg.text) {
+                FlashLinkify.find(msg.text).firstOrNull()?.let { link ->
+                    { copyText(link.rawUrl) }
+                }
             },
             onForward = {
                 val payload = FlashShareTargetMath.buildMultiForwardPayload(listOf(msg))
@@ -2071,6 +2084,87 @@ fun FlashConversationScreen(
             dismissButton = {
                 TextButton(onClick = { pendingCancelFileId = null }) {
                     Text("Keep transfer", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    // B6 (D7, Q3): ask before opening any tapped link outside Flash invite cards.
+    pendingLinkConfirm?.let { confirm ->
+        val colors = FlashTheme.colors
+        val typography = FlashTheme.typography
+        FlashConfirmHost(
+            onDismiss = { pendingLinkConfirm = null },
+            containerColor = colors.backgroundSurface,
+            title = {
+                FlashText(
+                    text = "Open this link?",
+                    style = typography.headingMedium,
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
+                    FlashText(
+                        text = confirm.normalizedUri,
+                        style = typography.bodyDefault,
+                        color = colors.textPrimary,
+                    )
+                    val hostLabel = buildString {
+                        append("Scheme: ")
+                        append(confirm.scheme.uppercase())
+                        if (confirm.displayHost.isNotBlank()) {
+                            append(" • Host: ")
+                            append(confirm.displayHost)
+                        }
+                    }
+                    FlashText(
+                        text = hostLabel,
+                        style = typography.captionDefault,
+                        color = colors.textSecondary,
+                    )
+                    if (confirm.isPunycodeDifferent) {
+                        FlashText(
+                            text = "Punycode host: ${confirm.punycodeHost}",
+                            style = typography.captionEmphasis,
+                            color = colors.textError,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = pendingLinkConfirm
+                    pendingLinkConfirm = null
+                    if (target != null) {
+                        if (!target.isOpenableScheme) {
+                            showMessage("No app can open this link")
+                        } else {
+                            try {
+                                uriHandler.openUri(target.normalizedUri)
+                            } catch (_: Exception) {
+                                showMessage("No app can open this link")
+                            }
+                        }
+                    }
+                }) {
+                    Text("Open", color = colors.accentPrimary)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
+                    TextButton(onClick = { pendingLinkConfirm = null }) {
+                        Text("Cancel", color = colors.textSecondary)
+                    }
+                    TextButton(onClick = {
+                        val raw = pendingLinkConfirm?.rawUrl
+                        pendingLinkConfirm = null
+                        if (raw != null) {
+                            copyText(raw)
+                        }
+                    }) {
+                        Text("Copy", color = colors.textPrimary)
+                    }
                 }
             },
         )

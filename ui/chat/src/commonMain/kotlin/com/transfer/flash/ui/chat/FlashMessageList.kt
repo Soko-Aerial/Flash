@@ -157,6 +157,8 @@ fun FlashMessageList(
     onStopRadioRetry: (String) -> Unit = {},
     /** UI-054 (O-14): join action triggered from an inline group invite card. */
     onJoinInvite: ((String) -> Unit)? = null,
+    /** B6 (D7, Q3): callback when an inline message link span is tapped. */
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
     /** ADR-355: the app-wide chat wallpaper, painted behind the bubbles only. */
     wallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
     /** ADR-355: the "Yours" ground, only read when [wallpaper] is Custom. */
@@ -407,6 +409,7 @@ fun FlashMessageList(
     val currentOnRetryMessage by rememberUpdatedState(onRetryMessage)
     val currentOnStopRadioRetry by rememberUpdatedState(onStopRadioRetry)
     val currentOnJoinInvite by rememberUpdatedState(onJoinInvite)
+    val currentOnLinkClick by rememberUpdatedState(onLinkClick)
     val messageInfoOffered = onOpenMessageInfo != null
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -606,6 +609,7 @@ fun FlashMessageList(
                         onRetryMessage = onRetryMessageLambda,
                         onStopRadioRetry = onStopRadioRetryLambda,
                         onJoinInvite = currentOnJoinInvite,
+                        onLinkClick = currentOnLinkClick,
                         isHighlighted = isHighlighted,
                         searchQuery = searchQuery,
                         suppressSenderHeader = !showSenderHeaders,
