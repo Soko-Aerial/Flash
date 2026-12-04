@@ -1519,6 +1519,7 @@ fun FlashConversationScreen(
                 peerTypingName = currentPeerTypingName,
                 listState = listState,
                 showSenderHeaders = state.header.isGroup,
+                reactionsAllowed = state.selfMembership == FlashSelfMembership.Active,
                 senderAccent = accentTokens?.senderName,
                 quoteBarAccent = accentTokens?.bar,
                 quoteSenderAccent = accentTokens?.senderName,

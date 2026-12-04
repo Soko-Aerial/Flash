@@ -44,8 +44,10 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -155,6 +157,10 @@ fun FlashMessageBubble(
     inSelectionMode: Boolean = false,
     onSelectToggle: () -> Unit = {},
     onToggleReaction: (String) -> Unit = {},
+    /** B5 (D6, Q1): double-tap quick reaction callback (`👍`). Null disables double-tap (zero delay). */
+    onQuickReact: (() -> Unit)? = null,
+    /** B5: whether reactions are allowed in this conversation (e.g. active membership). */
+    reactionsAllowed: Boolean = true,
     onOpenReactionDetails: ((com.transfer.flash.core.messaging.model.FlashReaction?) -> Unit)? = null,
     onReplySwipe: () -> Unit = {},
     onJumpToMessage: (String) -> Unit = {},
@@ -233,6 +239,18 @@ fun FlashMessageBubble(
     } else {
         null
     }
+    val effectiveQuickReact: (() -> Unit)? = if (
+        onQuickReact != null &&
+        FlashQuickReaction.canQuickReact(
+            inSelectionMode = inSelectionMode,
+            reactionsAllowed = reactionsAllowed,
+            deliveryStatus = message.deliveryStatus,
+        )
+    ) {
+        onQuickReact
+    } else {
+        null
+    }
 
     // H-17: while messages are being selected a tap on an attachment toggles the selection like a tap on text does. Before, a photo
     // opened the viewer and a file card ran its action, so a message with an attachment could not be picked.
@@ -286,6 +304,7 @@ fun FlashMessageBubble(
             FlashMessageBubbleUltraLow(
                 message = message,
                 onOpenActions = onOpenActions,
+                onQuickReact = effectiveQuickReact,
                 isSelected = isSelected,
                 inSelectionMode = inSelectionMode,
                 onSelectToggle = onSelectToggle,
@@ -317,6 +336,7 @@ fun FlashMessageBubble(
                 FlashBubbleSurface(
                     message = message,
                     onOpenActions = onOpenActions,
+                    onQuickReact = effectiveQuickReact,
                     isSelected = isSelected,
                     inSelectionMode = inSelectionMode,
                     onSelectToggle = onSelectToggle,
@@ -361,6 +381,7 @@ fun FlashMessageBubble(
 private fun FlashMessageBubbleUltraLow(
     message: FlashMessageUi,
     onOpenActions: () -> Unit,
+    onQuickReact: (() -> Unit)? = null,
     isSelected: Boolean,
     inSelectionMode: Boolean,
     onSelectToggle: () -> Unit,
@@ -418,6 +439,12 @@ private fun FlashMessageBubbleUltraLow(
                         onSelectToggle()
                     }
                 },
+                onDoubleClick = onQuickReact?.let { quickReact ->
+                    {
+                        haptics(FlashHaptic.Tick)
+                        quickReact()
+                    }
+                },
                 onLongClick = {
                     haptics(FlashHaptic.Confirm)
                     onOpenActions()
@@ -426,6 +453,14 @@ private fun FlashMessageBubbleUltraLow(
             .semantics(mergeDescendants = true) {
                 if (isHighlighted || isSelected) {
                     stateDescription = "Selected"
+                }
+                if (onQuickReact != null) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(FlashQuickReaction.SEMANTICS_LABEL) {
+                            onQuickReact()
+                            true
+                        },
+                    )
                 }
             },
     ) {
@@ -584,6 +619,7 @@ private fun FlashMessageTimestampRowUltraLow(
 private fun FlashBubbleSurface(
     message: FlashMessageUi,
     onOpenActions: () -> Unit,
+    onQuickReact: (() -> Unit)? = null,
     isSelected: Boolean,
     inSelectionMode: Boolean,
     onSelectToggle: () -> Unit,
@@ -706,6 +742,7 @@ private fun FlashBubbleSurface(
         else -> Modifier.background(surfaceBackground, shape)
     }
     val currentOnOpenActions by rememberUpdatedState(onOpenActions)
+    val currentOnQuickReact by rememberUpdatedState(onQuickReact)
 
     // Custom bubble surface — zero clip() / graphicsLayer() on idle rows; shaped background +
     // optional border stroke draw the bubble outline directly without an offscreen layer.
@@ -742,6 +779,12 @@ private fun FlashBubbleSurface(
                         onSelectToggle()
                     }
                 },
+                onDoubleClick = onQuickReact?.let {
+                    {
+                        haptics(FlashHaptic.Tick)
+                        currentOnQuickReact?.invoke()
+                    }
+                },
                 onLongClick = {
                     haptics(FlashHaptic.Confirm)
                     onOpenActions()
@@ -771,6 +814,14 @@ private fun FlashBubbleSurface(
             .semantics(mergeDescendants = true) {
                 if (isHighlighted || isSelected) {
                     stateDescription = "Selected"
+                }
+                if (onQuickReact != null) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(FlashQuickReaction.SEMANTICS_LABEL) {
+                            currentOnQuickReact?.invoke()
+                            true
+                        },
+                    )
                 }
             },
     ) {

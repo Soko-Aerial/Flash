@@ -1,5 +1,24 @@
 # Progress Log
 
+## Phase 5 - Double-tap quick reaction (`B5`) - 2026-12-04
+
+Commits: pending Phase 5 commit (`feat(ui): double-tap quick reaction`, on top of Phase 4 `373347a7`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:chat:jvmTest`: `125` suites, `1,061/1,061` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `104` suites, `1,001/1,001` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `364` tests (`361` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A5.1 PASS (`FlashQuickReactionTest`: `default quick reaction is thumbs up and gating disables pending failed selection and disallowed`, `quick reaction toggle preserves existing different emoji reactions per D6 multi-reaction rule`, `quick reaction toggle decrements shared reaction without deleting others counts`).
+- A5.2 PASS (`FlashQuickReactionWiringTest.both standard and ultraLow bubble surfaces wire onDoubleClick and custom accessibility action gated cleanly` — string-aware lexer comment stripping verifies `onDoubleClick = onQuickReact?.let`, `haptics(FlashHaptic.Tick)`, `CustomAccessibilityAction(FlashQuickReaction.SEMANTICS_LABEL)` across both `FlashMessageBubbleUltraLow` and `FlashBubbleSurface`, plus `FlashMessageList` & `FlashConversationScreen`).
+Triple check:
+- Pass 1: Traced B5 / D6 / Q1 / A5.1–A5.2 to `FlashQuickReaction.kt`, `FlashMessageBubble.kt`, `FlashMessageList.kt`, and `FlashConversationScreen.kt`.
+- Pass 2: Checked edge cases — zero double-tap timeout delay in selection mode (`onDoubleClick = null`), no haptic or reaction on `Pending`/`Failed`/non-active group member, multi-reaction toggle preserves other emojis (`❤️` + `👍`), single-tap photo viewer (`FlashImageGrid`) unaffected, desktop secondary right-click menu preserved.
+- Pass 3: Audited full diff — pure `FlashQuickReaction` policy, KDoc on new public declarations, string-aware comment stripper in wiring test so `"image/*"` literals aren't misread as block comments, zero weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed). Zero double-tap delay in selection mode.
+Not verified: Physical-device & Desktop double-tap/TalkBack check (`BUB-07`, `BUB-08`).
+
 ## Phase 4 - Per-sender colours in groups (`B4`) - 2026-12-04
 
 Commits: pending Phase 4 commit (`feat(ui): per-sender colours in groups`, on top of Phase 3 `874cdb5`)

@@ -133,6 +133,8 @@ fun FlashMessageList(
     ),
     /** Group chats show sender headers; direct chats keep timestamps in-bubble (UI-005). */
     showSenderHeaders: Boolean = true,
+    /** B5: whether double-tap quick reactions are permitted in this conversation. */
+    reactionsAllowed: Boolean = true,
     /**
      * Task 7b: the optional per-conversation accent, already resolved for the active theme (see
      * [FlashConversationAccentMath]). It tints the group sender names and the incoming quoted-reply
@@ -567,6 +569,7 @@ fun FlashMessageList(
                     val onOpenActions = remember(row.key) { { currentOnOpenMessageActions(currentMessage) } }
                     val onSelectToggleLambda = remember(row.key) { { currentOnSelectToggle(message.id) } }
                     val onToggleReactionLambda = remember(row.key) { { emoji: String -> currentOnToggleReaction(message.id, emoji) } }
+                    val onQuickReactLambda = remember(row.key) { { currentOnToggleReaction(message.id, FlashQuickReaction.EMOJI) } }
                     val onOpenReactionDetailsLambda = remember(row.key) { { reaction: com.transfer.flash.core.messaging.model.FlashReaction? -> currentOnOpenReactionDetails(currentMessage, reaction) } }
                     val onReplySwipeLambda = remember(row.key) { { currentOnReplySwipe(currentMessage) } }
                     val onImageClickLambda = remember(row.key) { { index: Int, _: Any -> currentOnImageClick(currentMessage, index) } }
@@ -587,6 +590,8 @@ fun FlashMessageList(
                         inSelectionMode = inSelectionMode,
                         onSelectToggle = onSelectToggleLambda,
                         onToggleReaction = onToggleReactionLambda,
+                        onQuickReact = onQuickReactLambda,
+                        reactionsAllowed = reactionsAllowed,
                         onOpenReactionDetails = onOpenReactionDetailsLambda,
                         onReplySwipe = onReplySwipeLambda,
                         onJumpToMessage = onJumpToMessage,
