@@ -1,5 +1,26 @@
 # Progress Log
 
+## Phase 4 - Per-sender colours in groups (`B4`) - 2026-12-04
+
+Commits: pending Phase 4 commit (`feat(ui): per-sender colours in groups`, on top of Phase 3 `874cdb5`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `14` suites, `110/110` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `14` suites, `110/110` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `123` suites, `1,057/1,057` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `103` suites, `998/998` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `364` tests (`361` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A4.1 PASS (`FlashSenderColorTest`: `palette index matches avatar seed mapping across 1000 seeds including Int MIN_VALUE`, `all palette slots produce distinct sender colors and meet WCAG contrast in light and dark themes`, `senderColor adjusts luminosity if theme surfaces lower initial contrast`).
+- A4.2 PASS (`FlashSenderColorWiringTest.group sender header shares senderId seed across avatar and name while honoring chat accent` — verifies `flashAvatarPaletteIndex` sharing, `senderId.ifBlank { senderName }` across `FlashAvatar` + `colors.senderColor`, Q2 per-chat accent precedence + restore on null, and `replySenderSeedsByMessageId` wiring).
+Triple check:
+- Pass 1: Traced B4 / D5 / Q2 / A4.1–A4.2 to `FlashAvatar.kt` (`flashAvatarPaletteIndex`), `FlashColors.kt` (`senderColor`), `FlashMessageBubble.kt` (`FlashMessageSenderHeader`, `quoteSenderSeed`, `effectiveQuoteBarAccent`, `effectiveQuoteSenderAccent`), and `FlashMessageList.kt` (`replySenderSeedsByMessageId`).
+- Pass 2: Checked edge cases — `Int.MIN_VALUE` `hashCode()` (`"polygenelubricants"`), two distinct `senderId`s with identical display name, light `*700` vs dark `*300/*150/*400` vivid hues + `adjustColorToward` over `chatBgIncoming`, `backgroundSurfaceSubtle`, and `backgroundChat`, per-chat accent override & clear-to-restore, 1:1 DMs (`suppressSenderHeader == true`) & `ultraLowUi` untouched, outgoing quote cards keeping `chatTextOutgoing`, and group album rows reusing `FlashMessageSenderHeader`.
+- Pass 3: Audited full diff — zero per-frame allocations, token-backed palette colors, KDoc on new public declarations, no weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed).
+Not verified: Physical-device & Desktop visual check (`BUB-05`, `BUB-06`).
+
 ## Phase 3 - Large emoji-only messages (`B3`) - 2026-12-04
 
 Commits: pending Phase 3 commit (`feat(ui): large emoji-only messages`, on top of Phase 2 `dffd3f02`)

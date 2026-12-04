@@ -200,6 +200,18 @@ fun FlashMessageList(
     val rowKeyer = remember(conversationKey) { FlashAlbumRowKeyer() }
     val rows = remember(messages, rowKeyer) { rowKeyer.assign(FlashAlbumMath.buildRows(messages)) }
     val orderedRows = rows.asReversed()
+    val replySenderSeedsByMessageId = remember(messages, showSenderHeaders) {
+        if (!showSenderHeaders) {
+            emptyMap()
+        } else {
+            HashMap<String, String>(messages.size).apply {
+                for (msg in messages) {
+                    val seed = msg.senderId.ifBlank { msg.senderName }
+                    if (seed.isNotBlank()) put(msg.id, seed)
+                }
+            }
+        }
+    }
     val useReverseLayout = FlashChatScrollMath.shouldUseReverseLayout(orderedRows.size)
     val hasTypingBubble = FlashChatScrollMath.hasTypingBubble(peerTypingName)
     // Task 7d: the outgoing-bubble gradient asks the list where a row sits in the viewport. One
@@ -595,6 +607,7 @@ fun FlashMessageList(
                         senderAccent = senderAccent,
                         quoteBarAccent = quoteBarAccent,
                         quoteSenderAccent = quoteSenderAccent,
+                        quoteSenderSeed = message.replyTo?.messageId?.let { replySenderSeedsByMessageId[it] },
                         viewportAnchor = viewportAnchor,
                         layoutIndex = leadingListItemCount + layoutIndex,
                         // TGFIX-CHAT-05: every tile keeps its index. Tile 0 reports under the message

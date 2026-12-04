@@ -198,6 +198,11 @@ fun FlashMessageBubble(
     quoteBarAccent: Color? = null,
     quoteSenderAccent: Color? = null,
     /**
+     * B4 (D5): optional stable sender seed (e.g. target message `senderId`) for [FlashMessageUi.replyTo]
+     * so quoted reply bar and name match the quoted author's avatar even after a display-name change.
+     */
+    quoteSenderSeed: String? = null,
+    /**
      * Task 7d: the list viewport, so an outgoing bubble's subtle gradient can agree with where the
      * row sits on screen. Null (the default) keeps the flat outgoing fill, so every other caller —
      * previews, the desktop workspace test, a future host — is unchanged.
@@ -213,6 +218,21 @@ fun FlashMessageBubble(
     onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val alignment = if (message.isMine) Alignment.End else Alignment.Start
+    val colors = FlashTheme.colors
+    val isDark = FlashTheme.isDark
+    val ultraLow = FlashTheme.ultraLowUi
+    val perSenderReply = !suppressSenderHeader && !ultraLow && !message.isMine
+    val replySeed = message.replyTo?.let { reply -> quoteSenderSeed?.ifBlank { null } ?: reply.senderName }
+    val effectiveQuoteBarAccent = quoteBarAccent ?: if (perSenderReply && replySeed != null) {
+        colors.senderColor(seed = replySeed, isDark = isDark, forBar = true)
+    } else {
+        null
+    }
+    val effectiveQuoteSenderAccent = quoteSenderAccent ?: if (perSenderReply && replySeed != null) {
+        colors.senderColor(seed = replySeed, isDark = isDark, forBar = false)
+    } else {
+        null
+    }
 
     // H-17: while messages are being selected a tap on an attachment toggles the selection like a tap on text does. Before, a photo
     // opened the viewer and a file card ran its action, so a message with an attachment could not be picked.
@@ -262,7 +282,7 @@ fun FlashMessageBubble(
             FlashMessageSenderHeader(message = message, accent = senderAccent)
         }
 
-        if (FlashTheme.ultraLowUi) {
+        if (ultraLow) {
             FlashMessageBubbleUltraLow(
                 message = message,
                 onOpenActions = onOpenActions,
@@ -284,8 +304,8 @@ fun FlashMessageBubble(
                 onRetryMessage = onRetryMessage,
                 onStopRadioRetry = onStopRadioRetry,
                 onJoinInvite = onJoinInvite,
-                quoteBarAccent = quoteBarAccent,
-                quoteSenderAccent = quoteSenderAccent,
+                quoteBarAccent = effectiveQuoteBarAccent,
+                quoteSenderAccent = effectiveQuoteSenderAccent,
                 onTileBounds = onTileBounds,
             )
         } else {
@@ -315,8 +335,8 @@ fun FlashMessageBubble(
                     onRetryMessage = onRetryMessage,
                     onStopRadioRetry = onStopRadioRetry,
                     onJoinInvite = onJoinInvite,
-                    quoteBarAccent = quoteBarAccent,
-                    quoteSenderAccent = quoteSenderAccent,
+                    quoteBarAccent = effectiveQuoteBarAccent,
+                    quoteSenderAccent = effectiveQuoteSenderAccent,
                     viewportAnchor = viewportAnchor,
                     onTileBounds = onTileBounds,
                 )
@@ -1142,6 +1162,14 @@ internal fun FlashMessageSenderHeader(
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
+    val isDark = FlashTheme.isDark
+    val ultraLow = FlashTheme.ultraLowUi
+    val senderSeed = message.senderId.ifBlank { message.senderName }
+    val nameColor = accent ?: if (ultraLow) {
+        colors.chatTextUsername
+    } else {
+        colors.senderColor(seed = senderSeed, isDark = isDark)
+    }
     Row(
         modifier = modifier.padding(
             start = FlashSpacing.space8,
@@ -1152,15 +1180,15 @@ internal fun FlashMessageSenderHeader(
     ) {
         FlashAvatar(
             initials = message.senderInitials,
-            seed = message.senderName,
+            seed = senderSeed,
             size = FlashDimensions.avatarXs,
         )
         FlashText(
             text = message.senderName,
             style = typography.captionEmphasis,
-            // Task 7b: the conversation accent tints the sender name only; the avatar keeps its own
-            // hash colour, so the name and the avatar never disagree about who sent the message.
-            color = accent ?: colors.chatTextUsername,
+            // Task 7b / B4 (D5): per-chat accent takes precedence (Q2); otherwise avatar and sender
+            // name share senderSeed so both come from the same palette family.
+            color = nameColor,
         )
     }
 }

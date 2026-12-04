@@ -173,7 +173,61 @@ data class FlashColors(
         )
     }
 
+    /**
+     * Resolves a per-sender hue for group message headers and quoted replies (B4, D5).
+     *
+     * Index selection shares [com.transfer.flash.ui.avatar.flashAvatarPaletteIndex] so the
+     * sender's avatar, header name, and quoted-reply bar/name never disagree, while adjusting
+     * luminance when necessary to guarantee WCAG AA (4.5:1) for text or non-text (3.0:1)
+     * contrast for the reply accent bar across incoming bubble surfaces.
+     */
+    public fun senderColor(seed: String, isDark: Boolean, forBar: Boolean = false): Color {
+        val basePalette = if (isDark) SENDER_DARK_SEEDS else SENDER_LIGHT_SEEDS
+        val index = com.transfer.flash.ui.avatar.flashAvatarPaletteIndex(seed, basePalette.size)
+        val base = basePalette[index]
+        val surfaces = if (forBar) {
+            listOf(chatBgIncoming, backgroundSurfaceSubtle)
+        } else {
+            listOf(chatBgIncoming, backgroundSurfaceSubtle, backgroundChat)
+        }
+        val minContrast = if (forBar) MIN_NON_TEXT_CONTRAST else MIN_AA_CONTRAST
+        val targetContrast = if (forBar) TARGET_NON_TEXT_CONTRAST else TARGET_AA_CONTRAST
+        val preferredTarget = if (isDark) FlashPalette.white else FlashPalette.black
+        val target = if (surfaces.all { bg -> flashContrastRatio(preferredTarget, bg) >= minContrast }) {
+            preferredTarget
+        } else {
+            val alt = if (isDark) FlashPalette.black else FlashPalette.white
+            if (surfaces.all { bg -> flashContrastRatio(alt, bg) >= minContrast }) alt else preferredTarget
+        }
+        return adjustColorToward(
+            base = base,
+            target = target,
+            meetsMin = { candidate ->
+                surfaces.all { bg -> flashContrastRatio(candidate, bg) >= minContrast }
+            },
+            meetsTarget = { candidate ->
+                surfaces.all { bg -> flashContrastRatio(candidate, bg) >= targetContrast }
+            },
+        )
+    }
+
     companion object {
+        private val SENDER_LIGHT_SEEDS = listOf(
+            FlashPalette.pulse700,
+            FlashPalette.cyan700,
+            FlashPalette.violet700,
+            FlashPalette.spark700,
+            FlashPalette.success700,
+        )
+
+        private val SENDER_DARK_SEEDS = listOf(
+            FlashPalette.pulse300,
+            FlashPalette.cyan150,
+            FlashPalette.violet150,
+            FlashPalette.spark400,
+            FlashPalette.success400,
+        )
+
         fun light(): FlashColors = FlashColors(
             accentPrimary = FlashPalette.pulse500,
             accentSecondary = FlashPalette.spark500,
