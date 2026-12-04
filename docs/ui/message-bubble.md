@@ -400,8 +400,8 @@ Flash's insertion is deliberately quiet: a 4% scale and a quarter-height rise ov
 
 # Upgrade 2026-12 (B1-B7) — Bubble Geometry, Inline Meta, Emoji, Links, Reactions
 
-**Status:** DESIGNED (2026-12-04) — Phase 0 complete; no B1–B7 product code implemented yet  
-**Plan:** [CHAT-BUBBLES-TELEGRAM-UPGRADE.md](../plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md) (Phases 0–8)  
+**Status:** IMPLEMENTED (2026-12-04, Phases 0–8 host-verified; physical-device/desktop visual & frame checks `BUB-01..12` and `BUB-PERF-01` owed)  
+**Plan:** [CHAT-BUBBLES-TELEGRAM-UPGRADE.md](../plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md) (Phases 0–8; overflow menu `M1`/`M2` Phases 9–10 separate)  
 **ADR:** **ADR-388** in [decisions.md](../decisions.md)  
 **Affected modules:** `:ui:theme`, `:ui:chat` (pure UI only; zero Room/wire/repository schema changes)
 
@@ -473,7 +473,7 @@ Flash's insertion is deliberately quiet: a 4% scale and a quarter-height rise ov
 | B6 | `FlashLinkify`, `FlashLinkConfirmMath` + `toAsciiHost` (`expect/actual`), `FlashConfirmHost` | Styled + confirm sheet | Styled + confirm sheet | `FlashLinkifyTest`, `FlashLinkConfirmMathTest`, highlight+link merge test |
 | B7 | Extended `FlashInlineMetaMath` placement (`INLINE_WITH_REACTIONS`, `REACTIONS_ROW`, `DOCKED`) | Always `DOCKED` | Always `DOCKED` | Placement table test, `DT-05` reaction anchor stability test |
 
-Performance budget: Zero per-frame or per-recomposition heap allocations; all `Shape`, `AnnotatedString`, emoji counts, and sender colors memoized with exact `remember` keys; all new parameters `@Immutable` per `compose_compiler_config.conf`; `BoxWithConstraints` never re-introduced; P90 frame duration & jank % within Phase 0 baseline + 5 % (`EXP-144` / `BUB-PERF-01`).
+Performance budget: Zero per-frame or per-recomposition heap allocations; all `Shape`, `AnnotatedString`, emoji counts, and sender colors memoized with exact `remember` keys; all new parameters `@Immutable` per `compose_compiler_config.conf`; `BoxWithConstraints` never re-introduced; post-`B1–B7` `:ui:chat` Compose metrics (`2026-12-04`) hold `98.87 %` known-stable arguments (`32,191 / 32,560`); P90 frame duration & jank % vs baseline tracked in `BUB-PERF-01`.
 
 ---
-*Phase 0 baseline recorded in `EXP-144` (`logs/experiments.md`) and `BUB-PERF-01` (`docs/testing/TEST-BACKLOG.md`).*
+*Phase 0 baseline and post-`B1–B7` host metrics recorded in `EXP-144` (`logs/experiments.md`), `performance.md`, and `BUB-01..12` / `BUB-PERF-01` (`docs/testing/TEST-BACKLOG.md`).*

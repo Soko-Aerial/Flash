@@ -9676,3 +9676,63 @@ Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). 
 - **Pass:** Frame time P90 and janky-frame percentage are no worse than the Phase 0 baseline + 5 %, with smooth 60 Hz scroll and zero per-frame allocation spikes.
 - **Source:** `CHAT-BUBBLES-TELEGRAM-UPGRADE.md` §5.4, §10, `EXP-144`, `ADR-388`.
 - **Status:** TODO (pre-change baseline cannot be captured in Phase 0 without product-code test wiring on V760 `2.3.2` — see `EXP-144`).
+
+### BUB-01 — Grouped bubble corners (LTR, light & dark, wash & border)
+- **Setup:** Installed Android & Desktop debug builds showing `SINGLE`, `TOP`, `MIDDLE`, and `BOTTOM` message runs for both incoming and outgoing bubbles (`Default Light`, `Default Dark`, `minimalChrome`, `ultraLowUi`).
+- **Pass:** Sender-side abutting corners use 6 dp (`FlashShapes.bubbleInnerRadius`), outer corners keep 20 dp, only `SINGLE`/`BOTTOM` draw tails, outgoing gradient wash and incoming hairline border trace the grouped outline cleanly, and `ultraLowUi` stays plain rounded.
+- **Status:** TODO.
+
+### BUB-02 — Grouped bubble corners in RTL layout
+- **Setup:** Android & Desktop switched to an RTL locale (e.g., Arabic) showing incoming and outgoing runs.
+- **Pass:** Inner 6 dp corners and tails mirror onto the physical sender side without visual seams or clip artifacts.
+- **Status:** TODO.
+
+### BUB-03 — Inline timestamp and delivery status across wrapping and scaling
+- **Setup:** Short messages (`"ok"`), multi-line messages with short last lines, full last lines, messages ending with `\n`, invite cards, RTL strings, and 200 % font scaling on Android & Desktop.
+- **Pass:** Timestamp + delivery status sit inline on the last line whenever trailing room permits without clipping/overlap, wrap cleanly onto a trailing row otherwise, and remain accessible/readable at 200 % font scale.
+- **Status:** TODO.
+
+### BUB-04 — Large emoji-only messages (`1–3` hero emoji vs `4+` & exclusions)
+- **Setup:** Send/receive `😀`, `😀👍`, `👨‍👩‍👧‍👦🎉🔥`, `😀😀😀😀`, text `"1"`, `"#1"`, emoji + reply, emoji + attachment, and toggle `minimalChrome` and `ultraLowUi`.
+- **Pass:** 1–3 pure emoji render at scaled hero sizes without a bubble fill (with translucent timestamp pill, or pill-less in `minimalChrome`), 4+ emoji and digits/replies/attachments/`ultraLowUi` render inside standard bubbles, and selection highlight/long-press/swipe remain functional.
+- **Status:** TODO.
+
+### BUB-05 — Per-sender colours in groups (`FlashAvatar` & quoted replies parity)
+- **Setup:** Group chat with >=5 distinct members including two members sharing a display name (`senderId` differs), plus quoted replies between members and outgoing replies in Light & Dark themes.
+- **Pass:** Each member's `FlashAvatar`, group header name, and incoming quoted-reply bar/name share the same hue; distinct `senderId`s diverge cleanly; outgoing quote cards keep `chatTextOutgoing`; 1:1 DMs and `ultraLowUi` remain unchanged.
+- **Status:** TODO.
+
+### BUB-06 — Per-chat accent precedence and restore in groups (`ADR-375` / Q2)
+- **Setup:** Active group chat with per-sender colors; apply a per-chat accent via Chat Appearance sheet, inspect headers and incoming replies, then clear the accent back to default.
+- **Pass:** Active per-chat accent overrides per-sender header and reply accents consistently; clearing the accent immediately restores per-sender colors.
+- **Status:** TODO.
+
+### BUB-07 — Double-tap quick reaction (`👍`) and zero-delay selection mode
+- **Setup:** Double-tap an incoming/outgoing message (including one with an existing `❤️` reaction), enter multi-select mode and tap messages rapidly, and double-tap a `Pending` / `Failed` / left-group message.
+- **Pass:** Double-tap toggles `👍` independently without removing other reactions; single taps in selection mode toggle immediately with zero double-tap delay; `Pending`/`Failed`/inactive-group messages ignore double-tap with no haptic.
+- **Status:** TODO.
+
+### BUB-08 — Quick-reaction accessibility (`TalkBack`) and Desktop media/mouse checks
+- **Setup:** TalkBack enabled on Android (`"React with 👍"` custom action), plus Desktop mouse right-click and single-tap photo grid tiles.
+- **Pass:** TalkBack exposes and triggers `"React with 👍"`; single-tapping photos opens the media viewer once without accidental reaction or double-open; Desktop secondary-click still opens the context menu cleanly.
+- **Status:** TODO.
+
+### BUB-09 — Tappable links, IDN Punycode confirmation dialog, and contextual `Copy link`
+- **Setup:** Messages containing `https://...`, `www.`, bare domains with parens, `mailto:`, `tel:`/`+1-555-0100`, an IDN homograph (`https://аррӏе.com/login`), a Flash group invite URI, an unsupported scheme (`ftp://...`), search highlight overlaps, and quoted reply links.
+- **Pass:** Every external link tap opens `"Open this link?"` showing full URI, scheme, host, and Punycode `xn--` warning for IDN hosts plus Cancel / Copy / Open; invite links route to the in-app join flow; unsupported schemes toast safely without crash; long-press offers `"Copy link"`; selection mode disables link navigation; quoted replies remain non-clickable.
+- **Status:** TODO.
+
+### BUB-10 — In-bubble reactions vs external dock (`D8`) and last-bubble anchor (`DT-05`)
+- **Setup:** Messages with 1, 2, 3, and 4+ reactions across short text, wrapping text, media messages, jumbo emoji, `minimalChrome`, and `ultraLowUi`; react to the bottommost message while scrolled at bottom and while scrolled up.
+- **Pass:** Fitting text-message reactions (`<=3` normal / `<=2` at `>=150 %` font scale) render inside the bubble (`INLINE_WITH_REACTIONS` or `REACTIONS_ROW`) and NEVER duplicate the external `FlashReactionsDock`; `4+` chips / media / jumbo emoji / `minimalChrome` / `ultraLowUi` dock externally; scrolling/bottom-stick stays steady when reacting.
+- **Status:** TODO.
+
+### BUB-11 — Theme & tier visual matrix across `B1–B7`
+- **Setup:** Verify `Default Light`, `Default Dark`, custom imported `.flashtheme` presets (extreme bright/dark accents), `minimalChrome`, `ultraLowUi`, and 200 % font scale across representative `B1–B7` messages on Android & Desktop.
+- **Pass:** All bubble fills, sender names, inline links, gradient wash stops, and in-bubble reaction chips stay legible with zero clipping or contrast regressions.
+- **Status:** TODO.
+
+### BUB-12 — Accessibility & low-brightness OLED contrast audit (`B1–B7`)
+- **Setup:** Low-brightness dark theme on OLED device with TalkBack focus traversal and large text/display size.
+- **Pass:** Focus order moves logically through bubble body, links, in-bubble chips, and metadata; contrast targets (`4.5:1` text/links/counts, `3:1` bars/chips) hold visually on dark surfaces.
+- **Status:** TODO.

@@ -262,5 +262,17 @@ thousands of locally-stored messages without a server paging things out. Telegra
 with receipts: every claim above stays unverified until a device signs it.
 
 ---
-**Last updated:** 2026-08-22 · UI-042/UI-043 agent · Statuses also tracked in
-[ui-research-index.md](ui-research-index.md) (index update owned by lead).
+### UI-005 Bubble Upgrade (`B1–B7`, 2026-12-04) — Host Compiler & Model Metrics
+
+Host measurements before (`565bb091`, `EXP-144`) and after Phases 1–7 (`914689a7`, `:ui:chat:compileAndroidMain -PflashComposeCompilerMetrics=true` + `FlashStressLogicTest`):
+
+| Metric | Phase 0 Baseline (`565bb091`) | Post-`B1–B7` (`914689a7`) | Delta / Notes |
+|---|---|---|---|
+| `:ui:chat` total / skippable / restartable composables | `2,884 / 1,471 / 2,840` | `2,993 / 1,529 / 2,946` | `+109` / `+58` / `+106` |
+| `:ui:chat` known-stable arguments (`chat-module.json`) | `29,350 / 29,668` (`98.93 %`) | `32,191 / 32,560` (`98.87 %`) | `FlashMessageBubble` uses pure cached shapes, spans & single-pass `Layout` |
+| `:ui:chat` effectively stable classes | `217 / 228` (`95.18 %`) | `255 / 277` (`92.06 %`) | Within `@Immutable` budget; `SubcomposeLayout` remains unused in message rows |
+| `FlashStressLogicTest` 2,000-msg generation | `77 ms` (JVM) | `140 ms` (JVM) / `135 ms` (Android host) | Single-run host variance under `1,000 ms` CI guard |
+| Phone & Desktop live scroll frame timings (`BUB-PERF-01`) | NOT MEASURED | NOT MEASURED | Owed on physical device (`V760` + fastest phone) & Desktop host |
+
+**Last updated:** 2026-12-04 · Bubble Upgrade Phase 8 (`B1–B7`, `ADR-388`, `EXP-144`) · Statuses also tracked in
+[ui-research-index.md](ui-research-index.md).

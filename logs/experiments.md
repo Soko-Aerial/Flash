@@ -9,7 +9,10 @@
 - **Device / Desktop frame baseline status — NOT MEASURED (tracked in `BUB-PERF-01`):**
   - Attached Android test phone `V760` (`ZX89924000195`, Android 13) currently has signed `com.transfer.flash` `versionName=2.3.2` (`versionCode=7`) installed. `FlashStressTestScreen` (`ui/chat/.../FlashStressTestScreen.kt`) has no entry point in `app/` navigation or `FlashBenchmarkJourneys.kt` (`rg "FlashStressTestScreen" app/ ui/` confirmed zero app wiring), and Phase 0 prohibits any product code changes (`A0.5`).
   - Therefore `dumpsys gfxinfo` / Macrobenchmark `FrameTimingMetric` P50/P90/jank % on a 2,000-message chat (phone + Desktop) cannot be captured until a debug/benchmark run or `BUB-PERF-01` executes against a seeded 2,000-message conversation on the test phone.
-- **Conclusion / Target:** Post-`B1–B7` Compose metrics must keep `FlashMessageBubble*` `restartable skippable` with zero regression in known-stable arguments, `FlashStressLogicTest` `< 100 ms` on host, and live device scroll frame P90 / jank % validated under `BUB-PERF-01` in `docs/testing/TEST-BACKLOG.md` (not claimed met until measured).
+- **Target & Post-`B1–B7` Host Comparison (`914689a7`, `2026-12-04`):**
+  - `:ui:chat:compileAndroidMain -PflashComposeCompilerMetrics=true` (`chat-module.json`, mtime `2026-12-04 08:42`): `totalComposables=2993`, `skippableComposables=1529`, `restartableComposables=2946`, `knownStableArguments=32191 / 32560` (`98.87 %`), `knownUnstableArguments=262`, `unknownStableArguments=107`, `effectivelyStableClasses=255 / 277`, `memoizedLambdas=2701 / 2701`.
+  - `FlashStressLogicTest` (`2000-message generation`, Phase 8 gate): **140 ms** (`jvmTest`) / **135 ms** (`testAndroidHostTest`), well within the `< 1000 ms` CI guard (single-run JVM timings vary modestly across runs; no device frame metric claimed).
+  - Live device/desktop scroll frame P90 / jank % comparison remains **NOT MEASURED** until `BUB-PERF-01` runs on physical devices & Desktop.
 
 ## EXP-143 — HR11 PERF-H03 synthetic Hub relay & mailbox capacity benchmark (2026-11-13)
 

@@ -1,5 +1,35 @@
 # Progress Log
 
+## Phase 8 - Chat Bubbles Upgrade (`B1–B7`) final host verification & documentation - 2026-12-04
+
+Commits: `e7b69f3a` (Phase 0), `e9cea055` (Phase 1 `B1`), `dffd3f02` (Phase 2 `B2`), `874cdb5c` (Phase 3 `B3`), `373347a7` (Phase 4 `B4`), `d4be3c2d` (Phase 5 `B5`), `796535dc` (Phase 6 `B6`), `914689a7` (Phase 7 `B7`), plus this Phase 8 docs commit (`docs: bubble upgrade results, backlog, handoff`). Zero product code modified in Phase 8.
+Commands run (final `--no-daemon --max-workers=1`, JDK 21):
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :app:testDebugUnitTest :desktop:jvmTest :app:assembleDebug :desktop:compileKotlinJvm --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:chat:compileAndroidMain --rerun -PflashComposeCompilerMetrics=true --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `14` suites, `110/110` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `14` suites, `110/110` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `130` suites, `1,075/1,075` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `107` suites, `1,013/1,013` pass (`0` fail, `0` skip)
+- `:app:testDebugUnitTest`: `34` suites, `236/236` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `366` tests (`363` pass, `0` fail, `3` pre-existing skips)
+- **Combined Phase 8 total:** `357` suites, `2,910` tests (`2,907` pass, `0` fail, `3` pre-existing skips)
+- `:app:assembleDebug` + `:desktop:compileKotlinJvm`: PASS
+- `:app:lintDebug`: PASS (`0` errors, `190` warnings, `1` hint via `lint-results-debug.sarif`)
+- Post-`B1–B7` Compose compiler metrics (`ui/chat/build/compose_compiler/metrics/android/main/chat-module.json`, mtime `2026-12-04 08:42`): `totalComposables=2,993`, `skippableComposables=1,529`, `restartableComposables=2,946`, `knownStableArguments=32,191 / 32,560` (`98.87 %`), `effectivelyStableClasses=255 / 277`, `memoizedLambdas=2,701 / 2,701`.
+- `FlashStressLogicTest` (`2,000`-message generation): `140 ms` (JVM) / `135 ms` (Android host), under `1,000 ms` CI threshold.
+Documentation updated (`A8.1–A8.2`):
+- `docs/ui/message-bubble.md` (`Upgrade 2026-12 (B1-B7)` marked **IMPLEMENTED** + updated Compose metrics note)
+- `docs/ui/ui-research-index.md` (`UI-005` status updated)
+- `docs/decisions.md` (`ADR-388` status updated)
+- `docs/ui/performance.md` & `logs/experiments.md` (`EXP-144` baseline vs final host comparison)
+- `docs/testing/TEST-BACKLOG.md` (added `BUB-01..12` alongside `BUB-PERF-01`)
+- `CHANGELOG.md`, `logs/progress.md`, `logs/handoff.md`, `AGENTS.md` §29
+Not verified on hardware:
+- Physical Android & Desktop manual/device verification `BUB-01..12` and `BUB-PERF-01` remain `TODO` in `docs/testing/TEST-BACKLOG.md`.
+- Overflow menu parity `M1`/`M2` (Phases 9–10 of `TELEGRAM-PARITY-STANDARD.md`) has not started and remains separate.
+
 ## Phase 7 - Reactions inside the bubble when they fit (`B7`) - 2026-12-04
 
 Commits: pending Phase 7 commit (`feat(ui): reactions inside the bubble when they fit`, on top of Phase 6 `796535dc`)
