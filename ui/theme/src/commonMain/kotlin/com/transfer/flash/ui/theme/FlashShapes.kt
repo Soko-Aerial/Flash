@@ -18,6 +18,9 @@ object FlashShapes {
     /** Depth of the concave "pulse scoop" tail on tailed bubbles (UI-005). */
     val bubbleTailSize = 8.dp
 
+    /** Tighter corner radius on abutting sender-side edges within a grouped run (B1, ADR-388). */
+    val bubbleInnerRadius = 6.dp
+
     val radius2 = 2.dp
     val radius4 = 4.dp
     val radius8 = 8.dp
@@ -42,11 +45,23 @@ object FlashShapes {
     /** Grouped message bubble — all corners rounded. */
     val bubbleGrouped = RoundedCornerShape(radius20)
 
-    /** Last incoming bubble — concave tail scoop on the bottom-start corner. */
+    /** Last incoming bubble (single run) — concave tail scoop on the bottom-start corner. */
     val bubbleIncomingTail: Shape = FlashBubbleShape(outgoing = false)
 
-    /** Last outgoing bubble — concave tail scoop on the bottom-end corner. */
+    /** Last outgoing bubble (single run) — concave tail scoop on the bottom-end corner. */
     val bubbleOutgoingTail: Shape = FlashBubbleShape(outgoing = true)
+
+    /** Last incoming bubble in a grouped run — tail scoop on bottom-start, tighter inner radius on top-start. */
+    val bubbleIncomingBottomTail: Shape = FlashBubbleShape(
+        outgoing = false,
+        topInnerCornerRadius = bubbleInnerRadius,
+    )
+
+    /** Last outgoing bubble in a grouped run — tail scoop on bottom-end, tighter inner radius on top-end. */
+    val bubbleOutgoingBottomTail: Shape = FlashBubbleShape(
+        outgoing = true,
+        topInnerCornerRadius = bubbleInnerRadius,
+    )
 
     /**
      * Standalone bubble alias. SINGLE-positioned messages pick a tailed shape
@@ -66,6 +81,7 @@ class FlashBubbleShape(
     private val outgoing: Boolean,
     private val cornerRadius: Dp = FlashShapes.radius20,
     private val tailSize: Dp = FlashShapes.bubbleTailSize,
+    private val topInnerCornerRadius: Dp = cornerRadius,
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -77,8 +93,12 @@ class FlashBubbleShape(
         val r = with(density) { cornerRadius.toPx() }
             .coerceAtMost(minOf(w, h) / 2f)
             .coerceAtLeast(0f)
+        val rInner = with(density) { topInnerCornerRadius.toPx() }
+            .coerceAtMost(minOf(w, h) / 2f)
+            .coerceAtLeast(0f)
         val t = with(density) { tailSize.toPx() }
-            .coerceAtMost((minOf(w, h) - r).coerceAtLeast(0f))
+            .coerceAtMost((h - rInner).coerceAtLeast(0f))
+            .coerceAtMost((w - r).coerceAtLeast(0f))
             .coerceAtLeast(0f)
 
         val tailAtEnd = when (layoutDirection) {
@@ -87,40 +107,57 @@ class FlashBubbleShape(
         }
 
         val path = if (tailAtEnd) {
-            tailAtEndPath(w, h, r, t)
+            tailAtEndPath(w, h, r, rInner, t)
         } else {
-            tailAtStartPath(w, h, r, t)
+            tailAtStartPath(w, h, r, rInner, t)
         }
         return Outline.Generic(path)
     }
 
-    private fun tailAtEndPath(w: Float, h: Float, r: Float, t: Float): Path {
+    private fun tailAtEndPath(w: Float, h: Float, rOuter: Float, rTopInner: Float, t: Float): Path {
         return Path().apply {
-            moveTo(0f, r)
-            arcTo(Rect(0f, 0f, 2 * r, 2 * r), 180f, 90f, false)
-            lineTo(w - r, 0f)
-            arcTo(Rect(w - 2 * r, 0f, w, 2 * r), 270f, 90f, false)
+            moveTo(0f, rOuter)
+            arcTo(Rect(0f, 0f, 2 * rOuter, 2 * rOuter), 180f, 90f, false)
+            lineTo(w - rTopInner, 0f)
+            arcTo(Rect(w - 2 * rTopInner, 0f, w, 2 * rTopInner), 270f, 90f, false)
             lineTo(w, h - t)
             // Concave scoop: interior control points bow the curve into the bubble.
             cubicTo(w - t * 0.45f, h - t, w - t, h - t * 0.45f, w - t, h)
-            lineTo(r, h)
-            arcTo(Rect(0f, h - 2 * r, 2 * r, h), 90f, 90f, false)
+            lineTo(rOuter, h)
+            arcTo(Rect(0f, h - 2 * rOuter, 2 * rOuter, h), 90f, 90f, false)
             close()
         }
     }
 
-    private fun tailAtStartPath(w: Float, h: Float, r: Float, t: Float): Path {
+    private fun tailAtStartPath(w: Float, h: Float, rOuter: Float, rTopInner: Float, t: Float): Path {
         return Path().apply {
-            moveTo(0f, r)
-            arcTo(Rect(0f, 0f, 2 * r, 2 * r), 180f, 90f, false)
-            lineTo(w - r, 0f)
-            arcTo(Rect(w - 2 * r, 0f, w, 2 * r), 270f, 90f, false)
-            lineTo(w, h - r)
-            arcTo(Rect(w - 2 * r, h - 2 * r, w, h), 0f, 90f, false)
+            moveTo(0f, rTopInner)
+            arcTo(Rect(0f, 0f, 2 * rTopInner, 2 * rTopInner), 180f, 90f, false)
+            lineTo(w - rOuter, 0f)
+            arcTo(Rect(w - 2 * rOuter, 0f, w, 2 * rOuter), 270f, 90f, false)
+            lineTo(w, h - rOuter)
+            arcTo(Rect(w - 2 * rOuter, h - 2 * rOuter, w, h), 0f, 90f, false)
             lineTo(t, h)
             // Mirror of the end-edge scoop.
             cubicTo(t, h - t * 0.45f, t * 0.45f, h - t, 0f, h - t)
             close()
         }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FlashBubbleShape) return false
+        return outgoing == other.outgoing &&
+            cornerRadius == other.cornerRadius &&
+            tailSize == other.tailSize &&
+            topInnerCornerRadius == other.topInnerCornerRadius
+    }
+
+    override fun hashCode(): Int {
+        var result = outgoing.hashCode()
+        result = 31 * result + cornerRadius.hashCode()
+        result = 31 * result + tailSize.hashCode()
+        result = 31 * result + topInnerCornerRadius.hashCode()
+        return result
     }
 }

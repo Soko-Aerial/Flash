@@ -374,7 +374,7 @@ private fun FlashMessageBubbleUltraLow(
     // Zero clip, zero graphicsLayer, zero offscreen buffers. A rounded `background`/`border` only draws a path (no layer), so the
     // bubble keeps rounded corners instead of the old hard rectangle; the padded content never reaches the corners, and the
     // press ripple (an unclipped overdraw that spilled past the border) is dropped: the long-press haptic is the feedback here.
-    val shape = FlashShapes.attachment
+    val shape = bubbleShapeFor(message, FlashTheme.minimalChrome, ultraLowUi = true)
     Box(
         modifier = Modifier
             .bubbleWidthCap()
@@ -623,7 +623,7 @@ private fun FlashBubbleSurface(
         }
     }
 
-    val shape = bubbleShapeFor(message, FlashTheme.minimalChrome)
+    val shape = bubbleShapeFor(message, FlashTheme.minimalChrome, FlashTheme.ultraLowUi)
     // OPT-O03-13: Hoist and memoize BorderStroke instances to avoid allocation on every recomposition.
     val highlightBorder = remember(colors.accentPrimary) {
         BorderStroke(1.5.dp, colors.accentPrimary)
@@ -1214,24 +1214,24 @@ internal fun groupDeliveryAccessibilityText(deliveredTo: Int?, deliveredTotal: I
     }
 
 /**
- * Bubble silhouette for [message]'s position in its sender run.
+ * Bubble silhouette for [message]'s position in its sender run (B1, ADR-388).
  *
- * [minimalChrome] (ERROR-033) drops the tail scoop. The scoop is an [androidx.compose.ui.graphics.
- * Outline.Generic], and a generic outline cannot take the fast rounded-rect clip path — it clips
- * through the path instead, once for `Modifier.clip` and again for the incoming bubble's
- * `Modifier.border`. Most bubbles in a conversation are tailed (every SINGLE message plus the BOTTOM
- * of every run), so below HIGH the whole list clips as round-rects. Same 20 dp corner radius either
- * way; the only difference on screen is the 8 dp concave notch. HIGH is untouched.
+ * Delegates to [FlashBubbleCorners.shapeFor] so non-tailed bubbles (`TOP`, `MIDDLE`, and all
+ * `minimalChrome`/`ultraLowUi` bubbles) reuse pre-allocated `RoundedCornerShape` instances
+ * (fast `Outline.Rounded` clip/border path) and only `SINGLE`/`BOTTOM` bubbles outside simple
+ * modes use cached [com.transfer.flash.ui.theme.FlashBubbleShape] instances with inner-corner
+ * continuity.
  */
-private fun bubbleShapeFor(message: FlashMessageUi, minimalChrome: Boolean): Shape {
-    if (minimalChrome) return FlashShapes.bubbleGrouped
-    return when (message.groupPosition) {
-        FlashMessageGroupPosition.SINGLE -> if (message.isMine) FlashShapes.bubbleOutgoingTail else FlashShapes.bubbleIncomingTail
-        FlashMessageGroupPosition.TOP -> FlashShapes.bubbleGrouped
-        FlashMessageGroupPosition.MIDDLE -> FlashShapes.bubbleGrouped
-        FlashMessageGroupPosition.BOTTOM -> if (message.isMine) FlashShapes.bubbleOutgoingTail else FlashShapes.bubbleIncomingTail
-    }
-}
+private fun bubbleShapeFor(
+    message: FlashMessageUi,
+    minimalChrome: Boolean,
+    ultraLowUi: Boolean = false,
+): Shape = FlashBubbleCorners.shapeFor(
+    position = message.groupPosition,
+    outgoing = message.isMine,
+    minimalChrome = minimalChrome,
+    ultraLowUi = ultraLowUi,
+)
 
 @Preview(name = "Message Bubble - Selected", showBackground = true)
 @Composable

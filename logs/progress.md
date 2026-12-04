@@ -1,5 +1,28 @@
 # Progress Log
 
+## Phase 1 - Grouped bubble corners (`B1`) - 2026-12-04
+
+Commits: pending Phase 1 commit (`feat(ui): grouped bubble corners`, on top of Phase 0 `e7b69f3a`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `118` suites, `1,044/1,044` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `101` suites, `988/988` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `362` tests (`359` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A1.1 PASS (`FlashBubbleCornersTest.full 4x2x2x3 table resolves expected outer inner corners and tails`, plus `DesktopBubbleShapeTest.non-tailed shapes produce Outline Rounded matching LTR and RTL corner table` verifying all 48 `(position x direction x rtl x mode)` combinations and Compose `RoundedCornerShape` LTR/RTL outline resolution).
+- A1.2 PASS (`FlashBubbleCornersWiringTest.bubbleShapeFor delegates to FlashBubbleCorners and feeds wash and border` + `FlashBubbleCornersTest.only non-minimal SINGLE and BOTTOM bubbles use FlashBubbleShape while rest use fast RoundedCornerShape`: non-tailed bubbles use `RoundedCornerShape`, only non-minimal/non-ultra-low `SINGLE`/`BOTTOM` use `FlashBubbleShape`).
+- A1.3 PASS (`FlashBubbleCornersTest.shape instances are cached and bounded to at most 16`: `assertSame` on repeat calls, 12 total pre-allocated shapes <= 16).
+- A1.4 HOST-WIRED (`FlashBubbleCornersWiringTest` proves `.flashBubbleWash(viewportAnchor, shape, colors, isDark)` and `Modifier.border(selectionBorder, shape)` share `shape`; device visual check tracked in `BUB-01`).
+Triple check:
+- Pass 1: Traced B1 / D2 / A1.1–A1.4 to `FlashShapes.kt` (`bubbleInnerRadius = 6.dp`, `FlashBubbleShape.topInnerCornerRadius`, `bubbleIncomingBottomTail`, `bubbleOutgoingBottomTail`), `FlashBubbleCorners.kt` (`radii`, `shapeFor`), and `FlashMessageBubble.kt` (`bubbleShapeFor`, `FlashBubbleSurface`, `FlashMessageBubbleUltraLow`).
+- Pass 2: Checked edge cases — day separator/system/gap breaking runs (`computeMessageGroupPositions` untouched), `SINGLE` run, RTL outline symmetry (`DesktopBubbleShapeTest`), tiny/zero-size `FlashBubbleShape` arc/tail clamping (`DesktopBubbleShapeTest`), `minimalChrome` (inner radii kept, tail removed, `BOTTOM` uses `RoundedCornerShape`), `ultraLowUi` (`FlashShapes.attachment` `radius12`), and value `equals`/`hashCode` on `FlashBubbleShape`. Added Skiko-aware `DesktopBubbleShapeTest` alongside pure `commonTest` `FlashBubbleCornersTest` and comment-stripped `FlashBubbleCornersWiringTest`.
+- Pass 3: Audited full diff — zero per-recomposition `Shape` allocations (12 cached `val`s), zero `SubcomposeLayout`, no hardcoded colours/dp outside tokens, KDoc on new public declarations, no TODO/FIXME/stubs, zero weakened tests, no Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed after B1–B7). Zero per-recomposition shape allocation verified (`FlashBubbleCornersTest`).
+Not verified: Physical-device light/dark/RTL visual check (`BUB-01`, `BUB-02`).
+
 ## Phase 0 - Bubble upgrade research, design, ADR-388 & baseline (`B1–B7`) - 2026-12-04
 
 Commits: pending docs-only commit (`docs(ui): bubble upgrade research, design and ADR (B1-B7)`)
