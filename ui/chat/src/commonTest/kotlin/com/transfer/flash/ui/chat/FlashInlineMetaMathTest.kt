@@ -2,6 +2,7 @@ package com.transfer.flash.ui.chat
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class FlashInlineMetaMathTest {
@@ -169,5 +170,183 @@ class FlashInlineMetaMathTest {
         assertEquals(FlashInlineMetaMath.Mode.INLINE, tallMeta.mode)
         assertEquals(0, tallMeta.metaY)
         assertTrue(tallMeta.totalHeightPx >= 56)
+    }
+
+    @Test
+    fun `inBubbleReactionsEligible gates count media emojiOnly minimalChrome ultraLow and fontScale`() {
+        assertTrue(
+            FlashInlineMetaMath.isInBubbleReactionsEligible(
+                reactionCount = 3,
+                hasText = true,
+                hasMedia = false,
+                hasFiles = false,
+                hasVoice = false,
+                hasCall = false,
+                hasInvite = false,
+                isEmojiOnly = false,
+                minimalChrome = false,
+                ultraLowUi = false,
+                fontScale = 1f,
+            ),
+        )
+        assertFalse(
+            FlashInlineMetaMath.isInBubbleReactionsEligible(
+                reactionCount = 4,
+                hasText = true,
+                hasMedia = false,
+                hasFiles = false,
+                hasVoice = false,
+                hasCall = false,
+                hasInvite = false,
+                isEmojiOnly = false,
+                minimalChrome = false,
+                ultraLowUi = false,
+                fontScale = 1f,
+            ),
+        )
+        // At 150%+ font scale, cap tightens to 2 chips.
+        assertFalse(
+            FlashInlineMetaMath.isInBubbleReactionsEligible(
+                reactionCount = 3,
+                hasText = true,
+                hasMedia = false,
+                hasFiles = false,
+                hasVoice = false,
+                hasCall = false,
+                hasInvite = false,
+                isEmojiOnly = false,
+                minimalChrome = false,
+                ultraLowUi = false,
+                fontScale = 1.6f,
+            ),
+        )
+        for (flagCase in listOf(
+            listOf(false, false, false, false, false, false, false, true, false), // minimalChrome
+            listOf(false, false, false, false, false, false, false, false, true), // ultraLowUi
+            listOf(true, false, false, false, false, false, false, false, false), // hasMedia
+            listOf(false, true, false, false, false, false, false, false, false), // hasFiles
+            listOf(false, false, true, false, false, false, false, false, false), // hasVoice
+            listOf(false, false, false, true, false, false, false, false, false), // hasCall
+            listOf(false, false, false, false, true, false, false, false, false), // hasInvite
+            listOf(false, false, false, false, false, true, false, false, false), // emojiOnly
+        )) {
+            assertFalse(
+                FlashInlineMetaMath.isInBubbleReactionsEligible(
+                    reactionCount = 1,
+                    hasText = !flagCase[6],
+                    hasMedia = flagCase[0],
+                    hasFiles = flagCase[1],
+                    hasVoice = flagCase[2],
+                    hasCall = flagCase[3],
+                    hasInvite = flagCase[4],
+                    isEmojiOnly = flagCase[5],
+                    minimalChrome = flagCase[7],
+                    ultraLowUi = flagCase[8],
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `placeWithReactions handles INLINE_WITH_REACTIONS REACTIONS_ROW overflow RTL and DOCKED`() {
+        // 1. Short text + compact reaction + meta fits on same last line (LTR)
+        val inlineLtr = FlashInlineMetaMath.placeWithReactions(
+            lastLineRight = 40f,
+            lastLineWidthLimit = 280,
+            metaWidth = 40,
+            gap = 8,
+            rtl = false,
+            reactionsWidth = 56,
+            reactionsHeight = 24,
+            hasReactions = true,
+            inBubbleEligible = true,
+            textWidth = 40,
+            textHeight = 24,
+            metaHeight = 16,
+        )
+        assertEquals(FlashInlineMetaMath.Mode.INLINE_WITH_REACTIONS, inlineLtr.mode)
+        assertTrue(inlineLtr.reactionsX >= 48)
+        assertTrue(inlineLtr.metaX >= inlineLtr.reactionsX + 56 + 8)
+        assertEquals(24, inlineLtr.totalHeightPx)
+
+        // 2. RTL mirrors reactions and meta on same line
+        val inlineRtl = FlashInlineMetaMath.placeWithReactions(
+            lastLineRight = 40f,
+            lastLineWidthLimit = 280,
+            metaWidth = 40,
+            gap = 8,
+            rtl = true,
+            reactionsWidth = 56,
+            reactionsHeight = 24,
+            hasReactions = true,
+            inBubbleEligible = true,
+            textWidth = 40,
+            textHeight = 24,
+            metaHeight = 16,
+        )
+        assertEquals(FlashInlineMetaMath.Mode.INLINE_WITH_REACTIONS, inlineRtl.mode)
+        assertEquals(0, inlineRtl.metaX)
+        assertEquals(48, inlineRtl.reactionsX)
+
+        // 3. Long last line pushes reactions + meta onto shared REACTIONS_ROW inside bubble
+        val rowSameLine = FlashInlineMetaMath.placeWithReactions(
+            lastLineRight = 210f,
+            lastLineWidthLimit = 280,
+            metaWidth = 40,
+            gap = 8,
+            rtl = false,
+            reactionsWidth = 110,
+            reactionsHeight = 24,
+            hasReactions = true,
+            inBubbleEligible = true,
+            textWidth = 210,
+            textHeight = 40,
+            metaHeight = 16,
+            reactionsGap = 6,
+        )
+        assertEquals(FlashInlineMetaMath.Mode.REACTIONS_ROW, rowSameLine.mode)
+        assertEquals(0, rowSameLine.reactionsX)
+        assertEquals(46, rowSameLine.reactionsY)
+        assertEquals(70, rowSameLine.totalHeightPx)
+
+        // 4. Reactions row too wide to share line with meta -> meta trails on row below inside bubble
+        val rowStackedMeta = FlashInlineMetaMath.placeWithReactions(
+            lastLineRight = 250f,
+            lastLineWidthLimit = 280,
+            metaWidth = 60,
+            gap = 8,
+            rtl = false,
+            reactionsWidth = 240,
+            reactionsHeight = 24,
+            hasReactions = true,
+            inBubbleEligible = true,
+            textWidth = 250,
+            textHeight = 40,
+            metaHeight = 16,
+            newLineGap = 4,
+            reactionsGap = 6,
+        )
+        assertEquals(FlashInlineMetaMath.Mode.REACTIONS_ROW, rowStackedMeta.mode)
+        assertEquals(46, rowStackedMeta.reactionsY)
+        assertEquals(74, rowStackedMeta.metaY)
+        assertEquals(90, rowStackedMeta.totalHeightPx)
+
+        // 5. Reaction strip wider than limit OR ineligible -> DOCKED
+        val docked = FlashInlineMetaMath.placeWithReactions(
+            lastLineRight = 100f,
+            lastLineWidthLimit = 180,
+            metaWidth = 40,
+            gap = 8,
+            rtl = false,
+            reactionsWidth = 200,
+            reactionsHeight = 24,
+            hasReactions = true,
+            inBubbleEligible = true,
+            textWidth = 100,
+            textHeight = 24,
+            metaHeight = 16,
+        )
+        assertEquals(FlashInlineMetaMath.Mode.DOCKED, docked.mode)
+        assertEquals(-1, docked.reactionsY)
     }
 }

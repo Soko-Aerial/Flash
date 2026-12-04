@@ -37,7 +37,10 @@ class FlashInlineMetaWiringTest {
 
         assertTrue(flashText.contains("onTextLayout: ((TextLayoutResult) -> Unit)? = null"))
         assertTrue(bubble.contains("FlashInlineTextAndMeta("))
-        assertTrue(bubble.contains("FlashInlineMetaMath.place("))
+        assertTrue(
+            bubble.contains("FlashInlineMetaMath.place(") ||
+                bubble.contains("FlashInlineMetaMath.placeWithReactions("),
+        )
         assertTrue(bubble.contains("FlashMessageTimestampRowUltraLow("))
         assertTrue(bubble.contains("FlashInlineInviteCard("))
         assertFalse(bubble.contains("SubcomposeLayout"))

@@ -192,4 +192,32 @@ class DesktopBubbleShapeTest {
             "Short link should place time inline ($shortInlineHeight < $shortUltraLowHeight)",
         )
     }
+
+    @Test
+    fun `in-bubble reaction fits inline on short bubble while 4 reactions dock outside making bubble taller`() {
+        val base = FlashMessageUi(
+            id = "m-react",
+            senderName = "Alex",
+            senderInitials = "AL",
+            timeLabel = "10:30",
+            text = "ok",
+            isMine = true,
+            reactions = listOf(com.transfer.flash.core.messaging.model.FlashReaction("👍", 1, isSelfReacted = true)),
+        )
+        val fourReactions = base.copy(
+            id = "m-react-4",
+            reactions = listOf(
+                com.transfer.flash.core.messaging.model.FlashReaction("👍", 1, isSelfReacted = true),
+                com.transfer.flash.core.messaging.model.FlashReaction("❤️", 2, isSelfReacted = false),
+                com.transfer.flash.core.messaging.model.FlashReaction("🔥", 1, isSelfReacted = false),
+                com.transfer.flash.core.messaging.model.FlashReaction("😂", 1, isSelfReacted = false),
+            ),
+        )
+        val inBubbleHeight = measureBubbleHeight(base, ultraLowUi = false)
+        val dockedFourHeight = measureBubbleHeight(fourReactions, ultraLowUi = false)
+        val ultraLowHeight = measureBubbleHeight(base, ultraLowUi = true)
+
+        assertTrue(inBubbleHeight in 1 until dockedFourHeight, "1 in-bubble reaction ($inBubbleHeight) should be shorter than docked 4-reaction ($dockedFourHeight)")
+        assertTrue(inBubbleHeight < ultraLowHeight, "1 inline reaction ($inBubbleHeight) should be shorter than ultraLow docked ($ultraLowHeight)")
+    }
 }

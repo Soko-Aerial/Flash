@@ -44,6 +44,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -254,6 +255,41 @@ fun FlashMessageBubble(
         null
     }
     val effectiveLinkClick = if (inSelectionMode) null else onLinkClick
+    val inviteUrl = if (message.text.isNotBlank()) {
+        remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
+    } else {
+        null
+    }
+    val emojiCount = if (message.text.isNotBlank()) {
+        remember(message.text) { FlashEmojiOnly.count(message.text) }
+    } else {
+        null
+    }
+    val jumboEmojiCount = FlashEmojiOnly.eligibleCount(
+        emojiCount = emojiCount,
+        hasReply = message.replyTo != null,
+        hasAttachments = message.images.isNotEmpty() ||
+            message.fileAttachments.isNotEmpty() ||
+            message.voiceAttachments.isNotEmpty(),
+        hasCallEvent = message.callEvent != null,
+        hasSearchQuery = !searchQuery.isNullOrBlank(),
+        ultraLowUi = ultraLow,
+    )
+    val minimalChrome = FlashTheme.minimalChrome
+    val fontScale = LocalDensity.current.fontScale
+    val reactionsInBubble = FlashInlineMetaMath.isInBubbleReactionsEligible(
+        reactionCount = message.reactions.size,
+        hasText = message.text.isNotBlank(),
+        hasMedia = message.images.isNotEmpty(),
+        hasFiles = message.fileAttachments.isNotEmpty(),
+        hasVoice = message.voiceAttachments.isNotEmpty(),
+        hasCall = message.callEvent != null,
+        hasInvite = inviteUrl != null,
+        isEmojiOnly = jumboEmojiCount != null,
+        minimalChrome = minimalChrome,
+        ultraLowUi = ultraLow,
+        fontScale = fontScale,
+    )
 
     // H-17: while messages are being selected a tap on an attachment toggles the selection like a tap on text does. Before, a photo
     // opened the viewer and a file card ran its action, so a message with an attachment could not be picked.
@@ -341,6 +377,9 @@ fun FlashMessageBubble(
                     message = message,
                     onOpenActions = onOpenActions,
                     onQuickReact = effectiveQuickReact,
+                    reactionsInBubble = reactionsInBubble,
+                    onToggleReaction = onToggleReaction,
+                    onOpenReactionDetails = onOpenReactionDetails,
                     isSelected = isSelected,
                     inSelectionMode = inSelectionMode,
                     onSelectToggle = onSelectToggle,
@@ -368,7 +407,7 @@ fun FlashMessageBubble(
             }
         }
 
-        if (message.reactions.isNotEmpty()) {
+        if (message.reactions.isNotEmpty() && !reactionsInBubble) {
             FlashReactionsDock(
                 reactions = message.reactions,
                 outgoing = message.isMine,
@@ -635,6 +674,9 @@ private fun FlashBubbleSurface(
     message: FlashMessageUi,
     onOpenActions: () -> Unit,
     onQuickReact: (() -> Unit)? = null,
+    reactionsInBubble: Boolean = false,
+    onToggleReaction: (String) -> Unit = {},
+    onOpenReactionDetails: ((com.transfer.flash.core.messaging.model.FlashReaction?) -> Unit)? = null,
     isSelected: Boolean,
     inSelectionMode: Boolean,
     onSelectToggle: () -> Unit,
@@ -988,6 +1030,10 @@ private fun FlashBubbleSurface(
                     stretchToLimit = hasWideSibling,
                     highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
                     onLinkClick = onLinkClick,
+                    reactions = if (reactionsInBubble) message.reactions else emptyList(),
+                    isOutgoingBubble = message.isMine,
+                    onToggleReaction = onToggleReaction,
+                    onOpenReactionDetails = onOpenReactionDetails,
                 ) {
                     FlashMessageTimestampRow(
                         message = message,
@@ -1104,6 +1150,10 @@ private fun FlashInlineTextAndMeta(
     stretchToLimit: Boolean,
     highlightColor: Color,
     onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
+    reactions: List<com.transfer.flash.core.messaging.model.FlashReaction> = emptyList(),
+    isOutgoingBubble: Boolean = false,
+    onToggleReaction: (String) -> Unit = {},
+    onOpenReactionDetails: ((com.transfer.flash.core.messaging.model.FlashReaction?) -> Unit)? = null,
     metaContent: @Composable () -> Unit,
 ) {
     val layoutRef = remember { TextLayoutRef() }
@@ -1125,19 +1175,39 @@ private fun FlashInlineTextAndMeta(
                 onTextLayout = onTextLayout,
             )
             metaContent()
+            if (reactions.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space4),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    reactions.forEach { reaction ->
+                        FlashReactionChip(
+                            reaction = reaction,
+                            onToggle = { onToggleReaction(reaction.emoji) },
+                            onLongClick = { onOpenReactionDetails?.invoke(reaction) },
+                            inBubble = true,
+                            isOutgoingBubble = isOutgoingBubble,
+                            compact = true,
+                        )
+                    }
+                }
+            }
         },
     ) { measurables, constraints ->
         val textMeasurable = measurables[0]
         val metaMeasurable = measurables[1]
+        val reactionsMeasurable = measurables.getOrNull(2)
         val availableWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
         val childConstraints = constraints.copy(minWidth = 0, maxWidth = availableWidth)
 
         val textPlaceable = textMeasurable.measure(childConstraints)
         val metaPlaceable = metaMeasurable.measure(childConstraints)
+        val reactionsPlaceable = reactionsMeasurable?.measure(childConstraints)
 
         val isRtl = layoutDirection == LayoutDirection.Rtl
         val gapPx = with(this) { FlashSpacing.space8.roundToPx() }
         val newLineGapPx = with(this) { FlashSpacing.space2.roundToPx() }
+        val reactionsGapPx = with(this) { FlashSpacing.space4.roundToPx() }
 
         val textLayout = layoutRef.value?.takeIf {
             it.lineCount > 0 && it.layoutInput.text.text == text
@@ -1145,7 +1215,7 @@ private fun FlashInlineTextAndMeta(
         val limitForMath = if (constraints.hasBoundedWidth) {
             availableWidth
         } else {
-            textPlaceable.width + gapPx + metaPlaceable.width
+            textPlaceable.width + gapPx + metaPlaceable.width + (reactionsPlaceable?.let { gapPx + it.width } ?: 0)
         }
 
         val placement = if (textLayout != null) {
@@ -1155,44 +1225,76 @@ private fun FlashInlineTextAndMeta(
             } else {
                 textLayout.getLineRight(lastLine).coerceAtLeast(0f)
             }
-            FlashInlineMetaMath.place(
+            FlashInlineMetaMath.placeWithReactions(
                 lastLineRight = lastLineOccupied,
                 lastLineWidthLimit = limitForMath,
                 metaWidth = metaPlaceable.width,
                 gap = gapPx,
                 rtl = isRtl,
+                reactionsWidth = reactionsPlaceable?.width ?: 0,
+                reactionsHeight = reactionsPlaceable?.height ?: 0,
+                hasReactions = reactionsPlaceable != null,
+                inBubbleEligible = reactionsPlaceable != null,
                 textWidth = textPlaceable.width,
                 textHeight = textPlaceable.height,
                 metaHeight = metaPlaceable.height,
                 lastLineTop = kotlin.math.floor(textLayout.getLineTop(lastLine)).toInt(),
                 lastLineBottom = kotlin.math.ceil(textLayout.getLineBottom(lastLine)).toInt(),
                 newLineGap = newLineGapPx,
+                reactionsGap = reactionsGapPx,
                 forceNewLine = endsWithNewline,
                 stretchToLimit = stretchToLimit,
             )
         } else {
-            FlashInlineMetaMath.place(
+            FlashInlineMetaMath.placeWithReactions(
                 lastLineRight = textPlaceable.width.toFloat(),
                 lastLineWidthLimit = limitForMath,
                 metaWidth = metaPlaceable.width,
                 gap = gapPx,
                 rtl = isRtl,
+                reactionsWidth = reactionsPlaceable?.width ?: 0,
+                reactionsHeight = reactionsPlaceable?.height ?: 0,
+                hasReactions = reactionsPlaceable != null,
+                inBubbleEligible = reactionsPlaceable != null,
                 textWidth = textPlaceable.width,
                 textHeight = textPlaceable.height,
                 metaHeight = metaPlaceable.height,
                 newLineGap = newLineGapPx,
+                reactionsGap = reactionsGapPx,
                 forceNewLine = true,
                 stretchToLimit = stretchToLimit,
             )
         }
 
         val resolvedWidth = placement.bubbleContentWidthPx.coerceIn(constraints.minWidth, constraints.maxWidth)
-        val resolvedHeight = placement.totalHeightPx.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val fallbackReactionsY = if (reactionsPlaceable != null && placement.reactionsY < 0) {
+            textPlaceable.height + reactionsGapPx
+        } else {
+            placement.reactionsY
+        }
+        val fallbackMetaY = if (reactionsPlaceable != null && placement.reactionsY < 0) {
+            fallbackReactionsY + reactionsPlaceable.height + newLineGapPx
+        } else {
+            placement.metaY
+        }
+        val desiredHeight = maxOf(
+            placement.totalHeightPx,
+            fallbackMetaY + metaPlaceable.height,
+        )
+        val resolvedHeight = desiredHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
         val metaX = if (isRtl) 0 else (resolvedWidth - metaPlaceable.width).coerceAtLeast(0)
+        val reactionsX = if (placement.reactionsY >= 0) {
+            placement.reactionsX.coerceIn(0, (resolvedWidth - (reactionsPlaceable?.width ?: 0)).coerceAtLeast(0))
+        } else if (isRtl) {
+            (resolvedWidth - (reactionsPlaceable?.width ?: 0)).coerceAtLeast(0)
+        } else {
+            0
+        }
 
         layout(resolvedWidth, resolvedHeight) {
             textPlaceable.placeRelative(0, 0)
-            metaPlaceable.place(metaX, placement.metaY)
+            reactionsPlaceable?.place(reactionsX, fallbackReactionsY)
+            metaPlaceable.place(metaX, fallbackMetaY)
         }
     }
 }

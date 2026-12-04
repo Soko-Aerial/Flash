@@ -2,6 +2,7 @@ package com.transfer.flash.ui.chat
 
 import com.transfer.flash.core.messaging.model.FlashImageAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashMessageUi
+import com.transfer.flash.core.messaging.model.FlashReaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -262,5 +263,37 @@ class FlashChatPagingAndAnchorTest {
                 hasTypingBubble = false,
             ),
         )
+    }
+
+    @Test
+    fun `DT-05 adding reaction to last visible bubble preserves anchor without fake unseen count or scroll jump`() {
+        val tracker = FlashTimelineStateTracker()
+        val initial = (1..20).map { msg("m$it") }
+        tracker.onMessagesUpdated(initial, wasAtBottom = true)
+
+        // User adds a reaction to the last bubble while at the bottom.
+        val lastReactedAtBottom = initial.dropLast(1) + initial.last().copy(
+            reactions = listOf(FlashReaction(emoji = FlashQuickReaction.EMOJI, count = 1, isSelfReacted = true)),
+        )
+        val bottomUpdate = tracker.onMessagesUpdated(lastReactedAtBottom, wasAtBottom = true)
+        assertNull(bottomUpdate.newTailMessage)
+        assertEquals(0, bottomUpdate.unseenCount)
+        assertFalse(bottomUpdate.shouldRestoreAnchor)
+
+        // Same mutation while user is scrolled up viewing older history (m10): index/anchor stays stable.
+        val scrolledUpUpdate = tracker.onMessagesUpdated(
+            messages = lastReactedAtBottom.dropLast(1) + lastReactedAtBottom.last().copy(
+                reactions = listOf(
+                    FlashReaction(emoji = FlashQuickReaction.EMOJI, count = 1, isSelfReacted = true),
+                    FlashReaction(emoji = "❤️", count = 1, isSelfReacted = false),
+                ),
+            ),
+            wasAtBottom = false,
+        )
+        assertNull(scrolledUpUpdate.newTailMessage)
+        assertEquals(0, scrolledUpUpdate.unseenCount)
+        assertTrue(scrolledUpUpdate.shouldRestoreAnchor)
+        val orderedRows = FlashAlbumMath.buildRows(lastReactedAtBottom).asReversed()
+        assertEquals(10, FlashAlbumMath.rowIndexForAnyMessage(orderedRows, listOf("m10")))
     }
 }

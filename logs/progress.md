@@ -1,5 +1,26 @@
 # Progress Log
 
+## Phase 7 - Reactions inside the bubble when they fit (`B7`) - 2026-12-04
+
+Commits: pending Phase 7 commit (`feat(ui): reactions inside the bubble when they fit`, on top of Phase 6 `796535dc`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:chat:jvmTest`: `130` suites, `1,075/1,075` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `107` suites, `1,013/1,013` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `366` tests (`363` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A7.1 PASS (`FlashInlineMetaMathTest`: `inBubbleReactionsEligible gates count media emojiOnly minimalChrome ultraLow and fontScale`, `placeWithReactions handles INLINE_WITH_REACTIONS REACTIONS_ROW overflow RTL and DOCKED`).
+- A7.2 PASS (`FlashReactionChipContrastTest`: `in-bubble reaction chips meet WCAG contrast on incoming outgoing and gradient wash stops` — `>= 3.0:1` chip boundary and `>= 4.5:1` count text across Light, Dark, and extreme `.flashtheme` accents + every `FlashBubbleGradientMath.viewportStops` color).
+- A7.3 PASS (`FlashInBubbleReactionsWiringTest` mutual exclusion guard `!reactionsInBubble` vs `if (reactionsInBubble) message.reactions` + `DesktopBubbleShapeTest.in-bubble reaction fits inline on short bubble while 4 reactions dock outside making bubble taller` verifying single-pass `ImageComposeScene` height across 1-reaction in-bubble vs 4-reaction docked vs `ultraLowUi`).
+- A7.4 (`DT-05`) PASS (`FlashChatPagingAndAnchorTest.DT-05 adding reaction to last visible bubble preserves anchor without fake unseen count or scroll jump`).
+Triple check:
+- Pass 1: Traced B7 / D8 / A7.1–A7.4 to `FlashInlineMetaMath.kt` (`Mode.INLINE_WITH_REACTIONS`/`REACTIONS_ROW`/`DOCKED`, `isInBubbleReactionsEligible`, `placeWithReactions`), `FlashReactionChip.kt` (`FlashReactionChipColorsMath`, compact in-bubble variant), and `FlashMessageBubble.kt` (mutual exclusion + single-pass `FlashInlineTextAndMeta`).
+- Pass 2: Checked edge cases — media/files/voice/calls/invite/emoji-only/`minimalChrome`/`ultraLowUi` always dock externally; `>3` chips (or `>2` at `>=150%` font scale) dock cleanly without 2-line chip wrapping; LTR & RTL coordinate mirroring; extreme custom accents still meeting 3:1 chip & 4.5:1 text AA contrast over gradient washes; DT-05 bottom-stick & scrolled-up anchor preservation.
+- Pass 3: Audited full diff — zero `SubcomposeLayout`, updated `FlashInlineMetaWiringTest` to match `placeWithReactions`/`place`, KDoc on public APIs, no weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed).
+Not verified: Physical-device & Desktop visual check (`BUB-10`).
+
 ## Phase 6 - Tappable links in messages (`B6`) - 2026-12-04
 
 Commits: pending Phase 6 commit (`feat(ui): tappable links in messages`, on top of Phase 5 `d4be3c2d`)
