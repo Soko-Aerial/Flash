@@ -3,6 +3,8 @@
 Status: **PARTLY BUILT 2026-12-05** (ADR-390: Android-to-Android H.264 preference). The desktop half is **PROPOSED**:
 it needs the vendored WebRTC fork upgraded. Nothing in this document is device-verified.
 
+**2026-12-05: H3–H5 and the §3 questions are ON HOLD by owner decision, parked as FO-36 in `docs/FUTURE-OPTIMIZATION.md`.**
+
 Source of the facts below: a research pass on 2026-12-05 that inspected the Maven Central jars with `javap` and a
 string scan of the native DLLs. The labels follow the AGENTS.md §13 rule: *verified*, *reported* or *estimate*.
 

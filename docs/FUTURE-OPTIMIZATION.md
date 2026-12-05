@@ -636,3 +636,23 @@ the measurement baseline exists would multiply untested surface area.
 **Revisit when:** FO-31..FO-34 are decided and at least the first two are device-verified; then pick
 one, not the set.
 
+## FO-36 — Desktop hardware video encoding and H.264 (H3–H5 of the call hardware plan)
+
+**Status:** ON HOLD 2026-12-05 by owner decision. Plan: `docs/plans/CALL-HARDWARE-VIDEO.md` (H3, H4, H5 and its §3
+questions). ADR-390 (phones prefer hardware H.264 between themselves; desktop legs stay VP8, 540p24, with the load governor) is
+built and stays as it is.
+
+**What is parked.**
+- **H3**: a half-day runtime test of whether the current desktop (webrtc-java 0.19.0) can decode a phone's H.264.
+- **H4**: upgrade the vendored webrtc-java from 0.19.0 to 1.0.2 for NVENC / Media Foundation H.264 on the graphics card, with
+  `degradationPreference` and `VideoContentHint` (3–6 days plus devices; 1.0.2 drops 17 TLS roots, which must be checked against
+  `turns:` relays).
+- **H5**: the desktop advertises `hwv1` when the GPU factory reports hardware codecs.
+- **The OpenH264 licence question.** The H.264 encoder statically linked into webrtc-java has no Cisco patent cover. The
+  recommendation on file is to not negotiate software H.264 on the desktop and to take H.264 only from the GPU encoders after H4.
+
+**Why on hold.** The owner put desktop video-call work aside for the Hub redesign. Desktop calls work today on software VP8 at
+540p24 with the CPU and heat step-down. The remaining gain is CPU, not function.
+
+**Revisit when:** desktop call CPU becomes the owner's priority again, or `CALLHW-03..06` show the desktop at sustained high CPU
+on a normal call. Start with H3 and answer the two §3 questions before H4.
