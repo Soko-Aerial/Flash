@@ -9583,6 +9583,14 @@ Source: `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` §10 (`ADR-386`, `ERROR-1100`
 - **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D7 / Phase 4A.
 - **Status:** TODO.
 
+### XDEPT-11 — Sealing-key rotation across an app restart (ERROR-1105)
+
+- **Setup:** D and P enrolled, LAN off. Case A: P is ORG-anchored for D (verified `OrgMemberStatement`), not paired. Case B: the same, but P's identity key is replaced on the Hub (re-enrol P from a reinstalled app so it has a new identity key).
+- **Steps:** D sends to P once (the pin and its identity are stored). Force-stop and reopen D. Case A: P re-enrols with a new sealing key but the same identity; D sends. Case B: P comes back with a new identity and a new sealing key; D sends.
+- **Pass:** Case A: the message is sent with no prompt, and `hub.sealing.rotated auto=true` appears on D. Case B: D shows the "security key changed" prompt (`HubWaitReason.KEY_CHANGED`), nothing is sent until it is confirmed, and no `hub.sealing.rotated` line appears.
+- **Source:** ERROR-1105, review X1 (`docs/audit/2026-12-05-implemented-plans-review.md`), ADR-386 D3.
+- **Status:** TODO.
+
 ## 2026-12-03 — Name-change integration (NAME-01..10)
 
 Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). Device/manual acceptance tests for device rename propagation to Hub, directory, Admin Console, and colleagues across Android and Desktop, including offline queueing, admin lock/unlock, hostile input cleaning, and duplicate disambiguation.

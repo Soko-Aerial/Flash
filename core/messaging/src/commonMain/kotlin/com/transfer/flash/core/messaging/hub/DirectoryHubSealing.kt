@@ -3,7 +3,6 @@
 package com.transfer.flash.core.messaging.hub
 
 import com.transfer.flash.core.common.annotation.FlashInternalApi
-import com.transfer.flash.core.common.concurrent.SyncMap
 import com.transfer.flash.core.common.logging.FlashLog
 import com.transfer.flash.core.common.logging.FlashProbe
 import com.transfer.flash.core.common.protocol.Base64
@@ -68,7 +67,6 @@ public class DirectoryHubSealing(
 ) : HubSealingPort {
 
     private val effectiveRefresh: suspend (deviceId: String) -> EnterpriseDirectoryMember? = refresh ?: lookup
-    private val pinnedIdentityFingerprints = SyncMap<String, String>()
 
     @Volatile
     private var autoRotationListener: (suspend (HubKeyRotationEvent) -> Unit)? = null
@@ -108,16 +106,22 @@ public class DirectoryHubSealing(
             if (existingPin == null || existingPin.pinned == servedFp) {
                 val verdict = pinStore.check(deviceId, servedFp)
                 if (verdict != HubKeyVerdict.CHANGED && currentIdentityFp != null) {
-                    pinnedIdentityFingerprints.getOrPut(deviceId) { currentIdentityFp }
+                    // ERROR-1105: the identity that signed the pinned key is stored with the pin, so the D3
+                    // "same identity" check below still holds after a restart.
+                    pinStore.bindIdentity(deviceId, currentIdentityFp)
                 }
                 return if (verdict == HubKeyVerdict.CHANGED) HubSealingStatus.KEY_CHANGED else HubSealingStatus.AVAILABLE
             }
             val pairedFp = pairedIdentityFingerprint(deviceId)
             val orgFp = orgStatementIdentityFingerprint(deviceId)?.normalisedFingerprint()?.takeIf { it.isNotEmpty() }
             val orgVerified = orgFp != null && currentIdentityFp != null && currentIdentityFp == orgFp
-            val recordedOldIdentityFp = pinnedIdentityFingerprints[deviceId]
-            val oldBindingVerified = recordedOldIdentityFp == null ||
-                (currentIdentityFp != null && recordedOldIdentityFp == currentIdentityFp)
+            // ERROR-1105: the old key counts as bound to this identity only when that identity was recorded with
+            // the pin (or saved at pairing). With no record, nothing proves the identity is unchanged, so the
+            // change is shown to the user instead of being accepted.
+            val recordedOldIdentityFp = existingPin.identity?.normalisedFingerprint()?.takeIf { it.isNotEmpty() }
+                ?: pairedFp?.normalisedFingerprint()?.takeIf { it.isNotEmpty() }
+            val oldBindingVerified = recordedOldIdentityFp != null &&
+                currentIdentityFp != null && recordedOldIdentityFp == currentIdentityFp
             val autoAccept = HubSealingRotationPolicy.mayAutoAccept(
                 identityKeyBytes = identity,
                 pairedFingerprint = pairedFp,
@@ -130,11 +134,9 @@ public class DirectoryHubSealing(
                     deviceId = deviceId,
                     expectedOld = existingPin.pinned,
                     newFingerprint = servedFp,
+                    newIdentity = currentIdentityFp,
                 )
                 if (rotated) {
-                    if (currentIdentityFp != null) {
-                        pinnedIdentityFingerprints[deviceId] = currentIdentityFp
-                    }
                     FlashProbe.emit(
                         "hub.sealing.rotated",
                         "peer", FlashProbe.short(deviceId),
@@ -254,9 +256,7 @@ public class DirectoryHubSealing(
     override suspend fun hasPendingKeyChange(recipientDeviceId: String): Boolean = pins?.isBlocked(recipientDeviceId) == true
 
     override suspend fun confirmKeyChange(recipientDeviceId: String, expectedFingerprint: String): Boolean {
-        val confirmed = pins?.confirm(recipientDeviceId, expectedFingerprint) == true
-        if (confirmed) pinnedIdentityFingerprints.remove(recipientDeviceId)
-        return confirmed
+        return pins?.confirm(recipientDeviceId, expectedFingerprint) == true
     }
 
     override suspend fun seal(recipientDeviceId: String, msgId: String, sentAt: Long, innerType: String, body: String): String? {

@@ -282,7 +282,7 @@ class HubSealingAutoRotationTest {
         val k1Fp = bob.sealingFp
         assertTrue(bridge.canCarry(bob.id))
         assertTrue(bridge.sendDirect(bob.id, "m-1", now, MessageWireFrame.TextMessage("m-1", bob.id, alice.id, "Alice", "hi", now)))
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
 
         // Unanchored peer rotates sealing key with a valid binding signature under directory identity key.
         bob.rotateSealingKey()
@@ -293,10 +293,118 @@ class HubSealingAutoRotationTest {
         assertFalse(bridge.sendDirect(bob.id, "m-2", now, MessageWireFrame.TextMessage("m-2", bob.id, alice.id, "Alice", "blocked", now)))
         assertEquals(HubSealingStatus.KEY_CHANGED, sealing.statusFor(bob.id))
         assertEquals(HubWaitReason.KEY_CHANGED, bridge.waiting.value[bob.id])
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = k2Fp), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = k2Fp), pins.pinOf(bob.id)?.copy(identity = null))
         assertEquals(1, relay.sent.size, "message must be held and never downgraded")
         assertTrue(rotations.isEmpty())
         assertTrue(rotationProbes().isEmpty())
+    }
+
+    /**
+     * ERROR-1105: the identity a pinned key was bound to used to live only in memory, so after a restart the D3
+     * "same identity" check passed with nothing recorded. A hub that then served a new identity key, an org statement
+     * for it and a sealing key it signed was auto-accepted for an unpaired colleague.
+     */
+    @Test
+    fun aRestartDoesNotLetTheHubSwapAnUnpairedColleaguesIdentity() = runTest {
+        val alice = Peer("alice-dev-01", "Alice")
+        val bob = Peer("bob-dev-0001", "Bob")
+        val dir = ScriptedDir(mutableMapOf(alice.id to alice, bob.id to bob))
+        val pinStore = MemoryHubSealingPinStore()
+        val now = 1_700_000_000_000L
+        val rotations = mutableListOf<HubKeyRotationEvent>()
+        // Each boot is a fresh process: new pins over the same store, a new directory cache, a new sealing port.
+        fun boot(): DirectoryHubSealing {
+            val peers = HubPeerDirectory(dir, { "https://hub.example" }, clock = { now }, departmentId = { "dept-a" })
+            return DirectoryHubSealing(
+                crypto = alice.crypto,
+                localDeviceId = alice.id,
+                ownKey = { alice.sealingKey },
+                pins = HubSealingPins(pinStore),
+                // The hub signs a statement for whatever identity it serves now.
+                orgStatementIdentityFingerprint = { id -> if (id == bob.id) bob.identityFp else null },
+                refresh = { peers.refresh(it) },
+                onAutoRotated = { rotations += it },
+                lookup = { peers.lookup(it) },
+            )
+        }
+
+        assertEquals(HubSealingStatus.AVAILABLE, boot().statusFor(bob.id))
+        val k1Fp = bob.sealingFp
+        val id1 = bob.identityFp
+        assertEquals(HubSealingPin(pinned = k1Fp, identity = id1), pinStore.load()[bob.id])
+
+        val restarted = boot()
+        bob.crypto = JdkCrypto()
+        bob.rotateSealingKey()
+
+        assertEquals(HubSealingStatus.KEY_CHANGED, restarted.statusFor(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = bob.sealingFp, identity = id1), pinStore.load()[bob.id])
+        assertTrue(rotations.isEmpty())
+        assertTrue(rotationProbes().isEmpty())
+    }
+
+    /** The persisted identity keeps D3 working after a restart when the identity really is unchanged. */
+    @Test
+    fun aRestartStillAutoRotatesForTheSameAnchoredIdentity() = runTest {
+        val alice = Peer("alice-dev-01", "Alice")
+        val bob = Peer("bob-dev-0001", "Bob")
+        val dir = ScriptedDir(mutableMapOf(alice.id to alice, bob.id to bob))
+        val pinStore = MemoryHubSealingPinStore()
+        val now = 1_700_000_000_000L
+        val rotations = mutableListOf<HubKeyRotationEvent>()
+        fun boot(): DirectoryHubSealing {
+            val peers = HubPeerDirectory(dir, { "https://hub.example" }, clock = { now }, departmentId = { "dept-a" })
+            return DirectoryHubSealing(
+                crypto = alice.crypto,
+                localDeviceId = alice.id,
+                ownKey = { alice.sealingKey },
+                pins = HubSealingPins(pinStore),
+                orgStatementIdentityFingerprint = { id -> if (id == bob.id) bob.identityFp else null },
+                refresh = { peers.refresh(it) },
+                onAutoRotated = { rotations += it },
+                lookup = { peers.lookup(it) },
+            )
+        }
+
+        assertEquals(HubSealingStatus.AVAILABLE, boot().statusFor(bob.id))
+        val k1Fp = bob.sealingFp
+        val restarted = boot()
+        bob.rotateSealingKey()
+
+        assertEquals(HubSealingStatus.AVAILABLE, restarted.statusFor(bob.id))
+        assertEquals(HubSealingPin(pinned = bob.sealingFp, identity = bob.identityFp), pinStore.load()[bob.id])
+        assertEquals(listOf(k1Fp), rotations.map { it.oldFingerprint })
+    }
+
+    /**
+     * A pin from before ERROR-1105 has no recorded identity. If the first check after the upgrade already sees a new
+     * key, nothing proves the identity is the old one, so the change is shown instead of being accepted.
+     */
+    @Test
+    fun aPinWithNoRecordedIdentityAsksInsteadOfAutoRotating() = runTest {
+        val alice = Peer("alice-dev-01", "Alice")
+        val bob = Peer("bob-dev-0001", "Bob")
+        val dir = ScriptedDir(mutableMapOf(alice.id to alice, bob.id to bob))
+        val k1Fp = bob.sealingFp
+        val pinStore = MemoryHubSealingPinStore(mapOf(bob.id to HubSealingPin(pinned = k1Fp)))
+        val now = 1_700_000_000_000L
+        val rotations = mutableListOf<HubKeyRotationEvent>()
+        val peers = HubPeerDirectory(dir, { "https://hub.example" }, clock = { now }, departmentId = { "dept-a" })
+        val sealing = DirectoryHubSealing(
+            crypto = alice.crypto,
+            localDeviceId = alice.id,
+            ownKey = { alice.sealingKey },
+            pins = HubSealingPins(pinStore),
+            orgStatementIdentityFingerprint = { id -> if (id == bob.id) bob.identityFp else null },
+            refresh = { peers.refresh(it) },
+            onAutoRotated = { rotations += it },
+            lookup = { peers.lookup(it) },
+        )
+        bob.rotateSealingKey()
+
+        assertEquals(HubSealingStatus.KEY_CHANGED, sealing.statusFor(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = bob.sealingFp), pinStore.load()[bob.id])
+        assertTrue(rotations.isEmpty())
     }
 
     @Test
@@ -345,7 +453,7 @@ class HubSealingAutoRotationTest {
         assertEquals(HubSealingStatus.IDENTITY_MISMATCH, sealing.statusFor(bob.id))
         assertFalse(bridge.canCarry(bob.id))
         assertEquals(HubWaitReason.IDENTITY_MISMATCH, bridge.waiting.value[bob.id])
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
         assertTrue(rotations.isEmpty())
         assertTrue(rotationProbes().isEmpty())
     }
@@ -380,7 +488,7 @@ class HubSealingAutoRotationTest {
         now += HubPeerDirectory.DEFAULT_TTL_MS + 1L
 
         assertEquals(HubSealingStatus.KEY_CHANGED, sealing.statusFor(bob.id))
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = bob.sealingFp), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = bob.sealingFp), pins.pinOf(bob.id)?.copy(identity = null))
         assertTrue(rotations.isEmpty())
         assertTrue(rotationProbes().isEmpty())
     }
@@ -430,7 +538,7 @@ class HubSealingAutoRotationTest {
         assertFalse(bridge.canCarry(bob.id))
         assertFalse(bridge.sendDirect(bob.id, "m-bad", now, MessageWireFrame.TextMessage("m-bad", bob.id, alice.id, "Alice", "hold", now)))
         assertNull(sealing.seal(bob.id, "m-bad", now, HubChatBridge.CHAT_FRAME, "hold"))
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
         assertTrue(relay.sent.isEmpty())
         assertTrue(rotations.isEmpty())
         assertTrue(rotationProbes().isEmpty())
@@ -477,7 +585,7 @@ class HubSealingAutoRotationTest {
         now += HubPeerDirectory.DEFAULT_TTL_MS + 1L
         assertFalse(bridge.canCarry(bob.id))
         assertEquals(HubWaitReason.KEY_CHANGED, bridge.waiting.value[bob.id])
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = k2Fp), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = k2Fp), pins.pinOf(bob.id)?.copy(identity = null))
         assertTrue(sealing.pendingKeyChanges.value.containsKey(bob.id))
 
         // Later, org snapshot arrives and anchors Bob's identity, and Bob rotates again to K3.
@@ -491,7 +599,7 @@ class HubSealingAutoRotationTest {
         assertNull(bridge.waiting.value[bob.id])
         assertFalse(pins.isBlocked(bob.id))
         assertTrue(sealing.pendingKeyChanges.value.isEmpty())
-        assertEquals(HubSealingPin(pinned = k3Fp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k3Fp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
         assertTrue(bridge.sendDirect(bob.id, "m-ok", now, MessageWireFrame.TextMessage("m-ok", bob.id, alice.id, "Alice", "cleared", now)))
         val sent = relay.sent.single()
         val opened = HubSealing.open(k3, alice.crypto.identityPublicKeyEncoded, alice.id, bob.id, sent.id, sent.sentAt, sent.payload)
@@ -538,14 +646,14 @@ class HubSealingAutoRotationTest {
         val k2Fp = bob.sealingFp
         now += HubPeerDirectory.DEFAULT_TTL_MS + 1L
         assertTrue(bridge.sendDirect(bob.id, "m-2", now, MessageWireFrame.TextMessage("m-2", bob.id, alice.id, "Alice", "k2", now)))
-        assertEquals(HubSealingPin(pinned = k2Fp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k2Fp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
         assertNotNull(HubSealing.open(k2, alice.crypto.identityPublicKeyEncoded, alice.id, bob.id, "m-2", now, relay.sent.last().payload))
 
         val k3 = bob.rotateSealingKey()
         val k3Fp = bob.sealingFp
         now += HubPeerDirectory.DEFAULT_TTL_MS + 1L
         assertTrue(bridge.sendDirect(bob.id, "m-3", now, MessageWireFrame.TextMessage("m-3", bob.id, alice.id, "Alice", "k3", now)))
-        assertEquals(HubSealingPin(pinned = k3Fp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k3Fp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
         assertNotNull(HubSealing.open(k3, alice.crypto.identityPublicKeyEncoded, alice.id, bob.id, "m-3", now, relay.sent.last().payload))
 
         assertEquals(listOf(k1Fp to k2Fp, k2Fp to k3Fp), rotations.map { it.oldFingerprint to it.newFingerprint })
@@ -619,18 +727,18 @@ class HubSealingAutoRotationTest {
         bob.rotateSealingKey()
         now = t0 + 86_400_000L + 60_000L
         assertEquals(HubSealingStatus.KEY_CHANGED, sealing.statusFor(bob.id))
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = bob.sealingFp), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = bob.sealingFp), pins.pinOf(bob.id)?.copy(identity = null))
 
         // 2. Clock jumped backwards past SKEW_TOLERANCE_MS (5m) -> CLOCK expired -> NOT anchored -> KEY_CHANGED.
         bob.rotateSealingKey()
         now = t0 - RealOrgPeerResolver.SKEW_TOLERANCE_MS - 60_000L
         assertEquals(HubSealingStatus.KEY_CHANGED, sealing.statusFor(bob.id))
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = bob.sealingFp), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = bob.sealingFp), pins.pinOf(bob.id)?.copy(identity = null))
 
         // 3. Clock returns inside valid lease -> auto-accepts and clears pending!
         now = t0 + 10_000L
         assertEquals(HubSealingStatus.AVAILABLE, sealing.statusFor(bob.id))
-        assertEquals(HubSealingPin(pinned = bob.sealingFp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = bob.sealingFp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
     }
 
     @Test
@@ -804,7 +912,7 @@ class HubSealingAutoRotationTest {
         while (relay.sent.size < 1 && System.currentTimeMillis() < deadline1) delay(20)
         assertEquals(1, relay.sent.size)
         val wire1 = relay.sent.single()
-        assertEquals(HubSealingPin(pinned = bob.sealingFp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = bob.sealingFp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
 
         // Bob re-enrols with K2; TTL passes so Alice's next sends hit D3 auto-rotation.
         val k2 = bob.rotateSealingKey()
@@ -834,7 +942,7 @@ class HubSealingAutoRotationTest {
         )
         assertTrue(notifications.isEmpty(), "quiet system line must not emit push notification")
         assertEquals(0, repo.chatListState.value.items.firstOrNull { it.id == bob.id }?.unreadCount ?: 0)
-        assertEquals(HubSealingPin(pinned = bob.sealingFp, pending = null), pins.pinOf(bob.id))
+        assertEquals(HubSealingPin(pinned = bob.sealingFp, pending = null), pins.pinOf(bob.id)?.copy(identity = null))
         assertEquals(1, rotationProbes().size)
 
         // Confirm Bob can open the messages sent after rotation with K2.

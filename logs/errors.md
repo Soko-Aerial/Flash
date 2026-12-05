@@ -18165,6 +18165,8 @@ Not established; the same suite passed alone (`BUILD SUCCESSFUL in 5m 30s`) with
 
 `:core:messaging:jvmTest` rerun alone: 27 tasks, `BUILD SUCCESSFUL`, no failures. Nothing was weakened and no test was skipped.
 
+Recurrence 2026-12-05 (ERROR-1105 gate). A seven-task invocation failed the same test, `fast-moving draft, progress, reaction, and radio note updates preserve unchanged row object identity`, with `UncaughtExceptionsBeforeTest`. The leaked coroutine was a `ConversationDao.observeAll` read on `Dispatchers.IO` that hit `SQLException: statement is not executing` / `database connection closed` after an earlier fixture closed its database. The same invocation rerun with `--continue` passed (472/472). The source of the leak is still not identified.
+
 ### Status
 
 OPEN (intermittent, root cause unknown).
@@ -18676,8 +18678,37 @@ Messaging / hub sealing key rotation (ADR-386 D3.3)
 ### Source
 `docs/audit/2026-12-05-implemented-plans-review.md` X1.
 
+### Working fix
+The identity is now stored with the pin, so the check survives a restart:
+- `HubSealingPin` has an `identity` field: the SHA-256 fingerprint of the identity key that signed the pinned sealing key.
+- `HubSealingPinCodec` writes it as a fourth tab-separated column. Old two- and three-column lines still decode, with no identity.
+- `HubSealingPins.bindIdentity` records the identity on a check that confirms the pinned key, but only when none is recorded and no change is pending.
+- `rotate` stores the new key's identity. `confirm` clears it, and the next check records it again.
+- `DirectoryHubSealing` no longer keeps the in-memory `pinnedIdentityFingerprints` map. The old key counts as bound to the served identity only when the pin's recorded identity, or the fingerprint saved at pairing, equals it. With no record, the change goes to the user as KEY_CHANGED instead of being accepted.
+
+Two compatibility notes:
+- **Upgrade.** A pin written before this fix gets its identity on the first check after the upgrade. A colleague whose key rotated before that first check is asked about once.
+- **Downgrade.** A build from before this fix skips four-column lines, so it forgets those pins and treats the next key as a first use.
+
+### Verification
+- New tests:
+  - `HubSealingAutoRotationTest.aRestartDoesNotLetTheHubSwapAnUnpairedColleaguesIdentity`: a fresh `HubSealingPins` and `DirectoryHubSealing` over the same store; the hub serves a new identity, a statement for it and a sealing key it signed; the result is KEY_CHANGED.
+  - `aRestartStillAutoRotatesForTheSameAnchoredIdentity`.
+  - `aPinWithNoRecordedIdentityAsksInsteadOfAutoRotating`.
+  - `HubSealingKeyStoreTest.theRecordedIdentitySurvivesARestartAndMovesOnlyByRotateOrConfirm` and `theCodecOfPinsCarriesTheIdentityAndStillReadsOldLines`.
+- The 20 older whole-pin assertions in `HubSealingAutoRotationTest` and `CrossDepartmentRelayReproTest` now compare `pinOf(..)?.copy(identity = null)`. This is the same check as before; the identity itself is asserted by the new tests.
+- Mutation check: restoring the old behaviour (no identity recorded, and "no record" counted as verified) failed 3 of the 12 `HubSealingAutoRotationTest` tests, including the restart test.
+- Gate:
+  - `:core:security:jvmTest`: 192 tests (2 skips).
+  - `:core:security:testAndroidHostTest`: 279 tests.
+  - `:core:messaging:jvmTest`: 472 tests.
+  - `:core:messaging:testAndroidHostTest`: 743 tests.
+  - `:ui:chat:compileKotlinJvm`, `:desktop:compileKotlinJvm` and `:app:compileDebugKotlin` compiled.
+  - Result: 0 failures, on the second run. The first run hit ERROR-1064 in `RealFlashChatRepositoryPagingAndIdentityTest`.
+- Device check: `XDEPT-11`.
+
 ### Status
-OPEN — not fixed.
+RESOLVED in code (2026-12-05); device confirmation owed (`XDEPT-11`).
 
 ## ERROR-1106 — Link confirmation can name the wrong host (review B-F1)
 

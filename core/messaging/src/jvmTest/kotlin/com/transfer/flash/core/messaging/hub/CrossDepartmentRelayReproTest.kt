@@ -416,7 +416,7 @@ class CrossDepartmentRelayReproTest {
                 MessageWireFrame.TextMessage("m-after-refresh", phone.id, desktop.id, "Desktop", "hello in dept-b", now),
             ),
         )
-        assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id))
+        assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id)?.copy(identity = null))
 
         val wire = d.relay.sent.single()
         assertEquals(HubSealing.ENVELOPE_TYPE, wire.type)
@@ -451,7 +451,7 @@ class CrossDepartmentRelayReproTest {
                 MessageWireFrame.TextMessage("m-1", phone.id, desktop.id, "Desktop", "initial", now),
             ),
         )
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = null), d.pins.pinOf(phone.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = null), d.pins.pinOf(phone.id)?.copy(identity = null))
 
         // 2. P rotates to K2 signed by the exact same identity key, and D's directory cache expires.
         val k2 = phone.reEnrollInto("dept-b")
@@ -482,7 +482,7 @@ class CrossDepartmentRelayReproTest {
         )
         assertEquals(1, d.relay.sent.size, "m-2 must be held while KEY_CHANGED is unconfirmed")
         assertTrue(d.bridge.wouldHold("m-2", phone.id))
-        assertEquals(HubSealingPin(pinned = k1Fp, pending = k2Fp), d.pins.pinOf(phone.id))
+        assertEquals(HubSealingPin(pinned = k1Fp, pending = k2Fp), d.pins.pinOf(phone.id)?.copy(identity = null))
     }
 
     @Test
@@ -522,7 +522,7 @@ class CrossDepartmentRelayReproTest {
                     MessageWireFrame.TextMessage("m-1", phone.id, desktop.id, "Desktop", "before move", now),
                 ),
             )
-            assertEquals(HubSealingPin(pinned = k1Fp, pending = null), d.pins.pinOf(phone.id))
+            assertEquals(HubSealingPin(pinned = k1Fp, pending = null), d.pins.pinOf(phone.id)?.copy(identity = null))
 
             // P re-enrols into dept-b with K2 signed by the same ORG-anchored identity key.
             now += 60_000L
@@ -534,7 +534,7 @@ class CrossDepartmentRelayReproTest {
             assertTrue(d.bridge.canCarry(phone.id))
             assertNull(d.bridge.waiting.value[phone.id])
             assertTrue(d.sealing.pendingKeyChanges.value.isEmpty())
-            assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id))
+            assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id)?.copy(identity = null))
             assertTrue(
                 d.bridge.sendDirect(
                     phone.id,
@@ -619,7 +619,7 @@ class CrossDepartmentRelayReproTest {
                 MessageWireFrame.TextMessage("m-2", phone.id, desktop.id, "Desktop", "after paired move", now),
             ),
         )
-        assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id))
+        assertEquals(HubSealingPin(pinned = k2Fp, pending = null), d.pins.pinOf(phone.id)?.copy(identity = null))
         assertEquals(1, rotations.size)
         val wire = d.relay.sent.last()
         assertEquals(

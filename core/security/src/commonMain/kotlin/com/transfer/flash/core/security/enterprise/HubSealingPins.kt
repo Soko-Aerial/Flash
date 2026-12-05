@@ -12,9 +12,17 @@ import kotlinx.coroutines.sync.withLock
  *
  * [pinned] is the fingerprint of the key messages are sealed to. [pending] is a DIFFERENT fingerprint the directory
  * served later: while it is set nothing is sent to that colleague through the hub until the user confirms it.
+ *
+ * [identity] is the SHA-256 fingerprint (uppercase hex) of the identity key that signed [pinned] when it was last
+ * checked, or null until one is recorded. ADR-386 D3 auto-accepts a new sealing key only when it is bound to this same
+ * identity, so it is persisted with the pin and survives a restart (ERROR-1105).
  */
 @FlashInternalApi
-public data class HubSealingPin(public val pinned: String, public val pending: String? = null) {
+public data class HubSealingPin(
+    public val pinned: String,
+    public val pending: String? = null,
+    public val identity: String? = null,
+) {
     /** True while a changed key waits for the user's confirmation. */
     public val blocked: Boolean get() = pending != null
 }
@@ -41,11 +49,14 @@ public object HubSealingPinMath {
     /** [current] is what is remembered (null on first use); [served] is the fingerprint the directory serves now. */
     public fun evaluate(current: HubSealingPin?, served: String): Result {
         if (current == null) return Result(HubKeyVerdict.FIRST_USE, HubSealingPin(served))
-        if (served == current.pinned) return Result(HubKeyVerdict.SAME, HubSealingPin(current.pinned))
-        return Result(HubKeyVerdict.CHANGED, HubSealingPin(current.pinned, pending = served))
+        if (served == current.pinned) return Result(HubKeyVerdict.SAME, current.copy(pending = null))
+        return Result(HubKeyVerdict.CHANGED, current.copy(pending = served))
     }
 
-    /** The pin after the user confirmed the change; unchanged when nothing was waiting. */
+    /**
+     * The pin after the user confirmed the change; unchanged when nothing was waiting. The recorded identity is
+     * dropped: the user accepted a key without an identity anchor, so the next check records the identity again.
+     */
     public fun confirm(current: HubSealingPin): HubSealingPin =
         current.pending?.let { HubSealingPin(it) } ?: current
 }
@@ -74,20 +85,35 @@ public class MemoryHubSealingPinStore(initial: Map<String, HubSealingPin> = empt
     }
 }
 
-/** Text form used by the platform pin stores: one line per colleague, `deviceId TAB pinned [TAB pending]`. */
+/**
+ * Text form used by the platform pin stores: one line per colleague, `deviceId TAB pinned [TAB pending [TAB identity]]`.
+ * An empty pending field is written when only the identity is set. Lines from before ERROR-1105 (two or three fields)
+ * still decode, with no identity. A build from before ERROR-1105 skips four-field lines, so a downgrade forgets those
+ * pins and treats the next key as a first use.
+ */
 @FlashInternalApi
 public object HubSealingPinCodec {
     public fun encode(pins: Map<String, HubSealingPin>): String = pins.entries
         .filter { (id, _) -> id.isNotBlank() && '\t' !in id && '\n' !in id }
-        .joinToString("\n") { (id, pin) -> listOfNotNull(id, pin.pinned, pin.pending).joinToString("\t") }
+        .joinToString("\n") { (id, pin) ->
+            if (pin.identity != null) {
+                listOf(id, pin.pinned, pin.pending.orEmpty(), pin.identity)
+            } else {
+                listOfNotNull(id, pin.pinned, pin.pending)
+            }.joinToString("\t")
+        }
 
     public fun decode(text: String?): Map<String, HubSealingPin> {
         if (text.isNullOrBlank()) return emptyMap()
         val out = LinkedHashMap<String, HubSealingPin>()
         for (line in text.split('\n')) {
             val bits = line.split('\t')
-            if (bits.size !in 2..3 || bits[0].isBlank() || bits[1].isBlank()) continue
-            out[bits[0]] = HubSealingPin(bits[1], bits.getOrNull(2)?.takeIf { it.isNotBlank() })
+            if (bits.size !in 2..4 || bits[0].isBlank() || bits[1].isBlank()) continue
+            out[bits[0]] = HubSealingPin(
+                pinned = bits[1],
+                pending = bits.getOrNull(2)?.takeIf { it.isNotBlank() },
+                identity = bits.getOrNull(3)?.takeIf { it.isNotBlank() },
+            )
         }
         return out
     }
@@ -137,19 +163,32 @@ public class HubSealingPins(private val store: HubSealingPinStore) {
     }
 
     /**
+     * Records [identityFingerprint] as the identity bound to [deviceId]'s pinned key when none is recorded yet and no
+     * change is pending (ERROR-1105). A recorded identity is never overwritten here: only [rotate] or [confirm] move it.
+     */
+    public suspend fun bindIdentity(deviceId: String, identityFingerprint: String): Unit = lock.withLock {
+        ensureLoaded()
+        val current = pins[deviceId] ?: return@withLock
+        if (current.identity != null || current.blocked || identityFingerprint.isBlank()) return@withLock
+        put(deviceId, current.copy(identity = identityFingerprint))
+    }
+
+    /**
      * Atomically rotates [deviceId]'s pinned key from [expectedOld] to [newFingerprint] and clears any pending
-     * unconfirmed change (D3). Returns true only for the caller that performed the transition, false if [deviceId]
-     * had no pin, its pinned key no longer matches [expectedOld], or it was already [newFingerprint].
+     * unconfirmed change (D3). [newIdentity] is the identity the new key is bound to (kept as recorded when null).
+     * Returns true only for the caller that performed the transition, false if [deviceId] had no pin, its pinned key
+     * no longer matches [expectedOld], or it was already [newFingerprint].
      */
     public suspend fun rotate(
         deviceId: String,
         expectedOld: String,
         newFingerprint: String,
+        newIdentity: String? = null,
     ): Boolean = lock.withLock {
         ensureLoaded()
         val current = pins[deviceId] ?: return@withLock false
         if (current.pinned != expectedOld || current.pinned == newFingerprint) return@withLock false
-        put(deviceId, HubSealingPin(pinned = newFingerprint, pending = null))
+        put(deviceId, HubSealingPin(pinned = newFingerprint, pending = null, identity = newIdentity ?: current.identity))
         true
     }
 
