@@ -1,5 +1,32 @@
 # Progress Log
 
+## Hub v3 "Front Page" Compose port, phases 1-2 (host-verified, committed) - 2026-12-05
+
+- **Worked on:** the owner asked to "start the hub redesign". This ports `docs/ui/hub-v3-redesign.md` (UI-058 v3) to Compose. The five open design questions are unanswered, so the mock's defaults are used and listed in the doc and in `HUBV3-08`.
+- **Changed:**
+  - `9e24ba4b`:
+    - `FlashTypography.masthead`, `eyebrow` and `bodyReading`.
+    - `FlashHubLineMath`: six Line states, the status row, and an attention note that stays visible while offline.
+  - `ec5fa1bc`:
+    - The Hub tab lands on a front page: date eyebrow, masthead with curves, the Line and its words, a search field, lead and latest news, the caller's department as faces, three groups, and the honesty footer.
+    - `FlashHubSegment.HOME`. The lists are pushed from it with a back bar.
+    - Reselect returns to the front page or scrolls to the top. Back from a list returns to the front page.
+    - Selection codec v3: v2 saved values restore onto the front page.
+    - Opening an announcement marks it read.
+    - The v2 workspace header, segment bar and status strip are removed.
+    - Rows press with an ink wash and no longer shrink.
+  - ADR-391.
+- **Why:** the owner's redesign request. The v2 workspace did not resonate (design doc "Diagnosis").
+- **Verification (host only):**
+  - Gate: `:ui:theme:jvmTest` 117/117; `:ui:chat:jvmTest --tests '*FlashHub*'` 236/236; `:ui:chat:testAndroidHostTest --tests '*FlashHub*'` 226/226; `:app:assembleDebug`; `:desktop:compileKotlinJvm`; `:desktop:compileTestKotlinJvm`.
+  - Mutation checks failed the new tests twice (the Line's offline rule, "you are never a face"); both restored.
+  - The desktop render fixture captured each front-page case (light, dark, trust, never loaded, removed, 200 %, desktop with the reader), and the images were inspected. One defect was fixed: the search hint did not ellipsize at 200 %.
+- **Remaining:**
+  - Design note 6: restyle News rows, the reader, People rows/chips, the person sheet, department and group rows, and the status sheet. They still use the v2 cards, chips and squircles.
+  - Note 8: the 440dp desktop Hub pane.
+  - Device checks `HUBV3-09..16`.
+- **Next AI:** note 6, one part at a time, starting with the reader (`masthead` title, `bodyReading`, 62ch). Re-run the render fixture with `FLASH_HUB_RENDER_DIR` after each part.
+
 ## Review fixes ERROR-1103..1106, one at a time (host-verified, committed) - 2026-12-05
 
 - **Worked on:** the owner asked to fix the four open bugs from the 2026-12-05 review and log investigation "one by one, no sub agents". Each fix has its own test, a mutation check and a commit.

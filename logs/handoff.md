@@ -1,5 +1,11 @@
 # Current Handoff
 
+> **2026-12-05 — Hub v3 front page (Compose port, phases 1–2) on `feature/telegram-audit-p1w2-p2`, host-verified, committed (`9e24ba4b`, `ec5fa1bc`, docs commit), not pushed.**
+> - Shipped: the Hub tab lands on a front page with the masthead, "the Line", news lead, department faces and groups. `FlashHubSegment.HOME`; lists are pushed with a back bar. Recorded in ADR-391 and `docs/ui/hub-v3-redesign.md` "Implementation log".
+> - Open questions: not answered by the owner. The mock's defaults were used (`HUBV3-08`).
+> - Gate: theme 117, chat JVM 236 and Android-host 226 (`*FlashHub*`), APK, desktop compile. Render fixture inspected.
+> - Next: design note 6 (restyle the reader, lists, person and status), note 8 (440dp desktop pane), device checks `HUBV3-09..16`.
+
 > **2026-12-05 (latest) — Review fixes on `feature/telegram-audit-p1w2-p2`, host-verified, committed, not pushed:** `05617fb5` ERROR-1106 (link host), `a8443b8c` ERROR-1105 (sealing identity survives restart), `999d4f5e` ERROR-1104 (admin-locked name kept on re-enrol), `10388841` ERROR-1103 fixes 1–3 (hub group stays a named group; damaged rows repaired). ERROR-1103 stays OPEN for `HGUNK-01` and fixes 4–6 (startup roster-offer race, raw-id member names, `FlashLogContext` kinds). Owed device checks: `XDEPT-11`, `NAME-11`, `HGUNK-01..04/06`, `BUB-*` link steps. Owner decisions still pending: Hub v3 questions (`docs/ui/hub-v3-redesign.md`), OpenH264 and webrtc-java 1.0.2 (`docs/plans/CALL-HARDWARE-VIDEO.md` §3). `design/hub-v3/shots/` is intentionally untracked.
 
 > **2026-12-05 (later) — Reviews and Hub v3 mock.** Open bugs from the review and the log investigation: ERROR-1103 (hub group titled "Unknown device", likely cause found, `HGUNK-01` settles it), ERROR-1104, ERROR-1105 and ERROR-1106 (P1s, not fixed). Reports are in `docs/audit/2026-12-05-*.md`. ERROR-1107 (call step-down lost on camera restart) is fixed. The Hub v3 "Front Page" mock is at `design/hub-v3/index.html`, awaiting owner review (doc `docs/ui/hub-v3-redesign.md`). **Next:** fix ERROR-1103..1106 in severity order once the owner agrees; the Hub v3 Compose port only after approval.

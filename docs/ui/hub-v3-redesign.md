@@ -1,6 +1,8 @@
 # Component Research & Design Document — Hub v3 "Front Page"
 
-**Status:** DESIGNED — awaiting owner review (web mock only; no Kotlin changed, nothing built with Gradle, nothing committed)
+**Status:** IMPLEMENTED IN PART (2026-12-05) — front page, the Line, HOME navigation (`9e24ba4b`, `ec5fa1bc`); unit-tested and rendered by the
+desktop fixture, NOT device-verified. The list, reader, person and status restyle (note 6) and the 440dp desktop pane (note 8) are not done.
+See "Implementation log".
 
 **Component ID:** UI-058 (Hub tab), v3 redesign
 **Last updated:** 2026-12-05
@@ -312,14 +314,64 @@ schema or `FlashHubActions` change.
 
 - [x] Web mock: light, dark, member/admin, full/reduced motion, full/minimal chrome, 8 states — 15 state shots + 2 full-page shots,
       headless Chrome, zero console errors (`design/hub-v3/shots/`).
-- [ ] Owner review of the mock (`HUBV3-01..08`)
-- [ ] Compose preview
+- [ ] Owner review of the mock (`HUBV3-01..08`); the owner asked for the port on 2026-12-05 without answering the open questions
+- [x] Compose preview and desktop render fixture (2026-12-05: front page fresh, refreshing, trust, no news, never loaded; light/dark; 200 %)
 - [ ] Physical device (Android) and installed desktop
 - [ ] Dark mode
 - [ ] Large font / display size
 - [ ] RTL
 - [ ] Reduced motion
 - [ ] Performance spot-check (refresh light on a MEDIUM-tier phone)
+
+## Implementation log
+
+### 2026-12-05 — Phases 1 and 2 (`9e24ba4b`, `ec5fa1bc`)
+
+The owner asked for the port to start without answering "Open questions". The port uses the mock's defaults: keep the date eyebrow;
+faces = your department, with department heads for an administrator without a department; desktop person tap opens the profile in the
+detail pane; a department row still opens the department page, and People has a "Departments" action; keep the curves. `HUBV3-08`
+records that the answers are still owed.
+
+**Built**
+
+| Note | What | Where |
+|---|---|---|
+| 1 | `FlashTypography.masthead` 28/34 −0.4sp, `eyebrow` 12/16 +0.7sp, `bodyReading` 16/26 | `:ui:theme` `FlashTypography.kt`, `FlashHubTypographyTokensTest` |
+| 2 | `FlashHubLineMath.lineState/status/attentionNote/infoNote` | `FlashHubLineMath.kt`, `FlashHubLineStateTest` (13, all link × sync combinations) |
+| 3 | The Line (Canvas), status row, attention note | `FlashHubLine.kt` |
+| 4 | Front page items with the design's keys; masthead curves; faces; lead/latest; groups; footer | `FlashHubFrontPage.kt`, `FlashHubFrontMath.kt`, `FlashHubFrontMathTest` (8) |
+| 5 | `HOME` view, pushed lists with a back bar, reselect `SCROLL_TOP`/`POP_TO_HOME`, back to HOME, codec v3 | `FlashHubScreen.kt`, `FlashHubRoute.kt`, `FlashHubMath.kt` |
+| 7 | Removed the workspace header and section, segment bar, status strip view | `FlashHubWorkspace.kt`, `FlashHubParts.kt` |
+| 9 | Previews (front page in 5 states) and render cases (`phone-front*`, `desktop-front-reader`) | `FlashHubPreviews.kt`, `FlashHubWorkspaceRenderTest.kt` |
+
+**Deviations from the notes**
+
+- The view type keeps its name `FlashHubSegment` (now `HOME, NEWS, PEOPLE, DEPARTMENTS, GROUPS`) instead of `FlashHubView`: hosts, previews
+  and saved state use it.
+- `lineState` takes `nowMs` (the lease needs it).
+- The attention note is not hidden while offline. The old strip let "Offline" outrank "trust ends in 2 days", which would leave an amber
+  Line without its reason.
+- The attention colour uses `FlashColors.statusTransfer`. It is exactly spark700 in light and spark400 in dark, so no new token was added.
+- Opening an announcement now marks it read: the front page shows only two lines, so reading means opening.
+- The front page always lands on HOME. `FlashHubMath.defaultSegment` ("News first when unread") is removed; the lead story carries the news.
+  The last view is still written to `FlashHubUiPrefs` but not read.
+- The date eyebrow is English ("Saturday 5 December"), like the rest of the Hub copy, computed from the platform calendar's local date.
+- New copy, owner to confirm: "All news", "Everyone", "All groups", "Your groups", "Department heads", "Back to the front page", "All N".
+
+**Verified (host only)**
+
+`:ui:theme:jvmTest` 117/117, `:ui:chat:jvmTest --tests '*FlashHub*'` 236/236, `:ui:chat:testAndroidHostTest --tests '*FlashHub*'`
+226/226, `:app:assembleDebug`, `:desktop:compileKotlinJvm`, `:desktop:compileTestKotlinJvm`. The render fixture produced every
+front-page case; they were looked at. Mutation checks: the offline rule of the Line (2 tests failed) and "you are never a face"
+(1 test failed), both restored.
+
+**Not done (next)**
+
+- Note 6: restyle News rows, the reader (masthead title, `bodyReading`, 62ch), People rows and chips, the person sheet/pane, department
+  rows, group rows (44dp tile, text actions) and the status sheet. They still use the v2 cards, chips and squircles.
+- Note 8: the desktop Hub pane is not 440dp by default. It still uses the adaptive two-pane width.
+- First-composition stagger per Hub visit applies only to the section heads, not every block.
+- Device checks `HUBV3-09..16`.
 
 ## Known limitations
 

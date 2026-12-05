@@ -9103,3 +9103,38 @@ camera is off.
 ### Revisit when
 `CALLHW-01..06` report (H.264 negotiated between two phones, CPU before/after, governor thresholds), or when the webrtc-java
 upgrade lands (then the desktop can advertise `hwv1` and `enforceVp8Only` can be retired per leg).
+
+## ADR-391 — Hub tab lands on a front page; the segment bar is removed (Hub v3, 2026-12-05)
+
+### Status
+ACCEPTED in code (owner request 2026-12-05: "start the hub redesign"). Host-tested and rendered only; not device-verified
+(`HUBV3-09..16`). The five open design questions are unanswered; the mock's defaults are used (`HUBV3-08`).
+
+### Context
+`docs/ui/hub-v3-redesign.md` replaces the v2 workspace header, status strip and four-segment bar with a front page: masthead, "the Line"
+for the connection, the lead and latest news, the caller's department as faces, three groups, and "All …" links to full lists.
+
+### Decision
+1. `FlashHubSegment` gains `HOME` as its first entry and is the default selection. The four lists are views pushed from HOME with a back
+   bar. The type keeps its name (the design called it `FlashHubView`) because hosts, previews and saved state use it.
+2. The tab always lands on HOME. `FlashHubMath.defaultSegment` ("News first when something is unread, else the last segment") is removed:
+   the lead story carries the news. `FlashHubUiPrefs.lastSegment` is still written and no longer read.
+3. Reselecting the Hub tab pops a list to HOME (`ReselectResult.POP_TO_HOME`) or scrolls HOME to the top. `JUMP_TO_NEWS` is gone.
+   System back on a list returns to HOME.
+4. `FlashHubSelectionCodec` writes an eighth field, `"v3"`. A seven-field v2 value restores everything except its segment, which becomes
+   HOME. An unknown version is rejected and restores the default.
+5. The connection is one pure rule, `FlashHubLineMath`: six Line states, a status row and an attention note. The attention note is not
+   hidden while offline, unlike the v2 strip.
+6. Opening an announcement marks it read. The News list's visibility marking stays.
+
+### Alternatives considered
+- Keep the segment bar and restyle it (v2 workspace): rejected by the design review. It was the part that did not resonate.
+- A new `FlashHubView` type beside `FlashHubSegment`: two names for one concept, with no gain.
+- Keep "News first when unread": the front page already leads with news, so this would add a second landing rule.
+
+### Consequences
+- An install that saved a v2 segment opens on the front page once.
+- Notes 6 and 8 of the design (list, reader, person and status restyle, and the 440dp desktop pane) are follow-ups.
+
+### Revisit when
+The owner answers the open design questions, or device checks show that people miss a direct landing on News.

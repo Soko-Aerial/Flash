@@ -9953,6 +9953,51 @@ Edge (no server needed). The Compose port starts only after these checks pass. A
   department page, masthead curves — Chrome = Minimal shows the flat variant).
 - **Pass:** each question has an owner answer recorded in the design doc; the doc's status moves to APPROVED (or the rejected parts are
   listed) before any Compose work starts.
+- **Status:** PARTIAL (2026-12-05): the owner asked for the Compose port to start without answering the five questions. The port uses the mock's defaults: keep the date eyebrow; faces = your department (department heads for an administrator without one); desktop person tap opens the profile in the detail pane; a department row still opens the department page, and People has a "Departments" action; keep the curves. Answers still owed; recording them closes this test.
+
+## 2026-12-05 - Hub v3 front page, Compose port (`HUBV3-09..16`)
+
+Source: `docs/ui/hub-v3-redesign.md` "Implementation log", commits `9e24ba4b` and `ec5fa1bc`. Unit-tested and rendered by the desktop fixture
+(`FLASH_HUB_RENDER_DIR`), not seen on a phone or an installed desktop.
+
+### HUBV3-09 - The tab lands on the front page
+- **Steps:** open the Hub tab on an enrolled phone; kill and reopen the app; rotate. Repeat on the installed desktop.
+- **Pass:** the front page shows (date eyebrow, organisation name, role line, the Line, search, News / your department / groups). An install that was on a v2 segment (for example Groups) also opens on the front page; an open person or announcement is kept across rotation.
+- **Status:** TODO.
+
+### HUBV3-10 - The Line tells the connection in every state
+- **Steps:** with the phone online, pull to refresh; turn Wi-Fi off; let colleague trust come within 3 days of expiry (or use a test hub with a short lease); set the clock a day wrong; revoke the device on the console.
+- **Pass:** solid teal + "Connected · updated ..."; a light travels hub -> device while "Updating..." (none with Remove animations on); dotted grey + "Offline · showing information from ..." + Retry; amber dotted with the trust or clock sentence and "Why?" even while offline; the revoked page. The words always match the Line.
+- **Status:** TODO.
+
+### HUBV3-11 - Front page content and caps
+- **Steps:** in an organisation with pinned and unpinned news, a department of 10+ colleagues and 5+ groups, read the front page as a member, then as an administrator without a department.
+- **Pass:** one lead (the pinned item) and one latest item; at most 8 faces (heads first, presence dot only when known, never yourself) plus "All N"; at most 3 groups with yours first. The administrator sees "Department heads". "All news", "Everyone" and "All groups" open the lists.
+- **Status:** TODO.
+
+### HUBV3-12 - Lists, back and reselect
+- **Steps:** open each list from the front page; use the back arrow, system back, and tap the Hub tab while on a list and again on the front page.
+- **Pass:** a list slides in; back returns to the front page at its scroll position; tapping Hub on a list returns to the front page, on the front page scrolls to the top. People has a "Departments" action. Search still works from the front page and from a list.
+- **Status:** TODO.
+
+### HUBV3-13 - Opening news marks it read
+- **Steps:** with an unread announcement, tap the lead story.
+- **Pass:** the reader opens; back on the front page the unread dot shrinks away and the tab badge drops by one.
+- **Status:** TODO.
+
+### HUBV3-14 - Large text, RTL and screen reader
+- **Steps:** font size 200 %; an RTL language; TalkBack (Android) and Narrator (Windows) over the front page.
+- **Pass:** the masthead wraps to 2 lines then ellipsis, nothing overlaps, the search hint ellipsizes; in RTL the Line starts at the right and the arrows point left; the status row is read as one button ("Connected, updated ... Open hub status"), faces as "Name, head of Department", unread items say "Unread"; the Line itself is silent.
+- **Status:** TODO.
+
+### HUBV3-15 - Minimal chrome and ultra-low UI
+- **Steps:** turn on Minimal chrome, then the low-UI mode.
+- **Pass:** the masthead curves disappear; everything else stays.
+- **Status:** TODO.
+
+### HUBV3-16 - Refresh light cost
+- **Steps:** on a MEDIUM-tier phone, start a refresh on the front page and watch with the GPU profiler or a frame-time overlay.
+- **Pass:** no dropped-frame burst while the light travels; the infinite animation stops when "Updating..." ends.
 - **Status:** TODO.
 
 ## 2026-12-05 — Hub group shown as "Unknown device" (`HGUNK-01..06`, ERROR-1103)

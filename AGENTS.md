@@ -925,6 +925,22 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-05 — Hub v3 front page (Compose port, phases 1–2), host-verified, committed (`9e24ba4b`, `ec5fa1bc`), not pushed.**
+The Hub tab now lands on a front page:
+- The masthead.
+- "The Line", one wire that shows the connection state, with words beside it.
+- The lead and latest news.
+- Your department as faces.
+- Three groups.
+- "All …" links to the full lists.
+
+The segment bar and status strip are gone (ADR-391, `docs/ui/hub-v3-redesign.md` "Implementation log").
+The owner did not answer the design's open questions, so the mock's defaults are used (`HUBV3-08`).
+Not done:
+- The reader, list, person and status restyle (note 6).
+- The 440dp desktop pane (note 8).
+- Device checks `HUBV3-09..16`.
+
 **2026-12-05 — Review fixes ERROR-1103..1106, host-verified, committed (`05617fb5`, `a8443b8c`, `999d4f5e`, `10388841`), not pushed.**
 - Link confirmation names the real host (ERROR-1106).
 - The hub sealing key's identity binding is persisted, so a restart cannot be used to slip an identity swap past D3 (ERROR-1105).
