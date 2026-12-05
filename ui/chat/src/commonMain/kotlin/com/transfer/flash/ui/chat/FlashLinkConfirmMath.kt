@@ -41,10 +41,15 @@ object FlashLinkConfirmMath {
 
     private val OPENABLE_SCHEMES = setOf("http", "https", "mailto", "tel")
 
+    /** WHATWG "special" schemes: their parsers treat `\` like `/` before the query (ERROR-1106). */
+    private val SPECIAL_SCHEMES = setOf("http", "https", "ws", "wss", "ftp", "file")
+
     fun build(span: FlashLinkify.LinkSpan): FlashLinkConfirmationUi {
-        val uri = span.normalizedUri
-        val colon = uri.indexOf(':')
-        val scheme = if (colon > 0) uri.substring(0, colon).lowercase() else "https"
+        val colon = span.normalizedUri.indexOf(':')
+        val scheme = if (colon > 0) span.normalizedUri.substring(0, colon).lowercase() else "https"
+        // ERROR-1106: the dialog names the host the browser will open, and what is opened is this
+        // same canonical string, so the two can never disagree.
+        val uri = canonicalUri(span.normalizedUri, scheme)
         val displayHost = extractHostOrTarget(uri, scheme)
         val ascii = if (scheme == "http" || scheme == "https" || span.kind == FlashLinkify.Kind.OTHER_SCHEME) {
             if (displayHost.isNotBlank()) toAsciiHost(displayHost) else ""
@@ -82,6 +87,18 @@ object FlashLinkConfirmMath {
             FlashContrast.ratio(colors.textLink, bg) >= FlashContrast.TEXT_AA
         }
         return if (linkPasses) colors.textLink else colors.chatTextOutgoing
+    }
+
+    /**
+     * ERROR-1106: `https://evil.com\@google.com` is `evil.com` to a browser (WHATWG reads `\` as `/` in a
+     * special scheme) but its last `@` made the dialog show `google.com`. For a special scheme every
+     * `\` before the query or fragment becomes `/`, which is exactly what the browser does, so the
+     * dialog's host, the IDN check and the opened link all see the same authority.
+     */
+    internal fun canonicalUri(normalizedUri: String, scheme: String): String {
+        if (scheme !in SPECIAL_SCHEMES || '\\' !in normalizedUri) return normalizedUri
+        val cut = normalizedUri.indexOfFirst { it == '?' || it == '#' }.let { if (it < 0) normalizedUri.length else it }
+        return normalizedUri.substring(0, cut).replace('\\', '/') + normalizedUri.substring(cut)
     }
 
     internal fun extractHostOrTarget(normalizedUri: String, scheme: String): String {

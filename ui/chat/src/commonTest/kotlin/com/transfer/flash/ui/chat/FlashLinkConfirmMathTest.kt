@@ -33,6 +33,35 @@ class FlashLinkConfirmMathTest {
         assertFalse(ftpModel.isOpenableScheme)
     }
 
+    /** ERROR-1106: the dialog must name the host the browser opens, and open exactly what it shows. */
+    @Test
+    fun `a backslash before the at sign cannot hide the real host`() {
+        val span = FlashLinkify.find("see https://evil.com\\@google.com/login").single()
+        val model = FlashLinkConfirmMath.build(span)
+        assertEquals("evil.com", model.displayHost)
+        assertEquals("https://evil.com/@google.com/login", model.normalizedUri)
+
+        // Mixed slashes and a userinfo still resolve to what a WHATWG parser opens.
+        val mixed = FlashLinkConfirmMath.build(FlashLinkify.find("https://evil.com\\\\x@good.example/").single())
+        assertEquals("evil.com", mixed.displayHost)
+
+        // A plain userinfo keeps the browser's answer (the part after the last @).
+        val userinfo = FlashLinkConfirmMath.build(FlashLinkify.find("https://google.com@evil.com/").single())
+        assertEquals("evil.com", userinfo.displayHost)
+
+        // A backslash in the query or fragment is data, not a path separator.
+        val query = FlashLinkConfirmMath.build(FlashLinkify.find("https://example.com/a?x=1\\2#c\\d").single())
+        assertEquals("example.com", query.displayHost)
+        assertEquals("https://example.com/a?x=1\\2#c\\d", query.normalizedUri)
+    }
+
+    @Test
+    fun `canonicalisation leaves non-special schemes and clean links untouched`() {
+        assertEquals("https://example.com/a", FlashLinkConfirmMath.canonicalUri("https://example.com/a", "https"))
+        assertEquals("mailto:a\\b@example.com", FlashLinkConfirmMath.canonicalUri("mailto:a\\b@example.com", "mailto"))
+        assertEquals("http://a/b/c", FlashLinkConfirmMath.canonicalUri("http://a\\b\\c", "http"))
+    }
+
     @Test
     fun `resolved link color meets WCAG AA contrast across incoming outgoing and gradient wash stops`() {
         for ((isDark, colors) in listOf(false to FlashColors.light(), true to FlashColors.dark())) {

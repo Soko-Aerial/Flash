@@ -18693,8 +18693,14 @@ Chat UI / confirmed links (ADR-388 B6)
 ### Source
 `docs/audit/2026-12-05-implemented-plans-review.md` B-F1.
 
+### Working fix
+`FlashLinkConfirmMath.build` now canonicalises the link the way a WHATWG parser does: for http, https, ws, wss, ftp and file, every `\` before the query or fragment becomes `/`. The dialog shows that canonical link and its host, the IDN check runs on that host, and the same canonical string is what opens (`FlashConversationScreen` opens `confirm.normalizedUri`). `https://evil.com\@google.com` now reads and opens as `https://evil.com/@google.com`, with host `evil.com`.
+
+### Verification
+`:ui:chat:jvmTest --tests *FlashLinkConfirmMathTest* --tests *FlashLinkify*`: `FlashLinkConfirmMathTest` 5/5, including the new backslash, userinfo, query and non-special-scheme cases; `FlashLinkifyTest` green. Device check `BUB-*` link steps still owed.
+
 ### Status
-OPEN — not fixed.
+RESOLVED in code (2026-12-05); device confirmation owed.
 
 ## ERROR-1107 — A camera restart or the end of a share undid the call's video step-down (review, ADR-390)
 
