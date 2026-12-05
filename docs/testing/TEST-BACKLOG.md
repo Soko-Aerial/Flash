@@ -3026,6 +3026,30 @@ They replace every *(measure)* estimate in the plans and decide tuning. Record e
 
 ---
 
+### UIPERF-01 — Chat search, history, and tab timing
+
+- **Setup:** Same seeded conversation and folder/archive fixtures on Android and Desktop. Compare the same profileable APK variant on physical Android devices at 60, 90, and 120 Hz where supported.
+- **Steps:** Switch folders, type and clear searches, toggle Search all folders, run an archive search, and open a body-only or attachment hit. Fling a history with standalone messages and albums, load an older page, and return to Chats. Run the two new frame benchmarks against the baseline and changed revisions.
+- **Pass:** Results stay within the selected scope, hits open the expected messages, and the prepend preserves the visible anchor. Record P95/P99 frame CPU and deadline overrun and janky frame rate. The changed build shows no repeatable regression across matching samples.
+- **Source:** [Compose performance pass](../ui/performance.md#compose-performance-pass--2026-12-05).
+- **Status:** TODO. V760 Android 13 verified basic chat search and all four regular tabs. The profileable build passed 12 checked tab selections with a `gfxinfo` frame sample (`EXP-147`). Seeded search, history, and matched Perfetto frame comparisons are still due.
+
+### UIPERF-02 — Hub refresh, Nearby resize, and Transfers progress
+
+- **Setup:** Hub-enrolled Android and Desktop hosts, discovered and paired peers, and transfers in offered, active and completed states.
+- **Steps:** Refresh Hub in both layout directions, mark a story read, repeat with reduced motion, resize Nearby across each supported column breakpoint, and let multiple transfers progress into History.
+- **Pass:** The Hub light stays on the wire and moves toward the device node with normal motion. Reduced motion shows a stationary wire. Nearby recomputes columns at the same breakpoints and keeps the peer actions available. Transfers retain section order and progress updates. In a Compose trace, the Hub light phase does not recompose `FlashHubLine` each frame.
+- **Source:** [Compose performance pass](../ui/performance.md#compose-performance-pass--2026-12-05).
+- **Status:** TODO.
+
+### UIPERF-03 — Android time to full display
+
+- **Setup:** Physical Android device with the profileable benchmark build, with one cold-start series per launch animation setting.
+- **Steps:** Run `StartupBenchmark#startupColdNoCompilation` and inspect JSON and traces. Run `P0-PROF-01` for the separate compilation-profile comparison once the captured profiles are packaged.
+- **Pass:** Successful starts emit both `timeToInitialDisplayMs` and `timeToFullDisplayMs`. The fully drawn signal follows engine readiness and a settled launch gate. Tab gestures begin after the launch overlay exits. Record both medians with the animation setting.
+- **Source:** [Compose performance pass](../ui/performance.md#compose-performance-pass--2026-12-05).
+- **Status:** TODO. On V760 Android 13 the profileable build reported both metrics in a successful five-iteration cold series (`EXP-147`). A matched series changing the launch animation setting and a matched pre-change run are still due.
+
 ## Results log
 
 Newest first. One entry per test session: date, build, devices, tests run, result, and links (ERROR/EXP).

@@ -1,5 +1,17 @@
 # Progress Log
 
+## Compose UI performance pass — 2026-12-05
+
+- Product and benchmark code is committed at `5bcced5d` and `14c85d42` on `feature/telegram-audit-p1w2-p2`.
+- Reviewed the guide against the production Android and shared Desktop code. Removed duplicate chat search projection, avoided temporary album buffers for single messages, moved Hub animation state reads into drawing, limited Nearby column recomposition to breakpoints, and grouped Transfers in one pass.
+- Added Android fully-drawn reporting after engine and launch overlay readiness, plus dedicated tab and seeded-conversation Macrobenchmark journeys. Fixed the tab selector for split label/selection semantics observed on the V760 (`ERROR-1133`).
+- The first profileable run exposed a launch-overlay race and a shader-cache broadcast failure on the V760. The debug accessibility tree confirmed that the new overlay test tag is present alongside the tab labels during launch, then disappears when the shell accepts input. The rerun waited for the tag to disappear and disabled shader-cache clearing on this device (`ERROR-1133/1134`).
+- `EXP-146` measured a 50.0% reduction in row-construction allocations for 2,000 standalone messages and a 48.7% reduction for a fixture with 20 albums in the host JVM. Row and attachment identity checks matched. Android Compose compiler metrics reported 32,619 of 32,990 arguments known stable with Strong Skipping enabled.
+- The V760 (Android 13, API 33) took the debug build through an in-place update, reported fully drawn, selected Transfers, Nearby, Settings and Chats, and opened, typed in, and closed chat search. No app data was cleared. The fully drawn event verifies instrumentation on this build. Benchmarks need the separate profileable build.
+- The Gradle lock’s default JBR path was absent. Used `FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2` and `GRADLE_USER_HOME=E:\AndroidDev\Gradle` with the lock script. The debug APK and Android lint passed, with 0 lint errors, 190 warnings and 1 hint. Compose JVM (1,123), Compose Android host (1,058), app host (238) and Desktop (382 passed, 1 skipped) had zero failures. The native Desktop fixture produced 25 images. Inspected the Hub’s light and dark front-page status treatments.
+- The R8 app and instrumentation APKs assembled. On the V760 at 60 Hz, the five-iteration cold run passed with median 378.4 ms to initial display and 3,762.9 ms to full display. The tab assertions passed before Perfetto failed to find RenderThread slices (`ERROR-1135`). A separate profileable `gfxinfo` run verified 12 tab switches and recorded 73 janky frames out of 941 with 36 ms P95. Both are baselines for the updated build (`EXP-147`). Restored the latest debug build in place, with the app data inode unchanged.
+- Perfetto comparison, enrolled Hub refresh under both layout directions, and app-specific profile generation remain tracked in [UIPERF-01..03 and P0-PROF-01](../docs/testing/TEST-BACKLOG.md#uiperf-01--chat-search-history-and-tab-timing). Android 13 Benchmark compilation reset can reinstall the target, so keep the reset disabled on the owner’s current installation.
+
 ## Desktop pairing prompt and rename flip fixed (ERROR-1131/1132, host-verified, committed) - 2026-12-05
 
 ### Worked on

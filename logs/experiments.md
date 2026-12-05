@@ -1,5 +1,21 @@
 # Experiments Log
 
+## EXP-147 — V760 launch and tab frame baseline, 2026-12-05
+
+- **Device and build:** V760, Android 13 / API 33, active display mode 60 Hz at 1080 × 2340, thermal status 0. R8-optimized non-debuggable `benchmark` APK at `14c85d42`. The Android shell used its existing launch animation setting.
+- **Cold startup:** `StartupBenchmark#startupColdNoCompilation`, five process-cold iterations. Automatic compilation resets were disabled to preserve app data on Android 13, and the V760 shader-reset broadcast required `androidx.benchmark.dropShaders.enable=false`. These samples use the APK’s installed compilation state and the existing shader cache.
+- **Startup results:** time to initial display min 360.9 ms, median **378.4 ms**, max 577.5 ms. Time to full display min 3,757.6 ms, median **3,762.9 ms**, max 3,865.7 ms. Macrobenchmark reported `OK (1 test)`.
+- **Tab transitions:** The fully compiled Macrobenchmark completed its tab assertions in the first iteration. Its Perfetto query could not find RenderThread slices (`ERROR-1135`). A separate run on the same profileable APK reset Android frame counters after startup and verified 12 selections, three cycles of Transfers → Nearby → Settings → Chats. Android `dumpsys gfxinfo ... framestats` reported **941 frames**, **73 janky (7.76%)**, latency P50/P90/P95/P99 **13/21/36/53 ms**. The counters include frames rendered between taps. This is an Android graphics counter sample, with different timing semantics from Macrobenchmark frame deadline overrun.
+- **Evidence:** Host temporary directory `flash-ui-v760-2026-12-05` contains both Macrobenchmark output logs, the tab Perfetto trace, and `tab-transitions-gfxinfo.txt`. The next instrumentation run rotated out the startup Perfetto files before collection. Pull a journey’s files before starting the next run when traces are needed for comparison.
+- The measurements establish a baseline for the updated build. A same-device comparison against the earlier revision and app-specific profile generation are tracked in `UIPERF-01..03` and `P0-PROF-01`. The debug variant was restored in place and the V760 app data inode matched its original value.
+
+## EXP-146 — Allocation cost of building a 2,000-message timeline on JVM, 2026-12-05
+
+- Windows x64, JetBrains JBR 21, Kotlin 2.2.10. Compiled `FlashAlbumMath.kt` from `6d8dea95` and from the optimized worktree against the same model libraries. Ran each variant in a separate JVM with `-Xmx192m`. Used `ThreadMXBean.currentThreadAllocatedBytes`, with 400 warm-up calls and five batches of 200 calls per input. The result escaped through a volatile reference, and fixture generation and output checking were outside the samples.
+- `FlashStressMath.generateMessages(2000, 42)` produced 2,000 standalone rows. Median allocated bytes per `buildRows` fell from **272,200** to **136,040**, a **50.0% reduction**. Baseline batches were all 272,200. Optimized batches were 136,072, 136,064, 136,040, 136,040 and 136,040.
+- A second fixture replaced the first four messages of each 100-message block with consecutive eligible photo messages. It produced 1,940 rows, including 20 albums. Median allocated bytes fell from **267,128** to **137,000**, a **48.7% reduction**. All five batches matched their respective medians.
+- Row counts, album counts and the checksum of row keys, day separators, message IDs and image IDs matched for each fixture across variants. This measures allocations in timeline row construction on the host JVM. Device frame timing and rendering cost use `UIPERF-01` and `UIPERF-02`.
+
 ## EXP-145 — Overflow menu Telegram parity baseline (`M1`, source-derived; hardware captures NOT MEASURED, 2026-12-04)
 
 ### Environment & Scope

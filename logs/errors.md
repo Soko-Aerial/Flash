@@ -1,5 +1,58 @@
 # Error Log
 
+## ERROR-1133 — Macrobenchmark taps through the Android launch overlay too early
+
+### Date and area
+
+2026-12-05. Android UI Automator and Macrobenchmark on a V760 running Android 13 / API 33.
+
+### Symptoms and cause
+
+An initial accessibility-tree assertion required the tab label and selected state on one node. The V760 put the label on a child of the selectable tab. Supporting both shapes fixed the physical tab smoke check. The first profileable Macrobenchmark then exposed a separate startup race. The shell is already in the accessibility tree while the full-screen launch overlay consumes pointer input, so an early Transfers tap never reaches the tab.
+
+### Fix and verification
+
+The benchmark accepts the selected label or selected parent. The Android launch overlay exposes a test tag to UI Automator so the benchmark can wait for its disappearance before interacting. The production tab semantics and splash visuals are unchanged. The performance run is tracked under UIPERF-01.
+
+### Related files
+
+- `app/src/main/java/com/transfer/flash/MainActivity.kt`
+- `benchmark/src/main/java/com/transfer/flash/benchmark/FlashBenchmarkJourneys.kt`
+
+**Status:** RESOLVED. Verified the overlay appears alongside the tabs, disappears before input, and the profileable rerun completes its navigation assertions.
+
+## ERROR-1134 — V760 did not acknowledge the benchmark shader-cache reset
+
+### Date and area
+
+2026-12-05. Cold Macrobenchmark, V760 Android 13 / API 33, Macrobenchmark 1.3.3, ProfileInstaller 1.4.0.
+
+### Symptoms
+
+The profileable app installed successfully. Cold startup instrumentation stopped before measurement with `The DROP_SHADER_CACHE broadcast was not received`. The profileable APK manifest exposes `androidx.profileinstaller.ProfileInstallReceiver` under its original name. The device-specific reason for the missing response is unconfirmed.
+
+### Workaround
+
+Use the instrumentation argument `androidx.benchmark.dropShaders.enable=false` for this device. This keeps the shader cache in its current condition and still allows a process-cold startup capture. Record the override with the result.
+
+**Status:** OPEN for the device broadcast. The workaround completed all five process-cold iterations (EXP-147).
+
+## ERROR-1135 — V760 Perfetto tab trace lacks the RenderThread slices expected by Macrobenchmark
+
+### Date and area
+
+2026-12-05. R8 profileable Flash at `14c85d42`, V760 Android 13 / API 33, 60 Hz, Macrobenchmark 1.3.3.
+
+### Symptoms
+
+The tab test passed its navigation assertions during the first iteration. Perfetto produced a trace, but `FrameTimingMetric` reported `Observed no renderthread slices in trace`. The device-specific tracing cause remains unconfirmed.
+
+### Workaround and verification
+
+On the same profileable build, Android graphics counters produced a sample for 12 verified tab selections. See `EXP-147` for the numbers and measurement limits. The failed Perfetto capture was saved locally for diagnosis.
+
+**Status:** OPEN for Perfetto deadline-overrun data. The `gfxinfo` fallback worked.
+
 ## ERROR-1054 — Hub link revocation does not bind the link to the authorised group
 
 ### Date and area

@@ -925,6 +925,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-05 — Compose performance pass on Android and Desktop.** Chats avoids building hidden search results, timeline rows reuse single-message attachments, Transfers classifies items in one pass, Nearby observes column breakpoints, and Hub animations update in draw. `EXP-146` measured 50.0% fewer host JVM allocations for 2,000 standalone rows and 48.7% fewer for the mixed album fixture. The V760 debug update verified app startup, all four regular tabs and basic chat search. See `docs/ui/performance.md`, `ERROR-1133`, `UIPERF-01..03` and `P0-PROF-01` for benchmark and profile follow-up.
+
 **2026-12-05 — Hub v3 front page (Compose port, phases 1–2), host-verified, committed (`9e24ba4b`, `ec5fa1bc`), not pushed.**
 The Hub tab now lands on a front page:
 - The masthead.

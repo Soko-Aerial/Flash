@@ -1,5 +1,9 @@
 # Android Platform Notes
 
+## 2026-12-05 — Fully drawn startup and frame benchmarking
+
+`ReportDrawnWhen` is available from Activity Compose 1.7.0. Flash’s Android shell uses it to report a successful startup once the engine is ready and the launch animation gate is settled. Android 12/API 31 and later expose `frameOverrunMs` alongside CPU frame duration. Use the non-debuggable, profileable benchmark variant for those measurements. Android 14/API 34 and later preserve app data when Macrobenchmark resets compilation state. [Activity API](https://developer.android.com/reference/kotlin/androidx/activity/compose/ReportDrawnWhen.composable) · [Macrobenchmark metrics](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) · [Macrobenchmark setup](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
+
 ## 2026-11-30 — Media3 voice playback state and audio focus
 
 Media3 exposes playback state, play intent, suppression reason, and playback errors separately. A `Player.Listener` can read them together in `onEvents`. `onPlayerError` arrives before the transition to `STATE_IDLE`. Flash uses the explicit ended state for completion and retains its playback claim during transient focus suppression. The voice player uses speech content attributes so audio focus treats the note as spoken content. On apps targeting API 35 or higher, Android 15 and later require the top-app or foreground-service state to obtain audio focus. The voice cards are driven from the visible conversation or shared media sheet. [Media3 player events](https://developer.android.com/media/media3/exoplayer/listening-to-player-events) · [Android audio focus](https://developer.android.com/media/optimize/audio-focus)
