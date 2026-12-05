@@ -18941,6 +18941,7 @@ After the phone was renamed "Flash Swan" -> "SigTrack Phone", the desktop's Near
 ### Remaining
 Whether the Android phone keeps advertising the old instance after a rename (`DNAME-FLIP-01` step 3). If it does, the phone-side re-advertise needs its own fix; `NsdTransport` on Android was not changed.
 
+
 ### Related files
 - `core/discovery/src/jvmMain/kotlin/com/transfer/flash/core/discovery/jmdns/JmdnsTransport.kt`
 - `core/discovery/src/jvmTest/kotlin/com/transfer/flash/core/discovery/jmdns/JmdnsTransportTest.kt`
