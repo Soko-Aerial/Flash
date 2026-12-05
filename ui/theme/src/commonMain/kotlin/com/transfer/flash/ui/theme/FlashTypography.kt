@@ -22,6 +22,12 @@ data class FlashTypography(
     val metadataEmphasis: TextStyle,
     val numericDefault: TextStyle,
     val numericEmphasis: TextStyle,
+    /** 28/34 SemiBold, tight tracking: the Hub front page organisation name and the reader title (UI-058 v3). */
+    val masthead: TextStyle,
+    /** 12/16 SemiBold, +0.7sp tracking: small-caps section labels; the caller uppercases the text. */
+    val eyebrow: TextStyle,
+    /** 16/26: long-form reading (announcement bodies) at a comfortable line height. */
+    val bodyReading: TextStyle,
 ) {
     companion object {
 
@@ -128,6 +134,26 @@ data class FlashTypography(
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     fontFeatureSettings = tabular,
+                ),
+                masthead = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 28.sp,
+                    lineHeight = 34.sp,
+                    letterSpacing = (-0.4).sp,
+                ),
+                eyebrow = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    letterSpacing = 0.7.sp,
+                ),
+                bodyReading = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 16.sp,
+                    lineHeight = 26.sp,
                 ),
             )
         }
