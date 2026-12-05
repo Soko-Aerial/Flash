@@ -168,4 +168,25 @@ class DesktopRetainedTabsTest {
         assertTrue(convCallBlock.contains("conversationId = convId"))
         assertTrue(convCallBlock.contains("onLoadMoreHistory = loadMoreHistory"))
     }
+
+    /**
+     * ERROR-1131: the retained list pane is `remember { movableContentOf { args -> ... } }` with no keys, so any outer value
+     * it closes over is frozen at its first composition, which runs before the engine is ready. A frozen null pairing
+     * coordinator meant the Nearby tab never showed a pairing request or a trusted peer. Ready-dependent values must come
+     * through `args`.
+     */
+    @Test
+    fun `the retained list pane reads ready-dependent values from its args, never by capture`() {
+        val base = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+            .first { File(it, "desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt").isFile }
+        val shell = File(base, "desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt").readText()
+        val pane = shell.substringAfter("val movableListPane = remember {").substringBefore("val listPaneArgs = DesktopListPaneArgs(")
+        assertTrue(pane.length > 1_000, "the list pane block was not found")
+        for (name in listOf("pairing", "transfersSource", "pacedTransfers", "transfersReady", "hubStatusFlow", "osReduceMotion")) {
+            assertFalse(pane.contains("$name = $name,"), "the list pane captures `$name`; pass it as args.$name")
+            assertTrue(pane.contains("$name = args.$name,"), "the list pane no longer passes args.$name")
+        }
+        assertFalse(Regex("""(?<![.\w])calls(?!\w)""").containsMatchIn(pane), "the list pane captures `calls`; use args.calls")
+        assertFalse(Regex("""(?<![.\w])hubCall(?!\w)""").containsMatchIn(pane), "the list pane captures `hubCall`; use args.hubCall")
+    }
 }

@@ -951,7 +951,8 @@ public fun DesktopShell(
         if (ready && enterpriseCredentials == null) hubPrefs.clearDrafts()
     }
     val hubUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-    val hubCall: (String, String) -> Unit = { id, name ->
+    // Remembered on `calls` so the list pane's args stay equal between recompositions (ERROR-1131).
+    val hubCall: (String, String) -> Unit = remember(calls, scope, snackbarHostState, engine) { { id, name ->
         scope.launch {
             if (calls?.startCall(id, name, video = false) != true) {
                 snackbarHostState.showSnackbar(
@@ -966,7 +967,7 @@ public fun DesktopShell(
                 )
             }
         }
-    }
+    } }
 
     // UI-024 upgrade: a structured hit opens the conversation AT that message. Search closes first
     // so Escape/back from the chat returns to the list rather than a stale overlay.
@@ -1151,7 +1152,7 @@ public fun DesktopShell(
                         isActive = isActive,
                         startError = args.startError,
                         chatRepository = args.chatRepository,
-                        transfersSource = transfersSource,
+                        transfersSource = args.transfersSource,
                         hubEnrolled = args.hubEnrolled,
                         activeConversationId = if (args.twoPane) {
                             args.navCurrent.conversationId ?: args.selectedChatConversationId
@@ -1186,10 +1187,10 @@ public fun DesktopShell(
                     // hubStatusFlow / pendingHubRoute emissions do not invalidate sibling tabs or root.
                     FlashDestination.Hub -> DesktopHubDestinationScope(
                         isActive = isActive,
-                        hubStatusFlow = hubStatusFlow,
+                        hubStatusFlow = args.hubStatusFlow,
                         pendingHubRoute = pendingHubRoute,
                     ) { hubStatus, hubRoute ->
-                        val hubHost = remember(args.chatRepository, hubStatus?.hubHost, calls, hubRoute) {
+                        val hubHost = remember(args.chatRepository, hubStatus?.hubHost, args.calls, hubRoute) {
                             com.transfer.flash.ui.hub.FlashHubHost(
                                 onOpenConversation = { id ->
                                     selectedChatConversationId = id
@@ -1212,7 +1213,7 @@ public fun DesktopShell(
                                         )
                                     }
                                 },
-                                onCall = hubCall.takeIf { calls != null },
+                                onCall = args.hubCall.takeIf { args.calls != null },
                                 onPairColleague = { id ->
                                     scope.launch {
                                         val result = args.chatRepository.pairColleagueFromDirectory(id)
@@ -1249,9 +1250,9 @@ public fun DesktopShell(
                     FlashDestination.Transfers -> DesktopTransfersTabPane(
                         engine = engine,
                         isActive = isActive,
-                        transfersSource = transfersSource,
-                        pacedTransfers = pacedTransfers,
-                        transfersReady = transfersReady,
+                        transfersSource = args.transfersSource,
+                        pacedTransfers = args.pacedTransfers,
+                        transfersReady = args.transfersReady,
                         startError = args.startError,
                         twoPane = args.twoPane,
                         hubEnrolled = args.hubEnrolled,
@@ -1270,7 +1271,7 @@ public fun DesktopShell(
                         engine = engine,
                         ready = args.ready,
                         isActive = isActive,
-                        pairing = pairing,
+                        pairing = args.pairing,
                         twoPane = args.twoPane,
                         lastPairingPeer = lastPairingPeer,
                         onLastPairingPeer = { lastPairingPeer = it },
@@ -1290,7 +1291,7 @@ public fun DesktopShell(
                         themeMode = args.themeMode,
                         onThemeModeSelected = onThemeModeSelected,
                         enterpriseCredentials = args.enterpriseCredentials,
-                        hubStatusFlow = hubStatusFlow,
+                        hubStatusFlow = args.hubStatusFlow,
                         onEditDisplayName = { showRenameDialog = true },
                         onOpenEncryption = { showEncryptionSheet = true },
                         onOpenTrustedPeers = { nav.selectTab(FlashDestination.NearbyDevices) },
@@ -1303,7 +1304,7 @@ public fun DesktopShell(
                         showRadioGateway = args.showRadioGateway,
                         onOpenRadioGateway = { showRadioGateway = true },
                         onCloseRadioGateway = { showRadioGateway = false },
-                        osReduceMotion = osReduceMotion,
+                        osReduceMotion = args.osReduceMotion,
                     )
                 }
             }
@@ -1325,6 +1326,14 @@ public fun DesktopShell(
         showRadioGateway = showRadioGateway,
         hubReselectTick = hubReselectTick,
         tabBottomInset = tabBottomInset,
+        pairing = pairing,
+        calls = calls,
+        hubCall = hubCall,
+        hubStatusFlow = hubStatusFlow,
+        transfersSource = transfersSource,
+        pacedTransfers = pacedTransfers,
+        transfersReady = transfersReady,
+        osReduceMotion = osReduceMotion,
     )
     val listPaneContent: @Composable () -> Unit = {
         movableListPane(listPaneArgs)
@@ -2529,6 +2538,18 @@ private data class DesktopListPaneArgs(
     val showRadioGateway: Boolean,
     val hubReselectTick: Int,
     val tabBottomInset: androidx.compose.ui.unit.Dp,
+    // Everything below is recomputed when the engine becomes ready. The retained list pane is a `remember`ed
+    // `movableContentOf` with no keys, so a value it closed over would stay at its first, pre-ready composition
+    // for the life of the window (ERROR-1131: Nearby read a null pairing coordinator, so no pairing request and
+    // no trusted peers ever reached it). Pass such values through these args, never by capture.
+    val pairing: com.transfer.flash.core.security.pairing.FlashPairingCoordinator?,
+    val calls: com.transfer.flash.core.calling.FlashCalling?,
+    val hubCall: (String, String) -> Unit,
+    val hubStatusFlow: kotlinx.coroutines.flow.StateFlow<com.transfer.flash.core.enterprise.HubStatus?>,
+    val transfersSource: kotlinx.coroutines.flow.StateFlow<List<FlashTransfer>>,
+    val pacedTransfers: Flow<List<FlashTransfer>>,
+    val transfersReady: Boolean,
+    val osReduceMotion: Boolean,
 )
 
 private data class DesktopConversationPaneArgs(
