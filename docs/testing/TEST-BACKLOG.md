@@ -9971,12 +9971,12 @@ Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.
 
 ### HGUNK-03 - A deleted hub group chat comes back as the group (after fix 2)
 - **Steps:** delete the hub group chat on the phone; open the group from the Hub tab; send a text.
-- **Pass:** the chat reappears as the group, the members receive the message (`group.msg.out recipients>=1`), and no direct row exists.
+- **Pass:** the chat reappears as the group (`conv.group.restored from=missing`), the members receive the message (`group.msg.out recipients>=1`), and no direct row exists.
 - **Status:** TODO.
 
 ### HGUNK-04 - Damaged rows are repaired by sync (after fix 3)
 - **Steps:** install over a build that has a damaged row, then sync.
-- **Pass:** the row is the named group again, with its history.
+- **Pass:** the row is the named group again, with its history, pin and mute (`org.roster.title reason=direct` or `reason=placeholder`).
 - **Status:** TODO.
 
 ### HGUNK-05 - No roster offer dropped at cold start (after the startup-race fix)
@@ -9986,5 +9986,5 @@ Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.
 
 ### HGUNK-06 - A console rename reaches both hosts
 - **Steps:** rename the group in the console.
-- **Pass:** both hosts show the new name after the next sync.
+- **Pass:** both hosts show the new name after the next sync (`org.roster.title reason=rename`). A group renamed locally on the LAN keeps its local name.
 - **Status:** TODO.

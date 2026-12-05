@@ -18639,8 +18639,40 @@ Investigation, evidence and the edge-case table: `docs/audit/2026-12-05-hub-grou
 2. No direct row is ever created for a known hub group id.
 3. `projectHubRosters` repairs damaged rows and applies hub-side renames.
 
+### Working fix (2026-12-05: fixes 1–3 of the audit's §6; 4–7 not done)
+1. **Path A.** `touchConversationInTransaction` writes only `sortOrder` and `archived` on a group row, as its KDoc says. `upsertDirectConversation` never turns a group row into a direct one or renames it.
+2. **Path B.**
+   - Group file, media and call rows, outgoing group attachments and hub group file tickets use `touchGroupConversation`. This calls `groupConversationRowInTransaction`, which rebuilds a missing or direct-stored row as a group row and never creates a direct row.
+   - A group id is "known" when any of these holds: a hub roster statement exists for it, it is linked to the hub, or it has member rows.
+   - The rebuilt row is named after the roster, or the title cache, or the id.
+   - A hub group whose current roster does not name this device, or a LAN group it left, is not rebuilt.
+   - `enqueueText` sends a text for a known group id down the group path. If the row cannot be rebuilt, nothing is queued, so a text is never addressed to a group id as a direct message.
+   - `openConversation` rebuilds the row before it decides between group and direct.
+3. **Repair in `projectHubRosters`.**
+   - An existing row of a roster that names this device is repaired. A direct-stored row becomes a group again. A title that is blank, the id or "Unknown device" becomes the roster name, or the id if the roster has no name.
+   - The pin, mute, read cursor and position are kept.
+   - A hub-side rename is applied only while the title still equals the roster name projection saw before, so a LAN rename of a hub-linked group is not reverted.
+4. **New probes.** `conv.group.restored` and `org.roster.title`, registered in `docs/testing/PROBES.md`. Neither logs a title.
+
+### Verification
+- New `HubGroupConversationIdentityTest` (Android host, 5 tests):
+  - A send and a call keep the title of a group whose title equals its id (`test`).
+  - A deleted hub group comes back as the group when it is opened or sent to, and the text goes to the members.
+  - A text to a hub group this device is not in creates no row, message or outbox entry.
+  - Projection repairs a damaged row, keeping pin, mute, cursor and position, applies a hub rename, and does not overwrite a local name.
+  - A damaged row with no roster name falls back to the id.
+- Mutation check: disabling the three fixes together failed all 5 tests. Each test depends on one fix.
+- Gate: `:core:messaging:testAndroidHostTest` 58 suites / 748 tests and `:core:messaging:jvmTest` 50 suites / 472 tests, 0 failures.
+
+### Not done
+- Fix 4: the startup race in the side finding.
+- Fix 5: raw device ids stored as member names.
+- Fix 6: `FlashLogContext` group kind and title kind.
+- Fix 7: prefixed console group ids, which needs an owner decision.
+- Which path the owner actually hit is still unknown: `HGUNK-01`.
+
 ### Status
-OPEN — confirm with `HGUNK-01`; fixes not written yet.
+OPEN: fixes 1–3 are in code and unit-tested. Confirm the path with `HGUNK-01` and verify `HGUNK-02..04/06` on devices; fixes 4–6 remain.
 
 ## ERROR-1104 — Re-enrolling overwrites an admin-locked device name (review N1)
 

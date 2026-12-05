@@ -38,6 +38,7 @@ import com.transfer.flash.core.enterprise.EnterpriseJoinResult
 import com.transfer.flash.core.enterprise.EnterpriseJoinRequest
 import com.transfer.flash.core.enterprise.EnterpriseJoinStatus
 import com.transfer.flash.core.enterprise.HubDirectoryApi
+import com.transfer.flash.core.enterprise.HubGroupRoster
 import com.transfer.flash.core.enterprise.HubGroupRosterView
 import com.transfer.flash.core.enterprise.HubRosterOfferPayload
 import com.transfer.flash.core.enterprise.RosterAdoption
@@ -703,7 +704,7 @@ public class RealFlashChatRepository(
         timeSource = timeSource,
         hubUrl = { enterpriseTrustStore?.credentials?.value?.hubUrl },
         upsertConversation = ::upsertDirectConversation,
-        touchGroup = { id, at -> touchConversationInTransaction(id, at) },
+        touchGroup = { id, at -> touchGroupConversationInTransaction(id, at) },
         groupDeliveredCount = { groupDeliveryDao?.deliveredCount(it) ?: 0 },
         peerName = peerNameResolver,
         wakeOutbox = ::notifyOutboxDrain,
@@ -922,6 +923,13 @@ public class RealFlashChatRepository(
      * opened cold from the chat list is corrected by the combine's first Room emission.
      */
     private val groupTitleCache = SyncMap<String, String>()
+
+    /**
+     * ERROR-1103: the roster name [projectHubRosters] last saw for each hub group in this process. A hub-side rename is
+     * applied to the chat title only while the title still equals this previous name, so a title changed another way
+     * (a LAN rename of a hub-linked group) is never reverted to the roster's.
+     */
+    private val lastProjectedRosterNames = SyncMap<String, String>()
 
     /**
      * Last known direct-chat title (ADR-353). After a revoke the name resolver has no entry, but the conversation's
@@ -1937,6 +1945,12 @@ public class RealFlashChatRepository(
                 signedGroups?.upgradeGroupSecret(conversationId)?.let { rot ->
                     broadcastRotation(conversationId, rot)
                 }
+            }
+            if (conversationDao.get(conversationId)?.isGroup != true && isKnownGroupId(conversationId)) {
+                // ERROR-1103 (B): opened from the Hub tab after the chat was deleted (or damaged): rebuild it as a group
+                // so the header, composer and sends treat it as one.
+                val now = timeSource.nowMs()
+                runInTransaction { groupConversationRowInTransaction(conversationId, now) }
             }
             val isGroupConversation = conversationDao.get(conversationId)?.isGroup == true
             readState.isGroup = isGroupConversation
@@ -3681,8 +3695,18 @@ public class RealFlashChatRepository(
             }
             // A reply from an old notification must not recreate a conversation deleted before
             // this transaction. The same transaction commits the message and its delivery state.
-            val conversation = conversationDao.get(conversationId)
+            var conversation = conversationDao.get(conversationId)
             if (requireExistingConversation && conversation == null) return@runInTransaction
+            if (conversation?.isGroup != true && isKnownGroupId(conversationId)) {
+                // ERROR-1103 (B): a group whose row is missing (deleted locally) or was stored as a direct chat is
+                // rebuilt as a group. If this device may not have it, the text is not sent at all: queuing it as a
+                // direct message would address the outbox to a group id and create an "Unknown device" chat.
+                conversation = groupConversationRowInTransaction(conversationId, now)
+                if (conversation == null) {
+                    FlashLog.w("CHAT", "Text to group ${FlashProbe.short(conversationId)} not queued: this device is not a member")
+                    return@runInTransaction
+                }
+            }
             queued = if (conversation?.isGroup == true) {
                 enqueueGroupTextInTransaction(conversation, text, now, localId, replyToId, replyToPreview)
             } else {
@@ -4111,7 +4135,7 @@ public class RealFlashChatRepository(
                     },
                 )
             }
-            touchConversation(conversationId, now)
+            touchGroupConversation(conversationId, now)
             // The message and its delivery rows exist now, so the ticket can be queued as soon as the upload is done.
             if (hubTransferId != null) hubFiles?.attachMessage(hubTransferId, messageId)
         }
@@ -4173,7 +4197,7 @@ public class RealFlashChatRepository(
                             groupSig = media.signature,
                         ),
                     )
-                    touchConversation(media.groupId, now)
+                    touchGroupConversation(media.groupId, now)
                     if (insertedRowId != -1L) {
                         runCatching {
                             onInboundAttachmentWithGroupTitle(
@@ -4279,7 +4303,7 @@ public class RealFlashChatRepository(
                         status = "DELIVERED",
                     ),
                 )
-                touchConversation(groupId, at)
+                touchGroupConversation(groupId, at)
             }
             return
         }
@@ -4785,7 +4809,7 @@ public class RealFlashChatRepository(
                                     swarmRootSig = frame.rootSig,
                                 ),
                             )
-                            touchConversation(frame.groupId, now)
+                            touchGroupConversation(frame.groupId, now)
                             if (insertedRowId != -1L) {
                                 runCatching {
                                     onInboundAttachmentWithGroupTitle(
@@ -4873,7 +4897,7 @@ public class RealFlashChatRepository(
                         if (moved == 0) {
                             FlashLog.w("CHAT", "Group media for transfer ${frame.transferId} not re-attributed: the stored row is not ${frame.from}'s or the message id is taken (group=${frame.groupId})")
                         }
-                        touchConversation(frame.groupId, now)
+                        touchGroupConversation(frame.groupId, now)
                     } else if (claimedGroupMedia.add(frame.transferId)) {
                         // Mint the group attachment offer bubble now so it appears immediately!
                         // F7d: the atomic claim above makes this branch the single owner; a losing
@@ -4895,7 +4919,7 @@ public class RealFlashChatRepository(
                                 groupSig = groupSig,
                             ),
                         )
-                        touchConversation(frame.groupId, now)
+                        touchGroupConversation(frame.groupId, now)
                         if (insertedRowId != -1L) {
                             runCatching {
                                 onInboundAttachmentWithGroupTitle(
@@ -6799,6 +6823,7 @@ public class RealFlashChatRepository(
     public suspend fun clearHubGroupRosters() {
         hubFacade?.onCleared()
         hubGroupE2ee?.clear()
+        lastProjectedRosterNames.clear()
         val rosters = hubGroupRosters ?: return
         withContext(ioDispatcher) {
             val members = groupMemberDao
@@ -6825,7 +6850,11 @@ public class RealFlashChatRepository(
         for (groupId in rosters.groupIds()) {
             // An expired statement changes nothing here: the gate already refuses every colleague outside the window.
             val roster = rosters.current(groupId, now) ?: continue
-            if (conversationDao.get(groupId) == null) {
+            val previousRosterName = lastProjectedRosterNames[groupId]
+            lastProjectedRosterNames[groupId] = roster.groupName
+            if (conversationDao.get(groupId) != null) {
+                if (localDeviceId in roster.memberDeviceIds) repairHubGroupConversation(groupId, roster, previousRosterName)
+            } else {
                 // An administrator added this device to a hub group it never joined (Plan B small gap): the verified roster that
                 // names this device is the authority, so the chat appears and is linked. A removed device is not named, so no
                 // chat comes back for it. Deleting the chat locally while still a member brings it back on the next sync.
@@ -6881,6 +6910,33 @@ public class RealFlashChatRepository(
             runInTransaction { writes.forEach { members.upsert(it) } }
             notifyGroupE2eeMembershipChanged(groupId, roster.version)
             FlashProbe.emit("org.roster.projected", "group" to FlashProbe.short(groupId), "version" to roster.version, "rows" to writes.size)
+        }
+    }
+
+    /**
+     * ERROR-1103: rewrites an existing hub group row that the roster names this device in, keeping its read cursor, pin,
+     * mute and position:
+     * - a row stored as a direct chat becomes a group again;
+     * - a blank title, the group id or "Unknown device" becomes the roster's name;
+     * - a hub-side rename is applied while the title still equals the name of the roster seen before ([previousName]).
+     */
+    private suspend fun repairHubGroupConversation(groupId: String, roster: HubGroupRoster, previousName: String?) {
+        runInTransaction {
+            val row = conversationDao.get(groupId) ?: return@runInTransaction
+            val rosterName = HubNames.clean(roster.groupName)
+            var title = repairedGroupTitle(row.title, groupId, rosterName)
+            var reason = if (!row.isGroup) "direct" else "placeholder"
+            val previous = previousName?.let(HubNames::clean)
+            if (title == row.title && rosterName != null && previous != null && previous != rosterName &&
+                HubNames.clean(row.title) == previous
+            ) {
+                title = rosterName
+                reason = "rename"
+            }
+            if (row.isGroup && title == row.title) return@runInTransaction
+            conversationDao.upsert(row.copy(isGroup = true, title = title))
+            groupTitleCache[groupId] = title
+            FlashProbe.emit("org.roster.title", "group" to FlashProbe.short(groupId), "reason" to reason)
         }
     }
 
@@ -7963,6 +8019,13 @@ public class RealFlashChatRepository(
             ?.let(HubNames::clean)
             ?.takeIf { it != conversationId }
         val existing = conversationDao.get(conversationId)
+        if (existing != null && existing.isGroup) {
+            // ERROR-1103 (A): a group keeps its title, as the KDoc above says. The direct-chat title derivation below
+            // threw away a hub group title equal to its id (a console group named "test" has id "test") and stored
+            // "Unknown device" on the first send, call or file.
+            conversationDao.upsert(existing.copy(sortOrder = now, archived = false))
+            return
+        }
         if (existing != null) {
             // ADR-353: keep a known name through a revoke; replace only a blank/raw/placeholder title. A resolver
             // answer is fresh and wins, so a rename is reflected.
@@ -7982,6 +8045,76 @@ public class RealFlashChatRepository(
         )
     }
 
+    /** [touchGroupConversationInTransaction] in its own write transaction (ERROR-087, as [touchConversation]). */
+    private suspend fun touchGroupConversation(groupId: String, now: Long) {
+        runInTransaction { touchGroupConversationInTransaction(groupId, now) }
+    }
+
+    /**
+     * ERROR-1103 (B): bumps a GROUP's recency. A missing or damaged row is rebuilt as a group row
+     * ([groupConversationRowInTransaction]); it never becomes a direct "Unknown device" chat, which is what
+     * [touchConversationInTransaction] created for a group file, media or call row that arrived after the chat was deleted.
+     */
+    private suspend fun touchGroupConversationInTransaction(groupId: String, now: Long) {
+        val row = groupConversationRowInTransaction(groupId, now) ?: return
+        conversationDao.upsert(row.copy(sortOrder = now, archived = false))
+    }
+
+    /**
+     * ERROR-1103 (B): true when [id] names a group this device knows, even with no conversation row or with a damaged
+     * direct row: a hub roster statement is stored for it, it is linked to the hub, or it has group member rows.
+     */
+    private suspend fun isKnownGroupId(id: String): Boolean =
+        hubGroupRosters?.isHubGroup(id) == true ||
+            enterpriseTrustStore?.isGroupLinkedToHub(id) == true ||
+            groupMemberDao?.allMembers(id)?.isNotEmpty() == true
+
+    /**
+     * ERROR-1103 (B): the group row for [groupId], rebuilt as a group when it is missing or was stored as a direct chat.
+     * Null when this device may not have the chat: a hub group whose current roster does not name it (or whose roster
+     * cannot be read), or a LAN group it left or was removed from. The caller must not fall back to a direct chat.
+     */
+    private suspend fun groupConversationRowInTransaction(groupId: String, now: Long): ConversationEntity? {
+        val existing = conversationDao.get(groupId)
+        if (existing != null && existing.isGroup) return existing
+        val rosters = hubGroupRosters
+        val roster = rosters?.current(groupId, now)
+        if (rosters?.isHubGroup(groupId) == true) {
+            if (roster == null || localDeviceId !in roster.memberDeviceIds) return null
+        } else {
+            val members = groupMemberDao ?: return null
+            val rows = members.allMembers(groupId)
+            if (rows.none { it.isActive } || isRemovedHere(members, groupId)) return null
+        }
+        val knownTitle = roster?.groupName?.let(HubNames::clean) ?: groupTitleCache[groupId]?.let(HubNames::clean)
+        val row = if (existing != null) {
+            existing.copy(isGroup = true, title = repairedGroupTitle(existing.title, groupId, knownTitle))
+        } else {
+            ConversationEntity(
+                id = groupId,
+                title = knownTitle ?: groupId,
+                isGroup = true,
+                sortOrder = now,
+                groupCreatedBy = roster?.adminDeviceIds?.firstOrNull().orEmpty(),
+                groupCreatedAt = now,
+            )
+        }
+        conversationDao.upsert(row)
+        FlashProbe.emit(
+            "conv.group.restored",
+            "group" to FlashProbe.short(groupId),
+            "from" to if (existing == null) "missing" else "direct",
+        )
+        return row
+    }
+
+    /** ERROR-1103: a group title that is blank, the group's id or the direct-chat placeholder is replaced by [knownTitle]. */
+    private fun repairedGroupTitle(stored: String, groupId: String, knownTitle: String?): String {
+        val clean = HubNames.clean(stored)
+        val damaged = clean == null || clean == groupId || clean == UNKNOWN_DEVICE_TITLE
+        return if (damaged) knownTitle ?: groupId else stored
+    }
+
     /**
      * ERROR-087: creates or refreshes a DIRECT chat's row WITHOUT replacing what only this device decides about it.
      * `@Upsert` is a full-row replace, so a freshly built [ConversationEntity] reset `lastReadCursor` on every inbound or
@@ -7993,6 +8126,12 @@ public class RealFlashChatRepository(
      */
     private suspend fun upsertDirectConversation(conversationId: String, title: String?, sortOrder: Long) {
         val existing = conversationDao.get(conversationId)
+        if (existing != null && existing.isGroup) {
+            // ERROR-1103: a direct-chat write never turns a group row into a direct one or renames it.
+            FlashLog.w("CHAT", "Direct conversation write for group ${FlashProbe.short(conversationId)} kept as a group")
+            conversationDao.upsert(existing.copy(sortOrder = sortOrder, archived = false))
+            return
+        }
         val resolved = title?.let(HubNames::clean)?.takeIf { it != conversationId }
         if (existing != null) {
             // ADR-353: a revoke clears the name resolver, not the stored name. A known title survives; a raw/blank

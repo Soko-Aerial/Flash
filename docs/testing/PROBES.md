@@ -121,6 +121,8 @@ flush contracts, not device logging latency, compression, wear or frame rate.
 | `hub.carry` | `HubChatBridge.canCarry` (`:core:messaging`) | `canCarry` refuses a 1:1 peer, emitted once per peer per change of reason (reset when carried or key change confirmed) | `peer` (8), `result=refused`, `reason` (`KEY_CHANGED`, `IDENTITY_MISMATCH`, `NEEDS_UPDATE`, `SWITCHED_OFF`, `NOT_VISIBLE`, `STANDING_UNKNOWN`, `STANDING_UNAVAILABLE`, `NOT_USABLE`) |
 | `hub.sealing.rotated` | `DirectoryHubSealing` (`:core:messaging`, ADR-386) | a sealing-key change is auto-accepted under D3 (anchored identity + verified binding) and `HubSealingPins.rotate` succeeds (emitted once per transition) | `peer` (8), `auto` (`true`), `oldFp` (16), `newFp` (16) |
 | `hub.inbound.rejected` | `HubChatBridge.process` (`:core:messaging`, ADR-386) | an inbound 1:1 hub message is rejected because the sender is neither paired nor a visible directory member | `peer` (8), `reason=unknown_sender` |
+| `conv.group.restored` | `RealFlashChatRepository.groupConversationRowInTransaction` (`:core:messaging`, ERROR-1103) | a group's chat row was missing or stored as a direct chat and was rebuilt as a group, on a send, an open, or a group file, media or call row | `group` (8), `from` (`missing`, `direct`) |
+| `org.roster.title` | `RealFlashChatRepository.repairHubGroupConversation` (`:core:messaging`, ERROR-1103) | projection rewrote an existing hub group row: it was a direct chat, its title was blank, the id or "Unknown device", or the hub renamed the group. The title text itself is never logged | `group` (8), `reason` (`direct`, `placeholder`, `rename`) |
 
 ### Offline Organization Trust probes (Plan B)
 
