@@ -1551,7 +1551,7 @@ certificate has a new serial, so the revocation of the old serial does not revok
 | `ERR_NOT_FOUND`, `ERR_CONFLICT`, `ERR_BAD_REQUEST` | REST resource or request problems | no |
 | `ERR_INTERNAL` | hub fault; the message is a fixed sentence, details only in the hub's log | no |
 
-Invite refusals on `POST /api/v1/enroll` (ADR-124, ERROR-330): an expired invite is `410 ERR_EXPIRED`, a used-up or revoked-after-use invite is `409 ERR_CONFLICT`, a full device quota is `429 ERR_QUOTA_EXCEEDED`, any other invalid request `400 ERR_BAD_REQUEST`, a forbidden one `403 ERR_FORBIDDEN`; the client maps them to `INVITE_EXPIRED`, `INVITE_USED`, `QUOTA_FULL`.
+Invite refusals on `POST /api/v1/enroll` (ADR-124, ERROR-330): an expired invite is `410 ERR_EXPIRED`, a used-up or revoked-after-use invite is `409 ERR_CONFLICT`, a full device quota is `429 ERR_QUOTA_EXCEEDED`, any other invalid request `400 ERR_BAD_REQUEST`, a forbidden one `403 ERR_FORBIDDEN`; the client maps them to `INVITE_EXPIRED`, `INVITE_USED`, `QUOTA_FULL`. A hub that cannot sign at all (its delegation is missing, revoked, expired or badly signed) answers `503 ERR_INTERNAL`, which the client maps to `HUB_ERROR`. Before ERROR-1136 it answered `409 ERR_CONFLICT`, so every fresh link read "already used". The same applies to `POST /api/v1/enroll/renew`.
 
 HTTP mapping used by the hub (`statusFor`; `ERR_EXPIRED` is 410 on `POST /api/v1/enroll` and 401 elsewhere): `ERR_AUTH`/`ERR_EXPIRED` 401, `ERR_REVOKED`/`ERR_FORBIDDEN`/`ERR_NOT_MEMBER` 403,
 `ERR_NOT_FOUND`/`ERR_UNKNOWN_RECIPIENT` 404, `ERR_CONFLICT` 409, `ERR_TOO_LARGE` 413, `ERR_RATE_LIMIT`/`ERR_QUOTA_EXCEEDED` 429,

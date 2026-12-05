@@ -1,5 +1,18 @@
 # Progress Log
 
+## Invite said "already used": test Hub delegation expired (ERROR-1136) — 2026-12-05
+
+- **Worked on:** the owner's "link already used when inviting the phone". They asked whether the test server was updated and, if that was not the cause, what was.
+- **Found:**
+  - The test Hub on `myserver` was not updated. It still runs `0956d26d` from 2026-11-26 (JAR digest matches), and 11 server or hub-protocol commits since then are not deployed.
+  - The test Hub's delegation `#1` expired today at about 13:10 UTC. The Hub log shows both desktops rejected with `ERR_EXPIRED` from that moment.
+  - An expired delegation fails enrolment, and the Hub answered `409 ERR_CONFLICT`. The client words that as "This link was already used".
+- **Changed:** `HubCannotIssueException` for every delegation refusal and in `signLeaf`. It maps to `503 ERR_INTERNAL`, so clients show "The hub had a problem", and the audit reason is `hub-cannot-issue`. `docs/protocol.md` is updated.
+- **Verified:**
+  - The new `E2eEnrollmentContractTest` case reproduced `409` → `INVITE_USED` before the fix and passes after it.
+  - The related server suites pass, and so does the full `:server:test` (88 suites, 783 tests, 0 failures).
+- **Remaining:** renew the test Hub's delegation and deploy (owner decision; `HUBDLG-01`), then `HUBDLG-02`.
+
 ## Compose UI performance pass — 2026-12-05
 
 - Product and benchmark code is committed at `5bcced5d` and `14c85d42` on `feature/telegram-audit-p1w2-p2`.

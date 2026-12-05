@@ -350,6 +350,8 @@ private fun refusalStatus(error: Throwable): Pair<HttpStatusCode, String> = when
     error is InviteRefusedException && error.refusal == InviteRefusal.EXPIRED -> HttpStatusCode.Gone to HubErrorCodes.ERR_EXPIRED
     error is InviteRefusedException -> HttpStatusCode.Conflict to HubErrorCodes.ERR_CONFLICT
     error is IllegalArgumentException -> HttpStatusCode.BadRequest to HubErrorCodes.ERR_BAD_REQUEST
+    // ERROR-1136: before the generic IllegalStateException, or an expired delegation reads as "this link was already used".
+    error is HubCannotIssueException -> HttpStatusCode.ServiceUnavailable to HubErrorCodes.ERR_INTERNAL
     error is RoleNotAllowedException -> HttpStatusCode.Forbidden to HubErrorCodes.ERR_ROLE_NOT_ALLOWED
     error is SecurityException -> HttpStatusCode.Forbidden to HubErrorCodes.ERR_FORBIDDEN
     error is IllegalStateException && error.message.orEmpty().contains("quota", ignoreCase = true) ->
@@ -363,6 +365,7 @@ private fun refusalReason(error: Throwable): String = "reason=" + when (error) {
     is InviteRefusedException -> if (error.refusal == InviteRefusal.EXPIRED) "invite-expired" else "invite-used"
     is IllegalArgumentException -> "invalid"
     is SecurityException -> "forbidden"
+    is HubCannotIssueException -> "hub-cannot-issue"
     is IllegalStateException -> if (error.message.orEmpty().contains("quota", ignoreCase = true)) "quota" else "conflict"
     else -> "error"
 }

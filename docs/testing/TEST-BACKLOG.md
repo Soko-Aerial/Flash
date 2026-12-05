@@ -10071,6 +10071,29 @@ Source: ERROR-1130, fix `9021a0f0`.
   - Step 3 records whether the phone still answers for the old instance; if it does, open a phone-side ERROR.
 - **Status:** TODO.
 
+## 2026-12-05 — Test Hub delegation expired; fresh invites said "already used" (`HUBDLG-01..02`, ERROR-1136)
+
+### HUBDLG-01 - Renew the test Hub's delegation and enrol the phone
+- **Setup:** `myserver` test Hub; organisation root key; a server build containing the ERROR-1136 fix (or `0956d26d` for the renewal alone).
+- **Steps:**
+  1. Run `keytool issue-delegation` with a serial higher than 1 for the Hub's existing public key.
+  2. Copy the result to `~/flash-hub/data/delegation.cert` and restart `flash-hub-hub-1`.
+  3. Check that `/health/detail` reports `delegationDaysRemaining` > 14.
+  4. Create a new invite and enrol the V760.
+  5. Restart both desktops (`adb2d87d`, `f2229c17`).
+- **Pass:**
+  - The phone enrols, or fails with a reason other than "already used". If it is still "already used", the device id is ACTIVE with another key (DEVICE_CONFLICT): unenrol it in the console and retry.
+  - The Hub log has no new `ERR_EXPIRED` rejections for the desktops after they renew or re-enrol.
+- **Status:** TODO.
+
+### HUBDLG-02 - A Hub that cannot sign says so
+- **Setup:** a Hub with the ERROR-1136 fix whose delegation has expired (an isolated Hub with a 1-day delegation and the clock moved forward, or before step 2 of `HUBDLG-01`).
+- **Steps:** enrol a phone with a fresh invite.
+- **Pass:**
+  - The phone says "The hub had a problem. Try again in a little while.", not "This link was already used".
+  - The audit log has `device.enroll.refused reason=hub-cannot-issue`.
+- **Status:** TODO.
+
 ## 2026-12-05 — Hub group shown as "Unknown device" (`HGUNK-01..06`, ERROR-1103)
 
 Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.

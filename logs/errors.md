@@ -19003,3 +19003,52 @@ After the phone was renamed "Flash Swan" -> "SigTrack Phone", the desktop's Near
 
 ### Status
 OPEN until `DNAME-FLIP-01`.
+
+## ERROR-1136 — "This link was already used" for a fresh invite: the test Hub's delegation expired
+
+### Date
+2026-12-05
+
+### Area
+Hub enrolment (`server/.../auth`), test Hub on `myserver`
+
+### Symptoms
+The owner made a new invite for the V760 and the phone said "This link was already used. Ask your administrator for a new one."
+
+### Environment
+- Test Hub on `myserver`, build `0956d26d` (deployed 2026-11-26, JAR SHA-256 `f766f66d…`). It has not been updated since: 11 server or hub-protocol commits since then are not deployed (cross-department re-enrolment `93e6109f`, name change `ce007158`/`999d4f5e`, and others).
+- Phone V760 (`ZX89924000195`), debug build from this branch.
+
+### Error
+```text
+2026-12-05T13:10:26Z INFO  RelayFrameRouter - Closing session of 'adb2d87d-…': its certificate or the hub delegation expired
+2026-12-05T13:10:59Z WARN  RelayFrameRouter - Rejecting connection … (claimed 'adb2d87d-…'): ERR_EXPIRED - Device certificate chain verification failed: EXPIRED
+2026-12-05T20:00:45Z WARN  RelayFrameRouter - Rejecting connection … (claimed 'f2229c17-…'): ERR_EXPIRED - …
+```
+
+### Root cause
+1. **Operations:** the test Hub's delegation `#1` expired on 2026-12-05 at about 13:10 UTC. The 2026-11-26 handoff warned that it had 9 days left. Since then the Hub cannot sign a certificate for anyone, so every enrolment fails. Both enrolled desktops are also rejected by the relay with `ERR_EXPIRED`, because a device certificate never outlives its delegation.
+2. **Code (wrong sentence):** `EnrollmentService.enrollDevice` and `renew` return a plain `IllegalStateException("Server delegation certificate has expired")`. `AuthRoutes.refusalStatus` maps every `IllegalStateException` without "quota" in it to `409 ERR_CONFLICT`. The client maps `ERR_CONFLICT` to `INVITE_USED`. So a Hub that cannot sign makes every fresh link look used. The same path covers a delegation that is not active, revoked or badly signed, and the `check(validTo > nowMs)` in `signLeaf`.
+
+Not checked: whether the phone also hits `DEVICE_CONFLICT` (device id already ACTIVE with another key, also `409 ERR_CONFLICT` → "already used"). The Hub refuses on the delegation first, so that cannot be seen until the delegation is renewed.
+
+### Working fix (code)
+New `HubCannotIssueException` (still an `IllegalStateException`) is thrown for all seven delegation refusals and for `signLeaf`. `refusalStatus` maps it to `503 ERR_INTERNAL`. Existing clients already show `HUB_ERROR`: "The hub had a problem. Try again in a little while." The audit reason is `hub-cannot-issue`.
+
+### Remaining (operations, owner decision)
+- Issue a new delegation (higher serial) with the organisation root key and put it in `~/flash-hub/data/delegation.cert`. Then restart the Hub, deploy this branch's server, and re-enrol or renew the devices.
+- `/health/detail` already reports `delegationDaysRemaining` and the `delegation_expiring` alert. Nobody was watching the test Hub's alerts.
+
+### Verification
+- `E2eEnrollmentContractTest.aHubWhoseDelegationExpiredIsAHubProblemNotAUsedLink` failed before the fix (`HTTP 409 expected:<HUB_ERROR> but was:<INVITE_USED>`) and passes after it.
+- The enrolment, delegation, revocation and certificate-lifetime server suites pass, and so does the full `:server:test` (88 suites, 783 tests, 0 failures).
+- Nothing is deployed: the test Hub still runs `0956d26d` with the expired delegation.
+
+### Related files
+- `server/src/main/kotlin/com/transfer/flash/server/auth/EnrollmentService.kt`
+- `server/src/main/kotlin/com/transfer/flash/server/auth/AuthRoutes.kt`
+- `server/src/test/kotlin/com/transfer/flash/server/e2e/E2eEnrollmentContractTest.kt`
+- `docs/protocol.md` (enrolment refusal table)
+
+### Status
+OPEN: code fixed, but the test Hub's delegation must be renewed (`HUBDLG-01`).
