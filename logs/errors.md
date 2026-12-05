@@ -18672,7 +18672,7 @@ Investigation, evidence and the edge-case table: `docs/audit/2026-12-05-hub-grou
 - Which path the owner actually hit is still unknown: `HGUNK-01`.
 
 ### Status
-OPEN: fixes 1–3 are in code and unit-tested. Confirm the path with `HGUNK-01` and verify `HGUNK-02..04/06` on devices; fixes 4–6 remain.
+OPEN: fixes 1–3 are in code and unit-tested. The owner decided (2026-12-05) that both paths are fixed and the path need not be identified, so `HGUNK-01` is OBSOLETE. Close this entry after `HGUNK-02..04/06` pass on devices; fixes 4–6 are separate follow-ups.
 
 ## ERROR-1104 — Re-enrolling overwrites an admin-locked device name (review N1)
 

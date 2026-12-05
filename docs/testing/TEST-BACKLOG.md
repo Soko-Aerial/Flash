@@ -9962,7 +9962,7 @@ Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.
 ### HGUNK-01 - Which failure was it (no code change)
 - **Steps:** on the device where the group showed "Unknown device", report two things. First, whether the row is still a group (members sheet, group header) or looks like a 1:1 chat. Second, the group's exact console name (`test`, `Test`, other). If that device is the desktop, export its log.
 - **Pass:** the root cause is labelled proven: path A (title overwritten) or path B (direct row).
-- **Status:** TODO.
+- **Status:** OBSOLETE (owner, 2026-12-05): both paths are fixed (`10388841`), so which one occurred no longer matters. `HGUNK-02..04/06` verify the fixes.
 
 ### HGUNK-02 - Group title survives send, call and file (after fix 1)
 - **Steps:** create a console group named exactly `test` with two members; send text, place a call, send a file.
