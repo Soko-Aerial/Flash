@@ -12,6 +12,7 @@ import com.transfer.flash.core.messaging.radio.RadioDeliveryNote
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -69,6 +70,15 @@ class FlashAlbumMathTest {
         deliveryStatus = deliveryStatus,
         senderId = senderId,
     )
+
+    @Test
+    fun `a standalone row reuses its attachments and keeps the day label`() {
+        val message = photo("a", 1_000L, imageCount = 2, daySeparator = "Today")
+        val row = FlashAlbumMath.buildRows(listOf(message)).single()
+        assertSame(message.images, row.images)
+        assertSame(message, row.representative)
+        assertEquals("Today", row.daySeparator)
+    }
 
     @Test
     fun `two consecutive same-sender photos inside the window fold into one album row`() {

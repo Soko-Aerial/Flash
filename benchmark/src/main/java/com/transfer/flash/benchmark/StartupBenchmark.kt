@@ -3,17 +3,22 @@ package com.transfer.flash.benchmark
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
+import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.PACKAGE_NAME
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.cycleConversationOverflowMenuIfConfigured
-import com.transfer.flash.benchmark.FlashBenchmarkJourneys.navigateAndScrollAllTabs
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.navigateAllTabs
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.openAndScrollSeededConversation
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.openAndScrollSeededConversationIfConfigured
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.seededConversationTitle
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.selectTabAndAssert
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.waitForShellReady
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assume.assumeTrue
 import org.junit.runner.RunWith
 
 /**
@@ -40,6 +45,21 @@ class StartupBenchmark {
     fun tabNavigationAndScrollBaselineProfile() = measureTabNavigationAndScroll(
         CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
     )
+
+    @Test
+    fun tabTransitions() = measureFullyCompiledFrames {
+        navigateAllTabs(scroll = false)
+    }
+
+    @Test
+    fun conversationOpenScrollAndBack() {
+        val title = seededConversationTitle()
+        assumeTrue("Supply flash.benchmark.conversationTitle for the chat journey", title != null)
+        checkNotNull(title)
+        measureFullyCompiledFrames(setup = { selectTabAndAssert("Chats") }) {
+            openAndScrollSeededConversation(title)
+        }
+    }
 
     @Test
     fun conversationOverflowMenu120Hz() = benchmarkRule.measureRepeated(
@@ -81,7 +101,26 @@ class StartupBenchmark {
             waitForShellReady()
         },
     ) {
-        navigateAndScrollAllTabs()
+        navigateAllTabs()
         openAndScrollSeededConversationIfConfigured()
+    }
+
+    private fun measureFullyCompiledFrames(
+        setup: MacrobenchmarkScope.() -> Unit = {},
+        measure: MacrobenchmarkScope.() -> Unit,
+    ) = benchmarkRule.measureRepeated(
+        packageName = PACKAGE_NAME,
+        metrics = listOf(FrameTimingMetric()),
+        compilationMode = CompilationMode.Full(),
+        startupMode = StartupMode.WARM,
+        iterations = 5,
+        setupBlock = {
+            pressHome()
+            startActivityAndWait()
+            waitForShellReady()
+            setup()
+        },
+    ) {
+        measure()
     }
 }

@@ -28,6 +28,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
@@ -105,7 +106,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -1141,6 +1141,7 @@ fun FlashApp(
         ) {
             val splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
                 launchSplash.phase == FlashLaunchSplashGate.Phase.Finished
+            ReportDrawnWhen { ready && splashSettled }
             Box(modifier = Modifier.fillMaxSize()) {
                 FlashShell(
                     engine = engine,

@@ -55,7 +55,8 @@ public data class FlashMessageRow(
     public val representative: FlashMessageUi = messages.last()
 
     /** Every tile in the row, in send order. A folded row contributes one each; a single message all of its own. */
-    public val images: List<FlashImageAttachmentUi> = messages.flatMap { it.images }
+    public val images: List<FlashImageAttachmentUi> =
+        if (isAlbum) messages.flatMap { it.images } else representative.images
 
     public val isMine: Boolean = representative.isMine
 
@@ -151,35 +152,27 @@ public object FlashAlbumMath {
         if (messages.isEmpty()) return emptyList()
 
         val rows = ArrayList<FlashMessageRow>(messages.size)
-        var members = ArrayList<FlashMessageUi>(FLASH_ALBUM_MAX_MESSAGES)
-        var rowKey = messages.first().id
-        var separator: String? = messages.first().daySeparator
+        val iterator = messages.iterator()
+        var first = iterator.next()
+        var previous = first
+        var album: ArrayList<FlashMessageUi>? = null
 
-        fun flush() {
-            if (members.isNotEmpty()) {
-                rows.add(
-                    FlashMessageRow(
-                        key = rowKey,
-                        messages = members,
-                        daySeparator = separator,
-                    ),
-                )
-            }
-        }
-
-        for (message in messages) {
-            val previous = members.lastOrNull()
-            if (previous != null && canJoin(previous = previous, next = message, runLength = members.size)) {
+        while (iterator.hasNext()) {
+            val message = iterator.next()
+            if (canJoin(previous, message, runLength = album?.size ?: 1)) {
+                val members = album ?: ArrayList<FlashMessageUi>(FLASH_ALBUM_MAX_MESSAGES).apply {
+                    add(first)
+                    album = this
+                }
                 members.add(message)
             } else {
-                flush()
-                members = ArrayList(FLASH_ALBUM_MAX_MESSAGES)
-                rowKey = message.id
-                separator = message.daySeparator
-                members.add(message)
+                rows.add(FlashMessageRow(first.id, album ?: listOf(first), first.daySeparator))
+                first = message
+                album = null
             }
+            previous = message
         }
-        flush()
+        rows.add(FlashMessageRow(first.id, album ?: listOf(first), first.daySeparator))
         return rows
     }
 

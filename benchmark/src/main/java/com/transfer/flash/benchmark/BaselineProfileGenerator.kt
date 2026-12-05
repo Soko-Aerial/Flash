@@ -3,7 +3,7 @@ package com.transfer.flash.benchmark
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.PACKAGE_NAME
-import com.transfer.flash.benchmark.FlashBenchmarkJourneys.navigateAndScrollAllTabs
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.navigateAllTabs
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.openAndScrollSeededConversationIfConfigured
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.waitForShellReady
 import org.junit.Rule
@@ -43,7 +43,7 @@ class BaselineProfileGenerator {
         pressHome()
         startActivityAndWait()
         waitForShellReady()
-        navigateAndScrollAllTabs()
+        navigateAllTabs()
         openAndScrollSeededConversationIfConfigured()
     }
 }

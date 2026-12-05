@@ -268,49 +268,41 @@ fun FlashChatListScreen(
         Modifier
     }
     val selectedItems = remember(activeItems, state.selectedIds) {
-        activeItems.filter { it.id in state.selectedIds }
+        if (state.selectedIds.isEmpty()) emptyList() else activeItems.filter { it.id in state.selectedIds }
     }
     val isAllSelectedPinned = selectedItems.isNotEmpty() && selectedItems.all { it.isPinned }
     val isAllSelectedMuted = selectedItems.isNotEmpty() && selectedItems.all { it.isMuted }
-    val displayItems = remember(visibleItems, searchQuery, messageBodyMatches, colleagueMatchIds) {
-        FlashChatListSearchMath.filterChats(visibleItems, searchQuery, messageBodyMatches, colleagueMatchIds)
-    }
     val searchActive = FlashChatListSearchMath.isSearchActive(searchQuery)
-    // Chats whose NAME or PREVIEW matched. Body-only matches are represented by their message/file
-    // hit rows instead, so a thread never appears twice with no explanation of why it is here.
-    val titleMatchedChats = remember(visibleItems, searchQuery, colleagueMatchIds) {
-        FlashChatListSearchMath.filterChats(visibleItems, searchQuery, colleagueMatchIds = colleagueMatchIds)
-    }
-    // "Search archived chats" must stay inside the archive, and a selected folder must scope body
-    // and file hits too: the repository's hits cover every chat, so a folder search would otherwise
-    // show (and deep-link into) a chat the filter excludes.
-    val visibleSearchResults = remember(
-        searchResults,
-        viewingArchived,
-        state.archivedItems,
-        visibleItems,
-        effectiveFolder,
-    ) {
-        val allowedIds = when {
-            viewingArchived -> state.archivedItems.mapTo(HashSet()) { it.id }
-            effectiveFolder != null -> visibleItems.mapTo(HashSet()) { it.id }
-            else -> null
+    val showSearchResults = isSearching && searchActive
+    val displayItems = if (!isSearching && searchActive) {
+        remember(visibleItems, searchQuery, messageBodyMatches, colleagueMatchIds) {
+            FlashChatListSearchMath.filterChats(visibleItems, searchQuery, messageBodyMatches, colleagueMatchIds)
         }
-        if (allowedIds == null) {
-            searchResults
-        } else {
-            FlashChatSearchResultsUi(
-                messageHits = searchResults.messageHits.filter { it.conversationId in allowedIds },
-                fileHits = searchResults.fileHits.filter { it.conversationId in allowedIds },
-            )
+    } else visibleItems
+    val searchPresentation = if (showSearchResults) {
+        // Body-only matches have separate message/file rows. The chat section uses title and preview matches.
+        val titleMatchedChats = remember(visibleItems, searchQuery, colleagueMatchIds) {
+            FlashChatListSearchMath.filterChats(visibleItems, searchQuery, colleagueMatchIds = colleagueMatchIds)
         }
-    }
-    val searchEntries = remember(searchScope, titleMatchedChats, visibleSearchResults) {
-        FlashSearchResultMath.entries(searchScope, titleMatchedChats, visibleSearchResults)
-    }
-    val scopedResultCount = remember(searchScope, titleMatchedChats, visibleSearchResults) {
-        FlashSearchResultMath.scopeCount(searchScope, titleMatchedChats, visibleSearchResults)
-    }
+        // Repository hits span all chats. Build the folder/archive lookup once per visible list.
+        val allowedIds = if (viewingArchived || effectiveFolder != null) {
+            remember(visibleItems) { visibleItems.mapTo(HashSet()) { it.id } }
+        } else null
+        val visibleSearchResults = if (allowedIds == null) searchResults else {
+            remember(searchResults, allowedIds) {
+                FlashChatSearchResultsUi(
+                    messageHits = searchResults.messageHits.filter { it.conversationId in allowedIds },
+                    fileHits = searchResults.fileHits.filter { it.conversationId in allowedIds },
+                )
+            }
+        }
+        remember(searchScope, titleMatchedChats, visibleSearchResults) {
+            FlashSearchResultMath.entries(searchScope, titleMatchedChats, visibleSearchResults) to
+                FlashSearchResultMath.scopeCount(searchScope, titleMatchedChats, visibleSearchResults)
+        }
+    } else null
+    val searchEntries = searchPresentation?.first
+    val scopedResultCount = searchPresentation?.second
     val showRecents = isSearching && !searchActive && recentSearches.isNotEmpty()
     val pendingEntries = remember(pendingApprovals, pendingApprovalGroupNames) {
         resolvePendingApprovalItems(pendingApprovals, pendingApprovalGroupNames)
@@ -344,7 +336,7 @@ fun FlashChatListScreen(
                     query = searchQuery,
                     onQueryChanged = onSearchQueryChanged,
                     onClose = onCloseSearch,
-                    resultCount = if (searchActive) scopedResultCount else null,
+                    resultCount = scopedResultCount,
                     onSearchSubmit = onSearchSubmit,
                 )
             } else if (viewingArchived) {
@@ -467,7 +459,7 @@ fun FlashChatListScreen(
                             ) { entry -> FlashPendingJoinRow(entry.groupName) }
                         }
                         if (showRecents) {
-                            item(key = "flash-recent-searches") {
+                            item(key = "flash-recent-searches", contentType = "recent_searches") {
                                 FlashRecentSearchChips(
                                     recents = recentSearches,
                                     onRecentClick = onRecentSearchClick,
@@ -475,7 +467,7 @@ fun FlashChatListScreen(
                                 )
                             }
                         }
-                        if (isSearching && searchActive) {
+                        if (searchEntries != null) {
                             // UI-024 upgrade: scoped, sectioned results (chats + message snippets +
                             // files) in the SAME LazyColumn, so scrolling and recycling are unchanged.
                             item(
@@ -559,7 +551,7 @@ fun FlashChatListScreen(
                             }
                         } else {
                             if (isSearching && !searchActive && !showRecents && displayItems.isEmpty()) {
-                                item(key = "flash-search-prompt") {
+                                item(key = "flash-search-prompt", contentType = "search_empty") {
                                     FlashSearchNoResults(
                                         query = "",
                                         scopeLabel = FlashSearchScope.All.label,
@@ -569,7 +561,7 @@ fun FlashChatListScreen(
                             if (!viewingArchived && state.archivedItems.isNotEmpty() && !isSearching &&
                                 effectiveFolder == null
                             ) {
-                                item(key = "flash-archived-chats-row") {
+                                item(key = "flash-archived-chats-row", contentType = "archived_chats") {
                                     val unreadArchived = remember(state.archivedItems) {
                                         state.archivedItems.sumOf { it.unreadCount }
                                     }

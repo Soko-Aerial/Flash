@@ -144,16 +144,21 @@ data class TransfersUiState(
     val isError: Boolean = false,
 ) {
     companion object {
-        fun fromItems(items: List<FlashTransferItemUi>): TransfersUiState = TransfersUiState(
-            offers = items.filter { it.state == FlashTransferState.Offered },
-            active = items.filter {
-                it.state == FlashTransferState.Active ||
-                    it.state == FlashTransferState.Paused ||
-                    it.state == FlashTransferState.Queued
-            },
-            failed = items.filter { it.state == FlashTransferState.Failed },
-            history = items.filter { it.state == FlashTransferState.Completed },
-        )
+        fun fromItems(items: List<FlashTransferItemUi>): TransfersUiState {
+            val offers = ArrayList<FlashTransferItemUi>()
+            val active = ArrayList<FlashTransferItemUi>()
+            val failed = ArrayList<FlashTransferItemUi>()
+            val history = ArrayList<FlashTransferItemUi>()
+            for (item in items) {
+                when (item.state) {
+                    FlashTransferState.Offered -> offers.add(item)
+                    FlashTransferState.Active, FlashTransferState.Paused, FlashTransferState.Queued -> active.add(item)
+                    FlashTransferState.Failed -> failed.add(item)
+                    FlashTransferState.Completed -> history.add(item)
+                }
+            }
+            return TransfersUiState(offers = offers, active = active, failed = failed, history = history)
+        }
     }
 }
 

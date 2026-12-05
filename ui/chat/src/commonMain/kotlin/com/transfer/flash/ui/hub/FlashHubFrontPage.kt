@@ -21,14 +21,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -381,8 +380,14 @@ internal fun FlashHubLatestRow(a: HubAnnouncementUi, scope: String, nowMs: Long,
 @Composable
 internal fun FlashHubUnreadDot(unread: Boolean) {
     val motion = FlashTheme.motion
-    val s by animateFloatAsState(if (unread) 1f else 0f, tween(motion.fastMillis), label = "hubUnread")
-    Box(Modifier.size(8.dp).scale(s).clip(CircleShape).background(FlashTheme.colors.accentPrimary).clearAndSetSemantics { })
+    val scale by animateFloatAsState(if (unread) 1f else 0f, tween(motion.fastMillis), label = "hubUnread")
+    val color = FlashTheme.colors.accentPrimary
+    Box(
+        Modifier.size(8.dp).clearAndSetSemantics { }.drawBehind {
+            val radius = size.minDimension * scale / 2f
+            if (radius > 0f) drawCircle(color, radius)
+        },
+    )
 }
 
 /** Your department as faces: 56dp avatars with first names, then "All N". Scrolls sideways without stealing vertical drags. */

@@ -9,7 +9,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,13 +22,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -56,7 +56,7 @@ internal fun hubAttentionColor(): Color = FlashTheme.colors.statusTransfer
 
 /**
  * The Line: a 2dp wire from a filled node (this device, start edge) to an open node (the company hub, end edge). Decoration only:
- * the status row beside it says the same thing in words, so the Canvas has no semantics.
+ * the status row beside it says the same thing in words, so the drawing has no semantics.
  */
 @Composable
 internal fun FlashHubLine(state: FlashHubLineState, modifier: Modifier = Modifier) {
@@ -80,65 +80,71 @@ internal fun FlashHubLine(state: FlashHubLineState, modifier: Modifier = Modifie
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(LIGHT_PERIOD_MS, easing = LinearEasing), RepeatMode.Restart),
             label = "hubLineLightPhase",
-        ).value
+        )
     } else {
         null
     }
-    Canvas(modifier.fillMaxWidth().height(LINE_HEIGHT).clearAndSetSemantics { }) {
-        drawHubLine(state, color, ring, rtl, light)
-    }
-}
-
-private fun DrawScope.drawHubLine(state: FlashHubLineState, color: Color, ring: Color, rtl: Boolean, light: Float?) {
-    val node = NODE.toPx()
-    val radius = node / 2f
-    val gap = NODE_GAP.toPx()
-    val wire = WIRE.toPx()
-    val cy = size.height / 2f
-    val deviceX = if (rtl) size.width - radius else radius
-    val hubX = if (rtl) radius else size.width - radius
-    val dir = if (rtl) -1f else 1f
-    val wireStart = deviceX + dir * (radius + gap)
-    val wireEnd = hubX - dir * (radius + gap)
-
-    val dotted = when (state) {
-        FlashHubLineState.OFFLINE, FlashHubLineState.ATTENTION -> PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx()))
-        FlashHubLineState.NEVER -> PathEffect.dashPathEffect(floatArrayOf(0.01f, 6.dp.toPx()))
-        else -> null
-    }
-    val cap = if (state == FlashHubLineState.NEVER) StrokeCap.Round else StrokeCap.Butt
-    if (state == FlashHubLineState.REMOVED) {
-        // Broken across the middle 12 %: two pieces and a gap where the organisation used to be.
-        val span = wireEnd - wireStart
-        val a = wireStart + span * 0.44f
-        val b = wireStart + span * 0.56f
-        drawLine(color, Offset(wireStart, cy), Offset(a, cy), wire)
-        drawLine(color, Offset(b, cy), Offset(wireEnd, cy), wire)
-    } else {
-        drawLine(color, Offset(wireStart, cy), Offset(wireEnd, cy), wire, cap = cap, pathEffect = dotted)
-    }
-    if (light != null) {
-        // A soft 64dp light travelling from the hub node to the device node.
-        val half = LIGHT.toPx() / 2f
-        val x = wireEnd + (wireStart - wireEnd) * light
-        drawLine(
-            Brush.horizontalGradient(listOf(Color.Transparent, ring.copy(alpha = 0.85f), Color.Transparent), startX = x - half, endX = x + half),
-            Offset((x - half).coerceIn(minOf(wireStart, wireEnd), maxOf(wireStart, wireEnd)), cy),
-            Offset((x + half).coerceIn(minOf(wireStart, wireEnd), maxOf(wireStart, wireEnd)), cy),
-            wire,
-        )
-    }
-    drawCircle(color, radius, Offset(deviceX, cy))
-    drawCircle(ring, radius, Offset(hubX, cy))
-    val ringStroke = 2.dp.toPx()
-    drawCircle(
-        color,
-        radius - ringStroke / 2f,
-        Offset(hubX, cy),
-        style = Stroke(
-            width = ringStroke,
-            pathEffect = if (state == FlashHubLineState.NEVER) PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())) else null,
-        ),
+    Box(
+        modifier.fillMaxWidth().height(LINE_HEIGHT).clearAndSetSemantics { }.drawWithCache {
+            val radius = NODE.toPx() / 2f
+            val gap = NODE_GAP.toPx()
+            val wire = WIRE.toPx()
+            val cy = size.height / 2f
+            val deviceX = if (rtl) size.width - radius else radius
+            val hubX = if (rtl) radius else size.width - radius
+            val dir = if (rtl) -1f else 1f
+            val wireStart = deviceX + dir * (radius + gap)
+            val wireEnd = hubX - dir * (radius + gap)
+            val wireLeft = minOf(wireStart, wireEnd)
+            val wireRight = maxOf(wireStart, wireEnd)
+            val span = wireEnd - wireStart
+            val dotted = when (state) {
+                FlashHubLineState.OFFLINE, FlashHubLineState.ATTENTION ->
+                    PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx()))
+                FlashHubLineState.NEVER -> PathEffect.dashPathEffect(floatArrayOf(0.01f, 6.dp.toPx()))
+                else -> null
+            }
+            val cap = if (state == FlashHubLineState.NEVER) StrokeCap.Round else StrokeCap.Butt
+            val ringStroke = Stroke(
+                width = 2.dp.toPx(),
+                pathEffect = if (state == FlashHubLineState.NEVER) {
+                    PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))
+                } else null,
+            )
+            val halfLight = LIGHT.toPx() / 2f
+            val lightBrush = light?.let {
+                Brush.horizontalGradient(
+                    listOf(Color.Transparent, ring.copy(alpha = 0.85f), Color.Transparent),
+                    startX = -halfLight,
+                    endX = halfLight,
+                )
+            }
+            onDrawBehind {
+                val wireColor = color
+                if (state == FlashHubLineState.REMOVED) {
+                    // Leave the middle 12% empty when access has been removed.
+                    drawLine(wireColor, Offset(wireStart, cy), Offset(wireStart + span * 0.44f, cy), wire)
+                    drawLine(wireColor, Offset(wireStart + span * 0.56f, cy), Offset(wireEnd, cy), wire)
+                } else {
+                    drawLine(wireColor, Offset(wireStart, cy), Offset(wireEnd, cy), wire, cap = cap, pathEffect = dotted)
+                }
+                if (lightBrush != null) {
+                    // Move the cached gradient in draw space while keeping the light inside the wire.
+                    val x = wireEnd - span * light.value
+                    translate(left = x) {
+                        drawLine(
+                            lightBrush,
+                            Offset(maxOf(-halfLight, wireLeft - x), cy),
+                            Offset(minOf(halfLight, wireRight - x), cy),
+                            wire,
+                        )
+                    }
+                }
+                drawCircle(wireColor, radius, Offset(deviceX, cy))
+                drawCircle(ring, radius, Offset(hubX, cy))
+                drawCircle(wireColor, radius - ringStroke.width / 2f, Offset(hubX, cy), style = ringStroke)
+            }
+        },
     )
 }
 
