@@ -1,5 +1,26 @@
 # Progress Log
 
+## Review fixes ERROR-1103..1106, one at a time (host-verified, committed) - 2026-12-05
+
+- **Worked on:** the owner asked to fix the four open bugs from the 2026-12-05 review and log investigation "one by one, no sub agents". Each fix has its own test, a mutation check and a commit.
+- **Changed:**
+  - `05617fb5` ERROR-1106 (review B-F1): link confirmation canonicalises `\` to `/` before the query in special schemes, as a browser does. The dialog names the host that opens, and opens exactly what it shows.
+  - `a8443b8c` ERROR-1105 (review X1): `HubSealingPin.identity` persists the identity fingerprint that the pinned sealing key was bound to, as a fourth codec column; old lines still decode. `DirectoryHubSealing` drops its in-memory map and treats "no record" as unverified, so after a restart a hub cannot swap an unpaired colleague's identity and sealing key without the KEY_CHANGED prompt. Twenty older whole-pin assertions now compare with the identity cleared, which is the same check as before.
+  - `999d4f5e` ERROR-1104 (review N1): `IdentityStore.enroll` keeps an admin-locked name through re-enrolment.
+  - `10388841` ERROR-1103 (audit fixes 1–3):
+    - group rows keep their title on send, call and file;
+    - a known group id is rebuilt as a group row and never as a direct "Unknown device" chat (on a touch, a send or an open);
+    - `projectHubRosters` repairs damaged rows and applies hub renames, but not over a local name.
+    - New probes: `conv.group.restored` and `org.roster.title`.
+- **Verification:**
+  - ERROR-1106: `FlashLinkConfirmMathTest` 5/5.
+  - ERROR-1105: `:core:security` jvm 192 (2 skips) and host 279; `:core:messaging` jvm 472 and host 743; desktop and app compile. The first run hit ERROR-1064 (recurrence recorded); the rerun was green.
+  - ERROR-1104: `:server:test` 782/782.
+  - ERROR-1103: `:core:messaging` host 748 (5 new tests) and jvm 472.
+  - Mutation checks failed the new tests in all three of the last fixes.
+- **Status:** ERROR-1104/1105/1106 are RESOLVED in code, with device checks `NAME-11`, `XDEPT-11` and the `BUB-*` link steps owed. ERROR-1103 stays OPEN: `HGUNK-01` decides which path the owner hit, and fixes 4–6 (startup race, raw-id member names, log context) remain.
+- **Next AI:** ERROR-1103 fixes 4–6 if the owner wants them; the review's P2s in `docs/audit/2026-12-05-implemented-plans-review.md`; the owner decisions still pending (Hub v3 questions, OpenH264, webrtc-java 1.0.2).
+
 ## Reviews, hub-group "Unknown device" investigation, Hub v3 mock (docs + one call fix) - 2026-12-05
 
 - **Worked on:** owner asked for three background agents: a code review of the plans implemented this week, an investigation of a log where "a hub group became unknown device", and a Hub screen redesign not based on the current design.
