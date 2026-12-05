@@ -334,6 +334,51 @@ public class JmdnsTransportTest {
         }
 
     @Test
+    public fun anOlderInstanceReResolvingAfterARenameDoesNotBringTheOldNameBack(): Unit {
+        // ERROR-1132: the phone was renamed "Flash Swan" -> "SigTrack Phone". The desktop's JmDNS kept the old instance
+        // (no goodbye) and re-resolved it two minutes later; Nearby then alternated between the two names.
+        var clock = 1_000L
+        withTransport(nowMs = { clock }) { transport, bridge, seen ->
+            transport.startBrowsing()
+            bridge.events!!.onServiceResolved(resolved(serviceName = "Flash Flash Swan", friendlyName = "Flash Swan"))
+            clock = 2_000L
+            bridge.events!!.onServiceResolved(resolved(serviceName = "Flash SigTrack Phone", friendlyName = "SigTrack Phone"))
+            assertEquals("SigTrack Phone", seen.filterIsInstance<FlashTransportEvent.Updated>().last().endpoint.friendlyName)
+            seen.clear()
+
+            clock = 3_000L
+            bridge.events!!.onServiceResolved(resolved(serviceName = "Flash Flash Swan", friendlyName = "Flash Swan"))
+            assertTrue("the older instance renamed the device back: $seen", seen.none { it is FlashTransportEvent.Updated || it is FlashTransportEvent.Found })
+            assertEquals("SigTrack Phone", seen.filterIsInstance<FlashTransportEvent.Presence>().single().endpoint.friendlyName)
+            transport.presenceTick()
+            assertTrue(seen.filterIsInstance<FlashTransportEvent.Presence>().all { it.endpoint.friendlyName == "SigTrack Phone" })
+        }
+    }
+
+    @Test
+    public fun withdrawingTheShownInstanceShowsTheRemainingOneAtOnce(): Unit {
+        var clock = 1_000L
+        withTransport(nowMs = { clock }) { transport, bridge, seen ->
+            transport.startBrowsing()
+            bridge.events!!.onServiceResolved(resolved(serviceName = "Flash Old", friendlyName = "Old", port = 8080))
+            clock = 2_000L
+            bridge.events!!.onServiceResolved(resolved(serviceName = "Flash New", friendlyName = "New", port = 9090))
+            seen.clear()
+
+            bridge.events!!.onServiceRemoved("Flash New")
+            assertTrue(seen.none { it is FlashTransportEvent.Lost })
+            val shown = seen.filterIsInstance<FlashTransportEvent.Updated>().single().endpoint
+            assertEquals("Old", shown.friendlyName)
+            assertEquals(8080, shown.port)
+
+            // Once the old instance is the only one, its re-resolve updates the row as before (a rename back).
+            seen.clear()
+            bridge.events!!.onServiceResolved(resolved(serviceName = "Flash Old", friendlyName = "Old again", port = 8080))
+            assertEquals("Old again", seen.filterIsInstance<FlashTransportEvent.Updated>().single().endpoint.friendlyName)
+        }
+    }
+
+    @Test
     public fun removalOfAnOldInstanceNameDoesNotEvictTheDeviceHeldUnderANewName(): Unit =
         withTransport { transport, bridge, seen ->
             // B3: the same device is resolved under a second instance name (a restart, or a name
