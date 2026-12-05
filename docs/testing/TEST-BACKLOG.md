@@ -9675,6 +9675,14 @@ Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). 
 - **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D7, ADR-387.
 - **Status:** TODO.
 
+### NAME-11 — Re-enrolling keeps an admin-locked name (ERROR-1104)
+
+- **Setup:** An enrolled phone whose name an administrator changed in the console (the name is locked).
+- **Steps:** On the phone, leave the organisation, rename the device in Settings, then re-enrol with a new invite.
+- **Pass:** The console's Devices and People, and colleagues, still show the administrator's name, and the console still shows it as locked. A rename on the phone is refused as before. After an administrator unlocks the name, the same sequence takes the phone's new name.
+- **Source:** ERROR-1104, review N1 (`docs/audit/2026-12-05-implemented-plans-review.md`), ADR-387 D5.
+- **Status:** TODO.
+
 ## 2026-12-04 — Chat bubble upgrade baseline & verification (`BUB-*`)
 
 ### BUB-PERF-01 — 2,000-message scroll frame baseline vs B1–B7 comparison (slowest phone & desktop)

@@ -285,7 +285,13 @@ class IdentityStore(private val db: ServerDatabase) {
         val serial = nextSerial(conn)
         val cert = issue(serial, invite)
         conn.update("UPDATE hub_invites SET uses = uses + 1 WHERE invite_id = ?", invite.inviteId)
-        val name = HubNames.clean(friendlyName ?: "") ?: existing?.name.orEmpty()
+        // ERROR-1104 (ADR-387 D5): a name an administrator locked is kept through re-enrolment. The client forgets its
+        // own copy of the lock when it unenrols, so it may offer a different name here; only an admin can change it.
+        val name = if (existing != null && existing.nameLockedByAdmin) {
+            existing.name
+        } else {
+            HubNames.clean(friendlyName ?: "") ?: existing?.name.orEmpty()
+        }
         conn.update(
             "INSERT INTO hub_devices(device_id, subject_public_key, serial, name, department, role, enrolled_at, cert_expiry, " +
                 "last_seen_at, status, status_changed_at, delegation_serial, invite_id) VALUES(?,?,?,?,?,?,?,?,NULL,'ACTIVE',?,?,?) " +

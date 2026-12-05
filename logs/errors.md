@@ -18661,8 +18661,17 @@ The admin-locked name is replaced while the lock flag stays 1.
 ### Source
 `docs/audit/2026-12-05-implemented-plans-review.md` N1.
 
+### Working fix
+`IdentityStore.enroll` keeps the stored name when the existing row has `name_locked_by_admin = 1`, and takes the name the client offers only when the row is unlocked. The upsert never touched the lock column, so the lock itself already survived. The directory row registered by the enrolment hook is built from the returned device record, so it gets the locked name too. Renewal was already safe: it goes through `DeviceNameService.setName(source = DEVICE)`, which refuses a locked name.
+
+### Verification
+- New test: `DeviceNameServiceTest.reEnrollingKeepsAnAdminLockedName`. An admin rename locks the name. The device is set to UNENROLLED and re-enrolls offering "My Phone". The registry and directory keep "Corp Device", and the lock remains. After an unlock, the same sequence takes "My Phone".
+- Mutation check: disabling the lock branch failed exactly that test.
+- `:server:test`: 88 suites, 782 tests, 0 failures.
+- Device check: `NAME-11`.
+
 ### Status
-OPEN — not fixed.
+RESOLVED in code (2026-12-05); device confirmation owed (`NAME-11`).
 
 ## ERROR-1105 — Hub sealing-key "same identity" check is lost on restart (review X1)
 

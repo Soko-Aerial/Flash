@@ -148,6 +148,33 @@ class DeviceNameServiceTest {
         assertEquals("My Phone", h.directory.getDepartmentMember("dev-1")!!.displayName)
     }
 
+    /**
+     * ERROR-1104 (review N1): the client forgets its copy of the lock when it unenrols, so after a local rename it
+     * re-enrols offering a different name. The registry keeps the locked name and the lock.
+     */
+    @Test
+    fun reEnrollingKeepsAnAdminLockedName() {
+        val h = Harness()
+        h.enrol("dev-1", friendlyName = "Initial")
+        assertIs<NameChangeOutcome.Changed>(h.service.setName("dev-1", "Corp Device", "boss", NameChangeSource.ADMIN))
+        assertTrue(h.identities.setStatus("dev-1", DeviceStatus.UNENROLLED, h.now))
+
+        h.enrol("dev-1", friendlyName = "My Phone")
+
+        val device = h.identities.device("dev-1")!!
+        assertEquals(DeviceStatus.ACTIVE, device.status)
+        assertEquals("Corp Device", device.name)
+        assertTrue(h.identities.isNameLocked("dev-1"))
+        assertEquals("Corp Device", h.directory.getDepartmentMember("dev-1")!!.displayName)
+
+        // Without a lock the name offered at re-enrolment is taken, as before.
+        assertTrue(h.service.unlockName("dev-1", "boss"))
+        assertTrue(h.identities.setStatus("dev-1", DeviceStatus.UNENROLLED, h.now))
+        h.enrol("dev-1", friendlyName = "My Phone")
+        assertEquals("My Phone", h.identities.device("dev-1")!!.name)
+        assertFalse(h.identities.isNameLocked("dev-1"))
+    }
+
     @Test
     fun unchangedOrNormalizationEquivalentNameIsNoOp() {
         val h = Harness()
