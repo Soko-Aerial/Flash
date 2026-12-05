@@ -9868,3 +9868,107 @@ Host tests only; none of this is device-verified. Record numbers in `logs/experi
 - **Pass:** the opened size is ≤ the requested profile size (for example 960 × 540 or smaller for MEDIUM), not 1280 × 720 or
   1920 × 1080; the picture is not stretched.
 - **Status:** TODO.
+
+## 2026-12-05 — Hub v3 "Front Page" redesign mock, owner review (`HUBV3-01..08`)
+
+Source: `docs/ui/hub-v3-redesign.md` (Status DESIGNED — awaiting owner review), mock `design/hub-v3/index.html`. A standalone
+HTML/CSS/JS design mock, **not product code, not in the Gradle build, nothing committed**. Screenshot-checked in headless Chrome
+(`design/hub-v3/shots/`, zero console errors) but not yet looked at by a person. Open `design/hub-v3/index.html` directly in Chrome or
+Edge (no server needed). The Compose port starts only after these checks pass. All **Status: TODO**.
+
+### HUBV3-01 — It resonates, and it is not the current screen
+
+- **Setup:** the mock at State = Fresh, Light, then Dark; the running app's current Hub tab (or `docs/ui/hub-workspace-renders/`) beside it.
+- **Steps:** look at the phone and the desktop frames for a minute each before clicking anything.
+- **Pass:** the owner says it no longer feels flat/generic and does not read as a restyle of the 2026-11-06 workspace (no segmented
+  tabs, no section heading + help sentence, no status chip/chevron, no cards). Record the owner's words in the Results log.
+- **Status:** TODO.
+
+### HUBV3-02 — Same app as Chats / Nearby / Transfers, inside the real shells
+
+- **Setup:** mock, both themes; the installed app on a phone and on Windows.
+- **Steps:** compare the bottom-nav capsule, the desktop rail, colours, type and avatars against the app.
+- **Pass:** Pulse teal and graphite only (no new hue), the UI-046 capsule with Hub badge, the 68dp rail with medallion and edge bar,
+  round `FlashAvatar` faces in the real palette; nothing feels like a separate product.
+- **Status:** TODO.
+
+### HUBV3-03 — Simple enough ("the hub is a simple thing")
+
+- **Steps:** on the phone frame, State = Fresh, scroll the front page once top to bottom.
+- **Pass:** the first viewport shows the organisation, the Line, search, the lead announcement and the department faces; the whole page
+  is at most one lead, one latest item, one faces row and three groups; nothing looks like a dashboard (no stat tiles, rings, counters).
+- **Status:** TODO.
+
+### HUBV3-04 — The Line tells every connection state
+
+- **Steps:** switch State through Fresh, Updating, Offline · cached, Trust needs renewal, Never synced, Removed; read the legend
+  section under the frames.
+- **Pass:** each state is distinguishable by the words alone and by the Line alone; Trust shows the sentence with a working "Why?";
+  Updating's travelling light stops with Motion = Reduced; Retry on Offline/Trust/Never plays Updating then Fresh.
+- **Status:** TODO.
+
+### HUBV3-05 — Every feature still reachable
+
+- **Steps:** on both frames click "All news · 12", a news item, "Everyone · 42", a face, the People "Departments" action and a
+  department row, "All groups · 7", the status line; switch Role = Admin.
+- **Pass:** News list, reader, People with department chips, person profile (sheet on phone, detail pane on desktop), Departments,
+  Groups (Yours/Other with Join/Request/Pending), Hub status all reachable in ≤ 2 taps from the front page; Admin shows "Share an update"
+  and the reader's More menu; owner answers open questions 3 and 4 of the design doc (desktop person tap, department page).
+- **Status:** TODO.
+
+### HUBV3-06 — Empty and terminal states
+
+- **Steps:** State = No announcements (Member, then Admin), Never synced, Removed, Not enrolled.
+- **Pass:** No announcements keeps people and groups and shows the member/poster sentence; Never synced is one calm statement with
+  Retry and a zero Hub badge; Removed shows the removal sentence and "Sign out of organisation" with a broken Line and no badge; Not
+  enrolled has Transfers instead of Hub on both navs.
+- **Status:** TODO.
+
+### HUBV3-07 — Honesty and presence rules kept
+
+- **Steps:** open Kofi (unpaired, through the server), Priya (paired, on Wi-Fi), Elin (presence withheld); open any announcement.
+- **Pass:** reach sentences match `FlashHubCopy` exactly; the unpaired footer appears only for unpaired people; Elin has no dot at all
+  (D2); the plain-text announcement notice is in the front-page footer, the News list and the reader.
+- **Status:** TODO.
+
+### HUBV3-08 — Open design questions answered
+
+- **Steps:** read "Open questions for the owner" in `docs/ui/hub-v3-redesign.md` (date eyebrow, faces source, desktop person tap,
+  department page, masthead curves — Chrome = Minimal shows the flat variant).
+- **Pass:** each question has an owner answer recorded in the design doc; the doc's status moves to APPROVED (or the rejected parts are
+  listed) before any Compose work starts.
+- **Status:** TODO.
+
+## 2026-12-05 — Hub group shown as "Unknown device" (`HGUNK-01..06`, ERROR-1103)
+
+Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.
+
+### HGUNK-01 - Which failure was it (no code change)
+- **Steps:** on the device where the group showed "Unknown device", report two things. First, whether the row is still a group (members sheet, group header) or looks like a 1:1 chat. Second, the group's exact console name (`test`, `Test`, other). If that device is the desktop, export its log.
+- **Pass:** the root cause is labelled proven: path A (title overwritten) or path B (direct row).
+- **Status:** TODO.
+
+### HGUNK-02 - Group title survives send, call and file (after fix 1)
+- **Steps:** create a console group named exactly `test` with two members; send text, place a call, send a file.
+- **Pass:** the title stays `test` on Android and desktop.
+- **Status:** TODO.
+
+### HGUNK-03 - A deleted hub group chat comes back as the group (after fix 2)
+- **Steps:** delete the hub group chat on the phone; open the group from the Hub tab; send a text.
+- **Pass:** the chat reappears as the group, the members receive the message (`group.msg.out recipients>=1`), and no direct row exists.
+- **Status:** TODO.
+
+### HGUNK-04 - Damaged rows are repaired by sync (after fix 3)
+- **Steps:** install over a build that has a damaged row, then sync.
+- **Pass:** the row is the named group again, with its history.
+- **Status:** TODO.
+
+### HGUNK-05 - No roster offer dropped at cold start (after the startup-race fix)
+- **Steps:** cold-start the phone with a colleague's session coming up at once.
+- **Pass:** no `org.roster.offer.drop reason=not_org_peer` line, or a later adoption.
+- **Status:** TODO.
+
+### HGUNK-06 - A console rename reaches both hosts
+- **Steps:** rename the group in the console.
+- **Pass:** both hosts show the new name after the next sync.
+- **Status:** TODO.

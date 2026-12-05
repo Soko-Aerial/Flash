@@ -1,5 +1,15 @@
 # Progress Log
 
+## Reviews, hub-group "Unknown device" investigation, Hub v3 mock (docs + one call fix) - 2026-12-05
+
+- **Worked on:** owner asked for three background agents: a code review of the plans implemented this week, an investigation of a log where "a hub group became unknown device", and a Hub screen redesign not based on the current design.
+- **Results:**
+  - Review: `docs/audit/2026-12-05-implemented-plans-review.md` found 0 P0, 3 P1, 19 P2 and 23 P3. The three P1s were re-checked in the code by the main session and recorded as ERROR-1104 (re-enrolment overwrites an admin-locked name), ERROR-1105 (the sealing-key "same identity" check is lost on restart) and ERROR-1106 (link confirmation can show the wrong host). All three are OPEN and not fixed.
+  - Investigation: `docs/audit/2026-12-05-hub-group-unknown-device.md` gives a LIKELY root cause. `touchConversationInTransaction` rewrites a group title equal to its id (console slug `test`) to "Unknown device". Recorded as ERROR-1103, OPEN; device checks `HGUNK-01..06`; fixes not written.
+  - Hub v3 mock: `design/hub-v3/` ("Front Page" recommended; two alternatives) and `docs/ui/hub-v3-redesign.md`, DESIGNED and awaiting owner review; checks `HUBV3-01..08`. No Compose code changed. Screenshots are regenerated with `node design/hub-v3/shots.mjs` and are not committed.
+- **Fixed:** ERROR-1107 (review finding on ADR-390). `FlashCallSession.tuneVideoSender` now re-applies the voice-priority rung and the load step-down after a camera restart or the end of a share. Verification: `:core:calling:jvmTest` 307 and `:core:calling:testAndroidHostTest` 437 passed, 0 failures.
+- **Next AI:** owner decisions on the Hub v3 questions (`docs/ui/hub-v3-redesign.md`) and on fixing ERROR-1103..1106. ERROR-1103 fix 1 is small (keep group titles in `touchConversationInTransaction`).
+
 ## Call video CPU: hardware H.264 between phones, desktop 540p, load governor, renderer (ADR-390, host-verified) - 2026-12-05
 
 - **Worked on:** owner request "do the webrtc optimizations for windows and android and also find other optimizations like actual hardware", implementing `docs/audit/2026-12-04-webrtc-video-call-cpu-review.md` §3. A research pass checked desktop hardware encoding (results in `docs/plans/CALL-HARDWARE-VIDEO.md`).

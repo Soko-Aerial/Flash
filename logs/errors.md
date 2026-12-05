@@ -18606,3 +18606,112 @@ Host only: `FlashCustomizationSettingsTest` (minimum math) and `DesktopCustomiza
 
 ### Status
 OPEN (fixed in code; closes when `CUST-01` passes on a 150 % display)
+
+## ERROR-1103 — A hub group's chat title becomes "Unknown device"
+
+### Date
+2026-12-05
+
+### Area
+Messaging / hub-linked groups / conversation titles
+
+### Symptoms
+The owner reported "a hub group became unknown device". The log from the enrolled Android phone `adb2d87d` (2.3.2, 12-01 17:43 to 12-05 09:42 UTC) shows the owner had group `test` open 42 s before the export. The log does not contain the moment of the rename: no probe records title changes, and the export prints no group titles.
+
+### Root cause (LIKELY: the code path is certain, the log neither shows nor contradicts it)
+`RealFlashChatRepository.touchConversationInTransaction` (`core/messaging/.../RealFlashChatRepository.kt`, ~7957) never checks `isGroup`. When the stored title equals the conversation id, it writes `UNKNOWN_DEVICE_TITLE` (ADR-353 behaviour, `af1e42e7`, in v2.3.2). Paths that go through it:
+- group text send;
+- the group call log row;
+- group media and file rows;
+- hub group file tickets.
+
+The admin console derives a group id by slugifying the name (`organization.js`, `format.js`), so a group named `test` has id `test`. Its title then equals its id, and the first send, call or file renames it. A second likely path is that a hub group with no local row (deleted chat, or the roster dropped while the hub link stayed) is recreated as a direct (`isGroup=false`) "Unknown device" row. `projectHubRosters` only inserts missing rows, so it never repairs one.
+
+Investigation, evidence and the edge-case table: `docs/audit/2026-12-05-hub-group-unknown-device.md`.
+
+### Side finding (PROVEN from the log)
+17 `org.roster.offer.drop reason=not_org_peer` lines appear 1.5–16 s after process start, before `org.lease.state VALID`. Roster offers from colleagues are refused until the org directory loads. This delays delivery; it does not cause the rename.
+
+### Proposed fix (not applied)
+1. Group rows keep their title in `touchConversationInTransaction`, and `upsertDirectConversation` is a no-op on a group row.
+2. No direct row is ever created for a known hub group id.
+3. `projectHubRosters` repairs damaged rows and applies hub-side renames.
+
+### Status
+OPEN — confirm with `HGUNK-01`; fixes not written yet.
+
+## ERROR-1104 — Re-enrolling overwrites an admin-locked device name (review N1)
+
+### Date
+2026-12-05
+
+### Area
+Hub server / name change (ADR-387 D5)
+
+### Root cause (traced in code, not reproduced)
+`IdentityStore.enroll` (`server/.../identity/IdentityStore.kt` ~288-298) takes the name from the client (`HubNames.clean(friendlyName) ?: existing.name`). Its upsert writes `name = excluded.name` without checking `name_locked_by_admin`, and `EnterpriseHub.unenrol()` clears the client's local lock. The failure sequence:
+1. A user unenrols.
+2. They rename the device locally.
+3. They re-enrol with an invite.
+
+The admin-locked name is replaced while the lock flag stays 1.
+
+### Source
+`docs/audit/2026-12-05-implemented-plans-review.md` N1.
+
+### Status
+OPEN — not fixed.
+
+## ERROR-1105 — Hub sealing-key "same identity" check is lost on restart (review X1)
+
+### Date
+2026-12-05
+
+### Area
+Messaging / hub sealing key rotation (ADR-386 D3.3)
+
+### Root cause (traced in code, not reproduced)
+`DirectoryHubSealing` keeps `pinnedIdentityFingerprints` in memory only (`core/messaging/.../hub/DirectoryHubSealing.kt` ~71). After a restart, `oldBindingVerified` is true because the recorded fingerprint is null (~118-120). A hub that signs a new identity statement plus a new sealing key for an unpaired colleague is then auto-accepted with no KEY_CHANGED prompt. Before a restart the same swap is blocked. `HubSealingPins` persists only the sealing-key fingerprint.
+
+### Source
+`docs/audit/2026-12-05-implemented-plans-review.md` X1.
+
+### Status
+OPEN — not fixed.
+
+## ERROR-1106 — Link confirmation can name the wrong host (review B-F1)
+
+### Date
+2026-12-05
+
+### Area
+Chat UI / confirmed links (ADR-388 B6)
+
+### Root cause (traced in code, not reproduced)
+`FlashLinkConfirmMath.extractHostOrTarget` (`ui/chat/.../FlashLinkConfirmMath.kt` ~87-105) takes the host as the text after the last `@` and ignores `\`. The linkify pattern (`FlashLinkify.kt` ~52) accepts `\` inside links. For `https://evil.com\@google.com`, the dialog shows "Host: google.com", but Android opens evil.com. The IDN check also runs on the wrong host.
+
+### Source
+`docs/audit/2026-12-05-implemented-plans-review.md` B-F1.
+
+### Status
+OPEN — not fixed.
+
+## ERROR-1107 — A camera restart or the end of a share undid the call's video step-down (review, ADR-390)
+
+### Date
+2026-12-05
+
+### Area
+Calls / 1:1 video sender tuning
+
+### Root cause
+`FlashCallSession.tuneVideoSender` resets the sender to the full profile (scale 1.0, full frame rate). It runs when the camera is restarted or re-added and when a share ends. The voice-priority rung and the `CallLoadGovernor` step therefore lapsed until their next change.
+
+### Working fix
+After a successful retune, `applyVideoConcession(concession)` is re-applied when either the concession or the load step is not at its default.
+
+### Verification
+Host suites `:core:calling:jvmTest` and `:core:calling:testAndroidHostTest` (see `logs/progress.md`). Not unit-tested directly, because the sender tuning is native. The device check is `CALLHW-03` step: "restart the camera while stepped down".
+
+### Status
+OPEN until `CALLHW-03`.
