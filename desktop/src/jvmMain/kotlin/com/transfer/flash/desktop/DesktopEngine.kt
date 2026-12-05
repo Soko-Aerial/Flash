@@ -2226,6 +2226,12 @@ public class DesktopEngine(
             prioritiseVoice = { _settings.value.prioritiseVoiceQuality },
             smallerVideoForMany = { _settings.value.smallerVideoForMany },
             performanceMode = { _settings.value.performanceMode ?: FlashPerformanceMode.HIGH },
+            // Audit 2026-12-04 §3 item 1: webrtc-java 0.19.0 encodes VP8 in software only, so an
+            // unpinned desktop sends the MEDIUM camera (540p24, ~55 % fewer pixels/s than 720p30).
+            // A tier the user pinned keeps its own profile.
+            callVideoProfile = { desktopCallVideoProfile(_settings.value.performanceMode) },
+            // ADR-390: no hardware codecs in webrtc-java 0.19.0; hwv1 is not advertised.
+            localHardwareVideo = false,
             peerNameResolver = peerNames::nameOf,
             // G2: Ethernet or the Wi-Fi band, cached (netsh is a process spawn) and never blocking.
             networkBand = DesktopNetworkBand(scope).also { it.start() }::current,
@@ -3324,3 +3330,10 @@ internal object DesktopTransferSources {
         FileSystem.SYSTEM.openSourceAt(resolve(uriString).absolutePath.toPath(), byteOffset)
     }.getOrNull()
 }
+
+/**
+ * The camera profile for a desktop 1:1 call (audit 2026-12-04 §3 item 1): the pinned tier's, or
+ * MEDIUM when no tier is pinned, because webrtc-java 0.19.0 has no hardware video encoder.
+ */
+internal fun desktopCallVideoProfile(pinned: FlashPerformanceMode?): com.transfer.flash.core.common.perf.FlashVideoProfile =
+    pinned?.video ?: FlashPerformanceMode.MEDIUM.video

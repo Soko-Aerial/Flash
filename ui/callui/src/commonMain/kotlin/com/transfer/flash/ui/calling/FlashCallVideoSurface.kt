@@ -64,10 +64,28 @@ internal fun mainVideoTrack(
     swapped: Boolean,
     localTrack: VideoStreamTrack?,
     remoteTrack: VideoStreamTrack?,
+    localCameraOff: Boolean = false,
 ): VideoStreamTrack? = when {
     !remoteShown -> null
-    swapped -> localTrack
+    swapped -> localTrack.takeUnless { localCameraOff }
     else -> remoteTrack
+}
+
+/**
+ * The track the small preview tile is bound to (audit 2026-12-04 §3 item 6). The preview shows the
+ * other picture when the two are swapped; otherwise it shows this camera, and **nothing** while the
+ * camera is off — the desktop sink would otherwise keep converting the disabled track's black
+ * frames 30 times a second into a tile the user reads as "off".
+ */
+internal fun pipVideoTrack(
+    swapped: Boolean,
+    localCameraOff: Boolean,
+    localTrack: VideoStreamTrack?,
+    remoteTrack: VideoStreamTrack?,
+): VideoStreamTrack? = when {
+    swapped -> remoteTrack
+    localCameraOff -> null
+    else -> localTrack
 }
 
 /**

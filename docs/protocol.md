@@ -362,6 +362,7 @@ FLASH_WS_HELLO version=2 deviceId=<id> name=<name> ping=<ms> [gv=<level>] [caps=
   - `sw1`: Group swarm wire v1 support (`FSW1` binary frames).
   - `gs1`: Group secret / invite membership support.
   - `cv1`: can take a camera added to a 1:1 call mid-call (`Status` `vu`, an offer that adds an `m=video` section) (ADR-078).
+  - `hwv1`: this device's WebRTC stack has hardware H.264 (Android MediaCodec). A 1:1 or group call leg between two devices that both advertised it offers H.264 first (packetization-mode=1) and keeps VP8 as fallback; every other leg is VP8-only (ADR-390). The desktop does not advertise it.
   - `pr1`: pairing revocation notice (`FLASH_PAIR t=revoke`, ADR-351); older peers ignore the frame.
 - **Session lifetime:** Features apply to new sessions. Connected sessions retain the features negotiated during handshake until reconnected. Unknown tokens are ignored.
 

@@ -36,6 +36,7 @@ import com.transfer.flash.core.common.logging.FlashLog
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.common.perf.FlashTransportProfile
 import com.transfer.flash.core.common.perf.FlashVideoProfile
+import com.transfer.flash.core.common.perf.ThermalGovernor
 import com.transfer.flash.core.common.time.SystemTimeSource
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -107,6 +108,17 @@ public class FlashCallSession(
      * caller that does not tier behaves as it did before.
      */
     private val performanceMode: () -> FlashPerformanceMode = { FlashPerformanceMode.HIGH },
+    /**
+     * The camera profile for this call. Defaults to the tier's; the desktop passes a lower one when
+     * no tier is pinned, because its WebRTC build has no hardware video encoder
+     * (`docs/audit/2026-12-04-webrtc-video-call-cpu-review.md` §3 item 1).
+     */
+    private val videoProfile: () -> FlashVideoProfile = { performanceMode().video },
+    /**
+     * Whether this call may negotiate hardware video codecs (H.264 first) instead of VP8 only: true
+     * only when both devices advertised [FEATURE_HW_VIDEO] (see [CallSdp.applyCodecPolicy]).
+     */
+    private val hardwareVideoCodecs: () -> Boolean = { false },
     /**
      * Ring timeout for outgoing calls (ms) — auto NO_ANSWER hangup.
      *
@@ -302,6 +314,18 @@ public class FlashCallSession(
     /** The governor's rung last applied, so a peer's data saver can re-apply it without waiting for the next verdict. */
     @Volatile
     private var concession: VideoConcession = VideoConcession.FULL
+
+    /** The last "stats flow" state logged (null: none yet) and when, in report microseconds. */
+    private var lastStatsFlowing: Boolean? = null
+    private var lastStatsFlowLogUs: Long = 0L
+
+    /** Device-load step-down (CPU and heat), combined with [concession]. Media thread only. */
+    private val loadGovernor = CallLoadGovernor()
+
+    @Volatile
+    private var loadStep: LoadStep = LoadStep.NONE
+    private var lastCpuNanos: Long? = null
+    private var lastCpuAtMs: Long = 0L
 
     /** What the other end's controls say (ADR-067): mic, camera, hand, data saver, reactions. */
     private val statusBook = CallStatusBook()
@@ -634,7 +658,7 @@ public class FlashCallSession(
             onMediaThread {
                 if (ended) return@onMediaThread false
                 val sender = videoSender ?: return@onMediaThread false
-                val profile = performanceMode().video
+                val profile = videoProfile()
                 try {
                     val temporary = MediaDevices.getUserMedia {
                         video {
@@ -1019,7 +1043,7 @@ public class FlashCallSession(
                 val pc = peerConnection
                 val stream = localStream
                 if (ended || pc == null || stream == null || _localVideoStreamTrack.value != null) return@onMediaThread false
-                val profile = performanceMode().video
+                val profile = videoProfile()
                 try {
                     val temporary = MediaDevices.getUserMedia {
                         video {
@@ -1343,7 +1367,7 @@ public class FlashCallSession(
         desc: SessionDescription,
     ): SessionDescription {
         val tunedSdp = runCatching { CallSdp.tuneLocal(desc.sdp, performanceMode()) }.getOrNull()
-        val sdpWithCodecs = CallSdp.enforceVp8Only(tunedSdp ?: desc.sdp)
+        val sdpWithCodecs = CallSdp.applyCodecPolicy(tunedSdp ?: desc.sdp, hardwareVideoCodecs())
         val finalDesc = if (sdpWithCodecs != desc.sdp) SessionDescription(desc.type, sdpWithCodecs) else desc
         try {
             pc.setLocalDescription(finalDesc)
@@ -1354,7 +1378,7 @@ public class FlashCallSession(
         } catch (t: Throwable) {
             FlashLog.w("CALL", "tuned local SDP rejected, using original: ${t.message}")
         }
-        val fallbackDesc = SessionDescription(desc.type, CallSdp.enforceVp8Only(desc.sdp))
+        val fallbackDesc = SessionDescription(desc.type, CallSdp.applyCodecPolicy(desc.sdp, hardwareVideoCodecs()))
         logSdp("local ${desc.type}", fallbackDesc.sdp)
         pc.setLocalDescription(fallbackDesc)
         return fallbackDesc
@@ -1378,7 +1402,7 @@ public class FlashCallSession(
         sdp: String,
     ) {
         val tuned = runCatching { CallSdp.tuneRemote(sdp, performanceMode()) }.getOrNull()
-        val sdpWithCodecs = CallSdp.enforceVp8Only(tuned ?: sdp)
+        val sdpWithCodecs = CallSdp.applyCodecPolicy(tuned ?: sdp, hardwareVideoCodecs())
         try {
             pc.setRemoteDescription(SessionDescription(type, sdpWithCodecs))
             logSdp("remote $type (tuned)", sdpWithCodecs)
@@ -1388,7 +1412,7 @@ public class FlashCallSession(
         } catch (t: Throwable) {
             FlashLog.w("CALL", "tuned remote SDP rejected, using original: ${t.message}")
         }
-        val fallbackSdp = CallSdp.enforceVp8Only(sdp)
+        val fallbackSdp = CallSdp.applyCodecPolicy(sdp, hardwareVideoCodecs())
         logSdp("remote $type", fallbackSdp)
         pc.setRemoteDescription(SessionDescription(type, fallbackSdp))
     }
@@ -1489,7 +1513,7 @@ public class FlashCallSession(
      */
     private suspend fun startMedia(audioOnly: Boolean = false): FlashCallEndReason? {
         if (peerConnection != null) return null
-        val videoProfile = performanceMode().video
+        val videoProfile = videoProfile()
         // Pinned: factory init, ADM device select, PeerConnection(), addTrack and the sender
         // tuning all touch native audio from here. Lifecycle-locked against teardown (see
         // mediaLifecycleMutex): the ended-path unwind uses the Locked variant (no re-lock).
@@ -1667,7 +1691,7 @@ public class FlashCallSession(
      * bitrate, not the call.
      */
     private fun tuneVideoSender(sender: RtpSender) {
-        val profile = performanceMode().video
+        val profile = videoProfile()
         try {
             val voiceFirst = prioritiseVoice()
             val applied = sender.applyVideoTuning(
@@ -2141,6 +2165,7 @@ public class FlashCallSession(
                     _stats.value = sample
                     applyVoicePriority(sample)
                 }
+                applyLoadGovernor()
                 delay(intervalMs)
             }
         }
@@ -2171,6 +2196,32 @@ public class FlashCallSession(
     }
 
     /**
+     * The device side of the step-down (audit 2026-12-04 §3 item 2): sustained CPU or heat lowers the
+     * camera's resolution and frame rate even on a clean network, where [applyVoicePriority] sees
+     * nothing wrong. A screen share keeps its own ladder ([tuneShareSender]).
+     */
+    private fun applyLoadGovernor() {
+        if (!videoActive) return
+        val now = SystemTimeSource.nowMs()
+        val cpuPercent = processCpuTimeNanos()?.let { cpu ->
+            val previous = lastCpuNanos
+            val elapsedMs = now - lastCpuAtMs
+            lastCpuNanos = cpu
+            lastCpuAtMs = now
+            if (previous == null || elapsedMs <= 0L) {
+                null
+            } else {
+                (cpu - previous).coerceAtLeast(0L) / 1_000_000.0 * 100.0 / (elapsedMs * availableCores())
+            }
+        }
+        val thermal = ThermalGovernor.get().status
+        val next = loadGovernor.onSample(now, cpuPercent, thermal) ?: return
+        loadStep = next
+        FlashLog.i("CALL", "load governor: video → $next cpu=${cpuPercent?.toInt()}% thermal=$thermal")
+        applyVideoConcession(concession)
+    }
+
+    /**
      * Pushes one rung of the [VideoConcession] ladder into the live video sender.
      *
      * Pausing is `encoding.active = false`, NOT [toggleCamera]. Toggling the camera would flip
@@ -2192,23 +2243,27 @@ public class FlashCallSession(
         }
         // Scale the TIER's ceiling, not a constant: a concession is a fraction of what this device
         // was ever going to send, so on LOW the ladder walks down from 350 kbit/s, not 2.5 Mbit/s.
-        val profile = performanceMode().video
+        val profile = videoProfile()
+        val load = loadStep
         val ceiling = (profile.maxBitrateKbps * BPS_PER_KBPS * level.bitrateScale).toInt()
         val floor = profile.minBitrateKbps * BPS_PER_KBPS
         try {
             val applied = sender.applyVideoTuning(
                 VideoSendTuning(
                     maxBitrateBps = ceiling,
-                    minBitrateBps = if (level.holdsBitrateFloor) floor else null,
-                    scaleResolutionDownBy = level.scaleResolutionDownBy,
+                    // A load step-down lowers the pixel rate; the floor would then force wasted bits.
+                    minBitrateBps = if (level.holdsBitrateFloor && load == LoadStep.NONE) floor else null,
+                    // Always explicit, so stepping back up restores the tier's rate on both backends.
+                    maxFramerate = CallLoadGovernor.combinedFramerate(profile.captureFps, load).toDouble(),
+                    scaleResolutionDownBy = CallLoadGovernor.combinedScale(level, load),
                     // A peer on data saver (ADR-067) wants no video from us whatever the governor says.
                     active = level.videoActive && statusBook.wantsVideo(peerId),
                 ),
             )
             FlashLog.i(
                 "CALL",
-                "voice priority: video → $level applied=$applied max=${ceiling / 1000}kbps " +
-                    "scaleDown=${level.scaleResolutionDownBy} active=${level.videoActive && statusBook.wantsVideo(peerId)}",
+                "voice priority: video → $level load=$load applied=$applied max=${ceiling / 1000}kbps " +
+                    "scaleDown=${CallLoadGovernor.combinedScale(level, load)} active=${level.videoActive && statusBook.wantsVideo(peerId)}",
             )
         } catch (t: Throwable) {
             FlashLog.w("CALL", "video concession $level failed: ${t.message}")
@@ -2296,16 +2351,21 @@ public class FlashCallSession(
         // (wrong device selected — the native index-0 fallback — or OS-muted).
         val audioEnergy = audioSource?.members?.num("totalAudioEnergy")?.toLong() ?: 0L
         val audioDurationS = audioSource?.members?.num("totalSamplesDuration") ?: 0.0
-        if (bytesIn != lastBytesReceived || bytesOut != lastBytesSent ||
+        val flowing = bytesIn != lastBytesReceived || bytesOut != lastBytesSent ||
             audioEnergy != lastAudioEnergy || audioDurationS != lastAudioDurationS
-        ) {
+        val nowUs = report.timestampUs
+        // Audit 2026-12-04 §3 item 7: this line was written every tick of every live call. It is
+        // now written when the flow starts or stops, and every [STATS_FLOW_LOG_PERIOD_US] while it
+        // flows, so the witness still shows a stall without a line per second for the whole call.
+        if (flowing != lastStatsFlowing || (flowing && nowUs - lastStatsFlowLogUs >= STATS_FLOW_LOG_PERIOD_US)) {
             FlashLog.i(
                 "CALL",
-                "stats flow bytesIn=$bytesIn bytesOut=$bytesOut audioLevel=$audioLevel " +
-                    "audioEnergy=$audioEnergy audioDurationS=$audioDurationS",
+                "stats flow ${if (flowing) "moving" else "stopped"} bytesIn=$bytesIn bytesOut=$bytesOut " +
+                    "audioLevel=$audioLevel audioEnergy=$audioEnergy audioDurationS=$audioDurationS",
             )
+            lastStatsFlowing = flowing
+            lastStatsFlowLogUs = nowUs
         }
-        val nowUs = report.timestampUs
         val elapsedUs = if (lastStatsAtUs > 0L) nowUs - lastStatsAtUs else 0L
         val inboundKbps = kbps(bytesIn - lastBytesReceived, elapsedUs)
         val outboundKbps = kbps(bytesOut - lastBytesSent, elapsedUs)
@@ -2524,6 +2584,9 @@ public class FlashCallSession(
     }
 
     private companion object {
+        /** How often a flowing call writes its "stats flow" line. */
+        private const val STATS_FLOW_LOG_PERIOD_US: Long = 10_000_000L
+
         /**
          * Cap on [deferredFrames]. A peer trickles a handful of host candidates on a LAN;
          * anything past this is a flood, not a race, and must not grow without bound.

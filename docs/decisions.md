@@ -9052,3 +9052,54 @@ No physical Android phone (`adb devices -l` empty) or `ffmpeg` binary is availab
 - **Proceed immediately to `M2` without physical captures:** Rejected (`PARITY-OVF-SIGNOFF` gate).
 
 Device/host checks owed (`TODO` in `docs/testing/TEST-BACKLOG.md`): `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF`.
+
+## ADR-390 — Call video CPU: hardware H.264 between phones (`hwv1`), desktop MEDIUM camera, 1:1 load governor (2026-12-05)
+
+### Status
+ACCEPTED in code (owner request 2026-12-05: "do the webrtc optimizations for windows and android and also find other
+optimizations like actual hardware"). Host-tested only; nothing here is device-verified (`CALLHW-01..06`).
+
+### Context
+`docs/audit/2026-12-04-webrtc-video-call-cpu-review.md` found that every call leg is forced to VP8 (`CallSdp.enforceVp8Only`,
+the desktop black-video fix), so Android phones encode VP8 in software even when MediaCodec has an H.264 block; that the desktop
+(webrtc-java 0.19.0, software codecs only) sends the HIGH camera when no tier is pinned; that only the network drives the 1:1
+step-down, so a busy or hot device on a clean LAN stays at full resolution; that the desktop renderer converts frames for tiles
+with no size and redraws the whole window 30 times a second for the preview; and that the preview stays bound while the
+camera is off.
+
+### Decision
+1. **`hwv1` HELLO token (`FEATURE_HW_VIDEO`).** Android advertises it (`DiscoveryEngineHolder.localFeatures`); the desktop does
+   not. `CallCoordinator(localHardwareVideo = …)` decides per leg: `hardwareVideoFor(peer) = localHardwareVideo && hwv1 ∈ peer
+   features`. `CallSdp.applyCodecPolicy(sdp, hardware)` is `enforceVp8Only` when false (unchanged desktop path) and
+   `preferH264` when true: H.264 payload types move to the front of `m=video` (packetization-mode=1 first) and **nothing is
+   removed**, so offer/answer still lands on VP8 when one phone has no H.264 encoder. Group calls apply it per leg (each leg is
+   its own peer connection). The library facade `Flash.kt` has no calling and does not advertise it.
+2. **Desktop camera MEDIUM when no tier is pinned** (`desktopCallVideoProfile`, `CallCoordinator(callVideoProfile = …)`,
+   `FlashCallSession(videoProfile = …)`): 960 × 540 @ 24 instead of 1920 × 1080 @ 30. A pinned tier keeps its own profile. Audio
+   and every other tier knob still follow `performanceMode`.
+3. **1:1 load governor** (`CallLoadGovernor`): process CPU (share of all cores) ≥ 35 % for 8 s steps down one rung
+   (NONE → LIGHT 1.5×/20 fps → HEAVY 2×/15 fps); ≤ 18 % for 30 s steps up one; MODERATE heat is a LIGHT floor and SEVERE+ a
+   HEAVY floor at once. Combined with the network concession by the stricter value; the bitrate floor is dropped while a load
+   rung is active; `maxFramerate` is now always sent explicitly so stepping up restores the tier rate on both backends. The
+   thresholds are provisional like `CallHealthMonitor`'s (owed: `CALLHW-03`).
+4. **Desktop renderer**: a surface with no size converts nothing; a small tile (longest side ≤ 480 px: the preview, strip
+   thumbnails) draws at most 15 fps (camera send rate unchanged); no per-frame `Pair`. The preview is unbound while the local
+   camera is off (`pipVideoTrack`), and a swapped main tile showing the off camera is unbound too.
+5. **Android capture size** (fork `CaptureSizeChoice`): the largest camera mode within the request, requested shape first;
+   `getClosestSupportedSize` only when nothing fits, so a 540p call no longer opens 720p/1080p.
+6. **"stats flow" log**: on start/stop of the flow and every 10 s while flowing, instead of every tick.
+
+### Alternatives considered
+- **Drop `enforceVp8Only` everywhere:** rejected — the desktop's black video (NullVideoDecoder) is not re-tested on 0.19.0.
+- **A "VP8-only" token from the desktop instead of `hwv1` from Android:** rejected — an older Android build without the token
+  would then be offered H.264 by a new phone with nothing proving the old build handles it; opt-in by the capable side is safe.
+- **Remove VP8 from Android-to-Android offers:** rejected — a phone without an H.264 encoder would then have no video.
+- **Hardware encode on the desktop now:** deferred — webrtc-java 0.19.0 has no encoder-factory hook (verified with `javap`).
+  0.20.0+ (current 1.0.2, Maven Central) adds `HardwareVideoEncoderFactory` (NVENC, Media Foundation H.264) through
+  `PeerConnectionFactory.builder()`. That is an upgrade of the vendored fork with API changes, a TLS-roots change in 1.0.2 and
+  device checks; recorded as the next step in `docs/plans/CALL-HARDWARE-VIDEO.md`. A home-made Media Foundation MFT encoder
+  through JNA was rejected (weeks of D3D11/NV12/rate-control work that the upgrade provides).
+
+### Revisit when
+`CALLHW-01..06` report (H.264 negotiated between two phones, CPU before/after, governor thresholds), or when the webrtc-java
+upgrade lands (then the desktop can advertise `hwv1` and `enforceVp8Only` can be retired per leg).

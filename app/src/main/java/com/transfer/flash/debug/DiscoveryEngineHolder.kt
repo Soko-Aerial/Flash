@@ -94,6 +94,7 @@ import com.transfer.flash.core.calling.CallIceResolution
 import com.transfer.flash.core.calling.CallIceServerSpec
 import com.transfer.flash.core.calling.CallMediaPathPolicy
 import com.transfer.flash.core.calling.CallRouteCapabilities
+import com.transfer.flash.core.calling.FEATURE_HW_VIDEO
 import com.transfer.flash.core.calling.FEATURE_VIDEO_UPGRADE
 import com.transfer.flash.core.calling.FlashCalling
 import com.transfer.flash.core.calling.FlashWebRtcEngine
@@ -1094,9 +1095,9 @@ object DiscoveryEngineHolder {
             transportProfile = { connectionPolicy().transport },
             localFeatures = {
             if (swarmBinding != null) {
-                setOf("sw1", "gs1", "hrs1", FEATURE_VIDEO_UPGRADE, "pr1", HubRevocationGossip.FEATURE)
+                setOf("sw1", "gs1", "hrs1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
             } else {
-                setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, "pr1", HubRevocationGossip.FEATURE)
+                setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
             }
         },
         )
@@ -2218,6 +2219,9 @@ object DiscoveryEngineHolder {
             reachPeer = { peerId -> autoConnector?.ensureSession(peerId, AutoConnector.CALL_DIAL_BUDGET_MS) ?: false },
             // ADR-078: "Turn on camera" is offered only to a peer whose HELLO advertised cv1.
             peerFeatures = { peerId -> networkImpl.activeSessions.value[FlashDeviceId(peerId)]?.peer?.features.orEmpty() },
+            // ADR-390: MediaCodec H.264 (DefaultVideoEncoderFactory) is preferred on a leg whose peer
+            // advertised hwv1 too; the desktop never does, so its legs stay VP8-only.
+            localHardwareVideo = true,
             // Read per sample, not captured once: flipping the switch mid-call has to take effect
             // on that call, not the next one.
             prioritiseVoice = { prioritiseVoiceQuality },

@@ -65,6 +65,12 @@ import kotlin.math.roundToInt
  * picture and the box have the same orientation, and otherwise shows the whole picture (a
  * portrait phone in a landscape window is complete, with bars at the sides).
  *
+ * **Audit 2026-12-04 §3 item 4.** A surface with no size yet (or laid out at zero) converts
+ * nothing, and a small tile (the 120 × 160 dp preview, a strip thumbnail: longest side up to
+ * [SMALL_TILE_MAX_PX]) converts at most [SMALL_TILE_FPS] frames a second. Compose Desktop repaints
+ * the whole window for every frame a surface publishes, so a 30 Hz preview cost 30 full-window
+ * redraws a second on its own. The camera still sends at its full rate; only the drawing slows.
+ *
  * Every [STATS_PERIOD_MS] a surface that received frames logs one `CALL_RENDER` line (frames
  * in, drawn, dropped, source and output size, average conversion time) for device-test runs.
  */
@@ -83,6 +89,7 @@ internal actual fun FlashCallVideoSurface(
 
     SideEffect {
         holder.fillWhenMatching = fit == CallVideoFit.Balanced
+        holder.capSmallTiles = true
         // UI-050h: a magnified picture needs a bigger conversion, or zooming in would only enlarge a tile-sized image.
         holder.zoomFactor = if (zoom.isFinite() && zoom > 0f) zoom else 1f
     }
@@ -170,7 +177,12 @@ internal class ConvertedFrame(val image: SkiaImage, val rotation: Int)
  * Threads: [onVideoFrame] runs on WebRTC's decode (or capture) thread; [frameForDraw],
  * [bind] and [release] on the UI thread. The two frame slots are guarded by `this`.
  */
-internal class DesktopVideoSink : VideoTrackSink {
+internal class DesktopVideoSink(
+    private val nanoTime: () -> Long = System::nanoTime,
+) : VideoTrackSink {
+
+    /** Audit 2026-12-04 §3 item 4: draw a small tile at [SMALL_TILE_FPS] at most. The composable turns it on. */
+    @Volatile var capSmallTiles: Boolean = false
 
     /** Bumped for every frame ready to draw. */
     val frameTick = mutableLongStateOf(0L)
@@ -202,6 +214,7 @@ internal class DesktopVideoSink : VideoTrackSink {
     @Volatile private var framesDrawn = 0
     private var lastSource = ""
     private var lastOutput = ""
+    private var lastConvertedAt = 0L
 
     fun setTargetSize(width: Int, height: Int) {
         targetW = width
@@ -275,19 +288,27 @@ internal class DesktopVideoSink : VideoTrackSink {
         val width = buffer.width
         val height = buffer.height
         if (width <= 0 || height <= 0) return
-        val now = System.nanoTime()
+        val now = nanoTime()
         if (statsSince == 0L) statsSince = now
         framesIn++
+        val tw = targetW
+        val th = targetH
         val busy = synchronized(this) { released || pending != null }
-        if (busy) {
-            // The screen hasn't drawn the previous frame yet (or the tile is off screen):
-            // skip this one before paying for its conversion.
+        val tooSoon = capSmallTiles && smallTile(tw, th) && lastConvertedAt != 0L &&
+            now - lastConvertedAt < SMALL_TILE_INTERVAL_NS
+        if (busy || tw <= 0 || th <= 0 || tooSoon) {
+            // The screen hasn't drawn the previous frame yet, the tile has no size (not laid out,
+            // or zero), or a small tile already drew a frame this period: skip this one before
+            // paying for its conversion.
             framesDropped++
             logStatsIfDue(now)
             return
         }
+        lastConvertedAt = now
         val rotation = (frame.rotation % 360 + 360) % 360
-        val (outW, outH) = outputSize(width, height, rotation)
+        val packed = outputSize(width, height, rotation, tw, th)
+        val outW = (packed ushr 32).toInt()
+        val outH = packed.toInt()
         val scaled = if (outW < width || outH < height) {
             runCatching { buffer.cropAndScale(0, 0, width, height, outW, outH) }
                 .onFailure { FlashLog.w(TAG, "cropAndScale failed: ${it.message}") }
@@ -319,7 +340,7 @@ internal class DesktopVideoSink : VideoTrackSink {
             }
             stale?.close()
             framesConverted++
-            convertNanos += System.nanoTime() - now
+            convertNanos += nanoTime() - now
             val src = "${width}x$height"
             val out = "${w}x$h"
             if (src != lastSource || out != lastOutput) {
@@ -341,10 +362,8 @@ internal class DesktopVideoSink : VideoTrackSink {
      * picture and the current fit), never larger than the frame, rounded to even numbers for
      * the I420 scaler. The full frame when the tile size isn't known yet or is close enough.
      */
-    private fun outputSize(width: Int, height: Int, rotation: Int): Pair<Int, Int> {
-        val tw = targetW
-        val th = targetH
-        if (tw <= 0 || th <= 0) return width to height
+    private fun outputSize(width: Int, height: Int, rotation: Int, tw: Int, th: Int): Long {
+        if (tw <= 0 || th <= 0) return pack(width, height)
         val rotated = rotation == 90 || rotation == 270
         val effW = if (rotated) height else width
         val effH = if (rotated) width else height
@@ -355,11 +374,14 @@ internal class DesktopVideoSink : VideoTrackSink {
         val zoomFactorNow = zoomFactor
         val zoom = if (zoomFactorNow.isFinite() && zoomFactorNow > 0f) zoomFactorNow else 1f
         val scale = (if (fill) maxOf(sx, sy) else minOf(sx, sy)) * zoom
-        if (!scale.isFinite() || scale >= DOWNSCALE_THRESHOLD) return width to height
+        if (!scale.isFinite() || scale >= DOWNSCALE_THRESHOLD) return pack(width, height)
         val w = even((width * scale).roundToInt()).coerceIn(MIN_SIDE, width)
         val h = even((height * scale).roundToInt()).coerceIn(MIN_SIDE, height)
-        return w to h
+        return pack(w, h)
     }
+
+    /** Two sizes in one Long, so the per-frame path allocates no `Pair`. */
+    private fun pack(w: Int, h: Int): Long = (w.toLong() shl 32) or (h.toLong() and 0xFFFF_FFFFL)
 
     private fun even(v: Int): Int = v and 1.inv()
 
@@ -400,3 +422,14 @@ internal class DesktopVideoSink : VideoTrackSink {
         const val MIN_SIDE = 16
     }
 }
+
+/** A tile whose longest side is at most this many pixels draws at [SMALL_TILE_FPS] at most. */
+internal const val SMALL_TILE_MAX_PX = 480
+
+internal const val SMALL_TILE_FPS = 15
+
+/** 1/15 s less a little slack, so 30 fps input lands on every second frame rather than every third. */
+internal const val SMALL_TILE_INTERVAL_NS = 1_000_000_000L / SMALL_TILE_FPS - 8_000_000L
+
+internal fun smallTile(width: Int, height: Int): Boolean =
+    width > 0 && height > 0 && maxOf(width, height) <= SMALL_TILE_MAX_PX

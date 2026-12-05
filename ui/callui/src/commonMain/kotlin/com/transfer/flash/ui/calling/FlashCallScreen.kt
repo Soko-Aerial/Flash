@@ -635,7 +635,13 @@ private fun FlashCallVideoSurfaces(
     // OPT-O11-06: while the placeholder covers the main tile the surface must not be bound to the remote track at all —
     // the desktop sink otherwise keeps converting and rasterising every decoded frame underneath it (and Android keeps
     // uploading it to the SurfaceView). The composable stays composed; only the sink binding goes away.
-    val mainTrack = mainVideoTrack(remoteShown = remoteShown, swapped = swapped, localTrack = localTrack, remoteTrack = remoteTrack)
+    val mainTrack = mainVideoTrack(
+        remoteShown = remoteShown,
+        swapped = swapped,
+        localTrack = localTrack,
+        remoteTrack = remoteTrack,
+        localCameraOff = state.cameraOff,
+    )
     // ADR-102: the other device is presenting, so the main picture is a screen (letterboxed, never cropped).
     val presenting = state.presenterId != null && remoteShown
     // A tap swaps the pictures, except when there is no remote picture to swap with.
@@ -681,7 +687,7 @@ private fun FlashCallVideoSurfaces(
         )
 
         FlashCallVideoSurface(
-            track = if (swapped) remoteTrack else localTrack,
+            track = pipVideoTrack(swapped, localCameraOff = state.cameraOff, localTrack = localTrack, remoteTrack = remoteTrack),
             fit = CallVideoFit.Fit,
             mirror = !swapped && mirrorSelf,
             zOrderMediaOverlay = true,

@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -177,5 +179,68 @@ class DesktopVideoSinkBindingTest {
         } finally {
             sink.release()
         }
+    }
+
+    @Test
+    fun aSmallTileWorksOnAtMostFifteenFramesASecondOnlyWhenCapped() {
+        val track = FakeVideoTrack()
+        var now = 1_000_000_000L
+        val sink = DesktopVideoSink(nanoTime = { now })
+        try {
+            sink.capSmallTiles = true
+            sink.setTargetSize(64, 36)
+            sink.bind(track)
+            track.deliver(320, 180)
+            assertEquals(1, track.scaleAttempts)
+            sink.frameForDraw()
+            now += 33_000_000L // the next 30 fps frame
+            track.deliver(320, 180)
+            assertEquals("a frame 33 ms later is skipped before any work", 1, track.scaleAttempts)
+            now += 33_000_000L // 66 ms after the first
+            track.deliver(320, 180)
+            assertEquals("every second 30 fps frame is still drawn", 2, track.scaleAttempts)
+
+            // A big tile is never capped.
+            sink.frameForDraw()
+            sink.setTargetSize(1280, 720)
+            now += 1_000_000L
+            track.deliver(3840, 2160)
+            assertEquals(3, track.scaleAttempts)
+        } finally {
+            sink.release()
+        }
+    }
+
+    @Test
+    fun aTileWithNoSizeConvertsNothing() {
+        val track = FakeVideoTrack()
+        val sink = DesktopVideoSink()
+        try {
+            sink.bind(track)
+            repeat(3) { track.deliver(320, 180) }
+            assertEquals("not laid out yet: no frame is scaled", 0, track.scaleAttempts)
+            assertNull(sink.frameForDraw())
+            sink.setTargetSize(64, 36)
+            track.deliver(320, 180)
+            assertEquals(1, track.scaleAttempts)
+        } finally {
+            sink.release()
+        }
+    }
+
+    @Test
+    fun thePreviewIsUnboundWhileTheCameraIsOff() {
+        val local = StubTrack("local")
+        val remote = StubTrack("remote")
+        assertSame(local, pipVideoTrack(swapped = false, localCameraOff = false, localTrack = local, remoteTrack = remote))
+        assertNull(pipVideoTrack(swapped = false, localCameraOff = true, localTrack = local, remoteTrack = remote))
+        assertSame(remote, pipVideoTrack(swapped = true, localCameraOff = true, localTrack = local, remoteTrack = remote))
+        assertNull(
+            "a swapped main tile showing this camera is unbound while it is off",
+            mainVideoTrack(remoteShown = true, swapped = true, localTrack = local, remoteTrack = remote, localCameraOff = true),
+        )
+        assertTrue(smallTile(240, 320))
+        assertFalse(smallTile(0, 0))
+        assertFalse(smallTile(640, 360))
     }
 }

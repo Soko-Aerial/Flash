@@ -20,6 +20,7 @@ import com.transfer.flash.core.common.concurrent.SyncMap
 import com.transfer.flash.core.common.logging.FlashLog
 import com.transfer.flash.core.common.perf.FlashNetworkBand
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
+import com.transfer.flash.core.common.perf.FlashVideoProfile
 import com.transfer.flash.core.common.time.SystemTimeSource
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
@@ -149,6 +150,17 @@ public class CallCoordinator(
      * answer. The default (nothing advertised) offers it to nobody.
      */
     private val peerFeatures: (peerId: String) -> Set<String> = { emptySet() },
+    /**
+     * ADR-390: whether this device's WebRTC stack has hardware H.264 (Android: true, and it then
+     * advertises [FEATURE_HW_VIDEO]; the desktop: false). A leg prefers H.264 only when this is true
+     * and the peer advertised the token too.
+     */
+    private val localHardwareVideo: Boolean = false,
+    /**
+     * Audit 2026-12-04 §3 item 1: the camera profile for a 1:1 call when it differs from the tier's
+     * (the desktop sends MEDIUM unless a tier is pinned). Null keeps `performanceMode().video`.
+     */
+    private val callVideoProfile: (() -> FlashVideoProfile)? = null,
     /** ADR-102: what a session presents the screen with. The default is the platform's capturer (desktop only today). */
     private val screenCapture: ScreenCaptureProvider = defaultScreenCaptureProvider(),
     /** HR9: resolves ICE servers and transport policy for off-LAN/relayed calls (empty = host/LAN candidates). */
@@ -338,6 +350,10 @@ public class CallCoordinator(
             pending.remove(peerId) ?: resolveCallIce(peerId, groupLegs = groupLegs, relayOnly = relayOnly)
     }
 
+    /** ADR-390: H.264-first only when both ends have hardware video ([FEATURE_HW_VIDEO]). */
+    internal fun hardwareVideoFor(peerId: String): Boolean =
+        localHardwareVideo && FEATURE_HW_VIDEO in peerFeatures(peerId)
+
     /** Test seam: the ICE source a call started with [relayOnly] and pre-flight [initial] would use. */
     internal fun iceSourceForTesting(
         relayOnly: Boolean?,
@@ -433,6 +449,7 @@ public class CallCoordinator(
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
+            hardwareVideoCodecs = ::hardwareVideoFor,
         )
         currentGroupSession = session
         observeGroupSession(session)
@@ -489,6 +506,7 @@ public class CallCoordinator(
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
+            hardwareVideoCodecs = ::hardwareVideoFor,
         )
         currentGroupSession = session
         observeGroupSession(session)
@@ -856,6 +874,8 @@ public class CallCoordinator(
             prioritiseVoice = prioritiseVoice,
             performanceMode = performanceMode,
             peerCanUpgrade = { FEATURE_VIDEO_UPGRADE in peerFeatures(peerId) },
+            videoProfile = callVideoProfile ?: { performanceMode().video },
+            hardwareVideoCodecs = { hardwareVideoFor(peerId) },
             screenCapture = screenCapture,
             iceServers = iceResolution.iceServers,
             iceTransportPolicy = iceResolution.iceTransportPolicy,
@@ -1223,6 +1243,7 @@ public class CallCoordinator(
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
+            hardwareVideoCodecs = ::hardwareVideoFor,
         )
         currentGroupSession = session
         observeGroupSession(session)

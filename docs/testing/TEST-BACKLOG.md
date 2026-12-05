@@ -9816,3 +9816,55 @@ Source: `docs/plans/CHAT-CUSTOMIZATION-PORT.md` (C1, C2), `docs/plans/CHROME-BAC
 - **Steps:** Open a chat: the bars are tinted as before. Settings → Appearance → "Translucent chat bars" off, back to the chat; then on. Restart the app. Pin Performance mode to Low.
 - **Pass:** The upgrade keeps the tint (default on); off gives solid bars at once and survives a restart; on Low the row is disabled with its reason.
 - **Status:** TODO.
+
+## 2026-12-05 — Call video CPU: hardware H.264, desktop MEDIUM camera, load governor (`CALLHW-01..06`)
+
+Source: ADR-390, `docs/audit/2026-12-04-webrtc-video-call-cpu-review.md` §3 items 1–4, 6–8, `docs/plans/CALL-HARDWARE-VIDEO.md`.
+Host tests only; none of this is device-verified. Record numbers in `logs/experiments.md` (CALLLOG-03 applies).
+
+### CALLHW-01 - Two phones negotiate H.264
+
+- **Setup:** two Android phones on this build, same Wi-Fi, `adb logcat` on both.
+- **Steps:** 1:1 video call for 60 s; open the stats panel.
+- **Pass:** `session.up … features=` lists `hwv1` on both; the stats codec reads H264 on both directions; the picture is
+  live both ways. A phone without an H.264 encoder still shows video (VP8 fallback).
+- **Status:** TODO.
+
+### CALLHW-02 - Phone CPU and heat before/after H.264
+
+- **Setup:** the same two phones; one build before ADR-390 and this build.
+- **Steps:** 5-minute 1:1 video call on each build; read CPU (`top -H` or Android Studio profiler) and battery temperature.
+- **Pass:** lower CPU on this build, recorded as an EXP entry; no new picture freeze.
+- **Status:** TODO.
+
+### CALLHW-03 - Load governor steps down and back up
+
+- **Setup:** Windows desktop ↔ phone 1:1 video call on a clean LAN; desktop under a synthetic CPU load (for example a
+  `stress` loop on all cores) for 20 s, then idle.
+- **Steps:** watch `CALL: load governor: video →` lines and the sent resolution in the stats panel.
+- **Pass:** `LIGHT` after about 8 s of load, `HEAVY` 8 s later if the load stays; back up one rung after 30 s of idle each;
+  audio never breaks. If 35 % / 18 % are wrong for real hardware, record the measured values and adjust.
+- **Status:** TODO.
+
+### CALLHW-04 - Desktop sends 540p24 when no tier is pinned
+
+- **Setup:** Windows desktop with Performance mode on Automatic.
+- **Steps:** 1:1 video call; read the stats panel's outgoing resolution and the desktop's CPU (CALLLOG-02 method).
+- **Pass:** outgoing ≤ 960 × 540 at ≤ 24 fps; CPU lower than the pre-change build; pinning HIGH restores 1080p30.
+- **Status:** TODO.
+
+### CALLHW-05 - Preview off when the camera is off, small tiles at 15 fps
+
+- **Setup:** Windows desktop 1:1 and group video calls.
+- **Steps:** turn the camera off and on; watch `CALL_RENDER render stats` lines for the preview track.
+- **Pass:** no render stats for the preview while the camera is off; the preview reports `converted≈15fps` while on; the main
+  tile is unchanged; Task Manager shows lower CPU/GPU with the preview visible than the pre-change build.
+- **Status:** TODO.
+
+### CALLHW-06 - Android opens a camera mode no larger than requested
+
+- **Setup:** Android phone, MEDIUM or LOW tier, `adb logcat`.
+- **Steps:** start a video call; read the camera's opened size (`Camera2Session` / `CameraCapturer` log lines).
+- **Pass:** the opened size is ≤ the requested profile size (for example 960 × 540 or smaller for MEDIUM), not 1280 × 720 or
+  1920 × 1080; the picture is not stretched.
+- **Status:** TODO.

@@ -88,6 +88,10 @@ internal object CallSdp {
      *
      * Filtering the video section to VP8 (and its RTX retransmission payload type) guarantees that
      * both Desktop and Android negotiate VP8, which succeeds across all supported platforms.
+     *
+     * 2026-12-05 (ADR-390): the "not bundled" premise was written against 0.17.0. A string scan of the
+     * 0.19.0 DLL finds OpenH264 and FFmpeg H.264 linked in, so the cause of the black video on 0.19.0 is
+     * unproven (`docs/plans/CALL-HARDWARE-VIDEO.md` H3). Legs between two phones now use [preferH264].
      */
     fun enforceVp8Only(sdp: String): String {
         if (sdp.isBlank()) return sdp
@@ -162,6 +166,72 @@ internal object CallSdp {
             out += line
         }
         return out.joinToString(eol)
+    }
+
+    /**
+     * The video codec policy for one call leg (`docs/audit/2026-12-04-webrtc-video-call-cpu-review.md`
+     * §3 item 3, ADR-390).
+     *
+     * - [hardware] false: [enforceVp8Only], unchanged. Every leg that involves the desktop, or a
+     *   peer too old to advertise [FEATURE_HW_VIDEO], stays on the VP8-only path that fixed the
+     *   desktop's black video.
+     * - [hardware] true (both ends are Android and advertised [FEATURE_HW_VIDEO]): [preferH264]. Most
+     *   phones encode and decode H.264 on the media block, which software VP8 cannot. Nothing is
+     *   removed, so offer/answer still falls back to VP8 when one phone has no H.264 encoder.
+     */
+    fun applyCodecPolicy(sdp: String, hardware: Boolean): String =
+        if (hardware) preferH264(sdp) else enforceVp8Only(sdp)
+
+    /**
+     * Moves the H.264 payload types to the front of the `m=video` line, packetization-mode=1 first,
+     * keeping every other codec (and every rtpmap/fmtp/rtcp-fb/RTX line) in its original order.
+     * The answerer picks the first codec it supports, so this is a preference, never a requirement.
+     * Returns [sdp] unchanged when it has no H.264. Pure and idempotent.
+     */
+    fun preferH264(sdp: String): String {
+        if (sdp.isBlank()) return sdp
+        val eol = if (sdp.contains("\r\n")) "\r\n" else "\n"
+        val lines = sdp.split(eol)
+        val out = ArrayList<String>(lines.size)
+        var index = 0
+        var changed = false
+        while (index < lines.size) {
+            val line = lines[index]
+            if (!line.startsWith("m=video ")) {
+                out += line
+                index++
+                continue
+            }
+            // This video section: lines up to the next m= line.
+            var end = index + 1
+            while (end < lines.size && !lines[end].startsWith("m=")) end++
+            val section = lines.subList(index + 1, end)
+            val h264 = HashSet<String>()
+            val modeOne = HashSet<String>()
+            for (attr in section) {
+                if (attr.startsWith(RTPMAP_PREFIX)) {
+                    val body = attr.removePrefix(RTPMAP_PREFIX)
+                    if (body.substringAfter(' ', "").substringBefore('/').equals("H264", ignoreCase = true)) {
+                        h264 += body.substringBefore(' ')
+                    }
+                } else if (attr.startsWith(FMTP_PREFIX)) {
+                    val body = attr.removePrefix(FMTP_PREFIX)
+                    if (body.substringAfter(' ', "").split(';').any { it.trim() == "packetization-mode=1" }) {
+                        modeOne += body.substringBefore(' ')
+                    }
+                }
+            }
+            val parts = line.split(' ')
+            val pts = parts.drop(3)
+            val reordered = pts.filter { it in h264 && it in modeOne } +
+                pts.filter { it in h264 && it !in modeOne } +
+                pts.filter { it !in h264 }
+            if (reordered != pts) changed = true
+            out += (parts.take(3) + reordered).joinToString(" ")
+            out += section
+            index = end
+        }
+        return if (changed) out.joinToString(eol) else sdp
     }
 
     /** Compatibility alias for [enforceVp8Only]. */
