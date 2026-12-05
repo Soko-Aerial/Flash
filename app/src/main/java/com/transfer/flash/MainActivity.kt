@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
@@ -120,6 +121,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.EmptyFlashChatRepository
 import com.transfer.flash.core.common.model.FlashDevice
@@ -1244,6 +1246,7 @@ private fun LaunchSplashOverlayHost(
     FlashLaunchSplashOverlay(
         gate = launchSplash,
         engineSettled = ready || startError != null,
+        modifier = Modifier.testTag("flash_launch_overlay").semantics { testTagsAsResourceId = true },
     )
 }
 

@@ -36,6 +36,9 @@ internal object FlashBenchmarkJourneys {
         check(device.wait(Until.hasObject(By.descStartsWith("Chats tab")), SHELL_READY_TIMEOUT_MS)) {
             "Flash shell navigation (Chats tab) did not appear within ${SHELL_READY_TIMEOUT_MS}ms"
         }
+        check(device.wait(Until.gone(By.res("flash_launch_overlay")), SHELL_READY_TIMEOUT_MS)) {
+            "Flash launch overlay still blocks the shell after ${SHELL_READY_TIMEOUT_MS}ms"
+        }
         device.waitForIdle()
     }
 
