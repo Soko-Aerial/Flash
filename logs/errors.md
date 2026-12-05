@@ -18939,8 +18939,9 @@ After the phone was renamed "Flash Swan" -> "SigTrack Phone", the desktop's Near
 - Mutation check: disabling the rule fails the rename test.
 
 ### Remaining
-Whether the Android phone keeps advertising the old instance after a rename (`DNAME-FLIP-01` step 3). If it does, the phone-side re-advertise needs its own fix; `NsdTransport` on Android was not changed.
-
+- Phone side checked at 18:21. The renamed peer `09d66eec` is the SigTrack app (`com.sigtrack.fieldcom`, port 43709) on the V760, not Flash. Android's `MdnsAdvertiser` announced only `Flash SigTrack Phone` for it and nothing under the old name. So the old instance the desktop resolved came from its own JmDNS cache, and the fix above covers it.
+- `DNAME-FLIP-01` still confirms this on a fresh rename.
+- Seen in passing, not investigated: both apps on the phone remove and re-add their mDNS services every ~6 s, and Flash discovers `Flash Flash Apricot (2)`, a name-conflict copy of its own instance.
 
 ### Related files
 - `core/discovery/src/jvmMain/kotlin/com/transfer/flash/core/discovery/jmdns/JmdnsTransport.kt`
