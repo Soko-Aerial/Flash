@@ -1,5 +1,33 @@
 # Progress Log
 
+## Desktop pairing prompt and rename flip fixed (ERROR-1131/1132, host-verified, committed) - 2026-12-05
+
+### Worked on
+The owner reported two desktop problems: "pairing not showing on desktop", and Nearby showing a renamed phone's old name after a refresh, then the new one.
+
+### Found
+- **Pairing (ERROR-1131):**
+  - `desktop.log` shows the engine in `AwaitingLocalDecision` while the Nearby screen logs `requestPresent=false … trusted=[]`.
+  - Cause: the retained list pane (`remember { movableContentOf { } }` with no keys, from `5ce221db`) froze the pairing coordinator at its first, pre-ready composition, when it was null.
+  - The same capture froze `calls`, `hubCall`, `hubStatusFlow`, the transfer sources and `osReduceMotion`.
+- **Name flip (ERROR-1132):**
+  - The desktop's JmDNS re-resolved the phone's old instance `Flash Flash Swan` two minutes after the new one.
+  - Its per-device directory took whichever resolved last, and the tie with the multicast beacon in `CompositeDiscovery` made the row alternate.
+
+### Changed
+- `899c6f72`: the ready-dependent values travel in `DesktopListPaneArgs`, and `hubCall` is remembered on `calls`. A source guard in `DesktopRetainedTabsTest` fails if the pane captures them again.
+- `a2096971`: in `JmdnsTransport`, the instance first seen most recently is current. An older instance's resolve is presence only, and withdrawing the shown instance shows the remaining one.
+
+### Verification
+- `:desktop:jvmTest` (`DesktopRetainedTabsTest`, `DesktopNearbyStateTest`) passes, and `:desktop:compileKotlinJvm` passes.
+- `:core:discovery:jvmTest *Jmdns*`: 48 tests pass.
+- Both fixes were mutation-checked. Restoring `pairing = pairing` fails the guard; disabling the instance rule fails the rename test.
+- Not seen live yet: the running `:desktop:run` predates the fixes.
+
+### Next AI
+- Restart the desktop, then run `DPAIR-01` and `DNAME-FLIP-01`.
+- If the phone still advertises its old instance after a rename, that needs a phone-side fix in `NsdTransport` or the Android rename path.
+
 ## First-run database open race fixed (ERROR-1130, host-verified, committed) - 2026-12-05
 
 ### Worked on

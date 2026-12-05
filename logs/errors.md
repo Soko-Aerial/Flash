@@ -18850,3 +18850,101 @@ None.
 
 ### Status
 OPEN until `DBRACE-01`.
+
+## ERROR-1131 — Desktop Nearby never shows a pairing request (and lists no paired devices)
+
+### Date
+2026-12-05
+
+### Area
+Desktop shell / Compose state (`DesktopShell.kt` retained list pane)
+
+### Symptoms
+A phone started pairing with the Windows desktop. No pairing prompt appeared on the desktop, and the request expired after 30 s, twice. The owner reported "pairing not showing on desktop".
+
+### Environment
+- Windows 11 desktop, `:desktop:run` from `bb12b9b5` (`local=f2229c17`)
+- Phone: V760 (`09d66eec`, renamed "Flash Swan" -> "SigTrack Phone")
+
+### Error
+```text
+I/PAIRING: [shell] engine pairing state: phase=AwaitingLocalDecision code=533771 secondsLeft=24
+I/PAIRING: [shell] Nearby screen state: requestPresent=false phase=Idle reqCode=null trusted=[] peers=[09d66eec-…, 11452c12-…, adb2d87d-…]
+I/PAIRING: [shell] engine pairing state: phase=Expired code=533771 secondsLeft=0
+```
+
+### Root cause
+The engine had the request; the screen never received it.
+- `movableListPane = remember { movableContentOf<DesktopListPaneArgs> { args -> … } }` has no keys, so its lambda closes over the outer values of its first composition.
+- `5ce221db` (2026-11-29, P1 Wave 1 retained tabs) created it. That first composition runs before the engine is ready, when `engine.readyPairing` is null.
+- So `DesktopNearbyTabPane` got `pairing = null` for the life of the window. It read its placeholder flows instead, which is why every Nearby line shows `requestPresent=false … trusted=[]`.
+
+The same capture froze `calls` (the Hub call action), `hubCall`, `hubStatusFlow` (from `remember(ready)`), `transfersSource`, `pacedTransfers` and `transfersReady` (the Transfers tab could stay on its empty placeholder), and `osReduceMotion`.
+
+### Failed attempts
+None. The runbook's older cause, a `derivedStateOf` reading a plain `val` (2026-09-14), was ruled out: `nearbyUiStateOf` maps a non-null engine state to a request.
+
+### Working fix
+`899c6f72`:
+- Those values now travel in `DesktopListPaneArgs`, the way the conversation pane already receives `pairing`.
+- `hubCall` is `remember(calls, …)` so the args stay equal between recompositions.
+- Source guard in `DesktopRetainedTabsTest`: the list pane must use `args.*` for each value.
+
+### Verification
+- `:desktop:jvmTest` `DesktopRetainedTabsTest` + `DesktopNearbyStateTest` pass, and `:desktop:compileKotlinJvm` passes.
+- Mutation check: restoring `pairing = pairing` fails the guard with "the list pane captures `pairing`".
+- Not yet seen on the desktop: the running `:desktop:run` predates the fix. See `DPAIR-01`.
+
+### Related files
+- `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt`
+- `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopRetainedTabsTest.kt`
+- `docs/migration/PAIRING-GATE-RUNBOOK.md` (diagnostic row "no dialog on the desktop")
+
+### Status
+OPEN until `DPAIR-01`.
+
+## ERROR-1132 — Desktop Nearby alternates between a renamed phone's old and new names
+
+### Date
+2026-12-05
+
+### Area
+Discovery / desktop JmDNS (`JmdnsTransport`)
+
+### Symptoms
+After the phone was renamed "Flash Swan" -> "SigTrack Phone", the desktop's Nearby row showed the new name, then the old one after a refresh, then the new one again, every 5–10 s.
+
+### Error
+```text
+17:58:20 I/JmdnsTransport: Peer capabilities caps=mobile name=Flash SigTrack Phone
+18:00:13 I/JmdnsTransport: Peer capabilities caps=mobile name=Flash Flash Swan
+18:00:22 Discovered endpoints: 'SigTrack Phone' id=09d66eec…
+18:00:27 Discovered endpoints: 'Flash Swan' id=09d66eec…
+18:01:57 Discovery sources: jmdns=[… 'Flash Swan' at 192.168.0.112 4s …], multicast=[…]
+```
+
+### Root cause
+- The rename re-registered the phone's mDNS service under the new instance name. The desktop's JmDNS kept the old instance `Flash Flash Swan` and resolved it again at 18:00:13. Either the goodbye was missed or the phone still answers for it; with the phone off adb this is not yet known.
+- `JmdnsTransport` keeps one directory entry per device, and whichever instance resolved last overwrote it. The heartbeat then kept the old entry fresh.
+- In `CompositeDiscovery`, `jmdns` and `multicast` share a rank. The beacon carries the new name, so the most recent sighting won and the row alternated.
+
+### Working fix
+`a2096971`: per instance name, the transport now remembers when the instance was first seen and its last endpoint.
+- While a newer instance of the same device is still vouched for, an older instance's resolve counts as presence only.
+- When the shown instance is withdrawn and another remains, the remaining one is shown at once. Previously the withdrawn endpoint stayed.
+- Known limit: if both goodbyes are missed and the phone is renamed back to an earlier name, the desktop keeps the newer name until that instance ages out.
+
+### Verification
+- `:core:discovery:jvmTest *Jmdns*`: 48 tests pass, including two new ones (old instance re-resolving after a rename; withdrawing the shown instance).
+- Mutation check: disabling the rule fails the rename test.
+
+### Remaining
+Whether the Android phone keeps advertising the old instance after a rename (`DNAME-FLIP-01` step 3). If it does, the phone-side re-advertise needs its own fix; `NsdTransport` on Android was not changed.
+
+### Related files
+- `core/discovery/src/jvmMain/kotlin/com/transfer/flash/core/discovery/jmdns/JmdnsTransport.kt`
+- `core/discovery/src/jvmTest/kotlin/com/transfer/flash/core/discovery/jmdns/JmdnsTransportTest.kt`
+- `app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt` (Android rename re-advertise)
+
+### Status
+OPEN until `DNAME-FLIP-01`.

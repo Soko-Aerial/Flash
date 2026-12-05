@@ -10019,6 +10019,34 @@ Source: ERROR-1130, fix `9021a0f0`.
   - A second launch logs `Configured SQLite pragmas` with no quarantine.
 - **Status:** TODO.
 
+## 2026-12-05 — Desktop pairing prompt and rename flip (`DPAIR-01`, `DNAME-FLIP-01`; ERROR-1131/1132)
+
+### DPAIR-01 - A pairing request reaches the desktop's Nearby
+- **Setup:** desktop built from `899c6f72` or later, started fresh; a phone that is not paired with it.
+- **Steps:**
+  1. On the desktop, open Nearby before the engine finishes starting.
+  2. On the phone, tap the desktop and Pair.
+  3. Read `~/.flash/desktop.log`.
+  4. Also open Transfers and the Hub tab (if enrolled).
+- **Pass:**
+  - The desktop shows the pairing prompt with the same code as the phone.
+  - The log has `[shell] Nearby screen state: requestPresent=true … reqCode=<code>` while the engine reports `AwaitingLocalDecision` or `RequestReceived`.
+  - After pairing, `trusted=[…]` lists the phone.
+  - Transfers lists live transfers, and Hub status is not stuck.
+- **Status:** TODO.
+
+### DNAME-FLIP-01 - A renamed phone keeps its new name on the desktop
+- **Setup:** desktop built from `a2096971` or later; a phone visible in its Nearby.
+- **Steps:**
+  1. Rename the phone in Settings.
+  2. Watch the desktop's Nearby row for 3 minutes.
+  3. With the phone on adb, check whether the old instance is still advertised (for example the desktop log's `Peer capabilities … name=Flash <old>` lines after the rename, or `adb shell dumpsys servicediscovery` where available).
+- **Pass:**
+  - The row changes to the new name within ~10 s and never shows the old one again.
+  - `Discovered endpoints` lines only carry the new name.
+  - Step 3 records whether the phone still answers for the old instance; if it does, open a phone-side ERROR.
+- **Status:** TODO.
+
 ## 2026-12-05 — Hub group shown as "Unknown device" (`HGUNK-01..06`, ERROR-1103)
 
 Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.

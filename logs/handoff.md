@@ -1,5 +1,10 @@
 # Current Handoff
 
+> **2026-12-05 (latest) — Desktop pairing prompt (ERROR-1131, `899c6f72`) and rename flip (ERROR-1132, `a2096971`) fixed, host-verified, not pushed.**
+> - Pairing: the retained list pane froze a null pairing coordinator at startup, so Nearby never showed a request or a paired device. Transfers and Hub status were frozen the same way.
+> - Name flip: the desktop's JmDNS let the phone's old mDNS instance overwrite its new name.
+> - Next: restart `:desktop:run`, then `DPAIR-01` and `DNAME-FLIP-01`.
+
 > **2026-12-05 (latest) — ERROR-1130 fixed (`9021a0f0`), host-verified, not device-verified, not pushed.**
 > - Cause: the first launch after a fresh install crashed once because app start and the keepalive worker opened the encrypted database together and the second moved the first one's new file aside.
 > - Fix: the open is now serialized.
