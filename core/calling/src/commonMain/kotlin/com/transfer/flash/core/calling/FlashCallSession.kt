@@ -1715,6 +1715,10 @@ public class FlashCallSession(
                     "fps=${profile.captureFps} degradation=MAINTAIN_FRAMERATE " +
                     "voiceFirst=$voiceFirst",
             )
+            // Review 2026-12-05: this resets the sender to the full profile, so a camera restart or the end
+            // of a share silently undid the voice-priority rung and the load step-down until their next
+            // change. Re-apply both when either is active.
+            if (concession != VideoConcession.FULL || loadStep != LoadStep.NONE) applyVideoConcession(concession)
         } catch (t: Throwable) {
             FlashLog.w("CALL", "video sender tuning failed: ${t.message}")
         }
