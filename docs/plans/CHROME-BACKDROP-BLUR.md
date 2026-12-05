@@ -1,6 +1,6 @@
 # Chrome Backdrop Blur Plan (live blur behind the chat header and composer)
 
-Status: **PLANNED** (written 2026-12-01, nothing implemented). Authored read-only from the current code.
+Status: **PLANNED** (written 2026-12-01). Two owner-answer pieces that do not need the blur are **BUILT ahead of Phase 1, host-tested, not device-verified** (2026-12-05): Android's `chrome_glass` switch (D9 / Q2, Phase 1 step 3) and solid bars when Windows "Transparency effects" is off (Q5). No blur rendering exists; Phase 0 is next. Authored read-only from the current code.
 Unblocks: `P1W2-GLASS-02` (BLOCKED on "the deferred backdrop renderer") and closes the deferral in ADR-380.
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
@@ -52,7 +52,7 @@ Telegram's chat blur, without costing frames or battery.
 | F4 | `Modifier.flashChromeGlass(role, fallback)` draws `background(fallback.copy(alpha))` plus a 1 px top rim and a bottom hairline in `drawWithCache`. It is applied to exactly `FlashChatHeader` (:113) and `FlashComposer` (:248). Its KDoc says the blur is not shipped because "it would need the content captured into a layer every frame". | `ui/chat/.../FlashChromeGlass.kt:20-52` |
 | F5 | Tests: `ui/theme/src/commonTest/.../FlashChromeGlassPolicyTest.kt` and `ui/chat/src/jvmTest/.../FlashChromeGlassWiringTest.kt` (pins the two call sites and keeps security sheets opaque). | as named |
 | F6 | Desktop preference: `KEY_CHROME_GLASS = "chrome_glass"`, default `true` (`DesktopSettingsStore.kt:168`), plumbed at `DesktopMain.kt:366` and `DesktopShell.kt:4720, :4855`; `DesktopSettingsWiringTest.kt:74` pins it. | `desktop/src/jvmMain/...` |
-| F7 | **Android has no stored preference and no Settings row.** `FlashTheme(chromeGlass = true)` is the default (`FlashTheme.kt:116, :150`), and the Settings row only shows when `onChromeGlassChanged != null` (`FlashSettingsScreen.kt:1184-1193`); only the desktop passes it. This is ADR-380's deferral point 2. | `ui/theme/.../FlashTheme.kt`, `ui/chat/.../settings/FlashSettingsScreen.kt` |
+| F7 | **RESOLVED 2026-12-05** (Android now stores `chrome_glass` and shows the row; see the ADR-380 amendment). Was: **Android has no stored preference and no Settings row.** `FlashTheme(chromeGlass = true)` is the default (`FlashTheme.kt:116, :150`), and the Settings row only shows when `onChromeGlassChanged != null` (`FlashSettingsScreen.kt:1184-1193`); only the desktop passes it. This is ADR-380's deferral point 2. | `ui/theme/.../FlashTheme.kt`, `ui/chat/.../settings/FlashSettingsScreen.kt` |
 | F8 | **ADR-380's main text is stale.** It still describes a `Blur` mode for API 31+ and `supportsAgsl(apiLevel)` for API 33+; the code removed both in `3a10e28a` (2026-12-01) and the ADR was not amended. | `docs/decisions.md:8959-8968` |
 | F9 | Messages already scroll **under** the chrome: the content `Box` fills the screen (`FlashConversationScreen.kt:1342-1346`) and the Scaffold's padding reaches the list as `chromePadding` (:1372), used as `contentPadding` (`FlashMessageList.kt:120, :405`). The Scaffold's container colour is the wallpaper ground (:851); the wallpaper pattern is passed to the list (~:1491). | `ui/chat/.../FlashConversationScreen.kt`, `FlashMessageList.kt` |
 | F10 | No code anywhere uses `rememberGraphicsLayer`, `RenderEffect`, `BlurEffect` or `RuntimeShader`, and nothing reads Skiko's render API. This is greenfield. | `git grep` on 2026-12-01 |
@@ -433,3 +433,18 @@ decisions; do not re-ask them. The questions are kept so the reasons stay visibl
 - The desktop software renderer can make a blur very slow. Detection must be reliable; if it is not, default the
   desktop to Tint and record why.
 - ADR-380's text and the code already disagree once (F8). Amend the ADR in the same commit as each policy change.
+
+## 13. Implementation log
+
+### 2026-12-05 — Q2/D9 and Q5 built before Phase 0
+
+- `FlashChromeGlassPolicy.mode/available` gained `systemTransparency` (default true). False gives `None` and the row
+  subtitle "Solid while Windows transparency effects are off" (Q5: solid, not tinted).
+- The desktop reads `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\EnableTransparency`
+  (`DesktopOsTransparency`, polled every 5 s, failures read as on). Label: *reported* (the documented API is WinRT
+  `UISettings.AdvancedEffectsEnabled`), *observed* on this PC on 2026-12-05 (`reg query` gave `0x1`). Phase 0 step 1
+  should still confirm it against Microsoft's documentation and with the switch toggled (`CHROME-OS-01`).
+- Android: `FlashSettingsDataStore.Keys.chromeGlass` (`chrome_glass`, default true), passed to
+  `FlashTheme(chromeGlass = ...)`, with the Settings row (Phase 1 step 3 done).
+- Not done: `Blur`, `FlashBlurCapability`, `blurSurfaceAlpha` and the "Blurred / Tinted on this device" wording
+  (they wait for Phase 0's numbers). Device checks: `CHROME-OS-01`, `CHROME-AND-01`.

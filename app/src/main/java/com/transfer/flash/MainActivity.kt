@@ -218,6 +218,7 @@ import com.transfer.flash.ui.theme.FlashMaterialTheme
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashMotion
 import com.transfer.flash.ui.theme.rememberSystemReduceMotion
+import com.transfer.flash.ui.settings.FlashMotionPreference
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import java.io.IOException
@@ -1047,6 +1048,8 @@ fun FlashApp(
     // ERROR-033: effectivePerformanceMode + motion override drive FlashTheme.motion.
     val effectivePerformanceMode by engine.performanceMode.collectAsStateWithLifecycle()
     val motionOverrideForcesReduce by store.reduceMotionOverrideForcesReduce.collectAsStateWithLifecycle(initialValue = null)
+    // CHROME-BACKDROP-BLUR D9: the "Translucent chat bars" switch exists on Android too now.
+    val chromeGlass by store.chromeGlass.collectAsStateWithLifecycle(initialValue = true)
     val ready by engine.ready.collectAsStateWithLifecycle()
 
     val radioHostContext = LocalContext.current
@@ -1134,6 +1137,7 @@ fun FlashApp(
             ultraLowUi = effectivePerformanceMode.ultraLowUi,
             motion = rememberFlashMotion(reduceMotionResolved),
             colors = flashColors,
+            chromeGlass = chromeGlass,
         ) {
             val splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
                 launchSplash.phase == FlashLaunchSplashGate.Phase.Finished
@@ -3180,6 +3184,12 @@ private fun FlashShell(
         val swarmKeepFinishedFiles by store.swarmKeepFinishedFiles.collectAsStateWithLifecycle(initialValue = true)
         val swarmEnabled by store.groupSwarmEnabled.collectAsStateWithLifecycle(initialValue = true)
         val launchAnimation by store.launchAnimation.collectAsStateWithLifecycle(initialValue = true)
+        // C2 (CHAT-CUSTOMIZATION-PORT): the stored "Animations" token and what the OS asks for.
+        val motionOverrideToken by store.reduceMotionOverride.collectAsStateWithLifecycle(
+            initialValue = FlashSettingsDataStore.MOTION_OVERRIDE_SYSTEM,
+        )
+        val settingsSystemReduceMotion = rememberSystemReduceMotion()
+        val settingsChromeGlass by store.chromeGlass.collectAsStateWithLifecycle(initialValue = true)
         val trustedPeers by (engine.pairing?.trustedPeers
             ?: remember { MutableStateFlow(emptyList<NearbyTrustedPeerUi>()) }
             ).collectAsStateWithLifecycle()
@@ -3316,6 +3326,9 @@ private fun FlashShell(
             swarmKeepFinishedFiles = swarmKeepFinishedFiles,
             swarmEnabled = swarmEnabled,
             launchAnimation = launchAnimation,
+            chromeGlass = settingsChromeGlass,
+            motionPreference = FlashMotionPreference.fromToken(motionOverrideToken),
+            systemReduceMotion = settingsSystemReduceMotion,
             isEnterpriseEnrolled = isEnterpriseEnrolled,
             enterpriseHubUrl = enterpriseCreds?.hubUrl,
             enterpriseDepartment = enterpriseDepartment,
@@ -3395,6 +3408,12 @@ private fun FlashShell(
             },
             onLaunchAnimationChanged = {
                 onSettingsChange(settings.copy(launchAnimation = it))
+            },
+            onChromeGlassChanged = {
+                onSettingsChange(settings.copy(chromeGlass = it))
+            },
+            onMotionPreferenceSelected = {
+                onSettingsChange(settings.copy(motionPreference = it))
             },
             onBackgroundTransfersChanged = {
                 // Bug 6: opting into background mesh = ask the system (AOSP Doze/
@@ -4522,6 +4541,11 @@ private suspend fun persistSettingsChange(
     }
     if (updated.swarmEnabled != previous.swarmEnabled) store.setGroupSwarmEnabled(updated.swarmEnabled)
     if (updated.launchAnimation != previous.launchAnimation) store.setLaunchAnimation(updated.launchAnimation)
+    if (updated.chromeGlass != previous.chromeGlass) store.setChromeGlass(updated.chromeGlass)
+    // C2: the same token the desktop stores (FlashMotionPreference.token == MOTION_OVERRIDE_*).
+    if (updated.motionPreference != previous.motionPreference) {
+        store.setReduceMotionOverride(updated.motionPreference.token)
+    }
 }
 
 private fun buildPairedRecipients(

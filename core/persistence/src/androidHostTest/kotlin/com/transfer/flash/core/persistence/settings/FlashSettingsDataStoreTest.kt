@@ -165,6 +165,27 @@ class FlashSettingsDataStoreTest {
     }
 
     @Test
+    fun `reduceMotionOverride tokens are the desktop's and an unknown token follows the platform`() = runTest {
+        // C2: the desktop stores the same strings under the same key; renaming one resets users.
+        assertEquals("reduce_motion_override", FlashSettingsDataStore.Keys.reduceMotionOverride.name)
+        assertEquals("system", FlashSettingsDataStore.MOTION_OVERRIDE_SYSTEM)
+        assertEquals("on", FlashSettingsDataStore.MOTION_OVERRIDE_ON)
+        assertEquals("off", FlashSettingsDataStore.MOTION_OVERRIDE_OFF)
+        assertEquals(null, FlashSettingsDataStore.motionOverrideForcesReduce("garbage"))
+    }
+
+    @Test
+    fun `chromeGlass defaults to true, round-trips and uses the desktop token`() = runTest {
+        val settings = newSettings()
+        assertTrue(settings.chromeGlass.first())
+        settings.setChromeGlass(false)
+        assertFalse(settings.chromeGlass.first())
+        settings.setChromeGlass(true)
+        assertTrue(settings.chromeGlass.first())
+        assertEquals("chrome_glass", FlashSettingsDataStore.Keys.chromeGlass.name)
+    }
+
+    @Test
     fun `soundsEnabled roundtrip`() = runTest {
         val settings = newSettings()
         settings.setSoundsEnabled(true)

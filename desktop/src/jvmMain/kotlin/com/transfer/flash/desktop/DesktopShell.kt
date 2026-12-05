@@ -2,6 +2,8 @@
 
 package com.transfer.flash.desktop
 
+import com.transfer.flash.ui.settings.FlashInterfaceScale
+import com.transfer.flash.ui.settings.FlashMotionPreference
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -208,6 +210,8 @@ public fun DesktopShell(
     /** Application-owned in DesktopMain: a tab or tray transition must not recreate a stored-ON radio. */
     notificationActionError: String? = null,
     onNotificationActionErrorShown: () -> Unit = {},
+    /** What the OS reduce-motion setting asks for, so Settings → Animations can explain "Full" (C2). */
+    osReduceMotion: Boolean = false,
     radioGatewayController: com.transfer.flash.ui.radio.RadioGatewayController = remember(engine) {
         com.transfer.flash.desktop.radio.DesktopRadioGatewayController(
             scope = engine.scope,
@@ -1299,6 +1303,7 @@ public fun DesktopShell(
                         showRadioGateway = args.showRadioGateway,
                         onOpenRadioGateway = { showRadioGateway = true },
                         onCloseRadioGateway = { showRadioGateway = false },
+                        osReduceMotion = osReduceMotion,
                     )
                 }
             }
@@ -1547,6 +1552,18 @@ public fun DesktopShell(
                             }
                             DesktopShortcutAction.TogglePtt -> {
                                 onPttToggle()
+                                true
+                            }
+                            DesktopShortcutAction.InterfaceLarger -> {
+                                engine.storeUiScale(FlashInterfaceScale.larger(engine.settings.value.uiScale))
+                                true
+                            }
+                            DesktopShortcutAction.InterfaceSmaller -> {
+                                engine.storeUiScale(FlashInterfaceScale.smaller(engine.settings.value.uiScale))
+                                true
+                            }
+                            DesktopShortcutAction.InterfaceReset -> {
+                                engine.storeUiScale(FlashInterfaceScale.DEFAULT)
                                 true
                             }
                             null -> false
@@ -2424,6 +2441,10 @@ internal fun resolveDesktopEscapeAction(
 
 internal sealed interface DesktopShortcutAction {
     data object OpenSearch : DesktopShortcutAction
+    /** C1: Ctrl+Plus / Ctrl+Minus / Ctrl+0 step the interface size. */
+    data object InterfaceLarger : DesktopShortcutAction
+    data object InterfaceSmaller : DesktopShortcutAction
+    data object InterfaceReset : DesktopShortcutAction
     data class SelectTab(val destination: FlashDestination) : DesktopShortcutAction
     data object OpenTransfers : DesktopShortcutAction
     data object TogglePtt : DesktopShortcutAction
@@ -2436,6 +2457,14 @@ internal fun resolveDesktopShortcut(
     hasActiveCall: Boolean = false,
     hasPendingShare: Boolean = false,
 ): DesktopShortcutAction? {
+    // C1: zoom works even during a call or a pending share (it only changes the layout scale).
+    // Ctrl+Shift+= is Ctrl+Plus on US/UK layouts; none of these are text-editing commands.
+    when (key) {
+        Key.Equals, Key.Plus, Key.NumPadAdd -> return DesktopShortcutAction.InterfaceLarger
+        Key.Minus, Key.NumPadSubtract -> return DesktopShortcutAction.InterfaceSmaller
+        Key.Zero, Key.NumPad0 -> if (!shiftPressed) return DesktopShortcutAction.InterfaceReset
+        else -> Unit
+    }
     if (hasActiveCall || hasPendingShare) return null
     val tabs = FlashShellTabs.of(hubEnrolled)
     return when {
@@ -4641,6 +4670,7 @@ private fun DesktopSettingsDestination(
     showRadioGateway: Boolean,
     onOpenRadioGateway: () -> Unit,
     onCloseRadioGateway: () -> Unit,
+    osReduceMotion: Boolean = false,
 ) {
     if (showRadioGateway) {
         com.transfer.flash.ui.radio.FlashRadioGatewayScreen(
@@ -4765,6 +4795,9 @@ private fun DesktopSettingsDestination(
             // Desktop has no wallpaper palette, but the switch must still not read ON under a preset.
             dynamicAccentBlockedBy = themePreset?.name,
             chromeGlass = desktopSettings.chromeGlass,
+            uiScale = desktopSettings.uiScale,
+            motionPreference = FlashMotionPreference.fromToken(desktopSettings.reduceMotionOverride),
+            systemReduceMotion = osReduceMotion,
             discoveryMode = desktopSettings.discoveryMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
             showWindowsContextMenu = WindowsContextMenuManager.isSupported,
@@ -4901,6 +4934,11 @@ private fun DesktopSettingsDestination(
         },
         onChromeGlassChanged = { next ->
             scope.launch { engine.updateSettings { it.copy(chromeGlass = next) } }
+        },
+        // C1: a picked step applies at once (plan D3); the window's minimum size follows it.
+        onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
+        onMotionPreferenceSelected = { preference ->
+            scope.launch { engine.updateSettings { it.copy(reduceMotionOverride = preference.token) } }
         },
         onPickThemeFile = {
             val chooser = javax.swing.JFileChooser().apply {

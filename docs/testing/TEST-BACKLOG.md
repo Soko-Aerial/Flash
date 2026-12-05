@@ -9787,3 +9787,32 @@ Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). 
 - **Setup:** Produce 1× & 0.25× side-by-side comparison videos (`Android` + `Desktop`) from `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, and `PARITY-OVF-DESK` for owner review.
 - **Pass:** Owner explicitly marks `PARITY-OVF-SIGNOFF` PASS before starting Phase 10 (`M2` migration of the 5 `F22` `DropdownMenu` sites).
 - **Status:** TODO (GATE FOR PHASE 10 `M2`).
+- **Note (owner Q4, restated 2026-12-05):** after sign-off, only the menus that open from a button (anchored, like `⋮`) move straight to `FlashPopupMenu`. Menus that open where you long-press or right-click (for example the chat-list row) each need their own Telegram recording and parity addendum first (`CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 10 step 3). Flash keeps its Tick on menu items (Q5).
+
+## 2026-12-05 — Customization port C1/C2 and chat-bar transparency (`CUST-01`, `CUST-02`, `CHROME-OS-01`, `CHROME-AND-01`)
+
+Source: `docs/plans/CHAT-CUSTOMIZATION-PORT.md` (C1, C2), `docs/plans/CHROME-BACKDROP-BLUR.md` (D9, Q2, Q5), `ERROR-1102`. Host tests only so far; nothing below has been run on a device or an installed desktop.
+
+### CUST-01 — Desktop Interface size (C1)
+- **Setup:** Installed Windows build; a 1920 x 1080 screen at 100 % OS scale and a 1366 x 768 screen (or a window on one) at 100 % and 150 % OS scale.
+- **Steps:** Settings → Appearance → Interface size: pick 75, 85, 100, 115, 125, 150 %, then "Reset to 100 %". Repeat with Ctrl+Plus (also Ctrl+Shift+= and numpad +), Ctrl+Minus and Ctrl+0, including while typing in the composer and during a call. Restart Flash. At 150 % on the 1366 x 768 screen, try to shrink the window to its minimum. At 100 % OS scale, check the minimum window is 640 x 480 (`ERROR-1102`: it used to be OS-scale times larger).
+- **Pass:** Each step applies at once without a restart and survives a restart; the shortcuts step through the six sizes and stop at 75 % and 150 %; Ctrl+0 returns to 100 %; typing in the composer is unaffected; the window always fits the screen and nothing is clipped; at 150 % OS scale the minimum is about 960 x 720 physical pixels at 100 % interface size (not 1440 x 1080).
+- **Status:** TODO.
+
+### CUST-02 — Animations row on both hosts (C2)
+- **Setup:** Android phone (HIGH or MEDIUM tier) and the Windows app. OS reduce-motion: Android "Remove animations" (Accessibility), Windows "Animation effects" (Settings → Accessibility → Visual effects).
+- **Steps:** Settings → Appearance → Animations: System, Reduced, Full, each with the OS setting off and on; open a chat and send a message each time. Then pin Performance mode to Low.
+- **Pass:** System follows the OS; Reduced removes motion; Full animates even with the OS setting on and the row shows "Your system asks for less motion; Flash is following your choice here."; on Low the row is disabled and says "Reduced by Performance mode" and nothing animates; the choice survives a restart on both hosts (same stored token `reduce_motion_override`).
+- **Status:** TODO.
+
+### CHROME-OS-01 — Windows Transparency effects off makes the chat bars solid (blur plan Q5)
+- **Setup:** Windows app, Settings → Appearance → "Translucent chat bars" on, HIGH tier.
+- **Steps:** Open a chat and scroll messages under the header and composer. Turn Windows Settings → Personalization → Colors → "Transparency effects" off; wait up to 5 s. Open Flash Settings. Turn Transparency effects back on.
+- **Pass:** With transparency off the header and composer become solid (no tint) within about 5 s, the Flash switch shows off and disabled with "Solid while Windows transparency effects are off"; turning it back on restores the tint and the user's switch value.
+- **Status:** TODO.
+
+### CHROME-AND-01 — Android "Translucent chat bars" switch (blur plan D9)
+- **Setup:** Android phone on HIGH tier with an existing install (upgrade in place).
+- **Steps:** Open a chat: the bars are tinted as before. Settings → Appearance → "Translucent chat bars" off, back to the chat; then on. Restart the app. Pin Performance mode to Low.
+- **Pass:** The upgrade keeps the tint (default on); off gives solid bars at once and survives a restart; on Low the row is disabled with its reason.
+- **Status:** TODO.

@@ -16,6 +16,7 @@ private val LocalFlashMinimalChrome = compositionLocalOf { false }
 private val LocalFlashUltraLowUi = compositionLocalOf { false }
 private val LocalFlashDark = compositionLocalOf { false }
 private val LocalFlashChromeGlass = compositionLocalOf { true }
+private val LocalFlashSystemTransparency = compositionLocalOf { true }
 
 /**
  * Access Flash chat design tokens. Do not use MaterialTheme.colorScheme for chat-visible styling.
@@ -80,6 +81,16 @@ object FlashTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalFlashChromeGlass.current
+
+    /**
+     * Whether the operating system allows transparency effects (Windows "Transparency effects").
+     * False keeps the chat bars opaque whatever [chromeGlass] says (CHROME-BACKDROP-BLUR Q5,
+     * owner 2026-12-01). True on every host that has no such setting.
+     */
+    val systemTransparency: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFlashSystemTransparency.current
 }
 
 /**
@@ -98,6 +109,8 @@ object FlashTheme {
  *   (`FlashPerformanceMode.minimalChrome`); default false keeps the full Flash Pulse look.
  * @param chromeGlass the user's "Translucent chat bars" preference, exposed as
  *   [FlashTheme.chromeGlass]. Default true.
+ * @param systemTransparency the OS transparency-effects switch, exposed as
+ *   [FlashTheme.systemTransparency]. Default true (hosts without such a setting).
  * @param animatePalette when true, a change of [colors], [darkTheme] or the dynamic accent
  *   crossfades over [PALETTE_CROSSFADE_MS] — but only on the HIGH tier: reduced motion,
  *   [minimalChrome] and [ultraLowUi] always switch instantly. Default false so previews, tests and
@@ -114,6 +127,7 @@ fun FlashTheme(
     typography: FlashTypography = FlashTypography.default(),
     motion: FlashMotion = rememberFlashMotion(),
     chromeGlass: Boolean = true,
+    systemTransparency: Boolean = true,
     animatePalette: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -148,6 +162,7 @@ fun FlashTheme(
         LocalFlashHapticsEnabled provides hapticsEnabled,
         LocalFlashDark provides darkTheme,
         LocalFlashChromeGlass provides chromeGlass,
+        LocalFlashSystemTransparency provides systemTransparency,
         content = content,
     )
 }

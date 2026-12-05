@@ -18568,3 +18568,41 @@ Twelve structural causes (`F1`–`F12`) verified against the pre-fix codebase (`
 ### Status
 
 OPEN (Phases 1–5 fixes and host A5.2 test/lint/build gates verified in `b9ac975f..f2398366`; keep `OPEN` pending physical-device/Hub verification `NAME-01..10`).
+
+## ERROR-1102 — Desktop minimum window size multiplied by the OS display scale twice
+
+### Date
+2026-12-05
+
+### Area
+Desktop / window sizing (AD-1, `docs/plans/CHAT-CUSTOMIZATION-PORT.md` C1)
+
+### Symptoms
+Found by reading the code while building C1, not reported by a user. On a Windows display scaled above 100 %, the window could not be made as small as the documented 640 x 480 dp minimum: at 150 % OS scale the minimum was 960 x 720 dp (1440 x 1080 physical pixels), taller than a 1920 x 1080 screen's usable height. The interface size (`ui_scale`) did not affect the minimum at all.
+
+### Environment
+- Windows 11 desktop app, Compose Multiplatform 1.9.3, any OS display scale above 100 %.
+
+### Error
+```text
+DesktopMain.kt (before): val minWidthPx = (640 * density.density).toInt(); window.minimumSize = Dimension(minWidthPx, ...)
+```
+
+### Root cause
+`window.minimumSize` is in AWT units, which the JDK already scales by the OS display scale, and Compose Desktop treats one AWT unit as one dp (`WindowState.size` is a `DpSize` applied unchanged). Multiplying by `LocalDensity.current.density` (the OS scale) counted the scale twice. The `LocalDensity` read at the `Window` level is also the OS density, not the one that includes `ui_scale`, so the user's interface size never reached the minimum.
+
+### Failed attempts
+None.
+
+### Working fix
+`FlashInterfaceScale.minimumWindowUnits(baseMinDp, scale, maxUnits)` computes 640 x 480 times the interface size in AWT units, capped to the screen's usable area (screen bounds minus insets), and `DesktopMain` re-applies it whenever the interface size changes.
+
+### Verification
+Host only: `FlashCustomizationSettingsTest` (minimum math) and `DesktopCustomizationTest` (wiring pins that `640 * density.density` is gone). Not checked on a scaled display yet: `CUST-01`.
+
+### Related files
+- `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopMain.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/settings/FlashCustomizationSettings.kt`
+
+### Status
+OPEN (fixed in code; closes when `CUST-01` passes on a 150 % display)

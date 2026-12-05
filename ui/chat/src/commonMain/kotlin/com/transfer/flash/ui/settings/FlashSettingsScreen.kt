@@ -224,6 +224,12 @@ data class FlashSettingsModel(
     val swarmEnabled: Boolean = true,
     /** UI-056 / ADR-080: the handwritten launch animation on a cold start. Default TRUE. */
     val launchAnimation: Boolean = true,
+    /** C1: desktop "Interface size" (`ui_scale`); the row shows its nearest [FlashInterfaceScale] step. */
+    val uiScale: Float = FlashInterfaceScale.DEFAULT,
+    /** C2: "Animations", persisted as `reduce_motion_override` on both hosts. */
+    val motionPreference: FlashMotionPreference = FlashMotionPreference.System,
+    /** What the OS reduce-motion setting asks for now, so the C2 row can say when Full overrides it. */
+    val systemReduceMotion: Boolean = false,
     val isEnterpriseEnrolled: Boolean = false,
     val enterpriseHubUrl: String? = null,
     val enterpriseDepartment: String? = null,
@@ -506,12 +512,28 @@ object FlashSettingsMath {
         }
 
     /** The Translucent chat bars subtitle, honest about the tier and motion gates. */
-    fun chromeGlassSubtitle(available: Boolean): String =
-        if (available) {
+    fun chromeGlassSubtitle(available: Boolean, systemTransparency: Boolean = true): String =
+        if (!systemTransparency) {
+            FlashCustomizationCopy.CHROME_GLASS_SYSTEM_TRANSPARENCY_OFF
+        } else if (available) {
             "Let messages show softly behind the chat header and composer"
         } else {
             "Off while reduced motion or a power-saving performance mode is on"
         }
+    internal val interfaceSizeRowTerms = listOf(
+        FlashCustomizationCopy.INTERFACE_SIZE_TITLE,
+        "Interface",
+        "Size",
+        "Scale",
+        "Zoom",
+    )
+    internal val animationsRowTerms = listOf(
+        FlashCustomizationCopy.ANIMATIONS_TITLE,
+        "Motion",
+        "Reduce motion",
+        "Reduced",
+        "Full",
+    )
     internal val hapticsRowTerms = listOf("Haptics", "Subtle vibration feedback on actions", "Vibration")
     internal val launchAnimationRowTerms = listOf(
         "Launch animation",
@@ -611,6 +633,8 @@ object FlashSettingsMath {
         showThemePreset: Boolean = true,
         showAppIcon: Boolean = false,
         appIconLabels: List<String> = emptyList(),
+        showInterfaceSize: Boolean = false,
+        showAnimations: Boolean = false,
         showBattery: Boolean = true,
         showSaveLocation: Boolean = true,
         showEncryption: Boolean = true,
@@ -638,7 +662,9 @@ object FlashSettingsMath {
                 add(themeRowTerms)
                 if (showThemePreset) add(themePresetRowTerms)
                 if (showAppIcon) add(appIconRowTerms(appIconLabels))
+                if (showInterfaceSize) add(interfaceSizeRowTerms)
                 add(dynamicAccentRowTerms)
+                if (showAnimations) add(animationsRowTerms)
                 add(chromeGlassRowTerms)
                 if (showHaptics) add(hapticsRowTerms)
                 add(launchAnimationRowTerms)
@@ -717,6 +743,8 @@ object FlashSettingsMath {
             (!showAppIcon || selectedAppIconId.equals(FlashLauncherIconPresets.DEFAULT_ID, ignoreCase = true)) &&
             model.dynamicAccent == d.dynamicAccent &&
             model.chromeGlass == d.chromeGlass &&
+            FlashInterfaceScale.nearestStep(model.uiScale) == d.uiScale &&
+            model.motionPreference == d.motionPreference &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
             model.backgroundTransfers == d.backgroundTransfers &&
@@ -792,6 +820,10 @@ fun FlashSettingsScreen(
     onDeleteThemePreset: ((String) -> Unit)? = null,
     /** Settings → Appearance → "Translucent chat bars". Null hides the row. */
     onChromeGlassChanged: ((Boolean) -> Unit)? = null,
+    /** C1: Settings → Appearance → "Interface size" (desktop). Null hides the row. */
+    onUiScaleSelected: ((Float) -> Unit)? = null,
+    /** C2: Settings → Appearance → "Animations". Null hides the row. */
+    onMotionPreferenceSelected: ((FlashMotionPreference) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
     /** Sets the active discovery presence mode (STANDARD, GHOST, ECO, BOOST). */
@@ -945,6 +977,8 @@ fun FlashSettingsScreen(
                 }
                 if (model.dynamicAccent != d.dynamicAccent) onDynamicAccentChanged(d.dynamicAccent)
                 if (model.chromeGlass != d.chromeGlass) onChromeGlassChanged?.invoke(d.chromeGlass)
+                if (FlashInterfaceScale.nearestStep(model.uiScale) != d.uiScale) onUiScaleSelected?.invoke(d.uiScale)
+                if (model.motionPreference != d.motionPreference) onMotionPreferenceSelected?.invoke(d.motionPreference)
                 if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
                     onHapticsChanged(d.hapticsEnabled)
@@ -1090,6 +1124,8 @@ fun FlashSettingsScreen(
         showThemePreset = showThemePresetRow,
         showAppIcon = showAppIconRow,
         appIconLabels = appIconLabels,
+        showInterfaceSize = onUiScaleSelected != null,
+        showAnimations = onMotionPreferenceSelected != null,
     )
     val showStorageSection = FlashSettingsMath.sectionVisible(
         query,
@@ -1232,6 +1268,12 @@ fun FlashSettingsScreen(
                             onSelected = onSelectAppIcon!!,
                         )
                     }
+                    if (onUiScaleSelected != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.interfaceSizeRowTerms.toTypedArray())) SettingsCard {
+                        InterfaceSizeOptions(
+                            current = model.uiScale,
+                            onSelected = onUiScaleSelected,
+                        )
+                    }
                     if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.dynamicAccentRowTerms.toTypedArray())) SwitchRow(
                         title = "Dynamic accent",
                         subtitle = FlashSettingsMath.dynamicAccentSubtitle(model.dynamicAccentBlockedBy),
@@ -1241,15 +1283,33 @@ fun FlashSettingsScreen(
                         onCheckedChange = onDynamicAccentChanged,
                         enabled = model.dynamicAccentBlockedBy == null,
                     )
+                    if (onMotionPreferenceSelected != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.animationsRowTerms.toTypedArray())) SettingsCard {
+                        val tier = model.performanceMode ?: model.detectedPerformanceMode
+                        SettingsModeOptions(
+                            title = FlashCustomizationCopy.ANIMATIONS_TITLE,
+                            options = FlashMotionPreference.entries,
+                            selected = model.motionPreference,
+                            labelFor = FlashCustomizationCopy::motionLabel,
+                            subtitle = FlashCustomizationCopy.motionSubtitle(
+                                preference = model.motionPreference,
+                                tier = tier,
+                                systemReduceMotion = model.systemReduceMotion,
+                            ),
+                            onSelected = onMotionPreferenceSelected,
+                            enabled = !FlashCustomizationCopy.motionLockedByTier(tier),
+                        )
+                    }
                     if (onChromeGlassChanged != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.chromeGlassRowTerms.toTypedArray())) {
+                        val systemTransparency = FlashTheme.systemTransparency
                         val glassAvailable = FlashChromeGlassPolicy.available(
                             minimalChrome = FlashTheme.minimalChrome,
                             ultraLowUi = FlashTheme.ultraLowUi,
                             reduceMotion = FlashTheme.motion.reduceMotion,
+                            systemTransparency = systemTransparency,
                         )
                         SwitchRow(
                             title = "Translucent chat bars",
-                            subtitle = FlashSettingsMath.chromeGlassSubtitle(glassAvailable),
+                            subtitle = FlashSettingsMath.chromeGlassSubtitle(glassAvailable, systemTransparency),
                             checked = model.chromeGlass && glassAvailable,
                             onCheckedChange = onChromeGlassChanged,
                             enabled = glassAvailable,
@@ -2362,6 +2422,29 @@ private fun AppIconPreviewBadge(icon: FlashLauncherIconOption) {
     )
 }
 
+/** C1: the six interface-size steps plus "Reset to 100 %"; a step applies when it is picked (plan D3). */
+@Composable
+private fun InterfaceSizeOptions(current: Float, onSelected: (Float) -> Unit) {
+    val shown = FlashInterfaceScale.nearestStep(current)
+    Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space4)) {
+        SettingsModeOptions(
+            title = FlashCustomizationCopy.INTERFACE_SIZE_TITLE,
+            options = FlashInterfaceScale.STEPS,
+            selected = shown,
+            labelFor = FlashInterfaceScale::label,
+            subtitle = FlashCustomizationCopy.INTERFACE_SIZE_SUBTITLE,
+            onSelected = onSelected,
+        )
+        if (shown != FlashInterfaceScale.DEFAULT) {
+            FlashSettingsTextButton(
+                label = FlashCustomizationCopy.INTERFACE_SIZE_RESET,
+                color = FlashTheme.colors.textLink,
+                onClick = { onSelected(FlashInterfaceScale.DEFAULT) },
+            )
+        }
+    }
+}
+
 @Composable
 private fun PerformanceModeSegmented(
     selected: FlashPerformanceMode?,
@@ -2400,12 +2483,13 @@ private fun <T> SettingsModeOptions(
     labelFor: (T) -> String,
     subtitle: String,
     onSelected: (T) -> Unit,
+    enabled: Boolean = true,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     val haptics = rememberFlashHaptics()
     Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
-        FlashText(title, style = typography.bodyDefault, color = colors.textPrimary)
+        FlashText(title, style = typography.bodyDefault, color = if (enabled) colors.textPrimary else colors.textTertiary)
         Layout(
             modifier = Modifier.fillMaxWidth().selectableGroup(),
             content = {
@@ -2415,8 +2499,14 @@ private fun <T> SettingsModeOptions(
                         modifier = Modifier
                             .heightIn(min = FlashDimensions.minTouchTarget)
                             .clip(FlashShapes.bubbleGrouped)
-                            .background(if (checked) colors.accentFill else colors.backgroundSurfaceSubtle)
-                            .selectable(selected = checked, role = Role.RadioButton) {
+                            .background(
+                                when {
+                                    checked && enabled -> colors.accentFill
+                                    checked -> colors.backgroundSurfaceStrong
+                                    else -> colors.backgroundSurfaceSubtle
+                                },
+                            )
+                            .selectable(selected = checked, enabled = enabled, role = Role.RadioButton) {
                                 if (!checked) {
                                     haptics(FlashHaptic.Tick)
                                     onSelected(option)
@@ -2428,7 +2518,11 @@ private fun <T> SettingsModeOptions(
                         FlashText(
                             text = labelFor(option),
                             style = typography.captionEmphasis,
-                            color = if (checked) colors.onAccentFill else colors.textPrimary,
+                            color = when {
+                                !enabled -> colors.textTertiary
+                                checked -> colors.onAccentFill
+                                else -> colors.textPrimary
+                            },
                             maxLines = 1,
                         )
                     }

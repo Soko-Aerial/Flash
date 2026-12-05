@@ -21,7 +21,8 @@ import com.transfer.flash.ui.theme.FlashTheme
  * password, security or enrolment sheet (the policy test pins the call sites).
  *
  * The mode comes from [FlashChromeGlassPolicy]: reduced motion, minimal chrome, the ultra-low tier
- * or the "Translucent chat bars" preference ([FlashTheme.chromeGlass]) keep the opaque [fallback].
+ * the "Translucent chat bars" preference ([FlashTheme.chromeGlass]) or the OS transparency switch
+ * ([FlashTheme.systemTransparency], Windows "Transparency effects") keep the opaque [fallback].
  * The material is the same crisp tint on every platform; a backdrop blur is not shipped (ADR-380
  * amendment 2026-12-01: it would need the content captured into a layer every frame).
  */
@@ -37,6 +38,7 @@ internal fun Modifier.flashChromeGlass(
         ultraLowUi = FlashTheme.ultraLowUi,
         reduceMotion = FlashTheme.motion.reduceMotion,
         userEnabled = FlashTheme.chromeGlass,
+        systemTransparency = FlashTheme.systemTransparency,
     )
     if (mode == FlashChromeGlassMode.None) return background(fallback)
     return background(fallback.copy(alpha = tokens.surfaceAlpha))

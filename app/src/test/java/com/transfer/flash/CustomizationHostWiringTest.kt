@@ -1,0 +1,40 @@
+package com.transfer.flash
+
+import java.io.File
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * C2 (docs/plans/CHAT-CUSTOMIZATION-PORT.md) and CHROME-BACKDROP-BLUR D9 on Android: the
+ * "Animations" row and the "Translucent chat bars" switch reach storage and the theme.
+ */
+class CustomizationHostWiringTest {
+
+    private fun mainActivity(): String {
+        val rel = "app/src/main/java/com/transfer/flash/MainActivity.kt"
+        val base = generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+            .first { File(it, rel).isFile }
+        return File(base, rel).readText()
+    }
+
+    @Test
+    fun `the Animations row writes the shared reduce_motion_override token`() {
+        val source = mainActivity()
+        assertTrue(source.contains("onMotionPreferenceSelected = {"))
+        assertTrue(source.contains("motionPreference = FlashMotionPreference.fromToken(motionOverrideToken)"))
+        assertTrue(source.contains("store.setReduceMotionOverride(updated.motionPreference.token)"))
+        assertTrue(source.contains("systemReduceMotion = settingsSystemReduceMotion"))
+        // The theme still resolves through the one policy (tier floor, then choice, then OS).
+        assertTrue(source.contains("FlashMotionPolicy.resolveReduceMotion("))
+    }
+
+    @Test
+    fun `the Translucent chat bars switch is stored and reaches FlashTheme`() {
+        val source = mainActivity()
+        assertTrue(source.contains("onChromeGlassChanged = {"))
+        assertTrue(source.contains("store.setChromeGlass(updated.chromeGlass)"))
+        assertTrue(source.contains("chromeGlass = settingsChromeGlass"))
+        assertTrue(source.contains("val chromeGlass by store.chromeGlass.collectAsStateWithLifecycle(initialValue = true)"))
+        assertTrue(source.contains("            chromeGlass = chromeGlass,\n"))
+    }
+}

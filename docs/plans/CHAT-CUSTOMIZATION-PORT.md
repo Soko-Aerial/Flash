@@ -1,6 +1,6 @@
 # Chat Customization Port Plan (Telegram-inspired settings, Flash identity)
 
-Status: **PLANNED** (written 2026-12-01, nothing implemented). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11). Authored read-only from the current code.
+Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3-C12 PLANNED (C12 unblocked by Q6). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
 Source research: `docs/ui/telegram-customization-research.md` (ranked list §5, comparison table §4, skip list §6).
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
@@ -484,3 +484,27 @@ decisions; do not re-ask them. The original question is kept so the reason stays
 - C12 touches a deliberate design rule (F15). Without the owner's yes and an ADR it must not be built.
 - Settings creep: twelve new rows. Each must have search terms and sit in the section named here, or Settings becomes
   harder to use; the design docs show where each row goes.
+
+## 13. Implementation log
+
+### 2026-12-05 — C1 (desktop interface size) and C2 (animations row)
+
+- **C1.** Settings → Appearance → "Interface size" (desktop only, Q1): the six steps 75/85/100/115/125/150 % plus
+  "Reset to 100 %", applied on selection through `DesktopEngine.storeUiScale` (F1 closed: it finally has callers).
+  Ctrl+Plus (also Ctrl+Shift+= and numpad +), Ctrl+Minus and Ctrl+0 step it; none of them is a text command, so
+  the composer is unaffected, and they work during a call. A stored value between steps shows on its nearest step.
+  `NaN`/`Infinity` in a hand-edited `ui_scale` now reads as 100 % (they passed `coerceIn` before). The window
+  minimum follows the scale and is capped to the screen's usable area; building it exposed `ERROR-1102` (the
+  minimum was multiplied by the OS display scale twice). Pure math: `FlashInterfaceScale` in
+  `ui/chat/.../settings/FlashCustomizationSettings.kt`.
+- **C2.** Settings → Appearance → "Animations": System / Reduced / Full on both hosts, stored as
+  `reduce_motion_override` with Android's existing values (`system` / `on` / `off`). The desktop now resolves motion
+  through `FlashMotionPolicy` for the main and the toast window (`desktopReduceMotion`). Q2: Full overrides the OS
+  and the row says "Your system asks for less motion; Flash is following your choice here."; LOW and ULTRA_LOW lock
+  the row with "Reduced by Performance mode".
+- **Deviation:** the plan's design-doc step (motion-system.md / ADAPTIVE-UI-PLAN §5) is recorded here and in
+  `logs/progress.md` rather than as new sections in those docs; both docs carry a one-line pointer.
+- **Tests:** `FlashCustomizationSettingsTest` (ui:chat common), `DesktopCustomizationTest`,
+  `CustomizationHostWiringTest` (app), `FlashSettingsDataStoreTest` (token pins). Changed expectation:
+  `DesktopCompositionOwnershipTest` now pins `desktopReduceMotion(desktopSettings, osReduceMotion)` twice instead of
+  the two inline `|| osReduceMotion` expressions (same intent: both windows observe the OS setting).

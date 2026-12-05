@@ -1,5 +1,7 @@
 package com.transfer.flash.desktop
 
+import com.transfer.flash.ui.settings.FlashInterfaceScale
+import com.transfer.flash.ui.settings.FlashMotionPreference
 import com.transfer.flash.core.common.model.FlashChatWallpaper
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
@@ -83,6 +85,11 @@ public data class DesktopSettings(
     val themePresetImported: String = "",
     /** Settings -> Appearance -> "Translucent chat bars" (ADR-380 amendment 2026-12-01). */
     val chromeGlass: Boolean = true,
+    /**
+     * C2: Settings -> Appearance -> "Animations". The `FlashMotionPreference` token: "system",
+     * "on" (always reduce) or "off" (allow motion), exactly Android's `reduce_motion_override` values.
+     */
+    val reduceMotionOverride: String = "system",
 )
 
 /**
@@ -150,7 +157,8 @@ internal class DesktopSettingsStore(
             showNotifications = props.getProperty(KEY_SHOW_NOTIFICATIONS, "true").toBoolean(),
             autoStartOnBoot = props.getProperty(KEY_AUTO_START_ON_BOOT, "false").toBoolean(),
             windowsContextMenu = props.getProperty(KEY_WINDOWS_CONTEXT_MENU, "true").toBoolean(),
-            uiScale = props.getProperty(KEY_UI_SCALE)?.toFloatOrNull()?.coerceIn(0.75f, 1.5f) ?: 1.0f,
+            // C1: NaN / Infinity in a hand-edited file used to pass coerceIn and reach the density.
+            uiScale = FlashInterfaceScale.sanitize(props.getProperty(KEY_UI_SCALE)?.toFloatOrNull()),
             includeVirtualAdapters = props.getProperty(KEY_INCLUDE_VIRTUAL_ADAPTERS, "false").toBoolean(),
             groupSwarmEnabled = props.getProperty(KEY_GROUP_SWARM_ENABLED, "true").toBoolean(),
             swarmHelpShare = props.getProperty(KEY_SWARM_HELP_SHARE, "true").toBoolean(),
@@ -166,6 +174,7 @@ internal class DesktopSettingsStore(
             themePreset = props.getProperty(KEY_THEME_PRESET, ""),
             themePresetImported = props.getProperty(KEY_THEME_PRESET_IMPORTED, ""),
             chromeGlass = props.getProperty(KEY_CHROME_GLASS, "true").toBoolean(),
+            reduceMotionOverride = FlashMotionPreference.fromToken(props.getProperty(KEY_REDUCE_MOTION_OVERRIDE)).token,
         )
     }
 
@@ -206,7 +215,7 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_SHOW_NOTIFICATIONS, settings.showNotifications.toString())
             props.setProperty(KEY_AUTO_START_ON_BOOT, settings.autoStartOnBoot.toString())
             props.setProperty(KEY_WINDOWS_CONTEXT_MENU, settings.windowsContextMenu.toString())
-            props.setProperty(KEY_UI_SCALE, settings.uiScale.coerceIn(0.75f, 1.5f).toString())
+            props.setProperty(KEY_UI_SCALE, FlashInterfaceScale.sanitize(settings.uiScale).toString())
             props.setProperty(KEY_INCLUDE_VIRTUAL_ADAPTERS, settings.includeVirtualAdapters.toString())
             props.setProperty(KEY_GROUP_SWARM_ENABLED, settings.groupSwarmEnabled.toString())
             props.setProperty(KEY_SWARM_HELP_SHARE, settings.swarmHelpShare.toString())
@@ -221,6 +230,10 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_THEME_PRESET, settings.themePreset)
             props.setProperty(KEY_THEME_PRESET_IMPORTED, settings.themePresetImported)
             props.setProperty(KEY_CHROME_GLASS, settings.chromeGlass.toString())
+            props.setProperty(
+                KEY_REDUCE_MOTION_OVERRIDE,
+                FlashMotionPreference.fromToken(settings.reduceMotionOverride).token,
+            )
             if (settings.performanceMode != null) {
                 props.setProperty(KEY_PERFORMANCE_MODE, settings.performanceMode.name)
             } else {
@@ -296,8 +309,10 @@ internal class DesktopSettingsStore(
         const val KEY_THEME_PRESET: String = "theme_preset"
         /** Task 7a (F6): same token as Android's `Keys.themePresetImported`. */
         const val KEY_THEME_PRESET_IMPORTED: String = "theme_preset_imported"
-        /** 2026-12-01: same token as Android's `Keys.chromeGlass`. */
+        /** 2026-12-01: same token as Android's `Keys.chromeGlass` (Android gained it 2026-12-05). */
         const val KEY_CHROME_GLASS: String = "chrome_glass"
+        /** C2: same token and values as Android's `Keys.reduceMotionOverride`. */
+        const val KEY_REDUCE_MOTION_OVERRIDE: String = "reduce_motion_override"
 
         /** Same three tokens `FlashSettingsDataStore.THEME_MODE_*` uses. */
         const val THEME_MODE_SYSTEM: String = "system"

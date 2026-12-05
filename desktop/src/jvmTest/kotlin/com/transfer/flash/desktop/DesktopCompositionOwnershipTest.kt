@@ -2,6 +2,7 @@ package com.transfer.flash.desktop
 
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -46,8 +47,10 @@ class DesktopCompositionOwnershipTest {
     fun `application observes OS motion preference for window and toast without synchronous composition queries`() {
         val main = source("DesktopMain")
         assertTrue(main.contains("DesktopOsReduceMotion.preferences.collectAsState(initial = false)"))
-        assertTrue(main.contains("effectivePerformanceMode.reduceMotion || osReduceMotion"))
-        assertTrue(main.contains("toastPerformance.reduceMotion || osReduceMotion"))
+        // C2 (2026-12-05): both windows resolve through one FlashMotionPolicy helper, which also
+        // reads the "Animations" choice; the OS value still reaches the main window and the toast.
+        assertEquals(2, Regex(Regex.escape("desktopReduceMotion(desktopSettings, osReduceMotion)")).findAll(main).count())
+        assertTrue(main.contains("FlashMotionPolicy.resolveReduceMotion("))
         assertFalse(main.contains("DesktopOsReduceMotion.isReduceMotion()"))
     }
 }

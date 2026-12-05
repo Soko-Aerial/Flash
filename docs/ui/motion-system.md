@@ -796,3 +796,10 @@ Status: **implemented, unit-tested, not device-verified** (`TGFIX-CHAT-08/09/13/
   `chromePadding`, added to its content padding and to the new-messages pill, so rows scroll under a
   translucent header/composer. The IME still arrives through the composer bar's height (ERROR-009).
 - **Not built:** reaction chip pop with rolling digits (`FlashReactionsDock` is outside this task's files).
+
+## User "Animations" setting (C2, 2026-12-05)
+
+Settings → Appearance → "Animations" (System / Reduced / Full) writes `reduce_motion_override` on both hosts and feeds
+`FlashMotionPolicy.resolveReduceMotion` (tier floor → user choice → OS). "Full" overrides the OS by owner decision
+(`docs/plans/CHAT-CUSTOMIZATION-PORT.md` Q2); LOW and ULTRA_LOW still reduce. Details: that plan's §13. Device check
+`CUST-02`.

@@ -85,6 +85,11 @@ public class FlashSettingsDataStore(
         public val swarmHelpShare: Preferences.Key<Boolean> = booleanPreferencesKey("swarm_help_share")
         public val swarmKeepFinishedFiles: Preferences.Key<Boolean> = booleanPreferencesKey("swarm_keep_finished_files")
         public val launchAnimation: Preferences.Key<Boolean> = booleanPreferencesKey("launch_animation")
+        /**
+         * "Translucent chat bars" (ADR-380 amendment; CHROME-BACKDROP-BLUR D9 / Q2). The same token
+         * the desktop has stored since 2026-12-01 (`DesktopSettingsStore.KEY_CHROME_GLASS`).
+         */
+        public val chromeGlass: Preferences.Key<Boolean> = booleanPreferencesKey("chrome_glass")
         /** ADR-355: one app-wide chat wallpaper, stored as [FlashChatWallpaper.storageKey]. */
         public val chatWallpaper: Preferences.Key<String> = stringPreferencesKey("chat_wallpaper")
         /** ADR-355: the "Yours" ground, `#RRGGBB`. Only read when the wallpaper is Custom. */
@@ -268,6 +273,10 @@ public class FlashSettingsDataStore(
     public val launchAnimation: Flow<Boolean> =
         preferences.map { it[Keys.launchAnimation] ?: true }
 
+    /** "Translucent chat bars". Default TRUE, the look Android has had without a setting. */
+    public val chromeGlass: Flow<Boolean> =
+        preferences.map { it[Keys.chromeGlass] ?: true }
+
     /**
      * ADR-355: the app-wide chat wallpaper. Unset, blank or unknown reads as
      * [FlashChatWallpaper.Default], so this can never fail a launch on an older file.
@@ -382,6 +391,10 @@ public class FlashSettingsDataStore(
 
     public suspend fun setLaunchAnimation(value: Boolean) {
         dataStore.edit { it[Keys.launchAnimation] = value }
+    }
+
+    public suspend fun setChromeGlass(value: Boolean) {
+        dataStore.edit { it[Keys.chromeGlass] = value }
     }
 
     /** ADR-355: stores the app-wide chat wallpaper by its stable [FlashChatWallpaper.storageKey]. */

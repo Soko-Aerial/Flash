@@ -47,6 +47,40 @@ class FlashChromeGlassPolicyTest {
     }
 
     @Test
+    fun `windows transparency effects off makes the bars solid, not tinted (blur plan Q5)`() {
+        for (userEnabled in listOf(true, false)) {
+            assertEquals(
+                FlashChromeGlassMode.None,
+                FlashChromeGlassPolicy.mode(
+                    minimalChrome = false,
+                    ultraLowUi = false,
+                    reduceMotion = false,
+                    userEnabled = userEnabled,
+                    systemTransparency = false,
+                ),
+            )
+        }
+        assertFalse(
+            FlashChromeGlassPolicy.available(
+                minimalChrome = false,
+                ultraLowUi = false,
+                reduceMotion = false,
+                systemTransparency = false,
+            ),
+        )
+        assertEquals(
+            FlashChromeGlassMode.Tint,
+            FlashChromeGlassPolicy.mode(
+                minimalChrome = false,
+                ultraLowUi = false,
+                reduceMotion = false,
+                userEnabled = true,
+                systemTransparency = true,
+            ),
+        )
+    }
+
+    @Test
     fun `the chrome keeps primary and secondary text above AA over any content behind it`() {
         val grounds = listOf(Color.Black, Color.White, Color(0xFFFF0000), Color(0xFF0D9488))
         for (colors in listOf(FlashColors.light(), FlashColors.dark())) {

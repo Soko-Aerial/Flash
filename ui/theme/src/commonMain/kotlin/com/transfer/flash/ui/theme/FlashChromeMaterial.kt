@@ -69,24 +69,35 @@ public enum class FlashChromeGlassMode { None, Tint }
 /**
  * The capability policy for the chrome glass (ADR-380, amended 2026-12-01).
  *
- * The material is a static tint, so it does not depend on the API level: the only inputs are the
- * performance gates and the persisted user preference.
+ * The material is a static tint, so it does not depend on the API level: the inputs are the
+ * performance gates, the persisted user preference and the OS transparency switch.
  */
 public object FlashChromeGlassPolicy {
 
+    /**
+     * @param systemTransparency the OS transparency-effects switch (Windows "Transparency
+     *   effects"). False gives [FlashChromeGlassMode.None]: the owner chose solid bars, not a
+     *   tint, when the OS asks for no transparency (CHROME-BACKDROP-BLUR Q5, 2026-12-01).
+     */
     public fun mode(
         minimalChrome: Boolean,
         ultraLowUi: Boolean,
         reduceMotion: Boolean,
         userEnabled: Boolean,
+        systemTransparency: Boolean = true,
     ): FlashChromeGlassMode = when {
-        !userEnabled || minimalChrome || ultraLowUi || reduceMotion -> FlashChromeGlassMode.None
+        !userEnabled || !available(minimalChrome, ultraLowUi, reduceMotion, systemTransparency) ->
+            FlashChromeGlassMode.None
         else -> FlashChromeGlassMode.Tint
     }
 
-    /** True when this device tier can show the glass at all (the Settings row explains otherwise). */
-    public fun available(minimalChrome: Boolean, ultraLowUi: Boolean, reduceMotion: Boolean): Boolean =
-        !minimalChrome && !ultraLowUi && !reduceMotion
+    /** True when this device tier and OS can show the glass at all (the Settings row explains otherwise). */
+    public fun available(
+        minimalChrome: Boolean,
+        ultraLowUi: Boolean,
+        reduceMotion: Boolean,
+        systemTransparency: Boolean = true,
+    ): Boolean = !minimalChrome && !ultraLowUi && !reduceMotion && systemTransparency
 
     /** WCAG contrast of [foreground] over the chrome surface composited on [ground]. */
     internal fun foregroundRatio(

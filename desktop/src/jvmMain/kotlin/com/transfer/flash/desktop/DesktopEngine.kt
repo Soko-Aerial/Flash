@@ -720,7 +720,7 @@ public class DesktopEngine(
 
     /** Records the desktop UI-scale so it survives a restart (AD-D1). */
     public fun storeUiScale(scale: Float) {
-        updateSettings { it.copy(uiScale = scale.coerceIn(0.75f, 1.5f)) }
+        updateSettings { it.copy(uiScale = com.transfer.flash.ui.settings.FlashInterfaceScale.sanitize(scale)) }
     }
 
     /** Updates the discovery mode in memory, applies it to the active discovery transport, and persists it. */

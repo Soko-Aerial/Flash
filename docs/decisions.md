@@ -8967,6 +8967,13 @@ The maths are pure and unit-tested; a wiring guard asserts the screens pass the 
 
 The policy already returns `Blur` for API 31+ and reports AGSL at 33+, so adopting the backdrop material later changes only the renderer. Device checks: `P1W2-GLASS-01..02`.
 
+**Amendment 2026-12-05 (owner answers of 2026-12-01 to `docs/plans/CHROME-BACKDROP-BLUR.md` Q2 and Q5, restated by the owner on 2026-12-05).** The text above is stale where it describes a `Blur` mode and `supportsAgsl`: the code removed both on 2026-12-01 (`3a10e28a`), and `FlashChromeGlassMode` is `{ None, Tint }` until the blur plan's Phase 3 ships a real renderer. Two pieces of that plan are now built ahead of its Phase 0 spike, because neither depends on the blur measurement:
+
+1. **One switch on both hosts (Q2, D9).** Android stores `chrome_glass` (default true, the same token the desktop has had since 2026-12-01) and shows "Translucent chat bars" in Settings → Appearance. Deferral point 2 above is closed.
+2. **The OS transparency switch wins (Q5).** `FlashChromeGlassPolicy.mode/available(..., systemTransparency)` return `None` / unavailable when the OS asks for no transparency. The desktop reads Windows "Transparency effects" (`HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\EnableTransparency`, polled every 5 s off the UI thread, failures read as on) and passes it as `FlashTheme(systemTransparency = ...)`. The bars are then **solid, not tinted**, and the row says "Solid while Windows transparency effects are off". Other hosts pass true.
+
+Not changed: blur stays HIGH-tier only when it lands (Q1), no blur library unless Phase 0 shows the built-in approach fails and the library meets the same budget (Q3), and the vibrancy pass is built only if the owner's Phase 4 review finds the plain blur flat (Q4). Device checks: `CHROME-OS-01`, `CHROME-AND-01`.
+
 ## ADR-386 — Cross-department relay reachability, anchored sealing-key rotation, and hidden-department contactability
 
 2026-12-03. Owner decision (2026-12-01, Q1–Q3) for `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` (D1–D7; `ADR-381..385` are reserved in `logs/streams/telegram-fix/`). When a device leaves an organisation and re-enrols into another department under the same `deviceId`, cross-department Hub relay messaging must recover within 60 s without weakening `HubSealingPins` protection or bypassing hidden-department privacy.
