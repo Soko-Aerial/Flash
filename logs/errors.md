@@ -18793,3 +18793,60 @@ Host suites `:core:calling:jvmTest` and `:core:calling:testAndroidHostTest` (see
 
 ### Status
 OPEN until `CALLHW-03`.
+
+## ERROR-1130 — First launch after a fresh install crashes once: "no such table: group_invite"
+
+### Date
+2026-12-05
+
+### Area
+Android persistence / encrypted database open (`EncryptedDatabaseRecovery`, audit B7)
+
+### Symptoms
+The owner removed the release install and installed the debug APK on the V760 (Android 13). About 7 s after the first launch the app crashed. It started normally after that and kept running.
+
+### Environment
+- Device: V760, Android 13, debug build of `bb12b9b5`
+- Fresh install: no `flash_db_secure.xml` wrapper and no database
+
+### Error
+```text
+12-05 14:25:00.321 E/DATABASE: Database key was lost (restore or keystore wipe); chat history is unrecoverable. Moved 2 file(s) aside: flash.db.unrecoverable-1796480700317, flash.db.unrecoverable-1796480700317-journal
+12-05 14:25:06.504 E/CRASH: uncaught in thread DefaultDispatcher-worker-21
+android.database.sqlite.SQLiteException: no such table: group_invite (code 1)
+	at com.transfer.flash.core.persistence.db.dao.GroupInviteDao_Impl.getAll$lambda$3(GroupInviteDao_Impl.kt:195)
+12-05 14:25:06.539 W/SWARM: retention cleanup failed: no such table: swarm_content (code 1)
+```
+The phone kept the moved-aside files. `flash.db.unrecoverable-…` was 4,096 bytes (only a header), its `-journal` was 512 bytes, and both were dated 14:24. The working `flash.db` was 421,888 bytes.
+
+### Root cause
+Two callers in the same process ran `EncryptedDatabaseRecovery.openRecoveringLostKey` at the same moment. One was `DiscoveryEngineHolder` (app start). The other was `FlashKeepaliveWorker`: `isRunning()` was still false, and its `dbFile.exists()` guard passed because the first open had just created the file.
+1. The first open mints passphrase A. It defers the commit, so the wrapper is not stored yet. It then starts creating `flash.db`.
+2. The second open finds no stored wrapper and mints its own passphrase B. Because the file exists and the passphrase is minted, it decides the key was lost. It moves the first open's half-created file and journal aside and creates a new database with B.
+3. The engine's handle still points at the moved-aside file, which has no schema. Its first query on a worker thread (`GroupInviteDao.getAll`, not inside `runCatching`) crashes the process. On restart, the committed wrapper opens B's database.
+
+The same race carries two worse risks:
+- If A's wrapper were committed last, every later launch would fail to open B's file.
+- Two parallel mints can regenerate the keystore alias under each other, which loses history on the next launch.
+
+A restore from Auto Backup is ruled out: the move happened in the first launch's own second, on files created in that same launch.
+
+### Failed attempts
+None.
+
+### Working fix
+`9021a0f0`: `openRecoveringLostKey` now runs under one process-wide lock (`EncryptedDatabaseRecovery.serialized`). The second caller waits until the first has created the database and committed its wrapper. It then unwraps the same passphrase, is not "minted", and moves nothing aside.
+
+### Verification
+- New host test `EncryptedDatabaseRecoveryTest` "a second open during a first-run create waits and reuses the first passphrase instead of quarantining" uses the real `PassphraseKeeper` and `quarantineIfUnreadable`. It and `PassphraseKeeperTest` pass (`:core:engine:testAndroidHostTest`).
+- Mutation check: with the lock removed, the test failed with exactly the device symptom (the file was moved to `flash.db.unrecoverable-7`). The lock was then restored.
+- `:app:assembleDebug` passed.
+- Not device-verified: the phone disconnected before the new APK could be installed. See `DBRACE-01`.
+
+### Related files
+- `core/engine/src/androidMain/kotlin/com/transfer/flash/core/engine/store/EncryptedDatabaseRecovery.kt`
+- `app/src/main/java/com/transfer/flash/debug/FlashKeepaliveWorker.kt`
+- `app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt`
+
+### Status
+OPEN until `DBRACE-01`.

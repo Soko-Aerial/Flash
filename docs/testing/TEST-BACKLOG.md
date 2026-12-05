@@ -10000,6 +10000,25 @@ Source: `docs/ui/hub-v3-redesign.md` "Implementation log", commits `9e24ba4b` an
 - **Pass:** no dropped-frame burst while the light travels; the infinite animation stops when "Updating..." ends.
 - **Status:** TODO.
 
+## 2026-12-05 — First-run database open race (`DBRACE-01`, ERROR-1130)
+
+Source: ERROR-1130, fix `9021a0f0`.
+
+### DBRACE-01 - A fresh install opens one database, once
+- **Setup:** an Android phone with Flash installed. The owner removes Flash first (uninstalling deletes its data), then installs a debug or release build that contains `9021a0f0`.
+- **Steps:**
+  1. Open Flash and leave it in the foreground for 2 minutes.
+  2. Export the log, or `adb shell run-as com.transfer.flash cat files/logs/flash-0.log`.
+  3. List `databases/` with `run-as`.
+  4. Repeat once with the screen off right after the first open, so the keepalive worker is likely to run during the create.
+- **Pass:**
+  - No `E/CRASH`.
+  - No `Database key was lost … Moved … aside` line.
+  - Exactly one `Applied auto_vacuum after create`.
+  - No `flash.db.unrecoverable-*` file.
+  - A second launch logs `Configured SQLite pragmas` with no quarantine.
+- **Status:** TODO.
+
 ## 2026-12-05 — Hub group shown as "Unknown device" (`HGUNK-01..06`, ERROR-1103)
 
 Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.

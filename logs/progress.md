@@ -1,5 +1,32 @@
 # Progress Log
 
+## First-run database open race fixed (ERROR-1130, host-verified, committed) - 2026-12-05
+
+### Worked on
+The owner removed the release install from the V760 and installed the debug APK. The first launch crashed once ~7 s in with `SQLiteException: no such table: group_invite`; later launches ran normally.
+
+### Found
+The app's own log (`files/logs/flash-0.log`) shows `Database key was lost … Moved 2 file(s) aside` at 14:25:00, one second into a first-ever launch, followed by the crash.
+- `DiscoveryEngineHolder` and `FlashKeepaliveWorker` both called `EncryptedDatabaseRecovery.openRecoveringLostKey` together.
+- Neither found a committed wrapper, so each minted a passphrase.
+- The worker then quarantined the holder's half-created file (4,096 bytes plus a 512-byte journal) while the engine kept reading it.
+- Auto Backup was ruled out.
+
+### Changed
+`9021a0f0`: `openRecoveringLostKey` runs under one process-wide lock (`serialized`). A second opener now reuses the first opener's committed passphrase.
+
+### Verification
+- New host test replays the order with the real `PassphraseKeeper`.
+- `:core:engine:testAndroidHostTest` (`*EncryptedDatabaseRecoveryTest*`, `*PassphraseKeeperTest*`) passes.
+- Mutation check: with the lock removed, the test fails with the same move-aside the device showed.
+- `:app:assembleDebug` passes.
+- The phone disconnected before the new APK was installed: `DBRACE-01`.
+
+### Next AI
+- Install the debug APK in place (`adb install -r`).
+- Run `DBRACE-01` on a fresh install when the owner removes the app.
+- Check the Hub v3 front page, `HUBV3-09..16`. This needs an enrolled device, and the reinstall probably cleared enrolment.
+
 ## Hub v3 "Front Page" Compose port, phases 1-2 (host-verified, committed) - 2026-12-05
 
 - **Worked on:** the owner asked to "start the hub redesign". This ports `docs/ui/hub-v3-redesign.md` (UI-058 v3) to Compose. The five open design questions are unanswered, so the mock's defaults are used and listed in the doc and in `HUBV3-08`.

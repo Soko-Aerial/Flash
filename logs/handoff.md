@@ -1,5 +1,11 @@
 # Current Handoff
 
+> **2026-12-05 (latest) — ERROR-1130 fixed (`9021a0f0`), host-verified, not device-verified, not pushed.**
+> - Cause: the first launch after a fresh install crashed once because app start and the keepalive worker opened the encrypted database together and the second moved the first one's new file aside.
+> - Fix: the open is now serialized.
+> - The V760 runs the earlier debug build of `bb12b9b5`. It had no crash after the first launch, and the phone was disconnected at the end of the session.
+> - Next: install the new debug APK in place, then `DBRACE-01` (fresh install) and `HUBV3-09..16`. The device needs re-enrolment in the org before the Hub tab shows.
+
 > **2026-12-05 — Hub v3 front page (Compose port, phases 1–2) on `feature/telegram-audit-p1w2-p2`, host-verified, committed (`9e24ba4b`, `ec5fa1bc`, docs commit), not pushed.**
 > - Shipped: the Hub tab lands on a front page with the masthead, "the Line", news lead, department faces and groups. `FlashHubSegment.HOME`; lists are pushed with a back bar. Recorded in ADR-391 and `docs/ui/hub-v3-redesign.md` "Implementation log".
 > - Open questions: not answered by the owner. The mock's defaults were used (`HUBV3-08`).
