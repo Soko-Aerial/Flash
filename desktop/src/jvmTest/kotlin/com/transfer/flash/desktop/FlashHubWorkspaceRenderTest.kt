@@ -16,6 +16,7 @@ import com.transfer.flash.core.common.result.FlashError
 import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.core.common.model.FlashPeerPresence
 import com.transfer.flash.core.enterprise.HubLinkState
+import com.transfer.flash.core.enterprise.OrgLease
 import com.transfer.flash.core.messaging.model.*
 import com.transfer.flash.core.messaging.util.sampleFlashConversationState
 import com.transfer.flash.ui.chat.FlashConversationScreen
@@ -155,8 +156,23 @@ class FlashHubWorkspaceRenderTest {
             val data: FlashHubScreenData = base, val selection: FlashHubSelection = FlashHubSelection(), val fontScale: Float = 1f,
             val splitChat: Boolean = false)
         val cases = listOf(
-            Case("phone-people", 390, 844),
-            Case("phone-dark", 390, 844, dark = true),
+            // Hub v3 front page (docs/ui/hub-v3-redesign.md): the landing view in the mock's states.
+            Case("phone-front", 390, 844),
+            Case("phone-front-dark", 390, 844, dark = true),
+            Case("phone-front-trust", 390, 844, data = base.copy(state = base.state.copy(lease = OrgLease.Valid(now + 2 * 86_400_000L)))),
+            Case("phone-front-trust-dark", 390, 844, dark = true, data = base.copy(state = base.state.copy(lease = OrgLease.Valid(now + 2 * 86_400_000L)))),
+            Case("phone-front-no-news", 390, 844, data = base.copy(news = emptyList())),
+            Case(
+                "phone-front-never", 390, 844,
+                data = base.copy(
+                    link = HubLinkState.OFFLINE, people = emptyList(), groups = emptyList(), news = emptyList(),
+                    state = base.state.copy(syncStatus = HubSyncStatus.FAILED_OFFLINE, peopleCount = 0, lastSyncedAtMs = null),
+                ),
+            ),
+            Case("phone-front-removed", 390, 844, data = base.copy(link = HubLinkState.REVOKED)),
+            Case("desktop-front-reader", 1200, 800, selection = FlashHubSelection(announcementId = announcement.id)),
+            Case("phone-people", 390, 844, selection = FlashHubSelection(segment = FlashHubSegment.PEOPLE)),
+            Case("phone-dark", 390, 844, dark = true, selection = FlashHubSelection(segment = FlashHubSegment.PEOPLE)),
             Case("phone-admin-news", 390, 844, data = base.copy(state = base.state.copy(myRole = HubPersonRole.ADMIN), posting = HubPostingRights.OrgWide()), selection = FlashHubSelection(segment = FlashHubSegment.NEWS)),
             Case("phone-offline", 390, 844, data = base.copy(link = HubLinkState.OFFLINE, state = base.state.copy(syncStatus = HubSyncStatus.FAILED_OFFLINE))),
             Case(

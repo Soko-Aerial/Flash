@@ -119,10 +119,26 @@ class FlashHubSearchCodecTest {
         assertEquals(FlashHubSelection(), odd)
     }
 
-    @Test fun unknownSegmentRestoresToPeopleAndEmptyIdsToNull() {
-        val s = FlashHubSelectionCodec.decode(listOf("GONE", false, "", "all", "", "", ""))
-        assertEquals(FlashHubSegment.PEOPLE, s?.segment)
+    @Test fun unknownViewRestoresToHomeAndEmptyIdsToNull() {
+        val s = FlashHubSelectionCodec.decode(listOf("GONE", false, "", "all", "", "", "", FlashHubSelectionCodec.VERSION))
+        assertEquals(FlashHubSegment.HOME, s?.segment)
         assertNull(s?.personId); assertNull(s?.announcementId); assertNull(s?.departmentId)
+    }
+
+    @Test fun aSelectionSavedByTheSegmentBarLandsOnTheFrontPageAndKeepsTheRest() {
+        // v2 saved seven fields; its segment named a tab of the old bar, which v3 no longer has.
+        for (old in listOf("NEWS", "PEOPLE", "DEPARTMENTS", "GROUPS")) {
+            val s = FlashHubSelectionCodec.decode(listOf(old, true, "ann", "dept:d9", "p1", "a1", "d9"))
+            assertEquals(FlashHubSelection(FlashHubSegment.HOME, true, "ann", FlashHubPeopleFilter.Department("d9"), "p1", "a1", "d9"), s, old)
+        }
+    }
+
+    @Test fun aV3SelectionKeepsItsView() {
+        val s = FlashHubSelection(FlashHubSegment.GROUPS)
+        val saved = FlashHubSelectionCodec.encode(s)
+        assertEquals(8, saved.size)
+        assertEquals(s, FlashHubSelectionCodec.decode(saved))
+        assertNull(FlashHubSelectionCodec.decode(saved.dropLast(1) + "v9"), "an unknown version is not guessed at")
     }
 
     @Test fun oversizedSavedQueryIsClipped() {

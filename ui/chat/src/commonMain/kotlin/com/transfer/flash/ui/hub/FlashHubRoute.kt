@@ -99,13 +99,21 @@ internal object FlashHubSelectionCodec {
         else -> FlashHubPeopleFilter.All
     }
 
-    fun encode(s: FlashHubSelection): List<Any?> =
-        listOf(s.segment.name, s.searchOpen, s.query, encodeFilter(s.peopleFilter), s.personId, s.announcementId, s.departmentId)
+    /** Marks a value saved by the v3 front page. Values without it were saved by the v2 segment bar. */
+    const val VERSION: String = "v3"
 
+    fun encode(s: FlashHubSelection): List<Any?> =
+        listOf(s.segment.name, s.searchOpen, s.query, encodeFilter(s.peopleFilter), s.personId, s.announcementId, s.departmentId, VERSION)
+
+    /**
+     * Restores a saved selection. A v2 value (seven fields, no version) restores everything but its segment, which becomes
+     * [FlashHubSegment.HOME]: the old segment bar no longer exists, so its last tab is not where the person was on a page.
+     */
     fun decode(list: List<Any?>): FlashHubSelection? {
-        if (list.size != 7) return null
+        val v3 = list.size == 8 && list[7] == VERSION
+        if (list.size != 7 && !v3) return null
         return FlashHubSelection(
-            segment = FlashHubMath.segmentFromName(list[0] as? String) ?: FlashHubSegment.PEOPLE,
+            segment = if (v3) FlashHubMath.segmentFromName(list[0] as? String) ?: FlashHubSegment.HOME else FlashHubSegment.HOME,
             searchOpen = list[1] as? Boolean ?: false,
             query = (list[2] as? String).orEmpty().take(FlashHubMath.QUERY_MAX * 2),
             peopleFilter = decodeFilter(list[3] as? String),
@@ -138,7 +146,6 @@ public fun FlashHubRoute(
 ) {
     val scope = rememberCoroutineScope()
     var selection by rememberSaveable(stateSaver = FlashHubSelectionCodec.saver) { mutableStateOf(FlashHubSelection()) }
-    var chosenSegment by rememberSaveable { mutableStateOf(false) }
     var tipSeen by remember(host) { mutableStateOf(host.prefs.movedTipSeen()) }
 
     val state by remember(repository) { repository.hubState }.collectAsState(initial = HubUiState(enrolled = true, loaded = false))
@@ -174,21 +181,9 @@ public fun FlashHubRoute(
     // Opening the tab fetches what is new (the facade skips it within 15 s of the last attempt).
     LaunchedEffect(repository) { repository.refreshHub(userInitiated = false) }
 
-    // The first time the tab has content: News when something is unread, otherwise the segment used last.
-    // Expired announcements do not count, exactly like every badge (FlashHubMath.unreadCount).
-    val unreadCount by remember { derivedStateOf { FlashHubMath.unreadCount(news, nowMs) } }
-    LaunchedEffect(state.loaded, chosenSegment) {
-        if (state.loaded && !chosenSegment) {
-            chosenSegment = true
-            val first = FlashHubMath.defaultSegment(unreadCount, FlashHubMath.segmentFromName(host.prefs.lastSegment()))
-            if (selection.personId == null && selection.announcementId == null && selection.departmentId == null) {
-                selection = selection.copy(segment = first)
-            }
-        }
-    }
-    LaunchedEffect(selection.segment, chosenSegment) {
-        if (chosenSegment) host.prefs.setLastSegment(selection.segment.name)
-    }
+    // v3 always lands on the front page (its lead story replaces "News first when something is unread"). The last view is
+    // still recorded for the hosts' stores; nothing reads it to choose a landing view any more.
+    LaunchedEffect(selection.segment) { host.prefs.setLastSegment(selection.segment.name) }
 
     val actions = remember(repository, host) {
         FlashHubActions(

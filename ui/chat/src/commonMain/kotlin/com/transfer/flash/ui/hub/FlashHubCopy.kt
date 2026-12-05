@@ -18,6 +18,18 @@ public object FlashHubCopy {
     public const val WORKSPACE_DEPARTMENTS_HELP: String = "Explore teams, their people and groups."
     public const val WORKSPACE_GROUPS_HELP: String = "Continue a conversation or find a group to join."
 
+    // --- Front page (Hub v3, docs/ui/hub-v3-redesign.md; new labels, owner to confirm) ---------------------
+    public const val FRONT_ALL_NEWS: String = "All news"
+    public const val FRONT_EVERYONE: String = "Everyone"
+    public const val FRONT_ALL_GROUPS: String = "All groups"
+    public const val FRONT_YOUR_GROUPS: String = "Your groups"
+    public const val FRONT_HEADS: String = "Department heads"
+    public const val FRONT_ALL: String = "All"
+    public const val FRONT_BACK: String = "Back to the front page"
+    public const val FRONT_DEPARTMENTS: String = "Departments"
+    public fun frontAllFaces(count: Int): String = "All $count"
+    public fun frontAllFacesSpoken(count: Int): String = "Show all ${plural(count, "colleague", "colleagues")}"
+
     // --- Tab and top bar ---------------------------------------------------------------------------------
     public const val TAB_LABEL: String = "Hub"
     public const val SEARCH: String = "Search"

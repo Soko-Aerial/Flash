@@ -173,10 +173,10 @@ class FlashHubMathTest {
 
     // --- segments ----------------------------------------------------------------------------------------
 
-    @Test fun defaultSegmentRules() {
-        assertEquals(FlashHubSegment.NEWS, FlashHubMath.defaultSegment(2, FlashHubSegment.GROUPS))
-        assertEquals(FlashHubSegment.GROUPS, FlashHubMath.defaultSegment(0, FlashHubSegment.GROUPS))
-        assertEquals(FlashHubSegment.PEOPLE, FlashHubMath.defaultSegment(0, null))
+    @Test fun theFrontPageIsTheLandingView() {
+        // v3 replaces "News first when something is unread" with a front page whose lead story is the news.
+        assertEquals(FlashHubSegment.HOME, FlashHubSelection().segment)
+        assertEquals(FlashHubSegment.HOME, FlashHubSegment.entries.first())
     }
 
     @Test fun segmentFromNameToleratesGarbage() {
@@ -186,10 +186,11 @@ class FlashHubMathTest {
         assertNull(FlashHubMath.segmentFromName(""))
     }
 
-    @Test fun reselectScrollsThenJumpsToNews() {
-        assertEquals(FlashHubMath.ReselectResult.SCROLL_TOP, FlashHubMath.reselect(false, FlashHubSegment.PEOPLE))
-        assertEquals(FlashHubMath.ReselectResult.JUMP_TO_NEWS, FlashHubMath.reselect(true, FlashHubSegment.PEOPLE))
-        assertEquals(FlashHubMath.ReselectResult.SCROLL_TOP, FlashHubMath.reselect(true, FlashHubSegment.NEWS))
+    @Test fun reselectPopsAPushedListAndScrollsTheFrontPage() {
+        assertEquals(FlashHubMath.ReselectResult.SCROLL_TOP, FlashHubMath.reselect(FlashHubSegment.HOME))
+        FlashHubSegment.entries.filter { it != FlashHubSegment.HOME }.forEach {
+            assertEquals(FlashHubMath.ReselectResult.POP_TO_HOME, FlashHubMath.reselect(it), it.name)
+        }
     }
 
     @Test fun everySegmentHasALabel() {

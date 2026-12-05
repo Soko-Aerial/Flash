@@ -72,7 +72,6 @@ import kotlin.math.roundToInt
 internal val FlashHubContentMaxWidth = 640.dp
 
 /** Height of one segment pill: the touch target, so the pill and the hit area are the same thing. */
-private val SegmentHeight = FlashDimensions.minTouchTarget
 
 /** Top bar: the Hub mark and title, a search toggle. Same height as the chat list bar; title and search field crossfade. */
 @Composable
@@ -186,49 +185,6 @@ internal fun FlashHubIconButton(
     }
 }
 
-/**
- * The status strip (design doc "States"): a tone wash with an icon, the text and an optional action, announced politely when
- * it changes.
- */
-@Composable
-internal fun FlashHubStatusStripView(
-    strip: FlashHubStrip,
-    onWhy: () -> Unit,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier,
-    retryEnabled: Boolean = true,
-) {
-    val tone = when (strip.tone) {
-        FlashHubStripTone.CALM -> HubTone.SUCCESS
-        FlashHubStripTone.INFO -> HubTone.ACCENT
-        FlashHubStripTone.WARNING -> HubTone.WARNING
-    }
-    val tint = tone.color()
-    val icon = when {
-        strip.tone == FlashHubStripTone.CALM -> FlashIcons.Verified
-        strip.tone == FlashHubStripTone.INFO -> FlashIcons.Wifi
-        else -> FlashIcons.Failed
-    }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(tint.copy(alpha = 0.10f))
-            .drawBehind { drawRect(tint.copy(alpha = 0.30f), topLeft = Offset(0f, size.height - 1f), size = Size(size.width, 1f)) }
-            .padding(horizontal = FlashSpacing.space16, vertical = FlashSpacing.space8)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-    ) {
-        FlashIcon(icon = icon, contentDescription = null, tint = tint, size = FlashDimensions.iconSm)
-        FlashText(strip.text, modifier = Modifier.weight(1f), style = FlashTheme.typography.metadataDefault, color = FlashTheme.colors.textPrimary)
-        when (strip.action) {
-            FlashHubStripAction.NONE -> Unit
-            FlashHubStripAction.WHY -> FlashHubTextAction(FlashHubCopy.STRIP_WHY, onWhy)
-            FlashHubStripAction.RETRY -> FlashHubTextAction(FlashHubCopy.RETRY, onRetry, enabled = retryEnabled)
-        }
-    }
-}
-
 @Composable
 internal fun FlashHubTextAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val colors = FlashTheme.colors
@@ -284,111 +240,6 @@ internal fun FlashHubButton(
         if (icon != null) FlashIcon(icon = icon, contentDescription = null, tint = fg, size = FlashDimensions.iconSm)
         AnimatedContent(targetState = label, transitionSpec = { motion.statusCrossfade() }, label = "hubButtonLabel") { text ->
             FlashText(text, style = FlashTheme.typography.bodyEmphasis, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-/**
- * The section tabs: plain text on a hairline rule with a 2 dp accent underline that glides (spring) to the selected tab; the
- * unread count on News is a small square. No pill, no track. Switching is by tap only; the row scrolls when the window is
- * narrow and keeps the selected tab in view.
- */
-@Composable
-internal fun FlashHubSegments(
-    selected: FlashHubSegment,
-    onSelect: (FlashHubSegment) -> Unit,
-    unreadNews: Int,
-    modifier: Modifier = Modifier,
-) {
-    val colors = FlashTheme.colors
-    val motion = FlashTheme.motion
-    val density = LocalDensity.current
-    val scroll = rememberScrollState()
-    val bounds = remember { mutableStateMapOf<FlashHubSegment, IntRange>() }
-    var viewport by remember { mutableStateOf(0) }
-    val target = bounds[selected]
-    val indicatorX by animateDpAsState(
-        targetValue = with(density) { (target?.first ?: 0).toDp() },
-        animationSpec = motion.springDefaultSpec(),
-        label = "hubSegX",
-    )
-    val indicatorW by animateDpAsState(
-        targetValue = with(density) { (target?.let { it.last - it.first } ?: 0).toDp() },
-        animationSpec = motion.springDefaultSpec(),
-        label = "hubSegW",
-    )
-    androidx.compose.runtime.LaunchedEffect(selected, target, viewport) {
-        val t = target ?: return@LaunchedEffect
-        val centre = (t.first + t.last) / 2 - viewport / 2
-        val to = centre.coerceIn(0, scroll.maxValue)
-        if (motion.reduceMotion) scroll.scrollTo(to) else scroll.animateScrollTo(to)
-    }
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .hubRuleBelow()
-            .onGloballyPositioned { viewport = it.size.width },
-    ) {
-        Box(Modifier.horizontalScroll(scroll)) {
-            Row(Modifier.padding(horizontal = FlashSpacing.space8)) {
-                FlashHubSegment.entries.forEach { segment ->
-                    val isSelected = segment == selected
-                    val label = FlashHubMath.segmentLabel(segment)
-                    val badge = if (segment == FlashHubSegment.NEWS && unreadNews > 0) unreadNews else 0
-                    val tint by animateColorAsState(
-                        if (isSelected) colors.textPrimary else colors.textSecondary,
-                        animationSpec = motion.tweenFastSpec(),
-                        label = "hubSegTint",
-                    )
-                    Row(
-                        modifier = Modifier
-                            .height(SegmentHeight)
-                            .onGloballyPositioned {
-                                val x = it.positionInParent().x.roundToInt()
-                                bounds[segment] = x..(x + it.size.width)
-                            }
-                            .hubClickable(role = Role.Tab) { onSelect(segment) }
-                            .padding(horizontal = FlashSpacing.space12)
-                            .semantics {
-                                semanticsSelected = isSelected
-                                contentDescription = if (badge > 0) "$label, $badge unread" else label
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-                    ) {
-                        FlashText(
-                            label,
-                            style = if (isSelected) FlashTheme.typography.bodyEmphasis else FlashTheme.typography.bodyDefault,
-                            color = tint,
-                            maxLines = 1,
-                        )
-                        AnimatedVisibility(visible = badge > 0, enter = motion.badgePopEnter(), exit = motion.badgePopExit()) {
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 18.dp)
-                                    .widthIn(min = 18.dp)
-                                    .clip(HubShapes.capsule)
-                                    .background(colors.accentFill)
-                                    .padding(horizontal = FlashSpacing.space4),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                FlashText(if (badge > 99) "99+" else badge.toString(), style = FlashTheme.typography.numericEmphasis, color = colors.onAccentFill, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-            if (target != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .offset(x = indicatorX + FlashSpacing.space8)
-                        .width(indicatorW)
-                        .height(3.dp)
-                        .clip(HubShapes.capsule)
-                        .background(colors.accentFill),
-                )
-            }
         }
     }
 }
