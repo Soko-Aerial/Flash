@@ -1,5 +1,16 @@
 # Progress Log
 
+## 2026-12-06 — Test Hub on `myserver` updated to `15a1fb12`; delegation renewed (ERROR-1136)
+
+- Built `:server:installDist` from `15a1fb12` (`server-2.3.0-beta.1.jar` SHA-256 `4faf8102fbd75c09551f5bbe7e146a7d296fa5a9dc8a7c44e2019fc68c9d9163`, `hub.tgz` `6cdb5897…`). Deployed with the previous `swap.sh`, which backs up `app`, `data`, `.env` and compose to `~/flash-hub/deployments/dev-15a1fb12f600-4934da0555ce`, recreates only the hub, and rolls back on failure.
+- The test Hub uses `FLASH_DEV_EMBEDDED_ROOT`, so the restart minted delegation `#2` itself (same root `B674836F…`, same delegate key, 29 days left, until about 2027-01-04). Any restart within 2 days of expiry renews it again. It had not restarted since 2026-11-26, which is why `#1` lapsed.
+- Verified:
+  - The deployed JAR digest matches the build.
+  - The container is `healthy`, and the tunnel container was left running (up 6 weeks).
+  - `/api/v1/hub` reports the same `serverId`, and loopback `/health` returns 200.
+  - Public `/health` returns 200 and public `/admin/` returns 404; loopback `/admin/` returns 200.
+- Not yet seen: the desktops reconnecting. They had backed off after the `ERR_EXPIRED` rejections. Phone enrolment is `HUBDLG-01`.
+
 ## Invite said "already used": test Hub delegation expired (ERROR-1136) — 2026-12-05
 
 - **Worked on:** the owner's "link already used when inviting the phone". They asked whether the test server was updated and, if that was not the cause, what was.

@@ -19051,4 +19051,4 @@ New `HubCannotIssueException` (still an `IllegalStateException`) is thrown for a
 - `docs/protocol.md` (enrolment refusal table)
 
 ### Status
-OPEN: code fixed, but the test Hub's delegation must be renewed (`HUBDLG-01`).
+OPEN until `HUBDLG-01`/`HUBDLG-02`. Code fixed (`15a1fb12`). On 2026-12-06 the test Hub was updated to `15a1fb12`, and its restart minted delegation `#2` (dev-embedded root, 29 days).
