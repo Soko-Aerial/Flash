@@ -119,6 +119,8 @@ object FlashIcons {
     val Tray = FlashIconSpec(Res.drawable.flash_ic_tray, "Flash")
     val Sliders = FlashIconSpec(Res.drawable.flash_ic_sliders, "More reactions")
     val ThumbDown = FlashIconSpec(Res.drawable.flash_ic_thumb_down, "Dislike")
+    /** Four rounded squares: the Hub home's Groups door (`docs/ui/hub-v4-badge.md`). */
+    val Grid = FlashIconSpec(Res.drawable.flash_ic_grid, "Groups")
 
     /** Minimum MVP chat icon set for UI-002 verification. */
     val mvpChatSet: List<FlashIconSpec> = listOf(

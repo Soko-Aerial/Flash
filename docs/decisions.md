@@ -9138,3 +9138,37 @@ for the connection, the lead and latest news, the caller's department as faces, 
 
 ### Revisit when
 The owner answers the open design questions, or device checks show that people miss a direct landing on News.
+
+## ADR-392 — Hub home becomes the "Badge" (design D); the bottom nav becomes slightly rectangular (Hub v4, 2026-12-06)
+
+### Status
+ACCEPTED in code (owner, 2026-12-06: "implement the D design pixel perfect", "I like the bottom nav in that design, it's a little
+rectangular on mobile"). Host-tested and rendered only; not device-verified (`HUBV4-01..08`). Supersedes ADR-391's front page content;
+ADR-391's navigation model (HOME first, lists pushed with a back bar, reselect pops to HOME, selection codec `v3`) stays.
+
+### Context
+After being enrolled on the test Hub the owner found the v3 front page cluttered ("a lot of things and not giving easy UI"). Four options
+were mocked without code (`design/hub-v4-options/index.html`); the owner chose D.
+
+### Decision
+1. The Hub home is a membership card (organisation, this device and role, the connection in words, "Details" or "Retry"), three doors
+   (News, People, Groups, each with one summary line) and at most one latest announcement. Spec: `docs/ui/hub-v4-badge.md`.
+2. Removed from the home: the date eyebrow, the masthead, the Line drawing, the search field, the lead story, the faces strip, the groups
+   rows, "Write an announcement" and the honesty footer. Each still exists in its list (search in every list bar, compose and the honesty
+   note in News, departments in People, group actions in Groups).
+3. The People door opens everyone, not the caller's department (the v3 "Everyone" link filtered by department).
+4. The connection dot reuses `FlashHubLineMath` states; the Line composable stays in the code but is unused on the home.
+5. Mobile bottom nav: 64dp bar with 24dp corners (was a 60dp full capsule), a ≤ 72dp × 52dp chip with 16dp corners, 22dp icons and 12sp
+   labels in `textLink` when selected, 16dp bottom margin, the hairline only under minimal chrome. Motion is unchanged.
+
+### Alternatives considered
+- A "Main" (calmer v3 sections), B "Channel" (news as a channel), C "Directory" (people first): see the design doc's options table.
+- Keeping a search field on the home: rejected to match D exactly; every pushed list keeps its search button.
+
+### Consequences
+- `FlashBottomNavDefaults.contentInset` grows from 80dp to 88dp, so screens reserve 8dp more above the bar.
+- The dark card colour is derived from tokens (`accentFill` mixed into `backgroundApp`), so a custom accent keeps working; it is close to,
+  not identical with, the mock's `#085F58`.
+
+### Revisit when
+`HUBV4-01..08` report, or the owner asks for the home to carry search or compose again.

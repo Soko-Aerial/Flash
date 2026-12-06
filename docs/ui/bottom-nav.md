@@ -8,6 +8,11 @@
 
 ---
 
+> **2026-12-06 restyle (ADR-392, `docs/ui/hub-v4-badge.md` "Bottom navigation"):** the phone bar is now slightly rectangular — 64dp tall
+> with 24dp corners (was a 60dp full capsule), a selected chip of at most 72 × 52dp with 16dp corners and a 10%/12% accent wash, 22dp icons
+> and 12sp labels in `textLink` when selected, 16dp bottom margin, and the hairline border only under minimal chrome. Motion is unchanged.
+> Older geometry below is historical.
+
 ## Component
 
 `FlashBottomNav` (`ui/chat/src/main/java/com/transfer/flash/ui/shell/FlashBottomNav.kt`)

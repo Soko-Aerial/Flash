@@ -133,6 +133,10 @@ class FlashHubWorkspaceRenderTest {
             "Find colleagues, catch up on company updates and join your department’s conversations here in Flash.",
             "Dana Kruger", "admin", now - 3_600_000L, now - 3_600_000L, false, true, null, 1L, false,
         )
+        val latestNews = announcement.copy(
+            id = "review-news-2", title = "Test rig B is back in service", pinned = false, authorName = "Priya Raman",
+            createdAtMs = now - 3 * 3_600_000L, updatedAtMs = now - 3 * 3_600_000L, isRead = true,
+        )
         val base = FlashHubScreenData(
             state = HubSampleData.state, nowMs = now, people = HubSampleData.people.map { if (it.isSelf) it.copy(displayName = "Jordan Ellis") else it },
             departments = HubSampleData.departments, groups = HubSampleData.groups, news = listOf(announcement),
@@ -156,8 +160,10 @@ class FlashHubWorkspaceRenderTest {
             val data: FlashHubScreenData = base, val selection: FlashHubSelection = FlashHubSelection(), val fontScale: Float = 1f,
             val splitChat: Boolean = false)
         val cases = listOf(
-            // Hub v3 front page (docs/ui/hub-v3-redesign.md): the landing view in the mock's states.
+            // Hub v4 "Badge" home (docs/ui/hub-v4-badge.md): the landing view in the mock's states.
             Case("phone-front", 390, 844),
+            Case("phone-front-latest", 390, 844, data = base.copy(news = listOf(announcement, latestNews))),
+            Case("phone-front-latest-dark", 390, 844, dark = true, data = base.copy(news = listOf(announcement, latestNews))),
             Case("phone-front-dark", 390, 844, dark = true),
             Case("phone-front-trust", 390, 844, data = base.copy(state = base.state.copy(lease = OrgLease.Valid(now + 2 * 86_400_000L)))),
             Case("phone-front-trust-dark", 390, 844, dark = true, data = base.copy(state = base.state.copy(lease = OrgLease.Valid(now + 2 * 86_400_000L)))),

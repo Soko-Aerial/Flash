@@ -424,48 +424,33 @@ private fun FlashHubBody(
         }
     }
 
-    // --- Front page content (computed here, drawn by hubFrontItems) -------------------------------------
-    val calendar = remember { platformDayLabelCalendar() }
+    // --- Home content (Hub v4 "Badge", computed here, drawn by hubFrontItems) ---------------------------
     val myDeptName = state.myDepartmentId?.let(deptName)
-    val front = remember(state, data.link, data.nowMs / 60_000L, news, data.newsUnsupported, data.people, data.groups, data.groupsLoadError, myDeptName, searching) {
+    // While searching data.people holds the hits, not the directory: the home keeps its last value off screen.
+    val homePeople = remember { FlashHubHomePeople() }
+    if (!searching) homePeople.value = data.people
+    val lastFrontPeople = homePeople.value
+    val front = remember(state, data.link, data.nowMs / 60_000L, news, data.newsUnsupported, lastFrontPeople, data.groups, data.groupsLoadError, myDeptName) {
         FlashHubFrontContent(
-            dateEyebrow = FlashHubFrontMath.dateEyebrow(calendar.localDate(data.nowMs)),
-            roleLine = if (state.loaded) FlashHubMath.overviewRoleLine(state.myRole, myDeptName) else null,
+            badge = FlashHubFrontMath.badge(state, news, lastFrontPeople, data.groups, data.groupsLoadError, myDeptName),
+            selfSeed = state.myDeviceId,
             line = FlashHubLineMath.lineState(state, data.link, data.nowMs),
             status = FlashHubLineMath.status(state, data.link, data.nowMs),
             attention = FlashHubLineMath.attentionNote(state, data.link, data.nowMs),
             info = FlashHubLineMath.infoNote(state, data.link),
-            news = FlashHubFrontMath.frontNews(news),
-            newsCount = news.size,
             newsUnsupported = data.newsUnsupported,
-            // While searching data.people holds the hits, not the directory: the faces keep their last value off screen.
-            faces = FlashHubFrontMath.faces(if (searching) emptyList() else data.people, state, myDeptName),
-            groups = FlashHubFrontMath.homeGroups(data.groups),
-            groupsLoadError = data.groupsLoadError,
         )
     }
     val frontCallbacks = FlashHubFrontCallbacks(
         onStatus = { statusOpen = true },
         onRefresh = actions.onRefresh,
         onWhy = { whyOpen = true },
-        onSearch = { onSelection(selection.copy(searchOpen = true)) },
         onOpenAnnouncement = { onSelection(selection.copy(announcementId = it)) },
-        onAllNews = { onSelection(selection.copy(segment = FlashHubSegment.NEWS)) },
-        onCompose = { startComposer(null) },
-        onOpenPerson = ::openPerson,
-        onEveryone = {
-            onSelection(
-                selection.copy(
-                    segment = FlashHubSegment.PEOPLE,
-                    peopleFilter = front.faces.departmentId?.let { FlashHubPeopleFilter.Department(it) } ?: FlashHubPeopleFilter.All,
-                ),
-            )
-        },
-        onAllGroups = { onSelection(selection.copy(segment = FlashHubSegment.GROUPS)) },
-        onGroup = ::groupAction,
-        onRetryGroups = actions.onRetryGroups,
+        onNews = { onSelection(selection.copy(segment = FlashHubSegment.NEWS)) },
+        onPeople = { onSelection(selection.copy(segment = FlashHubSegment.PEOPLE, peopleFilter = FlashHubPeopleFilter.All)) },
+        onGroups = { onSelection(selection.copy(segment = FlashHubSegment.GROUPS)) },
     )
-    val margin = if (widthDp >= WIDE_PANE_DP) 28.dp else 20.dp
+    val margin = if (widthDp >= WIDE_PANE_DP) 28.dp else 16.dp
     fun toHome() = onSelection(selection.copy(segment = FlashHubSegment.HOME))
 
     val listPane: @Composable () -> Unit = {
@@ -548,11 +533,9 @@ private fun FlashHubBody(
                                         orgName = state.orgName,
                                         content = front,
                                         mode = mode,
-                                        posting = data.posting,
                                         refreshing = state.isRefreshing,
                                         nowMs = data.nowMs,
                                         departmentName = deptName,
-                                        joiningGroupId = joiningGroupId,
                                         margin = margin,
                                         callbacks = frontCallbacks,
                                         notices = if (actionNote != null || data.showMovedTip || groupFeedback != null) {
@@ -888,4 +871,9 @@ internal class FlashHubSingleFlight {
     fun finish() {
         busy = false
     }
+}
+
+/** The directory the home last saw outside search; a plain holder, written during composition only when not searching. */
+private class FlashHubHomePeople {
+    var value: List<com.transfer.flash.core.messaging.model.HubPersonUi> = emptyList()
 }

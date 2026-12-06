@@ -1,5 +1,38 @@
 # Progress Log
 
+## 2026-12-06 — Hub v4 "Badge" home (design D) and rectangular bottom nav (ADR-392)
+
+### Worked on
+The owner, enrolled on the test Hub, still disliked the v3 front page ("cluttered, a lot of things, not easy UI"). Four design options were
+mocked without code (`design/hub-v4-options/index.html`); the owner chose **D "Badge"** and its slightly rectangular bottom nav, "pixel perfect".
+
+### Changed
+- `FlashHubFrontMath.badge` / `peopleLine` / `groupsLine` and `FlashHubBadge`: the card's name and role, the three door lines, unread count,
+  three faces and the one latest item. Copy `FlashHubCopy.BADGE_*`. Four new tests in `FlashHubFrontMathTest`.
+- `FlashIcons.Grid` (`flash_ic_grid.xml`) for the Groups door.
+- `FlashHubFrontPage.kt` rewritten: membership card (curves, status row with Details/Retry), doors, LATEST. The v3 masthead, Line, search
+  field, lead story, faces strip, group rows and honesty footer are gone from the home; `FlashHubListBar` kept.
+- `FlashHubScreen.kt`: new content/callbacks; the People door opens everyone; compact margin 16dp. The home keeps the directory it saw last
+  while search replaces `data.people`.
+- `FlashBottomNav.kt`: 64dp bar with 24dp corners, ≤ 72 × 52dp chip with 16dp corners, 22dp icons and 12sp labels in `textLink`,
+  16dp bottom margin, hairline only under minimal chrome.
+- Render fixture: `phone-front-latest[-dark]` cases. Docs: `docs/ui/hub-v4-badge.md`, ADR-392, v3 doc marked superseded (front page
+  only), `docs/ui/bottom-nav.md`, UI index, `HUBV4-01..08` (HUBV3-09/10/11/13/14/15/16 marked OBSOLETE).
+
+### Verification
+- `:ui:chat:jvmTest` (`ui.hub.*`, `ui.shell.*`): 14 suites, 214 tests, 0 failures.
+- `:app:assembleDebug` and `:desktop:compileKotlinJvm`: green.
+- Render fixture (`FlashHubWorkspaceRenderTest.renderWorkspaceStates`): inspected against the mock in light, dark, trust, never synced,
+  offline, loading and 200 % text. 200 % showed the status dot too high and the pill clipping its digit; both fixed and re-rendered.
+- Debug arm64 APK installed in place on the V760 (`adb install -r`, data kept). The phone was on a secure lock screen, so the Hub was not
+  looked at on the device.
+
+### Remaining
+- `HUBV4-01..08` on devices. The v3 Line composable is unused on the home (kept; its state rule drives the dot).
+
+### Next AI
+Unlock the V760 (owner), open the Hub tab and run `HUBV4-01/02` against option D of the mock.
+
 ## 2026-12-06 — Test Hub on `myserver` updated to `15a1fb12`; delegation renewed (ERROR-1136)
 
 - Built `:server:installDist` from `15a1fb12` (`server-2.3.0-beta.1.jar` SHA-256 `4faf8102fbd75c09551f5bbe7e146a7d296fa5a9dc8a7c44e2019fc68c9d9163`, `hub.tgz` `6cdb5897…`). Deployed with the previous `swap.sh`, which backs up `app`, `data`, `.env` and compose to `~/flash-hub/deployments/dev-15a1fb12f600-4934da0555ce`, recreates only the hub, and rolls back on failure.

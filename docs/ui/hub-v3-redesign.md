@@ -1,5 +1,8 @@
 # Component Research & Design Document — Hub v3 "Front Page"
 
+> **SUPERSEDED 2026-12-06 (front page only):** the owner found this front page cluttered and chose design D "Badge" — see
+> [`hub-v4-badge.md`](hub-v4-badge.md) and ADR-392. The HOME + pushed-lists navigation below (ADR-391) is still current.
+
 **Status:** IMPLEMENTED IN PART (2026-12-05) — front page, the Line, HOME navigation (`9e24ba4b`, `ec5fa1bc`); unit-tested and rendered by the
 desktop fixture, NOT device-verified. The list, reader, person and status restyle (note 6) and the 440dp desktop pane (note 8) are not done.
 See "Implementation log".

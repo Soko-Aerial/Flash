@@ -8,6 +8,7 @@ import com.transfer.flash.core.messaging.model.HubGroupMembership
 import com.transfer.flash.core.messaging.model.HubGroupUi
 import com.transfer.flash.core.messaging.model.HubPersonRole
 import com.transfer.flash.core.messaging.model.HubPersonUi
+import com.transfer.flash.core.messaging.model.HubReachability
 import com.transfer.flash.core.messaging.model.HubUiState
 import com.transfer.flash.core.messaging.util.FlashLocalDate
 
@@ -28,8 +29,88 @@ public data class FlashHubFaces(
 /** The groups section: at most [FlashHubFrontMath.HOME_GROUPS] rows, the caller's own first. */
 public data class FlashHubHomeGroups(public val title: String, public val groups: List<HubGroupUi>, public val total: Int)
 
+/**
+ * What the Hub v4 "Badge" home shows (`docs/ui/hub-v4-badge.md`): the membership card, the three doors and the one latest item.
+ * Every string is final copy; the composables only lay it out.
+ */
+public data class FlashHubBadge(
+    /** This device's name in the directory, or the generic "This device". */
+    public val selfName: String,
+    /** "Member · Engineering" under the name on the card. */
+    public val roleLine: String,
+    /** Unread announcements: the News door's count pill; 0 hides it. */
+    public val unread: Int,
+    /** The News door's second line: the pinned (or newest) headline, or the empty sentence. */
+    public val newsLine: String,
+    /** "42 colleagues · 5 reachable now". */
+    public val peopleLine: String,
+    /** Up to three faces stacked at the end of the People door. */
+    public val faces: List<HubPersonUi>,
+    /** "3 joined · 4 you can join", the empty sentence, or the load error. */
+    public val groupsLine: String,
+    /** The one item under LATEST: the newest one that is not already the News door's headline; null hides the section. */
+    public val latest: HubAnnouncementUi?,
+)
+
 /** Pure rules of the Hub v3 front page (`docs/ui/hub-v3-redesign.md`). The lists arrive already sorted by the data layer. */
 public object FlashHubFrontMath {
+
+    /** Faces stacked on the People door (design D). */
+    public const val DOOR_FACES: Int = 3
+
+    /**
+     * The Hub v4 home (`docs/ui/hub-v4-badge.md`). [people] is the directory page the screen holds (it may be a page of a larger
+     * directory, so the total comes from [HubUiState.peopleCount] when that is larger).
+     */
+    public fun badge(
+        state: HubUiState,
+        news: List<HubAnnouncementUi>,
+        people: List<HubPersonUi>,
+        groups: List<HubGroupUi>,
+        groupsLoadError: String?,
+        departmentName: String?,
+    ): FlashHubBadge {
+        val self = people.firstOrNull { it.isSelf || (state.myDeviceId.isNotEmpty() && it.deviceId == state.myDeviceId) }
+        val front = frontNews(news)
+        val lead = front.lead
+        val newsLine = when {
+            lead == null -> FlashHubCopy.BADGE_NEWS_EMPTY
+            lead.pinned -> "${FlashHubCopy.ANN_PINNED}: ${lead.title}"
+            else -> lead.title
+        }
+        val colleagues = people.filterNot { it.isSelf || (state.myDeviceId.isNotEmpty() && it.deviceId == state.myDeviceId) }
+        val total = maxOf(state.peopleCount - (if (self != null && state.peopleCount > colleagues.size) 1 else 0), colleagues.size)
+        val reachable = colleagues.count { it.reachability == HubReachability.LAN || it.reachability == HubReachability.HUB }
+        val joined = groups.count { it.membership == HubGroupMembership.JOINED }
+        val joinable = groups.count { it.membership == HubGroupMembership.NOT_JOINED }
+        return FlashHubBadge(
+            selfName = self?.displayName?.takeIf { it.isNotBlank() } ?: FlashHubCopy.BADGE_THIS_DEVICE,
+            roleLine = FlashHubMath.overviewRoleLine(state.myRole, departmentName),
+            unread = news.count { !it.isRead },
+            newsLine = newsLine,
+            peopleLine = peopleLine(total, reachable),
+            faces = faces(people, state, departmentName).people.take(DOOR_FACES),
+            groupsLine = groupsLine(joined, joinable, groups.isEmpty(), groupsLoadError),
+            latest = front.latest,
+        )
+    }
+
+    /** "42 colleagues · 5 reachable now"; the reachable part is left out at zero, and no one at all says so. */
+    public fun peopleLine(total: Int, reachable: Int): String = when {
+        total <= 0 -> FlashHubCopy.BADGE_PEOPLE_EMPTY
+        reachable <= 0 -> FlashHubCopy.plural(total, "colleague", "colleagues")
+        else -> "${FlashHubCopy.plural(total, "colleague", "colleagues")} · $reachable ${FlashHubCopy.BADGE_REACHABLE}"
+    }
+
+    /** "3 joined · 4 you can join"; a failed load with nothing cached shows the error, no groups shows the empty sentence. */
+    public fun groupsLine(joined: Int, joinable: Int, none: Boolean, loadError: String?): String = when {
+        none && loadError != null -> loadError
+        none -> FlashHubCopy.BADGE_GROUPS_EMPTY
+        else -> buildList {
+            if (joined > 0) add("$joined ${FlashHubCopy.BADGE_JOINED}")
+            if (joinable > 0) add("$joinable ${FlashHubCopy.BADGE_CAN_JOIN}")
+        }.joinToString(" · ").ifEmpty { FlashHubCopy.BADGE_GROUPS_PENDING }
+    }
 
     public const val HOME_FACES: Int = 8
     public const val HOME_GROUPS: Int = 3

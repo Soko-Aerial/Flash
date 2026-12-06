@@ -925,6 +925,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-06 — Hub v4 "Badge" home and rectangular bottom nav (ADR-392), host-verified, not device-verified.** The owner chose design D (`design/hub-v4-options/index.html`) over the cluttered v3 front page. The Hub home is a membership card (organisation, this device, the connection in words), three doors (News, People, Groups) and one latest item; the phone bottom nav is a 64dp bar with 24dp corners and a 72dp chip. Spec `docs/ui/hub-v4-badge.md`; device checks `HUBV4-01..08`.
+
 **2026-12-05 — Compose performance pass on Android and Desktop.** Chats avoids building hidden search results, timeline rows reuse single-message attachments, Transfers classifies items in one pass, Nearby observes column breakpoints, and Hub animations update in draw. `EXP-146` measured 50.0% fewer host JVM allocations for 2,000 standalone rows and 48.7% fewer for the mixed album fixture. The V760 debug update verified app startup, all four regular tabs and basic chat search. See `docs/ui/performance.md`, `ERROR-1133`, `UIPERF-01..03` and `P0-PROF-01` for benchmark and profile follow-up.
 
 **2026-12-05 — Hub v3 front page (Compose port, phases 1–2), host-verified, committed (`9e24ba4b`, `ec5fa1bc`), not pushed.**

@@ -30,6 +30,20 @@ public object FlashHubCopy {
     public fun frontAllFaces(count: Int): String = "All $count"
     public fun frontAllFacesSpoken(count: Int): String = "Show all ${plural(count, "colleague", "colleagues")}"
 
+    // --- Home (Hub v4 "Badge", docs/ui/hub-v4-badge.md) ----------------------------------------------------
+    public const val BADGE_MEMBER_OF: String = "Member of"
+    public const val BADGE_THIS_DEVICE: String = "This device"
+    public const val BADGE_DETAILS: String = "Details"
+    public const val BADGE_LATEST: String = "Latest"
+    public const val BADGE_NEWS_EMPTY: String = "No news yet"
+    public const val BADGE_PEOPLE_EMPTY: String = "No colleagues listed yet"
+    public const val BADGE_REACHABLE: String = "reachable now"
+    public const val BADGE_GROUPS_EMPTY: String = "No groups yet"
+    public const val BADGE_GROUPS_PENDING: String = "Requests waiting for approval"
+    public const val BADGE_JOINED: String = "joined"
+    public const val BADGE_CAN_JOIN: String = "you can join"
+    public fun badgeUnreadSpoken(count: Int): String = plural(count, "unread item", "unread items")
+
     // --- Tab and top bar ---------------------------------------------------------------------------------
     public const val TAB_LABEL: String = "Hub"
     public const val SEARCH: String = "Search"

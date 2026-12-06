@@ -101,6 +101,55 @@ class FlashHubFrontMathTest {
         assertEquals("Everyone", FlashHubFrontMath.allLink(FlashHubCopy.FRONT_EVERYONE, null))
     }
 
+    @Test fun theBadgeNamesThisDeviceAndItsRole() {
+        val state = HubUiState(enrolled = true, myDeviceId = "me", myDepartmentId = "eng", peopleCount = 5)
+        val b = FlashHubFrontMath.badge(state, emptyList(), listOf(person("me", self = true), person("a")), emptyList(), null, "Engineering")
+        assertEquals("Name me", b.selfName)
+        assertEquals("Member · Engineering", b.roleLine)
+        val unknown = FlashHubFrontMath.badge(state, emptyList(), listOf(person("a")), emptyList(), null, "Engineering")
+        assertEquals(FlashHubCopy.BADGE_THIS_DEVICE, unknown.selfName)
+    }
+
+    @Test fun theNewsDoorShowsThePinnedHeadlineAndLatestIsTheNextItem() {
+        val state = HubUiState(enrolled = true, myDeviceId = "me")
+        val news = listOf(ann("a"), ann("p", pinned = true), ann("b").copy(isRead = true))
+        val b = FlashHubFrontMath.badge(state, news, emptyList(), emptyList(), null, null)
+        assertEquals("${FlashHubCopy.ANN_PINNED}: Tp", b.newsLine)
+        assertEquals("a", b.latest?.id, "latest is never the door's headline")
+        assertEquals(2, b.unread)
+        val plain = FlashHubFrontMath.badge(state, listOf(ann("a")), emptyList(), emptyList(), null, null)
+        assertEquals("Ta", plain.newsLine)
+        assertNull(plain.latest, "one item lives in the door alone")
+        assertEquals(FlashHubCopy.BADGE_NEWS_EMPTY, FlashHubFrontMath.badge(state, emptyList(), emptyList(), emptyList(), null, null).newsLine)
+    }
+
+    @Test fun thePeopleDoorCountsColleaguesWithoutMeAndOnlyReachableOnes() {
+        val state = HubUiState(enrolled = true, myDeviceId = "me", myDepartmentId = "eng", peopleCount = 42)
+        val people = listOf(
+            person("me", self = true),
+            person("a").copy(reachability = HubReachability.LAN),
+            person("b").copy(reachability = HubReachability.HUB),
+            person("c").copy(reachability = HubReachability.OFFLINE),
+            person("h", role = HubPersonRole.HEAD),
+        )
+        val b = FlashHubFrontMath.badge(state, emptyList(), people, emptyList(), null, "Engineering")
+        assertEquals("41 colleagues · 2 reachable now", b.peopleLine)
+        assertEquals("h", b.faces.first().deviceId, "heads lead the stack")
+        assertTrue(b.faces.size <= FlashHubFrontMath.DOOR_FACES)
+        assertEquals("1 colleague", FlashHubFrontMath.peopleLine(1, 0))
+        assertEquals(FlashHubCopy.BADGE_PEOPLE_EMPTY, FlashHubFrontMath.peopleLine(0, 0))
+    }
+
+    @Test fun theGroupsDoorSaysJoinedAndJoinableOrWhyNot() {
+        assertEquals("3 joined · 4 you can join", FlashHubFrontMath.groupsLine(3, 4, none = false, loadError = null))
+        assertEquals("2 joined", FlashHubFrontMath.groupsLine(2, 0, none = false, loadError = null))
+        assertEquals(FlashHubCopy.BADGE_GROUPS_PENDING, FlashHubFrontMath.groupsLine(0, 0, none = false, loadError = null))
+        assertEquals(FlashHubCopy.BADGE_GROUPS_EMPTY, FlashHubFrontMath.groupsLine(0, 0, none = true, loadError = null))
+        assertEquals("Could not load", FlashHubFrontMath.groupsLine(0, 0, none = true, loadError = "Could not load"))
+        val groups = listOf(group("1", HubGroupMembership.JOINED), group("2", HubGroupMembership.NOT_JOINED), group("3", HubGroupMembership.PENDING))
+        assertEquals("1 joined · 1 you can join", FlashHubFrontMath.badge(HubUiState(), emptyList(), emptyList(), groups, null, null).groupsLine)
+    }
+
     @Test fun aFaceSpeaksItsNameRoleAndPresenceNotADot() {
         assertEquals("Name h, head of Engineering, Online", FlashHubFrontMath.faceAccessibility(person("h", role = HubPersonRole.HEAD, online = true)))
         val plain = FlashHubFrontMath.faceAccessibility(person("a"))

@@ -9987,17 +9987,17 @@ Source: `docs/ui/hub-v3-redesign.md` "Implementation log", commits `9e24ba4b` an
 ### HUBV3-09 - The tab lands on the front page
 - **Steps:** open the Hub tab on an enrolled phone; kill and reopen the app; rotate. Repeat on the installed desktop.
 - **Pass:** the front page shows (date eyebrow, organisation name, role line, the Line, search, News / your department / groups). An install that was on a v2 segment (for example Groups) also opens on the front page; an open person or announcement is kept across rotation.
-- **Status:** TODO.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
 
 ### HUBV3-10 - The Line tells the connection in every state
 - **Steps:** with the phone online, pull to refresh; turn Wi-Fi off; let colleague trust come within 3 days of expiry (or use a test hub with a short lease); set the clock a day wrong; revoke the device on the console.
 - **Pass:** solid teal + "Connected · updated ..."; a light travels hub -> device while "Updating..." (none with Remove animations on); dotted grey + "Offline · showing information from ..." + Retry; amber dotted with the trust or clock sentence and "Why?" even while offline; the revoked page. The words always match the Line.
-- **Status:** TODO.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
 
 ### HUBV3-11 - Front page content and caps
 - **Steps:** in an organisation with pinned and unpinned news, a department of 10+ colleagues and 5+ groups, read the front page as a member, then as an administrator without a department.
 - **Pass:** one lead (the pinned item) and one latest item; at most 8 faces (heads first, presence dot only when known, never yourself) plus "All N"; at most 3 groups with yours first. The administrator sees "Department heads". "All news", "Everyone" and "All groups" open the lists.
-- **Status:** TODO.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
 
 ### HUBV3-12 - Lists, back and reselect
 - **Steps:** open each list from the front page; use the back arrow, system back, and tap the Hub tab while on a list and again on the front page.
@@ -10007,21 +10007,67 @@ Source: `docs/ui/hub-v3-redesign.md` "Implementation log", commits `9e24ba4b` an
 ### HUBV3-13 - Opening news marks it read
 - **Steps:** with an unread announcement, tap the lead story.
 - **Pass:** the reader opens; back on the front page the unread dot shrinks away and the tab badge drops by one.
-- **Status:** TODO.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
 
 ### HUBV3-14 - Large text, RTL and screen reader
 - **Steps:** font size 200 %; an RTL language; TalkBack (Android) and Narrator (Windows) over the front page.
 - **Pass:** the masthead wraps to 2 lines then ellipsis, nothing overlaps, the search hint ellipsizes; in RTL the Line starts at the right and the arrows point left; the status row is read as one button ("Connected, updated ... Open hub status"), faces as "Name, head of Department", unread items say "Unread"; the Line itself is silent.
-- **Status:** TODO.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
 
 ### HUBV3-15 - Minimal chrome and ultra-low UI
 - **Steps:** turn on Minimal chrome, then the low-UI mode.
 - **Pass:** the masthead curves disappear; everything else stays.
-- **Status:** TODO.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
 
 ### HUBV3-16 - Refresh light cost
 - **Steps:** on a MEDIUM-tier phone, start a refresh on the front page and watch with the GPU profiler or a frame-time overlay.
 - **Pass:** no dropped-frame burst while the light travels; the infinite animation stops when "Updating..." ends.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
+
+## 2026-12-06 — Hub v4 "Badge" home and rectangular bottom nav (`HUBV4-01..08`)
+
+Source: `docs/ui/hub-v4-badge.md`, ADR-392. Unit-tested (`FlashHubFrontMathTest`) and rendered by the desktop fixture (`FLASH_HUB_RENDER_DIR`,
+`phone-front*`, `phone-front-latest[-dark]`, `phone-large-text`). The debug APK is installed in place on the V760, but the phone was locked,
+so nothing has been seen on a device. Compare with `design/hub-v4-options/index.html`, option D.
+
+### HUBV4-01 - The home matches design D
+- **Steps:** on the enrolled V760 open the Hub tab in light and dark theme; put the screenshot beside option D of the mock.
+- **Pass:** membership card (MEMBER OF, organisation, your avatar, name and role, dot + "Connected · updated …" + Details), the three doors with their lines, and LATEST when there are two or more announcements. Spacing, corners and type sizes match the mock; nothing else is on the page.
+- **Status:** TODO.
+
+### HUBV4-02 - The bottom nav is the slightly rectangular bar
+- **Steps:** look at the bar on every tab; switch tabs quickly; reselect a tab.
+- **Pass:** 64dp bar with clearly rounded (not pill) corners and a shadow, a ~72dp chip with 16dp corners behind the selected tab, teal icon and label; the chip slides with the usual squash, the reselect ring still plays; nothing on any tab is hidden behind the bar (Chats, Nearby, Settings, Hub lists).
+- **Status:** TODO.
+
+### HUBV4-03 - The status row in every connection state
+- **Steps:** pull to refresh; turn Wi-Fi off; let colleague trust near expiry (or set the clock a day wrong); a never-synced device offline; revoke the device.
+- **Pass:** green dot + "Connected" / "Updating…"; dimmed dot + "Offline · showing information from …" + Retry (Retry refreshes, the rest of the row opens Hub status); amber dot with the attention note and "Why?" under the card; "Not loaded yet" + Retry with the empty state; the removed page.
+- **Status:** TODO.
+
+### HUBV4-04 - The doors open the lists
+- **Steps:** tap News, People, Groups and the LATEST card; use back and the Hub tab reselect.
+- **Pass:** News opens the News list, People opens everyone (not filtered to your department), Groups opens Groups, LATEST opens that announcement; back and reselect return to the home.
+- **Status:** TODO.
+
+### HUBV4-05 - Door lines are true
+- **Steps:** with pinned and unread news, colleagues on the same Wi-Fi and through the hub, joined and joinable groups, compare each line with its list.
+- **Pass:** the pill equals the unread count; "Pinned: <title>" shows the pinned item; "N colleagues · M reachable now" excludes you and counts LAN + hub; "X joined · Y you can join" matches Groups; the faces are your department, heads first, never you.
+- **Status:** TODO.
+
+### HUBV4-06 - Large text, RTL and screen reader
+- **Steps:** font size 200 %; an RTL language; TalkBack over the home.
+- **Pass:** nothing overlaps or clips (the pill grows, the dot stays on the first line), lines ellipsize; in RTL the curves and the face stack mirror; each door is one button read with its line (News adds "N unread items"), the status row is read as one button ending "Open hub status".
+- **Status:** TODO.
+
+### HUBV4-07 - Minimal chrome
+- **Steps:** turn on Minimal chrome, then the low-UI mode.
+- **Pass:** the card curves disappear; the bottom nav loses its shadow and shows a hairline edge instead.
+- **Status:** TODO.
+
+### HUBV4-08 - Installed desktop
+- **Steps:** open the Hub tab on the installed Windows desktop (wide window).
+- **Pass:** the same card, doors and latest with 28dp side margins; the rail is unchanged; the reader/person panes still open beside the list.
 - **Status:** TODO.
 
 ## 2026-12-05 — First-run database open race (`DBRACE-01`, ERROR-1130)
