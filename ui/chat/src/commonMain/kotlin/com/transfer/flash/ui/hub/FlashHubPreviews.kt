@@ -297,3 +297,15 @@ private fun HubStatusOfflinePreview() = FlashTheme {
         onRefresh = {},
     )
 }
+
+/** The colleague sheet's content, for the desktop render fixture (the sheet itself is a platform window). Review use only. */
+@Composable
+public fun FlashHubPersonSheetReview(person: com.transfer.flash.core.messaging.model.HubPersonUi, callAllowed: Boolean = true) {
+    FlashHubPersonContent(person, FlashHubPersonPaneState(callAllowed = callAllowed, pairAvailable = true), {}, {}, {}, null)
+}
+
+/** The Hub status sheet's content, for the desktop render fixture. Review use only. */
+@Composable
+public fun FlashHubStatusSheetReview(data: FlashHubScreenData) {
+    FlashHubStatusContent(data, {})
+}

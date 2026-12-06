@@ -148,6 +148,7 @@ public object FlashHubCopy {
     public const val ANN_EMPTY_POSTER: String = "Be the first to share an update with your colleagues."
     public const val ANN_EMPTY_MEMBER: String = "Updates from your administrators and department heads will appear here."
     public const val ANN_EMPTY_HEADLINE: String = "No announcements yet"
+    public const val ANN_MORE_ACTIONS: String = "More actions"
     public fun annVisibleTo(audience: String): String = "Visible to: $audience"
 
     // --- Overview card -----------------------------------------------------------------------------------
@@ -215,6 +216,7 @@ public object FlashHubCopy {
         "Colleagues are verified by your company's server. Pair with someone when you need to be sure it is really them."
     public const val PERSON_DEPARTMENT_UNKNOWN: String = "No department"
     public const val PERSON_UNKNOWN: String = "This person is not in your company directory."
+    public const val PERSON_VERIFIED: String = "Verified by your company server"
     public const val MESSAGE_FAILED: String = "Something went wrong talking to your organisation. Try again."
 
     public fun noOneNamed(query: String): String = "No one named “$query”"
@@ -231,6 +233,8 @@ public object FlashHubCopy {
     public const val DEPT_NO_NEWS: String = "No announcements for this department."
     public const val DEPT_NO_MEMBERS: String = "No colleagues in this department."
     public const val DEPT_BACK: String = "Back to departments"
+    public const val DEPT_OTHERS: String = "Other departments"
+    public fun deptSeeAll(count: Int): String = "See all ${plural(count, "person", "people")}"
 
     // --- Groups ------------------------------------------------------------------------------------------
     public const val GROUPS_MANAGE: String = "Review group join requests"
@@ -238,6 +242,7 @@ public object FlashHubCopy {
     public const val GROUPS_OTHER: String = "Other"
     public const val GROUPS_OPEN: String = "Open"
     public const val GROUPS_LIMITATION_TITLE: String = "Group messages"
+    public fun groupsRequestsWaiting(count: Int): String = plural(count, "request waiting", "requests waiting")
 
     // --- Accessibility -----------------------------------------------------------------------------------
     public fun tabBadgeDescription(unread: Int): String = when (unread) {

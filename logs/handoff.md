@@ -1,5 +1,7 @@
 # Current Handoff
 
+> **2026-12-06 (latest) — Hub v4 other screens designed and wired (ADR-392 amendment), host-verified, not device-verified.** News, announcement, People, colleague, Departments, department, Groups, Hub status and search now match the home (mock `design/hub-v4-screens/index.html`, spec `docs/ui/hub-v4-badge.md` "Other screens"). Gate: hub and shell JVM tests (214), APK, render fixture `v4-*`. The V760 was not connected, so the new APK is not installed. Next: `adb install -r` the arm64 debug APK, then `HUBV4-01..13`.
+
 > **2026-12-06 (latest) — Hub v4 "Badge" home and rectangular bottom nav (ADR-392), host-verified, not device-verified.** The owner chose design D from `design/hub-v4-options/index.html`. The Hub home is now a membership card, three doors (News, People, Groups) and one latest item (`docs/ui/hub-v4-badge.md`). The phone bottom nav is a 64dp bar with 24dp corners and a 72dp chip. Gate: hub and shell JVM tests (214), APK, desktop compile, render fixture. The debug APK is installed in place on the V760, but the phone was locked, so the change was not looked at there. Next: `HUBV4-01..08`.
 
 > **2026-12-06 (latest) — Test Hub updated to `15a1fb12` and its delegation renewed (`#2`, until about 2027-01-04).** Backup: `~/flash-hub/deployments/dev-15a1fb12f600-4934da0555ce`. Next: enrol the V760 with a new invite, and restart or re-enrol the desktops (`HUBDLG-01`). Restart the test Hub before 2027-01-04 or it lapses again.

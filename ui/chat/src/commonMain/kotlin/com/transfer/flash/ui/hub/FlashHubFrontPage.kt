@@ -470,7 +470,11 @@ internal fun FlashHubListBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (action != null) FlashHubTextAction(action, onAction)
+        // At large text the words would squeeze the title to one letter, so the action becomes an icon with the same label.
+        if (action != null) {
+            if (LocalDensity.current.fontScale >= 1.3f) FlashHubIconButton(FlashIcons.Hub, action, onAction)
+            else FlashHubTextAction(action, onAction)
+        }
         FlashHubIconButton(FlashIcons.Search, FlashHubCopy.SEARCH, onSearch)
     }
 }

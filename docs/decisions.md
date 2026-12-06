@@ -9172,3 +9172,11 @@ were mocked without code (`design/hub-v4-options/index.html`); the owner chose D
 
 ### Revisit when
 `HUBV4-01..08` report, or the owner asks for the home to carry search or compose again.
+
+### Amendment 2026-12-06 — the other screens
+The owner liked the home ("i like it now design the other screens and wire them all"). Every screen behind the home (News, announcement,
+People, colleague, Departments, department, Groups, Hub status, search) now uses the home's language: section eyebrows over grouped 16dp
+surface cards of hairline rows, 40dp faces and tiles, small 32dp row buttons and 48dp wide buttons (`docs/ui/hub-v4-badge.md` "Other
+screens", mock `design/hub-v4-screens/index.html`). The News row loses its "More" button; its actions open on long press and through a
+screen-reader action. The department page previews five members instead of 25. No action, selection or repository call changed. Device
+checks `HUBV4-09..13`.

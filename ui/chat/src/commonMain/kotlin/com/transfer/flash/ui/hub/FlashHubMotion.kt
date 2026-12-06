@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -311,6 +312,8 @@ internal fun HubMark(initials: String, seed: String, size: Dp, modifier: Modifie
 internal fun Modifier.hubInkClickable(
     enabled: Boolean = true,
     role: Role = Role.Button,
+    /** A long press (the announcement menu); null keeps a plain click. */
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier {
     val source = remember { MutableInteractionSource() }
@@ -332,7 +335,15 @@ internal fun Modifier.hubInkClickable(
     return this
         .clip(HubShapes.control)
         .drawBehind { if (wash > 0f) drawRect(ink.copy(alpha = 0.06f * wash)) }
-        .clickable(interactionSource = source, indication = null, enabled = enabled, role = role, onClick = onClick)
+        .then(
+            if (onLongClick != null) {
+                Modifier.combinedClickable(
+                    interactionSource = source, indication = null, enabled = enabled, role = role, onLongClick = onLongClick, onClick = onClick,
+                )
+            } else {
+                Modifier.clickable(interactionSource = source, indication = null, enabled = enabled, role = role, onClick = onClick)
+            },
+        )
 }
 
 /** A solid vertical rule filling the element: the start-edge mark of the attention note. */

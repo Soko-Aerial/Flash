@@ -1,6 +1,6 @@
 # Component Research & Design Document — Hub v4 "Badge" home
 
-**Status:** IMPLEMENTED (2026-12-06). Host-tested and rendered by the desktop fixture; NOT device-verified (`HUBV4-01..08`).
+**Status:** IMPLEMENTED (2026-12-06), home and every screen behind it ("Other screens" below). Host-tested and rendered by the desktop fixture; NOT device-verified (`HUBV4-01..13`).
 **Component ID:** UI-058 (Hub tab), v4 home; UI-046 (bottom navigation) restyle
 **Supersedes:** the front page of [`hub-v3-redesign.md`](hub-v3-redesign.md) (masthead, the Line, lead story, faces strip, groups rows).
 The v3 navigation model (HOME + pushed lists, ADR-391) is kept.
@@ -81,6 +81,38 @@ Design D's bar replaces the full capsule on phones:
 
 The sliding chip, squash-and-stretch, icon motions, reselect ring and badges are unchanged.
 
+## Other screens (second pass, 2026-12-06)
+
+The owner liked the home and asked for "the other screens" to be designed the same way and wired. Mock:
+[`design/hub-v4-screens/index.html`](../../design/hub-v4-screens/index.html) (nine phones, light/dark toggle). Every screen behind the home
+now uses one language:
+
+| Part | Specification |
+|---|---|
+| Page | `backgroundApp`, the 56dp list bar (back, title, optional text action, search), side margin 16dp |
+| Section label | `eyebrow` (12/16 SemiBold, 0.7sp) in `textTertiary`, 4dp inset, 20dp above (8dp for the first) and 8dp above its card. People letters use `textLink` and stick |
+| Card | 16dp corners, `backgroundSurface` (`backgroundSurfaceSubtle` inside a sheet); rows are separate LazyColumn items that take the corners of their position (`HubRowPos`), with a 1dp `borderSubtle` hairline under every row but the last |
+| Row | 16dp horizontal padding, 40dp face (circle) or tile (12dp corners, initials on the avatar colour, or an icon on the accent wash), title 16/22 SemiBold, line 13/18 `textSecondary`, chevron when it opens something |
+| Small button | 32dp visual in a 44dp target, 10dp corners: filled (Join, Ask to join), accent wash (Open, Message), disabled (Waiting) |
+| Wide button | 48dp, 12dp corners: filled for the main action, accent wash for the others |
+| Small print | 12/16 `textTertiary` under the last card |
+
+| Screen | What changed |
+|---|---|
+| News | "New announcement" row (posters only), PINNED and LATEST cards of announcement rows: 36dp author face, title 15/21 (SemiBold + accent dot while unread, Medium once read), two lines of the body, "author · scope · age" with a pin glyph. The "More" button is gone: long press (and the screen-reader action "More actions") opens Copy / Edit / Pin / Delete. Read-on-view marking unchanged |
+| Announcement | Full text on the page: "SCOPE · PINNED" accent line, title 24/30 Bold, author face with "role · age · edited", hairline, body at `bodyReading` (16/26), then one card of the allowed actions (Copy text, Pin/Unpin, Edit, Delete in the error colour), plain-text notice |
+| People | Filter pills (32dp, 8dp corners, accent fill when selected), sticky letters, one card per letter; role as a wash badge, "Paired" as quiet text, presence dot ringed in the card colour only when known. At large text "Departments" becomes a building icon with the same label, and badges move under the name |
+| Colleague | Sheet (or wide pane with Close): 72dp face, name 22/28 Bold, department, Head/Paired badges, one card with reachability (tone tile) and "ID ending …" (+ "Verified by your company server"), Message (filled) and Call (wash), Pair, pairing notes as small print |
+| Departments | YOUR DEPARTMENT and OTHER DEPARTMENTS cards (no label without a department of your own); row line "people · groups · heads" |
+| Department | Back, 56dp tile + name 24/30 + counts, HEADS (row opens the person, Message button), MEMBERS (five, then "See all N people" opening People filtered to it), GROUPS, NEWS |
+| Groups | YOURS then one card per department, small button per row, "Review group join requests" row with the waiting count, limitation small print |
+| Hub status | HUB STATUS eyebrow, dot + state word 22/28 Bold + detail, the four rows in one card (icon tile in the row's tone), the trust explanation, Refresh (wash) |
+| Search | 44dp field on the surface colour, results as PEOPLE (+ "See all people"), DEPARTMENTS, NEWS and GROUPS cards |
+
+Wiring: every action is the existing one (`FlashHubActions`, selection changes in `FlashHubScreen`); nothing new reaches the repository.
+The new copy is `ANN_MORE_ACTIONS`, `PERSON_VERIFIED`, `DEPT_OTHERS`, `deptSeeAll`, `groupsRequestsWaiting`. Parts live in
+`FlashHubListParts.kt`; `hubInkClickable` gained an optional `onLongClick`.
+
 ## Accessibility
 
 - The organisation name is a heading; the status row speaks "word, detail. Open hub status".
@@ -103,3 +135,8 @@ once per data change (`remember` keyed on state, link, minute, news, people, gro
   Verified: `:ui:chat:jvmTest` hub + shell (214 tests, 0 failures), `:app:assembleDebug`, `:desktop:compileKotlinJvm`, render fixture
   (`phone-front*`, `phone-large-text`, `phone-loading`, `phone-offline`, new `phone-front-latest[-dark]`) inspected against the mock.
   The debug APK installed in place on the V760, but the phone was locked so it was not looked at. Device checks `HUBV4-01..08`.
+- **2026-12-06 (second pass)** — The other screens (News, announcement, People, colleague, Departments, department, Groups, Hub status,
+  search) redesigned to the same language (mock `design/hub-v4-screens/index.html`) and wired to the existing actions. Department page
+  members preview 25 → 5. Verified: `:ui:chat:jvmTest` hub + shell (14 suites, 214 tests, 0 failures), `:app:assembleDebug`, desktop render
+  fixture `v4-*` (light, dark, 200 % text) inspected against the mock; two large-text defects (People title squeezed by "Departments",
+  group lines cut) fixed and re-rendered. The phone was not connected, so nothing was installed. Device checks `HUBV4-09..13`.

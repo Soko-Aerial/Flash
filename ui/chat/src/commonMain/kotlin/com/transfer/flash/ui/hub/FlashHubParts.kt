@@ -107,7 +107,7 @@ internal fun FlashHubTopBar(
                     modifier = Modifier
                         .weight(1f)
                         .clip(HubShapes.control)
-                        .background(colors.composerInputBackground)
+                        .background(colors.backgroundSurface)
                         .border(FlashDimensions.borderHairline, colors.borderSubtle, HubShapes.control)
                         .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space8),
                     verticalAlignment = Alignment.CenterVertically,

@@ -1,5 +1,29 @@
 # Progress Log
 
+## 2026-12-06 — Hub v4: the other screens (ADR-392 amendment)
+
+### Worked on
+The owner liked the v4 home and asked for "the other screens" to be designed the same way and wired.
+
+### Changed
+- Mock `design/hub-v4-screens/index.html`: nine screens (News, announcement, People, colleague, Departments, department, Groups, Hub
+  status, search), light/dark.
+- `FlashHubListParts.kt` (new): `HubRowPos` card rows, eyebrows, tiles, small/wide buttons, nav/action/note rows, face dot.
+- Rewritten in that language: `FlashHubNews.kt` (list, announcement row with long-press menu, reader), `FlashHubPeople.kt` (pills, A–Z
+  cards, colleague sheet), `FlashHubOrg.kt` (departments, department page, groups), `FlashHubStatus.kt`, `FlashHubSearch.kt`; search field
+  on the surface colour; `hubInkClickable(onLongClick)`; list bar action becomes an icon at large text. New copy in `FlashHubCopy`.
+- Render fixture: `v4-*` cases; `FlashHubPersonSheetReview` / `FlashHubStatusSheetReview` review entry points.
+
+### Verification
+`:ui:chat:jvmTest` hub + shell (14 suites, 214 tests, 0 failures), `:desktop:jvmTest` render test, `:app:assembleDebug`. Renders inspected
+against the mock in light, dark and 200 % text; the squeezed People title and cut group lines at 200 % were fixed and re-rendered.
+
+### Remaining
+Not installed on a phone: the V760 was not connected. Device checks `HUBV4-09..13` (and `HUBV4-01..08`).
+
+### Next AI
+Install the debug APK in place on the V760 (`adb install -r`, never uninstall), then run `HUBV4-01..13`.
+
 ## 2026-12-06 — Hub v4 "Badge" home (design D) and rectangular bottom nav (ADR-392)
 
 ### Worked on

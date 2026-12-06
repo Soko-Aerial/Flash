@@ -10070,6 +10070,35 @@ so nothing has been seen on a device. Compare with `design/hub-v4-options/index.
 - **Pass:** the same card, doors and latest with 28dp side margins; the rail is unchanged; the reader/person panes still open beside the list.
 - **Status:** TODO.
 
+## 2026-12-06 — Hub v4 other screens (`HUBV4-09..13`)
+
+Source: `docs/ui/hub-v4-badge.md` "Other screens", ADR-392 amendment. Rendered by the desktop fixture (`v4-*` cases, light, dark, 200 %
+text). Not installed on a phone (the V760 was not connected). Compare with `design/hub-v4-screens/index.html`.
+
+### HUBV4-09 - The lists match the mock
+- **Steps:** on the enrolled V760 open News, People, Departments and Groups from the home in light and dark; put each beside screens 1, 3, 5 and 7.
+- **Pass:** section labels over rounded cards with hairlines between rows, 40dp faces/tiles, filter pills, small Open/Join buttons; nothing is cut off and the last card clears the bottom bar.
+- **Status:** TODO.
+
+### HUBV4-10 - Announcement actions
+- **Steps:** as an admin, long-press an announcement in News; with TalkBack use the "More actions" action; open an announcement and use Copy text, Pin/Unpin, Edit and Delete in its action card.
+- **Pass:** the long press opens the same Copy / Edit / Pin / Delete sheet as before; a member sees no sheet on long press and only "Copy text" in the reader; each action works as before (pin limit note, delete confirmation, edit composer).
+- **Status:** TODO.
+
+### HUBV4-11 - Colleague, department and status sheets
+- **Steps:** open a colleague on the same Wi-Fi and one through the hub; open a department and tap a head's Message and "See all N people"; open Details on the membership card.
+- **Pass:** the colleague sheet shows the face, name, badges, reachability and ID card, Message and (on Wi-Fi only) Call; Message opens the chat; "See all" opens People filtered to that department; the status sheet shows the state word with its dot, four rows and Refresh.
+- **Status:** TODO.
+
+### HUBV4-12 - Search
+- **Steps:** tap search in any list, type part of a colleague's name and a word from an announcement.
+- **Pass:** results appear as PEOPLE, DEPARTMENTS, NEWS and GROUPS cards; "See all people" appears with more than the preview; each result opens.
+- **Status:** TODO.
+
+### HUBV4-13 - Large text and RTL on the other screens
+- **Steps:** font size 200 %, then an RTL language, through every screen above.
+- **Pass:** the People bar shows a building icon instead of "Departments" and the title stays readable; badges move under names; group lines wrap instead of cutting off; chevrons point the reading direction.
+- **Status:** TODO.
 ## 2026-12-05 — First-run database open race (`DBRACE-01`, ERROR-1130)
 
 Source: ERROR-1130, fix `9021a0f0`.

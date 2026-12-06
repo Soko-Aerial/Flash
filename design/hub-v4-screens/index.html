@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Flash Hub v4 — the other screens (design)</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Same tokens as design/hub-v4-options (FlashColors light/dark). */
+.t-light{--bg:#F5F6F8;--surface:#FFFFFF;--sheet:#FFFFFF;--subtle:#F0F2F5;--border:#D8DCE4;--border-subtle:#EBEDF2;--text:#171A22;--text-2:#454C5C;--text-3:#586173;--link:#0A7A70;--fill:#0A7A70;--on-fill:#FFFFFF;--online:#1A9B52;--warn:#9A6200;--danger:#C0352B;--wash:rgba(13,148,136,.10);--ok-wash:rgba(26,155,82,.12);--warn-wash:rgba(154,98,0,.12);--scrim:rgba(23,26,34,.38);--shadow:0 6px 18px rgba(23,26,34,.16);
+ --a0:#9FE0D6;--f0:#042F2B;--a1:#A8E8EF;--f1:#002124;--a2:#D4CBFF;--f2:#1A114D;--a3:#FFE0A8;--f3:#4A3000;--a4:#A8E8C0;--f4:#002213}
+.t-dark{--bg:#07080A;--surface:#181C26;--sheet:#181C26;--subtle:#11141B;--border:#2C3244;--border-subtle:#222836;--text:#F5F6F8;--text-2:#A8B0C0;--text-3:#929BAE;--link:#4ECCBE;--fill:#1FB8A6;--on-fill:#042F2B;--online:#4ADE80;--warn:#FFB84D;--danger:#FF8A80;--wash:rgba(31,184,166,.12);--ok-wash:rgba(74,222,128,.12);--warn-wash:rgba(255,184,77,.12);--scrim:rgba(0,0,0,.6);--shadow:0 8px 24px rgba(0,0,0,.45);
+ --a0:#085F58;--f0:#C8F0EA;--a1:#006970;--f1:#D4F5F8;--a2:#553BD8;--f2:#EDE8FF;--a3:#9A6200;--f3:#FFF0D6;--a4:#0F6B38;--f4:#D4F5E0}
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#E4E7EC;color:#171A22}
+body.dark{background:#000} body.dark header,body.dark figcaption{color:#F5F6F8}
+header{padding:28px 32px 8px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header h1{margin:0;font-size:24px;flex:1} header p{margin:4px 0 0;font-size:14px;opacity:.75;flex-basis:100%;max-width:980px}
+.toggle{font:600 14px Inter,sans-serif;padding:10px 16px;border-radius:10px;border:1px solid #A8B0C0;background:#fff;color:#171A22;cursor:pointer}
+main{display:flex;flex-wrap:wrap;gap:40px;padding:24px 32px 48px}
+figure{margin:0;display:flex;flex-direction:column;gap:12px;width:390px}
+figcaption{display:flex;flex-direction:column;gap:4px;font-size:14px;line-height:20px;min-height:84px} figcaption b{font-size:17px}
+.phone{width:390px;height:844px;background:var(--bg);color:var(--text);position:relative;overflow:hidden;display:flex;flex-direction:column;border-radius:28px;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.scroll{flex:1;overflow:hidden;padding:0 16px 104px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+svg{flex:none}
+/* list bar */
+.bar{height:56px;display:flex;align-items:center;padding:0 4px;gap:4px;flex:none;margin-top:8px}
+.ib{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:var(--text)}
+.bar h2{flex:1;margin:0 4px;font-size:20px;line-height:28px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ta{height:44px;padding:0 12px;border-radius:12px;color:var(--link);font-size:15px;font-weight:600}
+/* sections */
+.eb{padding:0 4px;margin:20px 0 8px;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.7px;color:var(--text-3)}
+.eb.letter{color:var(--link)}
+.card{border-radius:16px;background:var(--surface);overflow:hidden;display:flex;flex-direction:column}
+.sheet .card{background:var(--subtle)}
+.row{display:flex;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border-subtle);min-height:44px;width:100%;box-sizing:border-box}
+.row:last-child{border-bottom:0}
+.col{flex:1;display:flex;flex-direction:column;min-width:0}
+.t1{font-size:16px;line-height:22px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t15{font-size:15px;line-height:21px;font-weight:600}
+.t2{font-size:13px;line-height:18px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t3{font-size:12px;line-height:16px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clamp2{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:600;flex:none;position:relative}
+.tile{border-radius:12px;display:flex;align-items:center;justify-content:center;flex:none;font-weight:600}
+.wash{background:var(--wash);color:var(--link)}
+.pres{position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;border:2px solid var(--surface)}
+.badge{font-size:12px;line-height:16px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--wash);color:var(--link);flex:none}
+.quiet{font-size:12px;color:var(--text-3);flex:none}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--fill);flex:none}
+.chev{color:var(--text-3)}
+.btn{height:32px;padding:0 14px;border-radius:10px;font-size:13px;font-weight:600;display:flex;align-items:center;flex:none}
+.btn.p{background:var(--fill);color:var(--on-fill)} .btn.q{background:var(--wash);color:var(--link)} .btn.d{background:var(--subtle);color:var(--text-3)}
+.big{height:48px;border-radius:12px;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
+.big.p{background:var(--fill);color:var(--on-fill)} .big.q{background:var(--wash);color:var(--link)}
+.foot{padding:16px 4px 0;font-size:12px;line-height:16px;color:var(--text-3)}
+.chips{display:flex;gap:8px;padding:4px 0 0;overflow:hidden}
+.chip{height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--surface);font-size:13px;font-weight:500;color:var(--text-2);display:flex;align-items:center;white-space:nowrap;flex:none}
+.chip.on{background:var(--fill);border-color:var(--fill);color:var(--on-fill);font-weight:600}
+/* nav (UI-046 restyle) */
+nav{position:absolute;left:16px;right:16px;bottom:16px;height:64px;border-radius:24px;background:var(--surface);box-shadow:var(--shadow);display:flex;align-items:center;justify-content:space-around;padding:0 8px;z-index:3}
+nav a{color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px}
+nav a.on{color:var(--link);font-weight:600;padding:6px 0;border-radius:16px;background:var(--wash)}
+/* sheets */
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:4}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--sheet);border-radius:28px 28px 0 0;z-index:5;padding:8px 16px 28px;display:flex;flex-direction:column}
+.handle{width:36px;height:4px;border-radius:2px;background:var(--border);margin:4px auto 12px}
+.dim{opacity:.55}
+</style></head>
+<body>
+<header><h1>Flash Hub v4 — the other screens</h1>
+<button class="toggle" onclick="var d=document.body.classList.toggle('dark');document.querySelectorAll('.phone').forEach(function(p){p.classList.toggle('t-dark',d);p.classList.toggle('t-light',!d)});this.textContent=d?'Show light':'Show dark'">Show dark</button>
+<p>Design only. Every screen behind the "Badge" home (option D, ADR-392) in the same language: page background, the 56dp list bar, small-capital section labels, and grouped 16dp surface cards with hairline rows. One accent, avatar colours from the real palette, the rectangular UI-046 bar. Sample organisation as in the home mock.</p></header>
+<main id="m"></main>
+<script>
+// --- icons (24 viewBox, 1.8 stroke) ---------------------------------------------------------------------
+var P={back:'<path d="M15 5l-7 7 7 7"/>',search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+ann:'<path d="M4 10v4h3l6 4V6L7 10z"/><path d="M17 9a4 4 0 0 1 0 6"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
+chev:'<path d="M9 5l7 7-7 7"/>',pin:'<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+del:'<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',chat:'<path d="M4 20l1.2-4A8 8 0 1 1 8 18.8z"/>',call:'<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/>',
+wifi:'<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',relay:'<path d="M4 17a8 8 0 0 1 16 0"/><circle cx="12" cy="17" r="2"/><path d="M12 4v5"/>',
+lock:'<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+people:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.8.7 3 2.5 3.5 5.2"/>',
+check:'<path d="M5 12l5 5 9-10"/>',close:'<path d="M6 6l12 12M18 6L6 18"/>',retry:'<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+shield:'<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+hub:'<path d="M5 21V4h9v17M14 9h5v12M8 8h3M8 12h3M8 16h3M3 21h18"/>',nearby:'<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+set:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>'};
+function I(n,s,extra){s=s||22;return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"'+(extra||'')+'>'+P[n]+'</svg>'}
+function av(ini,c,size,pres){var fs=Math.round(size*.38);return '<span class="av" style="width:'+size+'px;height:'+size+'px;background:var(--a'+c+');color:var(--f'+c+');font-size:'+fs+'px">'+ini+(pres?'<span class="pres" style="background:'+(pres==1?'var(--online)':'var(--text-3)')+'"></span>':'')+'</span>'}
+function tileI(n,size,cls){size=size||40;return '<span class="tile '+(cls||'wash')+'" style="width:'+size+'px;height:'+size+'px">'+I(n,20)+'</span>'}
+function tileT(ini,c,size){size=size||40;return '<span class="tile" style="width:'+size+'px;height:'+size+'px;background:var(--a'+c+');color:var(--f'+c+');font-size:'+Math.round(size*.36)+'px">'+ini+'</span>'}
+function bar(t,o){o=o||{};return '<div class="bar"><button class="ib" aria-label="Back">'+I('back')+'</button><h2>'+t+'</h2>'+(o.action?'<button class="ta">'+o.action+'</button>':'')+(o.more||'')+(o.search===false?'':'<button class="ib" aria-label="Search">'+I('search')+'</button>')+'</div>'}
+function eb(t,cls){return '<div class="eb '+(cls||'')+'">'+t.toUpperCase()+'</div>'}
+function card(rows){return '<div class="card">'+rows.join('')+'</div>'}
+function nav(){return '<nav aria-label="Main"><a href="#">'+I('chat')+'Chats</a><a href="#" class="on" aria-current="page">'+I('hub')+'Hub</a><a href="#">'+I('nearby')+'Nearby</a><a href="#">'+I('set')+'Settings</a></nav>'}
+function news(ini,c,title,prev,meta,unread,pin){return '<button class="row" style="align-items:flex-start">'+av(ini,c,36)+'<span class="col" style="gap:2px"><span style="display:flex;gap:8px;align-items:center"><span class="t15 clamp2" style="flex:1;font-weight:'+(unread?600:500)+'">'+title+'</span>'+(unread?'<span class="dot" aria-label="Unread"></span>':'')+'</span><span class="t2 clamp2">'+prev+'</span><span class="t3" style="display:flex;gap:4px;align-items:center">'+(pin?I('pin',12):'')+meta+'</span></span></button>'}
+function person(ini,c,name,dept,pres,badge,paired){return '<button class="row">'+av(ini,c,40,pres)+'<span class="col"><span class="t1">'+name+'</span>'+(dept?'<span class="t2">'+dept+'</span>':'')+'</span>'+(badge?'<span class="badge">'+badge+'</span>':'')+(paired?'<span class="quiet">Paired</span>':'')+'</button>'}
+function nrow(lead,title,line,trail){return '<button class="row">'+lead+'<span class="col"><span class="t1">'+title+'</span>'+(line?'<span class="t2">'+line+'</span>':'')+'</span>'+(trail===undefined?'<span class="chev">'+I('chev',18)+'</span>':trail)+'</button>'}
+function group(ini,c,name,meta,btn){return '<div class="row">'+tileT(ini,c)+'<span class="col"><span class="t1">'+name+'</span><span class="t2">'+meta+'</span></span>'+btn+'</div>'}
+function arow(icon,label,danger){return '<button class="row" style="gap:14px'+(danger?';color:var(--danger)':'')+'"><span class="tile" style="width:36px;height:36px;background:'+(danger?'transparent':'var(--wash)')+';color:'+(danger?'var(--danger)':'var(--link)')+'">'+I(icon,20)+'</span><span class="t1" style="flex:1;font-weight:500">'+label+'</span></button>'}
+function phone(caption,sub,inner){return '<figure><figcaption><b>'+caption+'</b><span>'+sub+'</span></figcaption><div class="phone t-light">'+inner+'</div></figure>'}
+
+var S=[];
+// 1 News
+S.push(phone('1 — News','Opened from the News door. A poster sees one "New announcement" row first. Pinned and Latest are two cards; an unread item has a bolder title and a dot. Long-press (or the screen-reader action) opens Copy / Edit / Pin / Delete.',
+bar('News')+'<div class="scroll">'+card([nrow(tileI('edit'),'New announcement','Reach the whole company or one department')])+
+eb('Pinned')+card([news('OP',1,'The workshop closes early on Friday 19 December','Doors close at 14:00 for the end-of-year clean. Please collect your tools before then.','Owen Price · Whole company · 1 h',true,true)])+
+eb('Latest')+card([news('PR',3,'Test rig B is back in service','The calibration finished this morning. Bookings for next week are open in the usual sheet.','Priya Raman · Engineering · 3 h',true),
+news('KM',0,'New parking rules from January','Visitors use the north entrance. Staff permits stay valid until they are renewed.','Kofi Mensah · Whole company · Yesterday',false),
+news('YD',4,'Quarterly safety walk','Thursday 10:00, starting in bay 3. Twenty minutes, hard hats on.','Yaa Darko · Operations · 2 d',false)])+
+'<div class="foot">Announcements are stored as plain text on your company\'s server. Administrators can read them.</div></div>'+nav()));
+
+// 2 Reader
+S.push(phone('2 — Announcement','The full text on the page, not in a card. Scope and Pinned in one accent line, the author with role and age, the body at reading size, then the actions as one card of rows (only the ones you are allowed).',
+bar('',{search:false})+'<div class="scroll" style="padding-top:4px"><div style="font-size:12px;line-height:16px;font-weight:600;letter-spacing:.7px;color:var(--link);padding:0 4px">ENGINEERING · PINNED</div>'+
+'<h1 style="margin:8px 4px 0;font-size:24px;line-height:30px;font-weight:700;letter-spacing:-.3px">Test rig B is back in service</h1>'+
+'<div style="display:flex;gap:12px;align-items:center;margin:16px 4px 0">'+av('PR',3,40)+'<span class="col"><span style="font-size:15px;line-height:21px;font-weight:600">Priya Raman</span><span class="t2" style="color:var(--text-3)">Department head · 3 h ago · edited</span></span></div>'+
+'<div style="height:1px;background:var(--border-subtle);margin:16px 4px"></div>'+
+'<p style="margin:0 4px;font-size:16px;line-height:26px">The calibration finished this morning and the rig passed every check. Bookings for next week are open in the usual sheet: <a href="#" style="color:var(--link)">rigs.saltmarsh.example/book</a>.<br><br>Please log any drift you notice in the first week so we can compare it with the October run.</p>'+
+'<div style="margin-top:20px">'+card([arow('copy','Copy text'),arow('pin','Unpin'),arow('edit','Edit'),arow('del','Delete',true)])+'</div>'+
+'<div class="foot">Announcements are stored as plain text on your company\'s server. Administrators can read them.</div></div>'+nav()));
+
+// 3 People
+S.push(phone('3 — People','Opened from the People door. Filter pills (All · My department · each department), then A–Z: the letter is a sticky accent label and each letter is one card. A role is a small badge; "Paired" is quiet text; the dot shows presence only when it is known.',
+bar('People',{action:'Departments'})+'<div class="scroll"><div class="chips"><span class="chip on">All</span><span class="chip">My department</span><span class="chip">Operations</span><span class="chip">Design</span></div>'+
+eb('A','letter')+card([person('AB',2,'Ama Boateng','Design',1),person('AO',4,'Ato Owusu','Operations',0,'',true)])+
+eb('K','letter')+card([person('KM',0,'Kofi Mensah','Operations',1,'Admin'),person('KA',1,'Kwame Asante','Engineering',0)])+
+eb('P','letter')+card([person('PR',3,'Priya Raman','Engineering',1,'Head',true)])+
+eb('Y','letter')+card([person('YD',4,'Yaa Darko','Operations',0)])+'</div>'+nav()));
+
+// 4 Person sheet
+S.push(phone('4 — A colleague','A sheet over People. The face, name and department centred; how you can reach them and the ID in one card; Message first and Call beside it (Call only on the same Wi-Fi). Notes about pairing stay small at the bottom.',
+'<div class="dim">'+bar('People',{action:'Departments'})+'<div class="scroll"><div class="chips"><span class="chip on">All</span><span class="chip">My department</span></div>'+eb('P','letter')+card([person('PR',3,'Priya Raman','Engineering',1,'Head',true)])+'</div></div>'+nav()+
+'<div class="scrim"></div><div class="sheet"><div class="handle"></div>'+
+'<div style="display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 0 4px">'+av('PR',3,72,1).replace('class="pres"','class="pres" style="width:14px;height:14px;background:var(--online);border-color:var(--sheet)"')+
+'<h2 style="margin:8px 0 0;font-size:22px;line-height:28px;font-weight:700">Priya Raman</h2><span style="font-size:14px;line-height:20px;color:var(--text-2)">Engineering</span>'+
+'<span style="display:flex;gap:8px;margin-top:4px"><span class="badge">Head</span><span class="badge" style="background:var(--subtle);color:var(--text-2);display:flex;gap:4px;align-items:center">'+I('check',12)+'Paired</span></span></div>'+
+'<div style="margin-top:16px">'+card([nrow('<span class="tile" style="width:36px;height:36px;background:var(--ok-wash);color:var(--online)">'+I('wifi',20)+'</span>','On your Wi-Fi now','', ''),nrow('<span class="tile wash" style="width:36px;height:36px">'+I('shield',20)+'</span>','ID ending 4F2A','Verified by your company server','')])+'</div>'+
+'<div style="display:flex;gap:8px;margin-top:16px"><button class="big p" style="flex:1">'+I('chat',20)+'Message</button><button class="big q" style="flex:1">'+I('call',20)+'Call</button></div>'+
+'<div class="foot" style="padding-top:12px">Colleagues are verified by your company\'s server. Pair with someone when you need to be sure it is really them.</div></div>'));
+
+// 5 Departments
+S.push(phone('5 — Departments','From the "Departments" action on People. Your department in its own card, then the rest. Each row: a coloured tile, the name, "people · groups" and the heads.',
+bar('Departments')+'<div class="scroll">'+eb('Your department')+card([nrow(tileT('EN',0),'Engineering','14 people · 3 groups · Priya Raman')])+
+eb('Other departments')+card([nrow(tileT('DE',2),'Design','6 people · 1 group · Esi Quaye'),nrow(tileT('FI',3),'Finance','5 people · 1 group · No head named yet'),nrow(tileT('OP',4),'Operations','17 people · 2 groups · Kofi Mensah, Yaa Darko')])+'</div>'+nav()));
+
+// 6 Department
+S.push(phone('6 — A department','Header with the department tile and counts, then four short cards: heads (with Message), members (first five, then "See all"), its groups and its news.',
+bar('',{search:false})+'<div class="scroll" style="padding-top:4px"><div style="display:flex;gap:16px;align-items:center;padding:0 4px">'+tileT('EN',0,56).replace('border-radius:12px','')+'<span class="col"><h1 style="margin:0;font-size:24px;line-height:30px;font-weight:700;letter-spacing:-.3px">Engineering</h1><span class="t2">14 people · 3 groups</span></span></div>'+
+eb('Heads')+card([nrow(av('PR',3,40),'Priya Raman','','<span class="btn q">Message</span>')])+
+eb('Members')+card([person('AK',1,'Abena Kyei','',1),person('KA',1,'Kwame Asante','',0),person('NO',2,'Nana Ofori','',0),nrow('<span style="width:40px;display:flex;justify-content:center;color:var(--link)">'+I('people',20)+'</span>','<span style="color:var(--link)">See all 14 people</span>','')])+
+eb('Groups')+card([group('EA',2,'Engineering all-hands','14 members · 3 online','<span class="btn q">Open</span>')])+'</div>'+nav()));
+
+// 7 Groups
+S.push(phone('7 — Groups','Opened from the Groups door. Yours first, then the groups you can join by department. One small button per row: Open (quiet), Join or Request (filled), Waiting (disabled). Administrators get one "Review join requests" row.',
+bar('Groups')+'<div class="scroll">'+eb('Yours')+card([group('EA',2,'Engineering all-hands','14 members · 3 online','<span class="btn q">Open</span>'),group('RB',0,'Rig bookings','6 members','<span class="btn q">Open</span>'),group('SA',3,'Safety reps','4 members · Needs approval','<span class="btn d">Waiting</span>')])+
+eb('Operations')+card([group('NS',4,'Night shift','11 members · 2 online','<span class="btn p">Join</span>'),group('ST',1,'Stores','5 members · Needs approval','<span class="btn p">Request</span>')])+
+'<div style="margin-top:20px">'+card([nrow(tileI('people'),'Review group join requests','2 requests waiting')])+'</div>'+
+'<div class="foot">Group messages reach colleagues you are paired with. Colleagues you only know through the organisation cannot read this group's messages yet.</div></div>'+nav()));
+
+// 8 Status sheet
+S.push(phone('8 — Hub status','From "Details" on the membership card. The state in one big line with its dot, then four rows in one card (tone shown by the icon tile and the words), the plain explanation, and Refresh.',
+'<div class="dim" style="padding:20px 16px 0"><div style="height:200px;border-radius:20px;background:var(--fill)"></div></div>'+nav()+
+'<div class="scrim"></div><div class="sheet"><div class="handle"></div>'+
+'<div style="display:flex;flex-direction:column;gap:4px;padding:4px 4px 0"><span class="eb" style="margin:0;padding:0">HUB STATUS</span><span style="display:flex;align-items:center;gap:10px"><span style="width:10px;height:10px;border-radius:50%;background:var(--online)"></span><span style="font-size:22px;line-height:28px;font-weight:700">Connected</span></span><span class="t2" style="font-size:14px;line-height:20px">Updated 2 min ago</span></div>'+
+'<div style="margin-top:16px">'+card([
+nrow('<span class="tile" style="width:36px;height:36px;background:var(--ok-wash);color:var(--online)">'+I('relay',20)+'</span>','<span style="font-size:13px;font-weight:400;color:var(--text-2)">Company server</span>','<span style="font-size:15px;line-height:21px;font-weight:600;color:var(--text)">Connected</span>',''),
+nrow('<span class="tile" style="width:36px;height:36px;background:var(--ok-wash);color:var(--online)">'+I('people',20)+'</span>','<span style="font-size:13px;font-weight:400;color:var(--text-2)">Colleague list</span>','<span style="font-size:15px;line-height:21px;font-weight:600;color:var(--text)">Updated 2 min ago</span>',''),
+nrow('<span class="tile" style="width:36px;height:36px;background:var(--warn-wash);color:var(--warn)">'+I('lock',20)+'</span>','<span style="font-size:13px;font-weight:400;color:var(--text-2)">Offline trust</span>','<span style="font-size:15px;line-height:21px;font-weight:600;color:var(--text)">4 days left</span>',''),
+nrow('<span class="tile" style="width:36px;height:36px;background:var(--ok-wash);color:var(--online)">'+I('clock',20)+'</span>','<span style="font-size:13px;font-weight:400;color:var(--text-2)">Device clock</span>','<span style="font-size:15px;line-height:21px;font-weight:600;color:var(--text)">Looks right</span>','')])+'</div>'+
+'<p style="margin:12px 4px 0;font-size:13px;line-height:18px;color:var(--text-2)">Flash checks colleagues against a list your company server signs. The list stays valid for a limited time. Connect to the company network to renew it.</p>'+
+'<button class="big q" style="margin-top:16px">'+I('retry',20)+'Refresh now</button></div>'));
+
+// 9 Search
+S.push(phone('9 — Search','The search button of every list. One field, then the hits in the same cards as the lists: people, departments, news and groups, with "See all people" when there are more.',
+'<div class="bar"><button class="ib" aria-label="Close search">'+I('back')+'</button><label style="flex:1;height:44px;border-radius:12px;background:var(--surface);border:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;padding:0 12px;color:var(--text-3);font-size:16px">'+I('search',18)+'<span style="color:var(--text);flex:1">ra</span></label><button class="ib" aria-label="Clear">'+I('close',20)+'</button></div>'+
+'<div class="scroll">'+eb('People')+card([person('PR',3,'Priya Raman','Engineering',1,'Head',true),person('RA',0,'Rashid Alhassan','Finance',0),nrow('<span style="width:40px;display:flex;justify-content:center;color:var(--link)">'+I('people',20)+'</span>','<span style="color:var(--link)">See all people</span>','')])+
+eb('News')+card([news('PR',3,'Test rig B is back in service','The calibration finished this morning.','Priya Raman · Engineering · 3 h',true)])+
+eb('Groups')+card([group('RB',0,'Rig bookings','6 members','<span class="btn q">Open</span>')])+'</div>'+nav()));
+
+document.getElementById('m').innerHTML=S.join('');
+</script>
+</body></html>
