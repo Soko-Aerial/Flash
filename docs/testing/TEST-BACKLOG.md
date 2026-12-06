@@ -9379,6 +9379,19 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** F7, ADR-376 amendment, ERROR-1063.
 - **Status:** TODO.
 
+### FOLDERBAR-01 - Shorter chat-list folder bar
+
+- **Setup:** V760 (Android) and the Windows desktop, with at least one custom folder and some unread chats.
+- **Steps:** Open Chats. Tap each chip, including near its top and bottom edge, then tap Edit. Repeat with large text (200%) and with reduced motion.
+- **Pass:**
+  - The bar is visibly shorter: the chips are 32 dp pills and there is no extra band above or below them.
+  - Every chip still responds to a tap anywhere within the 48 dp row.
+  - The sliding highlight lines up exactly with the selected pill, and the ripple stays inside the pill.
+  - Unread counts still roll.
+  - At 200% text the labels are not clipped vertically.
+- **Source:** `logs/progress.md` 2026-12-06 "Chat list: shorter folder bar".
+- **Status:** TODO.
+
 ### P1W2-WALL-01 - Gradient wallpapers and tiers
 - **Setup:** Android + Desktop, all wallpapers, ultraLowUi and LOW tiers.
 - **Steps:** Apply Aurora and Ember, scroll, and switch to the ultra-low tier.

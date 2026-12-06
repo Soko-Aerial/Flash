@@ -1,5 +1,24 @@
 # Progress Log
 
+## 2026-12-06 — Chat list: shorter folder bar
+
+### Worked on
+The owner said the chat-list bar with All, Unread, Groups and the other folder chips was "too long" and asked for it shorter.
+
+### Changed
+- `FlashChatFolderBar.kt`: each chip is now a 32 dp pill inside a 48 dp touch box. The bar has no vertical padding of its own, so it is 48 dp tall instead of 64 dp.
+- Chip side padding went from 12 dp to 10 dp and the gap between chips from 8 dp to 6 dp. At 390 dp the six chips All, Unread, Direct, Groups, one custom folder and Edit now fit without scrolling.
+- The sliding indicator is drawn as the same 32 dp, 8 dp-corner pill, centred in the row. The ripple belongs to the pill, not the touch box.
+- The Edit chip uses the same pill.
+- `FlashChatFolderBarWiringTest` asserts the 32 dp pill inside the 48 dp target.
+
+### Verification
+- `:ui:chat:jvmTest` folder and chat-list suites: 7 suites, 77 tests, 0 failures.
+- A temporary desktop render of the bar in light, dark and reduced motion was checked by eye and then deleted.
+
+### Remaining
+- Phone check `FOLDERBAR-01`.
+
 ## 2026-12-06 — Hub v4: the other screens (ADR-392 amendment)
 
 ### Worked on

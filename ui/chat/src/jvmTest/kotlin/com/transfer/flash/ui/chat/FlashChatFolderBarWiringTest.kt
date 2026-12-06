@@ -75,14 +75,17 @@ class FlashChatFolderBarWiringTest {
     @Test
     fun `the chips are radio buttons with 48 dp targets`() {
         val bar = stripComments(uiChatFile("chat/FlashChatFolderBar.kt").readText())
-        assertTrue(bar.contains(".selectable(selected = selected, role = Role.RadioButton, onClick = onClick)"))
+        assertTrue(bar.contains(".selectable(") && bar.contains("role = Role.RadioButton,"))
+        // Compact bar: the 48 dp box takes the touch, the visible chip is the 32 dp pill inside it.
+        assertTrue(bar.contains("private val FOLDER_CHIP_HEIGHT = 32.dp"))
+        assertTrue(bar.contains("minHeight = FOLDER_CHIP_HEIGHT"))
         assertTrue(
             bar.contains(
                 "defaultMinSize(minWidth = FlashDimensions.minTouchTarget, minHeight = FlashDimensions.minTouchTarget)",
             ),
         )
         // The Edit chip is an action, not a filter, so it is a button.
-        assertTrue(bar.contains("clickable(role = Role.Button, onClick = onClick)"))
+        assertTrue(bar.contains("clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)"))
         // Each chip counts against the whole list it was handed, not an already-filtered one.
         assertTrue(bar.contains("FlashChatFolderMath.unreadCount(items, folder)"))
     }

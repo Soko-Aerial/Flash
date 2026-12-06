@@ -14,6 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.model.FlashChatListItemUi
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashShapes
@@ -136,16 +140,19 @@ public fun FlashChatFolderBar(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space8)
+            .padding(horizontal = FlashSpacing.space12)
             .then(
                 if (animated) {
                     Modifier.drawBehind {
                         val left = indicatorLeft.value
                         val right = indicatorRight.value
                         if (!left.isNaN() && !right.isNaN() && right > left) {
-                            val radius = CornerRadius(size.height / 2f)
-                            val topLeft = Offset(left, 0f)
-                            val pill = Size(right - left, size.height)
+                            // The row is as tall as the 48 dp touch targets; the visible chip is
+                            // the 32 dp pill centred in it, so the indicator is drawn the same.
+                            val pillHeight = FOLDER_CHIP_HEIGHT.toPx().coerceAtMost(size.height)
+                            val radius = CornerRadius(FlashShapes.radius8.toPx())
+                            val topLeft = Offset(left, (size.height - pillHeight) / 2f)
+                            val pill = Size(right - left, pillHeight)
                             drawRoundRect(color = indicatorColor, topLeft = topLeft, size = pill, cornerRadius = radius)
                             drawRoundRect(
                                 color = indicatorBorder,
@@ -160,7 +167,7 @@ public fun FlashChatFolderBar(
                     Modifier
                 },
             ),
-        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+        horizontalArrangement = Arrangement.spacedBy(FOLDER_CHIP_GAP),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FlashChatFolderMath.builtInFolders.forEachIndexed { index, folder ->
@@ -204,6 +211,14 @@ private fun Modifier.reportChipEdges(
     if (edges[index] != next) edges[index] = next
 }
 
+/**
+ * Compact folder bar (2026-12-06): the visible chip is 32 dp inside a 48 dp touch target, and the
+ * bar has no vertical padding of its own, so it is 48 dp tall instead of 64 dp and shorter across.
+ */
+private val FOLDER_CHIP_HEIGHT = 32.dp
+private val FOLDER_CHIP_PADDING = 10.dp
+private val FOLDER_CHIP_GAP = 6.dp
+
 /** TGFIX-CHAT: the pure rules behind the sliding folder indicator, so the "stretch" is testable. */
 public object FlashFolderIndicatorMath {
     /** Spring stiffness of the edge that leads the move. */
@@ -237,61 +252,76 @@ private fun FlashChatFolderChip(
         if (selected) append(", selected")
     }
     val selectedTint = selected && !indicatorDrawn
+    val source = remember { MutableInteractionSource() }
+    // The outer box is the 48 dp touch target; the ripple and the tint belong to the 32 dp pill.
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = FlashDimensions.minTouchTarget, minHeight = FlashDimensions.minTouchTarget)
-            .clip(FlashShapes.chip)
-            .background(
-                when {
-                    selectedTint -> colors.accentPrimary.copy(alpha = 0.18f)
-                    selected -> Color.Transparent
-                    else -> colors.backgroundSurfaceSubtle
-                },
+            .selectable(
+                selected = selected,
+                interactionSource = source,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = onClick,
             )
-            .border(
-                width = FlashDimensions.borderHairline,
-                color = when {
-                    selectedTint -> colors.accentPrimary
-                    selected -> Color.Transparent
-                    else -> colors.borderSubtle
-                },
-                shape = FlashShapes.chip,
-            )
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = FlashSpacing.space12)
             .semantics { contentDescription = spoken },
         contentAlignment = Alignment.Center,
     ) {
-        val textColor = if (selected) colors.accentPrimary else colors.textSecondary
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FlashText(
-                text = folder.name,
-                style = FlashTheme.typography.captionDefault,
-                color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            // The count rolls: up when it grows, down when it shrinks. Snaps under reduced motion.
-            AnimatedContent(
-                targetState = unreadCount,
-                transitionSpec = {
-                    if (motion.reduceMotion) {
-                        fadeIn(snap()) togetherWith fadeOut(snap())
-                    } else {
-                        val up = targetState > initialState
-                        (slideInVertically(motion.springSnappySpec()) { h -> if (up) h else -h } + fadeIn()) togetherWith
-                            (slideOutVertically(motion.springSnappySpec()) { h -> if (up) -h else h } + fadeOut())
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = FlashDimensions.minTouchTarget, minHeight = FOLDER_CHIP_HEIGHT)
+                .clip(FlashShapes.chip)
+                .indication(source, LocalIndication.current)
+                .background(
+                    when {
+                        selectedTint -> colors.accentPrimary.copy(alpha = 0.18f)
+                        selected -> Color.Transparent
+                        else -> colors.backgroundSurfaceSubtle
+                    },
+                )
+                .border(
+                    width = FlashDimensions.borderHairline,
+                    color = when {
+                        selectedTint -> colors.accentPrimary
+                        selected -> Color.Transparent
+                        else -> colors.borderSubtle
+                    },
+                    shape = FlashShapes.chip,
+                )
+                .padding(horizontal = FOLDER_CHIP_PADDING),
+            contentAlignment = Alignment.Center,
+        ) {
+            val textColor = if (selected) colors.accentPrimary else colors.textSecondary
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FlashText(
+                    text = folder.name,
+                    style = FlashTheme.typography.captionDefault,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // The count rolls: up when it grows, down when it shrinks. Snaps under reduced motion.
+                AnimatedContent(
+                    targetState = unreadCount,
+                    transitionSpec = {
+                        if (motion.reduceMotion) {
+                            fadeIn(snap()) togetherWith fadeOut(snap())
+                        } else {
+                            val up = targetState > initialState
+                            (slideInVertically(motion.springSnappySpec()) { h -> if (up) h else -h } + fadeIn()) togetherWith
+                                (slideOutVertically(motion.springSnappySpec()) { h -> if (up) -h else h } + fadeOut())
+                        }
+                    },
+                    label = "folderUnread",
+                ) { count ->
+                    if (count > 0) {
+                        FlashText(
+                            text = FlashChatFolderMath.chipLabel(folder, count).removePrefix(folder.name),
+                            style = FlashTheme.typography.captionDefault,
+                            color = textColor,
+                            maxLines = 1,
+                        )
                     }
-                },
-                label = "folderUnread",
-            ) { count ->
-                if (count > 0) {
-                    FlashText(
-                        text = FlashChatFolderMath.chipLabel(folder, count).removePrefix(folder.name),
-                        style = FlashTheme.typography.captionDefault,
-                        color = textColor,
-                        maxLines = 1,
-                    )
                 }
             }
         }
@@ -350,23 +380,31 @@ private fun FlashChatFolderManageChip(
     modifier: Modifier = Modifier,
 ) {
     val colors = FlashTheme.colors
+    val source = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = FlashDimensions.minTouchTarget, minHeight = FlashDimensions.minTouchTarget)
-            .clip(FlashShapes.chip)
-            .background(colors.backgroundSurfaceSubtle)
-            .border(FlashDimensions.borderHairline, colors.borderSubtle, FlashShapes.chip)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = FlashSpacing.space12)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Edit chat folders" },
         contentAlignment = Alignment.Center,
     ) {
-        FlashText(
-            text = "Edit",
-            style = FlashTheme.typography.captionDefault,
-            color = colors.textLink,
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = FlashDimensions.minTouchTarget, minHeight = FOLDER_CHIP_HEIGHT)
+                .clip(FlashShapes.chip)
+                .indication(source, LocalIndication.current)
+                .background(colors.backgroundSurfaceSubtle)
+                .border(FlashDimensions.borderHairline, colors.borderSubtle, FlashShapes.chip)
+                .padding(horizontal = FOLDER_CHIP_PADDING),
+            contentAlignment = Alignment.Center,
+        ) {
+            FlashText(
+                text = "Edit",
+                style = FlashTheme.typography.captionDefault,
+                color = colors.textLink,
+                maxLines = 1,
+            )
+        }
     }
 }
 

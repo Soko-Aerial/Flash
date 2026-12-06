@@ -258,3 +258,9 @@ Design recorded before implementation (§34). Status: **implemented, unit-tested
 - Duplicate folder names (including built-ins) are refused; deleted chats are pruned from every folder;
   the chooser lists archived chats that are already members.
 - Searching inside a folder shows "Searching in Work · Search all"; one tap widens to all chats.
+
+### Compact bar (2026-12-06)
+The owner found the bar too long. The visible chip is now a 32 dp pill with 8 dp corners and 10 dp
+side padding, 6 dp apart, inside a 48 dp touch box. The bar has no vertical padding, so it is 48 dp
+tall (was 64 dp). The sliding indicator draws the same 32 dp pill centred in the row, and the ripple
+belongs to the pill. Device check: `FOLDERBAR-01`.
