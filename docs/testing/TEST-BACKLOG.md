@@ -10257,8 +10257,8 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 
 | ID | Phase | Check | Pass |
 |---|---|---|---|
-| PGSQL-01 | M1 | Standalone hub on Postgres via Docker compose on the test server (steps: `tools/hub-test-server/README.md` "Moving to PostgreSQL") | Health OK; enrol, chat relay, announcements and files work. Status: TODO (code built 2026-12-07, host gate 800/0) |
-| PGSQL-02 | M1 | `migrate-from-sqlite` on a copy of the test Hub's `flash-hub.db` | Row counts match per table (the command prints them, exit 0); enrolled devices reconnect without re-enrolling; record the run time. Status: TODO |
+| PGSQL-01 | M1 | Standalone hub on Postgres via Docker compose on the test server (steps: `tools/hub-test-server/README.md` "Moving to PostgreSQL") | Health OK; enrol, chat relay, announcements and files work. Status: PARTIAL 2026-12-07 — the test hub runs on Postgres. The container is healthy, `/api/v1/hub` returns 200 through the tunnel and the serverId is unchanged. `/health` says `degraded` only because of old queued mail. Console, enrolment, relay and files are owed, with the owner. |
+| PGSQL-02 | M1 | `migrate-from-sqlite` on a copy of the test Hub's `flash-hub.db` | Row counts match per table (the command prints them, exit 0); enrolled devices reconnect without re-enrolling; record the run time. Status: PARTIAL 2026-12-07 — run on the live test hub's file, after a clean stop, with build `97efcb32`. It copied 39 tables and 141,966 rows, all counts equal, exit 0, 9 s. Backup: `~/flash-hub/deployments/pre-m1-20261207T203325Z`. Device reconnect owed. |
 | PGSQL-03 | M1 | Announcement search on Postgres, in the app | Prefix and multi-word search find the same items as before; "cafe" finds "café"; a host name part ("org") finds "example.org". Status: TODO |
 | PGSQL-04 | M1 | `pg_dump -Fc` backup and restore onto a fresh database | The hub starts on the restored database with the same devices. Status: TODO |
 | MTEN-01 | M2 | Standalone hub at `/` after M2 | Every existing invite and App Link still opens Flash |

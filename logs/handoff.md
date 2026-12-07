@@ -1,5 +1,20 @@
 # Current Handoff
 
+> **2026-12-07 (latest) — The test hub on `myserver` now runs the M1 build on PostgreSQL. No device has reconnected yet.**
+> - Backup: `~/flash-hub/deployments/pre-m1-20261207T203325Z/` holds the old `docker-compose.yml`, `up.sh`, `.env`, `app/`, and `data/` copied after the hub stopped. The `flash-hub.db` SHA-256 `9d5b5172…bd84` matches the live file.
+> - The old distribution is also at `~/flash-hub/app.pre-m1`.
+> - `data/flash-hub.db` was left in place and was not changed.
+> - Import: `migrate-from-sqlite` copied 39 tables and 141,966 rows in 9 s, with every count matching. Postgres data is in `~/flash-hub/pgdata` (199 MB). Password files are in `~/flash-hub/secrets/`, created on the box and never copied off it.
+> - After the move:
+>   - The container is `healthy`, and `/api/v1/hub` returns the same `serverId` (`B674836F…776F`).
+>   - The startup log says `Database: PostgreSQL postgres:5432/flash`.
+>   - The tunnel container was not touched, so the public URL is unchanged.
+> - `/health` says `degraded` only because of the `oldest_queued_mail` alert: 31 queued messages from before the move, the oldest 6.3 days old. The database probe takes 1 ms.
+> - Rollback: `tools/hub-test-server/README.md` "Moving to PostgreSQL". It loses anything written after the move.
+> - Delegation `#2` has 28 days left. Restart the hub before about 2027-01-04.
+> - Next, with the owner: PGSQL-01 (console sign-in, enrol, chat relay, files) and PGSQL-02's remaining half (an enrolled phone or desktop reconnects without re-enrolling). Then PGSQL-03 (search) and PGSQL-04 (`pg_dump` restore).
+> - `deploy.ps1` works again for later builds, because it only swaps `app/`.
+
 > **2026-12-07 (latest) — Phase M1 built on `feature/master-server`: the hub server runs on PostgreSQL. Host-verified, NOT on the test server.**
 > - `:server:test`: 800 tests, 0 failures, 0 skipped, 6 min 56 s (embedded PostgreSQL 18.7).
 > - New: `FLASH_DB_URL` / `FLASH_DB_USER` / `FLASH_DB_PASSWORD_FILE`, and `server migrate-from-sqlite`.

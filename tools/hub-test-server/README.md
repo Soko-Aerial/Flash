@@ -46,14 +46,26 @@ to keep the tunnel hostname. See [Flash invite links](../../docs/deploy/INVITE-L
 
 > **`deploy.ps1` does not do this.** It only swaps `app/`. A 2.4 build started with the old compose file refuses to start
 > (`FLASH_DB_URL is not set`), and `deploy.ps1` then reports the hub unhealthy. Do the steps below once, by hand, before
-> the first 2.4 deploy. Rollback is the old compose file, `app.prev` and the untouched `data/flash-hub.db`.
+> the first 2.4 deploy. Done on `myserver` on 2026-12-07 (see `logs/handoff.md` for the backup path and the result).
+>
+> Name the service in every `docker compose up`. A bare `docker compose up -d` may recreate the tunnel, and a recreated
+> quick tunnel gets a **new public URL**, which strands every enrolled device.
 
-1. Back up first: `cp -a docker-compose.yml docker-compose.yml.pre-m1`, `sudo cp -a data data.pre-m1`, and keep the
-   current `app/` as `app.pre-m1`. Write the three paths in `logs/handoff.md`.
-2. Copy the new `docker-compose.yml` and `up.sh` from the repo. Create the password files
-   (the first block of `up.sh`), then `docker compose up -d postgres` and wait for `healthy`.
-3. Stop the hub (`docker compose stop hub`) and bring the SQLite file up to date: the running 2.3.x hub already did.
-4. Upload the 2.4 build to `app.new`. Import with the new build, from a one-off container on the compose network:
+1. Build on the PC (`tools\flash-gradle.cmd :server:installDist`), pack `server/build/install/server` into a tarball,
+   copy it to the box and unpack it into `~/flash-hub/app.new`.
+2. Stop the hub **before** copying `data/`, so the SQLite file is quiet and its WAL is folded in:
+
+   ```text
+   B=deployments/pre-m1-$(date -u +%Y%m%dT%H%M%SZ); mkdir -p $B
+   cp -a docker-compose.yml up.sh .env $B/ && sudo cp -a app $B/app
+   docker compose stop hub && sudo cp -a data $B/data
+   sudo sha256sum data/flash-hub.db $B/data/flash-hub.db    # must match
+   ```
+
+3. Copy the new `docker-compose.yml` and `up.sh` from the repo and check them with `docker compose config -q`. Create the
+   password files (the first block of `up.sh`). `postgres:18-alpine` runs as uid 70, so its copy needs
+   `sudo chown 70:70`, after the `chmod 600`. Then run `docker compose up -d postgres` and wait for `healthy`.
+4. Import with the new build, from a one-off container on the compose network:
 
    ```text
    docker compose run --rm --no-deps -v "$PWD/app.new:/app:ro" --entrypoint java hub \
@@ -63,9 +75,20 @@ to keep the tunnel hostname. See [Flash invite links](../../docs/deploy/INVITE-L
    ```
 
    It prints one line per table (source rows, target rows) and exits 0 only when every count matches. It never
-   writes to `flash-hub.db`.
-5. `mv app app.pre-m1 && mv app.new app`, then `docker compose up -d --force-recreate hub`. Check `/health`, sign in
-   to the console, and check that an enrolled phone reconnects without re-enrolling (PGSQL-01/02).
+   writes to `flash-hub.db`. On `myserver` it took 9 s for 39 tables and 141,966 rows (140,174 of them audit rows).
+5. Run `mv app app.pre-m1 && mv app.new app`, then `docker compose up -d --no-deps --force-recreate hub`. Check that
+   `/health` answers and that the startup log says `Database: PostgreSQL postgres:5432/flash`. Check that
+   `/api/v1/hub` still returns the old `serverId`. Then sign in to the console and check that an enrolled phone
+   reconnects without re-enrolling (PGSQL-01/02).
+
+   `/health` reports `degraded` whenever an alert is critical. Before you suspect the database, read
+   `docker compose exec -T hub wget -qO- http://127.0.0.1:8443/health/detail`. On 2026-12-07 the only alert was
+   old queued mail that came across from SQLite.
+
+**Rollback:** run `docker compose stop hub`. Restore `docker-compose.yml` from the backup folder, then
+`mv app app.m1 && mv app.pre-m1 app`, then `docker compose up -d --no-deps --force-recreate hub`. The SQLite file in
+`data/` is unchanged, so the hub comes back as it was before the move. Anything written after the move exists only in
+Postgres and is lost. The `postgres` service can then be stopped with `docker compose stop postgres`.
 
 ## What lives where
 

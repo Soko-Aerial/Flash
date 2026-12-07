@@ -1,5 +1,47 @@
 # Progress Log
 
+## 2026-12-07 — Test hub on `myserver` moved to PostgreSQL (M1, D-16 test-server gate)
+
+### Worked on
+The owner approved the one-time move ("do it"). The test hub went from the 2.3.x SQLite build to the M1 build on
+PostgreSQL, following `tools/hub-test-server/README.md` "Moving to PostgreSQL".
+
+### Changed (on the server)
+- The `:server:installDist` build from `97efcb32` is in `~/flash-hub/app`. The old build is in `app.pre-m1`.
+- New `docker-compose.yml` and `up.sh`, with a `postgres:18-alpine` service. Data lives in `./pgdata` and the password
+  files in `./secrets/`. The files were generated on the box, and the Postgres copy belongs to uid 70.
+- Backup `~/flash-hub/deployments/pre-m1-20261207T203325Z/` holds the compose file, `up.sh`, `.env`, `app/` and
+  `data/`. `data/` was copied after `docker compose stop hub`, and the SQLite SHA-256 was compared.
+- The only containers touched were `postgres` (new) and `hub` (stopped, then recreated with `--no-deps`). The tunnel
+  kept running, so the public URL is the same.
+
+### Changed (in the repo)
+- `tools/hub-test-server/up.sh`: `sudo chown 70:70` after the `chmod`. The plain `chown` failed because ubuntu cannot
+  give a file away.
+- `tools/hub-test-server/README.md`: the move steps now match the run.
+  - The hub is stopped **before** `data/` is copied. The old order copied a live SQLite file.
+  - A rule to name the service in every `docker compose up`, because a recreated quick tunnel changes its URL.
+  - Where to look when `/health` says degraded, and a rollback recipe.
+
+### Verification
+- `migrate-from-sqlite`: 39 tables and 141,966 rows, all counts equal, exit 0, 9 s including container start.
+  140,174 of the rows are `admin_audit`.
+- The hub container is `healthy`. `/api/v1/hub` returns HTTP 200 through the tunnel, with the old `serverId`. The
+  startup log names PostgreSQL. No new warning or error appeared besides the existing dev-mode banners and the
+  delegation notice (28 days left).
+- `/health` says `degraded` because of the `oldest_queued_mail` alert. The 31 queued messages are 6.3 days old and
+  came across from SQLite, so the alert also shows that `created_at` was imported faithfully. The database probe
+  takes 1 ms.
+
+### Remaining
+- PGSQL-01: console sign-in, enrolment, chat relay and files, all with the owner.
+- PGSQL-02, second half: an enrolled device reconnects without re-enrolling.
+- PGSQL-03: search in the app.
+- PGSQL-04: `pg_dump -Fc` and restore.
+
+### Next AI
+Run PGSQL-01..04 with the owner. Do not delete `app.pre-m1`, the backup folder or `data/flash-hub.db` until they pass.
+
 ## 2026-12-07 — Phase M1: hub server on PostgreSQL (standalone), host-verified, not on the test server
 
 ### Worked on

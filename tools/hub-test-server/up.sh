@@ -31,8 +31,8 @@ if [ ! -f secrets/postgres.password ]; then
   mkdir -p secrets
   head -c 32 /dev/urandom | base64 | tr -d '\n=/+' > secrets/postgres.password
   cp secrets/postgres.password secrets/hub-db.password
-  chown 70:70 secrets/postgres.password
   chmod 600 secrets/postgres.password secrets/hub-db.password
+  sudo chown 70:70 secrets/postgres.password   # postgres:18-alpine runs as uid 70 (checked 2026-12-07)
 fi
 
 if [ "$FRESH" = "1" ]; then
