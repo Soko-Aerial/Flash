@@ -52,7 +52,7 @@ Self-hosted hub (D-12): the same server program in "standalone" mode: one org, P
 |---|---|
 | **Master** | The server that lists organisations and hosts tenant runtimes. It is **not** an organisation (D-1). |
 | **Organisation / tenant / org** | One customer organisation. In code: `Org` for master records and `TenantRuntime` for the running hub. |
-| **Slug** | The organisation's URL name: `^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$` (3–32 chars). Reserved: `admin api console master o health well-known invite static assets www flash`. |
+| **Slug** | The organisation's URL name: `^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$` (3–32 chars). Reserved: `admin api console master o health metrics well-known invite static assets www flash flash-relay enroll-assets`. (`flash-relay` added by M0: the client cuts a hub URL at `/flash-relay`.) |
 | **Tenant runtime** | One `HubServices` instance for one organisation, inside the master JVM |
 | **Standalone** | Today's single-organisation hub (self-hosted), now on Postgres |
 | **Listing** | The organisation list the app shows. An entry is visible when `listing_allowed_by_master AND listed_by_org AND status = 'active'` (D-6). |
@@ -119,6 +119,8 @@ Write `docs/plans/master/M0-INVENTORY.md` with these four tables, each produced 
 
 **Exit:** the inventory is committed, and ADR-394/395 are amended with any surprise found.
 
+**Done 2026-12-07:** `docs/plans/master/M0-INVENTORY.md`, with 438 SQL statements in Part A–C. Its §0.2 lists the 21 plan changes M0 caused; each one is now in this plan. Relay check: no STOP (§0.2, last item).
+
 ---
 
 ## 5. Phase M1: server on PostgreSQL (standalone mode)
@@ -161,7 +163,11 @@ Startup refuses, with the existing `HubStartupException` style, when `FLASH_DB_U
 
   `WRITE_LOCK_KEY = 0x464C_4153_4855_4231L` ("FLASHUB1"). This keeps SQLite's exact semantics (one writer at a time per database), so no store's read-then-write logic changes. Optimising lock granularity is out of scope; record it as a future item.
 - **`withTransaction` and `ioTransaction` take the same lock.** Today `withTransaction` already runs `BEGIN IMMEDIATE` (§3a), and file quotas, announcement `seq` and pin limits are check-then-insert inside it. So **every** write transaction (`withTransaction`, `ioTransaction`, `immediate`) becomes: `autoCommit = false`, `SELECT pg_advisory_xact_lock(WRITE_LOCK_KEY)`, block, commit (rollback on throw). One shared private function implements it; the three entry points call it. The lock key is per database, so different tenants never wait for each other.
-- **Read-only work** (`withConnection`, `io`) runs without the lock in autocommit mode, as today.
+- **Read-only work** (`withConnection`, `io`) runs without the lock in autocommit mode, as today. **But about 23 single-statement writes run through `withConnection` today** (M0 §0.2 item 1, e.g. `OrganizationDirectory.kt:1778`, `AdminAuthService`). Each of them moves to `immediate` in M1, so that **every write takes the lock**, in a transaction or not. In tests, `PostgresTestDatabase` wraps the `DataSource` and fails the test when an `INSERT`, `UPDATE` or `DELETE` runs on a connection in autocommit mode, so a missed site shows up in the existing suite.
+- **`Migrator.applyStep`** (`Migrations.kt:83`) has its own `BEGIN IMMEDIATE`; it becomes a call to the same shared write function.
+- **Lock timeout:** every connection sets `SET lock_timeout = '5s'` (SQLite gave up after `busy_timeout=5000`). Without it, a nested write transaction on a second connection waits forever. A test opens a write transaction and, inside it, a second write on another connection, and expects an error within 6 s, not a hang.
+- **The mailbox delivery cursor relies on this lock.** `seq` order equals commit order only because writes are serialised (M0 Part C). Narrowing the lock for enqueue later needs a new cursor design, not just an ADR line.
+- **`AdminAuthService` loses its `ServerDatabase.inMemory()` default** (`AdminAuthService.kt:116`; `FlashServerEngine.kt:93` relies on it). Every caller passes the hub's database. The SQLite URL is built in `HubServices.kt:226` and `Main.kt:171`; both switch.
 - **Downgrades are not allowed in M1.** A call site may skip the lock only after M1, with an ADR-394 amendment naming the call site and a concurrency test.
 - **Test:** the existing two-thread file-quota race and a new two-thread announcement-seq race must both pass on Postgres (and fail when the lock is removed: mutation check).
 
@@ -187,11 +193,19 @@ Startup refuses, with the existing `HubStartupException` style, when `FLASH_DB_U
 | Untyped `NULL` parameters (`SqlSupport.bind` uses `setNull(idx, Types.NULL)`; e.g. `(? IS NULL OR id != ?)` in `AnnouncementStore`) | pgjdbc cannot infer the type. `SqlSupport.bind` gets a typed overload (`bindNull(idx, Types.VARCHAR/BIGINT)`), and every `? IS NULL` site gets an explicit cast `CAST(? AS TEXT)` / `CAST(? AS BIGINT)`. M0 lists every such site |
 | SQLite keeps a transaction usable after a failed statement | **Postgres aborts the whole transaction after any error**; every later statement fails until rollback. M0 lists every `try { … } catch` around a statement **inside** a transaction; each one either moves the statement out of the transaction, uses `SAVEPOINT`/`ROLLBACK TO SAVEPOINT`, or uses `ON CONFLICT` instead of catching |
 | Constraint failure detection by message | SQLState `23505` (unique), `23503` (foreign key), `23514` (check) via `SQLException.sqlState` |
-| FTS5 table + triggers (`announcement_fts`) | A generated column `search tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(<title>,'') || ' ' || coalesce(<body>,''))) STORED` + `CREATE INDEX ... USING GIN (search)`. Query: `search @@ to_tsquery('simple', ?)` with `?` built in Kotlin by splitting the user query into tokens of letters and digits only (`\p{L}\p{N}`), each turned into `token:*`, joined with ` & `. Empty after cleaning → the existing `LIKE` fallback path, as `ILIKE`. Read the real column names from `AnnouncementStore` |
+| FTS5 table + triggers (`announcement_fts`) | A generated column `search tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(<title>,'') || ' ' || coalesce(<body>,''))) STORED` + `CREATE INDEX ... USING GIN (search)`. Query: `search @@ to_tsquery('simple', ?)` with `?` built in Kotlin by splitting the user query into tokens of letters and digits only (`\p{L}\p{N}`), each turned into `token:*`, joined with ` & `. Empty after cleaning → **an empty result, as today** (`AnnouncementStore.kt:593`; corrected by M0, which found the fallback is not today's behaviour). Read the real column names from `AnnouncementStore`. Known differences from FTS5 (accent folding, the words AND/OR/NOT/NEAR, email and URL tokens) are pinned by tests with their expected results |
+| SQLite trigger (`CREATE TRIGGER IF NOT EXISTS … BEGIN …; END`) | `CREATE OR REPLACE FUNCTION <name>_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN …; RETURN NULL; END $$;` then `DROP TRIGGER IF EXISTS <name> ON <table>; CREATE TRIGGER <name> AFTER … FOR EACH ROW [WHEN (…)] EXECUTE FUNCTION <name>_fn();`. Five triggers are kept (`trg_hub_sealing_on_status`, `trg_hub_sealing_on_delete`, `retire_group_mailbox_membership`, `mailbox_totals_ai`, `mailbox_totals_ad`); the three FTS triggers are dropped |
+| `GLOB ?` (`HubDataKey.kt:37`) | Case-sensitive `LIKE ? ESCAPE '\'` with the pattern translated (`*` → `%`, `?` → `_`, existing `%`/`_`/`\` escaped). Never `ILIKE` |
+| `CAST(x AS INTEGER)` | `CAST(x AS BIGINT)` (`AnnouncementStore.kt:796`: a 32-bit cast would overflow) |
+| `INTEGER PRIMARY KEY` without `AUTOINCREMENT` | `BIGINT PRIMARY KEY` (no identity; the code supplies the value) |
+| `SUM(<bigint>)` | `CAST(SUM(x) AS BIGINT)` (Postgres returns `NUMERIC`) |
+| Column-existence probe by catching a failed `SELECT` (`OrganizationDirectory.kt:1708,1712`) | Delete it: the Postgres baseline always has the column |
+| `ORDER BY <text>` used for paging cursors | `ORDER BY <text> COLLATE "C"` so the order stays byte order, as in SQLite |
+| `VACUUM` / `incrementalVacuum` | Removed; autovacuum (§5.3) |
 
 ### 5.5 Migrations
 
-- **One squashed baseline step per component.** Each component (`identity`, `directory`, `admin`, `audit`, `mailbox`, `announcements`, `files`, `group_join_links`, and whatever M0 finds) **plus** a new component `legacy` holding the tables created outside the registry today (`device_registry`, `audit_log`) gets **one** new Postgres step at **version 1**, holding the full current schema in Postgres DDL. The old SQLite steps are deleted from the main code path, but their last versions are copied into `SqliteImportVersions.kt` (§5.7).
+- **One squashed baseline step per component.** Each component (`identity`, `directory`, `admin`, `audit`, `mailbox`, `announcements`, `files`, `group_join_links`, and whatever M0 finds) plus `mailbox_group_authorization` (found by M0; its trigger spans the directory and mailbox tables, so it is created after both) **plus** a new component `legacy` holding the tables created outside the registry today (`device_registry`, `audit_log`; dead in production except the `device_registry` read at `MailboxStore.kt:98`, ported unchanged, removal is a later ADR) gets **one** new Postgres step at **version 1**, holding the full current schema in Postgres DDL. The old SQLite steps are deleted from the main code path, but their last versions are copied into `SqliteImportVersions.kt` (§5.7).
 - **Migrator:** keeps downgrade protection. `schema_migrations` becomes `(component TEXT PRIMARY KEY, version BIGINT NOT NULL)`.
 - **Idempotent DDL:** keep `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`, as the Migrator KDoc asks.
 
@@ -252,7 +266,7 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
   - `publicBasePath: String = ""` (env `FLASH_PUBLIC_BASE_PATH`; regex `^(/[a-z0-9-]+)*$`; no trailing slash);
   - `consoleBasePath: String = "/admin"` (env `FLASH_CONSOLE_BASE_PATH`, same regex).
 - **`externalUrl`** must then end with `publicBasePath`. Startup refuses a mismatch. Add a test.
-- **Routing stays at the root inside the tenant.** The **proxy strips** `/o/<slug>` for public routes and maps `/o/<slug>/console/...` → `/admin/...` (§7.6). The tenant **never** trusts `X-Forwarded-Prefix`; it uses its configured `publicBasePath` and `consoleBasePath` when it **generates** URLs. That covers:
+- **Routing stays at the root inside the tenant.** (M0: `HubApiGate.admit` gates only paths starting with `/api/v1`, `ApiGate.kt:51`, so an unstripped prefix would **skip the bearer check**. Two tests: `/o/acme/api/v1/directory` without a bearer through the front door → 401; a tenant handler asserts it never receives a path starting with `/o/`.) The **proxy strips** `/o/<slug>` for public routes and maps `/o/<slug>/console/...` → `/admin/...` (§7.6). The tenant **never** trusts `X-Forwarded-Prefix`; it uses its configured `publicBasePath` and `consoleBasePath` when it **generates** URLs. That covers:
   - invite links (`createInvite(externalUrl, ...)`, already including the path);
   - the setup URL (`setupUrlFor`);
   - cookie `Path` attributes;
@@ -269,11 +283,19 @@ All tenant consoles on a master are served from **one origin** (`https://<master
 
 - **Cookie.** In FULL/standalone nothing changes (`__Host-flash_admin_session`, Path=/). When `consoleBasePath != "/admin"` (master tenants), the cookie is `__Secure-flash_admin_<slug>` with `Path=<consoleBasePath>/`, `Secure`, `HttpOnly`, `SameSite=Strict`, no `Domain`. Each tenant reads only its own cookie name. Test: logging into org A then org B in one browser keeps both sessions (two cookies, no overwrite).
 - **CSRF.** The Origin header carries no path, so it cannot tell tenants apart. CSRF protection for master tenants rests on the existing per-session CSRF token (header on every write) plus `SameSite=Strict`; `originAllowed` still checks the master origin. Test: a write with a valid cookie for org B but org A's CSRF token is refused.
-- **Browser storage.** Every `sessionStorage`/`localStorage` key the console JS uses is prefixed with the slug read from `data-base`. M0's URL inventory lists them.
-- **Assets.** `admin-ui/index.html` gets `<base href="<consoleBasePath>/">` (injected by the server, like `data-base`), and **every** absolute `/admin/...` asset and link in `index.html` and `admin-ui/js` becomes relative. M0's URL inventory lists each one; a Node test fails if any `"/admin/` literal remains in `admin-ui/`.
+- **Browser storage.** Every browser storage name the console uses is prefixed with the slug read from `data-base`. M0 found exactly two: the `localStorage` key `flash.hub.theme` and the IndexedDB database `flash-hub-console` (step-up key, `stepup-key.js:8`; unused in SIMPLE but kept correct). No `sessionStorage` is used.
+- **Redirects and generated console URLs** (M0 Part E): the `/admin` → `/admin/` redirect and `LEGACY_REDIRECTS` (`AdminConsoleWeb.kt:193-223`), `setupUrlFor` (`HubServices.kt:80`) and the enrol landing page's `/enroll-assets/...` links (`EnrollLandingPage.kt:46,50`) are built from `consoleBasePath`/`publicBasePath` or made relative. One test per site.
+- **Assets.** ~~`<base href>`~~ **Not possible:** the console CSP has `base-uri 'none'` (`AdminConsoleWeb.kt:38`, found by M0), and the CSP stays. Instead **every** absolute `/admin/...` asset and link in `index.html` (42 links, `index.html:10-51`) and `admin-ui/js` becomes **relative**, and the server injects `data-base="<consoleBasePath>"` in a render step. `index.html` is served today as a cached static asset with an ETag over its file bytes, so the render step computes the ETag over the rendered output (per tenant). M0 Part E lists every site. A test loads the console under `/o/acme/console/` in the Ktor test host and asserts that no response references `/admin/`.
 - **Links into the console use the hash router**, never a redirect: setup `…/console/#/setup/<token>`, reset `…/console/#/reset/<token>`, email confirm `…/console/#/confirm-email/<token>`, login `…/console/#/login?email=<urlencoded>`. The token is in the fragment, so it never reaches a server log or a `Referer`. The legacy redirects in `AdminConsoleWeb` stay for FULL only; in master mode their `Location` is built from `consoleBasePath` (relative to the prefix, never root-absolute). Test: no response under `/o/<slug>/console` carries a `Location` that does not start with `/o/<slug>/`.
 
 ### 6.2 Client
+
+**From M0 (Part E):**
+- `HubUrlPolicy.baseUrl` cuts at the **first** `/flash-relay` (`HubUrlPolicy.kt:85`) and `normalizeRelayUrl` uses `endsWith` (`KtorRelayTransport.kt:385`). Change `baseUrl` to strip only a **trailing** `/flash-relay` segment. Test with `https://m/o/flash-relay-x/flash-relay`, which is not a reserved slug.
+- **Hub group invites:** `RealFlashChatRepository.kt:2602-2604` passes `baseUrl(hubUrl)`, which keeps `/o/<slug>`, to `InviteAppLink.wrap`. `wrap` refuses it, so the user silently gets a bare `flash://g/2/` link. Wrap with the authority host only, as enrol invites do.
+  - A token is resolved against the device's own hub (D-2: one organisation per device), so another organisation's token fails as "not found" and never reaches the wrong organisation.
+  - The "belongs to a different Hub" message (`:2614-2622`) compares hosts, so it cannot fire between two organisations on one master. That is accepted: the generic "not found" sentence is shown instead.
+  - Test: a group invite created on `https://m/o/acme` is `https://m/invite/group#…`.
 
 - **`HubUrlPolicy.Parsed`** gains `path: String`: everything after the authority up to `?`/`#`, without a trailing `/`, and with a trailing `/flash-relay` removed.
 - **`sameHub(a, b)`** requires an equal host, effective port **and path**.
@@ -324,7 +346,7 @@ All tenant consoles on a master are served from **one origin** (`https://<master
 
 | Module | Contains | May depend on |
 |---|---|---|
-| `:server:foundation` | `config`, `observability`, `storage` (Postgres `ServerDatabase`, `Tx`, `Migrator`), `HubDataKey`, `SecretBox`, clock and limiter utilities (`HubRateLimits`), the error body (`respondError`/`respondJson`), **and the shared contracts extracted in step M2b-0**: `HubPrincipalResolver` (today in `relay`), the `RevocationService` interface, the migration component registry (so `storage` no longer imports `mailbox.MailboxSchema`), `StaticAssets`, and the `MasterHooks` interface with its no-op implementation (§7.8) | `:core:hub-protocol`, `:core:common`, libraries |
+| `:server:foundation` | `config`, `observability`, `storage` (Postgres `ServerDatabase`, `Tx`, `Migrator`), `HubDataKey`, `SecretBox`, clock and limiter utilities (`HubRateLimits`), the error body (`respondError`/`respondJson`), **and the shared contracts extracted in step M2b-0**: `HubPrincipalResolver` (today in `relay`), the `RevocationService` interface, the migration component registry (so `storage` no longer imports `mailbox.MailboxSchema`), `StaticAssets`, and the `MasterHooks` interface with its no-op implementation (§7.8); **added by M0 (Part F):** `SecureFiles`, `TrustedProxies`, `ServerVersion`, `canonicalPath` and `BaselineHeaders` | `:core:hub-protocol`, `:core:common`, libraries |
 | `:server:identity` | `identity`, `auth` (enrolment, certificates, revocation, bearer/principal), `invites` | `foundation` |
 | `:server:directory` | `directory` | `foundation`, `identity` |
 | `:server:messaging` | `relay` (except the call files below), `mailbox` | `foundation`, `identity`, `directory` (through the interfaces the code uses today; M0 lists them), `calls` (only the `CallSignalPolicy` interface) |
@@ -345,7 +367,18 @@ All tenant consoles on a master are served from **one origin** (`https://<master
 
 **The real import graph is cyclic today** (measured by the plan review, 2026-12-07, imports and fully-qualified names): config→auth; storage→auth, mailbox; auth→core, directory, identity, relay, storage (e.g. `ApiGate` imports `relay.HubPrincipalResolver`; `AuthRoutes` imports `directory.OrganizationDirectory` and `relay.RelayFrameRouter`); identity→auth, directory, relay, storage; directory→auth, identity, observability, relay, storage; relay→auth, directory, mailbox, observability; mailbox→auth, observability, storage; announcements/files→auth, relay, storage; observability→mailbox, relay; invites→admin (`StaticAssets`). So the split starts with **step M2b-0** (§6b.3): move the shared contracts into `foundation`, and break the remaining edges with narrow interfaces owned by the lower module (for example, `AuthRoutes` gets a `DirectoryLookup` interface implemented in `directory` and passed in by `runtime`), until every edge is allowed by this table.
 
-**If M0's package import graph shows a cycle the table above does not allow** (likely between `auth`, `directory` and `relay`): stop. Write the cycle and the proposed interface into the implementation log, amend this table in the same commit, and only then move code. Do not break a cycle by merging modules without writing it down.
+**M0 measured it (Part F of `docs/plans/master/M0-INVENTORY.md`, rerun with `python -I docs/plans/master/server-import-graph.py`):**
+- All 13 packages except `observability` form one cycle.
+- After the foundation moves above, **11 edges** remain. They are fixed in M2b-0 with:
+  - `EnrollLandingPage` moved from `admin` to `invites`;
+  - four narrow interfaces, each implemented by its owner and wired in `runtime`:
+    - `DepartmentTransition` (in `identity`): replaces the `internal` top-level `cleanupDepartmentTransition` in `HubServices.kt:685`, called from `AuthRoutes.kt:208` and `AdminApi.kt:493`;
+    - `DeviceDirectory` (in `identity`): `getDepartmentMember`, `removeDevice` and `registerMember`, used by `AuthRoutes` and `DeviceNameService`, implemented by `OrganizationDirectory`;
+    - `SessionKicker` (in `identity`): `kick`, used by `AuthRoutes.kt:214`, implemented by `RelayFrameRouter`;
+    - `AnnouncementBroadcaster` (in `announcements`): used by `AnnouncementRoutes`, adapted to `RelayFrameRouter` in `runtime`.
+- M2b-0 ends when the script prints no edge in its "NOT allowed" table.
+
+**If M2b finds a further cycle the table above does not allow** (likely between `auth`, `directory` and `relay`): stop. Write the cycle and the proposed interface into the implementation log, amend this table in the same commit, and only then move code. Do not break a cycle by merging modules without writing it down.
 
 ### 6b.3 Steps
 
@@ -508,15 +541,18 @@ Steps. Each step is idempotent and records `provisioning_step` when it completes
 
 ### 7.6 Tenant runtimes and the front door
 
+**Shared state between tenants (M0 Part D):** everything stateful is already created per `HubServices.build`, except the file-level `lookupMissLimiters` map in `directory/DirectoryRoutes.kt:632` (keyed by device id only, cleared at 20 000 entries for the whole JVM). M3 makes it an instance built in `HubServices.build` and passed to `directoryRoutes`; a two-tenant test proves one tenant's misses do not use up or reset another's. Benign and shared: `Dispatchers.IO`, and JVM heap and disk in `/metrics` and `/health/detail` (one full disk raises `disk_pressure` in every tenant). M8's 50-organisation load watches IO queueing; if one tenant starves the others, add a per-tenant `limitedParallelism`.
+
 **`TenantRuntimeManager`:**
 - **Start:** at master start it builds a `ServerConfig` for each `active` org:
   - `dataDir = data_dir`, `host = "127.0.0.1"`, **two fixed loopback ports per tenant** allocated by the master: `port = 20000 + 2·org_id`, `adminPort = 20001 + 2·org_id` (stored in `master_orgs.public_port`/`admin_port`, added to §7.3; refuse to start an org whose port is taken and show it in the console). Ephemeral port 0 is **not** used: `ServerConfig` requires `1..65535`, `TlsSupport.connectors` drops the admin connector when the ports are equal, and `AdminListenerPolicy` would then serve `/admin` on the public listener (§3a). Test: `/admin/...` sent to a tenant's **public** port answers 404;
-  - `tlsMode = none`, `allowInsecure = true` (loopback only; the front door terminates TLS);
+  - `tlsMode = none`, `allowInsecure = true` (loopback only; the front door terminates TLS). **But** `allowInsecure` today also sets `requireHttpsInvites = false` (`HubServices.kt:363`, M0). Add a separate `ServerConfig.requireHttpsInvites` (default `!allowInsecure`, so standalone is unchanged) and set it to `true` for tenants, whose `externalUrl` is HTTPS. Test: a tenant cannot create an `http://` invite;
+  - `printSetupTokenToConsole = false` (`FlashServerEngine.kt:93`): a tenant's setup link goes through the master, never to stdout;
   - `externalUrl = "<FLASH_MASTER_PUBLIC_URL>/o/<slug>"`;
   - `publicBasePath = "/o/<slug>"`, `consoleBasePath = "/o/<slug>/console"`;
   - `hubName = display_name`;
   - `rootFingerprint = root_fingerprint`, `requireRootPin = true`;
-  - `trustedProxies = ["127.0.0.1/32","::1/128"]`;
+  - `trustedProxies = ["127.0.0.1/32","::1/128"]` (M0: without it, every device of an organisation shares one 100-socket cap and one per-IP limit, because all traffic arrives from loopback);
   - TURN/STUN from the master config;
   - `consoleProfile = SIMPLE` and `masterHooks = <hooks>` (§8.3, §10).
 
@@ -1225,7 +1261,53 @@ The Android App Links verification check is `adb shell pm get-app-links com.tran
 
 ## 15. Implementation log
 
-(Empty. Each phase writes its explain-back here before code and its report after.)
+(Each phase writes its explain-back here before code and its report after.)
+
+### M0 explain-back (2026-12-07, branch `feature/master-server`, base `87451bca`)
+
+**Goal.** M0 changes no product code. It turns the plan's grep-level facts (§3, §3a) into an exact, line-numbered inventory, so M1 (Postgres), M2 (base path), M2b (modules) and M3 (many hubs in one JVM) start from what the code really does, not from memory. The inventory is the checklist M1–M3 must close row by row; an M1 change with no inventory row means the inventory was incomplete, and the row is added first.
+
+**Files.** New: `docs/plans/master/M0-INVENTORY.md` (the five tables). Read, not changed: every file with SQL (`admin/AdminAuthService.kt`, `admin/AuditLogger.kt`, `announcements/AnnouncementStore.kt`, `auth/SqliteRevocationService.kt`, `directory/HubGroupJoinLinks.kt`, `directory/OrganizationDirectory.kt`, `files/FileStore.kt`, `identity/IdentityStore.kt`, `mailbox/MailboxQueue.kt`, `mailbox/MailboxSchema.kt`, `mailbox/MailboxStore.kt`, `storage/*`, `HubDataKey.kt`), `HubServices.kt`, the relay package, `admin-ui/js`, and the client URL code in `core/enterprise`, `app`, `desktop`, `ui/chat`. No new class, so the "three similar classes" rule does not apply. SQL goes through `storage/SqlSupport.kt` (`query`, `queryOne`, `update`, `scalarLong`), so statements are found through those calls and through raw `prepareStatement`/`createStatement`.
+
+**Most likely ways M0 goes wrong.**
+1. Missing statements written across several lines or with interpolated table names: search triple-quoted SQL blocks and `$` inside SQL, not only single-line calls.
+2. Missing a `catch` inside a transaction (Postgres aborts the whole transaction): read every `withTransaction`/`immediate`/`ioTransaction` body, not only grep hits.
+3. Calling a singleton harmless when it is not (a `companion object` cache, a static clock, a metrics registry, a file path under one data dir).
+4. Missing a URL builder on the client (Kotlin templates with `"/api/v1"`, `PATH_*` concatenation, JS `fetch('/admin...')`).
+5. Declaring the relay handshake proxy-safe from a grep instead of reading it (the plan requires quoting the code).
+
+**Tests.** None (no code). Evidence instead: every row carries `file:line`; the §3a counts are re-measured with grep commands written into the inventory so anyone can rerun them; at least 10 rows of each delegated table are spot-checked against the source before the commit.
+
+### M0 report (2026-12-07)
+
+**Done:** `docs/plans/master/M0-INVENTORY.md` with all five tables; `docs/plans/master/server-import-graph.py`, which reproduces Table 5.
+- **SQL:** 438 statements (170 + 146 + 122) across 15 files. No other file in `server/src/main` executes SQL.
+- **Singletons:** one real collision (`lookupMissLimiters`).
+- **URL builders:** 113 sites.
+- **Import graph:** one 13-package cycle, 11 edges left after the planned moves.
+- **Relay:** no STOP.
+
+**How it was done:**
+- Five read-only agents each read their files in full. The plan author built the import graph and re-measured the §3a grep counts.
+- The author spot-checked 4–7 rows of every part against the source; §0.3 of the inventory lists them. No row checked was wrong.
+- The §3a counts held, except `rowid` (11 statements, 13 grep hits) and the triggers, which grep had not listed (8).
+
+**Plan changes it caused (21, listed in inventory §0.2, all applied above):**
+- §5.3: lock on every write, `lock_timeout`, migrator, `inMemory` default;
+- §5.4: 9 new rows, and the corrected empty-search behaviour;
+- §5.5: the 9th component;
+- §6.1/§6.1a/§6.2: prefix stripping test, no `<base href>`, storage names, redirects, relay URL parsing, group invite wrapping;
+- §7.6: `requireHttpsInvites`, setup banner, the colliding limiter, shared IO;
+- §6b.2: 5 more foundation classes and 4 interfaces;
+- ADR-394/395 amendments.
+
+**No owner question arose.** Two calls were the author's, and are recorded:
+- `audit_log` is ported unchanged, because it is dead but removing it is not M1's job;
+- the "different Hub" invite message is lost between organisations on one master.
+
+**Owed tests:** none on devices (M0 changes no code).
+
+**Next:** M1, Postgres in standalone mode. It starts with its own explain-back.
 
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

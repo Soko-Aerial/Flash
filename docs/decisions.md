@@ -9230,6 +9230,18 @@ organisation, with backups, roles and concurrent writers.
 - Keep SQLite and use one file per organisation: no roles, weak concurrent writes, awkward backups across 50+ files.
 - Supporting both SQLite and Postgres: two test matrices.
 
+### Amendment 2026-12-07 (M0 inventory, `docs/plans/master/M0-INVENTORY.md`)
+- **Every write takes the lock, in a transaction or not.** M0 found about 23 single-statement writes in autocommit and a fourth
+  transaction entry point (`Migrator.applyStep`). All of them go through the one locked write function (plan §5.3).
+- **`lock_timeout = '5s'` on every connection**, matching SQLite's `busy_timeout=5000`. Without it a nested writer on a second
+  connection waits forever instead of failing.
+- **The lock is also a correctness rule, not only a convenience.** The mailbox delivery cursor (`seq`) is safe only because commit
+  order equals `seq` order under one writer. Narrowing the lock for enqueue needs a new cursor design.
+- **Scope measured:** 438 SQL statements, 8 SQLite triggers (5 kept as plpgsql, 3 FTS triggers dropped), 9 migration components
+  (including `mailbox_group_authorization`, which the plan had missed) plus `legacy`. New mapping rows: triggers, `GLOB`,
+  `CAST AS INTEGER`, `SUM` over BIGINT, `COLLATE "C"` for paging order, column probes deleted.
+- **Search keeps today's behaviour:** a query that is empty after cleaning returns an empty result, not a fallback match.
+
 ### Revisit when
 M1 shows the advisory lock is a throughput bottleneck (measure it in M8).
 
@@ -9262,6 +9274,21 @@ Self-hosted hubs keep the offline-root model.
   between organisations.
 - Subdomains: wildcard certificates and one App Links file per host.
 - A separate process or container per organisation: heavier, needs an orchestrator.
+
+### Amendment 2026-12-07 (M0 inventory)
+- **Relay and REST login survive a proxy hop (P-1 confirmed).** The signed bytes are `serverId`, both nonces, the device id and the
+  certificate serial (`HubAuth.authSigningBytes`). Nothing is bound to the TLS session, Host, URL or client IP, and `serverId` differs
+  per organisation, so a signature cannot be replayed across organisations on one master.
+- **The front door must strip `/o/<slug>`.** The bearer gate only checks paths that start with `/api/v1`, so an unstripped prefix
+  would skip it. This is tested.
+- **One process-wide map collides between tenants** (`lookupMissLimiters` in `DirectoryRoutes.kt`); it becomes per tenant. Everything
+  else stateful is already per `HubServices.build`. `Dispatchers.IO`, heap and disk are shared and watched in M8.
+- **Tenants keep HTTPS invites:** a separate `requireHttpsInvites` replaces the coupling to `allowInsecure`; tenants trust loopback as
+  a proxy so per-client limits keep working; the setup banner is off for tenants.
+- **The console cannot use `<base href>`** (its CSP has `base-uri 'none'`, kept). It uses relative links plus `data-base`. The
+  reserved slugs gain `flash-relay`, `metrics` and `enroll-assets`.
+- **Hub group invites are wrapped with the master host only.** The "different Hub" message cannot tell organisations on one master
+  apart; a foreign token fails as "not found" on the device's own hub.
 
 ### Revisit when
 M8's 50-tenant load test does not fit the chosen server. The fallback is lazy start and stop of idle tenants, as an amendment.

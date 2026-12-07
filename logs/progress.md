@@ -1,5 +1,29 @@
 # Progress Log
 
+## 2026-12-07 — Phase M0: master server inventories (docs only)
+
+### Worked on
+Stream M Phase M0 on `feature/master-server`: the five inventories the plan asks for before any Postgres or multi-tenant code.
+
+### Changed
+- New `docs/plans/master/M0-INVENTORY.md`: 438 SQL statements with their Postgres rewrites (plus draft baseline DDL per component), process singletons, the relay handshake check, 113 URL builders, and the package import graph.
+- New `docs/plans/master/server-import-graph.py` (reproduces the graph and checks it against the M2b module rules).
+- `MASTER-MULTITENANT-PLAN.md`: 21 changes from the inventory (§5.3–§5.5, §6.1–§6.2, §6b.2, §7.6), M0 explain-back and report.
+- `docs/decisions.md`: ADR-394 and ADR-395 amendments.
+
+### Verification
+Five read-only agents read the files in full; the author spot-checked 4–7 rows of every part against the source (listed in inventory §0.3), none wrong. The graph script was run from the repository root. No build (no code changed).
+
+### Findings worth knowing
+- Relay/REST login is not bound to TLS, Host, URL or IP: the front-door design stands.
+- About 23 writes run outside transactions and would have skipped the Postgres write lock; now every write takes it, with `lock_timeout`.
+- The bearer gate only checks `/api/v1...` paths, so the front door must strip `/o/<slug>` (tested in M2).
+- The console CSP forbids `<base href>`; relative links plus `data-base` instead.
+- Hub group invites would silently lose their HTTPS link under `/o/<slug>`; fix planned in §6.2.
+
+### Next AI
+Start M1 (Postgres, standalone) with its explain-back in the plan's implementation log. Read inventory Parts A–C first; their draft baseline DDL is a starting point, not verified SQL.
+
 ## 2026-12-07 — Plan review fixes on `feature/master-server` (docs only)
 
 ### Worked on

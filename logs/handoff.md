@@ -1,5 +1,7 @@
 # Current Handoff
 
+> **2026-12-07 (latest) — Phase M0 done on `feature/master-server` (docs only).** `docs/plans/master/M0-INVENTORY.md` lists 438 SQL statements with Postgres rewrites, the one colliding singleton, the relay check (no STOP), 113 URL builders and the package import graph (`server-import-graph.py`). 21 plan changes and ADR-394/395 amendments came out of it (inventory §0.2). Next: M1, Postgres in standalone mode, explain-back first. E0 still needs a phone session.
+
 > **2026-12-07 (latest) — Plans reviewed and fixed on `feature/master-server` (docs only).** An independent reviewer checked the E/M/C plans against the code; its 60 findings (2 blockers: advisory lock on every write; fixed tenant ports) are applied to the plans, ADR-393/395/397/398 are amended, and each plan ends with a "Plan review 2026-12-07" note. Work continues on branch `feature/master-server` (worktree `Flash.worktrees/master-server`). Next: M0 inventories (no device); E0 needs a phone session.
 
 > **2026-12-07 (latest) — Phase M2b added: split the server into modules after M2 (D-19, ADR-400); no Rust port now.** There are 9 modules in M2b, including `calls` (the ICE/TURN service and call policy, the future home of Stream C's server code), plus `master` (M3) and `mail` (M6). See MASTER-MULTITENANT-PLAN §6b. OD-7 (publish the modules) is open.
