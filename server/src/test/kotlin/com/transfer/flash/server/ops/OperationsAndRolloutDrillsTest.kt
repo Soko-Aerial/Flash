@@ -68,6 +68,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
+import com.transfer.flash.server.admin.AuditLogger
+import com.transfer.flash.server.admin.AdminAuthService
 
 /**
  * HR11 Operational monitoring, runbook alert drills, restore rehearsal, signer rotation,
@@ -179,7 +182,7 @@ class OperationsAndRolloutDrillsTest {
     @Test
     fun operationalMonitoringExposesQuarantineMailAgeDiskAndCertAlertsWithRecovery() = testApplication {
         val dir = tempDir("flash-hr11-mon")
-        val db = ServerDatabase("jdbc:sqlite:${File(dir, "flash-hub.db").path.replace('\\', '/')}", 2).also { dbs += it }
+        val db = PostgresTestDatabase.forKey("${File(dir, "flash-hub.db").path.replace('\\', '/')}", 2).also { dbs += it }
         val nowMs = AtomicLong(1_760_000_000_000L)
         val badKey = SecretBox.ofKey(ByteArray(32) { 0x55 })
         val liveKey = SecretBox.ofKey(ByteArray(32) { 0x11 })
@@ -216,6 +219,7 @@ class OperationsAndRolloutDrillsTest {
             tlsDaysRemaining = { tlsDaysRef.get() },
             diskUsageProvider = { diskRef.get() },
             clock = { nowMs.get() },
+            adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()),
         )
         application { engine.configureApplication(this) }
 
@@ -265,6 +269,7 @@ class OperationsAndRolloutDrillsTest {
                 tlsDaysRemaining = { tlsDaysRef.get() },
                 diskUsageProvider = { diskRef.get() },
                 clock = { nowMs.get() },
+                adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()),
             )
             application { restartedEngine.configureApplication(this) }
             val restartDetail = client.get("/health/detail") { header("Authorization", "Bearer mgmt-secret") }.bodyAsText()
@@ -298,7 +303,7 @@ class OperationsAndRolloutDrillsTest {
         val dir = tempDir("flash-hr11-restore")
         val rootDir = tempDir("flash-hr11-root")
         val issue1 = provisionRootAndDelegation(dir, rootDir, serial = 1L)
-        val hub1 = HubServices.build(proxyConfig(dir)).also { hubs += it }
+        val hub1 = HubServices.build(PostgresTestDatabase.withDatabase(proxyConfig(dir))).also { hubs += it }
 
         val aliceKey = FlashCrypto.generateEcKeyPair()
         val bobKey = FlashCrypto.generateEcKeyPair()
@@ -326,7 +331,7 @@ class OperationsAndRolloutDrillsTest {
         // 1. Missing data.key must REFUSE boot rather than silently minting a new key
         assertTrue(keyFile.delete())
         assertFailsWith<HubStartupException>("missing data.key must refuse startup") {
-            HubServices.build(proxyConfig(dir))
+            HubServices.build(PostgresTestDatabase.withDatabase(proxyConfig(dir)))
         }
 
         // 2. Wrong data.key must REFUSE boot
@@ -334,7 +339,7 @@ class OperationsAndRolloutDrillsTest {
         SecretBox.loadOrCreate(File(wrongDir, "other.key").toPath())
         keyFile.writeBytes(File(wrongDir, "other.key").readBytes())
         assertFailsWith<HubStartupException>("wrong data.key must refuse startup") {
-            HubServices.build(proxyConfig(dir))
+            HubServices.build(PostgresTestDatabase.withDatabase(proxyConfig(dir)))
         }
 
         // 3. Matching data.key + rotated delegation cert serial 2 preserves continuity for existing clients
@@ -342,7 +347,7 @@ class OperationsAndRolloutDrillsTest {
         val issue2 = provisionRootAndDelegation(dir, rootDir, serial = 2L)
         assertEquals(2L, issue2.cert.serial)
 
-        val restoredHub = HubServices.build(proxyConfig(dir)).also { hubs += it }
+        val restoredHub = HubServices.build(PostgresTestDatabase.withDatabase(proxyConfig(dir))).also { hubs += it }
         assertEquals(2L, restoredHub.delegations.current?.serial)
 
         val daveKey = FlashCrypto.generateEcKeyPair()
@@ -373,7 +378,7 @@ class OperationsAndRolloutDrillsTest {
             deviceIds = emptySet(),
             outFile = File(dir, "revocations/startup.signed").toPath(),
         )
-        val postRevokeHub = HubServices.build(proxyConfig(dir)).also { hubs += it }
+        val postRevokeHub = HubServices.build(PostgresTestDatabase.withDatabase(proxyConfig(dir))).also { hubs += it }
         assertTrue(1L in (postRevokeHub.revocations?.current()?.revokedDelegationSerials ?: emptySet()))
 
         val carolKey = FlashCrypto.generateEcKeyPair()
@@ -437,7 +442,7 @@ class OperationsAndRolloutDrillsTest {
         val dir = tempDir("flash-hr11-ready")
         val rootDir = tempDir("flash-hr11-ready-root")
         provisionRootAndDelegation(dir, rootDir, serial = 1L)
-        val hub = HubServices.build(proxyConfig(dir)).also { hubs += it }
+        val hub = HubServices.build(PostgresTestDatabase.withDatabase(proxyConfig(dir))).also { hubs += it }
         application { hub.engine.configureApplication(this) }
 
         // HUBREADY-01: Health, detail & Prometheus metrics live
@@ -495,7 +500,7 @@ class OperationsAndRolloutDrillsTest {
     @Test
     fun syntheticPerfH03CapacityAndLatencyBenchmark() = runBlocking<Unit> {
         val dir = tempDir("flash-hr11-perf")
-        val db = ServerDatabase("jdbc:sqlite:${File(dir, "perf-hub.db").path.replace('\\', '/')}", 4).also { dbs += it }
+        val db = PostgresTestDatabase.forKey("${File(dir, "perf-hub.db").path.replace('\\', '/')}", 4).also { dbs += it }
         val secrets = SecretBox.loadOrCreate(File(dir, "perf.key").toPath())
         val clockMs = AtomicLong(1_760_000_000_000L)
         val limits = MailboxLimits(perRecipientRows = 2000, globalRows = 50_000)

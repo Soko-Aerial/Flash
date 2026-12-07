@@ -18,6 +18,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * ADR-131 (FO-14): with an approver phone bound, the most dangerous console actions need the phone as well as the browser key.
@@ -35,7 +36,7 @@ class PhoneApprovalTest {
     )
 
     private fun realm(bindApprover: Boolean = true): Realm {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, clock = { now }, passwordIterations = 1000)
         admins.addAdminDirectlyForTesting(AdminUser("boss", admins.hashPassword("BossPassword123!"), admins.generateTotpSecret()))
         val identities = IdentityStore.open(db)

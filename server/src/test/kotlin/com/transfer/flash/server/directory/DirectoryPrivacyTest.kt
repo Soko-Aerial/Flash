@@ -26,6 +26,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * Plan A2 (directory privacy, option C): PRIV-U01..U07, U11, U12.
@@ -34,7 +35,7 @@ import kotlin.test.assertTrue
 class DirectoryPrivacyTest {
 
     private class World {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         val tokens = BearerTokenStore()
         val audit = mutableListOf<String>()
@@ -89,15 +90,14 @@ class DirectoryPrivacyTest {
         assertFalse(DirectoryVisibility.presenceVisible(outsider, bob, w.dir))
     }
 
-    // PRIV-U02: migration from a database made by schema 2.
+    // PRIV-U02: a department row written without `hidden` (as a 2.3.x row from before SQLite step 3 is imported) reads
+    // as not hidden. The SQLite step itself is part of the M1 Postgres baseline (ADR-394).
     @Test
-    fun migration3AddsHiddenWithDefaultFalseOnASchema2Database() {
-        val db = ServerDatabase.inMemory()
-        Migrator(db).apply { register(OrganizationDirectory.COMPONENT, OrganizationDirectory.MIGRATIONS.take(2)); migrate() }
-        assertEquals(2, Migrator(db).currentVersion(OrganizationDirectory.COMPONENT))
-        db.withConnection { it.createStatement().use { st -> st.execute("INSERT INTO dir_departments(id, name, admin_ids, version) VALUES('old-d', 'Old', '', 1)") } }
+    fun baselineDefaultsHiddenToFalseForARowWrittenWithoutIt() {
+        val db = PostgresTestDatabase.fresh()
         Migrator(db).apply { register(OrganizationDirectory.COMPONENT, OrganizationDirectory.MIGRATIONS); migrate() }
-        assertEquals(OrganizationDirectory.MIGRATIONS.size, Migrator(db).currentVersion(OrganizationDirectory.COMPONENT))
+        assertEquals(1, Migrator(db).currentVersion(OrganizationDirectory.COMPONENT))
+        db.withTransaction { it.createStatement().use { st -> st.execute("INSERT INTO dir_departments(id, name, admin_ids, version) VALUES('old-d', 'Old', '', 1)") } }
         val dir = OrganizationDirectory(db)
         assertEquals(false, dir.getDepartment("old-d")?.hidden)
         // Idempotent: a second migrate changes nothing.
@@ -108,7 +108,7 @@ class DirectoryPrivacyTest {
     // PRIV-U05b (scale): 5,000 members across 50 departments page and search correctly (synthetic, not device).
     @Test
     fun fiveThousandMembersPageAndSearch() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         for (d in 0 until 50) dir.createDepartment("dept-$d", "Department $d", emptyList(), isOrgAdmin = true)
         for (m in 0 until 5000) dir.addDepartmentMember("dept-${m % 50}", "dev-$m", "Member $m")

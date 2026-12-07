@@ -17,6 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** SRVHUB-13 / SRVHUB-14, server half: no directory sync page exceeds what the client is defined to accept (DIR-04, DIR-05). */
 class DirectorySyncTransportTest {
@@ -38,7 +39,7 @@ class DirectorySyncTransportTest {
     private fun spki(seed: String): String = Base64.encode(seed.padEnd(32, '0').encodeToByteArray())
 
     private fun directory(members: Int, sign: Boolean = true): OrganizationDirectory {
-        val dir = OrganizationDirectory.open(ServerDatabase.inMemory())
+        val dir = OrganizationDirectory.open(PostgresTestDatabase.fresh())
         dir.statementSigner = OrgMemberStatementSigner { deviceId, subjectPublicKey, departmentId, role, nowMs, serial ->
             OrgMemberStatement.issue(
                 issuerPrivateKey = delegate.private,

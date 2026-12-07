@@ -19,6 +19,7 @@ import com.transfer.flash.server.storage.ServerDatabase
 import com.transfer.flash.server.storage.decodeList
 import com.transfer.flash.server.storage.encodeList
 import com.transfer.flash.server.storage.immediate
+import com.transfer.flash.server.storage.lockedTransaction
 import com.transfer.flash.server.storage.longOrNull
 import com.transfer.flash.server.storage.query
 import com.transfer.flash.server.storage.update
@@ -1242,7 +1243,7 @@ class OrganizationDirectory(
             }
             for (groupId in allowedGroups) {
                 if (groups.containsKey(groupId) && preAuthorized.add(groupId to devId)) {
-                    persist { c -> c.update("INSERT OR IGNORE INTO dir_preauth(group_id, device_id) VALUES(?,?)", groupId, devId) }
+                    persist { c -> c.update("INSERT INTO dir_preauth(group_id, device_id) VALUES(?,?) ON CONFLICT (group_id, device_id) DO NOTHING", groupId, devId) }
                 }
             }
         }
@@ -1511,7 +1512,7 @@ class OrganizationDirectory(
     }
 
     private fun insertGroupMember(c: Connection, groupId: String, deviceId: String) {
-        c.update("INSERT OR IGNORE INTO dir_group_members(group_id, device_id) VALUES(?,?)", groupId, deviceId)
+        c.update("INSERT INTO dir_group_members(group_id, device_id) VALUES(?,?) ON CONFLICT (group_id, device_id) DO NOTHING", groupId, deviceId)
     }
 
     private fun insertJoinRequest(c: Connection, r: JoinRequest) {
@@ -1705,27 +1706,19 @@ class OrganizationDirectory(
 
     private fun load(database: ServerDatabase) {
         database.withConnection { c ->
-            val hasHidden = runCatching {
-                c.query("SELECT hidden FROM dir_departments LIMIT 1") { rs -> rs.getInt(1) }
-                true
-            }.getOrDefault(false)
-            val hasExternalContact = runCatching {
-                c.query("SELECT external_contact FROM dir_departments LIMIT 1") { rs -> rs.getInt(1) }
-                true
-            }.getOrDefault(false)
-            c.query("SELECT * FROM dir_departments ORDER BY rowid") { rs ->
+            c.query("SELECT * FROM dir_departments ORDER BY row_seq") { rs ->
                 Department(
                     rs.getString("id"),
                     rs.getString("name"),
                     decodeList(rs.getString("admin_ids")),
                     rs.getLong("version"),
-                    hidden = if (hasHidden) runCatching { rs.getInt("hidden") }.getOrDefault(0) != 0 else false,
-                    externalContact = if (hasExternalContact) runCatching { rs.getInt("external_contact") }.getOrDefault(0) != 0 else false,
+                    hidden = rs.getInt("hidden") != 0,
+                    externalContact = rs.getInt("external_contact") != 0,
                 )
             }.forEach { departments[it.id] = it }
-            val memberRows = c.query("SELECT group_id, device_id FROM dir_group_members ORDER BY rowid") { it.getString(1) to it.getString(2) }
+            val memberRows = c.query("SELECT group_id, device_id FROM dir_group_members ORDER BY row_seq") { it.getString(1) to it.getString(2) }
                 .groupBy({ it.first }, { it.second })
-            c.query("SELECT * FROM dir_groups ORDER BY created_at, rowid") { rs ->
+            c.query("SELECT * FROM dir_groups ORDER BY created_at, row_seq") { rs ->
                 val id = rs.getString("id")
                 GroupCharter(
                     id = id,
@@ -1739,7 +1732,7 @@ class OrganizationDirectory(
                     joinLinkRevision = rs.getLong("join_link_revision"),
                 )
             }.forEach { groups[it.id] = it }
-            c.query("SELECT * FROM dir_members ORDER BY rowid") { rs ->
+            c.query("SELECT * FROM dir_members ORDER BY row_seq") { rs ->
                 DepartmentMember(
                     deviceId = rs.getString("device_id"),
                     departmentId = rs.getString("department_id"),
@@ -1749,7 +1742,7 @@ class OrganizationDirectory(
                     version = rs.getLong("version"),
                 )
             }.forEach { members[it.deviceId] = it }
-            c.query("SELECT * FROM dir_join_requests ORDER BY requested_at, rowid") { rs ->
+            c.query("SELECT * FROM dir_join_requests ORDER BY requested_at, row_seq") { rs ->
                 JoinRequest(
                     id = rs.getString("id"),
                     groupId = rs.getString("group_id"),
@@ -1774,10 +1767,16 @@ class OrganizationDirectory(
                 } else {
                     currentVersion = 0L
                     epochId = UUID.randomUUID().toString()
-                    c.update(
-                        "INSERT OR REPLACE INTO directory_state(id, current_version, epoch_id, last_bumped_at_ms) VALUES(1, ?, ?, ?)",
-                        currentVersion, epochId, clock(),
-                    )
+                    // A write: it takes the hub's write lock like every other one (M0 S-A5), on this same connection so a
+                    // one-connection pool cannot wait on itself.
+                    lockedTransaction(c) { w ->
+                        w.update(
+                            "INSERT INTO directory_state(id, current_version, epoch_id, last_bumped_at_ms) VALUES(1, ?, ?, ?) " +
+                                "ON CONFLICT (id) DO UPDATE SET current_version = EXCLUDED.current_version, " +
+                                "epoch_id = EXCLUDED.epoch_id, last_bumped_at_ms = EXCLUDED.last_bumped_at_ms",
+                            currentVersion, epochId, clock(),
+                        )
+                    }
                 }
             }
 
@@ -1840,87 +1839,64 @@ class OrganizationDirectory(
         /** The one answer for a join request that names a missing, hidden or out-of-scope group (REV-06): it must not tell them apart. */
         const val JOIN_NOT_AVAILABLE: String = "This group is not available to join."
 
+        /**
+         * The directory schema as ONE Postgres baseline (M1, ADR-394). The 2.3.x SQLite history (versions 1-6) is folded
+         * in; `migrate-from-sqlite` imports a 2.3.x file at directory version 6. `row_seq` replaces SQLite's `rowid` as the
+         * insertion order [load] restores (departments, group members, members; the tie-break for groups and requests).
+         */
         val MIGRATIONS: List<Migration> = listOf(
-            Migration(1, "directory: departments, groups, members, join requests, pre-authorisations") { conn ->
+            Migration(1, "directory: Postgres baseline (departments, groups, members, join requests, statements, state, tombstones)") { conn ->
                 conn.createStatement().use { st ->
-                    st.execute("CREATE TABLE IF NOT EXISTS dir_departments(id TEXT PRIMARY KEY, name TEXT NOT NULL, admin_ids TEXT NOT NULL DEFAULT '')")
                     st.execute(
-                        "CREATE TABLE IF NOT EXISTS dir_groups(id TEXT PRIMARY KEY, name TEXT NOT NULL, department_id TEXT NOT NULL DEFAULT '', " +
-                            "visibility TEXT NOT NULL, join_mode TEXT NOT NULL, admin_ids TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)",
+                        "CREATE TABLE IF NOT EXISTS dir_departments(" +
+                            "id TEXT PRIMARY KEY, name TEXT NOT NULL, admin_ids TEXT NOT NULL DEFAULT '', " +
+                            "version BIGINT NOT NULL DEFAULT 0, hidden BIGINT NOT NULL DEFAULT 0, external_contact BIGINT NOT NULL DEFAULT 0, " +
+                            "row_seq BIGINT GENERATED BY DEFAULT AS IDENTITY)",
                     )
                     st.execute(
-                        "CREATE TABLE IF NOT EXISTS dir_group_members(group_id TEXT NOT NULL, device_id TEXT NOT NULL, PRIMARY KEY(group_id, device_id))",
+                        "CREATE TABLE IF NOT EXISTS dir_groups(" +
+                            "id TEXT PRIMARY KEY, name TEXT NOT NULL, department_id TEXT NOT NULL DEFAULT '', " +
+                            "visibility TEXT NOT NULL, join_mode TEXT NOT NULL, admin_ids TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL, " +
+                            "version BIGINT NOT NULL DEFAULT 0, join_link_revision BIGINT NOT NULL DEFAULT 0, " +
+                            "row_seq BIGINT GENERATED BY DEFAULT AS IDENTITY)",
+                    )
+                    st.execute(
+                        "CREATE TABLE IF NOT EXISTS dir_group_members(" +
+                            "group_id TEXT NOT NULL, device_id TEXT NOT NULL, row_seq BIGINT GENERATED BY DEFAULT AS IDENTITY, " +
+                            "PRIMARY KEY(group_id, device_id))",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_dir_group_members_device ON dir_group_members(device_id)")
                     st.execute(
-                        "CREATE TABLE IF NOT EXISTS dir_members(device_id TEXT PRIMARY KEY, department_id TEXT NOT NULL DEFAULT '', " +
-                            "display_name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL, subject_public_key TEXT)",
+                        "CREATE TABLE IF NOT EXISTS dir_members(" +
+                            "device_id TEXT PRIMARY KEY, department_id TEXT NOT NULL DEFAULT '', display_name TEXT NOT NULL DEFAULT '', " +
+                            "role TEXT NOT NULL, subject_public_key TEXT, version BIGINT NOT NULL DEFAULT 0, " +
+                            "row_seq BIGINT GENERATED BY DEFAULT AS IDENTITY)",
                     )
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_dir_members_dept_name ON dir_members(department_id, display_name)")
                     st.execute(
-                        "CREATE TABLE IF NOT EXISTS dir_join_requests(id TEXT PRIMARY KEY, group_id TEXT NOT NULL, device_id TEXT NOT NULL, " +
-                            "department_id TEXT, status TEXT NOT NULL, requested_at INTEGER NOT NULL, message TEXT, decided_by TEXT, decided_at INTEGER)",
+                        "CREATE TABLE IF NOT EXISTS dir_join_requests(" +
+                            "id TEXT PRIMARY KEY, group_id TEXT NOT NULL, device_id TEXT NOT NULL, department_id TEXT, status TEXT NOT NULL, " +
+                            "requested_at BIGINT NOT NULL, message TEXT, decided_by TEXT, decided_at BIGINT, " +
+                            "row_seq BIGINT GENERATED BY DEFAULT AS IDENTITY)",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_dir_join_group ON dir_join_requests(group_id, status)")
                     st.execute("CREATE TABLE IF NOT EXISTS dir_preauth(group_id TEXT NOT NULL, device_id TEXT NOT NULL, PRIMARY KEY(group_id, device_id))")
-                }
-            },
-            Migration(2, "directory: versioning, member statements, tombstones, and state for offline org trust") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE dir_departments ADD COLUMN version INTEGER NOT NULL DEFAULT 0")
-                    st.execute("ALTER TABLE dir_groups ADD COLUMN version INTEGER NOT NULL DEFAULT 0")
-                    st.execute("ALTER TABLE dir_members ADD COLUMN version INTEGER NOT NULL DEFAULT 0")
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS org_member_statement(" +
-                            "device_id TEXT PRIMARY KEY, " +
-                            "statement_serial INTEGER NOT NULL, " +
-                            "issued_at_ms INTEGER NOT NULL, " +
-                            "statement_bytes BLOB, " +
-                            "signature_bytes TEXT NOT NULL, " +
-                            "delegation_serial INTEGER NOT NULL, " +
-                            "version INTEGER NOT NULL DEFAULT 0" +
-                        ")",
+                            "device_id TEXT PRIMARY KEY, statement_serial BIGINT NOT NULL, issued_at_ms BIGINT NOT NULL, statement_bytes BYTEA, " +
+                            "signature_bytes TEXT NOT NULL, delegation_serial BIGINT NOT NULL, version BIGINT NOT NULL DEFAULT 0)",
                     )
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS directory_state(" +
-                            "id INTEGER PRIMARY KEY CHECK (id = 1), " +
-                            "current_version INTEGER NOT NULL DEFAULT 0, " +
-                            "epoch_id TEXT NOT NULL, " +
-                            "last_bumped_at_ms INTEGER NOT NULL" +
-                        ")",
+                            "id BIGINT PRIMARY KEY CHECK (id = 1), current_version BIGINT NOT NULL DEFAULT 0, epoch_id TEXT NOT NULL, " +
+                            "last_bumped_at_ms BIGINT NOT NULL)",
                     )
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS directory_tombstone(" +
-                            "entity_type TEXT NOT NULL, " +
-                            "entity_id TEXT NOT NULL, " +
-                            "deleted_at_version INTEGER NOT NULL, " +
-                            "deleted_at_ms INTEGER NOT NULL, " +
-                            "PRIMARY KEY(entity_type, entity_id)" +
-                        ")",
+                            "entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, deleted_at_version BIGINT NOT NULL, deleted_at_ms BIGINT NOT NULL, " +
+                            "entity_dept TEXT, entity_hidden BIGINT NOT NULL DEFAULT 0, PRIMARY KEY(entity_type, entity_id))",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_directory_tombstone_ver ON directory_tombstone(deleted_at_version)")
-                }
-            },
-            Migration(3, "directory: hidden departments for option C privacy (Plan A2)") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE dir_departments ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_dir_members_dept_name ON dir_members(department_id, display_name)")
-                }
-            },
-            Migration(4, "directory: tombstones remember the department of the removed entity, for the privacy filter (DIR-02)") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE directory_tombstone ADD COLUMN entity_dept TEXT")
-                    st.execute("ALTER TABLE directory_tombstone ADD COLUMN entity_hidden INTEGER NOT NULL DEFAULT 0")
-                }
-            },
-            Migration(5, "directory: track join-link revision separately from roster revision") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE dir_groups ADD COLUMN join_link_revision INTEGER NOT NULL DEFAULT 0")
-                    st.execute("UPDATE dir_groups SET join_link_revision = version")
-                }
-            },
-            Migration(6, "directory: per-department externalContact flag for hidden departments (Phase 4A)") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE dir_departments ADD COLUMN external_contact INTEGER NOT NULL DEFAULT 0")
                 }
             },
         )

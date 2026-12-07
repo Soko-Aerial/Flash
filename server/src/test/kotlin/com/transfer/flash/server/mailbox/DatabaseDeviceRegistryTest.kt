@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * ADR-124 / client<->server e2e finding: the mailbox's recipient check must follow the identity store (enrolment), not
@@ -23,7 +24,7 @@ class DatabaseDeviceRegistryTest {
 
     @Test
     fun anEnrolledActiveDeviceIsAValidRecipientAndARevokedOrUnknownOneIsNot() = runBlocking<Unit> {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         try {
             val registry = DatabaseDeviceRegistry(db)
             assertFalse(registry.isEnrolled("dev-a"), "nobody enrolled yet")

@@ -219,7 +219,7 @@ Startup refuses, with the existing `HubStartupException` style, when `FLASH_DB_U
 - **New tests:**
   - (a) advisory-lock serialisation: two threads in `immediate` never interleave (a counter with a sleep inside);
   - (b) BIGINT round-trip of `Long.MAX_VALUE - 1` in a timestamp column;
-  - (c) announcement search: prefix match, a multi-word AND, punctuation-only query → fallback, a 5 000-row search under 200 ms;
+  - (c) announcement search: prefix match, a multi-word AND, punctuation-only query → empty result (today's behaviour, M0), accents and the words AND/OR/NOT pinned, a 5 000-row search under 200 ms;
   - (d) the unique-violation mapping for each store that relied on SQLite messages;
   - (e) downgrade protection still refuses.
 - **Gate:** `:server:test` is fully green on Postgres, with no test skipped or weakened (quality contract §5.2). The run time goes in the phase report.
@@ -253,6 +253,133 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
   - the upgrade path from 2.3.x via `migrate-from-sqlite`.
 
 **Exit:** the §5.6 gate is green; `PGSQL-01..04` are written; ADR-394 is ACCEPTED, with the measured `:server:test` duration; progress and handoff are updated.
+
+### 5.9 M1 report (2026-12-07, branch `feature/master-server`)
+
+**Status: host-verified, NOT deployed to the test server.** Per D-16 and IMPLEMENTER-EXPECTATIONS §6, M1 is not done until
+the test-server steps in `tools/hub-test-server/README.md` "Moving to PostgreSQL" have run with the owner (PGSQL-01..04).
+
+**Gate (measured).** `tools\flash-gradle.cmd :server:test --rerun --continue --no-daemon --max-workers=4` on the Windows dev
+box: `BUILD SUCCESSFUL in 6m 56s`. The JUnit XML holds 91 suites and 800 tests, with 0 failures, 0 errors and 0 skipped.
+The SQLite baseline was 783 tests in 162 s, so the suite is about 2.6 times slower on embedded Postgres. The added time is
+fixture work (a schema, a pool and the migrations per test), not hub code.
+
+**What changed (code):**
+- `ServerDatabase` is Postgres-only, behind HikariCP.
+  - Every write takes `pg_advisory_xact_lock(WRITE_LOCK_KEY)` through one function (`lockedTransaction`, `storage/Tx.kt`).
+  - `lock_timeout = '5s'` is set on every pooled connection.
+  - `probe()` returns null WAL fields; they are documented in `docs/protocol.md`.
+- There are ten components, each with one Postgres baseline at version 1. `SqliteImportVersions` records the 2.3.x versions.
+- §5.4 was applied site by site, including `RETURNING seq`, the `SUM` casts, `CAST(? AS TEXT)`, `information_schema`,
+  `starts_with`, the plpgsql triggers and `row_seq` on 5 directory tables.
+- 20 autocommit writes in `AdminAuthService`, plus the others M0 listed, now go through `immediate`.
+- Configuration: `FLASH_DB_URL`, `FLASH_DB_USER`, `FLASH_DB_PASSWORD_FILE` (made owner-only) or `FLASH_DB_PASSWORD` (with a
+  warning), and `FLASH_DB_POOL_SIZE` (1..200). The hub refuses to start without a `jdbc:postgresql:` URL, and the log names
+  only the host and the database.
+- `server migrate-from-sqlite` (`SqliteImport.kt`):
+  - It opens the file read-only, and the source SHA-256 is unchanged in the test.
+  - It refuses a file with the wrong versions, or a target that already has tables.
+  - It creates the baselines and copies every table in one transaction, so it applies all or nothing.
+  - It fixes the identity sequences, recomputes `mailbox_totals`, and prints source and target counts per table.
+  - Exit codes are 0, 1 (refused or mismatch) and 2 (usage).
+
+**Deviations from this plan (each with its reason):**
+1. **One schema per test instead of one database per test (§5.6).** `CREATE DATABASE` copies about 300 files. On Windows
+   that cost about 3.4 s per test even for a test that does nothing (measured from the per-test XML times of the first
+   full run, 19 min 13 s). `CREATE SCHEMA` is a catalog insert, so `PostgresTestDatabase` now hands out `currentSchema=`
+   URLs on one database per test JVM. The hub resolves every catalog lookup through `current_schema()`, so a schema is a
+   whole hub. Side effect: all schemas share the database's one advisory lock, so tests of one JVM that write at the same
+   moment serialise. That is slower, never wrong.
+2. **Search folds accents and splits on punctuation (§5.4 FTS row).** 2.3.x used FTS5's `unicode61` tokenizer: "cafe" found
+   "café", and "org" found "example.org". The `'simple'` config alone does neither, and M1 promises no behaviour change.
+   - The generated column uses an IMMUTABLE SQL function `flash_search_fold`. It applies NFD, strips U+0300..U+036F and
+     turns ASCII punctuation into spaces. `toPrefixTsQuery` folds the query the same way.
+   - No extension was needed (`unaccent` was not used). `normalize()` requires a UTF8 database, which the deployment doc
+     requires.
+3. **The compose service is named `postgres`, and the password is a bind-mounted file, one owner-only copy per container**
+   (uid 70 for `postgres:18-alpine`, 10001 for the hub image), rather than a compose `secrets:` entry. Both containers
+   read the file as their own user, and the hub refuses a password file others can read.
+4. **`COLLATE "C"` is applied at the 8 text sort sites M0 S-X1 listed** (announcement cursor and order, admin users,
+   settings, departments, file recipients, invite and device listings). It is not set on the columns.
+
+**Tests removed or rewritten (none weakened):**
+- Seven tests checked SQLite-era step-by-step migrations (`migration3/4/5/6…`, identity v1→v2, the mailbox v1→v2 upgrade).
+  The steps no longer exist. Six were rewritten to check the same guarantee against the baseline: a row written without
+  the later column reads its default, and the cleanup triggers fire for pre-existing rows. The mailbox v1→v2 test was
+  removed: a v1 file must first be upgraded by a 2.3.x hub, and the importer test covers the rest.
+- Two `DataAtRestTest` cases checked the permissions of `flash-hub.db` and its `-wal`/`-shm` files, which no longer exist.
+  They were replaced by two tests on the new secret: the password file is tightened to owner-only, and a missing or
+  empty file refuses to start, with the environment variable as fallback.
+- Tests that wrote raw SQL without the lock now use `withTransaction`. The test guard rejected them, which is the guard
+  working. Two SQLite `RAISE(ABORT)` failure-injection triggers became plpgsql. The two "the plaintext is nowhere in the
+  hub's files" scans now also scan every stored database value (`PostgresTestDatabase.storedValues`), because the rows
+  left `<dataDir>`.
+
+**New tests:**
+- `AnnouncementSearchTest` (8 tests):
+  - prefix, AND, punctuation split, accents both ways, operator words, punctuation-only query returns empty, edit
+    reindexes;
+  - 5,000 rows, with the rare-word search under 200 ms (asserted).
+- `InviteStateCountTest`: the `GROUP BY` alias with a bound parameter, and byte-order device listing.
+- `SqliteImportTest` (5 tests).
+- `ServerDatabaseTest` was rewritten (15 tests):
+  - lock serialisation;
+  - a nested writer fails in under 6 s with `55P03`;
+  - the guard refuses an unlocked write;
+  - BIGINT round-trip;
+  - `23505` rolls back the transaction;
+  - only Postgres URLs are accepted.
+- Downgrade refusal stays in `MigratorTest`.
+
+**Mutation check (the lock).** I replaced `pg_advisory_xact_lock` with `pg_advisory_xact_lock_shared`. The lock is still
+taken, so the test guard passes, but writers no longer exclude each other. Then I restored it.
+- First run: 3 of 8 lock tests failed:
+  - `writeTransactionsAreSerialisedByTheHubWriteLock`;
+  - `concurrentPinsWithTwoAlreadyPinnedOnlyOneFits`;
+  - `concurrentCreatesWithTheSameClientRequestIdMakeOneRow`.
+- **Two quota race tests survived: a pre-existing weakness, now fixed.**
+  - The file test raced two senders once on a cold pool. Each sender opened a new connection (tens of ms), which
+    staggered them.
+  - The mailbox test ran one round.
+  - Both now run 8 rounds, and the file test warms the pool first with 6 senders.
+- After the fix, both fail under the mutation. File: round 0, all 6 senders reserved. Mailbox:
+  `concurrentSendersCanNotBothSqueezeIntoTheLastQuotaSlot`.
+- With the real lock, the whole suite passes (gate above).
+- `concurrentCreatesGetDistinctSeqNumbersWithNoGaps` and `concurrentUpdatesWithTheSameExpectedSeq…` pass even under the
+  mutation. Their outcome is held by row locks on the state row and the conditional UPDATE, which is correct either way.
+
+**Adversarial review (own findings, not yet seen by a second reviewer):**
+1. All writes in one hub are serialised by design (ADR-394). Throughput is unmeasured; M8 measures it.
+2. In tests, schemas share one advisory lock. A leaked hub from an earlier test (its housekeeping thread) can hold it
+   briefly. Its pool is closed by then, and the warnings in the log ("HikariDataSource … has been closed") are that leak,
+   not a failure.
+3. The accent fold covers U+0300..U+036F only.
+   - unicode61 also folds a few precomposed letters that NFD does not decompose (for example "ø" and "ł"). Those still
+     differ.
+   - CJK tokenisation also differs from FTS5 (PostgreSQL keeps a CJK run as one word).
+   - Not tested.
+4. `LIKE` became `ILIKE` for audit and device search. ILIKE folds non-ASCII case too, where SQLite folded ASCII only, so
+   searches can match slightly more than before.
+5. The embedded test binaries cover Windows, Linux amd64/alpine and macOS amd64, not arm64. A Linux arm64 CI runner
+   would fail to start the tests.
+6. The deployment doc says PostgreSQL 14 or newer (because of `CREATE OR REPLACE TRIGGER`), but only 18 was run.
+7. If the password file's owner does not match the container user, `SecureFiles.restrictToOwner` fails on the read-only
+   mount and the hub refuses to start. The message names the file, and the compose comment shows the `chown`.
+8. `migrate-from-sqlite` copies everything in one transaction. A very large mailbox makes a long transaction and a large
+   WAL on the target. It is fine for the test hub's size, and unmeasured above that.
+9. `deploy.ps1` only swaps `app/`. Deploying a 2.4 build onto the old compose file makes the hub refuse to start. The
+   README says so in a warning box, but the script does not check.
+10. The `MainCommandsTest` healthcheck flake (the port taken between `freePort()` and bind) existed before M1. The test
+    now retries on a new port up to 3 times; the flake's cause is unchanged.
+11. `COLLATE "C"` is applied at the sites M0 listed. A new text `ORDER BY` added later needs it too, and nothing enforces
+    that.
+12. `FLASH_DB_PASSWORD` in the environment is still accepted, with a warning, as the plan allows.
+
+**Not done (matches the handoff and the backlog):**
+- Test-server deployment and PGSQL-01..04 with the owner (D-16).
+- A second-reviewer adversarial pass.
+- A measured `migrate-from-sqlite` run on a copy of the real test hub file (PGSQL-02).
+- An arm64 test-binary decision.
 
 ---
 
@@ -1308,6 +1435,61 @@ The Android App Links verification check is `adb shell pm get-app-links com.tran
 **Owed tests:** none on devices (M0 changes no code).
 
 **Next:** M1, Postgres in standalone mode. It starts with its own explain-back.
+
+### M1 explain-back (2026-12-07, branch `feature/master-server`, base `8492a828`)
+
+**Goal.** Today's single-organisation hub must run on Postgres with no visible change, so that M3 can give every organisation its own database and the master can use roles, backups and concurrent writers (D-3, ADR-394). "No visible change" is the hard part: the stores were written against SQLite's single writer, `INSERT OR …`, rowid order and FTS5. The plan keeps their logic untouched by keeping one writer at a time (the advisory lock) and rewriting only SQL, following the M0 inventory row by row.
+
+**Files.**
+- `storage/ServerDatabase.kt`, `storage/Tx.kt`, `storage/Migrations.kt`, `storage/SqlSupport.kt`: the Postgres pool, one locked write function, the migrator and typed nulls.
+- Every store with SQL (inventory Parts A–C): `identity/IdentityStore.kt`, `directory/OrganizationDirectory.kt`, `directory/HubGroupJoinLinks.kt`, `announcements/AnnouncementStore.kt`, `files/FileStore.kt`, `admin/AdminAuthService.kt`, `admin/AuditLogger.kt`, `auth/SqliteRevocationService.kt`, `mailbox/MailboxSchema.kt`, `mailbox/MailboxQueue.kt`, `mailbox/MailboxStore.kt`, `HubDataKey.kt`.
+- `config/ServerConfig.kt` (the `FLASH_DB_*` settings), `HubServices.kt`, `Main.kt`, `core/FlashServerEngine.kt`.
+- New: `storage/SqliteImporter.kt` with `SqliteImportVersions.kt` (the `migrate-from-sqlite` command), and the test helper `testing/PostgresTestDatabase.kt`.
+- 52 test files switch from SQLite to `PostgresTestDatabase`.
+- Deployment: both compose files and `HUB-SERVER-DEPLOYMENT.md`.
+
+**Similar existing classes read before writing new ones.**
+- `PostgresTestDatabase`:
+  - `testsupport/HubTestFixture.kt` (how tests share setup);
+  - the `ServerDatabase.inMemory()` factory it replaces;
+  - `E2eHarness` (lifecycle and cleanup).
+- `SqliteImporter`:
+  - `KeyTool` (a CLI subcommand with refusals and printed results);
+  - `Main.kt`'s `admin-recovery` (a command that opens the database outside `serve`);
+  - `HubDataKey.kt` (one-off data passes over existing rows).
+- The locked write function replaces three copies of the same `BEGIN IMMEDIATE` code (`withTransaction`, `immediate`, `Migrator.applyStep`) with one.
+
+**Most likely ways M1 goes wrong.**
+1. **A write left outside the lock.** About 23 autocommit writes exist today. A test-only `DataSource` wrapper fails any `INSERT`/`UPDATE`/`DELETE` in autocommit mode, so the existing suite finds a missed site.
+2. **A statement that is valid SQLite but quietly different on Postgres.** Examples:
+   - `INSERT OR REPLACE` resetting columns;
+   - `LIKE` case;
+   - rowid order;
+   - `GROUP BY` on an alias with a parameter;
+   - text sort order;
+   - `SUM` types;
+   - a 32-bit cast.
+
+   Each inventory row is applied as written. Where the inventory says "unsure", a focused test is written first.
+3. **Postgres aborts a transaction after any error.** The inventory found no catch around SQL inside a transaction except the FTS probe, which is deleted. Any catch added while porting is a bug.
+4. **Test infrastructure exhaustion.** Hundreds of test databases on one embedded server, each with a Hikari pool, can run out of connections or time. Test pools are small with `minimumIdle = 0`. `PostgresTestDatabase` closes the pools of earlier tests and drops their databases. The run time is measured against today's baseline.
+5. **Platform:** embedded Postgres on the Windows dev box and on Linux CI. `lock_timeout` must really bound an advisory-lock wait. This is proven by a test, not assumed.
+
+**Tests written first** (pure logic and every safety rule):
+- the lock serialisation test, and a nested-writer-times-out test;
+- the autocommit-write detector;
+- BIGINT round-trip;
+- downgrade protection;
+- the announcement search cases: empty-after-cleaning returns empty, prefix, AND, accents and operator words pinned;
+- the unique-violation mapping;
+- the importer refusing a wrong-version or non-empty target, and a row-count round trip from `sqlite-2.3.x-schema.sql`.
+
+The file-quota race and a new announcement-seq race must fail when the lock is removed (mutation check).
+
+**Decisions taken now (recorded):**
+- **Postgres 18 for production and tests** (embedded binaries 18.7.0, image `postgres:18-alpine`), not 19. Postgres 19.0 was released weeks ago and has no minor release yet; 18 is the current mature major with support into 2030. Revisit at 19.2.
+- **Drivers:** pgjdbc 42.7.15 and zonky embedded-postgres 2.2.3, checked on Maven Central on 2026-12-07.
+- **The SQLite fixture** `server/src/test/resources/sqlite-2.3.x-schema.sql` was produced from the pre-M1 code by a temporary test that built a hub and dumped `sqlite_master`; the test was deleted. It has 41 tables, 8 triggers and the 9 component versions.
 
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

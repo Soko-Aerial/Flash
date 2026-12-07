@@ -35,6 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * Router behaviour on already authenticated sessions ("Hub relay wire v2", ADR-109; delivery semantics ADR-112). The
@@ -54,7 +55,7 @@ class RelayFrameRouterTest {
         limits: MailboxLimits = MailboxLimits(),
         registry: DeviceRegistry = DeviceRegistry.AcceptAll,
     ): MailboxQueue {
-        val db = ServerDatabase.inMemory(poolSize = 1).also { databases += it }
+        val db = PostgresTestDatabase.fresh(poolSize = 1).also { databases += it }
         return MailboxQueue(db, limits, registry = registry)
     }
 

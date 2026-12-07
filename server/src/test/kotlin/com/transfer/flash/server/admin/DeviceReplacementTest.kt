@@ -61,6 +61,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * HR6: Device replacement tests (happy path, stolen credentials, out-of-scope, replay, quota, approver unbinding).
@@ -84,7 +85,7 @@ class DeviceReplacementTest {
         val rootKey: KeyPair = FlashCrypto.generateEcKeyPair()
         val serverKey: KeyPair = FlashCrypto.generateEcKeyPair()
         val adminKey: KeyPair = FlashCrypto.generateEcKeyPair()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val delegation: DelegationCert = DelegationCert.issue(
             rootPrivateKey = rootKey.private,
             rootPublicKey = rootKey.toBase64Spki(),
@@ -829,12 +830,15 @@ class DeviceReplacementTest {
         val oldSerial = r.identities.device("dev-fail")!!.serial
         val (tok, _) = r.tokens.issue(HubPrincipal(deviceId = "dev-fail", role = DeviceCert.ROLE_MEMBER, departmentId = "sales", certSerial = oldSerial), r.now)
 
-        // Inject real SQLite failure on invite insertion after all prechecks pass
-        r.db.withConnection { conn ->
+        // Inject a real database failure on invite insertion after all prechecks pass
+        r.db.withTransaction { conn ->
             conn.update(
-                "CREATE TRIGGER fail_repl_invite BEFORE INSERT ON hub_invites " +
-                    "WHEN NEW.note LIKE 'replacement:%' BEGIN " +
-                    "SELECT RAISE(ABORT, 'injected invite write failure'); END",
+                "CREATE FUNCTION fail_repl_invite_fn() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN " +
+                    "RAISE EXCEPTION 'injected invite write failure'; END \$\$",
+            )
+            conn.update(
+                "CREATE TRIGGER fail_repl_invite BEFORE INSERT ON hub_invites FOR EACH ROW " +
+                    "WHEN (NEW.note LIKE 'replacement:%') EXECUTE FUNCTION fail_repl_invite_fn()",
             )
         }
 
@@ -861,7 +865,7 @@ class DeviceReplacementTest {
         assertNull(devDto.replacementInviteId)
 
         // Recovery: clear the DB fault and retry
-        r.db.withConnection { conn -> conn.update("DROP TRIGGER fail_repl_invite") }
+        r.db.withTransaction { conn -> conn.update("DROP TRIGGER fail_repl_invite ON hub_invites") }
         val su2 = client.stepUp(r, s, StepUpActions.REPLACE_DEVICE, "dev-fail")
         val okRes = client.postJson(
             "/devices/dev-fail/replace",

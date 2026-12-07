@@ -112,7 +112,7 @@ class EnrollmentService(
     private val secureRandom: SecureRandom = SecureRandom(),
     /** The realm audience the proof of possession is bound to (the root fingerprint, upper-case hex). */
     val serverId: String = FlashCrypto.sha256FingerprintHex(rootPublicKey),
-    val store: IdentityStore = IdentityStore.inMemory(),
+    val store: IdentityStore,
     private val delegations: DelegationManager? = null,
     private val revocations: RevocationService = RevocationService.None,
     private val requireHttpsInvites: Boolean = false,

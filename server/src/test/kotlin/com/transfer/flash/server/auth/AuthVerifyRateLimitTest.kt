@@ -25,6 +25,8 @@ import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import com.transfer.flash.server.testing.PostgresTestDatabase
+import com.transfer.flash.server.identity.IdentityStore
 
 /** SRVHUB-08 (AUTH-01, ADR-222 decision 4): `/auth/verify` is limited per device, so a hub restart behind one NAT is not a lockout. */
 class AuthVerifyRateLimitTest {
@@ -45,7 +47,7 @@ class AuthVerifyRateLimitTest {
 
     private fun ApplicationTestBuilder.mount(limits: HubRateLimits): ChallengeResponseAuth {
         val auth = ChallengeResponseAuth(root.toBase64Spki())
-        val enrol = EnrollmentService(root.toBase64Spki(), server.private, delegation)
+        val enrol = EnrollmentService(root.toBase64Spki(), server.private, delegation, store = IdentityStore.open(PostgresTestDatabase.fresh()))
         routing { authRoutes(auth, enrol, limits = limits) }
         return auth
     }

@@ -2,6 +2,7 @@
 
 package com.transfer.flash.server.e2e
 
+import com.transfer.flash.server.testing.PostgresTestDatabase
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.certs.HubAuth
@@ -255,15 +256,15 @@ class E2eSealingKeyContractTest {
 
         val columns = w.hub.services.database.withConnection { c ->
             c.createStatement().use { st ->
-                st.executeQuery("SELECT name FROM pragma_table_info('hub_sealing_keys')").use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+                st.executeQuery("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'hub_sealing_keys'").use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
             }
         }
         assertTrue(columns.none { it.contains("private", true) || it.contains("secret", true) || it.contains("pkcs8", true) }, "$columns")
 
         // The private half never left the device: its PKCS#8 bytes appear nowhere in the hub's database files.
         val pkcs8 = pair.exportPrivateKeyPkcs8()
-        w.hub.services.database.withConnection { c -> c.createStatement().use { it.execute("PRAGMA wal_checkpoint(TRUNCATE)") } }
-        val files = w.hub.dataDir.walkTopDown().filter { it.isFile }.map(File::readBytes).toList()
+        val files = w.hub.dataDir.walkTopDown().filter { it.isFile }.map(File::readBytes).toList() +
+            PostgresTestDatabase.storedValues(w.hub.services.database)
         assertTrue(files.isNotEmpty())
         assertTrue(files.none { indexOf(it, pkcs8) >= 0 }, "the PKCS#8 private key is not in the hub's data")
         // And the public key IS there, so the scan is able to find key material at all.

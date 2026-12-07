@@ -42,6 +42,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * HF-C4 against HF-S3: the client's real engine and HTTP client ([HubFileTransfers] over [RealHubFilesApi]) against the
@@ -50,7 +51,7 @@ import kotlin.test.assertTrue
  */
 class E2eHubFileTransferContractTest {
 
-    private val db: ServerDatabase = ServerDatabase.inMemory()
+    private val db: ServerDatabase = PostgresTestDatabase.fresh()
     private val root: File = Files.createTempDirectory("flash-e2e-files").toFile()
     private val tokens = BearerTokenStore()
     private val groups = mutableMapOf<String, List<String>>()

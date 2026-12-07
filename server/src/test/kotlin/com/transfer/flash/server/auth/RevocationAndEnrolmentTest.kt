@@ -27,6 +27,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * SEC-05 / SEC-07 / SEC-08 / SEC-18: revocation is persisted, signed, versioned and enforced by serial AND by device
@@ -61,7 +62,7 @@ class RevocationAndEnrolmentTest {
         )
 
     private inner class Hub(val cert: DelegationCert = delegation(), val requireHttps: Boolean = false, signing: Boolean = true) {
-        val db = ServerDatabase("jdbc:sqlite:${File(dir, "hub.db").absolutePath}").also { opened += it }
+        val db = PostgresTestDatabase.forKey("${File(dir, "hub.db").absolutePath}").also { opened += it }
         val identities = IdentityStore.open(db)
         val revoked = CopyOnWriteArrayList<String>()
         val revocations = SqliteRevocationService(
@@ -333,7 +334,7 @@ class RevocationAndEnrolmentTest {
         hub.revocations.revokeDevice("dev-a", "lost", "boss")
         // Replace the stored list by a plain v2 list of the same content, as a hub from before ADR-129 would have published.
         val plain = RevocationList.issue(delegate.private, delegate.toBase64Spki(), 99L, emptySet(), setOf("dev-a"))
-        hub.db.withConnection { conn ->
+        hub.db.withTransaction { conn ->
             conn.prepareStatement("INSERT INTO hub_revocation_lists(version, body, signer, created_at) VALUES(?,?,?,?)").use { st ->
                 st.setLong(1, 99L)
                 st.setString(2, com.transfer.flash.core.hubprotocol.rest.HubRestCodec.encode(plain))

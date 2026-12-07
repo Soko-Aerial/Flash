@@ -46,6 +46,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.transfer.flash.server.testing.PostgresTestDatabase
+import com.transfer.flash.server.admin.AuditLogger
 
 /**
  * Delivery semantics of the relay over REAL WebSockets: the real client transport (`KtorRelayTransport`) against the
@@ -78,14 +80,14 @@ class RelayDeliveryContractTest {
         groups: GroupMembershipView? = null,
         trustedProxies: List<String> = emptyList(),
     ): Hub {
-        val db = ServerDatabase.inMemory(poolSize = 1).also { databases += it }
+        val db = PostgresTestDatabase.fresh(poolSize = 1).also { databases += it }
         val mailbox = MailboxQueue(db, limits, clock = { now.get() }, registry = DeviceRegistry.AcceptAll)
         val engine = FlashServerEngine(
             config = ServerConfig(),
             mailboxQueue = mailbox,
             challengeAuth = fixture.auth,
             enrollmentService = fixture.enrollment,
-            adminAuthService = AdminAuthService(printSetupTokenToConsole = false),
+            adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()),
             revocationListProvider = { fixture.revocationList },
             relayPolicy = policy,
             revocationService = revocation,
@@ -93,6 +95,7 @@ class RelayDeliveryContractTest {
             sweepIntervalMs = sweepIntervalMs,
             clock = { now.get() },
             clientAddresses = com.transfer.flash.server.auth.ClientAddressResolver(com.transfer.flash.server.auth.TrustedProxies(trustedProxies)) { "127.0.0.1" },
+            auditLogger = AuditLogger(PostgresTestDatabase.fresh()),
         )
         application { engine.configureApplication(this) }
         return Hub(engine, mailbox)

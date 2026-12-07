@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * SRVHUB-06 / SRVHUB-07 (DIR-02, DIR-03, ADR-222): a removal is told only to those who could see the entity, and an entity that
@@ -17,7 +18,7 @@ class DirectoryTombstoneTest {
     private val outsider = DirectoryActor("alice", "dept-a", MemberRole.MEMBER)
 
     private fun directory(): OrganizationDirectory {
-        val dir = OrganizationDirectory.open(ServerDatabase.inMemory())
+        val dir = OrganizationDirectory.open(PostgresTestDatabase.fresh())
         dir.createDepartment("dept-a", "Alpha", emptyList(), isOrgAdmin = true)
         dir.createDepartment("dept-b", "Beta", emptyList(), hidden = true, actor = admin)
         dir.addDepartmentMember("dept-a", "alice", "Alice")
@@ -75,7 +76,7 @@ class DirectoryTombstoneTest {
 
     @Test
     fun theDepartmentOfARemovalSurvivesARestart() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         dir.createDepartment("dept-b", "Beta", emptyList(), hidden = true, actor = admin)
         dir.addDepartmentMember("dept-b", "carol", "Carol")
@@ -106,7 +107,7 @@ class DirectoryTombstoneTest {
 
     @Test
     fun aClearedTombstoneStaysClearedAfterARestart() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         dir.createDepartment("dept-a", "Alpha", emptyList(), isOrgAdmin = true)
         dir.addDepartmentMember("dept-a", "dan", "Dan")
@@ -143,10 +144,11 @@ class DirectoryTombstoneTest {
     }
 
     @Test
-    fun migration4AddsTheDepartmentColumnsAndKeepsOldTombstonesVisible() {
-        val db = ServerDatabase.inMemory()
-        Migrator(db).apply { register(OrganizationDirectory.COMPONENT, OrganizationDirectory.MIGRATIONS.take(3)); migrate() }
-        db.withConnection {
+    fun aTombstoneWrittenWithoutTheDepartmentColumnsStaysVisible() {
+        // A 2.3.x tombstone from before SQLite step 4 has no department columns; the M1 baseline (ADR-394) defaults them.
+        val db = PostgresTestDatabase.fresh()
+        Migrator(db).apply { register(OrganizationDirectory.COMPONENT, OrganizationDirectory.MIGRATIONS); migrate() }
+        db.withTransaction {
             it.createStatement().use { st ->
                 st.execute("INSERT INTO directory_tombstone(entity_type, entity_id, deleted_at_version, deleted_at_ms) VALUES('member', 'old', 5, 1)")
             }

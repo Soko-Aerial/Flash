@@ -15,6 +15,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
+import com.transfer.flash.server.identity.IdentityStore
 
 /** SRVHUB-15 (ADR-222, audit section 8.2): a device certificate lives 30 days by default, is adjustable, and renewal scales with it. */
 class CertificateLifetimeTest {
@@ -47,6 +49,7 @@ class CertificateLifetimeTest {
         certValidityMs = certValidityDays * day,
         renewEarlyWindowMs = earlyDays?.let { it * day },
         renewGraceMs = graceDays?.let { it * day },
+        store = IdentityStore.open(PostgresTestDatabase.fresh()),
     )
 
     private fun enrol(service: EnrollmentService, deviceId: String = "dev-a"): DeviceCert {

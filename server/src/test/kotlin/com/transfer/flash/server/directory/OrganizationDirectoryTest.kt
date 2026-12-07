@@ -8,6 +8,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class OrganizationDirectoryTest {
 
@@ -339,7 +340,7 @@ class OrganizationDirectoryTest {
 
     @Test
     fun s1ApplyEnrollmentBumpsGroupVersionInMemoryAndDb() {
-        val db = com.transfer.flash.server.storage.ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         dir.createDepartment("dept-eng", "Engineering", emptyList(), isOrgAdmin = true)
         val created = dir.createGroup(
@@ -361,7 +362,7 @@ class OrganizationDirectoryTest {
 
     @Test
     fun s2RemoveMemberClearsPreAuthorization() {
-        val db = com.transfer.flash.server.storage.ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         dir.createDepartment("dept-eng", "Engineering", emptyList(), isOrgAdmin = true)
         dir.createGroup(

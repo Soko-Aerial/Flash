@@ -12,6 +12,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** SEC-09, SEC-10, SEC-13, SEC-17: the administrator authentication backend. */
 class AdminAuthServiceTest {
@@ -20,7 +21,7 @@ class AdminAuthServiceTest {
     private val clock: () -> Long = { now }
 
     private fun service(
-        db: ServerDatabase = ServerDatabase.inMemory(),
+        db: ServerDatabase = PostgresTestDatabase.fresh(),
         iterations: Int = 1000,
         tokenFile: Path? = null,
         explicitToken: String? = null,
@@ -52,7 +53,7 @@ class AdminAuthServiceTest {
 
     @Test
     fun passwordHashIsVersionedPbkdf2With600kIterationsByDefault() {
-        val svc = AdminAuthService(printSetupTokenToConsole = false)
+        val svc = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh())
         val stored = svc.hashPassword("SuperSecretPassword123!")
         val parts = stored.split('$')
         assertEquals(listOf("pbkdf2-sha256", "600000"), parts.take(2))
@@ -66,7 +67,7 @@ class AdminAuthServiceTest {
 
     @Test
     fun legacyHashStillVerifiesAndIsUpgradedOnTheNextSuccessfulLogin() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val svc = service(db)
         val secret = withAdmin(svc)
         // Re-store the password in the legacy `salt:hash` form (100 000 iterations).
@@ -181,15 +182,15 @@ class AdminAuthServiceTest {
     @Test
     fun setupNeverReopensAfterARestart() {
         val dir = Files.createTempDirectory("flash-admin-setup")
-        val url = "jdbc:sqlite:${dir.resolve("admin.db")}"
+        val url = "${dir.resolve("admin.db")}"
         val tokenFile = dir.resolve("setup-token.txt")
-        val first = service(ServerDatabase(url), tokenFile = tokenFile)
+        val first = service(PostgresTestDatabase.forKey(url), tokenFile = tokenFile)
         assertTrue(Files.exists(tokenFile), "the token lives in a file, not on the console")
         assertEquals(first.getActiveSetupTokenForTesting(), Files.readString(tokenFile).trim())
         withAdmin(first)
         assertFalse(Files.exists(tokenFile), "the token file is removed once it is used")
 
-        val restarted = service(ServerDatabase(url), tokenFile = tokenFile)
+        val restarted = service(PostgresTestDatabase.forKey(url), tokenFile = tokenFile)
         assertTrue(restarted.hasAdmins())
         assertNull(restarted.getActiveSetupTokenForTesting())
         assertFalse(restarted.isSetupOpen())
@@ -201,9 +202,9 @@ class AdminAuthServiceTest {
     fun setupTokenFileIsOwnerOnlyAndSurvivesARestartBeforeSetup() {
         val dir = Files.createTempDirectory("flash-admin-token")
         val tokenFile = dir.resolve("setup-token.txt")
-        val url = "jdbc:sqlite:${dir.resolve("admin.db")}"
-        val a = service(ServerDatabase(url), tokenFile = tokenFile)
-        val b = service(ServerDatabase(url), tokenFile = tokenFile)
+        val url = "${dir.resolve("admin.db")}"
+        val a = service(PostgresTestDatabase.forKey(url), tokenFile = tokenFile)
+        val b = service(PostgresTestDatabase.forKey(url), tokenFile = tokenFile)
         assertEquals(a.getActiveSetupTokenForTesting(), b.getActiveSetupTokenForTesting())
         assertTrue(com.transfer.flash.server.auth.SecureFiles.isOwnerOnly(tokenFile))
     }
@@ -277,11 +278,11 @@ class AdminAuthServiceTest {
     @Test
     fun lockoutsPersistAcrossARestart() {
         val dir = Files.createTempDirectory("flash-admin-lock")
-        val url = "jdbc:sqlite:${dir.resolve("admin.db")}"
-        val first = service(ServerDatabase(url))
+        val url = "${dir.resolve("admin.db")}"
+        val first = service(PostgresTestDatabase.forKey(url))
         withAdmin(first)
         repeat(5) { first.authenticate("admin", "bad-password-1", "123456", "10.2.2.2") }
-        val restarted = service(ServerDatabase(url))
+        val restarted = service(PostgresTestDatabase.forKey(url))
         assertIs<AuthResult.Locked>(restarted.authenticate("admin", "CorrectPassword123!", "123456", "10.2.2.3"))
     }
 
@@ -289,7 +290,7 @@ class AdminAuthServiceTest {
 
     @Test
     fun recoveryCodesAreSingleUseAndStoredHashed() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val svc = service(db)
         withAdmin(svc)
         val codes = svc.generateRecoveryCodes("admin")
@@ -337,7 +338,7 @@ class AdminAuthServiceTest {
 
     @Test
     fun sessionsAreStoredHashedExpireAndAreCappedPerAdministrator() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val svc = service(db)
         withAdmin(svc)
         val s = svc.createSession("admin", "ORG_ADMIN")

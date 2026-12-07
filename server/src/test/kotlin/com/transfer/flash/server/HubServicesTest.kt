@@ -53,6 +53,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** The wired hub: root off the server, awaiting-delegation mode, the gate, enrolment, revocation and hot reload. */
 class HubServicesTest {
@@ -78,7 +79,7 @@ class HubServicesTest {
         )
     }
 
-    private fun build(config: ServerConfig = config()): HubServices = HubServices.build(config).also { built += it }
+    private fun build(config: ServerConfig = config()): HubServices = HubServices.build(PostgresTestDatabase.withDatabase(config)).also { built += it }
 
     /** What an operator does offline: init-root, then issue-delegation for the hub's public key. Returns the root key dir. */
     private fun provision(serial: Long? = null, maxDevices: Int = 50, validDays: Long = 30): KeyTool.IssueResult {
@@ -184,7 +185,7 @@ class HubServicesTest {
     fun aRootKeyFoundOnTheServerRefusesTheStartUnlessItIsTheDevFlag() {
         HubKeyStore(dir.toPath()).loadOrCreateDelegateKey()
         Files.writeString(File(dir, "root-identity.pk8").toPath(), "leftover")
-        val e = assertFailsWith<HubStartupException> { HubServices.build(config()) }
+        val e = assertFailsWith<HubStartupException> { HubServices.build(PostgresTestDatabase.withDatabase(config())) }
         assertTrue(e.message!!.contains("ROOT"), e.message)
     }
 
@@ -192,7 +193,7 @@ class HubServicesTest {
     fun aCorruptDelegateKeyRefusesTheStartAndIsLeftForTheOperator() {
         HubKeyStore(dir.toPath()).loadOrCreateDelegateKey()
         File(dir, "server-identity.pk8").writeText("garbage")
-        assertFailsWith<HubStartupException> { HubServices.build(config()) }
+        assertFailsWith<HubStartupException> { HubServices.build(PostgresTestDatabase.withDatabase(config())) }
         assertEquals("garbage", File(dir, "server-identity.pk8").readText(), "a corrupt key is never regenerated")
     }
 
@@ -224,7 +225,7 @@ class HubServicesTest {
         val original = Files.readAllBytes(key)
         val mailbox = MailboxQueue(hub.database, secrets = SecretBox.loadOrCreate(key))
         assertTrue(mailbox.enqueue(MailboxMessage("origin", "target", "test", "MSG_TEXT", "queued", 1)).isStored)
-        hub.database.withConnection { it.update("DELETE FROM hub_meta WHERE k = 'data-key.verifier.v1'") }
+        hub.database.withTransaction { it.update("DELETE FROM hub_meta WHERE k = 'data-key.verifier.v1'") }
         hub.database.close()
 
         Files.delete(key)
@@ -244,7 +245,7 @@ class HubServicesTest {
         val hub = build()
         val old = com.transfer.flash.server.admin.AdminAuthService(printSetupTokenToConsole = false, db = hub.database)
         val admin = old.breakGlassReset("legacy-admin")
-        hub.database.withConnection { it.update("DELETE FROM hub_meta WHERE k = 'data-key.verifier.v1'") }
+        hub.database.withTransaction { it.update("DELETE FROM hub_meta WHERE k = 'data-key.verifier.v1'") }
         hub.database.close()
         Files.delete(File(dir, "data.key").toPath())
 
@@ -260,7 +261,7 @@ class HubServicesTest {
         assertTrue(File(dir, "root-identity.pk8").exists())
         hub.database.close()
         // The very same data dir without the flag: the leftover root key is now an error.
-        assertFailsWith<HubStartupException> { HubServices.build(config()) }
+        assertFailsWith<HubStartupException> { HubServices.build(PostgresTestDatabase.withDatabase(config())) }
     }
 
     // ------------------------------------------------------------------------------------------ the integrated flow

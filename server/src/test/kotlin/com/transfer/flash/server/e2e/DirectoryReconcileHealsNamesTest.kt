@@ -41,7 +41,7 @@ class DirectoryReconcileHealsNamesTest {
         assertEquals("Test dev-a", hub.services.directory.getDepartmentMember("dev-a")!!.displayName)
 
         // Seed drift in dir_members and an uncleaned legacy name in hub_devices.
-        hub.services.database.withConnection { c ->
+        hub.services.database.withTransaction { c ->
             c.prepareStatement("UPDATE hub_devices SET name = ? WHERE device_id = 'dev-a'").use { st ->
                 st.setString(1, "  Aurora\u0007  Prime  ")
                 st.executeUpdate()

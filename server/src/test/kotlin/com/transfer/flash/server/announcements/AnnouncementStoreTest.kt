@@ -10,6 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class AnnouncementStoreTest {
 
@@ -19,7 +20,7 @@ class AnnouncementStoreTest {
 
     @BeforeTest
     fun setUp() {
-        db = ServerDatabase.inMemory()
+        db = PostgresTestDatabase.fresh()
         store = AnnouncementStore.open(db) { testClockMs }
     }
 

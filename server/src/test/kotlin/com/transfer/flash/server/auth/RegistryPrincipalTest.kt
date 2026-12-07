@@ -13,6 +13,7 @@ import java.security.KeyPair
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** SRVHUB-04 (DEV-01, ADR-222): the certificate authenticates a device, the registry decides its role and department. */
 class RegistryPrincipalTest {
@@ -20,7 +21,7 @@ class RegistryPrincipalTest {
     private val now = System.currentTimeMillis()
     private val root = FlashCrypto.generateEcKeyPair()
     private val delegate = FlashCrypto.generateEcKeyPair()
-    private val store = IdentityStore.inMemory()
+    private val store = IdentityStore.open(PostgresTestDatabase.fresh())
 
     private val delegation = DelegationCert.issue(
         rootPrivateKey = root.private,

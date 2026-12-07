@@ -32,13 +32,16 @@ internal fun loadHubDataKey(database: ServerDatabase, keyFile: Path): SecretBox 
 
         // Older databases have no verifier. Probe existing ciphertext before accepting any key. Pre-sealing schemas
         // may have neither an admin table nor the mailbox marker column, and can start with a fresh key.
-        val seeds = if (conn.scalarLong("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'admin_users'") > 0) {
+        val seeds = if (conn.scalarLong("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'admin_users'") > 0) {
             conn.query(
-                "SELECT username, totp_secret FROM admin_users WHERE totp_secret GLOB ? LIMIT ?",
-                "${SecretBox.PREFIX}*", LEGACY_SAMPLES,
+                "SELECT username, totp_secret FROM admin_users WHERE starts_with(totp_secret, ?) LIMIT ?",
+                SecretBox.PREFIX, LEGACY_SAMPLES,
             ) { rs -> totpSecretContext(rs.getString(1)) to rs.getString(2) }
         } else emptyList()
-        val payloads = if (conn.scalarLong("SELECT COUNT(*) FROM pragma_table_info('mailbox_envelopes') WHERE name = 'sealed'") > 0) {
+        val payloads = if (conn.scalarLong(
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() " +
+                    "AND table_name = 'mailbox_envelopes' AND column_name = 'sealed'",
+            ) > 0) {
             conn.query(
                 "SELECT origin_device_id, target_device_id, msg_id, payload FROM mailbox_envelopes WHERE sealed = 1 LIMIT ?",
                 LEGACY_SAMPLES,

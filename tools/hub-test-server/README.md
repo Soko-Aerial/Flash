@@ -42,13 +42,40 @@ the app and publishes `/.well-known/assetlinks.json`. Build the APK with the cur
 hostname as `-PflashInviteLinkHost=<hostname>` for both invite routes. Recreate only the Hub service
 to keep the tunnel hostname. See [Flash invite links](../../docs/deploy/INVITE-LINKS.md).
 
+## Moving to PostgreSQL (2.4, M1, ADR-394) — one time
+
+> **`deploy.ps1` does not do this.** It only swaps `app/`. A 2.4 build started with the old compose file refuses to start
+> (`FLASH_DB_URL is not set`), and `deploy.ps1` then reports the hub unhealthy. Do the steps below once, by hand, before
+> the first 2.4 deploy. Rollback is the old compose file, `app.prev` and the untouched `data/flash-hub.db`.
+
+1. Back up first: `cp -a docker-compose.yml docker-compose.yml.pre-m1`, `sudo cp -a data data.pre-m1`, and keep the
+   current `app/` as `app.pre-m1`. Write the three paths in `logs/handoff.md`.
+2. Copy the new `docker-compose.yml` and `up.sh` from the repo. Create the password files
+   (the first block of `up.sh`), then `docker compose up -d postgres` and wait for `healthy`.
+3. Stop the hub (`docker compose stop hub`) and bring the SQLite file up to date: the running 2.3.x hub already did.
+4. Upload the 2.4 build to `app.new`. Import with the new build, from a one-off container on the compose network:
+
+   ```text
+   docker compose run --rm --no-deps -v "$PWD/app.new:/app:ro" --entrypoint java hub \
+     -cp '/app/lib/*' com.transfer.flash.server.MainKt migrate-from-sqlite \
+     --sqlite /data/flash-hub.db --db-url jdbc:postgresql://postgres:5432/flash \
+     --db-user flash --db-password-file /run/flash/db.password
+   ```
+
+   It prints one line per table (source rows, target rows) and exits 0 only when every count matches. It never
+   writes to `flash-hub.db`.
+5. `mv app app.pre-m1 && mv app.new app`, then `docker compose up -d --force-recreate hub`. Check `/health`, sign in
+   to the console, and check that an enrolled phone reconnects without re-enrolling (PGSQL-01/02).
+
 ## What lives where
 
 | Path | What |
 |---|---|
 | `docker-compose.yml` | the hub + the Cloudflare quick tunnel, own project `flash-hub` |
 | `app/` | the hub distribution (`:server:installDist`), built on the developer PC |
-| `data/` | hub state: SQLite database, delegate key, `data.key`, delegation |
+| `data/` | hub keys: delegate key, `data.key`, delegation, sealed file chunks (and, before 2.4, the SQLite database `flash-hub.db`) |
+| `pgdata/` | since 2.4: the PostgreSQL data directory of the `postgres` service |
+| `secrets/` | since 2.4: the database password, one owner-only copy per container (created by `up.sh`) |
 | `.env` | setup token, hub name, the live tunnel URL |
 
 ## Isolation from the other apps on this host

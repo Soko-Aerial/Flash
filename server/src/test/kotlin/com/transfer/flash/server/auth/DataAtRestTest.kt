@@ -1,5 +1,8 @@
 package com.transfer.flash.server.auth
 
+import com.transfer.flash.server.DB_PASSWORD_ENV
+import com.transfer.flash.server.HubStartupException
+import com.transfer.flash.server.readDbPassword
 import com.transfer.flash.server.admin.AdminAuthService
 import com.transfer.flash.server.storage.ServerDatabase
 import com.transfer.flash.server.storage.update
@@ -12,6 +15,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** REV-03: what lives on disk. The database is private to the hub's account and the authenticator seeds are sealed. */
 class DataAtRestTest {
@@ -27,29 +31,29 @@ class DataAtRestTest {
 
     private fun tempDir(): File = Files.createTempDirectory("flash-rest").toFile().also { dirs += it }
 
-    private fun openDb(dir: File): ServerDatabase = ServerDatabase("jdbc:sqlite:${File(dir, "flash-hub.db").path.replace('\\', '/')}", 2).also { dbs += it }
+    private fun openDb(dir: File): ServerDatabase = PostgresTestDatabase.forKey("${File(dir, "flash-hub.db").path.replace('\\', '/')}", 2).also { dbs += it }
 
+    // M1 (ADR-394): the rows live in PostgreSQL, whose data directory the operator's database owns, so the 2.3.x checks
+    // on flash-hub.db and its -wal/-shm files are gone. The hub's own secret for the database is the password file.
     @Test
-    fun theDatabaseAndItsSideFilesAreNeverReadableByOtherAccounts() {
+    fun theDatabasePasswordFileIsTightenedToTheHubAccountAtStartup() {
         val dir = tempDir()
-        val db = openDb(dir)
-        // Force the -wal / -shm files into existence.
-        AdminAuthService(printSetupTokenToConsole = false, db = db, passwordIterations = 1000).let { it.beginSetup(it.getActiveSetupTokenForTesting()!!) }
-        val files = listOf("flash-hub.db", "flash-hub.db-wal", "flash-hub.db-shm").map { File(dir, it).toPath() }.filter { Files.exists(it) }
-        assertTrue(files.isNotEmpty())
-        for (f in files) assertTrue(SecureFiles.isPrivateToHubAccount(f), "${f.fileName} must be private to the hub account")
-        assertTrue(SecureFiles.isPrivateToHubAccount(dir.toPath()), "the data directory too")
+        val file = File(dir, "db.password")
+        file.writeText("s3cret-db-password\n")
+        val posix = Files.getFileAttributeView(file.toPath(), java.nio.file.attribute.PosixFileAttributeView::class.java)
+        posix?.setPermissions(java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"))
+        assertEquals("s3cret-db-password", readDbPassword(file.path, emptyMap()))
+        assertTrue(SecureFiles.isOwnerOnly(file.toPath()), "the password file must be private to the hub account")
     }
 
     @Test
-    fun anExistingWorldReadableDatabaseIsTightenedAtOpen() {
+    fun aMissingOrEmptyPasswordFileRefusesToStartAndTheEnvironmentIsTheFallback() {
         val dir = tempDir()
-        val file = File(dir, "flash-hub.db")
-        file.writeBytes(ByteArray(0))
-        val posix = Files.getFileAttributeView(file.toPath(), java.nio.file.attribute.PosixFileAttributeView::class.java)
-        posix?.setPermissions(java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"))
-        openDb(dir)
-        assertTrue(SecureFiles.isPrivateToHubAccount(file.toPath()))
+        assertFailsWith<HubStartupException> { readDbPassword(File(dir, "absent").path, emptyMap()) }
+        val empty = File(dir, "empty").also { it.writeText("  \n") }
+        assertFailsWith<HubStartupException> { readDbPassword(empty.path, emptyMap()) }
+        assertFailsWith<HubStartupException> { readDbPassword(null, emptyMap()) }
+        assertEquals("from-env", readDbPassword(null, mapOf(DB_PASSWORD_ENV to "from-env")))
     }
 
     @Test

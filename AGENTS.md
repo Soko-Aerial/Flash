@@ -925,6 +925,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-07 — Stream M Phase M1 built on `feature/master-server`: the hub server runs on PostgreSQL (ADR-394), host-verified, NOT on the test server.** `:server:test` 800 tests, 0 failures, 0 skipped (6 min 56 s). Before any test-hub deploy, follow `tools/hub-test-server/README.md` "Moving to PostgreSQL" (a 2.4 build refuses to start without `FLASH_DB_URL`). Report: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5.9; owed: `PGSQL-01..04`.
+
 **2026-12-07 — Master roadmap planned (docs only, nothing built).** Start at `docs/plans/FLASH-MASTER-ROADMAP.md`. It orders three streams:
 - E: encode once on Android, `ENCODE-ONCE-PLAN.md`.
 - M: a Postgres master server with an organisation list, join requests and a simple tenant console, `MASTER-MULTITENANT-PLAN.md`.

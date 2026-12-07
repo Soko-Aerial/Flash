@@ -32,6 +32,7 @@ internal const val ROOT_PASSPHRASE_ENV = "FLASH_ROOT_PASSPHRASE"
  * - `keytool init-root | issue-delegation | revoke | rotate`: the OFFLINE root key tool (run it on another machine).
  * - `healthcheck`: probe this hub's own `/health` on loopback (the Docker HEALTHCHECK); exit 0 when it answers 200.
  * - `admin-recovery --username <name>`: break-glass reset of an admin (prints a new password and authenticator secret once).
+ * - `migrate-from-sqlite --sqlite <file> --db-url <url> --db-user <u> --db-password-file <f>`: imports a 2.3.x hub file (§5.7).
  */
 fun main(args: Array<String>) {
     val code = runMainCommand(args)
@@ -50,6 +51,7 @@ internal fun runMainCommand(args: Array<String>): Int {
             "keytool" -> runKeyTool(rest.toList())
             "healthcheck" -> healthcheck(rest)
             "admin-recovery" -> adminRecovery(rest)
+            "migrate-from-sqlite" -> migrateFromSqlite(rest)
             "help", "--help", "-h" -> usage(0)
             else -> usage(2)
         }
@@ -75,6 +77,8 @@ private fun usage(code: Int): Int {
           keytool rotate
           healthcheck                    probe /health on loopback (exit 0 = healthy)
           admin-recovery --username NAME break-glass admin reset (console only)
+          migrate-from-sqlite --sqlite FILE --db-url URL --db-user USER --db-password-file FILE
+                                         copy a 2.3.x flash-hub.db into an empty PostgreSQL database
     """.trimIndent()
     (if (code == 0) System.out else System.err).println(text)
     return code
@@ -168,7 +172,7 @@ internal fun adminRecovery(args: Array<String>): Int {
     }
     val dataDir = File(config.dataDir)
     val delegate = HubKeyStore(dataDir.toPath()).loadOrCreateDelegateKey()
-    ServerDatabase("jdbc:sqlite:${File(dataDir, "flash-hub.db").absolutePath}").use { db ->
+    openHubDatabase(config).use { db ->
         IdentityStore.open(db)
         val dataSecrets = loadHubDataKey(db, File(dataDir, "data.key").toPath())
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, secrets = dataSecrets)
@@ -183,4 +187,43 @@ internal fun adminRecovery(args: Array<String>): Int {
         println("All sessions of this admin were ended. Change the password after signing in.")
     }
     return 0
+}
+
+/**
+ * `migrate-from-sqlite` (MASTER-MULTITENANT-PLAN §5.7): copies a 2.3.x `flash-hub.db` into an EMPTY PostgreSQL database.
+ * The database settings may also come from FLASH_DB_URL / FLASH_DB_USER / FLASH_DB_PASSWORD_FILE (or FLASH_DB_PASSWORD).
+ * Exit 0 on success, 1 when it refuses or fails (nothing is written then), 2 on a usage error.
+ */
+internal fun migrateFromSqlite(args: Array<String>, env: Map<String, String> = System.getenv()): Int {
+    fun opt(name: String, envName: String? = null): String? {
+        val i = args.indexOf("--$name")
+        val fromArgs = args.firstOrNull { it.startsWith("--$name=") }?.substringAfter('=') ?: args.getOrNull(i + 1)?.takeIf { i >= 0 }
+        return fromArgs ?: envName?.let { env[it] }?.takeIf { it.isNotBlank() }
+    }
+    val sqlite = opt("sqlite") ?: run {
+        System.err.println("migrate-from-sqlite needs --sqlite <path to flash-hub.db>")
+        return 2
+    }
+    val url = opt("db-url", "FLASH_DB_URL")
+    if (url == null || !url.startsWith("jdbc:postgresql:")) {
+        System.err.println("migrate-from-sqlite needs --db-url jdbc:postgresql://<host>:5432/<db> (or FLASH_DB_URL)")
+        return 2
+    }
+    val user = opt("db-user", "FLASH_DB_USER") ?: run {
+        System.err.println("migrate-from-sqlite needs --db-user <role> (or FLASH_DB_USER)")
+        return 2
+    }
+    val password = readDbPassword(opt("db-password-file", "FLASH_DB_PASSWORD_FILE"), env)
+    return try {
+        SqliteImport.openSource(File(sqlite).toPath()).use { source ->
+            java.sql.DriverManager.getConnection(url, user, password).use { target ->
+                println("Importing $sqlite into PostgreSQL ${ServerDatabase.describe(url)} ...")
+                SqliteImport.import(source, target)
+            }
+        }
+        0
+    } catch (e: SqliteImportException) {
+        System.err.println("FLASH HUB: ${e.message}")
+        1
+    }
 }

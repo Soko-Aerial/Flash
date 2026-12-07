@@ -223,7 +223,7 @@ class HubServices private constructor(
                 throw HubStartupException("Refusing to start: the hub key files in $dataDir are unusable (${e.message}). Restore them from backup; they are never regenerated over an existing file.", e)
             }
 
-            val db = database ?: ServerDatabase("jdbc:sqlite:${File(dataDir, "flash-hub.db").absolutePath}")
+            val db = database ?: openHubDatabase(config)
             val identities = IdentityStore.open(db)
             val dataSecrets = try {
                 loadHubDataKey(db, File(dataDir, "data.key").toPath())

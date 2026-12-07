@@ -1,5 +1,14 @@
 # Current Handoff
 
+> **2026-12-07 (latest) — Phase M1 built on `feature/master-server`: the hub server runs on PostgreSQL. Host-verified, NOT on the test server.**
+> - `:server:test`: 800 tests, 0 failures, 0 skipped, 6 min 56 s (embedded PostgreSQL 18.7).
+> - New: `FLASH_DB_URL` / `FLASH_DB_USER` / `FLASH_DB_PASSWORD_FILE`, and `server migrate-from-sqlite`.
+> - Both compose files gained a `postgres:18-alpine` service.
+> - **Do not `deploy.ps1` this build onto the test hub before the one-time move** in `tools/hub-test-server/README.md`
+>   "Moving to PostgreSQL". The old compose file has no database, so the hub would refuse to start.
+> - Report: MASTER-MULTITENANT-PLAN §5.9.
+> - Next: the test-server move with the owner (backup first), then PGSQL-01..04.
+
 > **2026-12-07 (latest) — Phase M0 done on `feature/master-server` (docs only).** `docs/plans/master/M0-INVENTORY.md` lists 438 SQL statements with Postgres rewrites, the one colliding singleton, the relay check (no STOP), 113 URL builders and the package import graph (`server-import-graph.py`). 21 plan changes and ADR-394/395 amendments came out of it (inventory §0.2). Next: M1, Postgres in standalone mode, explain-back first. E0 still needs a phone session.
 
 > **2026-12-07 (latest) — Plans reviewed and fixed on `feature/master-server` (docs only).** An independent reviewer checked the E/M/C plans against the code; its 60 findings (2 blockers: advisory lock on every write; fixed tenant ports) are applied to the plans, ADR-393/395/397/398 are amended, and each plan ends with a "Plan review 2026-12-07" note. Work continues on branch `feature/master-server` (worktree `Flash.worktrees/master-server`). Next: M0 inventories (no device); E0 needs a phone session.

@@ -53,6 +53,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class AdminDeviceRenameDirectoryTest {
 
@@ -65,7 +66,7 @@ class AdminDeviceRenameDirectoryTest {
         var now = System.currentTimeMillis()
         val rootKey = FlashCrypto.generateEcKeyPair()
         val serverKey = FlashCrypto.generateEcKeyPair()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val delegation = DelegationCert.issue(
             rootPrivateKey = rootKey.private,
             rootPublicKey = rootKey.toBase64Spki(),

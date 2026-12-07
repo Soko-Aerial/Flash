@@ -10257,10 +10257,10 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 
 | ID | Phase | Check | Pass |
 |---|---|---|---|
-| PGSQL-01 | M1 | Standalone hub on Postgres via Docker compose on the test server | Health OK; enrol, chat relay, announcements and files work |
-| PGSQL-02 | M1 | `migrate-from-sqlite` on a copy of the test Hub's `flash-hub.db` | Row counts match per table; enrolled devices reconnect without re-enrolling |
-| PGSQL-03 | M1 | Announcement search on Postgres | Prefix and multi-word search find the same items as before |
-| PGSQL-04 | M1 | `pg_dump -Fc` backup and restore onto a fresh database | The hub starts on the restored database with the same devices |
+| PGSQL-01 | M1 | Standalone hub on Postgres via Docker compose on the test server (steps: `tools/hub-test-server/README.md` "Moving to PostgreSQL") | Health OK; enrol, chat relay, announcements and files work. Status: TODO (code built 2026-12-07, host gate 800/0) |
+| PGSQL-02 | M1 | `migrate-from-sqlite` on a copy of the test Hub's `flash-hub.db` | Row counts match per table (the command prints them, exit 0); enrolled devices reconnect without re-enrolling; record the run time. Status: TODO |
+| PGSQL-03 | M1 | Announcement search on Postgres, in the app | Prefix and multi-word search find the same items as before; "cafe" finds "café"; a host name part ("org") finds "example.org". Status: TODO |
+| PGSQL-04 | M1 | `pg_dump -Fc` backup and restore onto a fresh database | The hub starts on the restored database with the same devices. Status: TODO |
 | MTEN-01 | M2 | Standalone hub at `/` after M2 | Every existing invite and App Link still opens Flash |
 | MTEN-02 | M2 | Hub at `/o/acme` behind a test proxy | Enrol, relay and console work; the console's API calls use `/o/acme/console/api/v1` |
 | MTEN-03 | M2 | An enrol invite for the `/o/acme` hub on Android: the link is `https://<master>/invite/enroll#...` (root path; the slug is inside the fragment's `server=` URL, MASTER-MULTITENANT-PLAN §6.2) | Opens Flash, not the browser (after App Links verification), and enrols into `/o/acme` |

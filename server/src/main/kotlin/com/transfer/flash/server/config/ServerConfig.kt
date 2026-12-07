@@ -81,6 +81,14 @@ public data class ServerConfig(
     val allowPersonalHubLink: Boolean = true,
     /** Group E2EE policy: `E2EE_REQUIRED` (default) or `HUB_INSPECTABLE`. */
     val groupE2eeMode: String = DEFAULT_GROUP_E2EE_MODE,
+    /** The hub database, `jdbc:postgresql://<host>:5432/<db>` (`FLASH_DB_URL`, required to start; M1, ADR-394). */
+    val dbUrl: String? = null,
+    /** The database role (`FLASH_DB_USER`, required to start). */
+    val dbUser: String? = null,
+    /** A file holding the database password (`FLASH_DB_PASSWORD_FILE`). The password itself is never kept in this class. */
+    val dbPasswordFile: String? = null,
+    /** Hikari maximum pool size (`FLASH_DB_POOL_SIZE`, default 10). */
+    val dbPoolSize: Int = DEFAULT_DB_POOL_SIZE,
 ) {
 
     init {
@@ -94,6 +102,7 @@ public data class ServerConfig(
             }
         }
         require(port in 1..65535) { "port must be between 1 and 65535, was: $port" }
+        require(dbPoolSize in 1..MAX_DB_POOL_SIZE) { "dbPoolSize must be between 1 and $MAX_DB_POOL_SIZE, was: $dbPoolSize" }
         require(adminPort in 1..65535) { "adminPort must be between 1 and 65535, was: $adminPort" }
         require(host.isNotBlank()) { "host must not be blank" }
         require(adminHost.isNotBlank()) { "adminHost must not be blank" }
@@ -175,6 +184,8 @@ public data class ServerConfig(
         public const val DEFAULT_CALL_ICE_TTL_SECONDS: Long = 3600L
         public const val DEFAULT_CALL_MEDIA_POLICY: String = "DIRECT_PREFERRED_RELAY_FALLBACK"
         public const val DEFAULT_GROUP_E2EE_MODE: String = com.transfer.flash.core.hubprotocol.HubContract.GROUP_E2EE_REQUIRED
+        public const val DEFAULT_DB_POOL_SIZE: Int = 10
+        public const val MAX_DB_POOL_SIZE: Int = 200
         public val GROUP_E2EE_MODES: List<String> = listOf(
             com.transfer.flash.core.hubprotocol.HubContract.GROUP_E2EE_REQUIRED,
             com.transfer.flash.core.hubprotocol.HubContract.GROUP_E2EE_HUB_INSPECTABLE,
@@ -273,6 +284,10 @@ public data class ServerConfig(
                 callMediaPolicy = text("call-media-policy", "callMediaPolicy", envName = "FLASH_CALL_MEDIA_POLICY")?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: DEFAULT_CALL_MEDIA_POLICY,
                 allowPersonalHubLink = text("allow-personal-hub-link", "allowPersonalHubLink", envName = "FLASH_ALLOW_PERSONAL_HUB_LINK")?.let { !it.equals("false", ignoreCase = true) } ?: true,
                 groupE2eeMode = text("group-e2ee-mode", "groupE2eeMode", envName = "FLASH_GROUP_E2EE_MODE")?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: DEFAULT_GROUP_E2EE_MODE,
+                dbUrl = text("db-url", "dbUrl", envName = "FLASH_DB_URL")?.trim(),
+                dbUser = text("db-user", "dbUser", envName = "FLASH_DB_USER")?.trim(),
+                dbPasswordFile = text("db-password-file", "dbPasswordFile", envName = "FLASH_DB_PASSWORD_FILE")?.trim(),
+                dbPoolSize = int("db-pool-size", "dbPoolSize", envName = "FLASH_DB_POOL_SIZE", default = DEFAULT_DB_POOL_SIZE),
             )
         }
 

@@ -37,6 +37,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * Phase 4A (A4A.2 + migration + edge cases): permission, auditing, DTO exposure, and schema migration 6 for
@@ -51,7 +52,7 @@ class DepartmentExternalContactRoutesTest {
 
     private inner class Realm {
         var now: Long = System.currentTimeMillis()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, clock = { now }, passwordIterations = 1000)
         val audit = AuditLogger(db, clock = { now })
         val directory = OrganizationDirectory.open(db)
@@ -195,7 +196,7 @@ class DepartmentExternalContactRoutesTest {
 
     @Test
     fun directorySetDepartmentExternalContactEnforcesDeptAdminScope() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         dir.createDepartment("dept-a", "Alpha", listOf("dev-head-a"), hidden = true, externalContact = false, DirectoryActor.CONSOLE)
         dir.createDepartment("dept-b", "Beta", listOf("dev-head-b"), hidden = true, externalContact = false, DirectoryActor.CONSOLE)
@@ -214,24 +215,20 @@ class DepartmentExternalContactRoutesTest {
     }
 
     @Test
-    fun migration6AddsExternalContactDefaultFalseAndPersistsAcrossReopen() {
-        val db = ServerDatabase.inMemory()
-        Migrator(db).apply {
-            register(OrganizationDirectory.COMPONENT, OrganizationDirectory.MIGRATIONS.take(5))
-            migrate()
-        }
-        assertEquals(5, Migrator(db).currentVersion(OrganizationDirectory.COMPONENT))
-        db.withConnection { conn ->
-            conn.createStatement().use { st ->
-                st.execute("INSERT INTO dir_departments(id, name, admin_ids, hidden, version) VALUES('dept-old', 'Legacy', '', 1, 1)")
-            }
-        }
-
+    fun baselineDefaultsExternalContactToFalseAndPersistsAcrossReopen() {
+        // The SQLite-era step 6 (ADD COLUMN external_contact) is part of the M1 Postgres baseline (ADR-394): a row
+        // written without the column (as an imported 2.3.x row that predates it would be) still reads as false.
+        val db = PostgresTestDatabase.fresh()
         Migrator(db).apply {
             register(OrganizationDirectory.COMPONENT, OrganizationDirectory.MIGRATIONS)
             migrate()
         }
-        assertEquals(6, Migrator(db).currentVersion(OrganizationDirectory.COMPONENT))
+        assertEquals(1, Migrator(db).currentVersion(OrganizationDirectory.COMPONENT))
+        db.withTransaction { conn ->
+            conn.createStatement().use { st ->
+                st.execute("INSERT INTO dir_departments(id, name, admin_ids, hidden, version) VALUES('dept-old', 'Legacy', '', 1, 1)")
+            }
+        }
 
         val reopened = OrganizationDirectory.open(db)
         assertEquals(false, reopened.getDepartment("dept-old")?.externalContact)

@@ -11,6 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** SEC-17: the audit log is persisted, hash-chained, signed and bounded. */
 class AuditLoggerTest {
@@ -24,7 +25,7 @@ class AuditLoggerTest {
 
     @Test
     fun entriesAreChainedAndATamperedRecordIsDetected() {
-        val logger = AuditLogger(clock = { now })
+        val logger = AuditLogger(clock = { now }, db = PostgresTestDatabase.fresh())
         val e1 = logger.log("admin1", "CREATE_DEPARTMENT", "dept-infantry")
         assertEquals(0L, e1.index)
         assertEquals(AuditLogger.GENESIS_HASH, e1.prevHash)
@@ -42,20 +43,20 @@ class AuditLoggerTest {
 
     @Test
     fun aSeparatorInsideAFieldCanNotBeMovedAcrossAFieldBoundary() {
-        val a = AuditLogger(clock = { now }).log("a|b", "c", "d")
-        val b = AuditLogger(clock = { now }).log("a", "b|c", "d")
+        val a = AuditLogger(clock = { now }, db = PostgresTestDatabase.fresh()).log("a|b", "c", "d")
+        val b = AuditLogger(clock = { now }, db = PostgresTestDatabase.fresh()).log("a", "b|c", "d")
         assertTrue(a.hash != b.hash, "the old `|`-joined form hashed both to the same value")
     }
 
     @Test
     fun recordsWrittenBeforeTheLengthPrefixedHashStillVerifyAndNewOnesChainOntoThem() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val logger = AuditLogger(db, clock = { now })
         // A version-1 record exactly as an older hub wrote it.
         val prev = AuditLogger.GENESIS_HASH
         val legacy = java.security.MessageDigest.getInstance("SHA-256")
             .digest("$prev|$now|admin|old.action|old details".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-        db.withConnection { conn ->
+        db.withTransaction { conn ->
             conn.prepareStatement("INSERT INTO admin_audit(idx, ts, actor, action, details, prev_hash, hash, sig, chain_ver) VALUES(0,?,?,?,?,?,?,NULL,1)").use { st ->
                 st.setLong(1, now); st.setString(2, "admin"); st.setString(3, "old.action"); st.setString(4, "old details"); st.setString(5, prev); st.setString(6, legacy)
                 st.executeUpdate()
@@ -71,11 +72,11 @@ class AuditLoggerTest {
     @Test
     fun theLogSurvivesARestartAndKeepsChaining() {
         val dir = Files.createTempDirectory("flash-audit")
-        val url = "jdbc:sqlite:${dir.resolve("audit.db")}"
-        val a = AuditLogger(ServerDatabase(url), clock = { now })
+        val url = "${dir.resolve("audit.db")}"
+        val a = AuditLogger(PostgresTestDatabase.forKey(url), clock = { now })
         a.log("x", "one", "1")
         val second = a.log("x", "two", "2")
-        val b = AuditLogger(ServerDatabase(url), clock = { now })
+        val b = AuditLogger(PostgresTestDatabase.forKey(url), clock = { now })
         assertEquals(2, b.size())
         val third = b.log("x", "three", "3")
         assertEquals(second.hash, third.prevHash)
@@ -85,7 +86,7 @@ class AuditLoggerTest {
     @Test
     fun everyRecordIsSignedAndAForeignKeyDoesNotVerifyTheLog() {
         val s = signer()
-        val logger = AuditLogger(signer = s, clock = { now })
+        val logger = AuditLogger(signer = s, clock = { now }, db = PostgresTestDatabase.fresh())
         repeat(3) { logger.log("a", "act$it", "d") }
         assertTrue(logger.getEntries().all { it.signature != null })
         assertTrue(logger.verifyChain(s.publicKey).ok)
@@ -97,7 +98,7 @@ class AuditLoggerTest {
     @Test
     fun anAttackerWhoRewritesTheChainWithoutTheKeyIsCaughtBySignatures() {
         val s = signer()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val logger = AuditLogger(db, s, clock = { now })
         logger.log("a", "one", "d1")
         logger.log("a", "two", "d2")
@@ -105,7 +106,7 @@ class AuditLoggerTest {
         val e0 = logger.getEntry(0)!!
         val forgedHash = java.security.MessageDigest.getInstance("SHA-256")
             .digest("${e0.hash}|$now|a|two|forged".toByteArray()).toHex()
-        db.withConnection { c ->
+        db.withTransaction { c ->
             c.prepareStatement("UPDATE admin_audit SET details = 'forged', hash = ?, sig = NULL WHERE idx = 1").use { it.setString(1, forgedHash); it.executeUpdate() }
         }
         assertFalse(logger.verifyChain().ok)
@@ -114,7 +115,7 @@ class AuditLoggerTest {
     @Test
     fun truncatingTheTailIsDetectedThroughASignedAnchor() {
         val s = signer()
-        val logger = AuditLogger(ServerDatabase.inMemory(), s, clock = { now }, anchorEvery = 4)
+        val logger = AuditLogger(PostgresTestDatabase.fresh(), s, clock = { now }, anchorEvery = 4)
         repeat(8) { logger.log("a", "act", "$it") }
         assertTrue(logger.verifyChain().ok)
         assertEquals(2, logger.anchors().size)
@@ -126,7 +127,7 @@ class AuditLoggerTest {
 
     @Test
     fun csvExportNeutralisesSpreadsheetFormulas() {
-        val logger = AuditLogger(clock = { now })
+        val logger = AuditLogger(clock = { now }, db = PostgresTestDatabase.fresh())
         logger.log("=cmd|' /C calc'!A0", "+SUM(1)", "-2+3\twith \"quotes\", and commas")
         val csv = logger.exportCsv()
         val row = csv.lines()[1]
@@ -139,7 +140,7 @@ class AuditLoggerTest {
 
     @Test
     fun controlCharactersAreFlattenedAndDetailsAreBounded() {
-        val logger = AuditLogger(clock = { now })
+        val logger = AuditLogger(clock = { now }, db = PostgresTestDatabase.fresh())
         val e = logger.log("a\nb", "x\r\ny", "z".repeat(10_000))
         assertFalse(e.actor.contains('\n'))
         assertFalse(e.action.contains('\r'))
@@ -148,7 +149,7 @@ class AuditLoggerTest {
 
     @Test
     fun unauthenticatedEventsAreBudgetedAndSummarised() {
-        val logger = AuditLogger(clock = { now }, unauthenticatedBudgetPerMinute = 3)
+        val logger = AuditLogger(clock = { now }, unauthenticatedBudgetPerMinute = 3, db = PostgresTestDatabase.fresh())
         val admitted = (1..10).count { logger.logUnauthenticated("anon", "login.failed", "n$it") != null }
         assertEquals(3, admitted)
         assertEquals(3, logger.size())
@@ -164,7 +165,7 @@ class AuditLoggerTest {
 
     @Test
     fun filtersMatchActorActionPrefixTimeAndText() {
-        val logger = AuditLogger(clock = { now })
+        val logger = AuditLogger(clock = { now }, db = PostgresTestDatabase.fresh())
         logger.log("alice", "device.revoke", "dev-1")
         now += 1000
         logger.log("bob", "invite.create", "100%_sure")

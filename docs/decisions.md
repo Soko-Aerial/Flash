@@ -9212,7 +9212,9 @@ E3 measurements show less than a 15 % CPU saving (corrected 2026-12-07 from 25 %
 ## ADR-394 — PostgreSQL is the only hub server database (Stream M, 2026-12-07)
 
 ### Status
-ACCEPTED in direction by the owner (D-3). Nothing built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5 (M1).
+ACCEPTED (owner D-3). **Built in M1 on 2026-12-07, host-verified, not yet on the test server.** `:server:test` on embedded
+PostgreSQL 18.7: 91 suites, 800 tests, 0 failures, 0 skipped, `BUILD SUCCESSFUL in 6m 56s` (SQLite baseline: 783 tests,
+162 s). Report: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5.9. Test-server checks PGSQL-01..04 are owed (D-16).
 
 ### Context
 The hub uses one SQLite file through raw JDBC and `BEGIN IMMEDIATE`. The master server needs a master database and one database per
@@ -9241,6 +9243,18 @@ organisation, with backups, roles and concurrent writers.
   (including `mailbox_group_authorization`, which the plan had missed) plus `legacy`. New mapping rows: triggers, `GLOB`,
   `CAST AS INTEGER`, `SUM` over BIGINT, `COLLATE "C"` for paging order, column probes deleted.
 - **Search keeps today's behaviour:** a query that is empty after cleaning returns an empty result, not a fallback match.
+
+### Amendment 2026-12-07 (M1 build)
+- **Search keeps FTS5's folding.** The generated `search` column is `to_tsvector('simple', flash_search_fold(title || ' ' || body))`.
+  The IMMUTABLE SQL function applies NFD, strips U+0300..U+036F and turns ASCII punctuation into spaces, so "cafe" finds
+  "café" and "org" finds "example.org", as `unicode61` did. The query is folded the same way in Kotlin. No extension is
+  needed, but the database must be UTF8.
+- **`COLLATE "C"` at the text sort sites** (M0 S-X1), not on the columns.
+- **Tests use one schema per test** (`currentSchema=`) on one database per test JVM, not one database per test:
+  `CREATE DATABASE` cost about 3.4 s per test on Windows.
+- **Mutation check:** with `pg_advisory_xact_lock_shared` in place of the exclusive lock, the serialisation, pin-limit,
+  request-id, file-quota and mailbox-quota tests fail. The two quota tests needed repeating rounds (and a warmed pool) to
+  catch it.
 
 ### Revisit when
 M1 shows the advisory lock is a throughput bottleneck (measure it in M8).

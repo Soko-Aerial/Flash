@@ -12,6 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** ADR-130 (FO-15a): queued message payloads are AES-256-GCM ciphertext in the database file when the hub has a data key. */
 class SealedMailboxPayloadTest {
@@ -30,7 +31,7 @@ class SealedMailboxPayloadTest {
     private fun keyOf(seed: Int) = SecretBox.ofKey(ByteArray(32) { (it + seed).toByte() })
 
     private fun fileDb(dir: Path): ServerDatabase =
-        ServerDatabase("jdbc:sqlite:${dir.resolve("hub.db").toString().replace('\\', '/')}", 2).also { databases.add(it) }
+        PostgresTestDatabase.forKey("${dir.resolve("hub.db").toString().replace('\\', '/')}", 2).also { databases.add(it) }
 
     private fun newDir(): Path = Files.createTempDirectory("flash-sealed-mailbox").also { dirs.add(it) }
 

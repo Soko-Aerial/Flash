@@ -49,6 +49,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * The API additions of the console rewrite (ADR-125): the browser step-up key (enrolment, proof of possession, WebCrypto's IEEE P1363
@@ -66,7 +67,7 @@ class AdminConsoleApiTest {
         var now: Long = System.currentTimeMillis()
         val rootKey = FlashCrypto.generateEcKeyPair()
         val serverKey = FlashCrypto.generateEcKeyPair()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val delegation: DelegationCert = DelegationCert.issue(
             rootPrivateKey = rootKey.private,
             rootPublicKey = rootKey.toBase64Spki(),

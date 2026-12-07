@@ -42,6 +42,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * Plan A1 scope enforcement: DEPH-U03 (org admin unchanged is covered by the
@@ -76,7 +77,7 @@ class DepartmentHeadScopeTest {
 
     private inner class Realm {
         var now: Long = System.currentTimeMillis()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, clock = { now }, passwordIterations = 1000)
         val audit = AuditLogger(db, clock = { now })
         val directory = OrganizationDirectory.open(db)
@@ -358,20 +359,12 @@ class DepartmentHeadScopeTest {
 
     // DEPH-U01/U11/U12: migration, last-admin guard, enrol consistency.
     @Test
-    fun migrationKeepsAdminsAndEnrolmentGrantsHeadDevices() {
-        val db = ServerDatabase.inMemory()
-        com.transfer.flash.server.storage.Migrator(db).apply {
-            register(AdminAuthService.COMPONENT, AdminAuthService.MIGRATIONS.take(3))
-            migrate()
-        }
-        assertEquals(3, com.transfer.flash.server.storage.Migrator(db).currentVersion(AdminAuthService.COMPONENT))
+    fun baselineKeepsAdminsAndEnrolmentGrantsHeadDevices() {
+        // The SQLite-era step 4 (roles + head departments) is part of the M1 Postgres baseline (ADR-394).
+        val db = PostgresTestDatabase.fresh()
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, passwordIterations = 1000)
+        assertEquals(1, com.transfer.flash.server.storage.Migrator(db).currentVersion(AdminAuthService.COMPONENT))
         admins.addAdminDirectlyForTesting(AdminUser("old-boss", admins.hashPassword("OldBossPassword123!"), admins.generateTotpSecret()))
-        com.transfer.flash.server.storage.Migrator(db).apply {
-            register(AdminAuthService.COMPONENT, AdminAuthService.MIGRATIONS)
-            migrate()
-        }
-        assertEquals(4, com.transfer.flash.server.storage.Migrator(db).currentVersion(AdminAuthService.COMPONENT))
         assertEquals("ORG_ADMIN", admins.getAdmin("old-boss")!!.role)
         assertTrue(admins.headDepartments("old-boss").isEmpty())
 

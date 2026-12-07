@@ -7,8 +7,11 @@ import java.sql.Connection
  *
  * [version] must be > 0 and strictly increasing inside a component. [apply] runs inside the transaction that also
  * records the version, so a failing step leaves neither a half-applied schema nor a bumped version. Steps SHOULD still
- * be written idempotently (`CREATE TABLE IF NOT EXISTS`, guarded `ALTER`) because an operator may restore a database
- * from a backup that already contains part of a step.
+ * be written idempotently (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`) because an operator may restore a
+ * database from a backup that already contains part of a step.
+ *
+ * Since M1 (ADR-394) every component has ONE Postgres baseline step at version 1; the 2.3.x SQLite history is kept only
+ * in [SqliteImportVersions] for `migrate-from-sqlite`.
  */
 class Migration(
     val version: Int,
@@ -24,8 +27,8 @@ class MigrationFailedException(message: String, cause: Throwable? = null) : Ille
  *
  * Every component (`identity`, `directory`, `admin`, `audit`, `mailbox`, ...) registers its own ordered step list and
  * owns its own row of `schema_migrations(component, version)`. [migrate] applies, per component, every step whose
- * version is greater than the stored one, each in its own `BEGIN IMMEDIATE` transaction together with the version
- * bump. Failure aborts: the exception propagates and the caller (Main) must refuse to start.
+ * version is greater than the stored one, each in its own write transaction (the hub's write lock, [lockedTransaction])
+ * together with the version bump. Failure aborts: the exception propagates and the caller (Main) must refuse to start.
  *
  * A component whose stored version is HIGHER than the newest registered step was written by a newer hub build:
  * [migrate] refuses (downgrade protection) instead of running old code against a newer schema.
@@ -49,16 +52,16 @@ class Migrator(private val db: ServerDatabase) {
     }
 
     /** The stored version of [component], or 0 when it never migrated. Creates the bookkeeping table if needed. */
-    fun currentVersion(component: String): Int = db.withConnection { conn ->
-        ensureTable(conn)
-        readVersion(conn, component)
+    fun currentVersion(component: String): Int {
+        ensureTable()
+        return db.withConnection { conn -> readVersion(conn, component) }
     }
 
     /** Applies every pending step of every registered component. Idempotent: a second call does nothing. */
     @Synchronized
     fun migrate() {
+        ensureTable()
         db.withConnection { conn ->
-            ensureTable(conn)
             for ((component, steps) in components) {
                 val stored = readVersion(conn, component)
                 val newest = steps.lastOrNull()?.version ?: 0
@@ -76,55 +79,40 @@ class Migrator(private val db: ServerDatabase) {
     }
 
     private fun applyStep(conn: Connection, component: String, step: Migration) {
-        val wasAutoCommit = conn.autoCommit
-        conn.autoCommit = true
-        var inTransaction = false
         try {
-            conn.createStatement().use { it.execute("BEGIN IMMEDIATE") }
-            inTransaction = true
-            // Re-read under the write lock: another process (or a racing start) may have applied it meanwhile.
-            if (readVersion(conn, component) >= step.version) {
-                conn.createStatement().use { it.execute("COMMIT") }
-                inTransaction = false
-                return
-            }
-            step.apply(conn)
-            conn.prepareStatement(
-                "INSERT INTO schema_migrations(component, version) VALUES(?, ?) " +
-                    "ON CONFLICT(component) DO UPDATE SET version = excluded.version",
-            ).use {
-                it.setString(1, component)
-                it.setInt(2, step.version)
-                it.executeUpdate()
-            }
-            conn.createStatement().use { it.execute("COMMIT") }
-            inTransaction = false
-        } catch (t: Throwable) {
-            if (inTransaction) {
-                try {
-                    conn.createStatement().use { it.execute("ROLLBACK") }
-                } catch (_: Throwable) {
-                    // The original failure is the one that matters.
+            lockedTransaction(conn) { c ->
+                // Re-read under the write lock: another process (or a racing start) may have applied it meanwhile.
+                if (readVersion(c, component) >= step.version) return@lockedTransaction
+                step.apply(c)
+                c.prepareStatement(
+                    "INSERT INTO schema_migrations(component, version) VALUES(?, ?) " +
+                        "ON CONFLICT(component) DO UPDATE SET version = EXCLUDED.version",
+                ).use {
+                    it.setString(1, component)
+                    it.setLong(2, step.version.toLong())
+                    it.executeUpdate()
                 }
             }
+        } catch (t: Throwable) {
             throw MigrationFailedException(
                 "migration $component#${step.version} (${step.description}) failed: ${t.message}",
                 t,
             )
-        } finally {
-            conn.autoCommit = wasAutoCommit
         }
     }
 
-    private fun ensureTable(conn: Connection) {
-        conn.createStatement().use {
-            it.execute("CREATE TABLE IF NOT EXISTS schema_migrations(component TEXT PRIMARY KEY, version INTEGER NOT NULL)")
+    /** Creates the bookkeeping table under the write lock, so two hubs starting at once never race on it. */
+    private fun ensureTable() {
+        db.immediate { conn ->
+            conn.createStatement().use {
+                it.execute("CREATE TABLE IF NOT EXISTS schema_migrations(component TEXT PRIMARY KEY, version BIGINT NOT NULL)")
+            }
         }
     }
 
     private fun readVersion(conn: Connection, component: String): Int =
         conn.prepareStatement("SELECT version FROM schema_migrations WHERE component = ?").use { stmt ->
             stmt.setString(1, component)
-            stmt.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+            stmt.executeQuery().use { rs -> if (rs.next()) rs.getLong(1).toInt() else 0 }
         }
 }

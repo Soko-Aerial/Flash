@@ -24,12 +24,23 @@ EOF
   chmod 600 .env
 fi
 
-if [ "$FRESH" = "1" ]; then
-  echo "== wiping ./data (fresh organisation) =="
-  docker compose down >/dev/null 2>&1 || true
-  rm -rf ./data
+# The database password: one copy per container, each owner-only for the user that reads it
+# (postgres in postgres:18-alpine is uid 70; this hub runs as root). The hub refuses a password
+# file other accounts can read.
+if [ ! -f secrets/postgres.password ]; then
+  mkdir -p secrets
+  head -c 32 /dev/urandom | base64 | tr -d '\n=/+' > secrets/postgres.password
+  cp secrets/postgres.password secrets/hub-db.password
+  chown 70:70 secrets/postgres.password
+  chmod 600 secrets/postgres.password secrets/hub-db.password
 fi
-mkdir -p ./data
+
+if [ "$FRESH" = "1" ]; then
+  echo "== wiping ./data and ./pgdata (fresh organisation) =="
+  docker compose down >/dev/null 2>&1 || true
+  rm -rf ./data ./pgdata
+fi
+mkdir -p ./data ./pgdata
 
 echo "== tunnel =="
 docker compose up -d tunnel

@@ -15,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * ERROR-410: the REAL phone-side client against the REAL announcement routes. The client used to leave `since` out on its
@@ -25,7 +26,7 @@ class AnnouncementClientContractTest {
 
     @Test
     fun theFirstFetchOfAMemberReturnsTheOrgAndOwnDepartmentAnnouncementsAndNotOtherDepartments() = testApplication {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val store = AnnouncementStore.open(db)
         val tokens = BearerTokenStore()
         store.createAnnouncement(scope = "org", departmentId = null, title = "Party", body = "Friday", authorKind = "console", authorRef = "c", authorName = "Admin", authorRole = "admin")
@@ -50,7 +51,7 @@ class AnnouncementClientContractTest {
 
     @Test
     fun emptyInitialSyncFollowedByNewPostWithKnownEpochDeliversDeltaNotFullResync() = testApplication {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val store = AnnouncementStore.open(db)
         val tokens = BearerTokenStore()
         val memberToken = tokens.issue(HubPrincipal("dev-reader", "member", "software", 100L)).first

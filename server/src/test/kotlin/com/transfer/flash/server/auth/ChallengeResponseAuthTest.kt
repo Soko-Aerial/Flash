@@ -26,6 +26,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
+import com.transfer.flash.server.identity.IdentityStore
 
 class ChallengeResponseAuthTest {
 
@@ -250,6 +252,7 @@ class ChallengeResponseAuthTest {
             serverPrivateKey = serverKey.private,
             delegationCert = delegation,
             initialQuota = 2, // Quota allows exactly 2 devices
+            store = IdentityStore.open(PostgresTestDatabase.fresh()),
         )
 
         assertEquals(2, service.currentRemainingQuota)
@@ -332,7 +335,7 @@ class ChallengeResponseAuthTest {
         val owner = FlashCrypto.generateEcKeyPair()
         val thief = FlashCrypto.generateEcKeyPair()
         val now = System.currentTimeMillis()
-        val service = EnrollmentService(rootPublicKey, serverKey.private, delegation, initialQuota = 5)
+        val service = EnrollmentService(rootPublicKey, serverKey.private, delegation, initialQuota = 5, store = IdentityStore.open(PostgresTestDatabase.fresh()))
         val link = service.generateInviteLink("https://hub.example", InviteScope(expiry = now + 60_000), now)
         val token = checkNotNull(com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite.parseOrNull(link)).token
 
@@ -388,7 +391,7 @@ class ChallengeResponseAuthTest {
             maxDevices = 10,
             serial = 7L,
         )
-        val service = EnrollmentService(rootKey.toBase64Spki(), serverKey.private, shortDelegation)
+        val service = EnrollmentService(rootKey.toBase64Spki(), serverKey.private, shortDelegation, store = IdentityStore.open(PostgresTestDatabase.fresh()))
         val token = service.createInvite("https://hub.example", InviteScope(expiry = now + 60_000), now).token
         val result = service.enrollDevice(
             token = token,
@@ -413,6 +416,7 @@ class ChallengeResponseAuthTest {
             serverPrivateKey = serverKey.private,
             delegationCert = delegation,
             initialQuota = 10,
+            store = IdentityStore.open(PostgresTestDatabase.fresh()),
         )
         val bearerTokens = BearerTokenStore()
 
@@ -520,7 +524,7 @@ class ChallengeResponseAuthTest {
         val clientKey = FlashCrypto.generateEcKeyPair()
         val other = FlashCrypto.generateEcKeyPair()
         val auth = ChallengeResponseAuth(rootPublicKey)
-        val enrollService = EnrollmentService(rootPublicKey, serverKey.private, delegation)
+        val enrollService = EnrollmentService(rootPublicKey, serverKey.private, delegation, store = IdentityStore.open(PostgresTestDatabase.fresh()))
         routing { authRoutes(auth, enrollService) }
 
         val now = System.currentTimeMillis()
@@ -553,7 +557,7 @@ class ChallengeResponseAuthTest {
     fun thePublicRevocationListIsRateLimitedPerClientAddress() = testApplication {
         val (rootKey, serverKey, delegation) = setupTestKeys()
         val auth = ChallengeResponseAuth(rootKey.toBase64Spki())
-        val enrollService = EnrollmentService(rootKey.toBase64Spki(), serverKey.private, delegation)
+        val enrollService = EnrollmentService(rootKey.toBase64Spki(), serverKey.private, delegation, store = IdentityStore.open(PostgresTestDatabase.fresh()))
         // REV-12 / SEC-09: the list is public so a revoked device can confirm its own revocation, so it must not be a free scraper endpoint.
         routing { authRoutes(auth, enrollService, limits = HubRateLimits(unauthenticated = TokenBucketLimiter(3, 0.001, clock = { 0L }))) }
         repeat(3) { assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/revocations").status, "no list published yet: 404, but counted") }

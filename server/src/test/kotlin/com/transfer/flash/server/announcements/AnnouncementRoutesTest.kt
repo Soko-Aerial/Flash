@@ -35,11 +35,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class AnnouncementRoutesTest {
 
     private class World {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val store = AnnouncementStore.open(db)
         val tokens = BearerTokenStore()
         val audit = mutableListOf<String>()

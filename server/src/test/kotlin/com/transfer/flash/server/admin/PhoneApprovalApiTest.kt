@@ -43,6 +43,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** ADR-131 (FO-14) over HTTP: the approver phone, the approval routes, and the dangerous routes that now need it. */
 class PhoneApprovalApiTest {
@@ -59,7 +60,7 @@ class PhoneApprovalApiTest {
         val phoneKey: KeyPair = FlashCrypto.generateEcKeyPair()
         val spareKey: KeyPair = FlashCrypto.generateEcKeyPair()
         val memberKey: KeyPair = FlashCrypto.generateEcKeyPair()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val delegation: DelegationCert = DelegationCert.issue(
             rootPrivateKey = rootKey.private,
             rootPublicKey = rootKey.toBase64Spki(),

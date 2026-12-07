@@ -33,6 +33,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * HR10 server opacity verification: proves that the real Hub [RelayFrameRouter] + [MailboxQueue]
@@ -80,7 +81,7 @@ class GroupE2eeRelayOpacityTest {
     @OptIn(ExperimentalEncodingApi::class)
     @Test
     fun hubRouterAndOfflineMailboxStoreOnlyCiphertextForGroupE2eeMessages() = runBlocking<Unit> {
-        val db = ServerDatabase.inMemory(poolSize = 1).also { databases += it }
+        val db = PostgresTestDatabase.fresh(poolSize = 1).also { databases += it }
         val nowMs = 1_750_000_000_000L
         val mailbox = MailboxQueue(db, MailboxLimits(), registry = DeviceRegistry.AcceptAll, clock = { nowMs })
         val router = RelayFrameRouter(

@@ -42,6 +42,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.transfer.flash.server.testing.PostgresTestDatabase
+import com.transfer.flash.server.admin.AuditLogger
 
 /**
  * Contract test of "Hub relay wire v2" (ADR-109): the REAL client transport (`:core:network` `KtorRelayTransport`,
@@ -65,10 +67,11 @@ class RelayHandshakeContractTest {
             config = ServerConfig(),
             challengeAuth = fixture.auth,
             enrollmentService = fixture.enrollment,
-            adminAuthService = AdminAuthService(printSetupTokenToConsole = false),
+            adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()),
             revocationListProvider = { fixture.revocationList },
             relayHandshakeTimeoutMs = handshakeTimeoutMs,
             mailboxTtlMs = mailboxTtlDays.toLong() * 24L * 60L * 60L * 1000L,
+            auditLogger = AuditLogger(PostgresTestDatabase.fresh()),
         )
         application { engine.configureApplication(this) }
         return engine
@@ -312,10 +315,11 @@ class RelayHandshakeContractTest {
         val fixture = HubTestFixture()
         val engine = FlashServerEngine(
             config = ServerConfig(),
-            mailboxQueue = MailboxQueue(ServerDatabase.inMemory(poolSize = 1)),
+            mailboxQueue = MailboxQueue(PostgresTestDatabase.fresh(poolSize = 1)),
             challengeAuth = fixture.auth,
             enrollmentService = fixture.enrollment,
-            adminAuthService = AdminAuthService(printSetupTokenToConsole = false),
+            adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()),
+            auditLogger = AuditLogger(PostgresTestDatabase.fresh()),
         )
         application { engine.configureApplication(this) }
         val alice = fixture.enrol("alice")

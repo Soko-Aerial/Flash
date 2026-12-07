@@ -1,5 +1,48 @@
 # Progress Log
 
+## 2026-12-07 — Phase M1: hub server on PostgreSQL (standalone), host-verified, not on the test server
+
+### Worked on
+Stream M Phase M1 on `feature/master-server`. The hub now runs on PostgreSQL only, with no intended behaviour change
+(MASTER-MULTITENANT-PLAN §5, ADR-394).
+
+### Changed
+- `storage/`: `ServerDatabase` on HikariCP and pgjdbc 42.7.15.
+  - Every write goes through `lockedTransaction`, which takes `pg_advisory_xact_lock(0x464C415348554231)`.
+  - `lock_timeout` is 5 s, and `probe()` returns null WAL fields.
+- Ten components, each with one Postgres baseline at version 1. `SqliteImportVersions` holds the 2.3.x versions.
+- Every store was ported per §5.4. Announcement search uses a `tsvector` with `flash_search_fold`, which keeps FTS5's
+  accent and punctuation behaviour. `COLLATE "C"` is set at 8 text sort sites.
+- New: `HubDatabase.kt` (`FLASH_DB_*`, password file made owner-only) and the `server migrate-from-sqlite` command
+  (`SqliteImport.kt`).
+- `server/docker-compose.example.yml` and `tools/hub-test-server/docker-compose.yml` gained a `postgres:18-alpine`
+  service. `up.sh` creates the password files.
+- The README has a one-time "Moving to PostgreSQL" procedure, and the deployment doc has a "Database" section.
+- Tests: embedded Postgres (zonky 2.2.3, binaries 18.7.0) with a write-lock guard. The suite uses one schema per test.
+
+### Verification
+- `:server:test --rerun`: 91 suites, 800 tests, 0 failures, 0 skipped, `BUILD SUCCESSFUL in 6m 56s` (SQLite: 783 tests in
+  162 s).
+- Lock mutation check (shared lock in place of the exclusive one): 5 race tests fail as they should.
+- The importer test checks counts, order, sequences, BLOBs, search and that the source is unchanged.
+
+### Problems
+- The first full run took 19 min 13 s: `CREATE DATABASE` cost about 3.4 s per test on Windows. Moving to one schema per
+  test brought it to 6 min 56 s.
+- The file-quota and mailbox-quota race tests passed even without exclusion; they were too weak, on SQLite too.
+  They now run 8 rounds, and the file test warms its pool first.
+- The `MainCommandsTest` healthcheck port flake predates M1. The test now retries the bind.
+
+### Remaining
+- Test-server move and PGSQL-01..04 with the owner (D-16): M1 is not done until then.
+- A second-reviewer adversarial pass.
+- The arm64 test binaries decision.
+
+### Next AI
+Follow `tools/hub-test-server/README.md` "Moving to PostgreSQL" with the owner (back up first, write the backup paths in
+the handoff). Do not run `deploy.ps1` with a 2.4 build before that move. Then run PGSQL-01..04 and record the
+migrate-from-sqlite time.
+
 ## 2026-12-07 — Phase M0: master server inventories (docs only)
 
 ### Worked on

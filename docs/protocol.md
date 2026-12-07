@@ -1404,6 +1404,8 @@ answer; `"degraded"` when any critical operational alert fires or database laten
 proxy headers; otherwise `403 ERR_FORBIDDEN`. Unhandled errors answer `500 ERR_INTERNAL` with a fixed sentence and a `correlationId`.
 `/health/detail` returns `{status, serverVersion, uptimeSeconds, sessions, openConnections, mailbox: {queuedRows, queuedBytes, oldestAgeSeconds, deliveredTotal, expiredTotal, droppedTotal, quarantinedTotal, quarantinedOutstanding}, database?: {ok, latencyMs, walPages?}, disk?: {totalBytes, usableBytes, usedPercent}, delegationDaysRemaining?, tlsDaysRemaining?, alerts: [{id, severity, summary, action}], memory: {usedBytes, maxBytes}}`.
 
+Since 2.4 (M1, ADR-394) the hub runs on PostgreSQL, which has no WAL file of its own to report. `database.walPages` is therefore never present, and `/metrics` no longer emits `flash_db_wal_pages`. Both were already optional, so a monitor that tolerated their absence needs no change. `ok` and `latencyMs` keep their meaning: one `SELECT 1` on a pooled connection.
+
 ### Hub REST contract (`/api/v1`)
 
 JSON bodies, UTF-8, at most 64 KiB. Success bodies are the DTOs in `rest/RestDtos.kt`; every error body is
@@ -1789,7 +1791,7 @@ then rows) and reconciles the index at startup: a chunk row whose file vanished 
 sender can send it again, while a `READY` file whose bytes are missing keeps its row and answers `503` instead of pretending
 to be empty.
 
-**Storage.** Metadata is SQLite (migration component `files`, version 1: `file_blob`, `file_recipient`, `file_chunk`); the
+**Storage.** Metadata is in the hub database, PostgreSQL since 2.4 (migration component `files`, version 1: `file_blob`, `file_recipient`, `file_chunk`); the
 bytes are `<dataDir>/files/<fileId>/<index>.chunk`, written to a `.part` file and atomically moved. A backup that copies the
 database but not `data/files` therefore keeps the index and loses the payloads, which is exactly the `503` case above.
 

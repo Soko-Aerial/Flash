@@ -10,6 +10,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** SRVHUB-03 (ANN-01): announcement writes are serialised, so seq stays unique and the limits hold under concurrency. */
 class AnnouncementStoreConcurrencyTest {
@@ -22,7 +23,7 @@ class AnnouncementStoreConcurrencyTest {
         // A WAL file with several pooled connections, like production: a one-connection pool would serialise the writers
         // by itself, and the shared-cache memory mode fails with SQLITE_LOCKED, which busy_timeout does not cover.
         val dir = Files.createTempDirectory("flash-ann-race")
-        db = ServerDatabase("jdbc:sqlite:${dir.resolve("announcements.db")}", maxPoolSize = 24)
+        db = PostgresTestDatabase.forKey("${dir.resolve("announcements.db")}", poolSize = 24)
         store = AnnouncementStore.open(db) { 1_000_000L }
     }
 

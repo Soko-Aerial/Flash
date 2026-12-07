@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * Plan A1: DEPH-U02 (policy table complete over the real router), scope unit
@@ -37,7 +38,7 @@ class ConsoleScopeTest {
     }
 
     private fun deps(): AdminApiDeps {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, passwordIterations = 1000)
         admins.addAdminDirectlyForTesting(AdminUser("boss", admins.hashPassword("BossPassword123!"), admins.generateTotpSecret()))
         admins.createHead("head-a", "HeadPassword123!", "boss", "Head Ama", listOf("dept-a"), null)

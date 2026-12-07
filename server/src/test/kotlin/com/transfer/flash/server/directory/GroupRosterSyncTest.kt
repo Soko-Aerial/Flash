@@ -14,6 +14,7 @@ import com.transfer.flash.server.storage.ServerDatabase
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** Plan B Phase B4, server side: the hub signs one roster statement per group the caller belongs to (ORGT-U51B..). */
 class GroupRosterSyncTest {
@@ -33,7 +34,7 @@ class GroupRosterSyncTest {
     private val admin = DirectoryActor("dev-admin", role = MemberRole.ORG_ADMIN)
 
     private fun directory(sign: Boolean = true): OrganizationDirectory {
-        val dir = OrganizationDirectory.open(ServerDatabase.inMemory())
+        val dir = OrganizationDirectory.open(PostgresTestDatabase.fresh())
         if (sign) dir.rosterSigner = GroupRosterSigner { GroupRosterStatement.issue(delegate.private, it) }
         dir.createDepartment("dept-eng", "Engineering", listOf("dev-head"), isOrgAdmin = true)
         dir.addDepartmentMember("dept-eng", "dev-head", "Eng Head", MemberRole.DEPT_ADMIN)

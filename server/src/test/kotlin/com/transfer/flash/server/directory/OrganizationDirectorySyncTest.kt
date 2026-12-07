@@ -33,6 +33,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class OrganizationDirectorySyncTest {
 
@@ -40,7 +41,7 @@ class OrganizationDirectorySyncTest {
 
     @Test
     fun testMigration2SchemaAndInitialState() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
 
         // Verify version column in existing tables
@@ -77,7 +78,7 @@ class OrganizationDirectorySyncTest {
 
     @Test
     fun testVersionBumpingAndTombstonesOnMutations() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         assertEquals(0L, dir.currentVersion)
 
@@ -180,7 +181,7 @@ class OrganizationDirectorySyncTest {
 
     @Test
     fun testMemberStatementSigningAndPersistence() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
 
         val rootKey = FlashCrypto.generateEcKeyPair()
@@ -242,7 +243,7 @@ class OrganizationDirectorySyncTest {
 
     @Test
     fun testSyncChangesPaginationAndCursor() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
 
         val rootKey = FlashCrypto.generateEcKeyPair()
@@ -325,7 +326,7 @@ class OrganizationDirectorySyncTest {
 
     @Test
     fun testEpochMismatchAndFutureSinceTriggersFullResync() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         dir.createDepartment("dept-x", "Department X", emptyList(), isOrgAdmin = true)
         dir.addDepartmentMember("dept-x", "dev-x", "User X", role = MemberRole.MEMBER, subjectPublicKey = testSpki("SPKI-X"))
@@ -356,7 +357,7 @@ class OrganizationDirectorySyncTest {
 
     @Test
     fun testSyncDepartmentScopingForNonAdmin() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
 
         val rootKey = FlashCrypto.generateEcKeyPair()
@@ -413,7 +414,7 @@ class OrganizationDirectorySyncTest {
 
     @Test
     fun testDirectorySyncHttpRouteIntegrationAndRateLimiting() = testApplication {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         val tokens = BearerTokenStore()
 
@@ -497,7 +498,7 @@ class OrganizationDirectorySyncTest {
 
     @Test
     fun `ORGT-S20 a cursor that does not parse is rejected, not restarted`() {
-        val dir = OrganizationDirectory.open(ServerDatabase.inMemory())
+        val dir = OrganizationDirectory.open(PostgresTestDatabase.fresh())
         dir.createDepartment("d", "D", emptyList(), isOrgAdmin = true)
         val actor = DirectoryActor("admin-root", null, MemberRole.ORG_ADMIN)
         for (bad in listOf("!!!", Base64.encode("nounderscore".encodeToByteArray()), "bm9fdW5kZXJzY29yZV8="/*"no_underscore_"*/)) {
@@ -510,7 +511,7 @@ class OrganizationDirectorySyncTest {
     @Test
     fun `ORGT-S21 tombstones older than 90 days are pruned and a client behind the watermark gets a full resync`() {
         var now = 1_000_000_000L
-        val dir = OrganizationDirectory.open(ServerDatabase.inMemory(), clock = { now })
+        val dir = OrganizationDirectory.open(PostgresTestDatabase.fresh(), clock = { now })
         dir.createDepartment("d", "D", emptyList(), isOrgAdmin = true)
         dir.addDepartmentMember("d", "gone", "Gone", role = MemberRole.MEMBER, subjectPublicKey = testSpki("G"))
         dir.addDepartmentMember("d", "stay", "Stay", role = MemberRole.MEMBER, subjectPublicKey = testSpki("S"))
@@ -535,7 +536,7 @@ class OrganizationDirectorySyncTest {
     @Test
     fun `ORGT-S22 the prune watermark survives a restart`() {
         var now = 1_000_000_000L
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db, clock = { now })
         dir.createDepartment("d", "D", emptyList(), isOrgAdmin = true)
         dir.addDepartmentMember("d", "gone", "Gone", role = MemberRole.MEMBER, subjectPublicKey = testSpki("G"))

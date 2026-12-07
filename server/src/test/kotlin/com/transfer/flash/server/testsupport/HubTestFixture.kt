@@ -25,6 +25,8 @@ import com.transfer.flash.server.relay.RelayAuthenticator
 import io.ktor.server.application.ApplicationCall
 import java.security.KeyPair
 import java.util.Base64
+import com.transfer.flash.server.testing.PostgresTestDatabase
+import com.transfer.flash.server.identity.IdentityStore
 
 /**
  * One organisation realm for tests: a root key, the hub's delegated key and delegation, and the services built on them.
@@ -53,7 +55,7 @@ class HubTestFixture(
     var revocationList: com.transfer.flash.core.hubprotocol.certs.RevocationList? = null
 
     val auth = ChallengeResponseAuth(rootPublicKey, revocationListProvider = { revocationList })
-    val enrollment = EnrollmentService(rootPublicKey, serverKey.private, delegation)
+    val enrollment = EnrollmentService(rootPublicKey, serverKey.private, delegation, store = IdentityStore.open(PostgresTestDatabase.fresh()))
     val serverId: String get() = auth.serverId
 
     /** A device enrolled through the real service. */

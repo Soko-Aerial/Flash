@@ -157,7 +157,7 @@ class FileStore(
                     st.setLong(12, uploadExpiresAt)
                     st.executeUpdate()
                 }
-                conn.prepareStatement("INSERT OR IGNORE INTO file_recipient(file_id, device_id) VALUES (?, ?)").use { st ->
+                conn.prepareStatement("INSERT INTO file_recipient(file_id, device_id) VALUES (?, ?) ON CONFLICT (file_id, device_id) DO NOTHING").use { st ->
                     for (id in recipients) {
                         st.setString(1, request.fileId)
                         st.setString(2, id)
@@ -536,7 +536,7 @@ class FileStore(
                 var readyBytes = 0L
                 conn.createStatement().use { st ->
                     st.executeQuery(
-                        "SELECT state, COUNT(*), COALESCE(SUM(total_bytes), 0) FROM file_blob GROUP BY state",
+                        "SELECT state, COUNT(*), CAST(COALESCE(SUM(total_bytes), 0) AS BIGINT) FROM file_blob GROUP BY state",
                     ).use { rs ->
                         while (rs.next()) {
                             when (rs.getString(1)) {
@@ -553,7 +553,7 @@ class FileStore(
                     }
                 }
                 val devices = conn.prepareStatement(
-                    "SELECT sender_device_id, COUNT(*), COALESCE(SUM(total_bytes), 0) FROM file_blob " +
+                    "SELECT sender_device_id, COUNT(*), CAST(COALESCE(SUM(total_bytes), 0) AS BIGINT) FROM file_blob " +
                         "GROUP BY sender_device_id ORDER BY SUM(total_bytes) DESC LIMIT 5",
                 ).use { st ->
                     st.executeQuery().use { rs ->
@@ -611,7 +611,7 @@ class FileStore(
     }
 
     private fun statusDto(conn: Connection, blob: BlobRow): FileStatusDto {
-        val recipients = conn.prepareStatement("SELECT device_id FROM file_recipient WHERE file_id = ? ORDER BY device_id").use { st ->
+        val recipients = conn.prepareStatement("SELECT device_id FROM file_recipient WHERE file_id = ? ORDER BY device_id COLLATE \"C\"").use { st ->
             st.setString(1, blob.fileId)
             st.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
         }
@@ -678,7 +678,7 @@ class FileStore(
     }
 
     private fun sumBytes(conn: Connection, where: String, vararg args: Any): Long {
-        val sql = "SELECT COALESCE(SUM(total_bytes), 0) FROM file_blob WHERE state IN (?, ?) AND $where"
+        val sql = "SELECT CAST(COALESCE(SUM(total_bytes), 0) AS BIGINT) FROM file_blob WHERE state IN (?, ?) AND $where"
         return conn.prepareStatement(sql).use { st ->
             st.setString(1, FileStates.UPLOADING)
             st.setString(2, FileStates.READY)
@@ -704,7 +704,7 @@ class FileStore(
         }
 
     private fun chunkTotals(conn: Connection, fileId: String): Pair<Int, Long> =
-        conn.prepareStatement("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM file_chunk WHERE file_id = ?").use { st ->
+        conn.prepareStatement("SELECT COUNT(*), CAST(COALESCE(SUM(bytes), 0) AS BIGINT) FROM file_chunk WHERE file_id = ?").use { st ->
             st.setString(1, fileId)
             st.executeQuery().use { rs ->
                 if (rs.next()) rs.getInt(1) to rs.getLong(2) else 0 to 0L
@@ -785,7 +785,7 @@ class FileStore(
         const val SCHEMA_VERSION: Int = 1
 
         val MIGRATIONS: List<Migration> = listOf(
-            Migration(SCHEMA_VERSION, "sealed file metadata, chunks and recipients") { conn ->
+            Migration(SCHEMA_VERSION, "files: Postgres baseline (sealed file metadata, chunks and recipients)") { conn ->
                 conn.createStatement().use { st ->
                     st.execute(
                         """
@@ -795,17 +795,17 @@ class FileStore(
                             group_id TEXT,
                             target_device_id TEXT,
                             state TEXT NOT NULL,
-                            total_bytes INTEGER NOT NULL,
-                            chunk_size INTEGER NOT NULL,
-                            chunk_count INTEGER NOT NULL,
+                            total_bytes BIGINT NOT NULL,
+                            chunk_size BIGINT NOT NULL,
+                            chunk_count BIGINT NOT NULL,
                             sha256 TEXT NOT NULL,
                             name_hint TEXT,
-                            received_chunks INTEGER NOT NULL DEFAULT 0,
-                            received_bytes INTEGER NOT NULL DEFAULT 0,
-                            created_at INTEGER NOT NULL,
-                            upload_expires_at INTEGER NOT NULL,
-                            expires_at INTEGER NOT NULL DEFAULT 0,
-                            completed_at INTEGER
+                            received_chunks BIGINT NOT NULL DEFAULT 0,
+                            received_bytes BIGINT NOT NULL DEFAULT 0,
+                            created_at BIGINT NOT NULL,
+                            upload_expires_at BIGINT NOT NULL,
+                            expires_at BIGINT NOT NULL DEFAULT 0,
+                            completed_at BIGINT
                         )
                         """.trimIndent(),
                     )
@@ -817,8 +817,8 @@ class FileStore(
                         """
                         CREATE TABLE IF NOT EXISTS file_chunk (
                             file_id TEXT NOT NULL,
-                            idx INTEGER NOT NULL,
-                            bytes INTEGER NOT NULL,
+                            idx BIGINT NOT NULL,
+                            bytes BIGINT NOT NULL,
                             sha256 TEXT NOT NULL,
                             PRIMARY KEY(file_id, idx)
                         )

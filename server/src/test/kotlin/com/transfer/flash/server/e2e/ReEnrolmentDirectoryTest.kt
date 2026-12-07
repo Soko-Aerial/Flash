@@ -622,7 +622,7 @@ class ReEnrolmentDirectoryTest {
         dir.addDepartmentAdmin("dept-a", "dev-phone")
 
         // Simulate crash after marking device UNENROLLED in hub_devices, before directory.removeDevice ran.
-        hub.services.database.withConnection { c ->
+        hub.services.database.withTransaction { c ->
             c.prepareStatement("UPDATE hub_devices SET status = 'UNENROLLED' WHERE device_id = 'dev-phone'").use { it.executeUpdate() }
         }
 

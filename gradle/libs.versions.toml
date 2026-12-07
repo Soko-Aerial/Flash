@@ -109,6 +109,12 @@ okio = "3.4.0"
 ktor = "3.0.3"
 logback = "1.5.16"
 hikaricp = "5.1.0"
+# Stream M / M1 (ADR-394): the hub runs on PostgreSQL. pgjdbc (BSD-2) is the runtime driver. zonky embedded-postgres
+# (Apache-2.0) starts real Postgres binaries in tests without Docker; its binaries BOM pins the Postgres major used in
+# production (18, MASTER-MULTITENANT-PLAN M1 explain-back). Versions checked on Maven Central on 2026-12-07.
+postgresqlJdbc = "42.7.15"
+embeddedPostgres = "2.2.3"
+embeddedPostgresBinaries = "18.7.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -207,6 +213,9 @@ ktor-client-core = { group = "io.ktor", name = "ktor-client-core", version.ref =
 ktor-client-cio = { group = "io.ktor", name = "ktor-client-cio", version.ref = "ktor" }
 ktor-client-websockets = { group = "io.ktor", name = "ktor-client-websockets", version.ref = "ktor" }
 hikaricp = { group = "com.zaxxer", name = "HikariCP", version.ref = "hikaricp" }
+postgresql-jdbc = { group = "org.postgresql", name = "postgresql", version.ref = "postgresqlJdbc" }
+embedded-postgres = { group = "io.zonky.test", name = "embedded-postgres", version.ref = "embeddedPostgres" }
+embedded-postgres-binaries-bom = { group = "io.zonky.test.postgres", name = "embedded-postgres-binaries-bom", version.ref = "embeddedPostgresBinaries" }
 logback-classic = { group = "ch.qos.logback", name = "logback-classic", version.ref = "logback" }
 
 [plugins]

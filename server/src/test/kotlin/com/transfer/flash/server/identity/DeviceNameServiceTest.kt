@@ -25,12 +25,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class DeviceNameServiceTest {
 
     private class Harness {
         var now: Long = 1_800_000_000_000L
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val identities = IdentityStore.open(db)
         val directory = OrganizationDirectory.open(db, clock = { now })
         val audit = AuditLogger(db, clock = { now })
@@ -219,11 +220,12 @@ class DeviceNameServiceTest {
     }
 
     @Test
-    fun migrationFiveAddsNameLockColumnToExistingV4Database() {
-        ServerDatabase.inMemory().use { db ->
-            Migrator(db).apply { register(IdentityStore.COMPONENT, IdentityStore.MIGRATIONS.take(4)); migrate() }
-            assertEquals(4, Migrator(db).currentVersion(IdentityStore.COMPONENT))
-            db.withConnection { c ->
+    fun aDeviceRowWrittenWithoutTheNameLockColumnIsUnlocked() {
+        // SQLite step 5 (name lock) is part of the M1 baseline (ADR-394): a 2.3.x row from before it reads as unlocked.
+        PostgresTestDatabase.fresh().use { db ->
+            Migrator(db).apply { register(IdentityStore.COMPONENT, IdentityStore.MIGRATIONS); migrate() }
+            assertEquals(1, Migrator(db).currentVersion(IdentityStore.COMPONENT))
+            db.withTransaction { c ->
                 c.createStatement().use {
                     it.execute(
                         "INSERT INTO hub_devices(device_id, subject_public_key, serial, name, department, role, enrolled_at, cert_expiry, " +

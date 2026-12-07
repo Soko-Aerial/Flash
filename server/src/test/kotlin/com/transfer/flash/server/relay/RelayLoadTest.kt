@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * In-JVM load sanity for the relay (audit REL-02/REL-07/REL-14): many devices send to each other while connections are
@@ -60,7 +61,7 @@ class RelayLoadTest {
         val devices = (System.getProperty("flash.load.devices") ?: System.getenv("FLASH_LOAD_DEVICES"))?.toIntOrNull() ?: 200
         val perDevice = (System.getProperty("flash.load.messages") ?: System.getenv("FLASH_LOAD_MESSAGES"))?.toIntOrNull() ?: 50
         val dir = Files.createTempDirectory("flash-load").toFile().also { dirs += it }
-        val db = ServerDatabase("jdbc:sqlite:${File(dir, "hub.db").path.replace('\\', '/')}", 8).also { databases += it }
+        val db = PostgresTestDatabase.forKey("${File(dir, "hub.db").path.replace('\\', '/')}", 8).also { databases += it }
         val limits = MailboxLimits(perRecipientRows = 100_000, perSenderRows = 100_000, globalRows = 1_000_000)
         val mailbox = MailboxQueue(db, limits)
         val router = RelayFrameRouter(

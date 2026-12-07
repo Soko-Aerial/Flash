@@ -276,11 +276,12 @@ class SqliteRevocationService(
             for (delegation in list.revokedDelegationSerials) {
                 conn.update(
                     """
-                    INSERT OR IGNORE INTO hub_revocations(kind, subject, reason, revoked_at, revoked_by)
+                    INSERT INTO hub_revocations(kind, subject, reason, revoked_at, revoked_by)
                     SELECT 'SERIAL', CAST(hch.serial AS TEXT), ?, ?, 'root'
                     FROM hub_devices hd
                     JOIN hub_cert_history hch ON hd.device_id = hch.device_id
                     WHERE hd.delegation_serial = ?
+                    ON CONFLICT (kind, subject) DO NOTHING
                     """.trimIndent(),
                     "delegation $delegation revoked", now, delegation,
                 )
@@ -322,7 +323,7 @@ class SqliteRevocationService(
 
     private fun insert(conn: java.sql.Connection, kind: String, subject: String, reason: String, now: Long, by: String): Boolean =
         conn.update(
-            "INSERT OR IGNORE INTO hub_revocations(kind, subject, reason, revoked_at, revoked_by) VALUES(?,?,?,?,?)",
+            "INSERT INTO hub_revocations(kind, subject, reason, revoked_at, revoked_by) VALUES(?,?,?,?,?) ON CONFLICT (kind, subject) DO NOTHING",
             kind, subject, reason.take(200), now, by.take(128),
         ) > 0
 

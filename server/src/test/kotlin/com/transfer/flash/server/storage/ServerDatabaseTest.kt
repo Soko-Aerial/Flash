@@ -1,10 +1,8 @@
 package com.transfer.flash.server.storage
 
-import com.transfer.flash.server.mailbox.EnqueueResult
 import com.transfer.flash.server.mailbox.MailboxLimits
-import com.transfer.flash.server.mailbox.MailboxMessage
 import com.transfer.flash.server.mailbox.MailboxQueue
-import kotlinx.coroutines.runBlocking
+import com.transfer.flash.server.testing.PostgresTestDatabase
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,166 +11,217 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.io.File
-import java.nio.file.Files
 import java.sql.Connection
-import java.sql.DriverManager
 import java.sql.SQLException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 
+/**
+ * The Postgres [ServerDatabase] (M1, ADR-394, MASTER-MULTITENANT-PLAN §5.3/§5.6). The SQLite-only tests that lived here
+ * (pragmas, WAL, auto-vacuum, incremental vacuum) were replaced: Postgres has none of them (autovacuum does the work).
+ */
 class ServerDatabaseTest {
 
     private lateinit var database: ServerDatabase
     private val extra = mutableListOf<ServerDatabase>()
-    private val dirs = mutableListOf<File>()
 
     @Before
     fun setUp() {
-        database = ServerDatabase.inMemory(poolSize = 1)
+        database = PostgresTestDatabase.fresh(poolSize = 1)
     }
 
     @After
     fun tearDown() {
         database.close()
         extra.forEach { runCatching { it.close() } }
-        dirs.forEach { runCatching { it.deleteRecursively() } }
     }
 
-    private fun tempDir(): File = Files.createTempDirectory("flash-db-test").toFile().also { dirs += it }
+    private fun db(pool: Int = 4): ServerDatabase = PostgresTestDatabase.fresh(poolSize = pool).also { extra += it }
 
-    private fun url(dir: File) = "jdbc:sqlite:${File(dir, "hub.db").path.replace('\\', '/')}"
+    private fun tables(conn: Connection): Set<String> = conn.query(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()",
+    ) { it.getString(1) }.toSet()
 
-    private fun fileDb(dir: File = tempDir(), pool: Int = 4): ServerDatabase = ServerDatabase(url(dir), pool).also { extra += it }
+    private fun columnTypes(conn: Connection, table: String): Map<String, String> = conn.query(
+        "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ?",
+        table,
+    ) { it.getString(1) to it.getString(2) }.toMap()
 
-    private fun names(conn: Connection, type: String): Set<String> {
-        val out = mutableSetOf<String>()
-        conn.createStatement().use { st ->
-            st.executeQuery("SELECT name FROM sqlite_master WHERE type='$type'").use { while (it.next()) out += it.getString(1) }
-        }
-        return out
+    private fun indexes(conn: Connection, table: String): Set<String> =
+        conn.query("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ?", table) { it.getString(1) }.toSet()
+
+    private fun createScratchTable(db: ServerDatabase) {
+        db.withConnection { it.createStatement().use { st -> st.execute("CREATE TABLE t(x BIGINT)") } }
     }
 
-    private fun pragma(conn: Connection, name: String): String =
-        conn.createStatement().use { st -> st.executeQuery("PRAGMA $name").use { it.next(); it.getString(1) } }
+    private fun count(db: ServerDatabase): Long = db.withConnection { it.scalarLong("SELECT COUNT(*) FROM t") }
 
     @Test
-    fun theDatabaseItselfOwnsOnlyTheSharedTables() {
+    fun theDatabaseItselfOwnsOnlyTheLegacyComponent() {
         database.withConnection { conn ->
-            val tables = names(conn, "table")
+            val tables = tables(conn)
             assertTrue("device_registry table should exist", tables.contains("device_registry"))
             assertTrue("audit_log table should exist", tables.contains("audit_log"))
+            assertTrue(tables.contains("schema_migrations"))
             assertFalse("the mailbox schema belongs to the mailbox migrations, not ServerDatabase", tables.contains("mailbox_envelopes"))
+            assertEquals(1L, conn.scalarLong("SELECT version FROM schema_migrations WHERE component = 'legacy'"))
         }
     }
 
     @Test
-    fun theMailboxMigrationsCreateTheCurrentSchemaWithItsIndexesAndConstraint() {
+    fun theMailboxBaselineCreatesTheCurrentSchemaWithItsIndexesAndConstraint() {
         MailboxQueue(database, MailboxLimits())
         database.withConnection { conn ->
-            val columns = mutableMapOf<String, String>()
-            conn.createStatement().use { st ->
-                st.executeQuery("PRAGMA table_info(mailbox_envelopes)").use { while (it.next()) columns[it.getString("name")] = it.getString("type").uppercase() }
-            }
-            assertEquals("INTEGER", columns["seq"])
-            assertEquals("BLOB", columns["payload"])
-            assertEquals("INTEGER", columns["payload_bytes"])
-            assertEquals("INTEGER", columns["expires_at"])
-            assertEquals("TEXT", columns["group_id"])
+            val columns = columnTypes(conn, "mailbox_envelopes")
+            assertEquals("bigint", columns["seq"])
+            assertEquals("bytea", columns["payload"])
+            assertEquals("bigint", columns["payload_bytes"])
+            assertEquals("bigint", columns["expires_at"])
+            assertEquals("text", columns["group_id"])
+            assertEquals("bigint", columns["sealed"])
+            assertEquals("text", columns["undeliverable_reason"])
             assertFalse("the delivered flag is gone: a delivered row is deleted", columns.containsKey("delivered"))
             assertFalse(columns.containsKey("auth_tag"))
 
-            val indexes = names(conn, "index")
-            assertTrue(indexes.contains("idx_mailbox_target_seq"))
-            assertTrue("deleteExpired needs an index on expires_at (REL-11)", indexes.contains("idx_mailbox_expires"))
-            assertTrue(indexes.contains("idx_mailbox_origin"))
-            assertTrue(
-                "the dedup key must be a UNIQUE index",
-                indexes.any { it.startsWith("sqlite_autoindex_mailbox_envelopes") },
+            val idx = indexes(conn, "mailbox_envelopes")
+            assertTrue(idx.contains("idx_mailbox_target_seq"))
+            assertTrue("deleteExpired needs an index on expires_at (REL-11)", idx.contains("idx_mailbox_expires"))
+            assertTrue(idx.contains("idx_mailbox_origin"))
+            assertTrue(idx.contains("idx_mailbox_target_deliverable"))
+            val unique = conn.scalarLong(
+                "SELECT COUNT(*) FROM pg_constraint WHERE conrelid = 'mailbox_envelopes'::regclass AND contype = 'u'",
             )
+            assertEquals("the dedup key must be a UNIQUE constraint", 1L, unique)
         }
     }
 
-    /** REL-15: every pooled connection gets the same pragmas, not just the first one. */
+    /** §5.3: every pooled connection waits at most 5 s for a lock, so a nested writer fails instead of hanging. */
     @Test
-    fun everyPooledConnectionCarriesThePragmas() {
-        val db = fileDb(pool = 4)
+    fun everyPooledConnectionCarriesTheLockTimeout() {
+        val db = db(pool = 4)
         val open = mutableListOf<Connection>()
         try {
             repeat(4) { open += db.dataSource.connection } // four AT ONCE, so four distinct connections exist
             assertEquals(4, open.map { System.identityHashCode(it) }.toSet().size)
             for (conn in open) {
-                assertEquals("busy_timeout", "5000", pragma(conn, "busy_timeout"))
-                assertEquals("synchronous NORMAL = 1", "1", pragma(conn, "synchronous"))
-                assertEquals("foreign_keys", "1", pragma(conn, "foreign_keys"))
-                assertEquals("journal_mode", "wal", pragma(conn, "journal_mode").lowercase())
+                assertEquals("5s", conn.queryOne("SHOW lock_timeout") { it.getString(1) })
+                assertEquals("ESCAPE '\\' relies on it (M0 S-A7)", "on", conn.queryOne("SHOW standard_conforming_strings") { it.getString(1) })
             }
         } finally {
             open.forEach { runCatching { it.close() } }
         }
     }
 
+    /** §5.3: the advisory lock serialises writers exactly as SQLite's BEGIN IMMEDIATE did. */
     @Test
-    fun aNewFileIsCreatedWithIncrementalAutoVacuum() {
-        val db = fileDb()
-        assertEquals("2", db.pragma("auto_vacuum"))
-    }
-
-    @Test
-    fun anOldFileWithoutAutoVacuumIsConvertedOnOpen() {
-        val dir = tempDir()
-        DriverManager.getConnection(url(dir)).use { conn ->
-            conn.createStatement().use { st ->
-                st.execute("CREATE TABLE legacy(x INTEGER)")
-                st.execute("INSERT INTO legacy VALUES (42)")
+    fun writeTransactionsAreSerialisedByTheHubWriteLock() {
+        val db = db(pool = 8)
+        createScratchTable(db)
+        val inside = AtomicInteger(0)
+        val maxInside = AtomicInteger(0)
+        val pool = Executors.newFixedThreadPool(6)
+        val start = CountDownLatch(1)
+        try {
+            val futures = (1..6).map { i ->
+                pool.submit {
+                    start.await()
+                    repeat(5) {
+                        db.withTransaction { conn ->
+                            val now = inside.incrementAndGet()
+                            maxInside.accumulateAndGet(now) { a, b -> maxOf(a, b) }
+                            conn.update("INSERT INTO t(x) VALUES(?)", i.toLong())
+                            Thread.sleep(5)
+                            inside.decrementAndGet()
+                        }
+                    }
+                }
             }
-            assertEquals("0", pragma(conn, "auto_vacuum"))
+            start.countDown()
+            futures.forEach { it.get(60, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
         }
-        val db = fileDb(dir)
-        assertEquals("2", db.pragma("auto_vacuum"))
-        val kept = db.withConnection { c -> c.createStatement().use { it.executeQuery("SELECT x FROM legacy").use { rs -> rs.next(); rs.getInt(1) } } }
-        assertEquals("the VACUUM must keep the data", 42, kept)
+        assertEquals("never two writers inside the lock at once", 1, maxInside.get())
+        assertEquals(30L, count(db))
     }
 
-    /** REL-15 / REL-03: the write lock is taken at BEGIN, so a second writer waits instead of failing mid-transaction. */
+    /** M0 S7: a second write on ANOTHER connection from inside a write fails within lock_timeout (5 s), never hangs. */
     @Test
-    fun withTransactionTakesTheWriteLockUpFront() {
-        val db = fileDb()
-        db.withConnection { it.createStatement().use { st -> st.execute("CREATE TABLE t(x INTEGER)") } }
-        db.withTransaction { _ ->
-            // Another writer, with a short busy timeout, must be refused right now: with a deferred BEGIN it would not be.
-            DriverManager.getConnection(url(dirOf(db))).use { other ->
-                other.createStatement().use { it.execute("PRAGMA busy_timeout=50") }
-                assertFailsWith<SQLException> { other.createStatement().use { it.execute("BEGIN IMMEDIATE") } }
-            }
+    fun aNestedWriterOnAnotherConnectionFailsWithinSixSeconds() {
+        val db = db(pool = 2)
+        createScratchTable(db)
+        val started = System.nanoTime()
+        val failure = assertFailsWith<SQLException> {
+            db.immediate { _ -> db.immediate { inner -> inner.update("INSERT INTO t(x) VALUES (1)") } }
         }
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue("the nested writer must give up after lock_timeout, took $elapsedMs ms", elapsedMs < 6_000)
+        assertEquals("lock_not_available", "55P03", failure.sqlState)
+        assertEquals(0L, count(db))
     }
 
-    private fun dirOf(db: ServerDatabase): File = File(db.jdbcUrl.removePrefix("jdbc:sqlite:")).parentFile
+    /** The test guard (template1 event trigger) refuses a write that bypasses the lock, so the suite catches one. */
+    @Test
+    fun aWriteWithoutTheLockIsRefusedByTheTestGuard() {
+        val db = db()
+        createScratchTable(db)
+        val e = assertFailsWith<SQLException> { db.withConnection { it.update("INSERT INTO t(x) VALUES (1)") } }
+        assertTrue(e.message.orEmpty(), e.message.orEmpty().contains("without the hub write lock"))
+        db.withTransaction { it.update("INSERT INTO t(x) VALUES (1)") }
+        assertEquals(1L, count(db))
+    }
+
+    @Test
+    fun bigintValuesRoundTripBeyondThirtyTwoBits() {
+        val db = db()
+        createScratchTable(db)
+        val values = listOf(Long.MAX_VALUE, Long.MIN_VALUE, 1L shl 40, 1_760_000_000_000L, -1L)
+        db.withTransaction { conn -> values.forEach { conn.update("INSERT INTO t(x) VALUES (?)", it) } }
+        val read = db.withConnection { it.query("SELECT x FROM t") { rs -> rs.getLong(1) } }.toSet()
+        assertEquals(values.toSet(), read)
+    }
 
     @Test
     fun withTransactionRollsBackOnAnyThrowable() {
-        val db = fileDb()
-        db.withConnection { it.createStatement().use { st -> st.execute("CREATE TABLE t(x INTEGER)") } }
+        val db = db()
+        createScratchTable(db)
         assertFailsWith<IllegalStateException> {
             db.withTransaction { conn ->
-                conn.createStatement().use { it.execute("INSERT INTO t VALUES (1)") }
+                conn.update("INSERT INTO t VALUES (1)")
                 error("boom")
             }
         }
-        val rows = db.withConnection { c -> c.createStatement().use { it.executeQuery("SELECT COUNT(*) FROM t").use { rs -> rs.next(); rs.getInt(1) } } }
-        assertEquals(0, rows)
-        // The connection went back to the pool in autocommit mode: the next write works.
-        db.withTransaction { conn -> conn.createStatement().use { it.execute("INSERT INTO t VALUES (2)") } }
+        assertEquals(0L, count(db))
+        // The connection went back to the pool in autocommit mode, without the lock: the next write works.
+        db.withTransaction { conn -> conn.update("INSERT INTO t VALUES (2)") }
+        assertEquals(1L, count(db))
     }
 
     @Test
-    fun probeReportsHealthAndThenFailureAfterClose() {
-        val db = fileDb()
+    fun aUniqueViolationIsReportedAsSqlState23505AndRollsBackTheWholeTransaction() {
+        val db = db()
+        db.withConnection { it.createStatement().use { st -> st.execute("CREATE TABLE u(k TEXT PRIMARY KEY)") } }
+        val e = assertFailsWith<SQLException> {
+            db.withTransaction { conn ->
+                conn.update("INSERT INTO u(k) VALUES ('a')")
+                conn.update("INSERT INTO u(k) VALUES ('a')")
+            }
+        }
+        assertEquals("unique_violation", "23505", e.sqlState)
+        assertEquals(0L, db.withConnection { it.scalarLong("SELECT COUNT(*) FROM u") })
+    }
+
+    @Test
+    fun probeReportsHealthWithoutWalFieldsAndThenFailureAfterClose() {
+        val db = db()
         val ok = db.probe()
         assertTrue(ok.ok)
         assertNull(ok.error)
-        assertNotNull(ok.walPages)
+        assertNull("Postgres has no WAL file to report (docs/protocol.md)", ok.walPages)
+        assertNull(ok.walCheckpointedPages)
         db.close()
         val down = db.probe()
         assertFalse("a closed database must be reported down", down.ok)
@@ -180,34 +229,25 @@ class ServerDatabaseTest {
     }
 
     @Test
-    fun incrementalVacuumGivesBackThePagesOfDeletedRows() = runBlocking<Unit> {
-        val db = fileDb()
-        val queue = MailboxQueue(db, MailboxLimits(maxPayloadBytes = 200_000, perRecipientRows = 10_000, perRecipientBytes = 1L shl 30))
-        val big = "x".repeat(100_000)
-        repeat(60) { assertIs<EnqueueResult.Queued>(queue.enqueue(MailboxMessage("alice", "bob", "m$it", "MSG_TEXT", big, System.currentTimeMillis()))) }
-        repeat(60) { queue.acknowledge("bob", "m$it") }
-        val freeBefore = db.pragma("freelist_count")!!.toInt()
-        assertTrue("deleted rows leave free pages ($freeBefore)", freeBefore > 100)
-
-        db.checkpointTruncate()
-        assertTrue(db.incrementalVacuum(1_000_000))
-        val freeAfter = db.pragma("freelist_count")!!.toInt()
-        assertEquals("every free page was returned to the filesystem", 0, freeAfter)
+    fun closeIsIdempotentAndTheDataSurvivesAReopen() {
+        val url = PostgresTestDatabase.freshUrl()
+        val first = PostgresTestDatabase.open(url).also { extra += it }
+        first.registerDevice(DeviceRegistryRecord("d1", "n", "MEMBER", "eng", 1L, 1L, 1L))
+        first.close()
+        first.close() // second close must not throw
+        assertTrue(first.isClosed)
+        val reopened = PostgresTestDatabase.open(url).also { extra += it }
+        assertEquals("n", reopened.getDevice("d1")?.friendlyName)
     }
 
     @Test
-    fun closeIsIdempotentAndFoldsTheWalIntoTheMainFile() {
-        val dir = tempDir()
-        val db = fileDb(dir)
-        db.registerDevice(DeviceRegistryRecord("d1", "n", "MEMBER", "eng", 1L, 1L, 1L))
-        db.close()
-        db.close() // second close must not throw
-        val wal = File(dir, "hub.db-wal")
-        assertTrue("no pending WAL after a clean close", !wal.exists() || wal.length() == 0L)
-        // And the data is in the main file.
-        DriverManager.getConnection(url(dir)).use { c ->
-            c.createStatement().use { st -> st.executeQuery("SELECT COUNT(*) FROM device_registry").use { it.next(); assertEquals(1, it.getInt(1)) } }
-        }
+    fun onlyAPostgresUrlIsAccepted() {
+        assertFailsWith<IllegalArgumentException> { ServerDatabase("jdbc:sqlite:hub.db", "u", "p") }
+    }
+
+    @Test
+    fun describeNeverIncludesUrlParameters() {
+        assertEquals("db.example:5432/hub", ServerDatabase.describe("jdbc:postgresql://db.example:5432/hub?password=secret&ssl=true"))
     }
 
     @Test

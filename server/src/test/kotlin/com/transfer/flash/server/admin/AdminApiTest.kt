@@ -48,6 +48,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * The administration JSON API (`/admin/api/v1`): sessions, CSRF, step-up, the audit trail and the real services behind it
@@ -68,7 +69,7 @@ class AdminApiTest {
         val rootKey = FlashCrypto.generateEcKeyPair()
         val serverKey = FlashCrypto.generateEcKeyPair()
         val adminKey: KeyPair = FlashCrypto.generateEcKeyPair()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val delegation: DelegationCert = DelegationCert.issue(
             rootPrivateKey = rootKey.private,
             rootPublicKey = rootKey.toBase64Spki(),
@@ -899,7 +900,7 @@ class AdminApiTest {
     @Test
     fun metricsOnlineDevicesIsNotCappedAt500() = testApplication {
         val onlineSet = HashSet<String>()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val identities = IdentityStore.open(db)
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, passwordIterations = 1000, explicitSetupToken = SETUP_TOKEN)
         val totpSecret = admins.generateTotpSecret()

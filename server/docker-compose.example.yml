@@ -8,8 +8,15 @@
 #  - 8444 (the management listener with the admin console) is published to the HOST'S LOOPBACK ONLY. Reach it through an SSH tunnel
 #    or an authenticated proxy. It must never be published to 0.0.0.0.
 #  - FLASH_TRUSTED_PROXIES names the proxy, otherwise every client looks like the proxy and shares one rate-limit bucket.
-#  - /data holds the database, the delegate key (hub-identity), data.key (seals the authenticator seeds) and delegation.cert.
-#    BACK IT UP, and keep data.key apart from database backups. The organisation ROOT key is never here.
+#  - /data holds the delegate key (hub-identity), data.key (seals the authenticator seeds and mailbox payloads), delegation.cert
+#    and the hub-file chunks. Since 2.4 (M1, ADR-394) the rows live in PostgreSQL (the `postgres` service), not in /data.
+#    BACK UP BOTH (pg_dump + /data), and keep data.key apart from database backups. The organisation ROOT key is never here.
+#  - The database password is a FILE, one copy per container because each reads it as its own user and the hub refuses a
+#    password file other accounts can read (docs/deploy/HUB-SERVER-DEPLOYMENT.md "Database"):
+#        mkdir -p secrets && openssl rand -base64 32 | tr -d '\n' > secrets/postgres.password
+#        cp secrets/postgres.password secrets/hub-db.password
+#        chown 70:70 secrets/postgres.password && chown 10001:10001 secrets/hub-db.password && chmod 600 secrets/*.password
+#  - Postgres is published nowhere: only the hub reaches it, over the compose network.
 services:
   hub:
     build:
@@ -22,16 +29,42 @@ services:
       FLASH_TLS_MODE: "proxy"
       FLASH_TRUSTED_PROXIES: "172.18.0.0/16"   # the network of your reverse proxy
       FLASH_ROOT_FINGERPRINT: "PASTE-THE-64-HEX-FINGERPRINT-THAT-keytool-init-root-PRINTED"   # required: the image sets FLASH_REQUIRE_ROOT_PIN=true
+      FLASH_DB_URL: "jdbc:postgresql://postgres:5432/flash"
+      FLASH_DB_USER: "flash"
+      FLASH_DB_PASSWORD_FILE: "/run/flash/db.password"
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8443:8443"   # the reverse proxy on this host forwards to it
       - "127.0.0.1:8444:8444"   # admin console: loopback only
     volumes:
       - hub-data:/data
+      - ./secrets/hub-db.password:/run/flash/db.password:ro
     read_only: true
     tmpfs:
       - /tmp
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "flash"
+      POSTGRES_USER: "flash"
+      POSTGRES_PASSWORD_FILE: "/run/flash/postgres.password"
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+    volumes:
+      - hub-pg:/var/lib/postgresql
+      - ./secrets/postgres.password:/run/flash/postgres.password:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flash -d flash"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    security_opt:
+      - no-new-privileges:true
 volumes:
   hub-data:
+  hub-pg:

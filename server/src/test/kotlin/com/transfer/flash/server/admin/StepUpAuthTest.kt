@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** SEC-12: dangerous console actions need a proof from the administrator's enrolled device; the key comes from the server. */
 class StepUpAuthTest {
@@ -27,7 +28,7 @@ class StepUpAuthTest {
     private class Realm(val admins: AdminAuthService, val identities: IdentityStore, val deviceKey: KeyPair, val db: ServerDatabase)
 
     private fun realm(role: String = DeviceCert.ROLE_ADMIN, bind: Boolean = true): Realm {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, clock = { now }, passwordIterations = 1000)
         admins.addAdminDirectlyForTesting(AdminUser("boss", admins.hashPassword("BossPassword123!"), admins.generateTotpSecret()))
         val identities = IdentityStore.open(db)

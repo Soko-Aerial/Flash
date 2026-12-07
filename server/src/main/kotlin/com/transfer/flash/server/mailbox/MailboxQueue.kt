@@ -202,12 +202,14 @@ class MailboxQueue(
         val lifetime = ttlOverrideMs?.takeIf { it > 0 }?.coerceAtMost(limits.ttlMs) ?: limits.ttlMs
         val sentAt = if (m.sentAt in 1..(now + limits.maxClockSkewMs)) m.sentAt else now
 
-        val inserted = conn.prepareStatement(
+        // RETURNING gives the new seq; no row means the unique key already existed (a duplicate send).
+        val insertedSeq: Long? = conn.prepareStatement(
             """
             INSERT INTO mailbox_envelopes
                 (origin_device_id, target_device_id, msg_id, kind, payload, payload_bytes, group_id, sent_at, created_at, expires_at, sealed)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(origin_device_id, msg_id, target_device_id) DO NOTHING
+            RETURNING seq
             """.trimIndent(),
         ).use { stmt ->
             stmt.setString(1, m.origin)
@@ -221,11 +223,10 @@ class MailboxQueue(
             stmt.setLong(9, now)
             stmt.setLong(10, now + lifetime)
             stmt.setInt(11, if (secrets.isActive) 1 else 0)
-            stmt.executeUpdate()
+            stmt.executeQuery().use { rs -> if (rs.next()) rs.getLong(1) else null }
         }
-        if (inserted == 0) return EnqueueResult.DuplicateQueued(existingSeq(conn, m) ?: 0L)
-        val seq = conn.createStatement().use { st -> st.executeQuery("SELECT last_insert_rowid()").use { rs -> rs.next(); rs.getLong(1) } }
-        return EnqueueResult.Queued(seq)
+        if (insertedSeq == null) return EnqueueResult.DuplicateQueued(existingSeq(conn, m) ?: 0L)
+        return EnqueueResult.Queued(insertedSeq)
     }
 
     private fun existingSeq(conn: Connection, m: MailboxMessage): Long? =
@@ -249,7 +250,7 @@ class MailboxQueue(
      */
     private fun usage(conn: Connection, column: String, who: String, now: Long): Pair<Long, Long> =
         conn.prepareStatement(
-            "SELECT COUNT(*), COALESCE(SUM(payload_bytes), 0) FROM mailbox_envelopes " +
+            "SELECT COUNT(*), CAST(COALESCE(SUM(payload_bytes), 0) AS BIGINT) FROM mailbox_envelopes " +
                 "WHERE $column = ? AND expires_at > ? AND undeliverable_reason IS NULL",
         ).use { stmt ->
             stmt.setString(1, who)
@@ -259,7 +260,7 @@ class MailboxQueue(
 
     private fun pairUsage(conn: Connection, origin: String, target: String, now: Long): Pair<Long, Long> =
         conn.prepareStatement(
-            "SELECT COUNT(*), COALESCE(SUM(payload_bytes), 0) FROM mailbox_envelopes " +
+            "SELECT COUNT(*), CAST(COALESCE(SUM(payload_bytes), 0) AS BIGINT) FROM mailbox_envelopes " +
                 "WHERE origin_device_id = ? AND target_device_id = ? AND expires_at > ? AND undeliverable_reason IS NULL",
         ).use { stmt ->
             stmt.setString(1, origin)

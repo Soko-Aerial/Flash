@@ -31,6 +31,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
+import com.transfer.flash.server.admin.AuditLogger
+import com.transfer.flash.server.admin.AdminAuthService
 
 class FlashServerEngineTest {
 
@@ -47,7 +50,7 @@ class FlashServerEngineTest {
 
     @Test
     fun healthIsPublicAndSaysNothingButStatus() = testApplication {
-        val engine = FlashServerEngine(config = config(), connectionPool = RelayConnectionPool())
+        val engine = FlashServerEngine(config = config(), connectionPool = RelayConnectionPool(), adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         application { engine.configureApplication(this) }
 
         val response = client.get("/health")
@@ -61,8 +64,8 @@ class FlashServerEngineTest {
 
     @Test
     fun healthReportsDownWith503WhenTheDatabaseDoesNotAnswer() = testApplication {
-        val db = ServerDatabase.inMemory()
-        val engine = FlashServerEngine(config = config(), database = db)
+        val db = PostgresTestDatabase.fresh()
+        val engine = FlashServerEngine(config = config(), database = db, adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         application { engine.configureApplication(this) }
 
         assertEquals(HttpStatusCode.OK, client.get("/health").status)
@@ -74,7 +77,7 @@ class FlashServerEngineTest {
 
     @Test
     fun healthDetailAndMetricsRefuseAnonymousAndProxiedCallers() = testApplication {
-        val engine = FlashServerEngine(config = config(), managementGuard = DefaultManagementGuard(token = "s3cret", allowLoopback = false))
+        val engine = FlashServerEngine(config = config(), managementGuard = DefaultManagementGuard(token = "s3cret", allowLoopback = false), adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         application { engine.configureApplication(this) }
 
         for (path in listOf("/health/detail", "/metrics")) {
@@ -91,7 +94,7 @@ class FlashServerEngineTest {
 
     @Test
     fun loopbackIsNotTrustedWhenTheRequestWasForwardedByAProxy() = testApplication {
-        val engine = FlashServerEngine(config = config(), managementGuard = DefaultManagementGuard(token = null, allowLoopback = true))
+        val engine = FlashServerEngine(config = config(), managementGuard = DefaultManagementGuard(token = null, allowLoopback = true), adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         application { engine.configureApplication(this) }
 
         // Behind nginx every request comes from 127.0.0.1; the proxy header is what tells it apart from a local admin.
@@ -101,7 +104,7 @@ class FlashServerEngineTest {
 
     @Test
     fun healthDetailReportsQueueDepthSessionsAndDatabase() = testApplication {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val mailbox = MailboxQueue(db, MailboxLimits())
         runBlocking { mailbox.enqueue(MailboxMessage("alice", "bob", "m1", "MSG_TEXT", "12345", System.currentTimeMillis())) }
         val engine = FlashServerEngine(
@@ -110,6 +113,7 @@ class FlashServerEngineTest {
             database = db,
             managementGuard = DefaultManagementGuard(token = "t"),
             delegationDaysRemaining = { 12L },
+            adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()),
         )
         application { engine.configureApplication(this) }
 
@@ -124,9 +128,9 @@ class FlashServerEngineTest {
 
     @Test
     fun metricsAreServedInPrometheusTextFormat() = testApplication {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val mailbox = MailboxQueue(db, MailboxLimits())
-        val engine = FlashServerEngine(config = config(), mailboxQueue = mailbox, database = db, managementGuard = DefaultManagementGuard(token = "t"))
+        val engine = FlashServerEngine(config = config(), mailboxQueue = mailbox, database = db, managementGuard = DefaultManagementGuard(token = "t"), adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         application { engine.configureApplication(this) }
 
         val response = client.get("/metrics") { header("Authorization", "Bearer t") }
@@ -141,7 +145,7 @@ class FlashServerEngineTest {
 
     @Test
     fun anUnhandledExceptionAnswersAFixedSentenceAndACorrelationIdNeverTheCause() = testApplication {
-        val engine = FlashServerEngine(config = config())
+        val engine = FlashServerEngine(config = config(), adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         application {
             engine.configureApplication(this)
             boom(this)
@@ -168,7 +172,7 @@ class FlashServerEngineTest {
 
     @Test
     fun testRootEndpoint() = testApplication {
-        val engine = FlashServerEngine()
+        val engine = FlashServerEngine(adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         application { engine.configureApplication(this) }
         val response = client.get("/")
         assertEquals(HttpStatusCode.OK, response.status)
@@ -177,8 +181,8 @@ class FlashServerEngineTest {
 
     @Test
     fun stopIsIdempotentAndClosesTheDatabase() {
-        val db = ServerDatabase.inMemory()
-        val engine = FlashServerEngine(config = config(freePort()), mailboxQueue = MailboxQueue(db), database = db)
+        val db = PostgresTestDatabase.fresh()
+        val engine = FlashServerEngine(config = config(freePort()), mailboxQueue = MailboxQueue(db), database = db, adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         engine.start(wait = false)
         assertTrue(db.probe().ok)
 
@@ -190,11 +194,11 @@ class FlashServerEngineTest {
     @Test
     fun aFailedBindCleansUpInsteadOfLeavingThreadsAndPoolsRunning() {
         val port = freePort()
-        val first = FlashServerEngine(config = config(port))
+        val first = FlashServerEngine(config = config(port), adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
         first.start(wait = false)
         try {
-            val db = ServerDatabase.inMemory()
-            val second = FlashServerEngine(config = config(port), mailboxQueue = MailboxQueue(db), database = db)
+            val db = PostgresTestDatabase.fresh()
+            val second = FlashServerEngine(config = config(port), mailboxQueue = MailboxQueue(db), database = db, adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()), auditLogger = AuditLogger(PostgresTestDatabase.fresh()))
             assertFailsWith<Throwable> { second.start(wait = false) }
             assertFalse(db.probe().ok, "a hub that could not bind must release its database")
         } finally {

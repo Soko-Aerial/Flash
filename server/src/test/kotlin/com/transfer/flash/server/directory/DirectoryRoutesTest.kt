@@ -45,12 +45,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** SEC-03, REL-10: the directory trusts only the authenticated principal. */
 class DirectoryRoutesTest {
 
     private class World {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         val tokens = BearerTokenStore()
         val audit = mutableListOf<String>()

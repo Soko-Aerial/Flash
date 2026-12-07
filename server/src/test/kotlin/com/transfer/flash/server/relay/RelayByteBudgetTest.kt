@@ -26,6 +26,7 @@ import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** RLY-02 (a sender's egress is bounded by bytes, not only frames) and RLY-03 (the drain starts inside the hand-off gate), ADR-222. */
 class RelayByteBudgetTest {
@@ -38,7 +39,7 @@ class RelayByteBudgetTest {
     }
 
     private fun mailbox(): MailboxQueue {
-        val db = ServerDatabase.inMemory(poolSize = 1).also { databases += it }
+        val db = PostgresTestDatabase.fresh(poolSize = 1).also { databases += it }
         return MailboxQueue(db, MailboxLimits())
     }
 

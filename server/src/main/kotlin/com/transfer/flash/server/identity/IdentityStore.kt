@@ -180,7 +180,7 @@ class IdentityStore(private val db: ServerDatabase) {
     ): InviteRecord {
         val hash = hashToken(token)
         val id = inviteIdOf(hash)
-        db.withConnection { conn ->
+        db.immediate { conn ->
             conn.update(
                 "INSERT INTO hub_invites(invite_id, token_hash, department, role, allowed_groups, auto_join_groups, " +
                     "created_at, expires_at, max_uses, uses, note, created_by) VALUES(?,?,?,?,?,?,?,?,?,0,?,?)",
@@ -221,7 +221,7 @@ class IdentityStore(private val db: ServerDatabase) {
         val filter = if (where.isEmpty()) "" else " WHERE ${where.joinToString(" AND ")}"
         params += limit.coerceIn(1, 1000)
         params += offset.coerceAtLeast(0)
-        conn.query("SELECT * FROM hub_invites$filter ORDER BY created_at DESC, invite_id LIMIT ? OFFSET ?", *params.toTypedArray(), map = ::inviteRow)
+        conn.query("SELECT * FROM hub_invites$filter ORDER BY created_at DESC, invite_id COLLATE \"C\" LIMIT ? OFFSET ?", *params.toTypedArray(), map = ::inviteRow)
     }
 
     fun countInvitesByState(nowMs: Long, allowedDepartments: Set<String>?): Map<InviteState, Int> = db.withConnection { conn ->
@@ -234,7 +234,7 @@ class IdentityStore(private val db: ServerDatabase) {
     }
 
     /** Revokes a pending invite. False when it does not exist or was already revoked. */
-    fun revokeInvite(inviteId: String, nowMs: Long): Boolean = db.withConnection { conn ->
+    fun revokeInvite(inviteId: String, nowMs: Long): Boolean = db.immediate { conn ->
         conn.update("UPDATE hub_invites SET revoked_at = ? WHERE invite_id = ? AND revoked_at IS NULL", nowMs, inviteId) > 0
     }
 
@@ -368,12 +368,12 @@ class IdentityStore(private val db: ServerDatabase) {
             params.addAll(allowedDepartments)
         }
         if (!search.isNullOrBlank()) {
-            where += "(device_id LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')"
+            where += "(device_id ILIKE ? ESCAPE '\\' OR name ILIKE ? ESCAPE '\\')"
             val like = "%" + search.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             params += like; params += like
         }
         val sql = "SELECT * FROM hub_devices" + (if (where.isEmpty()) "" else " WHERE " + where.joinToString(" AND ")) +
-            " ORDER BY enrolled_at DESC, device_id LIMIT ? OFFSET ?"
+            " ORDER BY enrolled_at DESC, device_id COLLATE \"C\" LIMIT ? OFFSET ?"
         params += limit.coerceIn(1, 500); params += offset.coerceAtLeast(0)
         conn.query(sql, *params.toTypedArray(), map = ::deviceRow)
     }
@@ -409,7 +409,7 @@ class IdentityStore(private val db: ServerDatabase) {
         conn.queryOne("SELECT device_id FROM hub_cert_history WHERE serial = ?", serial) { it.getString(1) }
     }
 
-    fun setStatus(deviceId: String, status: DeviceStatus, nowMs: Long): Boolean = db.withConnection { conn ->
+    fun setStatus(deviceId: String, status: DeviceStatus, nowMs: Long): Boolean = db.immediate { conn ->
         conn.update("UPDATE hub_devices SET status = ?, status_changed_at = ? WHERE device_id = ?", status.name, nowMs, deviceId) > 0
     }
 
@@ -421,13 +421,13 @@ class IdentityStore(private val db: ServerDatabase) {
      */
     fun rename(deviceId: String, name: String): Boolean {
         val cleaned = HubNames.clean(name) ?: return false
-        return db.withConnection { conn ->
+        return db.immediate { conn ->
             conn.update("UPDATE hub_devices SET name = ? WHERE device_id = ?", cleaned, deviceId) > 0
         }
     }
 
     /** Sets or clears the admin name-lock flag (`name_locked_by_admin`) on [deviceId]. */
-    fun setNameLocked(deviceId: String, locked: Boolean): Boolean = db.withConnection { conn ->
+    fun setNameLocked(deviceId: String, locked: Boolean): Boolean = db.immediate { conn ->
         conn.update(
             "UPDATE hub_devices SET name_locked_by_admin = ? WHERE device_id = ?",
             if (locked) 1 else 0,
@@ -446,16 +446,16 @@ class IdentityStore(private val db: ServerDatabase) {
      * Registry department. Authorisation reads it on every handshake (`ChallengeResponseAuth.deviceRegistry`, DEV-01), so the move is
      * effective on the device's next connection; the certificate keeps its old department text until the device renews.
      */
-    fun setDepartment(deviceId: String, department: String?): Boolean = db.withConnection { conn ->
+    fun setDepartment(deviceId: String, department: String?): Boolean = db.immediate { conn ->
         conn.update("UPDATE hub_devices SET department = ? WHERE device_id = ?", department, deviceId) > 0
     }
 
-    fun setRole(deviceId: String, role: String): Boolean = db.withConnection { conn ->
+    fun setRole(deviceId: String, role: String): Boolean = db.immediate { conn ->
         conn.update("UPDATE hub_devices SET role = ? WHERE device_id = ?", role, deviceId) > 0
     }
 
     fun touchLastSeen(deviceId: String, nowMs: Long) {
-        db.withConnection { it.update("UPDATE hub_devices SET last_seen_at = ? WHERE device_id = ?", nowMs, deviceId) }
+        db.immediate { it.update("UPDATE hub_devices SET last_seen_at = ? WHERE device_id = ?", nowMs, deviceId) }
     }
 
     // ------------------------------------------------------------------------------------------------ sealing keys
@@ -493,7 +493,7 @@ class IdentityStore(private val db: ServerDatabase) {
             if (retired > 0) return@immediate SealingPutOutcome.RetiredKey
             if (existing != null) {
                 conn.update(
-                    "INSERT OR IGNORE INTO hub_sealing_retired(device_id, key_fingerprint, retired_at) VALUES(?,?,?)",
+                    "INSERT INTO hub_sealing_retired(device_id, key_fingerprint, retired_at) VALUES(?,?,?) ON CONFLICT (device_id, key_fingerprint) DO NOTHING",
                     deviceId, existing.keyFingerprint, nowMs,
                 )
             }
@@ -512,7 +512,7 @@ class IdentityStore(private val db: ServerDatabase) {
         }
 
     /** Removes the key (the device chose to stop being a sealing recipient). The retired list stays. */
-    fun deleteSealingKey(deviceId: String): Boolean = db.withConnection { conn ->
+    fun deleteSealingKey(deviceId: String): Boolean = db.immediate { conn ->
         conn.update("DELETE FROM hub_sealing_keys WHERE device_id = ?", deviceId) > 0
     }
 
@@ -597,7 +597,7 @@ class IdentityStore(private val db: ServerDatabase) {
     }
 
     fun recordReplacementInvite(oldDeviceId: String, replacementId: String, inviteId: String, nowMs: Long) {
-        db.withConnection { conn ->
+        db.immediate { conn ->
             conn.update(
                 "UPDATE hub_device_replacements SET invite_id = ?, updated_at = ? WHERE old_device_id = ? AND replacement_id = ?",
                 inviteId, nowMs, oldDeviceId, replacementId,
@@ -606,7 +606,7 @@ class IdentityStore(private val db: ServerDatabase) {
     }
 
     fun completeDeviceReplacement(oldDeviceId: String, replacementId: String, inviteId: String, nowMs: Long) {
-        db.withConnection { conn ->
+        db.immediate { conn ->
             conn.update(
                 "UPDATE hub_device_replacements SET invite_id = ?, state = ?, failure_reason = NULL, updated_at = ? " +
                     "WHERE old_device_id = ? AND replacement_id = ?",
@@ -616,7 +616,7 @@ class IdentityStore(private val db: ServerDatabase) {
     }
 
     fun failDeviceReplacement(oldDeviceId: String, replacementId: String, failureReason: String?, nowMs: Long) {
-        db.withConnection { conn ->
+        db.immediate { conn ->
             conn.update(
                 "UPDATE hub_device_replacements SET invite_id = NULL, state = ?, failure_reason = ?, updated_at = ? " +
                     "WHERE old_device_id = ? AND replacement_id = ?",
@@ -676,14 +676,14 @@ class IdentityStore(private val db: ServerDatabase) {
     }
 
     fun putMeta(key: String, value: String) {
-        db.withConnection {
+        db.immediate {
             it.update("INSERT INTO hub_meta(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", key, value)
         }
     }
 
     /** Sets [key] only when it is not set yet; returns the value that is stored afterwards. */
     fun putMetaIfAbsent(key: String, value: String): String = db.immediate { conn ->
-        conn.update("INSERT OR IGNORE INTO hub_meta(k, v) VALUES(?, ?)", key, value)
+        conn.update("INSERT INTO hub_meta(k, v) VALUES(?, ?) ON CONFLICT (k) DO NOTHING", key, value)
         conn.queryOne("SELECT v FROM hub_meta WHERE k = ?", key) { it.getString(1) }!!
     }
 
@@ -769,91 +769,85 @@ class IdentityStore(private val db: ServerDatabase) {
         private const val INVITE_STATE_SQL = "CASE WHEN revoked_at IS NOT NULL THEN 'REVOKED' " +
             "WHEN uses >= max_uses THEN 'USED' WHEN expires_at < ? THEN 'EXPIRED' ELSE 'PENDING' END"
 
+        /**
+         * The identity schema as ONE Postgres baseline (M1, ADR-394). The 2.3.x SQLite history (versions 1-5) is folded in;
+         * `migrate-from-sqlite` imports a 2.3.x file at identity version 5 ([com.transfer.flash.server.storage.SqliteImportVersions]).
+         */
         val MIGRATIONS: List<Migration> = listOf(
-            Migration(1, "identity: meta, counters, invites, devices, certificate history, revocations") { conn ->
+            Migration(1, "identity: Postgres baseline (meta, counters, invites, devices, certificates, revocations, sealing keys, replacements)") { conn ->
                 conn.createStatement().use { st ->
                     st.execute("CREATE TABLE IF NOT EXISTS hub_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL)")
-                    st.execute("CREATE TABLE IF NOT EXISTS hub_counters(name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
-                    st.execute("INSERT OR IGNORE INTO hub_counters(name, value) VALUES('device_serial', $FIRST_SERIAL)")
+                    st.execute("CREATE TABLE IF NOT EXISTS hub_counters(name TEXT PRIMARY KEY, value BIGINT NOT NULL)")
+                    st.execute("INSERT INTO hub_counters(name, value) VALUES('device_serial', $FIRST_SERIAL) ON CONFLICT (name) DO NOTHING")
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS hub_invites(" +
                             "invite_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, department TEXT, role TEXT NOT NULL, " +
                             "allowed_groups TEXT NOT NULL DEFAULT '', auto_join_groups TEXT NOT NULL DEFAULT '', " +
-                            "created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, max_uses INTEGER NOT NULL, " +
-                            "uses INTEGER NOT NULL DEFAULT 0, revoked_at INTEGER, note TEXT, created_by TEXT)",
+                            "created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, max_uses BIGINT NOT NULL, " +
+                            "uses BIGINT NOT NULL DEFAULT 0, revoked_at BIGINT, note TEXT, created_by TEXT)",
                     )
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS hub_devices(" +
-                            "device_id TEXT PRIMARY KEY, subject_public_key TEXT NOT NULL, serial INTEGER NOT NULL, " +
-                            "name TEXT NOT NULL DEFAULT '', department TEXT, role TEXT NOT NULL, enrolled_at INTEGER NOT NULL, " +
-                            "cert_expiry INTEGER NOT NULL, last_seen_at INTEGER, status TEXT NOT NULL, " +
-                            "status_changed_at INTEGER NOT NULL, delegation_serial INTEGER NOT NULL DEFAULT 0, invite_id TEXT)",
+                            "device_id TEXT PRIMARY KEY, subject_public_key TEXT NOT NULL, serial BIGINT NOT NULL, " +
+                            "name TEXT NOT NULL DEFAULT '', department TEXT, role TEXT NOT NULL, enrolled_at BIGINT NOT NULL, " +
+                            "cert_expiry BIGINT NOT NULL, last_seen_at BIGINT, status TEXT NOT NULL, " +
+                            "status_changed_at BIGINT NOT NULL, delegation_serial BIGINT NOT NULL DEFAULT 0, invite_id TEXT, " +
+                            "name_locked_by_admin BIGINT NOT NULL DEFAULT 0)",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_hub_devices_status ON hub_devices(status)")
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_hub_devices_department_order ON hub_devices(department, enrolled_at DESC, device_id)")
+                    // The serial is always given by the code (nextSerial), so no identity column.
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS hub_cert_history(" +
-                            "serial INTEGER PRIMARY KEY, device_id TEXT NOT NULL, issued_at INTEGER NOT NULL, valid_to INTEGER NOT NULL)",
+                            "serial BIGINT PRIMARY KEY, device_id TEXT NOT NULL, issued_at BIGINT NOT NULL, valid_to BIGINT NOT NULL)",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_hub_cert_history_device ON hub_cert_history(device_id)")
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_hub_invites_department_order ON hub_invites(department, created_at DESC, invite_id)")
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS hub_revocations(" +
-                            "id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, subject TEXT NOT NULL, " +
-                            "reason TEXT NOT NULL DEFAULT '', revoked_at INTEGER NOT NULL, revoked_by TEXT NOT NULL DEFAULT '', " +
+                            "id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL, " +
+                            "reason TEXT NOT NULL DEFAULT '', revoked_at BIGINT NOT NULL, revoked_by TEXT NOT NULL DEFAULT '', " +
                             "UNIQUE(kind, subject))",
                     )
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS hub_revocation_lists(" +
-                            "version INTEGER PRIMARY KEY, body TEXT NOT NULL, signer TEXT NOT NULL, created_at INTEGER NOT NULL)",
+                            "version BIGINT PRIMARY KEY, body TEXT NOT NULL, signer TEXT NOT NULL, created_at BIGINT NOT NULL)",
                     )
-                }
-            },
-            Migration(2, "identity: end-to-end sealing keys (public material only), retired keys, cleanup triggers") { conn ->
-                conn.createStatement().use { st ->
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS hub_sealing_keys(" +
                             "device_id TEXT PRIMARY KEY, sealing_public_key TEXT NOT NULL, sealing_signature TEXT NOT NULL, " +
-                            "key_fingerprint TEXT NOT NULL, published_at INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1)",
+                            "key_fingerprint TEXT NOT NULL, published_at BIGINT NOT NULL, version BIGINT NOT NULL DEFAULT 1)",
                     )
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS hub_sealing_retired(" +
-                            "device_id TEXT NOT NULL, key_fingerprint TEXT NOT NULL, retired_at INTEGER NOT NULL, " +
+                            "device_id TEXT NOT NULL, key_fingerprint TEXT NOT NULL, retired_at BIGINT NOT NULL, " +
                             "PRIMARY KEY(device_id, key_fingerprint))",
                     )
-                    // A device that is revoked, unenrolled or deleted leaves no sealing key behind, whichever code path did it.
-                    st.execute(
-                        "CREATE TRIGGER IF NOT EXISTS trg_hub_sealing_on_status AFTER UPDATE OF status ON hub_devices " +
-                            "WHEN NEW.status <> 'ACTIVE' BEGIN " +
-                            "DELETE FROM hub_sealing_keys WHERE device_id = NEW.device_id; " +
-                            "DELETE FROM hub_sealing_retired WHERE device_id = NEW.device_id; END",
-                    )
-                    st.execute(
-                        "CREATE TRIGGER IF NOT EXISTS trg_hub_sealing_on_delete AFTER DELETE ON hub_devices BEGIN " +
-                            "DELETE FROM hub_sealing_keys WHERE device_id = OLD.device_id; " +
-                            "DELETE FROM hub_sealing_retired WHERE device_id = OLD.device_id; END",
-                    )
-                }
-            },
-            Migration(3, "identity: indexes for department-scoped console listings") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_hub_devices_department_order ON hub_devices(department, enrolled_at DESC, device_id)")
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_hub_invites_department_order ON hub_invites(department, created_at DESC, invite_id)")
-                }
-            },
-            Migration(4, "identity: durable device replacement state") { conn ->
-                conn.createStatement().use { st ->
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS hub_device_replacements(" +
                             "old_device_id TEXT PRIMARY KEY, replacement_id TEXT NOT NULL, invite_id TEXT, " +
                             "department TEXT, role TEXT NOT NULL, allowed_groups TEXT NOT NULL DEFAULT '', " +
-                            "auto_join_groups TEXT NOT NULL DEFAULT '', ttl_minutes INTEGER NOT NULL, " +
+                            "auto_join_groups TEXT NOT NULL DEFAULT '', ttl_minutes BIGINT NOT NULL, " +
                             "note TEXT, reason TEXT NOT NULL, requested_by TEXT NOT NULL, state TEXT NOT NULL, " +
-                            "failure_reason TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+                            "failure_reason TEXT, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL)",
                     )
-                }
-            },
-            Migration(5, "identity: admin name lock flag") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE hub_devices ADD COLUMN name_locked_by_admin INTEGER NOT NULL DEFAULT 0")
+                    // A device that is revoked, unenrolled or deleted leaves no sealing key behind, whichever code path did it.
+                    st.execute(
+                        "CREATE OR REPLACE FUNCTION hub_sealing_cleanup() RETURNS trigger LANGUAGE plpgsql AS \$\$ " +
+                            "DECLARE d TEXT; BEGIN " +
+                            "IF TG_OP = 'DELETE' THEN d := OLD.device_id; ELSE d := NEW.device_id; END IF; " +
+                            "DELETE FROM hub_sealing_keys WHERE device_id = d; " +
+                            "DELETE FROM hub_sealing_retired WHERE device_id = d; " +
+                            "RETURN NULL; END \$\$",
+                    )
+                    st.execute(
+                        "CREATE OR REPLACE TRIGGER trg_hub_sealing_on_status AFTER UPDATE OF status ON hub_devices " +
+                            "FOR EACH ROW WHEN (NEW.status <> 'ACTIVE') EXECUTE FUNCTION hub_sealing_cleanup()",
+                    )
+                    st.execute(
+                        "CREATE OR REPLACE TRIGGER trg_hub_sealing_on_delete AFTER DELETE ON hub_devices " +
+                            "FOR EACH ROW EXECUTE FUNCTION hub_sealing_cleanup()",
+                    )
                 }
             },
         )
@@ -863,8 +857,5 @@ class IdentityStore(private val db: ServerDatabase) {
             Migrator(db).apply { register(COMPONENT, MIGRATIONS) }.migrate()
             return IdentityStore(db).apply { reconcileInterruptedReplacements() }
         }
-
-        /** A private in-memory store (tests, and services built without a database). */
-        fun inMemory(): IdentityStore = open(ServerDatabase.inMemory(poolSize = 1))
     }
 }

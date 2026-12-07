@@ -89,8 +89,8 @@ public class FlashServerEngine(
     public val connectionPool: RelayConnectionPool = RelayConnectionPool(),
     public val mailboxQueue: MailboxStore = MailboxStore.None,
     public val directory: OrganizationDirectory = OrganizationDirectory(),
-    public val auditLogger: AuditLogger = AuditLogger(),
-    public val adminAuthService: AdminAuthService = AdminAuthService(printSetupTokenToConsole = true),
+    public val auditLogger: AuditLogger,
+    public val adminAuthService: AdminAuthService,
     public val challengeAuth: ChallengeResponseAuth? = null,
     public val enrollmentService: EnrollmentService? = null,
     public val revocationListProvider: (() -> RevocationList?)? = null,
@@ -182,7 +182,6 @@ public class FlashServerEngine(
                 sweepIntervalMs = sweepIntervalMs,
                 coroutineScope = sweeperScope,
                 onExpired = { rows -> rows.forEach(relayFrameRouter::notifyRetired) },
-                onMaintenance = { database?.incrementalVacuum() },
             )
         }
 

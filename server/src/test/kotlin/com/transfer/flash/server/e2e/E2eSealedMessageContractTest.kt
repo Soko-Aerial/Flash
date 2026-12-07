@@ -2,6 +2,7 @@
 
 package com.transfer.flash.server.e2e
 
+import com.transfer.flash.server.testing.PostgresTestDatabase
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.protocol.FlashEnvelope
 import com.transfer.flash.core.common.result.FlashResult
@@ -85,8 +86,8 @@ class E2eSealedMessageContractTest {
         }
         assertEquals(1, stored.size)
         assertTrue(indexOf(stored.single(), secret.toByteArray()) < 0, "the mailbox row contains no plaintext")
-        hub.services.database.withConnection { c -> c.createStatement().use { it.execute("PRAGMA wal_checkpoint(TRUNCATE)") } }
-        val files = hub.dataDir.walkTopDown().filter { it.isFile }.map(File::readBytes).toList()
+        val files = hub.dataDir.walkTopDown().filter { it.isFile }.map(File::readBytes).toList() +
+            PostgresTestDatabase.storedValues(hub.services.database)
         assertTrue(files.none { indexOf(it, secret.toByteArray()) >= 0 }, "the plaintext is nowhere in the hub's files")
 
         // B comes back: the mailbox replays it and B opens it with its private sealing key and A's certified identity key.

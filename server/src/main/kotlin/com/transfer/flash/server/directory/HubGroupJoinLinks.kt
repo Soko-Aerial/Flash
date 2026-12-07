@@ -114,7 +114,7 @@ class HubGroupJoinLinks(
         val now = clock()
         val db = database
         if (db != null) {
-            return db.withConnection { conn ->
+            return db.immediate { conn ->
                 conn.update(
                     "UPDATE dir_group_join_links SET revoked_at = ?, revoked_by = ? WHERE link_id = ? AND group_id = ? AND revoked_at IS NULL",
                     now, actorDeviceId, linkId, groupId,
@@ -140,7 +140,7 @@ class HubGroupJoinLinks(
         val now = clock()
         val db = database
         if (db != null) {
-            return db.withConnection { conn ->
+            return db.immediate { conn ->
                 conn.update(
                     "UPDATE dir_group_join_links SET revoked_at = ?, revoked_by = ? WHERE group_id = ? AND revoked_at IS NULL",
                     now, actorDeviceId, groupId,
@@ -231,7 +231,7 @@ class HubGroupJoinLinks(
     private fun saveRecord(record: JoinLinkRecord) {
         val db = database
         if (db != null) {
-            db.withConnection { conn ->
+            db.immediate { conn ->
                 conn.update(
                     """
                     INSERT INTO dir_group_join_links(
@@ -386,7 +386,7 @@ class HubGroupJoinLinks(
                 )
                 if (updated == 1 && deviceId != null) {
                     conn.update(
-                        "INSERT OR IGNORE INTO dir_group_join_link_uses(link_id, device_id, used_at) VALUES (?, ?, ?)",
+                        "INSERT INTO dir_group_join_link_uses(link_id, device_id, used_at) VALUES (?, ?, ?) ON CONFLICT (link_id, device_id) DO NOTHING",
                         linkId, deviceId, now,
                     )
                 }
@@ -427,36 +427,33 @@ class HubGroupJoinLinks(
         private const val MAX_TOKEN_LENGTH = 2048
         private val TOKEN_PATTERN = Regex("[A-Za-z0-9_-]+")
 
+        /** One Postgres baseline (M1, ADR-394); 2.3.x was at version 2. */
         val MIGRATIONS: List<Migration> = listOf(
-            Migration(1, "group_join_links: per-link tracking, max uses, and revocation") { conn ->
+            Migration(1, "group_join_links: Postgres baseline (links with max uses and revocation, per-device uses)") { conn ->
                 conn.createStatement().use { st ->
                     st.execute(
                         """
                         CREATE TABLE IF NOT EXISTS dir_group_join_links (
                             link_id TEXT PRIMARY KEY,
                             group_id TEXT NOT NULL,
-                            link_revision INTEGER NOT NULL,
+                            link_revision BIGINT NOT NULL,
                             issuer_device_id TEXT NOT NULL DEFAULT '',
-                            created_at INTEGER NOT NULL,
-                            expires_at INTEGER NOT NULL,
-                            max_uses INTEGER,
-                            use_count INTEGER NOT NULL DEFAULT 0,
-                            revoked_at INTEGER,
+                            created_at BIGINT NOT NULL,
+                            expires_at BIGINT NOT NULL,
+                            max_uses BIGINT,
+                            use_count BIGINT NOT NULL DEFAULT 0,
+                            revoked_at BIGINT,
                             revoked_by TEXT
                         )
                         """.trimIndent(),
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_dir_group_join_links_group ON dir_group_join_links(group_id, revoked_at)")
-                }
-            },
-            Migration(2, "group_join_links: per-device idempotent use tracking") { conn ->
-                conn.createStatement().use { st ->
                     st.execute(
                         """
                         CREATE TABLE IF NOT EXISTS dir_group_join_link_uses (
                             link_id TEXT NOT NULL,
                             device_id TEXT NOT NULL,
-                            used_at INTEGER NOT NULL,
+                            used_at BIGINT NOT NULL,
                             PRIMARY KEY (link_id, device_id)
                         )
                         """.trimIndent(),

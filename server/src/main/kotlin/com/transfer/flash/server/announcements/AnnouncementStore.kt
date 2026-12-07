@@ -1,5 +1,6 @@
 package com.transfer.flash.server.announcements
 
+import java.text.Normalizer
 import com.transfer.flash.core.hubprotocol.rest.AnnouncementFeedDto
 import com.transfer.flash.core.hubprotocol.rest.AnnouncementItemDto
 import com.transfer.flash.core.hubprotocol.rest.AnnouncementLimitsDto
@@ -8,6 +9,7 @@ import com.transfer.flash.core.hubprotocol.rest.AnnouncementSearchResponseDto
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
 import com.transfer.flash.server.storage.ServerDatabase
+import com.transfer.flash.server.storage.immediate
 import com.transfer.flash.server.storage.query
 import org.slf4j.LoggerFactory
 import java.sql.Connection
@@ -51,14 +53,15 @@ public class AnnouncementStore(
     }
 
     private fun initEpochAndSeqIfMissing() {
-        db.withConnection { conn ->
+        db.immediate { conn ->
+            conn.prepareStatement(
+                "INSERT INTO announcement_state(key, value) VALUES ('epoch', ?) ON CONFLICT (key) DO NOTHING",
+            ).use { st ->
+                st.setString(1, UUID.randomUUID().toString())
+                st.executeUpdate()
+            }
             conn.createStatement().use { st ->
-                st.execute(
-                    "INSERT OR IGNORE INTO announcement_state(key, value) VALUES ('epoch', '${UUID.randomUUID()}')"
-                )
-                st.execute(
-                    "INSERT OR IGNORE INTO announcement_state(key, value) VALUES ('seq', '0')"
-                )
+                st.execute("INSERT INTO announcement_state(key, value) VALUES ('seq', '0') ON CONFLICT (key) DO NOTHING")
             }
         }
     }
@@ -154,9 +157,11 @@ public class AnnouncementStore(
 
             // Record clientRequestId for idempotency
             conn.prepareStatement(
-                "INSERT OR REPLACE INTO announcement_request " +
+                "INSERT INTO announcement_request " +
                     "(client_request_id, author_kind, author_ref, scope, department_id, announcement_id, created_at) " +
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) " +
+                    "ON CONFLICT (client_request_id, author_kind, author_ref, scope, department_id) " +
+                    "DO UPDATE SET announcement_id = EXCLUDED.announcement_id, created_at = EXCLUDED.created_at",
             ).use { stmt ->
                 stmt.setString(1, clientRequestId)
                 stmt.setString(2, authorKind)
@@ -566,7 +571,7 @@ public class AnnouncementStore(
             "a.created_at < ?"
         } else {
             pageParams += beforeId
-            "(a.created_at, a.id) < (?, ?)"
+            "(a.created_at, a.id COLLATE \"C\") < (?, ?)"
         }
         pageParams.addAll(visibilityParams)
         pageParams.addAll(filterParams)
@@ -577,7 +582,7 @@ public class AnnouncementStore(
             AND $cursorClause
             AND $visibilityClause
             AND $filterClause
-            ORDER BY a.created_at DESC, a.id DESC
+            ORDER BY a.created_at DESC, a.id COLLATE "C" DESC
             LIMIT ?
         """.trimIndent()
         val boundPageParams = pageParams.toTypedArray()
@@ -586,38 +591,15 @@ public class AnnouncementStore(
         val items = ArrayList<AnnouncementItemDto>()
 
         if (trimmedQuery.isNotEmpty()) {
-            val hasFts = hasFtsTable(conn)
-            var searchedWithFts = false
-            if (hasFts) {
-                val ftsQuery = escapeFts5Query(trimmedQuery)
-                if (ftsQuery.isBlank()) {
-                    return@withConnection AnnouncementSearchResponseDto()
-                }
-                try {
-                    val sql = """
-                        SELECT a.* FROM announcement a
-                        JOIN announcement_fts fts ON a.rowid = fts.rowid
-                        WHERE announcement_fts MATCH ? AND $pagePredicate
-                    """.trimIndent()
-
-                    items += conn.query(sql, ftsQuery, *boundPageParams, map = ::readItem)
-                    searchedWithFts = true
-                } catch (_: Exception) {
-                    searchedWithFts = false
-                }
+            val tsQuery = toPrefixTsQuery(trimmedQuery)
+            if (tsQuery.isBlank()) {
+                return@withConnection AnnouncementSearchResponseDto()
             }
-
-            if (!searchedWithFts) {
-                // LIKE fallback
-                val likeParam = "%" + escapeLike(trimmedQuery) + "%"
-                val sql = """
-                    SELECT a.* FROM announcement a
-                    WHERE (a.title LIKE ? ESCAPE '\' OR a.body LIKE ? ESCAPE '\')
-                      AND $pagePredicate
-                """.trimIndent()
-
-                items += conn.query(sql, likeParam, likeParam, *boundPageParams, map = ::readItem)
-            }
+            val sql = """
+                SELECT a.* FROM announcement a
+                WHERE a.search @@ to_tsquery('simple', ?) AND $pagePredicate
+            """.trimIndent()
+            items += conn.query(sql, tsQuery, *boundPageParams, map = ::readItem)
         } else {
             // Recency list without text search
             items += conn.query("SELECT a.* FROM announcement a WHERE $pagePredicate", *boundPageParams, map = ::readItem)
@@ -759,14 +741,14 @@ public class AnnouncementStore(
             SELECT COUNT(*) FROM announcement
             WHERE scope = 'department' AND department_id = ?
               AND pinned = 1 AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
-              AND (? IS NULL OR id != ?)
+              AND (CAST(? AS TEXT) IS NULL OR id <> CAST(? AS TEXT))
             """.trimIndent()
         } else {
             """
             SELECT COUNT(*) FROM announcement
             WHERE scope = 'org'
               AND pinned = 1 AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
-              AND (? IS NULL OR id != ?)
+              AND (CAST(? AS TEXT) IS NULL OR id <> CAST(? AS TEXT))
             """.trimIndent()
         }
 
@@ -793,7 +775,7 @@ public class AnnouncementStore(
     /** Allocates the next change number. Call it only inside [ServerDatabase.withTransaction]: the increment and the read are two statements. */
     private fun nextSeq(conn: Connection): Long {
         conn.createStatement().use { st ->
-            st.execute("UPDATE announcement_state SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'seq'")
+            st.execute("UPDATE announcement_state SET value = CAST(CAST(value AS BIGINT) + 1 AS TEXT) WHERE key = 'seq'")
         }
         return readState(conn, "seq")?.toLongOrNull() ?: 1L
     }
@@ -878,30 +860,18 @@ public class AnnouncementStore(
         )
     }
 
-    private fun hasFtsTable(conn: Connection): Boolean {
-        return try {
-            conn.prepareStatement("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='announcement_fts'").use { stmt ->
-                stmt.executeQuery().use { rs ->
-                    rs.next() && rs.getInt(1) > 0
-                }
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun escapeFts5Query(input: String): String {
-        val rawWords = Regex("[\\p{L}\\p{N}]+").findAll(input).map { it.value }.toList()
+    /**
+     * The user's words as a Postgres prefix query: letters and digits only, each `word:*`, all required (` & `), as the
+     * FTS5 query `"word"*` did before M1. The operator words AND/OR/NOT/NEAR are dropped unless the query has nothing
+     * else. Empty when nothing is left (the caller answers with no results, as before).
+     */
+    internal fun toPrefixTsQuery(input: String): String {
+        val folded = Normalizer.normalize(input, Normalizer.Form.NFD).replace(COMBINING_MARKS, "")
+        val rawWords = Regex("[\\p{L}\\p{N}]+").findAll(folded).map { it.value }.toList()
         if (rawWords.isEmpty()) return ""
         val nonOpWords = rawWords.filter { it.uppercase() !in FTS_OPERATORS }
         val words = if (nonOpWords.isNotEmpty()) nonOpWords else rawWords
-        return words.joinToString(" ") { "\"$it\"*" }
-    }
-
-    private fun escapeLike(input: String): String {
-        return input.replace("\\", "\\\\")
-            .replace("%", "\\%")
-            .replace("_", "\\_")
+        return words.joinToString(" & ") { "$it:*" }
     }
 
     public companion object {
@@ -909,9 +879,29 @@ public class AnnouncementStore(
         public const val MAX_PINS_PER_SCOPE: Int = 3
         private val FTS_OPERATORS: Set<String> = setOf("AND", "OR", "NOT", "NEAR")
 
+        /** The combining marks `flash_search_fold` removes after NFD (U+0300..U+036F), so query and column fold alike. */
+        private val COMBINING_MARKS = Regex("[\u0300-\u036f]")
+
+        /**
+         * The announcements schema as ONE Postgres baseline (M1, ADR-394); the 2.3.x SQLite history (versions 1-2) is
+         * folded in and `migrate-from-sqlite` imports a 2.3.x file at version 2. Search uses the generated `search`
+         * column (`'simple'` configuration: lower-cased words, no stemming, no accent folding) instead of FTS5.
+         */
         public val MIGRATIONS: List<Migration> = listOf(
-            Migration(1, "announcements: schema and FTS5 search table (Plan A3, ADR-138)") { conn ->
+            Migration(1, "announcements: Postgres baseline (announcements, state, create retries, full-text search column)") { conn ->
                 conn.createStatement().use { st ->
+                    // 2.3.x searched with FTS5's default unicode61 tokenizer: words are runs of letters and digits (so
+                    // "example.org" is two words) and Latin diacritics are ignored ("cafe" finds "café"). This IMMUTABLE
+                    // fold keeps both for the 'simple' tsvector; [toPrefixTsQuery] folds the query the same way.
+                    // normalize() needs a UTF8 database; the deployment docs require one.
+                    st.execute(
+                        """
+                        CREATE OR REPLACE FUNCTION flash_search_fold(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS ${'$'}${'$'}
+                          SELECT regexp_replace(regexp_replace(normalize(coalesce(t, ''), NFD), '[\u0300-\u036f]', '', 'g'),
+                                                '[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]+', ' ', 'g')
+                        ${'$'}${'$'}
+                        """.trimIndent()
+                    )
                     st.execute(
                         """
                         CREATE TABLE IF NOT EXISTS announcement (
@@ -924,111 +914,39 @@ public class AnnouncementStore(
                             author_ref TEXT NOT NULL,
                             author_name TEXT NOT NULL,
                             author_role TEXT NOT NULL,
-                            created_at INTEGER NOT NULL,
-                            updated_at INTEGER NOT NULL,
-                            edited INTEGER NOT NULL DEFAULT 0,
-                            pinned INTEGER NOT NULL DEFAULT 0,
-                            pinned_at INTEGER,
-                            expires_at INTEGER,
-                            deleted_at INTEGER,
-                            seq INTEGER NOT NULL,
+                            created_at BIGINT NOT NULL,
+                            updated_at BIGINT NOT NULL,
+                            edited BIGINT NOT NULL DEFAULT 0,
+                            pinned BIGINT NOT NULL DEFAULT 0,
+                            pinned_at BIGINT,
+                            expires_at BIGINT,
+                            deleted_at BIGINT,
+                            seq BIGINT NOT NULL,
                             kind TEXT NOT NULL DEFAULT 'text',
-                            flags INTEGER NOT NULL DEFAULT 0
+                            flags BIGINT NOT NULL DEFAULT 0,
+                            search tsvector GENERATED ALWAYS AS (to_tsvector('simple', flash_search_fold(coalesce(title, '') || ' ' || coalesce(body, '')))) STORED
                         )
                         """.trimIndent()
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_announcement_scope_seq ON announcement(scope, department_id, seq)")
                     st.execute("CREATE INDEX IF NOT EXISTS idx_announcement_created ON announcement(created_at DESC)")
-                    st.execute(
-                        """
-                        CREATE TABLE IF NOT EXISTS announcement_state (
-                            key TEXT PRIMARY KEY,
-                            value TEXT NOT NULL
-                        )
-                        """.trimIndent()
-                    )
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_announcement_search ON announcement USING GIN (search)")
+                    st.execute("CREATE TABLE IF NOT EXISTS announcement_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
                     st.execute(
                         """
                         CREATE TABLE IF NOT EXISTS announcement_request (
-                            client_request_id TEXT PRIMARY KEY,
-                            announcement_id TEXT NOT NULL,
-                            created_at INTEGER NOT NULL
-                        )
-                        """.trimIndent()
-                    )
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_announcement_req_created ON announcement_request(created_at)")
-                }
-
-                // Attempt FTS5 table and triggers creation
-                try {
-                    conn.createStatement().use { st ->
-                        st.execute(
-                            """
-                            CREATE VIRTUAL TABLE IF NOT EXISTS announcement_fts USING fts5(
-                                title,
-                                body,
-                                content='announcement',
-                                content_rowid='rowid'
-                            )
-                            """.trimIndent()
-                        )
-                        st.execute(
-                            """
-                            CREATE TRIGGER IF NOT EXISTS trg_announcement_ai AFTER INSERT ON announcement BEGIN
-                                INSERT INTO announcement_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
-                            END
-                            """.trimIndent()
-                        )
-                        st.execute(
-                            """
-                            CREATE TRIGGER IF NOT EXISTS trg_announcement_ad AFTER DELETE ON announcement BEGIN
-                                INSERT INTO announcement_fts(announcement_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
-                            END
-                            """.trimIndent()
-                        )
-                        st.execute(
-                            """
-                            CREATE TRIGGER IF NOT EXISTS trg_announcement_au AFTER UPDATE ON announcement BEGIN
-                                INSERT INTO announcement_fts(announcement_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
-                                INSERT INTO announcement_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
-                            END
-                            """.trimIndent()
-                        )
-                    }
-                } catch (t: Throwable) {
-                    LoggerFactory.getLogger(AnnouncementStore::class.java).warn(
-                        "FTS5 virtual table setup skipped/failed: {}; search will fall back to LIKE",
-                        t.message
-                    )
-                }
-            },
-            Migration(2, "announcements: scope create retries to their author and audience") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE announcement_request RENAME TO announcement_request_v1")
-                    st.execute(
-                        """
-                        CREATE TABLE announcement_request (
                             client_request_id TEXT NOT NULL,
                             author_kind TEXT NOT NULL,
                             author_ref TEXT NOT NULL,
                             scope TEXT NOT NULL,
                             department_id TEXT NOT NULL,
                             announcement_id TEXT NOT NULL,
-                            created_at INTEGER NOT NULL,
+                            created_at BIGINT NOT NULL,
                             PRIMARY KEY (client_request_id, author_kind, author_ref, scope, department_id)
                         )
                         """.trimIndent()
                     )
-                    st.execute(
-                        """
-                        INSERT INTO announcement_request
-                        SELECT r.client_request_id, a.author_kind, a.author_ref, a.scope,
-                               COALESCE(a.department_id, ''), r.announcement_id, r.created_at
-                        FROM announcement_request_v1 r JOIN announcement a ON a.id = r.announcement_id
-                        """.trimIndent()
-                    )
-                    st.execute("DROP TABLE announcement_request_v1")
-                    st.execute("CREATE INDEX idx_announcement_req_created ON announcement_request(created_at)")
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_announcement_req_created ON announcement_request(created_at)")
                 }
             },
         )

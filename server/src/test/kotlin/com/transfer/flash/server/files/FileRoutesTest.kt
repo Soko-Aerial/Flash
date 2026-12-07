@@ -40,6 +40,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * HF-S3: the HTTP shape of the sealed file routes. These tests prove the contract the client will code against: opaque
@@ -48,7 +49,7 @@ import kotlin.test.fail
 class FileRoutesTest {
 
     private class World {
-        val db: ServerDatabase = ServerDatabase.inMemory()
+        val db: ServerDatabase = PostgresTestDatabase.fresh()
         val root: File = Files.createTempDirectory("flash-file-routes").toFile()
         var now: Long = 1_700_000_000_000L
         var limits: FileLimits = FileLimits()

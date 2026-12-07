@@ -41,6 +41,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * The CLIENT/SERVER contract test harness (ADR-124): the REAL [HubServices] (real Netty on a free 127.0.0.1 port, a real
@@ -130,7 +131,7 @@ class E2eHub(
     )
 
     fun start(): E2eHub {
-        services = HubServices.build(config(), clock = clock::now, limits = limits())
+        services = HubServices.build(PostgresTestDatabase.withDatabase(config()), clock = clock::now, limits = limits())
         services.start(wait = false)
         return this
     }

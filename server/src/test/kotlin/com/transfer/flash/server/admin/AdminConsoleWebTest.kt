@@ -22,6 +22,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * The static admin console as the browser meets it (ADR-125, closes SEC-11): every asset carries the exact security headers, the
@@ -44,7 +45,7 @@ class AdminConsoleWebTest {
         tlsMode = "none", allowInsecure = true, externalUrl = "http://localhost:$port", devEmbeddedRoot = true,
     )
 
-    private fun build(): HubServices = HubServices.build(devConfig()).also { built += it }
+    private fun build(): HubServices = HubServices.build(PostgresTestDatabase.withDatabase(devConfig())).also { built += it }
 
     /** The classpath directory of a resource root, as files (the Gradle test runtime has resources as plain directories). */
     private fun resourceRoot(name: String): File {

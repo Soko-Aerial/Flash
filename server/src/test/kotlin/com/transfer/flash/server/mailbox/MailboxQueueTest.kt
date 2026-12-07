@@ -18,7 +18,6 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.sql.DriverManager
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -26,6 +25,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * The mailbox store (REL-03, REL-08, REL-09, REL-11, REL-12, REL-15, ADR-112). Everything that depends on time uses an
@@ -51,12 +51,12 @@ class MailboxQueueTest {
         dirs.forEach { runCatching { it.toFile().deleteRecursively() } }
     }
 
-    private fun memoryDb(): ServerDatabase = ServerDatabase.inMemory(poolSize = 1).also { databases += it }
+    private fun memoryDb(): ServerDatabase = PostgresTestDatabase.fresh(poolSize = 1).also { databases += it }
 
     private fun tempDir(): Path = Files.createTempDirectory("flash-mailbox-test").also { dirs.add(it) }
 
     private fun fileDb(dir: Path = tempDir(), pool: Int = 6): ServerDatabase =
-        ServerDatabase("jdbc:sqlite:${dir.resolve("hub.db").toString().replace('\\', '/')}", pool).also { databases += it }
+        PostgresTestDatabase.forKey("${dir.resolve("hub.db").toString().replace('\\', '/')}", pool).also { databases += it }
 
     private fun queue(
         db: ServerDatabase = memoryDb(),
@@ -200,12 +200,16 @@ class MailboxQueueTest {
 
     @Test
     fun concurrentSendersCanNotBothSqueezeIntoTheLastQuotaSlot() = runBlocking<Unit> {
+        // Eight rounds against eight recipients: one round can pass by timing even without the write lock (M1 mutation check).
         val q = queue(fileDb(), MailboxLimits(perRecipientRows = 5))
-        val results = (1..40).map { i -> async { q.enqueue(msg("q$i", origin = "s$i")) } }.awaitAll()
-        val stored = results.count { it is EnqueueResult.Queued }
-        assertEquals(5, stored, "check-then-insert must be atomic: $stored stored")
-        assertEquals(35, results.count { it is EnqueueResult.QuotaExceeded })
-        assertEquals(5, q.pendingCount("bob"))
+        repeat(8) { round ->
+            val target = "bob-$round"
+            val results = (1..40).map { i -> async { q.enqueue(msg("q$round-$i", origin = "s$i", target = target)) } }.awaitAll()
+            val stored = results.count { it is EnqueueResult.Queued }
+            assertEquals(5, stored, "round $round: check-then-insert must be atomic: $stored stored")
+            assertEquals(35, results.count { it is EnqueueResult.QuotaExceeded })
+            assertEquals(5, q.pendingCount(target))
+        }
     }
 
     @Test
@@ -491,51 +495,10 @@ class MailboxQueueTest {
         assertNull(q.oldestAgeMs("nobody"))
     }
 
-    // ---- migration from the first hub build (REL-03, REL-15) ----------------------------------------------
-
-    @Test
-    fun aDatabaseWrittenByTheFirstHubBuildIsMigratedWithItsUndeliveredRows() = runBlocking<Unit> {
-        val dir = tempDir()
-        val file = dir.resolve("hub.db").toString().replace('\\', '/')
-        DriverManager.getConnection("jdbc:sqlite:$file").use { conn ->
-            conn.createStatement().use { st ->
-                st.execute(
-                    "CREATE TABLE mailbox_envelopes (id TEXT PRIMARY KEY, origin_device_id TEXT NOT NULL, target_device_id TEXT NOT NULL, " +
-                        "msg_id TEXT NOT NULL, kind TEXT NOT NULL, hops INTEGER NOT NULL DEFAULT 0, counter INTEGER NOT NULL DEFAULT 0, " +
-                        "payload BLOB NOT NULL, auth_tag TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, " +
-                        "delivered INTEGER NOT NULL DEFAULT 0)",
-                )
-            }
-            fun row(id: String, msg: String, createdAt: Long, expiresAt: Long, delivered: Int) =
-                conn.prepareStatement(
-                    "INSERT INTO mailbox_envelopes(id, origin_device_id, target_device_id, msg_id, kind, payload, auth_tag, created_at, expires_at, delivered) " +
-                        "VALUES (?, 'alice', 'bob', ?, 'MSG_TEXT', ?, '', ?, ?, ?)",
-                ).use { ps ->
-                    ps.setString(1, id); ps.setString(2, msg); ps.setBytes(3, "{\"k\":\"$msg\"}".toByteArray())
-                    ps.setLong(4, createdAt); ps.setLong(5, expiresAt); ps.setInt(6, delivered)
-                    ps.executeUpdate()
-                }
-            row("1", "old-2", now.get() - 2_000, 0L, 0) // expires_at = 0: "never expires" in the old build
-            row("2", "old-1", now.get() - 3_000, now.get() + 99_000, 0)
-            row("3", "old-delivered", now.get() - 4_000, now.get() + 99_000, 1)
-        }
-
-        val db = ServerDatabase("jdbc:sqlite:$file", 4).also { databases += it }
-        val q = MailboxQueue(db, MailboxLimits(), clock)
-        val rows = q.fetchPage("bob", 0, 10)
-        assertEquals(listOf("old-1", "old-2"), rows.map { it.msgId }, "undelivered rows kept, oldest first; delivered ones are gone")
-        assertEquals("{\"k\":\"old-1\"}", rows.first().payload)
-        assertTrue(rows.all { it.expiresAt > now.get() }, "a row with expires_at=0 now expires like any other")
-        assertEquals(2L, q.queuedCount(), "the totals row was seeded from the migrated rows")
-        // And the new constraints are live on the migrated table.
-        assertIs<EnqueueResult.DuplicateQueued>(q.enqueue(MailboxMessage("alice", "bob", "old-1", "MSG_TEXT", "{}", now.get())))
-        // Re-opening must not migrate (or duplicate) again.
-        db.close()
-        val again = MailboxQueue(fileDbAt(file), MailboxLimits(), clock)
-        assertEquals(2, again.fetchPage("bob", 0, 10).size)
-    }
-
-    private fun fileDbAt(file: String): ServerDatabase = ServerDatabase("jdbc:sqlite:$file", 4).also { databases += it }
+    // ---- the first hub build's database (REL-03, REL-15) -----------------------------------------------
+    // Since M1 (ADR-394) a SQLite database is imported by `migrate-from-sqlite` only at its 2.3.x version (mailbox v4); the
+    // v1 -> v2 upgrade test that lived here tested SQLite-only migration code that no longer exists. A first-build file is
+    // upgraded by a 2.3.x hub first (docs/deploy/HUB-SERVER-DEPLOYMENT.md "Database").
 
     @Test
     fun forTtlDaysConvertsAndRejectsNonsense() {

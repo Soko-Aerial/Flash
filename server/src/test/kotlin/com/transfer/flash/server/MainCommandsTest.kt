@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** The operator commands of `Main`: the Docker health probe and the break-glass admin reset. */
 class MainCommandsTest {
@@ -34,10 +35,24 @@ class MainCommandsTest {
 
     @Test
     fun healthcheckIsZeroForARunningHubAndOneForADeadPort() {
-        val port = freePort()
-        assertEquals(1, healthcheck(args(port)), "nothing listens yet")
-        hub = HubServices.build(ServerConfig.fromEnvironment(args(port), emptyMap())).also { it.start(wait = false) }
-        assertEquals(0, healthcheck(args(port)), "the running hub answers /health with 200")
+        // freePort() closes its probe socket before the hub binds, so another fork (or an embedded Postgres) can take
+        // the port in between: a BindException retries on a new port instead of failing the test (pre-M1 flake).
+        var attempt = 0
+        while (true) {
+            val port = freePort()
+            assertEquals(1, healthcheck(args(port)), "nothing listens yet")
+            val built = HubServices.build(PostgresTestDatabase.withDatabase(ServerConfig.fromEnvironment(args(port), emptyMap())))
+            try {
+                built.start(wait = false)
+            } catch (e: java.net.BindException) {
+                runCatching { built.stop() }
+                if (++attempt >= 3) throw e
+                continue
+            }
+            hub = built
+            assertEquals(0, healthcheck(args(port)), "the running hub answers /health with 200")
+            return
+        }
     }
 
     @Test
@@ -46,14 +61,14 @@ class MainCommandsTest {
         val original = System.out
         System.setOut(PrintStream(out))
         try {
-            assertEquals(0, adminRecovery(arrayOf("--data-dir=${dir.path}", "--external-url=https://hub.test", "--username", "rescue-admin")))
+            assertEquals(0, adminRecovery(arrayOf("--data-dir=${dir.path}", "--external-url=https://hub.test", "--username", "rescue-admin", *PostgresTestDatabase.dbArgs(dir.path))))
         } finally {
             System.setOut(original)
         }
         val text = out.toString()
         assertTrue(text.contains("rescue-admin") && text.contains("One-time password"))
         val password = text.lineSequence().first { it.startsWith("One-time password:") }.substringAfter(": ").trim()
-        ServerDatabase("jdbc:sqlite:${File(dir, "flash-hub.db").absolutePath}").use { db ->
+        PostgresTestDatabase.forKey("${File(dir, "flash-hub.db").absolutePath}").use { db ->
             val admins = AdminAuthService(printSetupTokenToConsole = false, db = db)
             assertTrue(admins.hasAdmins())
             assertFalse(admins.isSetupOpen(), "a break-glass admin closes first-run setup")

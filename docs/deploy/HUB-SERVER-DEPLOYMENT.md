@@ -99,10 +99,54 @@ The `myserver` deployment recorded in `tools/hub-test-server/` is the **test** c
   `tlsMode=self` and a keystore containing a trusted certificate and its chain.
 - **Two reachable ports**: the public one (default `8443`) and the management one (default
   `8444`, loopback only).
-- Disk: the SQLite database plus the offline mailbox. Small. Count on a few hundred MB for
-  a few hundred devices; give it a real volume so `/data` can be backed up.
+- **PostgreSQL 14 or newer**, because the schema uses `CREATE OR REPLACE TRIGGER`. Only 18 is
+  tested, by the test suite and the compose files. Since 2.4 the
+  hub keeps its rows there, not in a SQLite file. See [Database](#database-postgresql) below.
+- Disk: the database (devices, directory, mailbox, audit) is small. Count on a few hundred MB
+  for a few hundred devices. `/data` still holds the keys and the sealed file chunks, so give
+  it a real volume too.
 - Outbound access from the server is not needed by the hub itself (no telemetry, no phone
   home).
+
+### Database (PostgreSQL)
+
+Since 2.4 (M1, ADR-394) the hub stores everything except keys and file chunks in PostgreSQL.
+It refuses to start without one.
+
+- **One database and one role for the hub.** For example:
+  `CREATE ROLE flash LOGIN PASSWORD '...'; CREATE DATABASE flash OWNER flash ENCODING 'UTF8';`.
+  The hub creates its tables on first start, so the role must own the database. It needs no
+  superuser rights.
+- **Point the hub at it** with `FLASH_DB_URL=jdbc:postgresql://<host>:5432/flash`,
+  `FLASH_DB_USER=flash` and `FLASH_DB_PASSWORD_FILE=/path/to/password`. The log names only
+  the host and the database, never the password or the URL's parameters.
+- **The password is a file.** The hub makes it owner-only, and refuses to start if it cannot.
+  `FLASH_DB_PASSWORD` also works but logs a warning, because environment variables leak into
+  process listings and crash reports.
+  - In Docker, give each container its own copy, owned by the user that reads it. That is uid
+    `10001` for the hub image and uid `70` for `postgres:18-alpine`. See
+    `server/docker-compose.example.yml`.
+- **Keep PostgreSQL off the network.** Only the hub talks to it, so do not publish its port.
+  If it runs on another machine, require TLS in the URL (`?sslmode=verify-full`).
+- **Pool size.** `FLASH_DB_POOL_SIZE` defaults to 10 connections (at most 200). Writes are
+  serialised by one advisory lock (MASTER-MULTITENANT-PLAN §5.3), so more connections only
+  help readers.
+- **One hub per database.** Two hubs on one database would each think they own every row.
+- **Moving a 2.3.x hub over.** This is a one-time step:
+  1. Start the 2.3.x hub once on its file so its schema is current, then stop it.
+  2. Run
+     `server migrate-from-sqlite --sqlite /data/flash-hub.db --db-url ... --db-user ... --db-password-file ...`
+     against an **empty** database.
+  3. Start the 2.4 hub.
+
+  The import:
+  - opens the file read-only and never changes it;
+  - copies every table in one transaction, so it applies all or nothing;
+  - refuses a file whose schema versions are not exactly the 2.3.x ones, and a database that
+    already has tables;
+  - prints a source/target row count per table.
+
+  Keep the SQLite file until the new hub has been checked.
 
 ---
 
@@ -202,7 +246,12 @@ for supported values and validation.
 | `FLASH_ADMIN_PORT` | `--admin-port` | `8444` | Management listener (the admin console) |
 | `FLASH_ADMIN_HOST` | `--admin-host` | `127.0.0.1` | Bind address of the management listener. **Keep it loopback** and reach it through an SSH tunnel |
 | `FLASH_ADMIN_ON_PUBLIC_PORT` | `--admin-on-public-port` | `false` | Also serve `/admin` on the public port. Leave off |
-| `FLASH_DATA_DIR` | `--data-dir` | `./data` | State directory (database, keys, delegation, setup token) |
+| `FLASH_DATA_DIR` | `--data-dir` | `./data` | State directory (keys, delegation, setup token, sealed file chunks) |
+| `FLASH_DB_URL` | `--db-url` | unset (**required**) | `jdbc:postgresql://<host>:5432/<db>`. See [Database](#database-postgresql) |
+| `FLASH_DB_USER` | `--db-user` | unset (**required**) | The database role |
+| `FLASH_DB_PASSWORD_FILE` | `--db-password-file` | unset | File with the role's password (made owner-only). Preferred over `FLASH_DB_PASSWORD` |
+| `FLASH_DB_PASSWORD` | — | unset | The password itself; works, with a startup warning |
+| `FLASH_DB_POOL_SIZE` | `--db-pool-size` | `10` | Connection pool size (1..200) |
 | `FLASH_TLS_MODE` | `--tls-mode` | `proxy` | `proxy` (TLS ends in front of the hub), `self` (the hub terminates TLS), `none` (plain HTTP, development only, needs `FLASH_ALLOW_INSECURE`) |
 | `FLASH_TRUSTED_PROXIES` | `--trusted-proxies` | empty | Comma-separated addresses/CIDRs of the proxies whose `X-Forwarded-Proto`/`For` headers are believed. **Required in practice for `tlsMode=proxy`** (see REV-10 below) |
 | `FLASH_INVITE_ANDROID_FINGERPRINTS` | `--invite-android-fingerprints` | unset | Comma-separated public APK signing certificate fingerprints for verified App Links on this Hub's hostname. See [Invite links](INVITE-LINKS.md) |
@@ -239,6 +288,8 @@ server serve                       run the hub (default)
 server healthcheck                 probe /health on loopback; exit 0 = healthy (the Docker HEALTHCHECK)
 server keytool init-root|issue-delegation|revoke|rotate
 server admin-recovery --username NAME   break-glass: new password + authenticator secret, shown once
+server migrate-from-sqlite --sqlite FILE --db-url URL --db-user ROLE --db-password-file FILE
+                                   one-time import of a 2.3.x flash-hub.db into an EMPTY PostgreSQL database
 server help
 ```
 
@@ -390,11 +441,11 @@ a public host.
 
 ## 10. Backups
 
-Everything of value is under the data directory (`FLASH_DATA_DIR`):
+Everything of value is in the PostgreSQL database and under the data directory (`FLASH_DATA_DIR`):
 
 | File | What it is | If lost |
 |---|---|---|
-| `flash-hub.db` | devices, directory, groups, announcements, audit, mailbox, sealed-file index | organisation must be re-enrolled |
+| the PostgreSQL database (`pg_dump`) | devices, directory, groups, announcements, audit, mailbox, sealed-file index | organisation must be re-enrolled |
 | `data.key` | seals authenticator seeds and queued mailbox payloads | Startup refuses a missing or mismatched key for a bound database. Restore the matching key. If every copy is lost, the sealed data is unrecoverable and the Hub must be provisioned with a fresh database. |
 | `join-links.key` / `join-links.prev.key` | dedicated key (and optional previous-rotation fallback key) sealing v3 Hub group join-link tokens | Active unrevoked v3 join links stop resolving and must be re-issued (`data.key` rotation no longer breaks them when `join-links.key` is kept) |
 | `files/` | the sealed file payloads, one directory per `fileId` (ADR-215) | the index survives and every download answers `503` until the sweeper removes those rows after retention |
@@ -402,15 +453,17 @@ Everything of value is under the data directory (`FLASH_DATA_DIR`):
 | `delegation.cert` | the root-signed delegation | re-issue from the root |
 | `setup-token.txt` | first-admin bootstrap | regenerate (only matters before the first admin) |
 
-- **Stop the hub (or use a filesystem snapshot) for a consistent database copy.** SQLite in
-  WAL mode tolerates a hot copy only if you copy the `-wal` file too; the simplest safe
-  backup is `systemctl stop` → copy → `systemctl start` (the downtime is seconds).
+- **Back up the database daily with `pg_dump -Fc`** (a cron job or systemd timer, e.g.
+  `docker compose exec -T postgres pg_dump -Fc -U flash flash > flash-$(date +%F).dump`). It takes a consistent snapshot while the hub
+  runs, so there is no downtime. Restore with `pg_restore` into an empty database owned by the
+  hub's role.
 - **Copy `files/` with the database, in the same operation.** The payloads carry no key (the hub
   cannot read them) but they are the half of a transfer that the index points at; a database-only
   restore is honest about it (downloads answer `503`, the sweeper eventually clears the rows) but
   the files the recipients had not fetched yet are then gone. Files are replaceable by re-sending;
-  the organisation's trust state is not, so when space is tight back up `flash-hub.db` and
-  `data.key` first.
+  the organisation's trust state is not, so when space is tight back up the database and
+  `data.key` first. Take the `pg_dump` and the `files/` copy one after the other. A file that
+  arrived in between is not in the dump, and the sweeper removes its chunks.
 - **Keep `data.key` in a different place from database backups.** It is the only thing that
   makes a stolen database copy useless on its own; storing them together throws that away.
 - Test a restore on a spare machine. Restore the database and file blobs from the same snapshot, restore the matching `data.key` from its separate backup, then verify admin sign-in, mailbox delivery, file download and revocation. Use an isolated listener for the drill.
@@ -478,8 +531,13 @@ matching `data.key` under separate access controls. Keep the old distribution wi
 snapshot. Install the candidate, start it, verify its version and run the restore and
 enrolment checks on the isolated test hub.
 
-The identity schema reaches v3 on this release line. An older binary will refuse newer
-schema state at startup. To roll back across that boundary, stop the new hub, preserve its
+Since 2.4 the schema lives in PostgreSQL, and every component starts again at version 1
+(ADR-394). A 2.3.x hub can not read it. To move a 2.3.x hub, follow "Moving a 2.3.x hub over"
+in [Database](#database-postgresql). To roll back to 2.3.x, start the old distribution on the
+SQLite file you kept. That loses every write made since the import.
+
+On the 2.3.x line, the identity schema reached v3, and an older binary refused newer schema
+state at startup. To roll back across that boundary, stop the new hub, preserve its
 current data for investigation, and restore the **entire pre-upgrade data directory**
 along with its matching key and old distribution. This restore rolls back all Hub writes
 since the snapshot.

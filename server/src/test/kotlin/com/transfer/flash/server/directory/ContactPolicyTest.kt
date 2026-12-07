@@ -7,6 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * Truth-table and cache-invalidation tests for [ContactPolicy] (Phase 4A, A4A.1).
@@ -64,7 +65,7 @@ class ContactPolicyTest {
 
     @Test
     fun cachedSnapshotIsInvalidatedOnEveryDirectoryMutation() {
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val dir = OrganizationDirectory.open(db)
         dir.createDepartment("dept-a", "Alpha", emptyList(), DirectoryActor.CONSOLE)
         dir.createDepartment("dept-b", "Beta", emptyList(), hidden = true, externalContact = false, DirectoryActor.CONSOLE)

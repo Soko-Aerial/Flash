@@ -113,7 +113,7 @@ data class AdminCredentials(
 class AdminAuthService(
     private val printSetupTokenToConsole: Boolean = true,
     private val setupUrl: String? = null,
-    private val db: ServerDatabase = ServerDatabase.inMemory(),
+    private val db: ServerDatabase,
     private val clock: () -> Long = System::currentTimeMillis,
     private val passwordIterations: Int = PBKDF2_ITERATIONS,
     private val setupTokenFile: Path? = null,
@@ -153,44 +153,36 @@ class AdminAuthService(
         private const val SETUP_TTL_MS: Long = 30 * 60 * 1000L
         private val USERNAME = Regex("^[A-Za-z0-9._@-]{3,64}$")
 
+        /**
+         * The admin schema as ONE Postgres baseline (M1, ADR-394); the 2.3.x SQLite history (versions 1-4) is folded in
+         * and `migrate-from-sqlite` imports a 2.3.x file at version 4.
+         */
         val MIGRATIONS: List<Migration> = listOf(
-            Migration(1, "admin: users, sessions, lockouts, recovery codes, settings") { conn ->
+            Migration(1, "admin: Postgres baseline (users, sessions, lockouts, recovery codes, settings, console keys, head departments)") { conn ->
                 conn.createStatement().use { st ->
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS admin_users(username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, totp_secret TEXT NOT NULL, " +
-                            "role TEXT NOT NULL, enrolled_device_id TEXT, disabled INTEGER NOT NULL DEFAULT 0, last_totp_step INTEGER NOT NULL DEFAULT -1, " +
-                            "created_at INTEGER NOT NULL, created_by TEXT)",
+                            "role TEXT NOT NULL, enrolled_device_id TEXT, disabled BIGINT NOT NULL DEFAULT 0, last_totp_step BIGINT NOT NULL DEFAULT -1, " +
+                            "created_at BIGINT NOT NULL, created_by TEXT, approver_device_id TEXT, display_name TEXT NOT NULL DEFAULT '', " +
+                            "linked_device_id TEXT)",
                     )
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS admin_sessions(token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, role TEXT NOT NULL, " +
-                            "created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, csrf_token TEXT NOT NULL, ip TEXT)",
+                            "created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, last_seen BIGINT NOT NULL, csrf_token TEXT NOT NULL, ip TEXT)",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_admin_sessions_user ON admin_sessions(username)")
-                    st.execute("CREATE TABLE IF NOT EXISTS admin_lockouts(key TEXT PRIMARY KEY, failures INTEGER NOT NULL, locked_until INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
-                    st.execute("CREATE TABLE IF NOT EXISTS admin_recovery(code_hash TEXT PRIMARY KEY, username TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER)")
+                    st.execute("CREATE TABLE IF NOT EXISTS admin_lockouts(key TEXT PRIMARY KEY, failures BIGINT NOT NULL, locked_until BIGINT NOT NULL, updated_at BIGINT NOT NULL)")
+                    st.execute("CREATE TABLE IF NOT EXISTS admin_recovery(code_hash TEXT PRIMARY KEY, username TEXT NOT NULL, created_at BIGINT NOT NULL, used_at BIGINT)")
                     st.execute("CREATE INDEX IF NOT EXISTS idx_admin_recovery_user ON admin_recovery(username)")
-                    st.execute("CREATE TABLE IF NOT EXISTS admin_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT)")
-                }
-            },
-            Migration(2, "admin: browser console keys used to confirm dangerous actions (ADR-125)") { conn ->
-                conn.createStatement().use { st ->
+                    st.execute("CREATE TABLE IF NOT EXISTS admin_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at BIGINT NOT NULL, updated_by TEXT)")
                     st.execute(
                         "CREATE TABLE IF NOT EXISTS admin_console_keys(key_id TEXT PRIMARY KEY, username TEXT NOT NULL, spki TEXT NOT NULL, " +
-                            "label TEXT, created_at INTEGER NOT NULL)",
+                            "label TEXT, created_at BIGINT NOT NULL)",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_admin_console_keys_user ON admin_console_keys(username)")
-                }
-            },
-            Migration(3, "admin: the phone that co-signs the most dangerous actions (ADR-131, FO-14)") { conn ->
-                conn.createStatement().use { it.execute("ALTER TABLE admin_users ADD COLUMN approver_device_id TEXT") }
-            },
-            Migration(4, "admin: department heads with scoped logins (Plan A1)") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE admin_users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
-                    st.execute("ALTER TABLE admin_users ADD COLUMN linked_device_id TEXT")
                     st.execute(
-                        "CREATE TABLE IF NOT EXISTS admin_user_departments(username TEXT NOT NULL, department_id TEXT NOT NULL, added_by TEXT NOT NULL, added_at INTEGER NOT NULL, " +
-                            "PRIMARY KEY(username, department_id))",
+                        "CREATE TABLE IF NOT EXISTS admin_user_departments(username TEXT NOT NULL, department_id TEXT NOT NULL, added_by TEXT NOT NULL, " +
+                            "added_at BIGINT NOT NULL, PRIMARY KEY(username, department_id))",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_admin_user_departments_dept ON admin_user_departments(department_id)")
                 }
@@ -379,9 +371,9 @@ class AdminAuthService(
         if (second == SecondFactor.NONE) return AuthResult.InvalidCredentials(remaining)
 
         // Success: clear the counters and upgrade an old password hash.
-        db.withConnection { it.update("DELETE FROM admin_lockouts WHERE key IN (?, ?)", accountKey, ipKey) }
+        db.immediate { it.update("DELETE FROM admin_lockouts WHERE key IN (?, ?)", accountKey, ipKey) }
         if (passwordNeedsUpgrade(admin.passwordHash)) {
-            db.withConnection { it.update("UPDATE admin_users SET password_hash = ? WHERE username = ?", hashPassword(password), admin.username) }
+            db.immediate { it.update("UPDATE admin_users SET password_hash = ? WHERE username = ?", hashPassword(password), admin.username) }
         }
         return AuthResult.Success(createSession(admin.username, admin.role, clientIp), recoveryCodeUsed = second == SecondFactor.RECOVERY)
     }
@@ -399,7 +391,7 @@ class AdminAuthService(
     /** Accepts [code] once: its step must be newer than the last step this administrator used. */
     private fun consumeTotp(username: String, secret: String, code: String): Boolean {
         val step = matchTotpStep(secret, code, clock() / 1000L) ?: return false
-        val changed = db.withConnection {
+        val changed = db.immediate {
             it.update("UPDATE admin_users SET last_totp_step = ? WHERE username = ? AND last_totp_step < ?", step, username, step)
         }
         return changed == 1
@@ -420,7 +412,7 @@ class AdminAuthService(
     private fun consumeRecoveryCode(username: String, raw: String): Boolean {
         val normalized = raw.uppercase().filter { it.isLetterOrDigit() }
         if (normalized.length != 10) return false
-        val changed = db.withConnection {
+        val changed = db.immediate {
             it.update(
                 "UPDATE admin_recovery SET used_at = ? WHERE code_hash = ? AND username = ? AND used_at IS NULL",
                 clock(), sha256Hex(normalized), username,
@@ -462,7 +454,7 @@ class AdminAuthService(
     }
 
     fun resetLockout(identifier: String) {
-        db.withConnection {
+        db.immediate {
             it.update("DELETE FROM admin_lockouts WHERE key IN (?, ?)", "user:${identifier.trim().lowercase()}", "ip:$identifier")
         }
     }
@@ -520,7 +512,7 @@ class AdminAuthService(
             invalidateSession(token)
             return null
         }
-        db.withConnection { it.update("UPDATE admin_sessions SET last_seen = ? WHERE token_hash = ?", now, hash) }
+        db.immediate { it.update("UPDATE admin_sessions SET last_seen = ? WHERE token_hash = ?", now, hash) }
         return session.copy(lastSeenMs = now)
     }
 
@@ -529,12 +521,12 @@ class AdminAuthService(
         allowUnbackedSessions && loadAdmin(username) == null && !hasAdmins()
 
     fun invalidateSession(token: String) {
-        db.withConnection { it.update("DELETE FROM admin_sessions WHERE token_hash = ?", sha256Hex(token)) }
+        db.immediate { it.update("DELETE FROM admin_sessions WHERE token_hash = ?", sha256Hex(token)) }
     }
 
     fun sweepSessions() {
         val now = clock()
-        db.withConnection { it.update("DELETE FROM admin_sessions WHERE expires_at <= ? OR last_seen <= ?", now, now - SESSION_IDLE_MS) }
+        db.immediate { it.update("DELETE FROM admin_sessions WHERE expires_at <= ? OR last_seen <= ?", now, now - SESSION_IDLE_MS) }
     }
 
     fun listSessions(username: String? = null): List<AdminSession> = db.withConnection { conn ->
@@ -545,7 +537,7 @@ class AdminAuthService(
     }
 
     /** Revokes one session by its public id; returns whether one existed. */
-    fun revokeSession(sessionId: String, username: String? = null): Boolean = db.withConnection { conn ->
+    fun revokeSession(sessionId: String, username: String? = null): Boolean = db.immediate { conn ->
         val rows = if (username != null) {
             conn.update("DELETE FROM admin_sessions WHERE substr(token_hash, 1, 12) = ? AND username = ?", sessionId, username)
         } else {
@@ -554,14 +546,14 @@ class AdminAuthService(
         rows > 0
     }
 
-    fun revokeAllSessions(username: String): Int = db.withConnection { it.update("DELETE FROM admin_sessions WHERE username = ?", username) }
+    fun revokeAllSessions(username: String): Int = db.immediate { it.update("DELETE FROM admin_sessions WHERE username = ?", username) }
 
     // ------------------------------------------------------------------------------------------------ admin management
 
     fun getAdmin(username: String): AdminUser? = loadAdmin(username)
 
     fun listAdmins(): List<AdminUser> = db.withConnection { conn ->
-        conn.query("SELECT * FROM admin_users ORDER BY created_at, username", map = ::adminRow)
+        conn.query("SELECT * FROM admin_users ORDER BY created_at, username COLLATE \"C\"", map = ::adminRow)
     }
 
     /** Creates another administrator; the server generates the TOTP secret and the recovery codes (returned once). */
@@ -580,7 +572,7 @@ class AdminAuthService(
     /** Sets a new password and signs the administrator out everywhere. */
     fun setPassword(username: String, newPassword: String) {
         require(newPassword.length >= MIN_PASSWORD_CHARS) { "Password must be at least $MIN_PASSWORD_CHARS characters" }
-        val changed = db.withConnection { it.update("UPDATE admin_users SET password_hash = ? WHERE username = ?", hashPassword(newPassword), username) }
+        val changed = db.immediate { it.update("UPDATE admin_users SET password_hash = ? WHERE username = ?", hashPassword(newPassword), username) }
         check(changed == 1) { "Administrator not found" }
         revokeAllSessions(username)
     }
@@ -610,7 +602,7 @@ class AdminAuthService(
         val reservation = reserve(listOf(key))
         if (reservation.lockedSeconds > 0) return PasswordChange.Locked(reservation.lockedSeconds)
         if (!changeOwnPassword(username, oldPassword, newPassword)) return PasswordChange.Wrong
-        db.withConnection { it.update("DELETE FROM admin_lockouts WHERE key = ?", key) }
+        db.immediate { it.update("DELETE FROM admin_lockouts WHERE key = ?", key) }
         return PasswordChange.Changed
     }
 
@@ -629,29 +621,29 @@ class AdminAuthService(
 
     /** Binds the enrolled device the administrator signs step-up challenges with. */
     fun bindDevice(username: String, deviceId: String?) {
-        val changed = db.withConnection { it.update("UPDATE admin_users SET enrolled_device_id = ? WHERE username = ?", deviceId?.trim()?.ifBlank { null }, username) }
+        val changed = db.immediate { it.update("UPDATE admin_users SET enrolled_device_id = ? WHERE username = ?", deviceId?.trim()?.ifBlank { null }, username) }
         check(changed == 1) { "Administrator not found" }
     }
 
     /** Binds the enrolled admin phone that must also approve the most dangerous actions (ADR-131). */
     fun bindApprover(username: String, deviceId: String) {
-        val changed = db.withConnection { it.update("UPDATE admin_users SET approver_device_id = ? WHERE username = ?", deviceId.trim(), username) }
+        val changed = db.immediate { it.update("UPDATE admin_users SET approver_device_id = ? WHERE username = ?", deviceId.trim(), username) }
         check(changed == 1) { "Administrator not found" }
     }
 
     /** Unbinds the approver phone (the loss path: it needs a recovery code, see the route). */
     fun clearApprover(username: String) {
-        db.withConnection { it.update("UPDATE admin_users SET approver_device_id = NULL WHERE username = ?", username) }
+        db.immediate { it.update("UPDATE admin_users SET approver_device_id = NULL WHERE username = ?", username) }
     }
 
     /** Unbinds the enrolled device / step-up signer from the administrator. */
     fun clearEnrolledDevice(username: String) {
-        db.withConnection { it.update("UPDATE admin_users SET enrolled_device_id = NULL WHERE username = ?", username) }
+        db.immediate { it.update("UPDATE admin_users SET enrolled_device_id = NULL WHERE username = ?", username) }
     }
 
     /** Unbinds the linked personal device from the administrator/head account. */
     fun clearLinkedDevice(username: String) {
-        db.withConnection { it.update("UPDATE admin_users SET linked_device_id = NULL WHERE username = ?", username) }
+        db.immediate { it.update("UPDATE admin_users SET linked_device_id = NULL WHERE username = ?", username) }
     }
 
     /** The device id of [username]'s approver phone, or null. */
@@ -753,7 +745,7 @@ class AdminAuthService(
     fun getSetting(key: String): String? = db.withConnection { it.queryOne("SELECT value FROM admin_settings WHERE key = ?", key) { r -> r.getString(1) } }
 
     fun putSetting(key: String, value: String, by: String) {
-        db.withConnection {
+        db.immediate {
             it.update(
                 "INSERT INTO admin_settings(key, value, updated_at, updated_by) VALUES(?,?,?,?) " +
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
@@ -763,7 +755,7 @@ class AdminAuthService(
     }
 
     fun allSettings(): Map<String, String> = db.withConnection { conn ->
-        conn.query("SELECT key, value FROM admin_settings ORDER BY key") { it.getString(1) to it.getString(2) }.toMap()
+        conn.query("SELECT key, value FROM admin_settings ORDER BY key COLLATE \"C\"") { it.getString(1) to it.getString(2) }.toMap()
     }
 
     // ------------------------------------------------------------------------------------------------ password hashing
@@ -933,7 +925,7 @@ class AdminAuthService(
     }
 
     fun addAdminDirectlyForTesting(admin: AdminUser) {
-        db.withConnection { conn ->
+        db.immediate { conn ->
             conn.update("DELETE FROM admin_users WHERE username = ?", admin.username)
             insertAdmin(conn, admin)
         }
@@ -943,7 +935,7 @@ class AdminAuthService(
 
     /** The departments a head login is bound to (empty for org admins and for heads with no departments). */
     fun headDepartments(username: String): Set<String> = db.withConnection { conn ->
-        conn.query("SELECT department_id FROM admin_user_departments WHERE username = ? ORDER BY department_id", username) { it.getString(1) }.toSet()
+        conn.query("SELECT department_id FROM admin_user_departments WHERE username = ? ORDER BY department_id COLLATE \"C\"", username) { it.getString(1) }.toSet()
     }
 
     /**
@@ -965,7 +957,7 @@ class AdminAuthService(
 
     /** Deletes every scope row that names [departmentId] (department deletion, same transaction as the caller). */
     fun removeDepartmentScopes(departmentId: String) {
-        db.withConnection { it.update("DELETE FROM admin_user_departments WHERE department_id = ?", departmentId) }
+        db.immediate { it.update("DELETE FROM admin_user_departments WHERE department_id = ?", departmentId) }
     }
 
     /**

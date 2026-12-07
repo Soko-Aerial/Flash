@@ -53,6 +53,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * Phase 4A enforcement tests (A4A.3..A4A.5 and edge cases):
@@ -75,7 +76,7 @@ class HiddenDepartmentContactEnforcementTest {
         tempDirs.forEach { runCatching { it.deleteRecursively() } }
     }
 
-    private fun newDb(): ServerDatabase = ServerDatabase.inMemory(poolSize = 1).also { dbs += it }
+    private fun newDb(): ServerDatabase = PostgresTestDatabase.fresh(poolSize = 1).also { dbs += it }
 
     private fun newDir(): File = Files.createTempDirectory("flash-phase4a-files").toFile().also { tempDirs += it }
 

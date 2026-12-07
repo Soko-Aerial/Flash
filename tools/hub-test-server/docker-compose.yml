@@ -8,6 +8,10 @@
 #   ./up.sh      bring it up and print the temporary public URL
 #   ./status.sh  show state, URL and health
 #   ./down.sh    stop it (data is kept)
+#
+# Since 2.4 (M1, ADR-394) the hub's rows live in PostgreSQL (the `postgres` service, data in ./pgdata).
+# ./data keeps the keys, delegation and hub-file chunks. An existing 2.3.x ./data/flash-hub.db is
+# moved over ONCE with `migrate-from-sqlite` (README.md "Moving to PostgreSQL").
 name: flash-hub
 
 services:
@@ -50,9 +54,16 @@ services:
       FLASH_ALLOW_INSECURE: "true"
       FLASH_DEV_EMBEDDED_ROOT: "true"
       FLASH_SETUP_TOKEN: "${FLASH_SETUP_TOKEN:?set FLASH_SETUP_TOKEN in .env}"
+      FLASH_DB_URL: "jdbc:postgresql://postgres:5432/flash"
+      FLASH_DB_USER: "flash"
+      FLASH_DB_PASSWORD_FILE: "/run/flash/db.password"
+    depends_on:
+      postgres:
+        condition: service_healthy
     volumes:
       - ./app:/app:ro
       - ./data:/data
+      - ./secrets/hub-db.password:/run/flash/db.password:ro
     ports:
       # Loopback only. The tunnel reaches the hub over the compose network, so
       # nothing of ours is exposed to the internet directly, and 80/443 stay with
@@ -65,6 +76,25 @@ services:
       timeout: 10s
       start_period: 25s
       retries: 3
+    networks: [hubnet]
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "flash"
+      POSTGRES_USER: "flash"
+      POSTGRES_PASSWORD_FILE: "/run/flash/postgres.password"
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+    volumes:
+      - ./pgdata:/var/lib/postgresql
+      - ./secrets/postgres.password:/run/flash/postgres.password:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flash -d flash"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    # No ports: only the hub reaches it, over hubnet.
     networks: [hubnet]
 
   tunnel:

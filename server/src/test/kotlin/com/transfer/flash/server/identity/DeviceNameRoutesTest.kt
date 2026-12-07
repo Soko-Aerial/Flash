@@ -52,6 +52,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class DeviceNameRoutesTest {
 
@@ -71,7 +72,7 @@ class DeviceNameRoutesTest {
             maxDevices = 50,
             serial = 1L,
         )
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val identities = IdentityStore.open(db)
         val directory = OrganizationDirectory.open(db, clock = { now })
         val revocations = SqliteRevocationService(db, rootKey.toBase64Spki(), clock = { now })

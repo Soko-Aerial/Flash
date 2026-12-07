@@ -5,11 +5,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class MigratorTest {
 
     private fun tableExists(db: ServerDatabase, name: String): Boolean = db.withConnection { c ->
-        c.prepareStatement("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").use { s ->
+        c.prepareStatement("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?").use { s ->
             s.setString(1, name)
             s.executeQuery().use { it.next() }
         }
@@ -21,7 +22,7 @@ class MigratorTest {
 
     @Test
     fun stepsApplyInOrderPerComponentAndAreRecorded() {
-        ServerDatabase.inMemory().use { db ->
+        PostgresTestDatabase.fresh().use { db ->
             val m = Migrator(db)
             m.register("alpha", listOf(step(1, "CREATE TABLE a1(x INTEGER)"), step(2, "CREATE TABLE a2(x INTEGER)")))
             m.register("beta", listOf(step(1, "CREATE TABLE b1(x INTEGER)")))
@@ -34,7 +35,7 @@ class MigratorTest {
 
     @Test
     fun migrateIsIdempotentAndOnlyRunsNewSteps() {
-        ServerDatabase.inMemory().use { db ->
+        PostgresTestDatabase.fresh().use { db ->
             var runs = 0
             val counting = Migration(1, "count") { c ->
                 runs++
@@ -50,7 +51,7 @@ class MigratorTest {
 
     @Test
     fun aFailingStepRollsBackItsOwnWorkAndItsVersionBumpAndAbortsStartup() {
-        ServerDatabase.inMemory().use { db ->
+        PostgresTestDatabase.fresh().use { db ->
             val m = Migrator(db)
             val bad = Migration(2, "half applied") { c ->
                 c.createStatement().use { it.execute("CREATE TABLE half(x INTEGER)") }
@@ -65,7 +66,7 @@ class MigratorTest {
 
     @Test
     fun aDatabaseWrittenByANewerBuildIsRefused() {
-        ServerDatabase.inMemory().use { db ->
+        PostgresTestDatabase.fresh().use { db ->
             Migrator(db).apply { register("e", listOf(step(1, "CREATE TABLE e1(x INTEGER)"), step(2, "CREATE TABLE e2(x INTEGER)"))); migrate() }
             val older = Migrator(db).apply { register("e", listOf(step(1, "CREATE TABLE IF NOT EXISTS e1(x INTEGER)"))) }
             assertFailsWith<MigrationFailedException> { older.migrate() }
@@ -74,7 +75,7 @@ class MigratorTest {
 
     @Test
     fun versionsMustIncreaseAndAComponentRegistersOnce() {
-        ServerDatabase.inMemory().use { db ->
+        PostgresTestDatabase.fresh().use { db ->
             val m = Migrator(db)
             assertFailsWith<IllegalArgumentException> { m.register("f", listOf(step(2, "SELECT 1"), step(2, "SELECT 1"))) }
             m.register("g", emptyList())
@@ -83,13 +84,13 @@ class MigratorTest {
     }
 
     @Test
-    fun theVersionSurvivesARealFileDatabaseRestart() {
+    fun theVersionSurvivesADatabaseRestart() {
         val dir = Files.createTempDirectory("flash-migrator")
-        val url = "jdbc:sqlite:${dir.resolve("m.db")}"
-        ServerDatabase(url).use { db ->
+        val url = "${dir.resolve("m.db")}"
+        PostgresTestDatabase.forKey(url).use { db ->
             Migrator(db).apply { register("h", listOf(step(1, "CREATE TABLE h1(x INTEGER)"))); migrate() }
         }
-        ServerDatabase(url).use { db ->
+        PostgresTestDatabase.forKey(url).use { db ->
             assertEquals(1, Migrator(db).currentVersion("h"))
         }
     }

@@ -56,6 +56,9 @@ dependencies {
 
     // 3. Persistence & Connection Pool for store-and-forward mailbox
     implementation(libs.hikaricp)
+    // M1 (ADR-394): PostgreSQL is the hub's only database.
+    implementation(libs.postgresql.jdbc)
+    // Kept ONLY for `migrate-from-sqlite` (reads a 2.3.x hub file read-only); never on the data path.
     implementation(libs.sqlite.jdbc.crypt)
 
     // 4. Logging & Utilities
@@ -71,6 +74,9 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.server.test.host)
+    // M1: real Postgres binaries in tests, no Docker (PostgresTestDatabase). The BOM pins the production major.
+    testImplementation(libs.embedded.postgres)
+    testImplementation(platform(libs.embedded.postgres.binaries.bom))
 
     // Contract test (RelayHandshakeContractTest): the REAL client transport against the REAL server handshake.
     // testImplementation ONLY: the server never depends on a client module at runtime (ADR-107).

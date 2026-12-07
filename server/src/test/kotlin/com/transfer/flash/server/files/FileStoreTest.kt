@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * HF-S2: the sealed file store. Every rule the routes rely on is proven here first: idempotency, the chunk arithmetic,
@@ -35,7 +36,7 @@ class FileStoreTest {
 
     @BeforeTest
     fun setUp() {
-        db = ServerDatabase.inMemory()
+        db = PostgresTestDatabase.fresh()
         root = Files.createTempDirectory("flash-files-test").toFile()
         store = FileStore.open(
             db = db,
@@ -368,18 +369,29 @@ class FileStoreTest {
     }
 
     @Test
-    fun twoSendersRacingForTheLastBytesCannotBothWin() {
-        val raceDb = ServerDatabase.inMemory(poolSize = 4)
+    fun sendersRacingForTheLastBytesCannotBothWin() {
+        // Several rounds of six senders: one round of two can pass by timing even without the write lock (M1 mutation
+        // check with a shared advisory lock), so the race is repeated until a missing exclusion has a real chance to show.
+        repeat(8) { round -> raceForTheLastBytes(round, senders = 6) }
+    }
+
+    private fun raceForTheLastBytes(round: Int, senders: Int) {
+        val raceDb = PostgresTestDatabase.fresh(poolSize = senders)
         val raceRoot = Files.createTempDirectory("flash-files-race").toFile()
         val raceLimits = FileLimits(deviceStoredBytes = 5000, globalStoredBytes = 5000, maxFilesPerDevice = 10)
         val raceStore = FileStore.open(raceDb, raceRoot, clock = { now }, limits = { raceLimits })
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(senders)
         try {
             val total = 4096L
             val chunkSize = 1024
             val count = 4
+            // Open every pooled connection first (the test pool starts empty): otherwise each sender spends tens of
+            // milliseconds connecting, which staggers them so well that a missing lock goes unnoticed.
+            val warm = java.util.concurrent.CyclicBarrier(senders)
+            (1..senders).map { pool.submit { raceDb.withConnection { warm.await(30, java.util.concurrent.TimeUnit.SECONDS) } } }
+                .forEach { it.get(30, java.util.concurrent.TimeUnit.SECONDS) }
             val start = java.util.concurrent.CountDownLatch(1)
-            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
-            val futures = (1..2).map { n ->
+            val futures = (1..senders).map { n ->
                 pool.submit(
                     java.util.concurrent.Callable {
                         start.await()
@@ -399,13 +411,13 @@ class FileStoreTest {
             }
             start.countDown()
             val outcomes = futures.map { it.get(30, java.util.concurrent.TimeUnit.SECONDS) }
-            pool.shutdown()
 
-            // 2 x 4096 cannot fit in 5000: the IMMEDIATE write transaction must let exactly one reserve the space.
-            assertEquals(1, outcomes.count { it is FileOutcome.Ok<*> }, "exactly one upload may reserve: $outcomes")
-            assertEquals(1, outcomes.count { it is FileOutcome.Refused }, "the other is refused: $outcomes")
-            assertEquals(total, raceStore.stats().uploadingBytes, "the loser reserved nothing")
+            // Two uploads of 4096 cannot fit in 5000: the write lock must let exactly one reserve the space.
+            assertEquals(1, outcomes.count { it is FileOutcome.Ok<*> }, "round $round: exactly one upload may reserve: $outcomes")
+            assertEquals(senders - 1, outcomes.count { it is FileOutcome.Refused }, "round $round: the others are refused: $outcomes")
+            assertEquals(total, raceStore.stats().uploadingBytes, "round $round: the losers reserved nothing")
         } finally {
+            pool.shutdownNow()
             raceDb.close()
             raceRoot.deleteRecursively()
         }

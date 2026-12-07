@@ -35,6 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class CallSignalingAndIceConfigTest {
 
@@ -123,7 +124,7 @@ class CallSignalingAndIceConfigTest {
     @Test
     fun callSignalRoutesLiveWithAuthenticatedFromAndNeverWritesMailbox() = runBlocking {
         val nowMs = 1_700_000_000_000L
-        val db = ServerDatabase.inMemory(poolSize = 1).also { databases += it }
+        val db = PostgresTestDatabase.fresh(poolSize = 1).also { databases += it }
         val mailbox = MailboxQueue(db, MailboxLimits(), registry = DeviceRegistry.AcceptAll, clock = { nowMs })
         val router = RelayFrameRouter(
             connectionPool = RelayConnectionPool(),
@@ -159,7 +160,7 @@ class CallSignalingAndIceConfigTest {
     @Test
     fun offlineRecipientExpiredTtlAndRevokedDevicesAreRefusedImmediately() = runBlocking {
         val nowMs = 1_700_000_000_000L
-        val db = ServerDatabase.inMemory(poolSize = 1).also { databases += it }
+        val db = PostgresTestDatabase.fresh(poolSize = 1).also { databases += it }
         val mailbox = MailboxQueue(db, MailboxLimits(), registry = DeviceRegistry.AcceptAll, clock = { nowMs })
         val revokedIds = mutableSetOf("bob-revoked")
         val router = RelayFrameRouter(

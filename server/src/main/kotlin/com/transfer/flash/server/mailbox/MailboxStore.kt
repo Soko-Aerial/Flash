@@ -92,8 +92,11 @@ class DatabaseDeviceRegistry(private val database: ServerDatabase) : DeviceRegis
                 stmt.setString(1, deviceId)
                 stmt.executeQuery().use { it.next() }
             }
-        } catch (_: java.sql.SQLException) {
-            false // the identity store has not created its table yet (a bare mailbox database)
+        } catch (e: java.sql.SQLException) {
+            // Only "undefined_table": the identity store has not created its table yet (a bare mailbox database). Any other
+            // failure is real. This runs in auto-commit, so the failed statement aborts no transaction.
+            if (e.sqlState != "42P01") throw e
+            false
         }
         active || conn.prepareStatement("SELECT 1 FROM device_registry WHERE device_id = ?").use { stmt ->
             stmt.setString(1, deviceId)

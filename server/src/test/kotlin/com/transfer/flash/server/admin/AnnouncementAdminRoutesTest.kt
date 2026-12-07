@@ -38,6 +38,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class AnnouncementAdminRoutesTest {
 
@@ -48,7 +49,7 @@ class AnnouncementAdminRoutesTest {
 
     private inner class Realm {
         var now: Long = System.currentTimeMillis()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, clock = { now }, passwordIterations = 1000)
         val audit = AuditLogger(db, clock = { now })
         val directory = OrganizationDirectory.open(db)

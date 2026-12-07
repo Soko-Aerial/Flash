@@ -79,7 +79,7 @@ class AuditSigner(private val privateKey: PrivateKey, val publicKey: String) {
  * `details` are stored with control characters replaced by spaces (a newline in a request must not forge a log line).
  */
 class AuditLogger(
-    private val db: ServerDatabase = ServerDatabase.inMemory(),
+    private val db: ServerDatabase,
     private val signer: AuditSigner? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val anchorEvery: Int = DEFAULT_ANCHOR_EVERY,
@@ -93,25 +93,24 @@ class AuditLogger(
         const val MAX_DETAILS_CHARS: Int = 2000
         const val COMPONENT: String = "audit"
 
+        /**
+         * The audit schema as ONE Postgres baseline (M1, ADR-394); the 2.3.x SQLite history (versions 1-2) is folded in and
+         * `migrate-from-sqlite` imports a 2.3.x file at version 2. `idx` is computed by [append], so no identity column.
+         * Rows imported from a 2.3.x hub keep their `chain_ver` (1 or 2, REV-15).
+         */
         val MIGRATIONS: List<Migration> = listOf(
-            Migration(1, "audit: chained log and signed anchors") { conn ->
+            Migration(1, "audit: Postgres baseline (chained log and signed anchors)") { conn ->
                 conn.createStatement().use { st ->
                     st.execute(
-                        "CREATE TABLE IF NOT EXISTS admin_audit(idx INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL, " +
-                            "action TEXT NOT NULL, details TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL, sig TEXT)",
+                        "CREATE TABLE IF NOT EXISTS admin_audit(idx BIGINT PRIMARY KEY, ts BIGINT NOT NULL, actor TEXT NOT NULL, " +
+                            "action TEXT NOT NULL, details TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL, sig TEXT, " +
+                            "chain_ver BIGINT NOT NULL DEFAULT 1)",
                     )
                     st.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_action ON admin_audit(action)")
                     st.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_actor ON admin_audit(actor)")
                     st.execute(
-                        "CREATE TABLE IF NOT EXISTS audit_anchors(idx INTEGER PRIMARY KEY, head_hash TEXT NOT NULL, ts INTEGER NOT NULL, sig TEXT)",
+                        "CREATE TABLE IF NOT EXISTS audit_anchors(idx BIGINT PRIMARY KEY, head_hash TEXT NOT NULL, ts BIGINT NOT NULL, sig TEXT)",
                     )
-                }
-            },
-            // REV-15: records written from now on hash their fields length-prefixed (a `|` inside a field can no longer be moved
-            // across a field boundary without changing the hash). Existing rows keep version 1 and are verified with the old form.
-            Migration(2, "audit: per-record hash version") { conn ->
-                conn.createStatement().use { st ->
-                    st.execute("ALTER TABLE admin_audit ADD COLUMN chain_ver INTEGER NOT NULL DEFAULT 1")
                 }
             },
         )
@@ -192,7 +191,11 @@ class AuditLogger(
 
     private fun writeAnchor(conn: java.sql.Connection, index: Long, hash: String, ts: Long) {
         val sig = signer?.sign(anchorBytes(index, hash, ts))
-        conn.update("INSERT OR REPLACE INTO audit_anchors(idx, head_hash, ts, sig) VALUES(?,?,?,?)", index, hash, ts, sig)
+        conn.update(
+            "INSERT INTO audit_anchors(idx, head_hash, ts, sig) VALUES(?,?,?,?) " +
+                "ON CONFLICT (idx) DO UPDATE SET head_hash = EXCLUDED.head_hash, ts = EXCLUDED.ts, sig = EXCLUDED.sig",
+            index, hash, ts, sig,
+        )
     }
 
     /** Writes a signed anchor for the current head now (called before an export or on demand). */
@@ -309,22 +312,22 @@ class AuditLogger(
 
     /** Test hook: rewrites a record's details in the database (to prove tampering is detected). */
     internal fun tamperWithEntryForTesting(index: Int, newDetails: String) {
-        db.withConnection { it.update("UPDATE admin_audit SET details = ? WHERE idx = ?", newDetails, index.toLong()) }
+        db.immediate { it.update("UPDATE admin_audit SET details = ? WHERE idx = ?", newDetails, index.toLong()) }
     }
 
     /** Test hook: deletes records at and after [fromIndex] (a truncation attack). */
     internal fun truncateForTesting(fromIndex: Long) {
-        db.withConnection { it.update("DELETE FROM admin_audit WHERE idx >= ?", fromIndex) }
+        db.immediate { it.update("DELETE FROM admin_audit WHERE idx >= ?", fromIndex) }
     }
 
     private fun whereOf(f: AuditFilter): Pair<String, List<Any?>> {
         val clauses = mutableListOf<String>()
         val params = mutableListOf<Any?>()
         f.actor?.let { clauses += "actor = ?"; params += it }
-        f.actionPrefix?.let { clauses += "action LIKE ? ESCAPE '\\'"; params += likeEscape(it) + "%" }
+        f.actionPrefix?.let { clauses += "action ILIKE ? ESCAPE '\\'"; params += likeEscape(it) + "%" }
         f.fromMs?.let { clauses += "ts >= ?"; params += it }
         f.toMs?.let { clauses += "ts <= ?"; params += it }
-        f.text?.let { clauses += "details LIKE ? ESCAPE '\\'"; params += "%" + likeEscape(it) + "%" }
+        f.text?.let { clauses += "details ILIKE ? ESCAPE '\\'"; params += "%" + likeEscape(it) + "%" }
         return (if (clauses.isEmpty()) "" else "WHERE " + clauses.joinToString(" AND ")) to params
     }
 

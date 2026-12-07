@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** SRVHUB-02 (RLY-01, ADR-222 decision 3): a row that can not be opened is quarantined, skipped and reported, never a stuck drain. */
 class MailboxQuarantineTest {
@@ -37,7 +38,7 @@ class MailboxQuarantineTest {
 
     private fun fileDb(): ServerDatabase {
         val dir = Files.createTempDirectory("flash-quarantine").also { dirs.add(it) }
-        return ServerDatabase("jdbc:sqlite:${dir.resolve("hub.db").toString().replace('\\', '/')}", 2).also { databases.add(it) }
+        return PostgresTestDatabase.forKey("${dir.resolve("hub.db").toString().replace('\\', '/')}", 2).also { databases.add(it) }
     }
 
     private fun queue(db: ServerDatabase, key: SecretBox) = MailboxQueue(db, MailboxLimits(), clock, DeviceRegistry.AcceptAll, null, key)
@@ -122,10 +123,14 @@ class MailboxQuarantineTest {
     fun aFailedQuarantineWriteReachesTheCallerInsteadOfLoopingSilently() = runTest {
         val db = fileDb()
         val q = mixed(db)
-        db.withConnection { conn ->
+        db.withTransaction { conn ->
             conn.createStatement().use {
                 it.execute(
-                    "CREATE TRIGGER refuse_quarantine BEFORE UPDATE OF undeliverable_reason ON mailbox_envelopes BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+                    "CREATE FUNCTION refuse_quarantine_fn() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'disk full'; END \$\$",
+                )
+                it.execute(
+                    "CREATE TRIGGER refuse_quarantine BEFORE UPDATE OF undeliverable_reason ON mailbox_envelopes " +
+                        "FOR EACH ROW EXECUTE FUNCTION refuse_quarantine_fn()",
                 )
             }
         }
