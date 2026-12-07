@@ -1,5 +1,7 @@
 # Current Handoff
 
+> **2026-12-07 (latest) — Phase M2b added: split the server into modules after M2 (D-19, ADR-400); no Rust port now.** There are 8 modules in M2b, plus `master` (M3) and `mail` (M6). See MASTER-MULTITENANT-PLAN §6b. OD-7 (publish the modules) is open.
+
 > **2026-12-07 (latest) — Master roadmap updated with the owner's second answers (docs only).** Read `docs/plans/IMPLEMENTER-EXPECTATIONS.md` before any code. New decisions D-13..D-18: a simplified console for master organisations only (self-hosted stays strict), email reset and email change (ADR-399, Angus Mail), push on hold, a test-server gate before any formal deployment, a Cloudflare account pool with usage in the master dashboard, and organisation logos. Open: OD-2 (SFU encryption; cost facts in the Cloudflare plan §6.0), OD-3, OD-4, OD-6 (SMTP provider).
 
 > **2026-12-07 (latest) — Master roadmap planned, docs only, nothing built.** Start at `docs/plans/FLASH-MASTER-ROADMAP.md`. It covers Stream E (encode once on Android, `ENCODE-ONCE-PLAN.md`), Stream M (Postgres master server with an organisation list, join requests and a simple console, `MASTER-MULTITENANT-PLAN.md`) and Stream C (Cloudflare TURN, then the SFU, `INTERNET-CALLS-CLOUDFLARE-PLAN.md`). The decisions are ADR-393..398 and the tests are in the backlog section "2026-12-07 — Master roadmap". Open owner questions: OD-1..OD-5. Next: E0 (`SHENC-01`, device session) and M0 (inventories, no device).

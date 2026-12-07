@@ -94,6 +94,7 @@ Write `docs/plans/master/M0-INVENTORY.md` with these four tables, each produced 
    Also list every `catch` that looks at SQLite error codes or messages: grep `SQLITE_`, `SQLiteException`, `errorCode`, `message.contains`.
 2. **Process singletons.** Every `object`, companion `val` with state, static cache or file path that `HubServices` assumes is "the only hub in this process": logger names are fine; caches and metrics registries are not. For each one, say whether two `HubServices` in one JVM would collide, and how M3 fixes it (pass an instance in, or key by tenant).
 3. **URL builders.** Every place that builds an absolute URL or cookie path from `externalUrl`, `"/admin"`, `"/api/v1"`, `"/invite"` or `PATH_*`, on the server (Kotlin and admin-ui JS) and in the client (`core/enterprise`, `app`, `desktop`, `ui/chat`).
+5. **Package import graph** (input to M2b, §6b): for each package under `server/src/main/kotlin/com/transfer/flash/server/`, the other server packages it imports, and the classes it uses from each.
 4. **Relay handshake check.** Quote the relay handshake code and say whether anything is bound to the TLS session, the client IP or the Host header. If anything is, **stop and tell the owner**: the front-door design (P-1) would need changing.
 
 **Exit:** the inventory is committed, and ADR-394/395 are amended with any surprise found.
@@ -265,6 +266,74 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 **Exit:** a standalone hub at `/` passes every test; a hub configured with `publicBasePath=/o/acme` behind a test proxy passes the M2 tests; `MTEN-01..03` are written.
 
 ---
+
+## 6b. Phase M2b: split the server into Gradle modules (owner, D-19)
+
+**The owner (2026-12-07):** *"we should decide the server into modules after m2 ... can we import the modules or libraries later to build like our own backend"*.
+
+**Goal:** turn the single `:server` Gradle module into separate modules with written dependency rules, so that:
+- (a) M3's master is a module that **uses** the hub modules instead of reaching into them;
+- (b) the modules can later be published and imported to build another backend, ours or a customer's.
+
+**This is a pure refactor.** No behaviour, wire, database or console change. Every test passes before and after, unmodified except for package moves.
+
+### 6b.1 Today (measured 2026-12-07, lines of Kotlin per package in `server/src/main/kotlin/com/transfer/flash/server/`)
+
+| Package | Lines | Package | Lines |
+|---|---|---|---|
+| `admin` (+ `resources/admin-ui`) | 5 368 | `relay` | 1 996 |
+| `directory` | 3 528 | `mailbox` | 1 299 |
+| `auth` | 3 227 | `files` | 1 267 |
+| `announcements` | 1 751 | `identity` | 1 201 |
+| `storage` | 699 | `core` | 682 |
+| `observability` | 546 | `config` | 511 |
+| `invites` | 31 | root (`HubServices`, `Main`, `KeyTool`, `HubDataKey`, `ServerVersion`) | rest |
+
+### 6b.2 Target modules
+
+| Module | Contains | May depend on |
+|---|---|---|
+| `:server:foundation` | `config`, `observability`, `storage` (Postgres `ServerDatabase`, `Tx`, `Migrator`), `HubDataKey`, clock and limiter utilities, the error body (`respondError`/`respondJson`) | `:core:hub-protocol`, `:core:common`, libraries |
+| `:server:identity` | `identity`, `auth` (enrolment, certificates, revocation, bearer/principal), `invites` | `foundation` |
+| `:server:directory` | `directory` | `foundation`, `identity` |
+| `:server:messaging` | `relay`, `mailbox` | `foundation`, `identity`, `directory` (through the interfaces the code uses today; M0 lists them) |
+| `:server:announcements` | `announcements` | `foundation`, `identity`, `directory` |
+| `:server:files` | `files` | `foundation`, `identity`, `directory` |
+| `:server:admin` | `admin` + `admin-ui` resources | every feature module above |
+| `:server:runtime` | `HubServices`, `core` (`FlashServerEngine`), `Main`, `KeyTool`, `ServerVersion`: the wiring and the executable | all of the above |
+| `:server:master` (built in M3) | the master | `runtime` (it builds `HubServices`), `foundation` |
+| `:server:mail` (built in M6) | Angus Mail, outbox | `foundation` |
+
+**Rules** (checked by a test, §6b.4):
+1. Feature modules never depend on each other except as listed. `admin` and `runtime` are the only modules that see everything.
+2. A feature module never depends on `runtime` or `admin`.
+3. No cycles.
+4. Everything a module does not export is `internal`. A cross-module call that needs a class to become `public` gets a narrow interface in the owning module instead. Widening a class to `public` only to compile is a banned shortcut (quality contract §5.7).
+5. The `:server` path keeps working as a build alias: `:server:runtime` produces the same fat jar under the same name, and the Docker image and compose files change only their build path.
+
+**If M0's package import graph shows a cycle the table above does not allow** (likely between `auth`, `directory` and `relay`): stop. Write the cycle and the proposed interface into the implementation log, amend this table in the same commit, and only then move code. Do not break a cycle by merging modules without writing it down.
+
+### 6b.3 Steps
+
+1. M0 adds a fifth inventory: **the package import graph** (`grep -h "^import com.transfer.flash.server" ` per package, deduplicated), drawn as a table "package → packages it imports". This is the input to the table above.
+2. Create the modules with the existing convention plugins from `build-logic` (read how `:core:*` modules are declared; copy that pattern, do not invent a new one).
+3. Move packages one module at a time, bottom-up: foundation → identity → directory → messaging/announcements/files → admin → runtime. **Commit after each module**, with `:server` tests green at every commit.
+4. Tests move with their code. Shared test helpers (`PostgresTestDatabase`, the fake clock, the Ktor test host setup) go into a `testFixtures` source set of `:server:foundation`. If the build-logic setup cannot use test fixtures, use a `:server:testing` module; record which.
+5. Update the Docker build, `tools/hub-test-server`, `docs/deploy/HUB-SERVER-DEPLOYMENT.md`, CI scripts and `AGENTS.md` §5 for the new paths.
+6. **Publishing is not part of M2b.** The modules are only made publishable: group `com.transfer.flash.server`, Maven coordinates written down, no publication. Publishing them for outside use (JitPack, like the client SDK) is a separate owner decision (OD-7), taken when someone actually wants to build on them.
+
+### 6b.4 Tests
+
+- **Module boundary test:** a test in `:server:runtime` (or a Gradle check task) reads every module's declared dependencies and fails on any edge not in §6b.2. Mutation-check it: add a forbidden dependency and watch it fail.
+- **The whole suite:** `:server:test`, run as the aggregate of all module test tasks. Same test count as before the split (paste both counts), 0 failures. Admin UI Node tests are unchanged.
+- **The jar:** the fat jar starts, `/health` answers, and a test device enrols. This is a smoke test on the test server (D-16), backlog `SRVMOD-01`.
+
+**Exit:**
+- all steps done;
+- the module table is accurate;
+- the boundary test is green and mutation-checked;
+- `SRVMOD-01` run on the test server;
+- ADR-400 ACCEPTED.
 
 ## 7. Phase M3: the master service
 

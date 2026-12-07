@@ -10264,6 +10264,7 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | MTEN-01 | M2 | Standalone hub at `/` after M2 | Every existing invite and App Link still opens Flash |
 | MTEN-02 | M2 | Hub at `/o/acme` behind a test proxy | Enrol, relay and console work; the console's API calls use `/o/acme/console/api/v1` |
 | MTEN-03 | M2 | `https://<master>/o/acme/invite/enroll#...` on Android | Opens Flash, not the browser (after App Links verification) |
+| SRVMOD-01 | M2b | Rebuild the hub from the split modules and redeploy it on the test server (after a backup) | `/health` OK; an existing device reconnects without re-enrolling; a new device enrols; the test count before and after the split is equal |
 | MTEN-04 | M3 | `master-init`, `master-admin-add` (TOTP), `serve-master` | Master console login needs the code; wrong code locks after 5 tries |
 | MTEN-05 | M3 | Create two organisations | Both `active`; setup links shown once; delegation files present |
 | MTEN-06 | M3 | Enrol one phone in each through the front door | Both chat within their org; neither sees the other's directory |

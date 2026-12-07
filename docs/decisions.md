@@ -9349,3 +9349,37 @@ built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider i
 
 ### Consequences
 A mailbox compromise gives the console password for an account without TOTP. This is stated in `docs/security.md` when built.
+
+## ADR-400 — Split the hub server into Gradle modules after M2; no Rust port now (Stream M, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-19). Nothing built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §6b (phase M2b).
+
+### Context
+`:server` is one Gradle module of about 23 500 lines in 13 packages. The master (M3) and later backends need to reuse parts of it.
+The owner asked whether to port the server to Rust now instead.
+
+### Decision
+1. After M2 and before M3, split `:server` into `foundation`, `identity`, `directory`, `messaging`, `announcements`, `files`,
+   `admin` and `runtime`, plus `master` and `mail` when they are built. Dependency rules are enforced by a test. It is a pure
+   refactor.
+2. The modules are made publishable but not published (OD-7). Anyone building another backend imports them as libraries.
+3. **No Rust port now.**
+   - The Kotlin server is tested and security-reviewed. A rewrite throws that away and delays every M phase.
+   - The server shares `:core:hub-protocol` (wire DTOs, certificates, canonical signing) with the Android and desktop clients. A
+     Rust server would need a second copy that can drift.
+   - Call media goes to Cloudflare or device to device, not through the server, so the server is a control plane where the JVM is
+     fast enough.
+   - Postgres moves the heavy data work out of the process.
+4. What keeps a later port possible is the **protocol**, not the language: `docs/protocol.md`, `docs/protocol-routes.txt` with
+   `RouteTableContractTest`, and the golden vectors. Any future implementation, Rust included, must pass those.
+
+### Alternatives considered
+- Port everything to Rust now: months of rewrite and re-review, a duplicated protocol layer, and the M plan blocked.
+- Port only hot parts now: no measurement says any part is hot.
+- Keep one module: M3 would reach into internals, and nothing can be imported later.
+
+### Revisit when
+M8's 50-tenant load test shows the JVM does not fit the chosen server, or the relay needs more connections per GB than the JVM can
+hold. Then port the **relay** first, as a separate process speaking the same wire protocol and checked against the golden vectors.
+

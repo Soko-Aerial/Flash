@@ -1,5 +1,22 @@
 # Progress Log
 
+## 2026-12-07 — Server modules after M2; no Rust port now (docs only, D-19, ADR-400)
+
+### Worked on
+The owner asked to split the server into modules after M2, asked whether those modules could later be imported to build another backend, whether to port to Rust now, and how many modules to use.
+
+### Changed
+- `MASTER-MULTITENANT-PLAN.md` gets a new phase M2b (§6b):
+  - 8 modules: `foundation`, `identity`, `directory`, `messaging`, `announcements`, `files`, `admin`, `runtime`;
+  - 2 more later: `master` (M3) and `mail` (M6);
+  - dependency rules, a boundary test, a bottom-up move order with one commit per module, a stop rule for cycles, and a test-server smoke test (`SRVMOD-01`).
+- M0 gains the package import graph inventory.
+- Roadmap: D-19, M2b in the order and the index, and OD-7 (whether to publish the modules).
+- ADR-400: no Rust port now; revisit after the M8 load test, relay first.
+
+### Verification
+Documentation only. Package sizes were counted from `server/src/main/kotlin` on 2026-12-07.
+
 ## 2026-12-07 — Master roadmap, second round: simplified console, email reset, Cloudflare pool, logos, expectations (docs only)
 
 ### Worked on
