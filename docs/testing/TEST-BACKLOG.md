@@ -10263,7 +10263,7 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | PGSQL-04 | M1 | `pg_dump -Fc` backup and restore onto a fresh database | The hub starts on the restored database with the same devices |
 | MTEN-01 | M2 | Standalone hub at `/` after M2 | Every existing invite and App Link still opens Flash |
 | MTEN-02 | M2 | Hub at `/o/acme` behind a test proxy | Enrol, relay and console work; the console's API calls use `/o/acme/console/api/v1` |
-| MTEN-03 | M2 | `https://<master>/o/acme/invite/enroll#...` on Android | Opens Flash, not the browser (after App Links verification) |
+| MTEN-03 | M2 | An enrol invite for the `/o/acme` hub on Android: the link is `https://<master>/invite/enroll#...` (root path; the slug is inside the fragment's `server=` URL, MASTER-MULTITENANT-PLAN §6.2) | Opens Flash, not the browser (after App Links verification), and enrols into `/o/acme` |
 | SRVMOD-01 | M2b | Rebuild the hub from the split modules and redeploy it on the test server (after a backup) | `/health` OK; an existing device reconnects without re-enrolling; a new device enrols; the test count before and after the split is equal |
 | MTEN-04 | M3 | `master-init`, `master-admin-add` (TOTP), `serve-master` | Master console login needs the code; wrong code locks after 5 tries |
 | MTEN-05 | M3 | Create two organisations | Both `active`; setup links shown once; delegation files present |
@@ -10278,7 +10278,7 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | MTEN-14 | M8 | 50-tenant load test (`-PincludeLoad`) | Numbers recorded as an EXP; the owner decides whether it fits |
 | MTEN-15 | M9 | Production domain: `adb shell pm get-app-links com.transfer.flash` | Master host `verified`; invite links open the app |
 | MDIR-01 | M4 | Org list with each combination of the two switches | Listed only when both are on |
-| MDIR-02 | M4 | App first run with the built-in master | Chooser shows; "Find my organisation" lists active, listed orgs |
+| MDIR-02 | M7 | App first run with the built-in master (needs the M7 chooser; the M4 list API alone has no app screen) | Chooser shows; "Find my organisation" lists active, listed orgs |
 | MDIR-03 | M4 | Tamper an entry (test proxy changes `rootFingerprint`) | The app drops it (`master.list.reject reason=signature`) |
 | MDIR-04 | M4 | Search with `%`, `_` and accented names | Literal match; no SQL wildcard effect |
 | OJR-01..08 | M5 | Server behaviour: request, poll, cancel, accept, reject, expiry, limits, bound invite | As listed in MASTER-MULTITENANT-PLAN §9 exit |
@@ -10314,6 +10314,7 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | CFTURN-01..06 | C1 | See the plan §4.4 table (mobile data ↔ Wi-Fi, relay-only, TTL renewal, 3-network group, LAN call never uses Cloudflare, wrong token) | As in the plan |
 | CFTURN-07 | C2 | A 10-min relay call, then wait 2 h and open the master Cloudflare page | The org's and the account's usage grow by about the call's bytes (Cloudflare analytics, sampled) |
 | CFTURN-08 | C2 | A LAN call | Usage unchanged |
-| CFACC-01..08 | C1/C2 | Account pool: add (valid token, token without analytics), two orgs on two accounts, two orgs on one account, move an org, backup failover, warning at a low threshold, master restart | As in the Cloudflare plan §5 table; run on the test server (D-16) |
+| CFACC-01..06 | C1 (master mode) | Account pool: add (valid token, token without analytics), two orgs on two accounts, two orgs on one account, move an org, backup failover | As in the Cloudflare plan §4.5 table; run on the test server (D-16) |
+| CFACC-07..08 | C2 | Warning at a low threshold; master restart keeps accounts, assignments and usage | As in the Cloudflare plan §5 table; run on the test server (D-16) |
 | CFTURN-09 | C4 | — | OBSOLETE before written: push is on hold (D-15) |
 | CFSFU-01..10 | C3 | Written when C3 starts (blocked on OD-2) | — |

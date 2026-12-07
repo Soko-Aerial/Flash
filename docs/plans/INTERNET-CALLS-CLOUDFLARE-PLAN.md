@@ -25,7 +25,7 @@
 | The hub hands out ICE servers at `GET /api/v1/calls/ice-config` (`HubContract.PATH_CALL_ICE`). It requires a device bearer, refuses revoked devices, and is rate-limited by `limits.directorySync`. | `server/src/main/kotlin/com/transfer/flash/server/relay/CallConfigRoutes.kt:98-118` |
 | `CallIceService(stunUrls, turnUrls, turnSharedSecret, ttlSeconds = 3600, mediaPolicy)` issues **coturn REST** credentials: `username = "<expiry>:<deviceId>"`, `credential = base64(HMAC-SHA1(secret, username))`, with the TTL clamped to 60..86 400 s. | `CallConfigRoutes.kt:30-96` |
 | Server config comes from `FLASH_TURN_URLS`, `FLASH_TURN_SECRET` and the STUN equivalents. | `server/src/main/kotlin/com/transfer/flash/server/config/ServerConfig.kt:71,269-271` |
-| DTOs `HubIceConfigDto(offLanCallingSupported, mediaPolicy, ttlSeconds, iceServers)` and `HubIceServerDto(urls: List<String>, username?, credential?)`. | `core/hub-protocol/.../rest/RestDtos.kt:291` |
+| DTOs `HubIceConfigDto(offLanCallingSupported, mediaPolicy, ttlSeconds, iceServers)` and `HubIceServerDto(urls: List<String>, username: String = "", credential: String = "")`. | `core/hub-protocol/.../rest/RestDtos.kt:291` |
 | The client fetches the config (`HubSession.kt:412`) and caches it for its TTL (`EnterpriseHub.kt:298-312,417`). Calls renew ICE at **75 % of the TTL** (`FlashCallSession.kt:2060-2084`, `FlashGroupCallSession.kt:1688-1735`). There is a relay-only privacy switch (ADR-373). | `core/enterprise`, `core/calling` |
 | Internet group calls today are a **mesh over TURN**: every member encodes for every other member. Stream E reduces this to one encode per group on Android. | ENCODE-ONCE-PLAN §2 |
 
@@ -49,8 +49,9 @@
 2. Create a **TURN key**, and record its key id and API token.
 3. **Later, for C3 only:** create the **SFU app** (app id and app secret). Use separate apps for testing and production if possible.
 4. Put the secrets on the test server only:
-   - `~/flash-hub/secrets/cf-turn-key-id`
-   - `~/flash-hub/secrets/cf-turn-api-token`
+   - `~/flash-secrets/cloudflare/cf-turn-key-id`
+   - `~/flash-secrets/cloudflare/cf-turn-api-token`
+   - Outside `~/flash-hub` on purpose: that folder is the test Hub's data and backup tree, and its backups must not carry the token.
    - Mode 0600, owned by the container user.
 5. Tell the implementing AI only the **file paths**, never the values.
 
@@ -63,30 +64,33 @@
 1. Add an interface in the **`:server:calls`** module (created in M2b, MASTER-MULTITENANT §6b). If C1 starts before M2b exists, put it in `server/.../relay/` next to `CallIceService`, and M2b moves it:
 
    ```kotlin
-   internal interface TurnCredentialProvider {
-       /** Returns ICE servers valid for at least [minTtlSeconds], or null when the provider is down. */
+   // Public: :server:calls defines it, and the host (and later :server:master) creates the providers.
+   interface TurnCredentialProvider {
+       /** Returns ICE servers valid for at least [ttlSeconds], or null when the provider is down. */
        suspend fun iceServersFor(deviceId: String, ttlSeconds: Long): TurnIssue?
    }
-   internal data class TurnIssue(val servers: List<HubIceServerDto>, val ttlSeconds: Long)
+   /** [expiresAtMs] is absolute; the service returns the *remaining* lifetime, never the original one. */
+   data class TurnIssue(val servers: List<HubIceServerDto>, val expiresAtMs: Long)
    ```
 
 2. **`CoturnProvider`:** today's HMAC code, moved out of `CallIceService` without changing a byte of its output. A golden test pins `username` and `credential` for a fixed clock and secret, before and after the move.
 3. **`CloudflareTurnProvider(keyId, apiToken, http, clock)`:**
    - **Request:** `POST https://rtc.live.cloudflare.com/v1/turn/keys/{keyId}/credentials/generate-ice-servers`, headers `Authorization: Bearer <token>` and `Content-Type: application/json`, body `{"ttl": <ttlSeconds>}` (spec §8; **verify on the day**).
-   - **Parsing:** read the response's `iceServers` (an array; each entry has `urls`, either a string or an array, plus optional `username`/`credential`) into `HubIceServerDto`, normalising a single string to a one-item list.
+   - **Parsing:** read the response's `iceServers` (an array; each entry has `urls`, either a string or an array, plus optional `username`/`credential`) into `HubIceServerDto`, normalising a single string to a one-item list. An entry with no credentials gets **empty strings**, not null, exactly as `CallIceService` encodes its STUN entries today (the DTO defaults are `""`, `RestDtos.kt:291`; a test compares the two encodings).
    - **Validation:** keep only URLs that start with `stun:`, `turn:` or `turns:`, at most 8 URLs and 4 entries. Drop everything else and log `cf.api op=turn drop=<n>`.
    - **Timeouts:** connect 3 s, total 5 s.
    - **Errors:** a non-2xx response or a parse failure returns `null`, logged with the status code but not the body.
-   - **HTTP client:** use the HTTP client the server already has (grep `HttpClient` in `server/src/main`). Add no new dependency.
+   - **HTTP client:** the JDK's `java.net.http.HttpClient` (the server has no HTTP client library; the reviewer checked). Add no new dependency. One shared client, `connectTimeout(3 s)`, a per-request `timeout(5 s)`.
 4. **Caching (required: Cloudflare credentials cost an API call each):**
    - The cache key is `deviceId` and the value is a `TurnIssue`.
-   - Reuse a cached issue while more than 50 % of its TTL remains. The issue lifetime is `FLASH_CF_TURN_TTL_SECONDS`, default 7 200, clamped 600..86 400.
+   - Reuse a cached issue while more than 50 % of its lifetime remains. The lifetime is the one TTL setting `FLASH_CALL_ICE_TTL_SECONDS` (today's `ttlSeconds`, default 3 600; with Cloudflare suggested 7 200; clamped 600..86 400 for Cloudflare). There is **no** separate `FLASH_CF_TURN_TTL_SECONDS`.
    - Keep at most 10 000 entries, evicting the least recently used.
    - Use a single flight per device: concurrent requests share one API call.
-5. **`CallIceService` becomes `CallIceService(stunUrls, provider: TurnCredentialProvider?, mediaPolicy, ...)`.** The output rules stay the same:
+5. **`CallIceService` becomes `CallIceService(stunUrls, provider: TurnCredentialProvider?, mediaPolicy, ...)`.** `HubServices.build` gains a `turnProvider: TurnCredentialProvider?` parameter (standalone: built from §4.2; master: from §4.5), so the route code does not know which provider it has. The output rules stay the same:
    - `isSupported` is unchanged.
    - STUN is listed first, except under `RELAY_ONLY`.
-   - The TTL returned is the provider's TTL.
+   - Under `RELAY_ONLY`, every URL that is not `turn:` or `turns:` is removed, including Cloudflare's own `stun:` entries (test: a Cloudflare response with STUN and TURN under `RELAY_ONLY` returns only the TURN URLs).
+   - The TTL returned is the **remaining** lifetime, `(expiresAtMs - now) / 1000`, so a client given a cached issue renews at 75 % of what is really left, not of the original TTL (test with a fake clock: an issue cached 40 minutes ago returns the lifetime minus 2 400 s).
 6. **When the provider returns null:**
    - If STUN is configured and the policy is not `RELAY_ONLY`, return STUN only with `offLanCallingSupported = true` and log `cf.api op=turn fallback=stun`.
    - Otherwise return `offLanCallingSupported = false`, so the app shows its existing "internet calls unavailable" state instead of a call that can never connect.
@@ -99,7 +103,7 @@
 | `FLASH_TURN_PROVIDER` | `coturn` (default when `FLASH_TURN_SECRET` is set), `cloudflare`, or `none` |
 | `FLASH_CF_TURN_KEY_ID_FILE` | File with the key id |
 | `FLASH_CF_TURN_API_TOKEN_FILE` | File with the API token (permission-checked) |
-| `FLASH_CF_TURN_TTL_SECONDS` | Default 7 200 |
+| `FLASH_CALL_ICE_TTL_SECONDS` | Existing ICE TTL setting, used for both providers (suggest 7 200 with Cloudflare) |
 | `FLASH_STUN_URLS` | Unchanged. Suggested value for Cloudflare: `stun:stun.cloudflare.com:3478` |
 
 - **Startup refuses** `cloudflare` without both files, naming the missing variable.
@@ -123,6 +127,8 @@
   - 20 concurrent calls for one device make one request;
   - eviction happens at the cap.
 - Fallback: provider down with STUN gives STUN only; provider down under `RELAY_ONLY` gives `offLanCallingSupported = false`.
+- Remaining TTL from a cached issue; `RELAY_ONLY` URL filtering; empty-string credentials on STUN entries.
+- **Rate limit:** the ICE route gets its own bucket `callIce` in `HubRateLimits` (default 30 per minute per device) instead of sharing `limits.directorySync`, because each miss now costs a Cloudflare API call. Test: the 31st request in a minute gets 429 and makes no Cloudflare call.
 - No secret in logs: capture the logs during every test above and assert that neither the token nor the full key id appears.
 
 ### 4.4 Device tests (owner; the CFTURN items in the backlog)
@@ -131,7 +137,7 @@
 |---|---|---|
 | CFTURN-01 | 1:1 voice call between a phone on mobile data and the desktop on home Wi-Fi | Audio both ways for 5 min. Call stats show the selected candidate pair. Log `cf.api op=turn status=201` (or the verified success code) |
 | CFTURN-02 | The same with the relay-only privacy switch on (ADR-373) | Selected candidate type `relay` on both sides; the call works |
-| CFTURN-03 | A 1:1 video call lasting longer than the TTL (set `FLASH_CF_TURN_TTL_SECONDS=600` for the test) | No drop across the 450 s renewal; a second `cf.api op=turn` appears |
+| CFTURN-03 | A 1:1 video call lasting longer than the TTL (set `FLASH_CALL_ICE_TTL_SECONDS=600` for the test) | No drop across the 450 s renewal; a second `cf.api op=turn` appears |
 | CFTURN-04 | A group video call with 3 members on 3 different networks | All tiles live; the Stream E `call.sharedenc` probe shows one encode on the Android sender |
 | CFTURN-05 | A LAN call between two devices on one Wi-Fi with the hub reachable | **No** `cf.api` line during the call; the candidate type is `host` |
 | CFTURN-06 | Hub configured with a wrong token | The app shows internet calls unavailable (or STUN only); no crash; the hub log shows the status only |
@@ -208,6 +214,19 @@ Read the exact current permission names from the Cloudflare dashboard and write 
 - **Return to primary:** the next request after 5 minutes tries the primary again.
 - **No usable account:** with no primary assigned, or with both accounts failing, the §4.1 fallback applies (STUN only or calls unavailable).
 
+**Device and console tests for the pool (part of C1 in master mode):**
+
+| ID | Test | Pass |
+|---|---|---|
+| CFACC-01 | Add an account with a valid token | Saved; the throwaway key was deleted again (check the Cloudflare dashboard) |
+| CFACC-02 | Add an account with a token lacking analytics read | Refused with "This token can't read analytics"; nothing saved |
+| CFACC-03 | Assign org A to account 1 and org B to account 2; calls in both | Each org's calls use its own TURN key (Cloudflare dashboard); usage rows follow in C2 |
+| CFACC-04 | Two orgs on one account | Two keys in that account, one per org |
+| CFACC-05 | Move an org to another account | A new key is created, the old one deleted; calls keep working |
+| CFACC-06 | Break the primary's token while a backup is set | Calls still connect; `failover=backup` in the log; the console shows the primary's error |
+
+CFACC-07 and CFACC-08 (usage warnings, restart) belong to C2 (§5).
+
 **Standalone (self-hosted) hubs** keep the single-account env configuration of §4.2. They have no pool and no dashboard. Their console shows nothing about Cloudflare usage in this plan.
 
 ## 5. Phase C2: monthly usage from Cloudflare, warnings in the master dashboard
@@ -242,12 +261,6 @@ There are no client-reported numbers: Cloudflare's own analytics are the source 
    |---|---|---|
    | CFTURN-07 | A 10-min relay call in an org, then wait 2 hours | The org's row and the account's row grow by about what the call stats show (± sampling); the timestamp updates |
    | CFTURN-08 | A LAN call | No change in usage |
-   | CFACC-01 | Add an account with a valid token | Saved; the throwaway key was deleted again (check the Cloudflare dashboard) |
-   | CFACC-02 | Add an account with a token lacking analytics read | Refused with "This token can't read analytics"; nothing saved |
-   | CFACC-03 | Assign org A to account 1 and org B to account 2; calls in both | Usage appears under the right account and org; each org's calls use its own TURN key |
-   | CFACC-04 | Two orgs on one account | Separate per-org numbers |
-   | CFACC-05 | Move an org to another account | A new key is created, the old one deleted; calls keep working |
-   | CFACC-06 | Break the primary's token while a backup is set | Calls still connect; `failover=backup` in the log; the console shows the primary's error |
    | CFACC-07 | Set `warn_percent` to 1 on a test account and make a call | Banner, audit entry and email, once |
    | CFACC-08 | Restart the master | Accounts, assignments and usage history are intact |
 
@@ -260,7 +273,7 @@ Every call is **already encrypted**: WebRTC always uses DTLS-SRTP. On the LAN an
 | Cost | How much | Why |
 |---|---|---|
 | **CPU** | Very small: well under 1 % of a phone core | It is AES-GCM over the encoded frame. A 1.5 Mbit/s video is about 190 KB per second, and phones encrypt hundreds of MB per second with the CPU's AES instructions. Video **encoding** costs far more, by orders of magnitude. With the SFU, a sender encrypts each frame once, because there is one sender connection, so it fits "encode once". |
-| **Network** | About 1–3 % more | Each frame carries a small trailer: about 16 bytes of auth tag, 12 bytes of IV and 2 bytes of key index (the WebRTC FrameCryptor format; *reported*, verify in the library source). At 30 fps that is about 7 kbit/s per video and about 12 kbit/s per audio stream, against roughly 500–1 500 kbit/s of video. |
+| **Network** | Video: about 1 % more. Audio: about a third more (the audio stream is small) | Each frame carries a small trailer: about 16 bytes of auth tag, 12 bytes of IV and 2 bytes of key index (the WebRTC FrameCryptor format; *reported*, verify in the library source). **Video:** at 30 fps that is about 7 kbit/s against roughly 500–1 500 kbit/s, so 0.5–1.5 %. **Audio:** Opus sends 50 frames a second, so about 12 kbit/s against about 32 kbit/s of voice, roughly **37 %** of the audio stream. An audio-only call therefore grows by about a third; a video call by about 2–3 % in total, because the audio is a small part of it. |
 | **Engineering** | The real cost | The group key must be shared and rotated when someone joins or leaves. Hub groups already have this (`GROUP_SEALED_V1`, epochs), so it is reused, not invented. The desktop needs its own frame encryption code (below). Key-change moments need careful testing, because a receiver with the wrong key sees frozen or garbled video until the next key frame. |
 
 **Library support (checked 2026-12-07 with `javap`):**
@@ -341,4 +354,16 @@ Every server part of C1–C3 is deployed to the test server (`myserver`, the `~/
 
 ## 8. Implementation log
 
-(Empty. Each phase writes its explain-back here before code and its report after.)
+(Each phase writes its explain-back here before code and its report after.)
+
+### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
+- The returned TTL is the remaining lifetime of a cached issue, not the original (§4.1 step 5).
+- One TTL setting `FLASH_CALL_ICE_TTL_SECONDS`; `FLASH_CF_TURN_TTL_SECONDS` dropped.
+- `HubServices.build(turnProvider = …)`; `TurnCredentialProvider` is public (used across modules).
+- `RELAY_ONLY` removes every non-`turn:`/`turns:` URL, including Cloudflare's STUN.
+- Credential-less entries use empty strings like today's encoding.
+- JDK `HttpClient` (no client library exists in the server).
+- Own `callIce` rate bucket.
+- Secrets under `~/flash-secrets/cloudflare/`, out of the Hub backup tree.
+- E2EE network cost stated per media type (audio about +37 %).
+- CFACC-01..06 moved to C1 (§4.5); CFACC-07..08 stay in C2.

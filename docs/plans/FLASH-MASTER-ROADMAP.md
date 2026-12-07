@@ -37,8 +37,8 @@
 | D-15 | Push notifications **wait** (OD-1 closed: not now). | "the psuh notification should be on wait now" |
 | D-16 | Everything is deployed to the **test server** and tested there before any formal deployment. | "we have to deploy on our test server and test right before doing a formal deployment" |
 | D-17 | The master dashboard holds a **pool of Cloudflare accounts**. Each organisation gets a primary and an optional backup, used only on failure. Monthly usage shows per account and per organisation. | "the cloudflare monthly should show in the master dashboard and i should be able to add multiple cloudflare for each org"; option "Pool, one assigned per org" chosen 2026-12-07 |
-| D-19 | After M2, the server is **split into Gradle modules** with written dependency rules, so the modules can later be imported to build our own or a customer's backend. The server is **not** ported to Rust now (ADR-400). | "we should decide the server into modules after m2 ... can we import the modules or libraries later to build like our own backend etc or should we port everything now to rust" |
 | D-18 | Organisation admins add their **logo** during onboarding (and later in Settings). It shows in the app's organisation list. | "org logo can be added by org admin in onboarding" |
+| D-19 | After M2, the server is **split into Gradle modules** with written dependency rules, so the modules can later be imported to build our own or a customer's backend. The server is **not** ported to Rust now (ADR-400). | "we should decide the server into modules after m2 ... can we import the modules or libraries later to build like our own backend etc or should we port everything now to rust" |
 
 ## 2. Design choices this roadmap makes (recommended; the owner may veto any)
 
@@ -65,8 +65,8 @@ Each is recorded as an ADR in `docs/decisions.md` (ADR-393..398). If the owner v
 | OD-3 | Domain and production server for the master | Phase M9 only | Test deployment only (M8) |
 | OD-4 | What happens when a Cloudflare account reaches its monthly allowance: refuse new internet calls, go audio-only, or warn only? Usage is shown in the master dashboard either way (D-17). | Nothing; C2 ships warn-only | Warn-only (banner, audit, email) |
 | OD-5 | ~~Organisation logos~~ **Answered 2026-12-07 (D-18):** uploaded by the organisation admin during onboarding. | — | — |
-| OD-7 | Publish the server modules for outside use (JitPack/Maven), and under which licence terms? | Nothing; M2b only makes them publishable | Not published |
 | OD-6 | Which SMTP provider (and sending address) for the master's emails? Any provider with SMTP works. | MAIL-* tests in M8 | Mail disabled; links shown to the operator instead |
+| OD-7 | Publish the server modules for outside use (JitPack/Maven), and under which licence terms? | Nothing; M2b only makes them publishable | Not published |
 
 ## 4. Order and dependencies
 
@@ -114,10 +114,10 @@ C0 Cloudflare account (owner) ─► C1 Cloudflare TURN + account pool ─► C2
 | M2 | MASTER §6 | Hub works under a base path; app path-aware | MTEN-01..03 |
 | M2b | MASTER §6b | Split `:server` into 9 modules (foundation, identity, directory, messaging, calls, announcements, files, admin, runtime) with a boundary test; no behaviour change | SRVMOD-01 |
 | M3 | MASTER §7 | Master service, tenant runtimes, front door, master console, create organisation | MTEN-04..09 |
-| M4 | MASTER §8 | Signed organisation list, the two listing switches | MDIR-01..04 |
+| M4 | MASTER §8 | Signed organisation list, the two listing switches | MDIR-01, MDIR-03..04 |
 | M5 | MASTER §9 | Request to join, accept or reject, bound enrolment token | OJR-01..08 |
 | M6 | MASTER §10 | Simple tenant console (D-13 removals), email reset and email change (D-14), logo upload (D-18) | CONS-01..10, MAIL-01..08, LOGO-01..04 |
-| M7 | MASTER §11 | App: first-run chooser, organisation list, request flow, one organisation at a time | OJR-09..16 |
+| M7 | MASTER §11 | App: first-run chooser, organisation list, request flow, one organisation at a time | MDIR-02, OJR-09..16 |
 | M8 | MASTER §12 | **Gate:** deploy on the test server, run every Stream M test there, 50-organisation load, backups, runbook; the owner signs off | MTEN-10..14 + every M test |
 | M9 | MASTER §13 | Production domain and server (OD-3) | MTEN-15 |
 | C0 | CLOUDFLARE §3 | Owner creates the Cloudflare account and keys | none |

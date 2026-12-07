@@ -1,5 +1,23 @@
 # Progress Log
 
+## 2026-12-07 — Plan review fixes on `feature/master-server` (docs only)
+
+### Worked on
+An independent sub-agent reviewed the four Stream E/M/C plans against the code (60 findings: 2 blockers, majors, minors). Every finding was checked and applied to the plans; nothing was built.
+
+### Changed
+- `docs/plans/ENCODE-ONCE-PLAN.md`: no `setCaptureTimeMs` (it overwrites `captureTimeNs`); in-flight expiry for `NO_OUTPUT`; a paused leg is a leave/join; `groupCallActive` keeps 1:1 calls on pass-through; full `VideoEncoder` method list; probe vocabulary.
+- `docs/plans/MASTER-MULTITENANT-PLAN.md`: every write transaction takes the advisory lock (blocker); fixed loopback tenant ports (blocker); `MasterHooks`/`TenantAdminPort` contract (§7.8); path-scoped `__Secure-` cookies and hash links (§6.1a); invite links stay at the master root; public join routes; M2b-0 contract step; pool sizes and PG16 grants; SIMPLE admin identity, routes and per-route step-up table (§10.1a); master console strings; named rate buckets; email change ends sessions; same-origin XSS residual risk.
+- `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md`: remaining-TTL return, one TTL setting `FLASH_CALL_ICE_TTL_SECONDS`, `HubServices.build(turnProvider)`, `RELAY_ONLY` strips STUN, JDK `HttpClient`, own `callIce` bucket, secrets outside `~/flash-hub`, E2EE audio overhead about +37 %, CFACC split C1/C2.
+- `docs/decisions.md`: ADR-393 revisit 15 %; ADR-395 decision 1 amended and decision 5 (root invite links) added; ADR-397 decision 2 and its step-up line SUPERSEDED; ADR-398 TTL, push-on-hold status and decision 4 SUPERSEDED.
+- Roadmap order fixes; MDIR-02 moved to M7; MTEN-03 text; CFACC rows split in the backlog.
+
+### Verification
+Spot-checked against the code: `ServerConfig.callIceTtlSeconds`/`FLASH_CALL_ICE_TTL_SECONDS`, `HubIceServerDto` empty-string defaults, `CallIceService` STUN/TURN encoding, `withTransaction` BEGIN IMMEDIATE, `InviteAppLink` regex, `__Host-` cookie. Docs only; no build needed.
+
+### Next AI
+Start M0 (inventories, no device) on `feature/master-server`. E0 needs a phone session with the owner.
+
 ## 2026-12-07 — Server modules after M2; no Rust port now (docs only, D-19, ADR-400)
 
 ### Worked on

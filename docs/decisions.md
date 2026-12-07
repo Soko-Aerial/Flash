@@ -9207,7 +9207,7 @@ for "one stream to multiple devices so we encode once".
   A local SFU on a phone: one more relay hop and more CPU on the host phone. A native libwebrtc patch: too large to maintain.
 
 ### Revisit when
-E3 measurements show less than a 25 % CPU saving, or a webrtc-sdk upgrade changes the encoder factory API.
+E3 measurements show less than a 15 % CPU saving (corrected 2026-12-07 from 25 % to match the plan's target, ENCODE-ONCE-PLAN §1 and E4), or a webrtc-sdk upgrade changes the encoder factory API.
 
 ## ADR-394 — PostgreSQL is the only hub server database (Stream M, 2026-12-07)
 
@@ -9240,12 +9240,18 @@ PROPOSED (design choices P-1, P-2, P-3 in `docs/plans/FLASH-MASTER-ROADMAP.md` �
 decisions D-1, D-4 and D-10. Nothing built.
 
 ### Decision
-1. Each organisation runs as a tenant runtime inside the master JVM: today's `HubServices`, unchanged, on loopback ports with its
+1. Each organisation runs as a tenant runtime inside the master JVM: today's `HubServices`, with only the changes listed in
+   MASTER-MULTITENANT-PLAN §7.6/§7.8 (fixed loopback ports `20000+2·org_id`/`20001+2·org_id`, `masterHooks`, `turnProvider`,
+   `masterOrgId`; amended 2026-12-07 after the plan review — earlier text said "unchanged"), on loopback ports with its
    own Postgres database and role, data directory and keys. A front door proxies `/o/<slug>/...` (HTTP and WebSocket) to it.
 2. The master generates each organisation's P-256 root, seals it under `master.kek` (AES-256-GCM, AAD
    `flash-master-root-v1|<org_id>`), and renews the 90-day delegation when fewer than 30 days remain.
 3. Tenant URLs are `https://<master>/o/<slug>`. One domain, one certificate and one App Links file serve every organisation.
 4. `HubUrlPolicy.sameHub` becomes path-aware, and the console JS takes its base path from the page.
+5. (Added 2026-12-07, plan review.) Invite links stay at the master root (`https://<master>/invite/...` with the organisation in the
+   signed payload), not under `/o/<slug>`, so the one App Links file and the existing `InviteAppLink` pattern keep working with no
+   `pathPattern` per organisation. Tenant consoles use path-scoped `__Secure-` cookies, because `__Host-` forbids a `Path`
+   (MASTER-MULTITENANT-PLAN §6.1a, §6.2).
 
 ### Consequences
 Anyone holding `master.kek` plus a database dump can act as any organisation. This is stated in `docs/security.md` when M3 is built.
@@ -9289,7 +9295,11 @@ Plan: MASTER-MULTITENANT-PLAN §10.
 ### Decision
 1. `consoleProfile = SIMPLE` for master tenants: email plus password, and TOTP optional per admin (`totp_secret` becomes
    nullable). Step-up is the password again. No approver phone, delegation panel or keytool text.
-2. The first admin and password resets use one-time setup links (72 h) made by the master operator. No email is sent.
+2. **SUPERSEDED 2026-12-07 by ADR-399 (D-14):** the first admin still gets a one-time setup link, but password reset, admin invites
+   and email change go by email when mail is configured; links are shown to the operator only when mail is off.
+   Original text: "The first admin and password resets use one-time setup links (72 h) made by the master operator. No email is sent."
+   Decision 1's "Step-up is the password again" is **SUPERSEDED by D-13** (ADR-399 Consequences): SIMPLE has no step-up at all;
+   the routes it guarded are either allowed with session + CSRF or return 404 (MASTER-MULTITENANT-PLAN §10.1a).
 3. The master `/console` asks for the email and redirects to the organisation's console. This reveals whether an email has a
    console account, accepted as a trade-off and rate-limited to 10 per minute per IP.
 4. The master console always requires TOTP. Standalone hubs keep `FULL` (today's console).
@@ -9301,15 +9311,19 @@ Tenant consoles are reachable from the internet. An admin with a weak password a
 
 ### Status
 ACCEPTED in direction by the owner (D-8; P-9 PROPOSED). Nothing built. Plan: `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md`.
-C1 must record here the Cloudflare endpoint URL and the date it was checked. The SFU (C3) waits for OD-2, push (C4) for OD-1.
+C1 must record here the Cloudflare endpoint URL and the date it was checked. The SFU (C3) waits for OD-2. Push (C4) is **on hold**
+by the owner (D-15); OD-1 is not asked until the owner lifts the hold.
 
 ### Decision
 1. `CallIceService` takes a `TurnCredentialProvider`: `CoturnProvider` (today's HMAC output, byte-identical) or
    `CloudflareTurnProvider` (`generate-ice-servers`). It is selected by `FLASH_TURN_PROVIDER`, and the secrets live only in server files.
-2. Credentials are cached per device and reused while more than half their TTL is left (default TTL 7 200 s). The client is unchanged:
-   it already renews at 75 % of the TTL.
+2. Credentials are cached per device and reused while more than half their lifetime is left. The TTL is the existing
+   `FLASH_CALL_ICE_TTL_SECONDS` (suggest 7 200 s with Cloudflare), and the hub returns the **remaining** lifetime of a cached issue.
+   The client is unchanged: it already renews at 75 % of the TTL it is given.
 3. When the provider is down: STUN only, or `offLanCallingSupported = false` under `RELAY_ONLY`.
-4. Usage is estimated from client-reported relay bytes, for warnings only (C2). There is no enforcement until OD-4 is answered.
+4. **SUPERSEDED 2026-12-07 by D-17** (ADR-399 Consequences): usage comes from Cloudflare's own GraphQL analytics per account and
+   key, not from client-reported bytes. Warnings only; no enforcement until OD-4 is answered.
+   Original text: "Usage is estimated from client-reported relay bytes, for warnings only (C2)."
 
 ### Alternatives considered
 - coturn only: the owner wants a managed provider. RealtimeKit: per-minute pricing, and a second WebRTC stack in the app.

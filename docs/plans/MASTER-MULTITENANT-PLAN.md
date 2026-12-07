@@ -18,7 +18,7 @@
 
 **Quality contract:** [`HUB-QUALITY-CONTRACT.md`](HUB-QUALITY-CONTRACT.md) applies to every phase.
 
-**Test IDs:** `PGSQL-01..04`, `MTEN-01..15`, `MDIR-01..04`, `OJR-01..16`, `CONS-01..10`, `MAIL-01..08`, `LOGO-01..04` in `docs/testing/TEST-BACKLOG.md`.
+**Test IDs:** `PGSQL-01..04`, `MTEN-01..15`, `MDIR-01..04`, `OJR-01..16`, `CONS-01..10`, `MAIL-01..08`, `LOGO-01..04`, `SRVMOD-01` in `docs/testing/TEST-BACKLOG.md`.
 
 ---
 
@@ -79,6 +79,26 @@ Self-hosted hub (D-12): the same server program in "standalone" mode: one org, P
 | App Links: exact `android:path="/invite/enroll"` and `/invite/group` on hosts from the Gradle properties `flashInviteLinkHost` and `flashHubInviteLinkHost`. | `app/src/main/AndroidManifest.xml:151-167`, `app/build.gradle.kts:12-45` |
 | Relay: WebSocket at `HubContract.PATH_RELAY = "/flash-relay"`. No TLS channel binding was found in `server/src/main`, `core/hub-protocol` or `core/enterprise` (grep for `exportKeyingMaterial`, `tls-exporter`, `SSLSession` on 2026-12-07), so a proxy hop does not break authentication. **M0 re-verifies this by reading the relay handshake.** | `core/hub-protocol/src/commonMain/kotlin/com/transfer/flash/core/hubprotocol/HubContract.kt:27` |
 
+### 3a. More facts, found by the independent plan review (2026-12-07; each was re-checked by the plan author)
+
+| Fact | Where | Consequence for this plan |
+|---|---|---|
+| **Every** existing write transaction takes the SQLite write lock: `ServerDatabase.withTransaction` runs `BEGIN IMMEDIATE` ("so a check-then-insert can not interleave with another writer"). There are about 38 `withTransaction`, 36 `immediate` and 8 `ioTransaction` call sites. File quotas and announcement `seq`/pin limits rely on it. | `server/.../storage/ServerDatabase.kt:257-265` | §5.3: all three take the advisory lock |
+| `ServerConfig` requires `port` and `adminPort` in `1..65535` and `adminPort != port` (unless `adminOnPublicPort`). `TlsSupport.connectors` adds the admin connector only when the ports differ. `AdminListenerPolicy.allows(localPort) = adminOnPublicPort \|\| adminPort == publicPort \|\| localPort == adminPort`. | `server/.../config/ServerConfig.kt:96-97,130`, `server/.../admin/AdminWeb.kt:22` | §7.6: ephemeral ports need explicit changes |
+| The console session cookie is `__Host-flash_admin_session` (Path=/, no Domain) over TLS. A `__Host-` cookie must have Path=/, so all tenants on one origin would share it. | `server/.../admin/AdminWeb.kt:91,161` | §6.1a |
+| The console router is hash-based (`admin-ui/js/router.js`). `admin-ui/index.html` holds about 30 absolute `/admin/ui/...` asset links. `AdminConsoleWeb` has legacy redirects `/admin/setup` → `/admin/#/setup` with root-absolute `Location`. | `server/src/main/resources/admin-ui/index.html`, `server/.../admin/AdminConsoleWeb.kt` | §6.1a |
+| Invite web links: `IdentityStore.createInvite` wraps the `flash://enroll?server=<full url>` link as `https://<host of externalUrl>/invite/enroll#<b64>` (`InviteAppLink.wrap(host, …)`). `InviteAppLink`'s regex accepts only `/invite/(group\|enroll)` at the root. The landing page and `assetlinks.json` are served by `inviteWebRoutes` (`invites/InviteWebRoutes.kt`) from `FLASH_INVITE_ANDROID_FINGERPRINTS`. | `server/.../identity/IdentityStore.kt:173`, `core/common/.../protocol/InviteAppLink.kt:17,43`, `server/.../invites/InviteWebRoutes.kt` | §6.2: invite links stay at the master root (decision below) |
+| `HubApiGate.DEFAULT_PUBLIC_PATHS` is an exact-match set (enroll, enroll renew, auth challenge/verify, hub info, revocations). Every other `/api/v1/*` path needs a device bearer. | `server/.../auth/ApiGate.kt:72` | §9.2 |
+| `DefaultManagementGuard` allows a loopback caller only without `X-Forwarded-For`/`Forwarded`/`X-Real-IP`. | `server/.../observability/ManagementGuard.kt:24-29` | §7.6 |
+| The server's main classpath has **no HTTP client** except the JDK's (`java.net.http`); the Ktor client is `testImplementation` only. | `server/build.gradle.kts` | §7.6, Stream C: use `java.net.http.HttpClient` and `java.net.http.WebSocket`; no new dependency |
+| `IdentityStore.createInvite` opens its own `db.withConnection`; it cannot join a caller's transaction. | `server/.../identity/IdentityStore.kt` | §9.3 |
+| `admin_users(username TEXT PRIMARY KEY, password_hash TEXT NOT NULL, totp_secret TEXT NOT NULL, …)`; the TOTP seal context is `"admin_users.totp_secret:$username"`; usernames match 3-64 chars of `[A-Za-z0-9._@-]`. | `server/.../admin/AdminAuthService.kt` | §10.1a |
+| `SecretBox.sealBytes(plain, context)` / `openBytes` already do AES-256-GCM with `context` as AAD, format `nonce(12) ‖ ciphertext+tag`, no version byte. | `server/.../auth/SecretBox.kt:61-75` | §7.4: reuse it |
+| `KeyTool.issueDelegation` signs with JDK `SHA256withECDSA` (random k) and sets `validFrom = now - 60 000`. A first delegation is only activated at start; later updates are hot-reloaded (`watchDelegationFile`). | `server/.../KeyTool.kt`, `HubServices.kt:166-180` | §7.5 |
+| CLI subcommands: `serve`, `keytool`, `healthcheck`, `admin-recovery`, `help`. | `server/.../Main.kt` | §7.1 |
+| SQLite driver is `io.github.willena:sqlite-jdbc` (the crypt fork), not xerial. Corrected counts: `PRAGMA` 7 hits in 2 files, FTS5 5. Also SQLite-only: `rowid` (13 hits in 4 files), `pragma_table_info('mailbox_envelopes')` in `HubDataKey.kt`. Files with SQL also include `auth/SqliteRevocationService.kt` and `HubDataKey.kt`. | grep 2026-12-07 | §5 |
+| Migration components are `admin`, `audit`, `announcements`, `directory`, `files`, `identity`, `mailbox`, `group_join_links`. Legacy tables `device_registry` and `audit_log` (with `AUTOINCREMENT`) are created outside the component registry. | `server/.../storage/ServerDatabase.kt:~220-245` | §5.5 |
+
 ---
 
 ## 4. Phase M0: inventories (no product code)
@@ -111,7 +131,7 @@ Write `docs/plans/master/M0-INVENTORY.md` with these four tables, each produced 
 |---|---|---|
 | `org.postgresql:postgresql` (JDBC driver) | runtime | Current stable from https://jdbc.postgresql.org |
 | `io.zonky.test:embedded-postgres` + `io.zonky.test.postgres:embedded-postgres-binaries-bom` | `testImplementation` only | It runs real Postgres binaries without Docker, which the Windows dev box needs. Pin the binaries BOM to the same Postgres major as production (§5.6). |
-| `org.xerial:sqlite-jdbc` | kept, but **only** for the `migrate-from-sqlite` command (§5.7) | Already present; move it out of the main data path |
+| `io.github.willena:sqlite-jdbc` (the existing driver, a SQLite-crypt fork) | kept, but **only** for the `migrate-from-sqlite` command (§5.7) | Already present; move it out of the main data path |
 
 Add each one to `gradle/libs.versions.toml` and `gradle/verification-metadata.xml` the way `hikaricp` was added (`git log -p -S hikaricp`).
 
@@ -123,7 +143,7 @@ Add each one to `gradle/libs.versions.toml` and `gradle/verification-metadata.xm
 | `FLASH_DB_USER` | `dbUser` | (required) | Role name |
 | `FLASH_DB_PASSWORD_FILE` | `dbPasswordFile` | (required unless `FLASH_DB_PASSWORD`) | Path to a file holding the password (permissions checked like the other key files via `SecureFiles`) |
 | `FLASH_DB_PASSWORD` | – | – | Allowed, but logged as a startup warning: "prefer FLASH_DB_PASSWORD_FILE" |
-| `FLASH_DB_POOL_SIZE` | `dbPoolSize` | 10 (standalone) | Hikari maximum pool size |
+| `FLASH_DB_POOL_SIZE` | `dbPoolSize` | 10 (standalone) | Hikari maximum pool size. Hikari `minimumIdle = 2` standalone, `idleTimeout = 60 s`, `maxLifetime = 30 min` |
 
 Startup refuses, with the existing `HubStartupException` style, when `FLASH_DB_URL` is missing or is not `jdbc:postgresql:`. The startup log prints the host and database name, **never** the password or full URL parameters.
 
@@ -140,8 +160,10 @@ Startup refuses, with the existing `HubStartupException` style, when `FLASH_DB_U
   ```
 
   `WRITE_LOCK_KEY = 0x464C_4153_4855_4231L` ("FLASHUB1"). This keeps SQLite's exact semantics (one writer at a time per database), so no store's read-then-write logic changes. Optimising lock granularity is out of scope; record it as a future item.
-- **`withTransaction`:** a plain transaction at `READ COMMITTED`.
-- **`withConnection`, `io` and `ioTransaction`:** unchanged.
+- **`withTransaction` and `ioTransaction` take the same lock.** Today `withTransaction` already runs `BEGIN IMMEDIATE` (§3a), and file quotas, announcement `seq` and pin limits are check-then-insert inside it. So **every** write transaction (`withTransaction`, `ioTransaction`, `immediate`) becomes: `autoCommit = false`, `SELECT pg_advisory_xact_lock(WRITE_LOCK_KEY)`, block, commit (rollback on throw). One shared private function implements it; the three entry points call it. The lock key is per database, so different tenants never wait for each other.
+- **Read-only work** (`withConnection`, `io`) runs without the lock in autocommit mode, as today.
+- **Downgrades are not allowed in M1.** A call site may skip the lock only after M1, with an ADR-394 amendment naming the call site and a concurrency test.
+- **Test:** the existing two-thread file-quota race and a new two-thread announcement-seq race must both pass on Postgres (and fail when the lock is removed: mutation check).
 
 ### 5.4 SQL mapping rules (apply exactly; anything not covered → stop and add a row here)
 
@@ -160,12 +182,16 @@ Startup refuses, with the existing `HubStartupException` style, when `FLASH_DB_U
 | `GROUP_CONCAT(x, sep)` | `string_agg(x, sep)` |
 | `PRAGMA table_info(t)` / `sqlite_master` | `information_schema.columns` / `information_schema.tables` (`table_schema = current_schema()`) |
 | `strftime(...)` / `datetime(...)` | Compute in Kotlin; pass epoch milliseconds as parameters |
+| `rowid` (e.g. `ORDER BY rowid` in `OrganizationDirectory`, `MailboxSchema`, the FTS join) | An explicit `BIGINT GENERATED BY DEFAULT AS IDENTITY` column `row_seq` added to that table, and `ORDER BY row_seq`. Never rely on Postgres physical order |
+| `pragma_table_info('x')` (in `HubDataKey.kt`) | `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'x'` |
+| Untyped `NULL` parameters (`SqlSupport.bind` uses `setNull(idx, Types.NULL)`; e.g. `(? IS NULL OR id != ?)` in `AnnouncementStore`) | pgjdbc cannot infer the type. `SqlSupport.bind` gets a typed overload (`bindNull(idx, Types.VARCHAR/BIGINT)`), and every `? IS NULL` site gets an explicit cast `CAST(? AS TEXT)` / `CAST(? AS BIGINT)`. M0 lists every such site |
+| SQLite keeps a transaction usable after a failed statement | **Postgres aborts the whole transaction after any error**; every later statement fails until rollback. M0 lists every `try { … } catch` around a statement **inside** a transaction; each one either moves the statement out of the transaction, uses `SAVEPOINT`/`ROLLBACK TO SAVEPOINT`, or uses `ON CONFLICT` instead of catching |
 | Constraint failure detection by message | SQLState `23505` (unique), `23503` (foreign key), `23514` (check) via `SQLException.sqlState` |
 | FTS5 table + triggers (`announcement_fts`) | A generated column `search tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(<title>,'') || ' ' || coalesce(<body>,''))) STORED` + `CREATE INDEX ... USING GIN (search)`. Query: `search @@ to_tsquery('simple', ?)` with `?` built in Kotlin by splitting the user query into tokens of letters and digits only (`\p{L}\p{N}`), each turned into `token:*`, joined with ` & `. Empty after cleaning → the existing `LIKE` fallback path, as `ILIKE`. Read the real column names from `AnnouncementStore` |
 
 ### 5.5 Migrations
 
-- **One squashed baseline step per component.** Each component (`identity`, `directory`, `admin`, `audit`, `mailbox`, `announcements`, `files`, `joinlinks`, and whatever M0 finds) gets **one** new Postgres step at **version 1**, holding the full current schema in Postgres DDL. The old SQLite steps are deleted from the main code path, but their last versions are copied into `SqliteImportVersions.kt` (§5.7).
+- **One squashed baseline step per component.** Each component (`identity`, `directory`, `admin`, `audit`, `mailbox`, `announcements`, `files`, `group_join_links`, and whatever M0 finds) **plus** a new component `legacy` holding the tables created outside the registry today (`device_registry`, `audit_log`) gets **one** new Postgres step at **version 1**, holding the full current schema in Postgres DDL. The old SQLite steps are deleted from the main code path, but their last versions are copied into `SqliteImportVersions.kt` (§5.7).
 - **Migrator:** keeps downgrade protection. `schema_migrations` becomes `(component TEXT PRIMARY KEY, version BIGINT NOT NULL)`.
 - **Idempotent DDL:** keep `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`, as the Migrator KDoc asks.
 
@@ -234,6 +260,18 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
   - the console HTML.
 - **Console HTML/JS.** The server injects `<html data-base="<consoleBasePath>">` when serving `admin-ui/index.html`. `api.js` reads `document.documentElement.dataset.base` and uses `${base}/api/v1` instead of the hard-coded `/admin/api/v1`. Every `href` and `fetch` in `admin-ui/js` that starts with `/admin` is changed to use the base (fix them from the M0 URL inventory). The Node tests (`server/src/test/resources/admin-ui-tests` or wherever `announcements.test.mjs` lives) gain one test that renders with `data-base="/o/acme/console"` and asserts the API calls go to `/o/acme/console/api/v1/...`.
 - **`AdminWeb.originAllowed`:** already compares against `externalUrl`. Add a test with a path-carrying `externalUrl`.
+- **Generated route list:** `docs/protocol-routes.txt` is generated and sorted (it has no sections). Every phase that adds a route **regenerates** it with the existing generator and commits the result; `RouteTableContractTest` checks it.
+- **Node tests** live in `server/admin-ui-tests/`; run `node --test server/admin-ui-tests/*.test.mjs`.
+
+### 6.1a Console under a path prefix: cookies, links, assets (all tenants share one browser origin)
+
+All tenant consoles on a master are served from **one origin** (`https://<master>`). Path does not isolate scripts in a browser. The rules below keep sessions apart; the residual risk is written into `docs/security.md` (§14).
+
+- **Cookie.** In FULL/standalone nothing changes (`__Host-flash_admin_session`, Path=/). When `consoleBasePath != "/admin"` (master tenants), the cookie is `__Secure-flash_admin_<slug>` with `Path=<consoleBasePath>/`, `Secure`, `HttpOnly`, `SameSite=Strict`, no `Domain`. Each tenant reads only its own cookie name. Test: logging into org A then org B in one browser keeps both sessions (two cookies, no overwrite).
+- **CSRF.** The Origin header carries no path, so it cannot tell tenants apart. CSRF protection for master tenants rests on the existing per-session CSRF token (header on every write) plus `SameSite=Strict`; `originAllowed` still checks the master origin. Test: a write with a valid cookie for org B but org A's CSRF token is refused.
+- **Browser storage.** Every `sessionStorage`/`localStorage` key the console JS uses is prefixed with the slug read from `data-base`. M0's URL inventory lists them.
+- **Assets.** `admin-ui/index.html` gets `<base href="<consoleBasePath>/">` (injected by the server, like `data-base`), and **every** absolute `/admin/...` asset and link in `index.html` and `admin-ui/js` becomes relative. M0's URL inventory lists each one; a Node test fails if any `"/admin/` literal remains in `admin-ui/`.
+- **Links into the console use the hash router**, never a redirect: setup `…/console/#/setup/<token>`, reset `…/console/#/reset/<token>`, email confirm `…/console/#/confirm-email/<token>`, login `…/console/#/login?email=<urlencoded>`. The token is in the fragment, so it never reaches a server log or a `Referer`. The legacy redirects in `AdminConsoleWeb` stay for FULL only; in master mode their `Location` is built from `consoleBasePath` (relative to the prefix, never root-absolute). Test: no response under `/o/<slug>/console` carries a `Location` that does not start with `/o/<slug>/`.
 
 ### 6.2 Client
 
@@ -246,24 +284,15 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
   - root vs `/o/acme` → different;
   - uppercase path → different (paths are case-sensitive).
 - **Relay URL:** find where the relay URL is built from the hub URL (grep `PATH_RELAY` in `core/enterprise`). Assert with a test that `https://m.example/o/acme` gives `wss://m.example/o/acme/flash-relay`.
-- **Invite parsing:** `flash://enroll?server=https%3A%2F%2Fm.example%2Fo%2Facme&...` and `https://m.example/o/acme/invite/enroll#<b64>` must both parse with the path intact. Find the parsers (Android `MainActivity`, desktop `DesktopShell` single-instance handoff, `ui/chat` enroll dialog) and add a test each.
-- **App Links (`AndroidManifest.xml`):** add one more intent filter, keeping the existing exact-path filters for self-hosted hubs:
+- **`sameHub` is a security property.** It decides whether a stored credential may be sent to a URL. Its four call sites (`HubRestExecutor:50`, `EnterpriseDirectoryClient:288`, `HubFileTransfers:342,358`) must all go through the path-aware version; a test per call site sends a request to `/o/beta` with org `acme`'s credentials and asserts it is refused **before** any network call.
+- **Invite links stay at the master root (decision of the plan review, 2026-12-07).** `createInvite` already produces `https://<master>/invite/enroll#<b64(flash://enroll?server=https://<master>/o/<slug>&…)>`: the slug travels **inside** the fragment's `server=` URL. Therefore:
+  - `InviteAppLink`, `FlashGroupInviteJoinMath.INVITE_URI_REGEX` and the manifest's exact `android:path` filters **do not change**. The master build sets `flashHubInviteLinkHost` (and `flashInviteLinkHost` for group links) to the master host.
+  - The **front door** serves `/invite/enroll`, `/invite/group`, `/invite/assets/*` and `/.well-known/assetlinks.json` by mounting the existing `inviteWebRoutes(route, fingerprints)` with `FLASH_INVITE_ANDROID_FINGERPRINTS` from the master config (§7.2). No new landing page.
+  - Test (client): `flash://enroll?server=https%3A%2F%2Fm.example%2Fo%2Facme&…` and its `https://m.example/invite/enroll#…` wrapper both parse to `serverUrl = https://m.example/o/acme`, on Android (`MainActivity`) and desktop (`DesktopShell` single-instance handoff, `FlashEnrollDialog`).
+  - Test (server): a tenant's `createInvite` output, opened through the front door, returns the landing page (200) and its fragment decodes to the tenant URL with the slug.
+  - No `pathPattern` or `flashMasterHost` property is added.
 
-  ```xml
-  <intent-filter android:autoVerify="true">
-      <action android:name="android.intent.action.VIEW" />
-      <category android:name="android.intent.category.DEFAULT" />
-      <category android:name="android.intent.category.BROWSABLE" />
-      <data android:scheme="https" />
-      <data android:host="${flashMasterHost}" />
-      <data android:pathPattern="/o/..*/invite/enroll" />
-      <data android:pathPattern="/o/..*/invite/group" />
-  </intent-filter>
-  ```
-
-  Add `flashMasterHost` to `app/build.gradle.kts` next to `flashHubInviteLinkHost`, with the same host regex, from Gradle property `flashMasterHost`. The default is the existing `flashHubInviteLinkHost`, so builds without a master stay valid. Check `pathPattern` behaviour against the current Android docs for `<data>` and record the URL and date in `docs/android-platform-notes.md` (owner rule §13).
-
-**Exit:** a standalone hub at `/` passes every test; a hub configured with `publicBasePath=/o/acme` behind a test proxy passes the M2 tests; `MTEN-01..03` are written.
+**Exit:** a standalone hub at `/` passes every test; a hub configured with `publicBasePath=/o/acme` behind a test proxy passes the M2 tests (including §6.1a); `MTEN-01..03` are written.
 
 ---
 
@@ -283,7 +312,7 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 
 | Package | Lines | Package | Lines |
 |---|---|---|---|
-| `admin` (+ `resources/admin-ui`) | 5 368 | `relay` | 1 996 |
+| `admin` (Kotlin only; `resources/admin-ui` adds about 10 848 lines of JS/HTML/CSS) | 5 368 | `relay` | 1 996 |
 | `directory` | 3 528 | `mailbox` | 1 299 |
 | `auth` | 3 227 | `files` | 1 267 |
 | `announcements` | 1 751 | `identity` | 1 201 |
@@ -295,7 +324,7 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 
 | Module | Contains | May depend on |
 |---|---|---|
-| `:server:foundation` | `config`, `observability`, `storage` (Postgres `ServerDatabase`, `Tx`, `Migrator`), `HubDataKey`, clock and limiter utilities, the error body (`respondError`/`respondJson`) | `:core:hub-protocol`, `:core:common`, libraries |
+| `:server:foundation` | `config`, `observability`, `storage` (Postgres `ServerDatabase`, `Tx`, `Migrator`), `HubDataKey`, `SecretBox`, clock and limiter utilities (`HubRateLimits`), the error body (`respondError`/`respondJson`), **and the shared contracts extracted in step M2b-0**: `HubPrincipalResolver` (today in `relay`), the `RevocationService` interface, the migration component registry (so `storage` no longer imports `mailbox.MailboxSchema`), `StaticAssets`, and the `MasterHooks` interface with its no-op implementation (§7.8) | `:core:hub-protocol`, `:core:common`, libraries |
 | `:server:identity` | `identity`, `auth` (enrolment, certificates, revocation, bearer/principal), `invites` | `foundation` |
 | `:server:directory` | `directory` | `foundation`, `identity` |
 | `:server:messaging` | `relay` (except the call files below), `mailbox` | `foundation`, `identity`, `directory` (through the interfaces the code uses today; M0 lists them), `calls` (only the `CallSignalPolicy` interface) |
@@ -314,10 +343,13 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 4. Everything a module does not export is `internal`. A cross-module call that needs a class to become `public` gets a narrow interface in the owning module instead. Widening a class to `public` only to compile is a banned shortcut (quality contract §5.7).
 5. The `:server` path keeps working as a build alias: `:server:runtime` produces the same fat jar under the same name, and the Docker image and compose files change only their build path.
 
+**The real import graph is cyclic today** (measured by the plan review, 2026-12-07, imports and fully-qualified names): config→auth; storage→auth, mailbox; auth→core, directory, identity, relay, storage (e.g. `ApiGate` imports `relay.HubPrincipalResolver`; `AuthRoutes` imports `directory.OrganizationDirectory` and `relay.RelayFrameRouter`); identity→auth, directory, relay, storage; directory→auth, identity, observability, relay, storage; relay→auth, directory, mailbox, observability; mailbox→auth, observability, storage; announcements/files→auth, relay, storage; observability→mailbox, relay; invites→admin (`StaticAssets`). So the split starts with **step M2b-0** (§6b.3): move the shared contracts into `foundation`, and break the remaining edges with narrow interfaces owned by the lower module (for example, `AuthRoutes` gets a `DirectoryLookup` interface implemented in `directory` and passed in by `runtime`), until every edge is allowed by this table.
+
 **If M0's package import graph shows a cycle the table above does not allow** (likely between `auth`, `directory` and `relay`): stop. Write the cycle and the proposed interface into the implementation log, amend this table in the same commit, and only then move code. Do not break a cycle by merging modules without writing it down.
 
 ### 6b.3 Steps
 
+0. **M2b-0: extract contracts.** Move the shared contracts listed in the `foundation` row into `:server:foundation` while still inside the single `:server` module (package moves only, one commit), then re-run the import graph and paste it. Only when every remaining edge is allowed by §6b.2 or has a written interface plan does step 2 start.
 1. M0 adds a fifth inventory: **the package import graph** (`grep -h "^import com.transfer.flash.server" ` per package, deduplicated), drawn as a table "package → packages it imports". This is the input to the table above.
 2. Create the modules with the existing convention plugins from `build-logic` (read how `:core:*` modules are declared; copy that pattern, do not invent a new one).
 3. Move packages one module at a time, bottom-up: foundation → identity → directory → calls → messaging/announcements/files → admin → runtime. For `calls`, the call-signal forwarding itself (frame decode, offline/revoked checks, queueing) **stays** in `messaging`'s `RelayFrameRouter`, because it rides the same socket as every other frame. Only the policy and bookkeeping move behind `CallSignalPolicy`. `RelayFrameRouterTest`'s call-signal tests must pass unchanged, and a new `CallSignalPolicyTest` covers the extracted logic (TTL of the active-call entry, hangup/reject/busy ending it, invite needing contact policy). **Commit after each module**, with `:server` tests green at every commit.
@@ -346,7 +378,9 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 |---|---|
 | `server master-init --data <dir>` | Creates `<dir>` (0700). Writes `master.kek` (32 random bytes, 0600), `master-listing.pk8` + `master-listing.pub` (P-256, the listing signing key). Prints the listing key's Base64 SPKI and SHA-256 fingerprint (for the app build, §11.1). Refuses if any of the files exist. |
 | `server master-admin-add --data <dir> --username <u>` | Interactive: asks for a password twice (min 12, max 128 chars). Creates a TOTP secret, prints the `otpauth://` URI and asks for one code to confirm. Stores the admin in `flash_master`. TOTP is **mandatory** (D-5). |
-| `server serve-master` | Runs the master (§7.2–§7.7) |
+| `server serve-master` | Runs the master (§7.2–§7.8) |
+| existing `serve`, `keytool`, `healthcheck`, `help` | Unchanged |
+| existing `admin-recovery` | Unchanged for standalone hubs. In master mode it is **not** offered for tenants (there is no per-tenant CLI): the master console's admin actions (§7.7) replace it. Master admins who lose their TOTP use `server master-admin-add --reset-totp --username <u>` (new flag, asks for the password, prints a new `otpauth://` URI, audited) |
 
 ### 7.2 Master configuration
 
@@ -354,14 +388,14 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 |---|---|---|
 | `FLASH_MASTER_DATA_DIR` | (required) | Holds `master.kek`, the listing key and `orgs/<org_id>/` tenant data dirs |
 | `FLASH_MASTER_PUBLIC_URL` | (required, https) | e.g. `https://flash.example` (OD-3; on the test server, the tunnel URL) |
-| `FLASH_MASTER_BIND` | `0.0.0.0:8443` | Public front door |
+| `FLASH_MASTER_BIND` | `127.0.0.1:8443` | Public front door. It speaks plain HTTP **only on loopback**, behind the TLS terminator (tunnel or Caddy). Binding a non-loopback address requires `FLASH_MASTER_TLS_CERT_FILE` + `FLASH_MASTER_TLS_KEY_FILE` (the front door then terminates TLS itself); startup refuses a non-loopback plain bind |
 | `FLASH_MASTER_ADMIN_BIND` | `127.0.0.1:8444` | Master console (loopback by default, like today's admin port) |
 | `FLASH_DB_URL` / `FLASH_DB_USER` / `FLASH_DB_PASSWORD_FILE` | (required) | Connection to `flash_master`. The role must have `CREATEDB` and `CREATEROLE` |
 | `FLASH_DB_ADMIN_URL` | derived (`flash_master` → `postgres`) | Maintenance database used for `CREATE DATABASE` |
 | `FLASH_TENANT_DB_HOST` | host of `FLASH_DB_URL` | Host tenants connect to |
-| `FLASH_TENANT_POOL_SIZE` | 3 | Hikari pool per tenant |
+| `FLASH_TENANT_POOL_SIZE` | 3 | Hikari **maximum** pool per tenant. `minimumIdle = 0`, `idleTimeout = 60 s`, `maxLifetime = 30 min`, so an idle tenant holds no connection. **Postgres `max_connections`** must be ≥ `orgs × FLASH_TENANT_POOL_SIZE + FLASH_DB_POOL_SIZE + 10`; the master logs the formula's value at start and warns when `SHOW max_connections` is lower. Above 30 organisations the runbook adds PgBouncer (transaction mode) and the plan's M8 load test decides |
 | `FLASH_TRUSTED_PROXIES` | empty | As today: the proxies in front of the master (tunnel or Caddy) |
-| `FLASH_MASTER_ASSETLINKS_FILE` | unset → 404 | A prepared `assetlinks.json` (release signing SHA-256; **never** commit it) |
+| `FLASH_INVITE_ANDROID_FINGERPRINTS` | unset → no `assetlinks.json` | Same variable and format as a standalone hub (`ServerConfig.inviteSigningFingerprints`): the release signing SHA-256 values. The front door mounts `inviteWebRoutes` with it (§6.2) |
 | STUN/TURN variables (existing names) | – | Applied to every tenant (stream C adds the Cloudflare ones) |
 
 ### 7.3 Master database `flash_master` (Postgres DDL, migration component `master` v1)
@@ -381,6 +415,8 @@ CREATE TABLE IF NOT EXISTS master_orgs (
   listing_allowed_by_master  BIGINT NOT NULL DEFAULT 0,  -- D-6 switch 1 (owner)
   listed_by_org              BIGINT NOT NULL DEFAULT 0,  -- D-6 switch 2 (tenant admin)
   max_devices                BIGINT NOT NULL DEFAULT 1000,
+  public_port                BIGINT NOT NULL UNIQUE,     -- 20000 + 2*org_id, loopback (§7.6)
+  admin_port                 BIGINT NOT NULL UNIQUE,     -- 20001 + 2*org_id, loopback
   created_at_ms              BIGINT NOT NULL,
   updated_at_ms              BIGINT NOT NULL,
   suspended_reason           TEXT,
@@ -420,7 +456,8 @@ CREATE TABLE IF NOT EXISTS master_mail_outbox (          -- §10.6: no email is 
   id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
   org_id BIGINT REFERENCES master_orgs(org_id),          -- null for master-admin mail
   to_address TEXT NOT NULL, template TEXT NOT NULL,      -- template id from §10.6.4
-  params_sealed BYTEA NOT NULL,                          -- template parameters incl. the link; AES-GCM(KEK), AAD "flash-master-mail-v1|" || id
+  mail_uuid TEXT NOT NULL UNIQUE,                        -- random UUID generated before INSERT (the AAD needs it)
+  params_sealed BYTEA NOT NULL,                          -- template parameters incl. the link; SecretBox(KEK).sealBytes, context "flash-master-mail-v1|" || mail_uuid
   status TEXT NOT NULL CHECK (status IN ('queued','sent','failed')),
   attempts BIGINT NOT NULL DEFAULT 0, next_attempt_at_ms BIGINT NOT NULL,
   last_error TEXT,                                       -- SMTP reply code + first 120 chars, never the body
@@ -442,7 +479,7 @@ The audit chain reuses the hashing of `AuditLogger`: read it and reuse the funct
 ### 7.4 Sealing
 
 - **`MasterKek`** loads `master.kek` (exactly 32 bytes, or startup refuses; permissions checked with `SecureFiles`).
-- **`seal(plain, aad)` / `open(sealed, aad)`:** AES-256-GCM with a 12-byte random nonce. Format: `version(1)=0x01 | nonce(12) | ciphertext+tag`. Reuse the existing AES-GCM helper if `HubDataKey` or `FO-15a` already has one (grep `AES/GCM` in `server/`). Do not write a second one.
+- **Reuse `SecretBox`** (`auth/SecretBox.kt`): `SecretBox.ofKey(kek).sealBytes(plain, context)` / `openBytes(sealed, context)`. It is AES-256-GCM with a 12-byte random nonce and `context` as AAD; the stored format is `nonce(12) ‖ ciphertext+tag` with **no version byte**. Every "AAD" in this plan is that `context` string. Do not write a second AES-GCM helper. Key rotation of the KEK (`kek_version`) means re-sealing every row with the new key in one transaction (a `server master-rotate-kek` command, M8 runbook, not built before M8).
 - **Golden-vector test** with a fixed key and nonce. Tampered AAD, nonce or tag → failure.
 
 ### 7.5 Creating an organisation (master console → `OrgProvisioner`)
@@ -455,13 +492,15 @@ Steps. Each step is idempotent and records `provisioning_step` when it completes
 |---|---|
 | `ROW` | Insert `master_orgs` (status `provisioning`, `db_name`, `db_role` and `data_dir` from the new `org_id`) |
 | `DIR` | Create `data_dir` (0700) |
-| `ROLE_DB` | Generate a 32-byte random DB password. `CREATE ROLE flash_org_<id> LOGIN PASSWORD '<pw>'` (password passed as a literal through the driver's escaping; never logged). `CREATE DATABASE flash_org_<id> OWNER flash_org_<id>`. `REVOKE CONNECT ON DATABASE flash_org_<id> FROM PUBLIC`. Seal and store the password |
-| `ROOT` | Generate a P-256 root key pair **in memory**. Seal the private key into `master_org_secrets`; store the public SPKI and `root_fingerprint`. The private key **never** touches disk |
-| `HUB_KEY` | Create the tenant's delegate key in `data_dir` with the same code the hub uses (`HubKeyStore.loadOrCreateDelegateKey`). Read back its public SPKI |
-| `DELEGATION` | Issue the delegation with the root over the hub public key: scopes `enrol:member,enrol:dept_admin,revoke:member` (the deploy doc's default; add `enrol:admin` only if the tenant console's invite role list needs it, and record it), `maxDevices = max_devices`, valid 90 days, serial 1. **Refactor** KeyTool's `issue-delegation` body into `DelegationIssuer.issue(rootPrivate, serverPublicSpki, scopes, maxDevices, validDays, serial, nowMs): ByteArray` used by both KeyTool and the master. KeyTool's output must stay byte-identical (golden test). Write `data_dir/delegation.cert` atomically (temp file, fsync, rename) |
-| `RUNTIME` | Build and start the tenant runtime (§7.6). This runs the tenant migrations on its Postgres database |
+| `ROLE_DB` | Generate a 32-byte random DB password. `CREATE ROLE flash_org_<id> LOGIN PASSWORD '<pw>'` (password passed as a literal through the driver's escaping; never logged). `GRANT flash_org_<id> TO <master role> WITH SET TRUE` (required since PostgreSQL 16 for `CREATE DATABASE … OWNER` by a non-superuser; on older majors use plain `GRANT`; the code reads `SHOW server_version_num` and picks). `CREATE DATABASE flash_org_<id> OWNER flash_org_<id>`. `REVOKE CONNECT ON DATABASE flash_org_<id> FROM PUBLIC`. Seal and store the password |
+| `ROOT` | Generate a P-256 root key pair **in memory** with the JCA (`KeyPairGenerator.getInstance("EC")`, `secp256r1`), the same curve `KeyTool init-root` uses; **not** `HubKeyStore`, which makes delegate keys. Seal the private key into `master_org_secrets`; store the public SPKI and `root_fingerprint`. The private key **never** touches disk |
+| `HUB_KEY` | Create the tenant's **delegate** (hub) key in `data_dir` with the same code the hub uses (`HubKeyStore.loadOrCreateDelegateKey`), **before** the runtime starts. Read back its public SPKI |
+| `DELEGATION` | Issue the delegation with the root over the hub public key: scopes `enrol:member,enrol:dept_admin,revoke:member` (the deploy doc's default; add `enrol:admin` only if the tenant console's invite role list needs it, and record it), `maxDevices = max_devices`, valid 90 days, serial 1. **Refactor** KeyTool's `issue-delegation` body into `DelegationIssuer.issue(rootPrivate, serverPublicSpki, scopes, maxDevices, validDays, serial, nowMs): ByteArray` used by both KeyTool and the master. KeyTool's behaviour must not change. The test cannot compare signatures (ECDSA uses a random k and `validFrom = now - 60 000`), so it compares the **canonical to-be-signed bytes** with an injected clock, and verifies the signature with the root public key, for both KeyTool and the master. Write `data_dir/delegation.cert` atomically (temp file, fsync, rename) |
+| `RUNTIME` | Build and start the tenant runtime (§7.6). This runs the tenant migrations on its Postgres database. The delegation file already exists, so the **first** delegation is active at this first start (a first delegation is not hot-loaded; only updates are) |
 | `ADMIN` | In the tenant, create the first admin with email = input, role `ORG_ADMIN` and no password yet, plus a one-time **setup link** valid 72 h (§10.2). Insert `master_console_logins`. Queue the `admin_welcome` email (§10.6) to that address. The link is **also** shown once to the operator, because SMTP may be misconfigured or the email may land in spam |
 | `ACTIVE` | `status = 'active'`, audit `org.create` |
+
+**Changing `max_devices`** (master console) is not a plain field edit: the device limit is inside the signed delegation. Saving issues a new delegation (serial + 1, same validity end, new `maxDevices`), writes it atomically, and the tenant hot-reloads it. The value must be ≤ `KeyTool.MAX_DEVICES` (100 000). Test: lowering below the current device count is refused with "{org} already has {n} devices."
 
 **Discard:** stop the runtime, then `DROP DATABASE`, `DROP ROLE`, delete `data_dir` and the rows. Allowed only while `status = 'provisioning'`.
 
@@ -471,7 +510,7 @@ Steps. Each step is idempotent and records `provisioning_step` when it completes
 
 **`TenantRuntimeManager`:**
 - **Start:** at master start it builds a `ServerConfig` for each `active` org:
-  - `dataDir = data_dir`, `host = "127.0.0.1"`, `port = 0`, `adminPort = 0` (ephemeral);
+  - `dataDir = data_dir`, `host = "127.0.0.1"`, **two fixed loopback ports per tenant** allocated by the master: `port = 20000 + 2·org_id`, `adminPort = 20001 + 2·org_id` (stored in `master_orgs.public_port`/`admin_port`, added to §7.3; refuse to start an org whose port is taken and show it in the console). Ephemeral port 0 is **not** used: `ServerConfig` requires `1..65535`, `TlsSupport.connectors` drops the admin connector when the ports are equal, and `AdminListenerPolicy` would then serve `/admin` on the public listener (§3a). Test: `/admin/...` sent to a tenant's **public** port answers 404;
   - `tlsMode = none`, `allowInsecure = true` (loopback only; the front door terminates TLS);
   - `externalUrl = "<FLASH_MASTER_PUBLIC_URL>/o/<slug>"`;
   - `publicBasePath = "/o/<slug>"`, `consoleBasePath = "/o/<slug>/console"`;
@@ -481,7 +520,7 @@ Steps. Each step is idempotent and records `provisioning_step` when it completes
   - TURN/STUN from the master config;
   - `consoleProfile = SIMPLE` and `masterHooks = <hooks>` (§8.3, §10).
 
-  Then it calls `HubServices.build(config, database = ServerDatabase(tenant url, role, password, FLASH_TENANT_POOL_SIZE))` and `start(wait = false)`, at most 4 starting in parallel. **If `port = 0` is not supported** by `FlashServerEngine`/`TlsSupport.connectors`, add it and expose `boundPort(): Int` and `boundAdminPort(): Int` from the engine's resolved connectors (Ktor `engine.resolvedConnectors()`), with a test.
+  Then it calls `HubServices.build(config, database = ServerDatabase(tenant url, role, password, FLASH_TENANT_POOL_SIZE), masterHooks = hooksFor(orgId), turnProvider = …)` and `start(wait = false)`, at most 4 starting in parallel. `HubServices.build` gains the two optional parameters `masterHooks: MasterHooks = MasterHooks.None` (§7.8) and `turnProvider: TurnCredentialProvider? = null` (Stream C §4.1); standalone callers pass neither. Add `masterOrgId: Long?` to `ServerConfig` (null standalone).
 - **Failure isolation:** a runtime that fails to start marks that org `degraded` in memory only. The front door answers `503 ERR_UNAVAILABLE` "This organisation is temporarily unavailable." for its slug; other orgs are unaffected. The master console shows the error and a **Restart** button.
 - **Suspend:** stop the runtime; the front door answers `403 ERR_FORBIDDEN` "This organisation is suspended." **Resume:** start it.
 - **Netty threads per tenant:** set small explicit sizes on the tenant's embedded server (connection group 1, worker group 2, call group 4). M8 measures 50 tenants.
@@ -501,15 +540,16 @@ Steps. Each step is idempotent and records `provisioning_step` when it completes
 | anything else | 404 with the standard error body |
 
 **Proxy rules (`TenantProxy`):**
-- **Client:** a Ktor client (CIO engine, already a dependency if the server uses `ktor-client`; otherwise the JDK `HttpClient`, with no new dependency).
+- **Client:** the JDK `java.net.http.HttpClient` (HTTP/1.1, `Redirect.NEVER`), and `java.net.http.WebSocket` for the upstream WebSocket. The server's main classpath has no other HTTP client (§3a); **no new dependency**.
 - **Method, body and headers:** copy the method, path remainder, query string and body. Stream the body with no buffering; the max request size is the tenant's largest accepted body (file chunk: read `HubContract` / `FileStore` limits).
 - **Hop-by-hop headers:** remove `Connection`, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding` and `Upgrade` in both directions.
 - **Forwarded headers:**
   - `X-Forwarded-For`: the client address as resolved by the master's own trusted-proxy logic (reuse the hub's resolver from REV-01; grep `trustedProxies`), **replacing** any incoming value. Never append untrusted chains.
-  - `X-Forwarded-Proto: https`.
+  - `X-Forwarded-Proto`: the **actual** inbound scheme as the front door sees it after its own trusted-proxy resolution (`https` behind the tunnel/Caddy, which send it; `https` when the front door terminates TLS). Never hard-coded.
   - `X-Forwarded-Host: <master host>`.
   - `X-Forwarded-Prefix: /o/<slug>` (informational; tenants must not trust it, §6.1).
 - **Timeouts:** connect 5 s; request 60 s; file routes 10 min (match the tenant's own timeouts).
+- **Management paths are not proxied.** `/o/{slug}/health/detail`, `/o/{slug}/metrics` and any route the tenant protects with `ManagementGuard` answer 404 at the front door (test each). The master's own `/health` checks tenants **in process** (`TenantRuntime.services.database.probe()` and the runtime state), never through HTTP; this also avoids `DefaultManagementGuard` refusing the front door's forwarded headers.
 - **Upstream failure:** `502 ERR_UNAVAILABLE` with the standard error body. Log the slug and correlation id, never the body.
 
 **WebSocket proxy:**
@@ -549,6 +589,41 @@ Steps. Each step is idempotent and records `provisioning_step` when it completes
   - **Audit:** a paged view of `master_audit`.
 - **Hardening:** all master console routes live on the admin bind only. Nothing of the master console is reachable through the front door (test: `GET <public>/master/...` → 404).
 
+### 7.8 The `MasterHooks` contract (tenant ↔ master, in process)
+
+Tenant runtimes run inside the master JVM, so the two sides talk through Kotlin interfaces, never HTTP. The interface lives in `:server:foundation` (M2b), the implementation in `:server:master`, and `MasterHooks.None` (every method refuses or returns empty) is what standalone hubs get. All calls are `suspend`, never hold a database transaction of the **other** side open, and are audited on the side that changes state.
+
+```kotlin
+interface MasterHooks {                     // tenant → master (implemented by :server:master)
+    val orgId: Long?                        // null in standalone
+    suspend fun listingState(): ListingState                 // (allowedByMaster, listedByOrg, active) for §8.3/§9.2 gating
+    suspend fun setListedByOrg(listed: Boolean)
+    suspend fun setDescription(text: String)                 // cleaned, 0..280
+    suspend fun setLogo(png: ByteArray, sha256: String)      // §10.7
+    suspend fun removeLogo()
+    suspend fun logo(): LogoBlob?                            // for GET /api/v1/hub/logo
+    suspend fun queueMail(to: String, template: String, params: Map<String, String>): Boolean   // false = mail disabled
+    suspend fun reserveConsoleEmail(email: String): ReserveResult   // OK | TAKEN; inserts into master_console_logins
+    suspend fun releaseConsoleEmail(email: String)
+    companion object { val None: MasterHooks }
+}
+interface TenantAdminPort {                 // master → tenant (implemented by :server:admin, registered per runtime)
+    suspend fun listAdmins(): List<AdminSummary>              // email, role, department, totpEnabled, lastLoginMs, locked
+    suspend fun createFirstAdmin(email: String): SetupLink
+    suspend fun createLink(email: String, purpose: LinkPurpose): SetupLink   // SETUP | RESET
+    suspend fun changeEmail(oldEmail: String, newEmail: String)             // also ends that admin's sessions
+    suspend fun removeTotp(email: String)
+    suspend fun unlock(email: String)
+}
+```
+
+**Source of truth for admin emails is the tenant database.** `master_console_logins` is an **index** used only by the `/console` page and for global uniqueness:
+- Before a tenant adds an admin or changes an email, it calls `reserveConsoleEmail(new)`; `TAKEN` → the tenant refuses with `admins_email_taken`. After its own transaction commits, it calls `releaseConsoleEmail(old)` where an address went away. If the tenant transaction fails after a reservation, it releases the reservation in a `finally`.
+- A master-initiated email change reserves first (master transaction, commit), then calls `TenantAdminPort.changeEmail`; on failure it releases the reservation and shows the error. There is **no** transaction spanning two databases.
+- **Reconcile job** (master start, then hourly): for each active org, `listAdmins()` and rewrite that org's rows in `master_console_logins` to match. This repairs anything a crash left behind. Test: kill the process between the two steps of each flow, restart, run reconcile, assert the index matches the tenant.
+
+**Module ownership after M2b:** org join requests → `:server:identity` (they mint invites); setup/reset/email-change links, admin management and logo upload routes → `:server:admin`; logo storage, listing, mail outbox → `:server:master`/`:server:mail`.
+
 **Exit (M3):**
 - master-init, admin-add and serve-master work;
 - two organisations are created and active on a Postgres test server, each enrolling a test device through the proxy (an end-to-end test using the existing client classes in a JVM test, as `server` tests do today);
@@ -574,7 +649,7 @@ Steps. Each step is idempotent and records `provisioning_step` when it completes
 @Serializable data class OrgListingPageDto(val entries: List<OrgListingEntryDto>, val nextCursor: String?)
 ```
 
-- **Canonical bytes:** domain tag `"flash-org-listing-v1"`, then the fields **in the order above** (without `signature`). Encode them with the **same length-prefixed canonical encoder that `OrgMemberStatement` uses** (`"flash-org-member-v1"`, `core/hub-protocol`, B1.1). Find it and reuse it. Do not invent a new encoding.
+- **Canonical bytes:** domain tag `"flash-org-listing-v1"`, then the fields **in the order above** (without `signature`). `AuthCanonicalWriter` has no nullable type, so the nullable `logoSha256` is written as `bool(present)` followed by `text(value)` only when present. Golden vectors cover both the null and the non-null case. Encode them with the **same length-prefixed canonical encoder that `OrgMemberStatement` uses** (`"flash-org-member-v1"`, `core/hub-protocol`, B1.1). Find it and reuse it. Do not invent a new encoding.
 - **Tests:**
   - a golden vector (fixed key, fixed entry → fixed bytes and a verifying signature);
   - every field mutated → the signature fails;
@@ -618,7 +693,7 @@ CREATE TABLE IF NOT EXISTS org_join_requests (
   request_id          TEXT   PRIMARY KEY,            -- 128-bit random, base64url, never reused
   device_id           TEXT   NOT NULL,
   subject_public_key  TEXT   NOT NULL,               -- Base64 SPKI (P-256), as EnrollRequest.subjectPublicKey
-  spki_sha256         TEXT   NOT NULL,               -- upper hex
+  spki_sha256         TEXT   NOT NULL,               -- FlashCrypto.sha256FingerprintHex(DER SPKI bytes): 64 upper hex, the same function as serverId
   display_name        TEXT   NOT NULL,               -- HubNames.clean, 1..HubContract.MAX_NAME_LENGTH
   note                TEXT   NOT NULL DEFAULT '',    -- cleaned, 0..200 chars
   status              TEXT   NOT NULL CHECK (status IN ('pending','accepted','rejected','cancelled','expired','enrolled')),
@@ -641,17 +716,20 @@ CREATE INDEX IF NOT EXISTS org_join_status ON org_join_requests(status, created_
 
 ### 9.2 Routes (tenant public port; reached as `/o/<slug>/api/v1/...`)
 
-All routes **exist only when** the runtime runs in master mode **and** the org is listed (both switches). Otherwise they answer 404 exactly like an unknown route.
+- **Master mode only:** in standalone the three routes do not exist (404 like an unknown route).
+- **Listing gates creation only:** `POST` answers 404 when the org is not listed (both switches, `MasterHooks.listingState()`). `GET` and `DELETE` keep working for an existing request id even after the org is unlisted, so an applicant who was already accepted can still collect the result.
+- **They are public routes:** add `PATH_ORG_JOIN_REQUESTS` and a prefix rule for `PATH_ORG_JOIN_REQUESTS/{id}` to `HubApiGate`'s public set (today an exact-match set, §3a); test that an un-enrolled caller reaches them and that every other `/api/v1/*` path still needs a device bearer.
+- **The poll token is not a bearer.** It travels in the header `X-Flash-Poll-Token: <token>`, never in `Authorization` (which the gate parses as a device token). Requests carrying an `Authorization` header on these routes are refused with 400.
 
 | Route | Request | Responses |
 |---|---|---|
 | `POST /api/v1/org-join-requests` | `OrgJoinRequestCreateDto(deviceId, subjectPublicKey, displayName, note, createdAtMs, proof)` | `201 OrgJoinRequestCreatedDto(requestId, pollToken, status="pending", expiresAtMs)`; `400 ERR_BAD_REQUEST` (validation, bad proof, \|now − createdAtMs\| > 5 min); `409 ERR_CONFLICT` "This device is already a member." (an active `hub_devices` row for `deviceId`); `429 ERR_RATE_LIMITED` |
-| `GET /api/v1/org-join-requests/{id}` | `Authorization: Bearer <pollToken>` | `200 OrgJoinRequestStatusDto(status, expiresAtMs, enrolToken?, rejectReason?)`. `enrolToken` is present only while `status = accepted`. `404` for an unknown id **or** a wrong token (same body and the same timing path) |
-| `DELETE /api/v1/org-join-requests/{id}` | `Authorization: Bearer <pollToken>` | `204` (pending → cancelled); `409` when not pending |
+| `GET /api/v1/org-join-requests/{id}` | header `X-Flash-Poll-Token` | `200 OrgJoinRequestStatusDto(status, expiresAtMs, enrolToken?, rejectReason?)`. `enrolToken` is present only while `status = accepted`. `404` for an unknown id **or** a wrong token (same body and the same timing path) |
+| `DELETE /api/v1/org-join-requests/{id}` | header `X-Flash-Poll-Token` | `204` (pending → cancelled); `409` when not pending |
 
 - **Proof:** `HubClientAuth.signOrgJoinProof(crypto, deviceId, spki, serverId, displayName, note, createdAtMs)` over `HubAuth.orgJoinProofBytes(...)`, with domain tag `"flash-org-join-v1"` and the same canonical encoder as §8.1. Mirror how `enrollProofBytes` and `signEnrollProof` are written, and put them beside them. Golden vector test.
 - **Idempotency:** a second create from the same `deviceId` with the same `spki` while one is pending returns the **same** `requestId` with a **new** `pollToken` (the old one stops working). A different `spki` while pending → `409 ERR_CONFLICT` "A request from this device is already waiting.".
-- **Limits** (add to `HubRateLimits`, defaults below, test hooks as today):
+- **Limits** (new named token buckets in `HubRateLimits`: `orgJoinCreateIp`, `orgJoinCreateDevice`, `orgJoinPoll`; defaults below, test hooks as today):
   - create: 5 per hour per `client_ip_hash`, 3 per day per `deviceId`;
   - status polls: 120 per hour per request;
   - pending cap per org: 500, after which `429` "This organisation has too many waiting requests. Try again later.".
@@ -662,7 +740,7 @@ All routes **exist only when** the runtime runs in master mode **and** the org i
 | Route | Notes |
 |---|---|
 | `GET /admin/api/v1/org-join-requests?status=pending&cursor=&limit=` | `ORG_ADMIN` only (department heads: 403). Fields: id, display name, note, device id (first 8 chars in the list, full in detail), created, expires |
-| `POST /admin/api/v1/org-join-requests/{id}/accept` | Body `{departmentId: String?}`. Role is always `member`. In one transaction: create an invite via `EnrollmentService.createInvite` with `InviteScope(department, role = member, expiry = now + 7 days, maxUses = 1, boundSpkiSha256 = spki_sha256, note = "Join request <id8>", createdBy = admin)`; seal its token into `invite_token_sealed`; set the status to accepted. Audit `orgjoin.accept`. `409` if not pending |
+| `POST /admin/api/v1/org-join-requests/{id}/accept` | Body `{departmentId: String?}`. Role is always `member`. In one transaction: create an invite via a new overload `IdentityStore.createInvite(conn, …)` that runs on the caller's connection (the existing one opens its own connection and cannot join; keep it as a wrapper over the new overload) with `InviteScope(department, role = member, expiry = now + 7 days, maxUses = 1, boundSpkiSha256 = spki_sha256, note = "Join request <id8>", createdBy = admin)`; seal its token into `invite_token_sealed`; set the status to accepted. Audit `orgjoin.accept`. `409` if not pending |
 | `POST /admin/api/v1/org-join-requests/{id}/reject` | Body `{reason: String?}` (0–200, cleaned). Audit `orgjoin.reject` |
 
 - **ConsoleScope:** add the policy rows (`ConsoleScope.kt:59-140`) and a test that `DEPT_HEAD` gets 403 on all three.
@@ -717,6 +795,53 @@ The owner chose the four removals (D-13, 2026-12-07: "remove ... the extra verif
 
 **SIMPLE is enforced server-side** (the routes refuse), never only by hiding UI. There is one test per table row, plus a test that every route `StepUpActions.ALL` guards works in SIMPLE with no step-up, **and** still demands step-up in FULL (mutation-checked both ways).
 
+### 10.1a Admin identity in SIMPLE (DDL and rules)
+
+`admin_users.username` stays the primary key and the TOTP seal context (`"admin_users.totp_secret:$username"`), so it must never change. In SIMPLE:
+- **username** = an immutable generated id `adm_` + 16 lower-case base32 characters (matches the existing username regex), created with the admin and shown nowhere.
+- **email** = the login id, a new column (migration `admin` v next):
+  ```sql
+  ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS email TEXT;            -- lower-case, ≤ 254
+  CREATE UNIQUE INDEX IF NOT EXISTS admin_users_email ON admin_users(email) WHERE email IS NOT NULL;
+  ALTER TABLE admin_users ALTER COLUMN totp_secret DROP NOT NULL;
+  ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_enabled BIGINT NOT NULL DEFAULT 1;  -- FULL rows keep 1
+  ```
+  Email validation: one `@`, a non-empty local part, a domain with a dot, ≤ 254 characters, lower-cased, no whitespace or control characters. It is **not** the username regex.
+- **Display name** (admins, organisation names): cleaned with the existing `HubNames.clean` first, then 1–64 characters after cleaning; otherwise `name_invalid`. The same rule on the master console and the tenant console.
+- **No password yet** (an admin created by a setup link): `password_hash = '!'`, a value no hash ever equals; login with it always fails.
+- **TOTP off:** `totp_secret = NULL`, `totp_enabled = 0`. `AdminUser.totpSecret` becomes nullable; FULL code asserts it is non-null and refuses to start if a FULL row has none.
+
+**SIMPLE admin routes** (admin port; each gets an `AdminRoutePolicies` entry, or `ConsoleScopeTest.everyAdminRouteHasADeclaredPolicy` fails):
+
+| Route | Who | Notes |
+|---|---|---|
+| `POST /admin/api/v1/password/forgot`, `/password/reset`, `/email/confirm` | public | §10.6.3 |
+| `POST /admin/api/v1/setup/complete-link` | public (token) | sets the first password from a setup link |
+| `GET /admin/api/v1/admins` | ORG_ADMIN | list |
+| `POST /admin/api/v1/admins` | ORG_ADMIN | add: `{email, role, departmentId?}` → `admin_invite` |
+| `DELETE /admin/api/v1/admins/{username}` | ORG_ADMIN | refuses the last ORG_ADMIN (`admins_last_owner`) and self-removal |
+| `POST /admin/api/v1/account/password` | self | `{current, new}` |
+| `POST /admin/api/v1/account/email` | self | `{newEmail}` → `email_change_confirm` |
+| `POST /admin/api/v1/account/totp/enable`, `/totp/confirm`, `/totp/disable` | self | disable asks for a current code |
+| `PUT /admin/api/v1/org/logo`, `DELETE /admin/api/v1/org/logo` | ORG_ADMIN | §10.7 |
+| `PUT /admin/api/v1/org/listing`, `PUT /admin/api/v1/org/description` | ORG_ADMIN | §8.3, through `MasterHooks` |
+
+**Per-route behaviour of today's step-up-guarded routes** (`StepUpActions`):
+
+| Action | Route(s) today | FULL | SIMPLE |
+|---|---|---|---|
+| `device.revoke`, `device.unrevoke`, `device.move`, `device.replace` | `/devices/{id}/revoke`, `/unrevoke`, `PUT /devices/{id}`, `/devices/{id}/replace` | step-up | allowed with session + CSRF, audited |
+| `admin.create` (invite with a non-member role) | `POST /invites` | step-up (+ approver) | allowed, audited |
+| `admin.disable` | admin disable route | step-up | replaced by `DELETE /admins/{username}` |
+| `settings.change` | `PUT /settings/{key}` | step-up | allowed, audited |
+| `delegation.install`, `delegation.reload` | `/delegation/install`, `/delegation/reload` | step-up | **404** (the master manages delegations) |
+| `revocation.install`, revoke by serial | `/revocations/install`, `/revocations/serial` | step-up | **404** (revoke by device instead) |
+| `recovery.regenerate` | recovery routes | step-up | **404** |
+| `admin.signer.replace`, `approver.change` | signer/approver routes, `/api/v1/approvals` | step-up / phone | **404** |
+| step-up itself | `/admin/api/v1/stepup/*` | used | **404** |
+
+Tests: for every row, one FULL test (unchanged behaviour) and one SIMPLE test (the SIMPLE column), plus a mutation check each way.
+
 **How removal is done:** branch on `config.consoleProfile` at the route and service level. Do not delete `StepUpAuth`, `ApprovalRoutes` or `ConsoleKeys`, because FULL still uses them. In SIMPLE the console JS must not load or reference their views: the server tells the page its profile in `<html data-profile="simple">`, next to `data-base`. A Node test renders each view list per profile.
 
 ### 10.2 Setup and reset links
@@ -740,7 +865,7 @@ The owner chose the four removals (D-13, 2026-12-07: "remove ... the extra verif
 
   Steps 2–3 can be done later in Settings. An added admin sees steps 1, 3 and 4 only. Using the link consumes it at step 1. Steps 2–3 need the session that step 1 created.
 - **Reset page:** new password (twice). It **never** removes TOTP: an attacker who reads the email inbox must not also get past the authenticator. Only the master operator removes an authenticator (§7.7). On success, every session of that admin is ended and a `password_changed` email is sent.
-- **Email-change confirmation page:** "Confirm <new email>" → the login email changes and `email_changed_old` goes to the old address.
+- **Email-change confirmation page:** "Confirm <new email>" → the login email changes, **every session of that admin is ended** (they sign in again with the new email), and `email_changed_old` goes to the old address.
 
 ### 10.3 Master `/console` entry page (front door)
 
@@ -806,8 +931,6 @@ The owner chose the four removals (D-13, 2026-12-07: "remove ... the extra verif
 | `settings_listing_label` | Show {org} in the Flash organisation list |
 | `settings_listing_help` | People can find {org} in the Flash app and ask to join. You accept or reject each request. |
 | `listing_blocked_by_master` | Listing is turned off for {org} by the Flash operator. |
-| `stepup_title` | Confirm it's you |
-| `stepup_body` | Enter your password to continue. |
 | `advanced_menu` | Advanced |
 | `login_forgot` | Forgot password? |
 | `forgot_title` | Reset your password |
@@ -833,6 +956,27 @@ The owner chose the four removals (D-13, 2026-12-07: "remove ... the extra verif
 | `logo_too_large_pixels` | This image is larger than 4096 × 4096 pixels. |
 | `logo_unreadable` | We couldn't read this image. Try saving it again as PNG. |
 | `mail_unavailable` | Email isn't set up on this server. Ask your Flash contact for a link. |
+
+### 10.5a Master console strings (exact)
+
+| Id | Text |
+|---|---|
+| `m_login_title` | Flash master console |
+| `m_login_code` | Authenticator code (required) |
+| `m_orgs_title` | Organisations |
+| `m_orgs_new` | New organisation |
+| `m_org_created` | {org} is ready. Send this link to its admin. It works once, for 72 hours: |
+| `m_org_retry` | Setting up {org} stopped at "{step}". Retry or discard it. |
+| `m_org_suspend_confirm` | Suspend {org}? Its people can't message through the hub until you resume it. |
+| `m_org_listing` | Allow {org} in the organisation list |
+| `m_org_degraded` | {org} isn't running: {error} |
+| `m_admins_reset` | Send password reset email |
+| `m_admins_change_email` | Change email |
+| `m_admins_remove_totp` | Remove authenticator |
+| `m_mail_off` | Email isn't set up. Links are shown here instead. |
+| `m_mail_test_sent` | Test email sent to {email}. |
+| `m_max_devices_low` | {org} already has {n} devices. |
+| `admins_email_taken` | That email already has a console account in Flash. |
 
 ### 10.6 Email (password reset, admin invites, email change) — D-14
 
@@ -885,7 +1029,7 @@ The owner: *"when an organization forget password i should be able to send forgo
 
 - **Route:** `POST /admin/api/v1/password/forgot` (tenant admin port; it needs no session) with body `{email}`.
 - **Response:** always `202` with the same body, and constant work on both paths. When the account exists, create a `reset` link and queue `password_reset`; when it does not, do the same hashing work on a dummy token.
-- **Rate limits:** 3 per hour per email (counted on the lower-cased address, also for unknown addresses) and 10 per hour per IP. Over the limit, still answer `202` but do not send, and log `mail.forgot limited`.
+- **Rate limits:** new buckets `consoleForgotEmail` (3 per hour per email, counted on the lower-cased address, also for unknown addresses) and `consoleForgotIp` (10 per hour per IP). Over the limit, still answer `202` but do not send, and log `mail.forgot limited`.
 - **Routes:** `POST /admin/api/v1/password/reset` `{token, newPassword}` and `POST /admin/api/v1/email/confirm` `{token}`. Both are one-time and constant-time on token comparison.
 - **Docs:** add every new route to `docs/protocol-routes.txt` (admin section) and `docs/security.md` (email-based reset: a mailbox compromise gives the password but not the authenticator; residual risk is accounts without TOTP).
 
@@ -1073,6 +1217,7 @@ The Android App Links verification check is `adb shell pm get-app-links com.tran
 - **Custodial roots (P-2):** the master operator and anyone holding `master.kek` plus a database dump can act as any organisation. State it plainly. A self-hosted hub keeps the offline-root model.
 - **Listing signatures (P-7):** they stop a compromised proxy or CDN from swapping an organisation's root during join. TLS alone would not.
 - **Join request spam:** the limits in §9.2, and the request reveals only the device id, name and note to the organisation's admin.
+- **One browser origin for every tenant console (§6.1a):** cookies are path-scoped and CSRF tokens are per session, but a script running on one tenant's console page (an XSS bug) could call another tenant's console API with that browser's cookie for it. Mitigations: the console's existing CSP and no `innerHTML`; residual risk recorded. If a future review needs hard isolation, move consoles to per-organisation subdomains (an ADR-395 amendment).
 - **Console exposure:** tenant consoles are now internet-reachable (SIMPLE profile), and the owner removed the phone proof, the approver phone, mandatory TOTP and recovery codes for them (D-13). The mitigations left are lockout, optional TOTP, `SameSite=Strict`, CSRF, session timeouts and the rate limits on `/console` and forgot-password. **Residual risk, stated plainly:** anyone who learns an admin's password (or controls their mailbox, and the account has no TOTP) can invite admins, revoke devices and change settings with no second check. That is the owner's explicit trade-off (D-5, D-13). Self-hosted FULL hubs keep the strict console.
 - **Email reset:** a reset link proves control of the mailbox only. It never removes TOTP. A changed password or email always notifies the old address.
 - **Logo upload:** untrusted images are decoded on the server. Dimensions are checked before decoding, decodes are limited to 2 at a time, and the output is re-encoded with all metadata dropped.
@@ -1081,3 +1226,6 @@ The Android App Links verification check is `adb shell pm get-app-links com.tran
 ## 15. Implementation log
 
 (Empty. Each phase writes its explain-back here before code and its report after.)
+
+### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
+Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

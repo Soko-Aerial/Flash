@@ -26,7 +26,7 @@
 | Fact | Where |
 |---|---|
 | Calls use native WebRTC through the vendored `webrtc-kmp` fork (ADR-103). The Android backend is `io.github.webrtc-sdk:android:125.6422.05`. | `third_party/webrtc-kmp/gradle/libs.versions.toml`, `third_party/webrtc-kmp/MODIFICATIONS.md` |
-| There is one process-wide `PeerConnectionFactory`, built once by `FlashWebRtcEngine.configureOnce`. That function calls `WebRtc.configure(peerConnectionFactoryBuilder = WebRtc.createPeerConnectionFactoryBuilder().setAudioDeviceModule(adm))`. | `core/calling/src/androidMain/kotlin/com/transfer/flash/core/calling/FlashWebRtcEngine.kt:122-126` |
+| There is one process-wide `PeerConnectionFactory`, built once by `FlashWebRtcEngine.configureOnce`. That function calls `WebRtc.configure(peerConnectionFactoryBuilder = WebRtc.createPeerConnectionFactoryBuilder().setAudioDeviceModule(adm))`. | `core/calling/src/androidMain/kotlin/com/transfer/flash/core/calling/FlashWebRtcEngine.kt:128-131` (re-read on the day; it was 122-126 in an earlier draft) |
 | `createPeerConnectionFactoryBuilder` sets `DefaultVideoEncoderFactory(rootEglBase.eglBaseContext, enableIntelVp8Encoder = true, enableH264HighProfile = true)`. `WebRtc.rootEglBase` is a public lazy property. | `third_party/webrtc-kmp/webrtc-kmp/src/androidMain/kotlin/com/shepeliev/webrtckmp/WebRtc.kt:23-24,58-74` |
 | `DefaultVideoEncoderFactory.createEncoder` returns `VideoEncoderFallback(software, hardware)` when both exist. `VideoEncoderFallback` extends `WrappedNativeVideoEncoder`, whose `encode()` is final and native. **So the default factory's output cannot be wrapped from Kotlin.** The shared encoder must take its inner encoder from `org.webrtc.HardwareVideoEncoderFactory` directly. | `javap` of `android-125.6422.05.aar` `classes.jar` |
 | `HardwareVideoEncoder` keeps a private `ThreadUtils.ThreadChecker encodeThreadChecker`. Every call (`initEncode`, `encode`, `setRates`, `release`) must come from **one thread**. Several legs call from different threads, so a shared inner encoder needs its own thread. | `javap -p org.webrtc.HardwareVideoEncoder` |
@@ -34,7 +34,7 @@
 | A leg sends video only while that peer asks for it (ADR-049). A sender that is not watched does not encode. | `docs/decisions.md` ADR-049 |
 | Send and receive caps by tier and Wi-Fi band: LOW 1/1, MEDIUM 2/2, HIGH send 3/4/5 (2.4 GHz / unknown / 5–6 GHz or Ethernet). Send height is 540p on HIGH and 360p otherwise. A struggling device asks for 360p. | `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/GroupVideoRouter.kt:52-97` |
 | Per-leg sender tuning goes through `VideoSendTuning` (`maxBitrateBps`, `scaleResolutionDownBy`, `maintainFramerate`, `maintainResolution`, ...). The Android actual reaches `org.webrtc.RtpParameters` and can set `degradationPreference`. | `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/RtpSenderTuning.kt:38-48`, `core/calling/src/androidMain/kotlin/com/transfer/flash/core/calling/RtpSenderTuning.android.kt` |
-| `CallQualityGovernor` is per leg and can halve resolution on one leg (rung `REDUCED_RESOLUTION`). `CallLoadGovernor` (CPU/heat) is **1:1 only**. | `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/CallQualityGovernor.kt`, `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/CallLoadGovernor.kt`, `FlashCallSession.kt:323` |
+| `CallQualityGovernor` is per leg and can halve resolution on one leg (rung `REDUCED_RESOLUTION`). `CallLoadGovernor` (CPU/heat) is **1:1 only** (`FlashCallSession.kt:323`); nothing in this plan wires it into group calls, and no step may claim it does. `GroupVideoRouter` has an `ULTRA_LOW` tier besides LOW/MEDIUM/HIGH; read all tiers before E4. | `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/CallQualityGovernor.kt`, `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/CallLoadGovernor.kt`, `FlashCallSession.kt:323` |
 | Nothing call-side is device-measured. `PERF-C01..C03` and `CALLHW-01..06` are all TODO. | `docs/testing/TEST-BACKLOG.md` |
 
 **Where the reference spec does not apply:** spec §4 "P0 — Mesh send optimization" says that sharing a raw track still leaves separate encoders, and that an encoded-frame adapter should be built only if profiling justifies it. That is exactly this plan. E0 is the profiling, and E3 is the gate. Spec §4 "custom MediaCodec transport" does not apply, because we use native WebRTC. Spec §9 (RealtimeKit, MCU) is out of scope.
@@ -87,6 +87,7 @@ internal class FlashSharedVideoEncoderFactory(
   1. If `enabled` (a `@Volatile var`, §4.8) is false, return `passThrough.createEncoder(info)`. This is exactly today's behaviour.
   2. If `hardware.getSupportedCodecs()` has no codec equal to `info` by name **and** params, return `passThrough.createEncoder(info)`.
   3. Otherwise return `VideoEncoderFallback(software.createEncoder(info) ?: return passThrough.createEncoder(info), SharedLegEncoder(info, registry, hardware, ...))`. The `VideoEncoderFallback` wrapper keeps libwebrtc's automatic software fallback: if the leg returns `FALLBACK_SOFTWARE` or fails `initEncode`, libwebrtc switches that leg to libvpx/OpenH264, as it does today.
+- **Only group calls share.** The factory is process-wide, so it also creates the encoder for 1:1 calls. `FlashSharedEncodingControl` has `var groupCallActive: Boolean`, set to true by `FlashGroupCallSession` when it starts and false when it ends (in a `finally`). When it is false, step 1 behaves as if `enabled` were false and returns the pass-through encoder. 1:1 calls therefore keep libwebrtc's quality scaler (`getScalingSettings` from the real encoder) exactly as today. Test E2-15: with `groupCallActive = false` the created encoder is the pass-through class.
 - `registry` is a factory-owned `SharedEncoderRegistry` (a map `SharedEncoderKey -> SharedEncoderGroup`, guarded by `synchronized(registry)`).
 
 **Install it** in `FlashWebRtcEngine.configureOnce`, as the builder's last call before `WebRtc.configure`:
@@ -134,11 +135,30 @@ Group callback `onEncodedFrame(image, info)` on the inner output thread:
    - asks the policy, for each waiter, whether to deliver (rule S: a suppressed leg receives only a KEY, which also un-suppresses it).
 4. Outside the lock, for each delivery:
    - it calls `frame.retain()`;
-   - it builds `EncodedImage.builder().setBuffer(frame.bytes.duplicate(), { frame.release() }).setEncodedWidth(..).setEncodedHeight(..).setCaptureTimeNs(ts).setCaptureTimeMs(TimeUnit.NANOSECONDS.toMillis(ts)).setFrameType(type).setRotation(rotation).setQp(qp).createEncodedImage()`;
+   - **Never call `setCaptureTimeMs`.** In AAR 125.6422.05, `EncodedImage.Builder.setCaptureTimeMs(ms)` writes `captureTimeNs = MILLISECONDS.toNanos(ms)` (verified with `javap -c`, plan review 2026-12-07), the **same field** as `setCaptureTimeNs`. Calling it after `setCaptureTimeNs` truncates the timestamp, the native encoder wrapper then finds no matching input frame, and every frame is dropped (no video). Test E2-12 asserts `copy.captureTimeNs == original.captureTimeNs` to the nanosecond;
+   - it builds `EncodedImage.builder().setBuffer(frame.bytes.duplicate(), { frame.release() }).setEncodedWidth(..).setEncodedHeight(..).setCaptureTimeNs(ts).setFrameType(type).setRotation(rotation).setQp(qp).createEncodedImage()`;
    - it calls `leg.callback.onEncodedFrame(img, VideoEncoder.CodecSpecificInfo())`;
    - then `img.release()` (the same pattern `HardwareVideoEncoder` uses: the consumer retains if it needs the buffer longer).
 
 **Why `captureTimeNs` must equal the leg's submitted timestamp:** the native `VideoEncoderWrapper` matches each output to the input it remembered for that leg. An output without a matching input is dropped, and stale inputs are discarded when a later output arrives. E2 must confirm this on a device by reading the probe counters: if the leg's `framesSent` (stats) is far below the group's deliveries, timestamps are being remapped. **In that case stop and record it as an ERROR. Do not work around it.**
+
+### 4.4a Frames that never come back (in-flight expiry)
+
+`HardwareVideoEncoder.encode` can return `NO_OUTPUT` (its queue is at `MAX_ENCODER_Q_SIZE`) and MediaCodec can drop a frame without ever producing output. Without a rule, `in-flight`/`waiters` entries would leak and the legs waiting on them would be counted as misses until they detach.
+
+- **`NO_OUTPUT` from the inner `encode`:** remove `ts` from in-flight at once, and return `NO_OUTPUT` to **every** leg in `waiters[ts]` the next time each of them calls `encode`. This is **not a miss** (the encoder dropped the frame for everyone, which libwebrtc already handles).
+- **Silent drop:** when an encoded frame with timestamp `T` arrives, every in-flight `ts < T` is expired: removed from in-flight, its waiters released with no frame, **not** counted as a miss. In addition, an in-flight entry older than `IN_FLIGHT_MAX_AGE_MS = 1000` (by the group clock) is expired by the next `encode` on any leg.
+- **Detach:** removing a leg (§4.6) also removes it from **every** `waiters[ts]` set and from the cache's delivery bookkeeping, under the group lock.
+- Tests: E1 policy tests 20-22 (expire older ts on newer output; age expiry at 1000 ms and not at 999 ms; detach clears all waiter sets) and E2 host test 13 (fake encoder returns `NO_OUTPUT` for 1 of every 10 frames for 300 frames: no leg detaches, no reference leaks).
+
+### 4.4b A paused leg is a leave, not a miss
+
+Group video already turns a leg's camera sender off and on (`VideoSendTuning.active`, `RtpSenderTuning.kt:38-48`; ADR-049 watch toggles). A paused leg stops calling `encode`, which would otherwise look like a run of misses.
+
+- When the session applies `active = false` to a sender whose encoder is a `SharedLegEncoder`, the leg **leaves** its group (same bookkeeping as release, without releasing the leg's own state). It does not count misses while away.
+- When it applies `active = true`, the leg **joins** again as a joiner: suppressed until the next frame, which is a forced KEY (rule J). Probe `event=key reason=join`.
+- `FlashSharedEncodingControl` gets `fun onSenderActive(senderId: String, active: Boolean)`; the group session calls it at both `applyVideoTuning` call sites (`FlashGroupCallSession.kt` about lines 2558 and 3125; re-read on the day).
+- Tests: E1 policy test 23 (leave then join: no miss counted, next frame KEY) and E2 host test 14.
 
 ### 4.5 `SharedEncoderPolicy` (pure, commonMain)
 
@@ -192,15 +212,16 @@ The leg's own thread handles a detach, inside its next `encode`, `setRates` or `
   - Android actual: when it is true, set `parameters.degradationPreference = RtpParameters.DegradationPreference.DISABLED`. This takes precedence over `maintainFramerate` and `maintainResolution`.
   - JVM actual: log once, as the existing knobs do. The desktop has no shared encoder anyway.
 - Set it from the group session where camera sender tuning is built. Find the call sites of `applyVideoTuning` in `FlashGroupCallSession.kt` and record them in the explain-back.
-- `SharedLegEncoder.getScalingSettings()` returns `VideoEncoder.ScalingSettings.OFF`, so libwebrtc's quality scaler does not resize one leg.
+- `SharedLegEncoder.getScalingSettings()` returns `VideoEncoder.ScalingSettings.OFF`, so libwebrtc's quality scaler does not resize one leg. (Only group-call legs get a `SharedLegEncoder`, §4.2.)
+- **Methods `SharedLegEncoder` must implement** (checked against `org.webrtc.VideoEncoder` in AAR 125.6422.05): `initEncode`, `release`, `encode`, `setRateAllocation(BitrateAllocation, Int)` (the group target uses `BitrateAllocation.getSum()`), `setRates` (default calls `setRateAllocation`; override it so `RateControlParameters` fps is kept), `getScalingSettings` (OFF), `getImplementationName` (`"FlashShared(" + inner name + ")"`), `getEncoderInfo` (forward the inner hardware encoder's value: `HardwareVideoEncoder` returns `EncoderInfo(2, false)`, alignment 2, and the interface default of 1 would be wrong), `getResolutionBitrateLimits` (forward the inner value), `isHardwareEncoder` (true), `createNative` (not overridden: it is a Java encoder). `VideoEncoderFallback` extends `WrappedNativeVideoEncoder` with final methods, so wrapping it as in §4.2 is fine.
 - **Resolution changes stay with our governors.** `CallQualityGovernor` (per leg, `scaleResolutionDownBy`) and the receiver's requested height (`GroupVideoRouter`) still apply. A leg that changes size re-initialises its encoder and moves to the group for its new key (rule 1). **That split is intended:** a struggling receiver gets its own smaller encode, and everyone else keeps sharing.
 - **Screen share** (ADR-102) is a separate track and size, so it forms its own group. No special code is needed, but E4 verifies it.
 
 ### 4.8 Flag and settings
 
-- **Android setting:** `FlashSettingsDataStore` key `shared_video_encoding` (Boolean). It is **false** in E2 and E3 and becomes **true** in E4 (an explicit stored value still wins, as with `groupSwarmEnabled`). Find `groupSwarmEnabled` in `FlashSettingsDataStore` and copy its pattern, including the test in `FlashSettingsDataStoreTest`.
+- **Android setting:** `FlashSettingsDataStore` (`core/persistence/src/androidMain/.../settings/FlashSettingsDataStore.kt`, test in `core/persistence/src/androidHostTest/`) key `shared_video_encoding` (Boolean). It is **false** in E2 and E3 and becomes **true** in E4 (an explicit stored value still wins, as with `groupSwarmEnabled`). Find `groupSwarmEnabled` in `FlashSettingsDataStore` and copy its pattern, including the test in `FlashSettingsDataStoreTest`.
 - **Host wiring:** `DiscoveryEngineHolder` collects the setting and sets `FlashWebRtcEngine.sharedEncoding?.enabled`. A change affects encoders created **after** it, so a call in progress keeps its current mode.
-- **UI:** Settings → the calls section (find where "Prioritise voice" lives, `FlashSettingsScreen.kt`, and add the row next to it). Android only: the desktop host passes `null` to hide the row (`FlashSettingsModel` gets `sharedVideoEncodingAvailable: Boolean`).
+- **UI:** Settings → the calls section (find where "Prioritise voice" lives, `FlashSettingsScreen.kt`, and add the row next to it). Android only: `FlashSettingsModel` gets `sharedVideoEncodingAvailable: Boolean` (default false); Android sets it true, the desktop leaves it false, and the row is hidden when it is false.
 
 | String id | Text |
 |---|---|
@@ -216,6 +237,9 @@ call.sharedenc event=group.open group=g1 codec=H264 size=960x540 fps=24
 call.sharedenc event=leg.join group=g1 leg=l2 legs=2
 call.sharedenc event=leg.miss group=g1 leg=l2 misses=1
 call.sharedenc event=leg.detach group=g1 leg=l2 reason=MISS|WEAK|SIMULCAST|INIT
+call.sharedenc event=key group=g1 reason=join|miss|request|first
+call.sharedenc event=leg.pause group=g1 leg=l2
+call.sharedenc event=frame.drop group=g1 reason=no_output|expired|age
 call.sharedenc event=group.close group=g1 encodes=… deliveries=…
 call.sharedenc event=stats group=g1 legs=3 encodes=720 deliveries=2160 keys=4 forcedKeys=1 misses=0 detached=0 copyKiB=8810 cacheHits=1440
 ```
@@ -356,3 +380,6 @@ Only after E3 passes:
 ## 11. Implementation log
 
 (Empty. Each phase writes its explain-back here before code and its report after, per the quality contract §2 and §7.)
+
+### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
+Fixed: setCaptureTimeMs overwrite (§4.4), in-flight expiry and NO_OUTPUT (§4.4a), paused legs (§4.4b), sharing limited to group calls so 1:1 keeps the quality scaler (§4.2), the full method list (§4.7), probe vocabulary incl. `event=key reason=join` (§4.9), FlashWebRtcEngine line numbers, settings file location, CallLoadGovernor scope, both applyVideoTuning call sites.
