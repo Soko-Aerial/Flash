@@ -59,6 +59,10 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_CONNECT"
         tools:targetApi="s" />
+    <!-- Opening a received .apk hands it to the system installer (ACTION_VIEW). Since Android 8 the
+         installer refuses a source app that does not declare this; the user still has to allow
+         "Install unknown apps" for Flash, and the installer asks for that itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Tier 2 Transsion Hiber keep-alive overlay window (HIB-17). -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-feature

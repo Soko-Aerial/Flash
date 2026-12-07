@@ -2406,6 +2406,9 @@ private fun FlashShell(
             onDeleteMessageForEveryone = chatRepository::deleteMessageForEveryone,
             onOpenAttachment = { path, mime, _ -> openAttachment(toastContext, path, mime) },
             onSaveImage = { uri, mime -> saveMediaToGallery(toastContext, uri, mime) },
+            onSaveFile = { path, mime, name ->
+                scope.launch { saveFileToDownloads(toastContext, path, mime, name) }
+            },
             onShareImage = { uri, mime -> shareImageUri(toastContext, uri, mime) },
             onVoiceRecordingStarting = DiscoveryEngineHolder::beginVoiceNote,
             onVoiceRecordingStopped = DiscoveryEngineHolder::endVoiceNote,
@@ -5860,6 +5863,84 @@ private fun saveMediaToGallery(
         context,
         if (ok) successLabel else failureLabel,
         Toast.LENGTH_SHORT,
+    ).show()
+}
+
+/**
+ * Copies a received file of any type to the shared Downloads folder (`Download/Flash`), keeping its
+ * own name. Received files live in Flash's app-specific folder, which the phone's file manager cannot
+ * open on Android 11+, so before this a document or an APK could be opened only from the chat.
+ *
+ * API 29+ inserts into `MediaStore.Downloads`, which needs no storage permission. Older Android has
+ * no Downloads collection and writing the public folder would need WRITE_EXTERNAL_STORAGE, which
+ * Flash does not hold, so there the system share sheet is offered instead (any file manager can
+ * take the file from it). The copy runs on [Dispatchers.IO]; the toast is shown on the caller's
+ * thread.
+ */
+private suspend fun saveFileToDownloads(
+    context: android.content.Context,
+    path: String,
+    mimeType: String,
+    fileName: String,
+) {
+    val source = resolveShareableUri(context, path)
+    if (source == null) {
+        Toast.makeText(context, "File not available yet", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val mime = mimeType.takeIf { it.isNotBlank() && it != "*/*" && it != "application/octet-stream" }
+        ?: guessMimeType(fileName, path, context).takeIf { it.isNotBlank() && it != "*/*" }
+        ?: "application/octet-stream"
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+        shareImageUri(context, path, mime)
+        return
+    }
+    val name = fileName.ifBlank { "flash_${System.currentTimeMillis()}" }
+    val saved = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(
+                android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                "${android.os.Environment.DIRECTORY_DOWNLOADS}/Flash",
+            )
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val target = runCatching {
+            resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull() ?: return@withContext null
+        val copied = runCatching {
+            resolver.openInputStream(source).use { input ->
+                requireNotNull(input) { "no input stream" }
+                resolver.openOutputStream(target).use { output ->
+                    requireNotNull(output) { "no output stream" }
+                    input.copyTo(output)
+                }
+            }
+        }.isSuccess
+        if (!copied) {
+            runCatching { resolver.delete(target, null, null) }
+            return@withContext null
+        }
+        values.clear()
+        values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+        runCatching { resolver.update(target, values, null, null) }
+        // MediaStore renames on a clash ("app (1).apk"); report the name it actually kept.
+        runCatching {
+            resolver.query(
+                target,
+                arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull() ?: name
+    }
+    Toast.makeText(
+        context,
+        if (saved != null) "Saved to Download/Flash/$saved" else "Couldn't save file",
+        Toast.LENGTH_LONG,
     ).show()
 }
 

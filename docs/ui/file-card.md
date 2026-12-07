@@ -168,3 +168,11 @@ The file message card provides rich in-stream rendering for document and file tr
 ## What makes this Flash?
 
 Flash's file message card reflects the app's core mission: frictionless, blazingly fast peer-to-peer transfers. Vibrant color-coded extension badges, animated circular progress rings, and real-time LAN throughput readouts make transferring gigabyte-sized files feel tactile, transparent, and electric.
+
+---
+
+## Save to Downloads (2026-12-07)
+
+A received file lives in Flash's private folder, which the phone's file manager cannot open. Long-press a file and choose **Save to Downloads**, placed after Forward, to copy it to `Download/Flash` under its own name. The item appears only for a whole file on disk: a received file once it is downloaded, or the sender's own file. The rule is `flashSavableFile`.
+
+The host decides whether the item is offered through `onSaveFile`. Android offers it, and the desktop does not, because its received files are already in a folder the user can open. Tapping an `.apk` opens the system installer, which needs `REQUEST_INSTALL_PACKAGES` (ERROR-1137). Device check: `FILESAVE-01`.

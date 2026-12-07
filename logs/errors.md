@@ -19052,3 +19052,36 @@ New `HubCannotIssueException` (still an `IllegalStateException`) is thrown for a
 
 ### Status
 OPEN until `HUBDLG-01`/`HUBDLG-02`. Code fixed (`15a1fb12`). On 2026-12-06 the test Hub was updated to `15a1fb12`, and its restart minted delegation `#2` (dev-embedded root, 29 days).
+
+## ERROR-1137 — A received APK could not be installed and non-media files could not be saved on Android
+
+### Date
+2026-12-07
+
+### Area
+Android chat attachments / package installer / storage
+
+### Symptoms
+The owner reported: "on mobile there is no way to save an unknown file which is not a video or image extension like i cant save or open an apk file".
+
+### Root cause
+1. **Save.** Received files are written to Flash's app-specific `FlashReceived/` folder. The phone's file manager cannot see that folder on Android 11+. The only save action was the media viewer's "Save", which reaches photos and videos only, so a document or an APK could never leave the app.
+2. **APK.** A tap on an APK sent it to the system installer with `ACTION_VIEW` and `application/vnd.android.package-archive` through the FileProvider. Since Android 8, the installer refuses a calling app that does not declare `android.permission.REQUEST_INSTALL_PACKAGES`, and the manifest did not declare it (https://developer.android.com/reference/android/Manifest.permission#REQUEST_INSTALL_PACKAGES).
+
+### Working fix
+- A long-press "Save to Downloads" item copies the file into `MediaStore.Downloads` (`Download/Flash`). It is offered when `flashSavableFile` returns a file. Android 7–9 gets the share sheet instead.
+- The manifest declares `REQUEST_INSTALL_PACKAGES`. The user still allows "Install unknown apps" for Flash once, and the installer prompts for it.
+
+### Verification
+- Unit tests and APK build passed.
+- Not device-verified: `FILESAVE-01`.
+
+### Related files
+- `app/src/main/AndroidManifest.xml`
+- `app/src/main/java/com/transfer/flash/MainActivity.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashFileTapAction.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashMessageContextMenu.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashConversationScreen.kt`
+
+### Status
+OPEN (fixed in code, awaiting `FILESAVE-01`)

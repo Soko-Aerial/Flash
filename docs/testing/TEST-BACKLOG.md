@@ -9392,6 +9392,23 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** `logs/progress.md` 2026-12-06 "Chat list: shorter folder bar".
 - **Status:** TODO.
 
+### FILESAVE-01 - Save any received file; open a received APK
+
+- **Setup:** V760 (Android 13) with a debug build from 2026-12-07 or later, and a paired desktop or phone that sends a PDF, a `.bin` or `.zip` of unknown type, and an `.apk`.
+- **Steps:**
+  1. Long-press each received file and choose Save to Downloads, then open the Files app.
+  2. Save the same file twice.
+  3. Long-press a file that is still arriving.
+  4. Tap the APK. Then turn off "Install unknown apps" for Flash in Settings and tap it again.
+- **Pass:**
+  - Each file appears in `Download/Flash` with its own name and opens from the Files app.
+  - The second save is named "… (1)…" and the toast names it.
+  - A file that is still arriving has no Save item.
+  - The APK opens the system installer. If Flash is not yet allowed, the installer offers the "Install unknown apps" setting, and after allowing it the install proceeds.
+  - Logcat has no "needs to declare permission REQUEST_INSTALL_PACKAGES".
+- **Source:** `logs/progress.md` 2026-12-07, ERROR-1137.
+- **Status:** TODO.
+
 ### P1W2-WALL-01 - Gradient wallpapers and tiers
 - **Setup:** Android + Desktop, all wallpapers, ultraLowUi and LOW tiers.
 - **Steps:** Apply Aurora and Ember, scroll, and switch to the ultra-low tier.

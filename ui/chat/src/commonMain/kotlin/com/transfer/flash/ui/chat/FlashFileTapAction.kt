@@ -2,6 +2,7 @@ package com.transfer.flash.ui.chat
 
 import com.transfer.flash.core.messaging.model.FlashFileAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashFileTransferStatus
+import com.transfer.flash.core.messaging.model.FlashMessageUi
 
 /** What a tap on a file card does. */
 internal enum class FlashFileTapAction { Resume, Accept, PlayVideo, Open, Nothing }
@@ -65,3 +66,18 @@ internal fun flashFileArrivingFeedback(file: FlashFileAttachmentUi, isMine: Bool
     val percent = (file.transferProgress * 100f).toInt().coerceIn(0, 99)
     return "Still receiving · $percent%"
 }
+
+/**
+ * The file in [message] that "Save to Downloads" copies out, or null when there is none.
+ *
+ * Received files live in Flash's own folder, which the phone's file manager cannot see, so a
+ * document or an APK had no way out of the app. Only a whole file on disk qualifies: a received
+ * file once it is `Downloaded`, and the sender's own file (it is whole on disk while it is sent).
+ * Photos sent as pictures are not file attachments; the media viewer's "Save" covers them.
+ */
+internal fun flashSavableFile(message: FlashMessageUi): FlashFileAttachmentUi? =
+    message.fileAttachments.firstOrNull { file ->
+        file.localUri != null &&
+            (file.transferStatus == FlashFileTransferStatus.Downloaded ||
+                (message.isMine && file.transferStatus == FlashFileTransferStatus.Transferring))
+    }

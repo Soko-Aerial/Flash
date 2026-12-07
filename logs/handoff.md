@@ -1,5 +1,7 @@
 # Current Handoff
 
+> **2026-12-07 (latest) — Save to Downloads for any received file, and APKs open in the installer. Host-verified, not device-verified.** Long-press a received file and choose "Save to Downloads" to copy it to `Download/Flash`. The manifest now declares `REQUEST_INSTALL_PACKAGES`, so tapping an APK reaches the installer (ERROR-1137). Next: `FILESAVE-01` on the V760.
+
 > **2026-12-06 (latest) — Chat-list folder bar made shorter, host-verified, not device-verified.** The chips are 32 dp pills in 48 dp touch targets. The bar is 48 dp tall instead of 64 dp, and the chips are packed tighter (`FlashChatFolderBar.kt`). Folder and chat-list tests passed (77), and a desktop render was checked. Next: `FOLDERBAR-01` on the V760.
 
 > **2026-12-06 (latest) — Hub v4 other screens designed and wired (ADR-392 amendment), host-verified, not device-verified.** News, announcement, People, colleague, Departments, department, Groups, Hub status and search now match the home (mock `design/hub-v4-screens/index.html`, spec `docs/ui/hub-v4-badge.md` "Other screens"). Gate: hub and shell JVM tests (214), APK, render fixture `v4-*`. The V760 was not connected, so the new APK is not installed. Next: `adb install -r` the arm64 debug APK, then `HUBV4-01..13`.

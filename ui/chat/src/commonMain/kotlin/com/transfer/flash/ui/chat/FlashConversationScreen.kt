@@ -196,6 +196,11 @@ fun FlashConversationScreen(
      */
     onShareImage: (uri: String?, mimeType: String) -> Unit = { _, _ -> },
     /**
+     * Copies a received file of any type (a document, an APK) to the device's Downloads. Null hides
+     * the menu item: a host whose received files are already in a folder the user can open passes null.
+     */
+    onSaveFile: ((localPath: String, mimeType: String, fileName: String) -> Unit)? = null,
+    /**
      * B9: send a captured voice note. [localPath] is a `file://` URI to the recorded audio; the
      * host (:app) routes it through the transfer pipeline + writes a chat row (wired in MainActivity).
      */
@@ -1726,6 +1731,11 @@ fun FlashConversationScreen(
                 null
             },
             onEmojiBounds = { emoji, bounds -> emojiBounds[emoji] = bounds },
+            onSaveFile = onSaveFile?.let { save ->
+                flashSavableFile(localMessages.firstOrNull { it.id == msg.id } ?: msg)?.let { file ->
+                    { file.localUri?.let { path -> save(path, file.mimeType, file.name) } }
+                }
+            },
         )
     }
 

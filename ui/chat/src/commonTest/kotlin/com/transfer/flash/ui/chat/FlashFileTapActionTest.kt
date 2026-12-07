@@ -2,6 +2,7 @@ package com.transfer.flash.ui.chat
 
 import com.transfer.flash.core.messaging.model.FlashFileAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashFileTransferStatus
+import com.transfer.flash.core.messaging.model.FlashMessageUi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -131,5 +132,51 @@ class FlashFileTapActionTest {
         assertEquals("Still receiving · 99%", flashFileArrivingFeedback(arriving.copy(transferProgress = 1f)))
         assertEquals(null, flashFileArrivingFeedback(arriving, isMine = true), "the sender is not receiving")
         assertEquals(null, flashFileArrivingFeedback(file(FlashFileTransferStatus.Downloaded, "content://x")))
+    }
+
+    private fun message(isMine: Boolean, vararg files: FlashFileAttachmentUi) = FlashMessageUi(
+        id = "m",
+        senderName = "A",
+        senderInitials = "A",
+        timeLabel = "now",
+        text = "",
+        isMine = isMine,
+        fileAttachments = files.toList(),
+    )
+
+    @Test
+    fun `a received file of any type can be saved once it is whole on disk`() {
+        val apk = file(FlashFileTransferStatus.Downloaded, "/data/FlashReceived/app.apk", mime = "application/vnd.android.package-archive")
+        assertEquals(apk, flashSavableFile(message(isMine = false, apk)))
+        val unknown = file(FlashFileTransferStatus.Downloaded, "/data/FlashReceived/x.bin", mime = "application/octet-stream")
+        assertEquals(unknown, flashSavableFile(message(isMine = false, unknown)))
+    }
+
+    @Test
+    fun `nothing is offered for a file that is not here yet`() {
+        for (status in listOf(
+            FlashFileTransferStatus.NotDownloaded,
+            FlashFileTransferStatus.Transferring,
+            FlashFileTransferStatus.Paused,
+            FlashFileTransferStatus.Failed,
+            FlashFileTransferStatus.Cancelled,
+        )) {
+            assertEquals(null, flashSavableFile(message(isMine = false, file(status, "/p"))), "$status")
+        }
+        assertEquals(null, flashSavableFile(message(isMine = false, file(FlashFileTransferStatus.Downloaded))), "no local path")
+        assertEquals(null, flashSavableFile(message(isMine = false)), "no file at all")
+    }
+
+    @Test
+    fun `the sender can save its own file while it is still being sent`() {
+        val sending = file(FlashFileTransferStatus.Transferring, "content://picked")
+        assertEquals(sending, flashSavableFile(message(isMine = true, sending)))
+    }
+
+    @Test
+    fun `the menu lists save to downloads after forward only when offered`() {
+        val offered = messageActionLabels(isMine = false, canSaveFile = true)
+        assertEquals(offered.indexOf("Forward") + 1, offered.indexOf(SAVE_FILE_LABEL))
+        assertFalse(SAVE_FILE_LABEL in messageActionLabels(isMine = false))
     }
 }

@@ -1,5 +1,25 @@
 # Progress Log
 
+## 2026-12-07 — Save any received file to Downloads; APKs open in the installer
+
+### Worked on
+The owner reported that on the phone a received file that is not a photo or video cannot be saved, and an APK cannot be opened.
+
+### Changed
+- The message menu (long-press) has a new **Save to Downloads** item for a message with a whole file on disk. On a received file it appears once the file is downloaded. On the sender's own file it is there while the file is still being sent. The pure rule is `flashSavableFile` in `FlashFileTapAction.kt`, and the item sits after Forward.
+- `FlashConversationScreen` has a new `onSaveFile` parameter. Null hides the item. Android wires it, and the desktop does not, because desktop receives already land in a folder the user can open.
+- Android `saveFileToDownloads` (`MainActivity.kt`) copies the file into `MediaStore.Downloads` under `Download/Flash`, keeping its own name. A name clash gets MediaStore's "(1)" suffix, and the toast names the file that was actually saved. Android 7–9 has no Downloads collection and Flash holds no storage-write permission, so there it opens the share sheet instead.
+- `AndroidManifest.xml` declares `REQUEST_INSTALL_PACKAGES`. Tapping an APK already sent it to the system installer, but since Android 8 the installer refuses an app that does not declare this permission (ERROR-1137). The user must still allow "Install unknown apps" for Flash, and the installer asks for that itself.
+
+### Verification
+- `FlashFileTapActionTest` 15/15 (four new cases) and `FlashMessageContextMenuLogicTest` 6/6.
+- `:app:assembleDebug` and `:desktop:compileKotlinJvm` passed.
+- Not installed: the in-place install on the V760 was not run from this session. The owner installs with `adb install -r`.
+
+### Remaining
+- Device check `FILESAVE-01`.
+- The owner also mentioned "the space"; what that refers to is not yet clear.
+
 ## 2026-12-06 — Chat list: shorter folder bar
 
 ### Worked on

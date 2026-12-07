@@ -105,6 +105,8 @@ fun FlashMessageFocusOverlay(
     onCopyLink: (() -> Unit)? = null,
     /** T8: reports each quick emoji's window bounds, for the reaction flight. */
     onEmojiBounds: ((String, Rect) -> Unit)? = null,
+    /** Copies the message's received file to the device's Downloads. The host passes it only for a file it can save. */
+    onSaveFile: (() -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
 
@@ -234,6 +236,12 @@ fun FlashMessageFocusOverlay(
                     onCopyLink = onCopyLink?.let { copyLink ->
                         {
                             copyLink()
+                            onDismiss()
+                        }
+                    },
+                    onSaveFile = onSaveFile?.let { save ->
+                        {
+                            save()
                             onDismiss()
                         }
                     },
@@ -465,6 +473,7 @@ fun FlashContextMenuCard(
     onPin: (() -> Unit)? = null,
     isPinned: Boolean = false,
     onCopyLink: (() -> Unit)? = null,
+    onSaveFile: (() -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val hasCopyableText = message.text.isNotBlank()
@@ -501,6 +510,13 @@ fun FlashContextMenuCard(
             label = "Forward",
             onClick = onForward,
         )
+        if (onSaveFile != null) {
+            FlashContextMenuItem(
+                icon = FlashIcons.Download,
+                label = SAVE_FILE_LABEL,
+                onClick = onSaveFile,
+            )
+        }
         if (onPin != null) {
             FlashContextMenuItem(
                 icon = FlashIcons.Pin,
@@ -550,6 +566,9 @@ fun FlashContextMenuCard(
     }
 }
 
+/** The menu item that copies a received file out of Flash's private folder. */
+internal const val SAVE_FILE_LABEL: String = "Save to Downloads"
+
 /** Pure action visibility used by common tests and the context menu. */
 internal fun messageActionLabels(
     isMine: Boolean,
@@ -558,11 +577,13 @@ internal fun messageActionLabels(
     canStopRadioRetry: Boolean = false,
     hasText: Boolean = true,
     hasLink: Boolean = false,
+    canSaveFile: Boolean = false,
 ): List<String> = buildList {
     add("Reply")
     if (hasText) add("Copy Text")
     if (hasLink) add("Copy link")
     add("Forward")
+    if (canSaveFile) add(SAVE_FILE_LABEL)
     if (canPin) add("Pin")
     add("Select Multiple")
     if (hasMessageInfo) add(FlashMessageInfoMath.MENU_LABEL)
