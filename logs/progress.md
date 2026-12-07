@@ -7,7 +7,7 @@ The owner asked to split the server into modules after M2, asked whether those m
 
 ### Changed
 - `MASTER-MULTITENANT-PLAN.md` gets a new phase M2b (§6b):
-  - 8 modules: `foundation`, `identity`, `directory`, `messaging`, `announcements`, `files`, `admin`, `runtime`;
+  - 9 modules: `foundation`, `identity`, `directory`, `messaging`, `calls` (added after the owner asked why calls had none), `announcements`, `files`, `admin`, `runtime`;
   - 2 more later: `master` (M3) and `mail` (M6);
   - dependency rules, a boundary test, a bottom-up move order with one commit per module, a stop rule for cycles, and a test-server smoke test (`SRVMOD-01`).
 - M0 gains the package import graph inventory.

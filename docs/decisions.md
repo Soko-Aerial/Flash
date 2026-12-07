@@ -9360,8 +9360,9 @@ ACCEPTED in direction by the owner (D-19). Nothing built. Plan: `docs/plans/MAST
 The owner asked whether to port the server to Rust now instead.
 
 ### Decision
-1. After M2 and before M3, split `:server` into `foundation`, `identity`, `directory`, `messaging`, `announcements`, `files`,
-   `admin` and `runtime`, plus `master` and `mail` when they are built. Dependency rules are enforced by a test. It is a pure
+1. After M2 and before M3, split `:server` into `foundation`, `identity`, `directory`, `messaging`, `calls`, `announcements`,
+   `files`, `admin` and `runtime`, plus `master` and `mail` when they are built. `calls` holds the ICE/TURN service and the
+   active-call policy now, and all of Stream C's server code later. Signal forwarding stays on the relay socket in `messaging`. Dependency rules are enforced by a test. It is a pure
    refactor.
 2. The modules are made publishable but not published (OD-7). Anyone building another backend imports them as libraries.
 3. **No Rust port now.**

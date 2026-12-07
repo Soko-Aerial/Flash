@@ -112,7 +112,7 @@ C0 Cloudflare account (owner) ─► C1 Cloudflare TURN + account pool ─► C2
 | M0 | MASTER §4 | Inventories (SQL, singletons, URL builders), no product code | none |
 | M1 | MASTER §5 | Server on Postgres (standalone), SQLite import | PGSQL-01..04 |
 | M2 | MASTER §6 | Hub works under a base path; app path-aware | MTEN-01..03 |
-| M2b | MASTER §6b | Split `:server` into modules (foundation, identity, directory, messaging, announcements, files, admin, runtime) with a boundary test; no behaviour change | SRVMOD-01 |
+| M2b | MASTER §6b | Split `:server` into 9 modules (foundation, identity, directory, messaging, calls, announcements, files, admin, runtime) with a boundary test; no behaviour change | SRVMOD-01 |
 | M3 | MASTER §7 | Master service, tenant runtimes, front door, master console, create organisation | MTEN-04..09 |
 | M4 | MASTER §8 | Signed organisation list, the two listing switches | MDIR-01..04 |
 | M5 | MASTER §9 | Request to join, accept or reject, bound enrolment token | OJR-01..08 |

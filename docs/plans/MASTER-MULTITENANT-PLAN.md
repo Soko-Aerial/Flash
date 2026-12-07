@@ -271,6 +271,8 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 
 **The owner (2026-12-07):** *"we should decide the server into modules after m2 ... can we import the modules or libraries later to build like our own backend"*.
 
+**Count:** 9 modules in M2b (`foundation`, `identity`, `directory`, `messaging`, `calls`, `announcements`, `files`, `admin`, `runtime`), plus `master` (M3) and `mail` (M6) later, for 11 in total. `calls` was added on the owner's question "why isn't there calls in the module" (2026-12-07): it is small today (about 200 lines) but is where all of Stream C's server code goes.
+
 **Goal:** turn the single `:server` Gradle module into separate modules with written dependency rules, so that:
 - (a) M3's master is a module that **uses** the hub modules instead of reaching into them;
 - (b) the modules can later be published and imported to build another backend, ours or a customer's.
@@ -296,7 +298,8 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 | `:server:foundation` | `config`, `observability`, `storage` (Postgres `ServerDatabase`, `Tx`, `Migrator`), `HubDataKey`, clock and limiter utilities, the error body (`respondError`/`respondJson`) | `:core:hub-protocol`, `:core:common`, libraries |
 | `:server:identity` | `identity`, `auth` (enrolment, certificates, revocation, bearer/principal), `invites` | `foundation` |
 | `:server:directory` | `directory` | `foundation`, `identity` |
-| `:server:messaging` | `relay`, `mailbox` | `foundation`, `identity`, `directory` (through the interfaces the code uses today; M0 lists them) |
+| `:server:messaging` | `relay` (except the call files below), `mailbox` | `foundation`, `identity`, `directory` (through the interfaces the code uses today; M0 lists them), `calls` (only the `CallSignalPolicy` interface) |
+| `:server:calls` | Today: `relay/CallConfigRoutes.kt` (`CallIceService`, `callConfigRoutes`), and the active-call bookkeeping now inside `RelayFrameRouter` (`ActiveCallKey`, `isActiveCall`, `trackCallSignal`, `callSignalAction`, about 80 lines), extracted behind an interface `CallSignalPolicy { fun mayForward(callId, from, to, action, now): Boolean; fun onForwarded(callId, from, to, action, now) }`. Later: Stream C's `TurnCredentialProvider`, `CoturnProvider`, `CloudflareTurnProvider`, `CloudflareApi`, the account-pool use (C1), usage reading (C2) and the SFU control plane routes (C3) | `foundation`, `identity` |
 | `:server:announcements` | `announcements` | `foundation`, `identity`, `directory` |
 | `:server:files` | `files` | `foundation`, `identity`, `directory` |
 | `:server:admin` | `admin` + `admin-ui` resources | every feature module above |
@@ -317,7 +320,7 @@ Test it with a SQLite fixture built by the **old** schema code: keep a copy of t
 
 1. M0 adds a fifth inventory: **the package import graph** (`grep -h "^import com.transfer.flash.server" ` per package, deduplicated), drawn as a table "package → packages it imports". This is the input to the table above.
 2. Create the modules with the existing convention plugins from `build-logic` (read how `:core:*` modules are declared; copy that pattern, do not invent a new one).
-3. Move packages one module at a time, bottom-up: foundation → identity → directory → messaging/announcements/files → admin → runtime. **Commit after each module**, with `:server` tests green at every commit.
+3. Move packages one module at a time, bottom-up: foundation → identity → directory → calls → messaging/announcements/files → admin → runtime. For `calls`, the call-signal forwarding itself (frame decode, offline/revoked checks, queueing) **stays** in `messaging`'s `RelayFrameRouter`, because it rides the same socket as every other frame. Only the policy and bookkeeping move behind `CallSignalPolicy`. `RelayFrameRouterTest`'s call-signal tests must pass unchanged, and a new `CallSignalPolicyTest` covers the extracted logic (TTL of the active-call entry, hangup/reject/busy ending it, invite needing contact policy). **Commit after each module**, with `:server` tests green at every commit.
 4. Tests move with their code. Shared test helpers (`PostgresTestDatabase`, the fake clock, the Ktor test host setup) go into a `testFixtures` source set of `:server:foundation`. If the build-logic setup cannot use test fixtures, use a `:server:testing` module; record which.
 5. Update the Docker build, `tools/hub-test-server`, `docs/deploy/HUB-SERVER-DEPLOYMENT.md`, CI scripts and `AGENTS.md` §5 for the new paths.
 6. **Publishing is not part of M2b.** The modules are only made publishable: group `com.transfer.flash.server`, Maven coordinates written down, no publication. Publishing them for outside use (JitPack, like the client SDK) is a separate owner decision (OD-7), taken when someone actually wants to build on them.

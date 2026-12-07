@@ -60,7 +60,7 @@
 
 ### 4.1 Server code
 
-1. Add an interface in `server/.../relay/`:
+1. Add an interface in the **`:server:calls`** module (created in M2b, MASTER-MULTITENANT §6b). If C1 starts before M2b exists, put it in `server/.../relay/` next to `CallIceService`, and M2b moves it:
 
    ```kotlin
    internal interface TurnCredentialProvider {
