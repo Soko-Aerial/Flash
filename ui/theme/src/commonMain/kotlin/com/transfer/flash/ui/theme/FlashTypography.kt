@@ -22,6 +22,12 @@ data class FlashTypography(
     val metadataEmphasis: TextStyle,
     val numericDefault: TextStyle,
     val numericEmphasis: TextStyle,
+    /** 28/34 SemiBold, tight tracking: the Hub front page organisation name and the reader title (UI-058 v3). */
+    val masthead: TextStyle,
+    /** 12/16 SemiBold, +0.7sp tracking: small-caps section labels; the caller uppercases the text. */
+    val eyebrow: TextStyle,
+    /** 16/26: long-form reading (announcement bodies) at a comfortable line height. */
+    val bodyReading: TextStyle,
 ) {
     companion object {
 
@@ -129,7 +135,43 @@ data class FlashTypography(
                     lineHeight = 16.sp,
                     fontFeatureSettings = tabular,
                 ),
+                masthead = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 28.sp,
+                    lineHeight = 34.sp,
+                    letterSpacing = (-0.4).sp,
+                ),
+                eyebrow = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    letterSpacing = 0.7.sp,
+                ),
+                bodyReading = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 16.sp,
+                    lineHeight = 26.sp,
+                ),
             )
         }
+    }
+}
+
+/**
+ * Display scale and pill tokens for standalone 1–3 emoji bubbles (B3, D4, ADR-388).
+ */
+object FlashEmojiTokens {
+    val size1: TextStyle = TextStyle(fontSize = 44.sp, lineHeight = 52.sp)
+    val size2: TextStyle = TextStyle(fontSize = 36.sp, lineHeight = 44.sp)
+    val size3: TextStyle = TextStyle(fontSize = 28.sp, lineHeight = 36.sp)
+    const val PILL_SURFACE_ALPHA: Float = 0.72f
+
+    fun styleForCount(count: Int): TextStyle = when (count) {
+        1 -> size1
+        2 -> size2
+        else -> size3
     }
 }

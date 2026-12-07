@@ -27,11 +27,29 @@ public object EncryptedDatabaseRecovery {
     private const val TAG = "DATABASE"
     private val SIDECAR_SUFFIXES = listOf("", "-wal", "-shm", "-journal")
 
+    /**
+     * One open at a time per process (ERROR-1130). On a fresh install the engine holder and the keepalive worker both opened
+     * the database within a second: neither saw a stored wrapper, so each minted its OWN passphrase, and the second moved the
+     * first one's half-created file aside while the engine kept reading it ("no such table: group_invite", a crash). Two
+     * concurrent mints can also regenerate the keystore alias under each other. Under this lock the second caller finds the
+     * first caller's committed wrapper, is not "minted", and opens the same database.
+     */
+    private val OPEN_LOCK = Any()
+
     /** Opens the production DB, quarantining an unreadable one first. Call off the main thread. */
     public fun openRecoveringLostKey(
         context: Context,
         provider: KeystorePassphraseProvider = KeystorePassphraseProvider(context),
         nowMs: () -> Long = System::currentTimeMillis,
+    ): FlashDatabase = serialized { openUnderLock(context, provider, nowMs) }
+
+    /** Runs [block] under the process-wide open lock. Internal so a host test can prove the exclusion. */
+    internal fun <T> serialized(block: () -> T): T = synchronized(OPEN_LOCK, block)
+
+    private fun openUnderLock(
+        context: Context,
+        provider: KeystorePassphraseProvider,
+        nowMs: () -> Long,
     ): FlashDatabase {
         // The passphrase is only held back here: if it was minted, the OLD wrapper stays on disk until the old database
         // is out of the way and the new one exists. A transient keystore failure throws (PassphraseUnavailableException)

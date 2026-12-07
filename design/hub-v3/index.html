@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash Hub v3 — Front Page (design mock)</title>
+<link rel="stylesheet" href="styles.css">
+<script src="icons.js"></script>
+<script src="app.js"></script>
+</head>
+<body>
+<main class="rv">
+  <div class="rv-head">
+    <div>
+      <h1 class="rv-title">Hub v3 — “Front Page”</h1>
+      <p class="rv-sub">Recommended concept, inside the real Android bottom navigation and the Windows rail. The Hub reads like the front page of your organisation:
+        a typographic masthead, <b>the Line</b> (this device ── the company hub) that carries every connection state, one lead story, the faces of your department and your groups.
+        No segmented tabs, no cards. Click stories, faces, “All …” links and the status line. Design record: <code>docs/ui/hub-v3-redesign.md</code>.
+        All names are fictional sample data.</p>
+    </div>
+    <div class="rv-controls" id="controls"></div>
+  </div>
+
+  <div class="stage" id="stage"></div>
+
+  <h2 class="rv-h2">The Line — one signature for every connection state</h2>
+  <p class="rv-p">The current screen spreads connection truth across a header icon, a chevron, a strip and tinted boxes. Front Page puts it in one quiet line under the
+    organisation name, always with words beside it (never colour alone). Tapping the words opens Hub status.</p>
+  <div class="legend" id="legend"></div>
+
+  <h2 class="rv-h2">Alternatives considered (smaller, fresh state only)</h2>
+  <div class="alt-row">
+    <div class="alt-card"><div class="mini-wrap" id="altA"></div>
+      <div><h3>B — “Channel”</h3><p>The organisation speaks to you like a broadcast channel, in the chat's own language: conversation header, pinned bar, wallpaper, posts. People and groups sit behind two buttons.</p>
+      <ul><li>Strongest kinship with Chats; nothing new to learn.</li><li>Buries the main task (find a colleague, message them) behind a button.</li><li>A quiet organisation (a post a week) looks like a dead chat.</li><li>Closest to a Telegram-channel clone.</li></ul></div></div>
+    <div class="alt-card"><div class="mini-wrap" id="altB"></div>
+      <div><h3>C — “Roster”</h3><p>Directory first, Signal-plain: a large “People” title, search, a single news line, your department.</p>
+      <ul><li>Fastest path to a colleague; the simplest screen.</li><li>Announcements reduced to one line; pinned notices lose weight.</li><li>Emotionally the closest to what the owner already dislikes: a well-made list.</li></ul></div></div>
+  </div>
+</main>
+</body>
+</html>

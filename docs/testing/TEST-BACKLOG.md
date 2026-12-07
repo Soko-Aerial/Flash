@@ -3026,6 +3026,30 @@ They replace every *(measure)* estimate in the plans and decide tuning. Record e
 
 ---
 
+### UIPERF-01 — Chat search, history, and tab timing
+
+- **Setup:** Same seeded conversation and folder/archive fixtures on Android and Desktop. Compare the same profileable APK variant on physical Android devices at 60, 90, and 120 Hz where supported.
+- **Steps:** Switch folders, type and clear searches, toggle Search all folders, run an archive search, and open a body-only or attachment hit. Fling a history with standalone messages and albums, load an older page, and return to Chats. Run the two new frame benchmarks against the baseline and changed revisions.
+- **Pass:** Results stay within the selected scope, hits open the expected messages, and the prepend preserves the visible anchor. Record P95/P99 frame CPU and deadline overrun and janky frame rate. The changed build shows no repeatable regression across matching samples.
+- **Source:** [Compose performance pass](../ui/performance.md#compose-performance-pass--2026-12-05).
+- **Status:** TODO. V760 Android 13 verified basic chat search and all four regular tabs. The profileable build passed 12 checked tab selections with a `gfxinfo` frame sample (`EXP-147`). Seeded search, history, and matched Perfetto frame comparisons are still due.
+
+### UIPERF-02 — Hub refresh, Nearby resize, and Transfers progress
+
+- **Setup:** Hub-enrolled Android and Desktop hosts, discovered and paired peers, and transfers in offered, active and completed states.
+- **Steps:** Refresh Hub in both layout directions, mark a story read, repeat with reduced motion, resize Nearby across each supported column breakpoint, and let multiple transfers progress into History.
+- **Pass:** The Hub light stays on the wire and moves toward the device node with normal motion. Reduced motion shows a stationary wire. Nearby recomputes columns at the same breakpoints and keeps the peer actions available. Transfers retain section order and progress updates. In a Compose trace, the Hub light phase does not recompose `FlashHubLine` each frame.
+- **Source:** [Compose performance pass](../ui/performance.md#compose-performance-pass--2026-12-05).
+- **Status:** TODO.
+
+### UIPERF-03 — Android time to full display
+
+- **Setup:** Physical Android device with the profileable benchmark build, with one cold-start series per launch animation setting.
+- **Steps:** Run `StartupBenchmark#startupColdNoCompilation` and inspect JSON and traces. Run `P0-PROF-01` for the separate compilation-profile comparison once the captured profiles are packaged.
+- **Pass:** Successful starts emit both `timeToInitialDisplayMs` and `timeToFullDisplayMs`. The fully drawn signal follows engine readiness and a settled launch gate. Tab gestures begin after the launch overlay exits. Record both medians with the animation setting.
+- **Source:** [Compose performance pass](../ui/performance.md#compose-performance-pass--2026-12-05).
+- **Status:** TODO. On V760 Android 13 the profileable build reported both metrics in a successful five-iteration cold series (`EXP-147`). A matched series changing the launch animation setting and a matched pre-change run are still due.
+
 ## Results log
 
 Newest first. One entry per test session: date, build, devices, tests run, result, and links (ERROR/EXP).
@@ -9108,3 +9132,1188 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Pass:** Bubble press/long-press/swipe remain responsive with zero layout jank; voice playback ticks update smoothly without recomposing sibling rows; `FlashMediaViewer` shows the cached thumbnail immediately while the full bitmap decodes in the background; `FlashHubScreen` opens directly in two-pane on wide screens without a frame-1 single-pane flash and `SettingsModeOptions` never clips or throws under tight bounds.
 - **Source:** Commits `b24748ff`, `762f9eb0`; [2026-11-22 UI performance review](../audit/2026-11-22-telegram-flash-ui-performance-review.md).
 - **Status:** TODO.
+
+### P1W2-STREAM-01 — Play an Android video receive before `Downloaded`
+
+- **Setup:** Two Android phones on the same LAN, one sending a 40–80 MB MP4 (one faststart/`moov`-first file and one camera-style `moov`-last file), the other receiving it. Log `adb logcat -s FLASH_VIDEO TRANSFER`.
+- **Steps:**
+  1. Start the send and, while the receiving card still says Downloading, tap the video card.
+  2. Let it play for ~5 s, scrub to a position inside the verified prefix, then scrub towards the end where nothing has arrived yet.
+  3. Repeat with the `moov`-last file, and once more after pausing the receive (Pause, then tap the card).
+  4. While it plays, let the receive finish and confirm the same player keeps playing (the file is moved into place mid-playback).
+  5. Cancel a different receive mid-flight and tap its card.
+- **Pass:** A `moov`-first MP4 starts playing before the row reaches Downloaded, stalls/retries rather than erroring while bytes are still arriving, and reaches the end normally; the `moov`-last file shows the playback error banner with "Open in system player" instead of a black screen (Download-Only fallback), and tapping the card never opens a zero-filled partial through the system viewer; playback survives the completion move without restarting; a cancelled or failed receive's card offers no play action; no `IllegalStateException`/`OutOfMemoryError` in logcat and the file descriptor count does not grow per tap.
+- **Source:** Task 4 (`feature/telegram-audit-p1w2-p2`), `RealFlashTransferRepository.receiveAvailability`, `FlashProgressiveReader`/`Mp4BoxIndex`, `FlashProgressiveDataSource` + `FlashVideoSurface.android.kt`, `AndroidProgressiveMedia`.
+- **Status:** TODO.
+
+### P1W2-STREAM-02 - Progressive viewer safety: no zeros, cancellation, seek recovery and rotation
+
+- **Setup:** Two Android phones on one LAN; one sends a 40–80 MB faststart MP4 and one 20 MB WebM, plus one camera-style `moov`-last MP4. On the receiver run `adb logcat -s FLASH_VIDEO TRANSFER`, and watch `adb shell ls -l /proc/<pid>/fd | wc -l`.
+- **Steps:**
+  1. While the faststart MP4 is still Downloading, tap its card and immediately confirm the viewer opens only after the probe (a brief pause) and starts playing; tap the WebM card and confirm the viewer does **not** open and a "Video is still downloading" message appears.
+  2. While it plays, open the action dock: confirm Save, Share and Forward are absent; force a playback error (scrub to the very end) and confirm the scrubber and play control stay visible, no "Open in system player" is offered, and dragging back resumes.
+  3. Cancel the receive while the viewer is open: confirm the player stops with "The transfer stopped before this part arrived" rather than playing to a silent end or looping retries.
+  4. Let a different faststart receive complete while its viewer is open, rotate the phone, and confirm the restored viewer plays the published final file (not a black screen or an error).
+  5. Repeat taps 10 times on one in-progress card and compare the fd count before and after; close the viewer and confirm it returns to the baseline.
+- **Pass:** A non-streamable in-progress file never opens any player (no zeros, no external viewer); Save/Share/Forward and the external opener are absent while streaming; a cancelled/failed/dismissed transfer aborts with the terminal message within a second; a seek past the frontier recovers by seeking back, not by tearing down the controls; rotation after completion finds the final file; the fd count does not grow per tap or per viewer close.
+- **Source:** F4 remediation, ADR-371 amendment, ERROR-1060.
+- **Status:** TODO.
+
+
+
+## 2026-11-30 - P1 Wave 2 and P2 chat/call polish
+
+### P1W2-SEEK-01 - Resume a paused large send without reading the confirmed prefix
+- **Setup:** Android + Desktop, a 1-2 GB file, `adb logcat -s TRANSFER` (or the desktop log).
+- **Steps:** Start a send, pause mid-file, resume, and resume again after a restart. On Android repeat with a `content://` file from Files/Downloads and with a cloud/proxy provider if available.
+- **Pass:** The resumed send opens at the first missing chunk (desktop: the file position jumps; Android: no visible full-prefix read delay), chunk hashes and the final whole-file hash still match, a provider that cannot seek falls back to the linear skip and still completes, and the source-identity guard still refuses a changed file.
+- **Source:** Commit `629cd167`, ADR-368, `FileSourceOpener.openAt` / `ChunkStream.skipTo`.
+- **Status:** TODO.
+
+### P1W2-SEEK-02 — Resume around a partial final chunk and confirm descriptor cleanup
+
+- **Setup.** An Android phone and a Desktop peer, a source whose length is a few bytes past a chunk boundary, and transfer logs on both hosts. On Android use Files and a provider that serves a stream if available.
+- **Steps.** Interrupt and resume a transfer near its last chunk in both directions. Repeat after the receiver has stored the final chunk but the sender has not observed completion, and again with several disjoint runs of confirmed chunks. Repeat a failed linear-skip attempt with a provider whose stream ends before the saved offset. Compare the sender's open descriptor count before and after repeated failures.
+- **Pass.** A fully confirmed file completes without an EOF error or repeated payload. A resume sends the missing chunks, produces the original digest, and accounts for the exact bytes in the final partial chunk. Failed skips close their descriptors and report the source failure.
+- **Source.** F1, ERROR-1057, ADR-368.
+- **Status:** TODO.
+
+### P1W2-NOTIF-01 - Inline notification reply (warm and cold process)
+- **Setup:** Two paired Android phones with notifications allowed. Leave a posted conversation notification in the shade when recreating the Flash process.
+- **Steps:** Reply inline with Flash running in the background. Post another message and arrange for Android to reclaim the Flash process while its notification remains posted. Reply inline from the retained notification, then repeat with the peer offline. Confirm the process was absent before the cold reply.
+- **Pass:** The reply is persisted and appears in the thread, the peer receives it when online (or after it returns for the offline case), the notification updates without a second sound, an empty reply sends nothing, and no crash appears in logcat (`REPLY` tag).
+- **Source:** Commit `513baad3`, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-02 - Conversation notifications and launcher shortcuts
+- **Setup:** Android 12+ phone with 3+ active conversations.
+- **Steps:** Long-press a chat notification (conversation actions/bubble), long-press the launcher icon, switch the app icon in Settings, and open a conversation from its shortcut.
+- **Pass:** The notification ranks as a conversation, the shortcut opens the right chat and carries the current icon after a preset switch, at most the documented number of dynamic shortcuts appear (static shortcuts survive), and reading the chat clears its notification without removing the shortcut.
+- **Source:** Commit `513baad3`, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-03 - Group reply and notice separation
+- **Setup:** A group chat with three members; one join request pending.
+- **Steps:** Reply inline to a group message; trigger a join request for the same group; long-press the join-request notification.
+- **Pass:** The group reply reaches every active member, and the join-request/refused-offer notices never show a reply box.
+- **Source:** Commit `513baad3`, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-04 — Restore Reply after an unsuccessful inline send
+
+- **Setup.** An Android phone with a posted conversation notification and `adb logcat -s REPLY`. Use a debug fixture or debugger to refuse a send or delay engine startup beyond the reply deadline.
+- **Steps.** Try a whitespace-only reply, a refused send, and a cold reply during delayed startup. Retry from the original notification after the engine is ready.
+- **Pass.** Each unsuccessful attempt clears the spinner and restores Reply without a second alert or an added transcript line. A retry that commits adds the sent text once. A delayed startup does not block the receiver past the deadline.
+- **Source.** F2, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-05 — Remove notification and launcher conversation state
+
+- **Setup.** An Android 12+ phone with active and launcher-cached conversation shortcuts, a group with a valid successful leave flow, and an enrolled test organisation.
+- **Steps.** Delete a direct chat, bulk-delete chats, leave a group, revoke a pairing from each side, and exercise successful unenrol and signed credential wipe. Open a chat normally in a separate run.
+- **Pass.** Each removal clears the affected notification and shortcut, including shortcuts retained by Android after dynamic eviction. Unenrol and wipe clear conversation shortcuts. The three static shortcuts and unrelated transfer or call notifications survive. Opening a chat clears its notification and keeps its shortcut.
+- **Source.** F2, ADR-369.
+- **Status:** TODO.
+
+### P1W2-NOTIF-06 — Keep friendly shortcut names and move them across launcher icons
+
+- **Setup.** An Android 12+ phone with four active message conversations and at least one group. Use a launcher that surfaces Flash's dynamic shortcuts.
+- **Steps.** Rename the group while its notification is posted, then reply inline. Repeat with a retained notification after process recreation. Switch Flash's launcher icon after a second process recreation and open each displayed conversation shortcut.
+- **Pass.** The live renamed title wins, and a cold reply with no projected title retains the friendly label and transcript. The most recent conversations stay within the device's dynamic budget. Their shortcuts move to the enabled launcher alias and open the right thread.
+- **Source.** F2, ADR-369.
+- **Status:** TODO.
+
+### P1W2-VOICE-01 - Android voice note focus, speed and restart
+- **Setup:** Android phone with a voice note in a chat and a second audio app.
+- **Steps:** Play a note; start another app's audio or receive a call; unplug headphones; cycle 1x/1.5x/2x; let a note finish and tap play again; try a truncated `.m4a`.
+- **Pass:** The note pauses for the call and resumes after it without the bubble showing "finished", unplugging pauses, speed changes take effect without a restart, a finished note restarts at 0:00, and a broken file is silent rather than crashing.
+- **Source:** Commit `b73f3d16`, ADR-370.
+- **Status:** TODO.
+
+### P1W2-VOICE-02 - Desktop streaming voice playback
+- **Setup:** Windows desktop with a 60 s `.wav` and a `.m4a` voice note.
+- **Steps:** Play, pause/resume, scrub mid-play, switch 1x -> 1.5x -> 2x while playing, and leave it playing for five minutes.
+- **Pass:** Playback starts promptly, the position never jumps backwards, speed changes are audible but smooth, memory stays flat (no 32 MB decode spike), a headless/RDP session stays silent instead of erroring, and release closes the line.
+- **Source:** Commit `6ccc3c2b`, ADR-372; Opus deliberately not added.
+- **Status:** TODO.
+
+### P1W2-VOICE-03 — Voice completion, focus loss, and replay in both Android surfaces
+
+- **Setup.** An Android phone with two notes, one whose advertised duration exceeds the decoded audio, and an `.m4a` that fails during preparation. Open each note in the chat and in Shared content. Connect headphones and have another app that can take audio focus.
+- **Steps.** Seek before first Play. Pause and resume during buffering. Trigger temporary focus loss and then permanent loss or headphone removal. Let the short-decoded note reach actual EOF and replay it. After the malformed note fails, play another note in the other surface.
+- **Pass.** The first play starts at the seek target. Transient focus loss holds the playback claim and resumes from the same position. Permanent pause and decode failure release the claim without showing the note as complete. Actual EOF exits the playing state even with inaccurate duration metadata. Replay starts at zero and the other note can take over immediately.
+- **Source.** F3, ADR-370 and ADR-372.
+- **Status:** TODO.
+
+### P1W2-VOICE-04 — Desktop mixer recovery and continuous streaming across seeks and speed changes
+
+- **Setup.** Windows Desktop with a working audio device, a long AAC note, a short signature chirp, and a way to temporarily remove the primary audio output. Repeat on a Linux Desktop where available.
+- **Steps.** Play and rapidly pause/resume, seek during the final audible part, then change speed 1x → 1.5x → 1x. Listen through EOF on the short note. Use a debug fixture to play a long note at 0.5x while observing heap growth. Attempt playback without the mixer, restore the mixer, then play the same note again.
+- **Pass.** The UI stays responsive while probing a source or seeking. The last audio is audible, and a paused or seeking clip never hangs on drain. Resume preserves queued audio and a seek discards the stale audio. Speed changes are smooth, 0.5x input retention stays bounded, and the same note plays after the device returns.
+- **Source.** F3, ADR-370 and ADR-372.
+- **Status:** TODO.
+
+### P1W2-CALLICE-01 - Tiered ICE pre-gathering on a LAN call
+- **Setup:** Two enrolled phones on the same Wi-Fi; one pinned to LOW, one HIGH.
+- **Steps:** Place a call in both tier states and compare setup time.
+- **Pass:** The HIGH-tier call gathers a pool only for relay routes; the LOW-tier call gathers none; setup is not slower and no relay traffic appears on a direct call.
+- **Source:** Commit `e90b2d93`, ADR-373, `CallIcePolicy`.
+- **Status:** TODO.
+
+### P1W2-CALLICE-02 - Relay-only switch hides the device address
+- **Setup:** Two devices on different networks, a configured TURN relay, relay-only ON on device A.
+- **Steps:** Call a LAN-reachable peer with relay-only ON; inspect the selected candidate pair; then remove the TURN configuration and try again.
+- **Pass:** With TURN the call connects and every selected pair is a relay pair on A's side; without TURN the call is refused with the relay sentence and never falls back to direct; the switch cannot be enabled when no relay exists.
+- **Source:** Commit `e90b2d93`, ADR-373.
+- **Status:** TODO.
+
+### P1W2-CALLICE-03 - Stale relay-only preference and mid-call tier change
+- **Setup:** Relay-only ON, then let the hub/TURN configuration disappear; separately, flip the performance tier during a call with a TURN renewal.
+- **Steps:** Try to place a call, turn the switch off, and in the second case watch the renewal log.
+- **Pass:** The disabled switch still shows ON and can be turned OFF; outbound calls say why they fail; a mid-call tier flip never breaks the TURN credential renewal (no `setConfiguration` failure).
+- **Source:** Commit `e90b2d93`, ADR-373 (JSEP latch).
+- **Status:** TODO.
+
+### P1W2-CALLICE-04 - Group call refused before the microphone and the invite
+
+- **Setup:** Two Android phones and one Desktop in a group; a hub configured with **no** TURN server; relay-only ON on device A. Log `GROUP_CALL` and watch the microphone indicator.
+- **Steps:** From A, start a group voice call and then try to join an ongoing one. Repeat on Desktop. Then configure a TURN server and retry.
+- **Pass:** With no TURN, both hosts refuse instantly with "Calls are set to go through a relay only, but no relay server is configured."; the microphone/camera never opens, no `GroupInvite`/`GroupJoin` is sent (B and Desktop never ring), and the group chat's call button is hidden. With TURN the call starts normally and every leg pre-gathers (Android).
+- **Source:** F5, ADR-373 amendment, ERROR-1061.
+- **Status:** TODO.
+
+### P1W2-CALLICE-05 - Off-LAN pre-gathering and reactive call buttons
+
+- **Setup:** Two enrolled devices on different networks with a TURN relay; Settings → Calling → "Calls only through a relay" initially OFF. Open a 1:1 chat and a group chat on Desktop and on Android.
+- **Steps:** Start a normal off-LAN call and inspect `iceCandidatePoolSize` in the Android log (or the WebRTC stats) — it must be 2, and 4 for a group with two or more legs. Then turn relay-only ON, remove the TURN configuration, and watch both open chats without navigating away; finally restore TURN and turn the switch back on.
+- **Pass:** The normal off-LAN call pre-gathers 2 (group: up to 4); after the configuration loses TURN the call buttons disappear from the open 1:1, group, LAN and offline-paired chats on both hosts immediately (Desktop recomposes without a navigation); with TURN restored they reappear; a refused call names the relay cause.
+- **Source:** F5, ADR-373 amendment, ERROR-1061.
+- **Status:** TODO.
+
+### P1W2-THEME-01 - Import, apply and export a .flashtheme
+- **Setup:** Android + Desktop, Settings > Appearance > Theme presets.
+- **Steps:** Import a valid preset by pasting/opening it, select it, check both themes, export it, and re-import the exported file.
+- **Pass:** The preset applies in light and dark, the clamp notice appears only when the accent was adjusted, the exported file round-trips, and an unknown version or malformed colour is refused with a message.
+- **Source:** Commit `0b2de329`, ADR-374.
+- **Status:** TODO.
+
+### P1W2-THEME-02 - Hostile theme file
+- **Setup:** Same screen.
+- **Steps:** Import a >4 KiB file, a name with control/bidi characters, a duplicate variant, an alpha colour and a non-JSON file.
+- **Pass:** Every case is refused without a crash; the previous selection stays active.
+- **Source:** Commit `0b2de329`, ADR-374.
+- **Status:** TODO.
+
+### P1W2-THEME-03 - Preset vs dynamic accent and Reset
+- **Setup:** Android 12+ with Dynamic accent enabled.
+- **Steps:** Select a preset, then reset Settings to defaults.
+- **Pass:** The preset wins while selected (the OS wallpaper accent does not override it), Reset clears it back to the default palette, and a built-in preset does not show a clamp notice.
+- **Source:** Commit `0b2de329`, ADR-374.
+- **Status:** TODO.
+
+### P1W2-THEME-04 - Imported theme survives preset switches and the real file picker
+
+- **Setup:** Android + Desktop. Prepare a valid `Sunset.flashtheme` file on disk and a `Pulse`-named copy.
+- **Steps:** Import `Sunset` with "Choose file" (SAF picker on Android, JFileChooser on Desktop), then select Default, Pulse, Amber and Teal, and return to the Sunset chip. Restart the app and repeat. Try importing the `Pulse`-named file and a file larger than 4 KiB.
+- **Pass:** The picker opens a real file chooser; Sunset applies; switching to every built-in and back still applies Sunset (it is never erased); it is still listed after a restart; the `Pulse` file is refused with the "already exists" message; the oversized file is refused without a crash; Desktop export writes the file without freezing the window.
+- **Source:** F6, ADR-374 amendment, ERROR-1062.
+- **Status:** TODO.
+
+### P1W2-THEME-05 - Extreme imported accent stays visible
+
+- **Setup:** Light theme on Android and Desktop.
+- **Steps:** Import a theme whose light accent is `#FFFFFF` (and a second with `#000000`), select it, and inspect the selected chip label, the send button, links, icons and the splash.
+- **Pass:** The chip label and links stay readable, icons and indicators remain visible, the clamp notice appears, and the dark-theme counterpart behaves the same with `#000000`.
+- **Source:** F6, ADR-374 amendment, ERROR-1062.
+- **Status:** TODO.
+
+### P1W2-ACCENT-01 - Per-chat accent legibility
+- **Setup:** Android + Desktop, light and dark, including a Custom wallpaper.
+- **Steps:** Set a different accent for two chats, open each, and check the title, a group sender name and a quoted reply.
+- **Pass:** Only those three surfaces change; text, timestamps and outgoing bubbles do not; the sender name and bar stay readable in both themes; a chat without an accent is unchanged.
+- **Source:** Commit `6ce874f1`, ADR-375.
+- **Status:** TODO.
+
+### P1W2-ACCENT-03 - Rapid accent changes, cap eviction and restart
+
+- **Setup:** Android + Desktop, a device with many chats (or a seeded 200-entry accent document).
+- **Steps:** Change two chats' accents in quick succession from two panes; restart; with the document at 200 entries, set a new chat's accent and check the newest one after a restart.
+- **Pass:** Neither concurrent change is lost, both survive a restart, the newest accent is the one that persists at the cap (an older entry is dropped), and opening chats does not re-decode the whole map on every recomposition (no visible jank on a 200-entry document).
+- **Source:** F6, ADR-375 amendment, ERROR-1062.
+- **Status:** TODO.
+
+### P1W2-ACCENT-02 - Accent persistence and no cross-chat leak
+- **Setup:** Two chats.
+- **Steps:** Set both accents, restart the app, and save one accent twice from different panes on Desktop.
+- **Pass:** Both survive a restart and neither overwrites the other.
+- **Source:** Commit `6ce874f1`, ADR-375.
+- **Status:** TODO.
+
+### P1W2-FOLDER-01 - Folder filters and empty states
+- **Setup:** A mailbox with unread, muted, direct, group and archived chats.
+- **Steps:** Switch All/Unread/Direct/Groups and a custom folder; search inside a folder; open the archive.
+- **Pass:** Counts match, muted chats stay in Unread, colleagues appear in Direct, search hits are limited to the folder, the bar is hidden while searching or in the archive, and an empty custom folder offers "Choose chats".
+- **Source:** Commit `d1db2615`, ADR-376.
+- **Status:** TODO.
+
+### P1W2-FOLDER-02 - Folder management
+- **Setup:** Same.
+- **Steps:** Create two folders, add chats, reorder up/down, delete the selected one, restart.
+- **Pass:** Order and membership survive a restart, deleting the selected folder falls back to All, and no chat is duplicated.
+- **Source:** Commit `d1db2615`, ADR-376.
+- **Status:** TODO.
+
+### P1W2-FOLDER-03 - Archive isolation, stale selection and search scoping
+
+- **Setup:** Two custom folders, one containing a few chats, plus at least one archived chat. Android and Desktop.
+- **Steps:** Select a folder, open the archive, go back; delete the selected folder from the sheet; search inside a folder for a body/file term that also matches a chat outside it.
+- **Pass:** The archive shows every archived chat (never folder-filtered) and the "Archived" row disappears while a folder is selected; deleting the selected folder returns the bar to All immediately (no dead id, and a newly created `f1` is not auto-selected); folder search never lists or deep-links a chat outside the folder.
+- **Source:** F7, ADR-376 amendment, ERROR-1063.
+- **Status:** TODO.
+
+### P1W2-FOLDER-04 - Rename, tab visibility, chooser and rapid edits
+
+- **Setup:** A device with several folders and chats; Android DataStore and Desktop properties.
+- **Steps:** Rename a folder (including to an existing name and to a blank name); hide one from the bar and re-show it; open a folder's empty state and press "Choose chats"; change membership several times quickly and restart immediately; select a chat (multi-select) while the bar is visible.
+- **Pass:** Rename saves a valid unique name and refuses duplicates/blanks; "Hide from bar" removes the chip while keeping the folder in the sheet; the empty-state button opens that folder's chooser; the last edit survives the restart (no stale draft, no out-of-order write); the folder bar is hidden during multi-select; archived chats are not offered in the chooser.
+- **Source:** F7, ADR-376 amendment, ERROR-1063.
+- **Status:** TODO.
+
+### FOLDERBAR-01 - Shorter chat-list folder bar
+
+- **Setup:** V760 (Android) and the Windows desktop, with at least one custom folder and some unread chats.
+- **Steps:** Open Chats. Tap each chip, including near its top and bottom edge, then tap Edit. Repeat with large text (200%) and with reduced motion.
+- **Pass:**
+  - The bar is visibly shorter: the chips are 32 dp pills and there is no extra band above or below them.
+  - Every chip still responds to a tap anywhere within the 48 dp row.
+  - The sliding highlight lines up exactly with the selected pill, and the ripple stays inside the pill.
+  - Unread counts still roll.
+  - At 200% text the labels are not clipped vertically.
+- **Source:** `logs/progress.md` 2026-12-06 "Chat list: shorter folder bar".
+- **Status:** TODO.
+
+### FILESAVE-01 - Save any received file; open a received APK
+
+- **Setup:** V760 (Android 13) with a debug build from 2026-12-07 or later, and a paired desktop or phone that sends a PDF, a `.bin` or `.zip` of unknown type, and an `.apk`.
+- **Steps:**
+  1. Long-press each received file and choose Save to Downloads, then open the Files app.
+  2. Save the same file twice.
+  3. Long-press a file that is still arriving.
+  4. Tap the APK. Then turn off "Install unknown apps" for Flash in Settings and tap it again.
+- **Pass:**
+  - Each file appears in `Download/Flash` with its own name and opens from the Files app.
+  - The second save is named "… (1)…" and the toast names it.
+  - A file that is still arriving has no Save item.
+  - The APK opens the system installer. If Flash is not yet allowed, the installer offers the "Install unknown apps" setting, and after allowing it the install proceeds.
+  - Logcat has no "needs to declare permission REQUEST_INSTALL_PACKAGES".
+- **Source:** `logs/progress.md` 2026-12-07, ERROR-1137.
+- **Status:** TODO.
+
+### P1W2-WALL-01 - Gradient wallpapers and tiers
+- **Setup:** Android + Desktop, all wallpapers, ultraLowUi and LOW tiers.
+- **Steps:** Apply Aurora and Ember, scroll, and switch to the ultra-low tier.
+- **Pass:** The wash and pattern stay viewport-anchored, the day chip/overscroll remain readable, ultraLowUi draws a flat ground, and Custom is unchanged.
+- **Source:** Commit `9f8c4f0b`, ADR-377.
+- **Status:** TODO.
+
+### P1W2-BUBGRAD-01 - Outgoing bubble wash while scrolling
+- **Setup:** A high-tier Android phone and Desktop with a dense thread.
+- **Steps:** Fling the thread and watch outgoing bubbles; select and jump-highlight a bubble.
+- **Pass:** The wash shifts smoothly with the viewport, no frame spikes on a MEDIUM phone, selection/highlight and text stay readable, and an incoming or minimalChrome/ultraLowUi bubble is unchanged.
+- **Source:** Commit `9f8c4f0b`, ADR-377.
+- **Status:** TODO.
+
+### P1W2-BUBGRAD-02 - Vertical wash direction and cached wallpaper
+
+- **Setup:** Android + Desktop, a dense thread with outgoing photos and text, a patterned wallpaper (Dots).
+- **Steps:** Scroll and fling the thread; compare the wash direction across two outgoing bubbles at different viewport positions; profile frame time with the Dots wallpaper; repeat on an ultra-low tier.
+- **Pass:** The wash is a top-to-bottom vertical gradient that shifts with the viewport (not a diagonal stripe), the Dots pattern does not rebuild its grid per frame (no dropped frames while scrolling), and ultraLowUi still draws a flat ground.
+- **Source:** F7, ADR-377 amendment, ERROR-1063.
+- **Status:** TODO.
+
+### P1W2-ALBUM-01 - Mosaic rendering and viewer order
+- **Setup:** A thread with runs of 2, 3, 4 and 5 photos from one sender, plus a day boundary.
+- **Steps:** Inspect the mosaics, tap each tile, and swipe across the opened viewer.
+- **Pass:** Runs of up to four fold with one timestamp and one reaction dock; a caption, a file, a reply or a day separator keeps its own bubble; the viewer opens at the tapped photo and swipes across the same members in order; TalkBack reads "N photos from ...".
+- **Source:** Commit `b67dc9b5`, ADR-378.
+- **Status:** TODO.
+
+### P1W2-ALBUM-02 - Anchors, paging and jump-to-message with albums
+- **Setup:** A photo-heavy thread with more than one page of history.
+- **Steps:** Scroll up to trigger history paging while an album is the first visible row; jump from a quoted reply, a search hit and a pinned banner to a photo inside an album.
+- **Pass:** No scroll jump on prepend, paging fires at the right row, and every jump lands on the album holding the target.
+- **Source:** Commit `b67dc9b5`, ADR-378, ERROR-1055.
+- **Status:** TODO.
+
+### P1W2-ALBUM-03 - Album reactions, selection and failures
+- **Setup:** An album from another member and an outgoing photo that fails to send.
+- **Steps:** React from the album dock, enter selection mode and tap the mosaic, and inspect the failed photo.
+- **Pass:** The reaction is attributed to the newest photo and the details sheet matches it; selection toggles every member; a failed or pending photo keeps its own retryable bubble.
+- **Source:** Commit `b67dc9b5`, ADR-378.
+- **Status:** TODO.
+
+### P1W2-ALBUM-04 - Album selection, reactions across members and tile-aware actions
+
+- **Setup:** An album of four photos from another member, with a reaction on the second photo. Android + Desktop.
+- **Steps:** Long-press the third tile and open Reply/Pin/Message Info; choose "Select multiple"; tap the mosaic in selection mode; react to the emoji that already exists on the second photo and then to a new one; right-click the mosaic on Desktop; jump to the album from a search hit.
+- **Pass:** Reply/Pin/Info act on the third photo; "Select multiple" selects all four; one tap selects/deselects the whole mosaic in a single update (no half-selected state); the merged dock shows the reaction from the second photo, toggling it removes it from the second photo, and a new reaction lands on the newest; right-click opens the same actions as a bubble; the jump highlights the whole mosaic.
+- **Source:** F7, ADR-378 amendment, ERROR-1063.
+- **Status:** TODO.
+
+### P1W2-ALBUM-05 - Day-first albums, same-name senders and outgoing chrome
+
+- **Setup:** A thread where the first photo of a day is followed by two more within a minute; two group members with the same display name; an outgoing album whose message was delivered/read.
+- **Steps:** Inspect the first-photo-of-day run; send photos from both same-named members; check the outgoing album's timestamp row and its wash while scrolling.
+- **Pass:** The day label renders above a folded album (the first photo of the day can start it); the two same-named senders' photos never fold together; the outgoing album shows the delivery tick/icon beside its timestamp and the same viewport-anchored wash as a bubble.
+- **Source:** F7, ADR-378 amendment, ERROR-1063.
+- **Status:** TODO.
+
+### P1W2-MOTION-01 - Shared-bounds hero open and close
+
+- **Setup:** A chat with photos at the top, middle and bottom of the list; Android and Desktop; HIGH tier and reduced motion on.
+- **Steps:** Tap a photo, close the viewer, tap a photo that is partly off-screen, then repeat with reduced motion and with the ultra-low tier.
+- **Pass:** The viewer grows from the tapped thumbnail and shrinks back to it, with no flash or jump; a tile that scrolled away falls back to a plain fade; reduced motion and the ultra-low tier never run the hero; no frame spike on a MEDIUM phone.
+- **Source:** T8, ADR-379.
+- **Status:** TODO.
+
+### P1W2-MOTION-02 - Composer-to-bubble send morph and its fallbacks
+
+- **Setup:** A HIGH-tier device with motion on; a slow device/large thread for the burst case.
+- **Steps:** Send one short text; then send a text while a reply is quoted, send a photo, send three messages quickly, and send with `minimalChrome`/ultra-low/reduced motion.
+- **Pass:** A single text send shows the 180 ms overlay into the new bubble while the message is already persisted; reply/photo/multi-send/restricted tiers insert normally with no overlay; the destination bubble is hidden only during the overlay and reappears even if the echo is replaced.
+- **Source:** T8, ADR-379.
+- **Status:** TODO.
+
+### P1W2-MOTION-03 - Reaction flight cap and cancellation
+
+- **Setup:** A dense thread; motion on.
+- **Steps:** Pick several reactions quickly from the focus overlay, react to a message near the edge, and switch chats while a glyph is in flight.
+- **Pass:** The glyph flies from the tapped emoji to the bubble and the count updates immediately; at most three glyphs are in the air and the oldest is dropped; a target outside the viewport or a chat switch cancels the flight; no row height changes; reduced motion skips it.
+- **Source:** T8, ADR-379.
+- **Status:** TODO.
+
+### P1W2-GLASS-01 - Chrome material across API levels, tiers and privacy surfaces
+
+- **Setup:** Android API 24/30, 31/32 and 33+ devices plus Windows Desktop; light and dark; all wallpapers; the ultra-low, LOW and HIGH tiers.
+- **Steps:** Open a chat and inspect the header and composer over each wallpaper; switch the tier; open Settings → security/enrolment dialogs; enable reduced motion.
+- **Pass:** The header/composer use the role tint with a visible top rim and bottom hairline and keep the primary text at AA contrast; HIGH shows the tint, LOW/ultra-low/reduced motion keep today's opaque surfaces; no bubble, password, security or enrolment sheet becomes translucent; Desktop draws the crisp tint; no frame-rate regression while scrolling.
+- **Source:** T9, ADR-380.
+- **Status:** TODO.
+
+### P1W2-GLASS-02 - Live backdrop blur / AGSL material (deferred)
+
+- **Setup:** An API 33+ device and an API 31/32 device, after the backdrop capture path is implemented.
+- **Steps:** Scroll a long chat under the header and composer; confirm the captured strip excludes the IME, dialogs and security sheets; leave the chat idle and profile captures.
+- **Pass:** The blur is bounded to the header/composer strip, an idle settled chat performs zero redundant captures, the effect instance is reused for unchanged bounds, contrast still passes, and the API 31/32 path falls back cleanly.
+- **Source:** T9, ADR-380 (deferred: no verified AGSL dependency; backdrop capture needs device validation).
+- **Status:** BLOCKED.
+
+## 2026-12-01 — Desktop video call log review
+
+Source: `docs/audit/2026-12-01-desktop-video-call-log-review.md` (ERROR-1092..1099). Nothing was fixed in code; these
+checks capture evidence and verify the future fixes.
+
+### CALLLOG-01 - Classify the low incoming video frame rate
+
+- **Setup:** Windows desktop and the Android phone on the same Wi-Fi; logs captured on **both** devices from before the call starts.
+- **Steps:** Place a 1:1 video call for 60 s; hold the phone still, then move it; note when the phone switches to 540p/720p.
+- **Pass:** The cause of the 4-7 fps incoming video is named as phone-side (camera/encoder output rate on the phone log) or desktop-side (frames received vs decoded vs drawn), with the log lines quoted. After a fix, incoming video stays at or above 20 fps on a clean LAN.
+- **Source:** ERROR-1099; audit §3.2.
+- **Status:** TODO.
+
+### CALLLOG-02 - Per-process CPU and GPU during a 1:1 video call
+
+- **Setup:** Windows desktop, Task Manager Details tab with the CPU and GPU engine columns, call stats panel closed.
+- **Steps:** Record 60 s idle, then 60 s of a 1:1 video call; note the top processes and which GPU engine (3D, Video Decode, Video Encode, Copy) is busy.
+- **Pass:** A table of CPU % per process (Flash, camera service, audio service, DWM) and the busy GPU engine is recorded in `logs/experiments.md`, so the fixes target the real consumer.
+- **Source:** ERROR-1093; audit §4.1, §4.3.
+- **Status:** TODO.
+
+### CALLLOG-03 - Before/after measurement for each CPU/GPU fix
+
+- **Setup:** Same as CALLLOG-02; one build per fix (A-F in the audit §4.4).
+- **Steps:** Repeat CALLLOG-02 for each fix.
+- **Pass:** Each fix has its own EXP entry with before/after CPU and GPU numbers; a fix without a measured gain is not kept.
+- **Source:** ERROR-1093; audit §4.4.
+- **Status:** TODO.
+
+### CALLLOG-04 - No virtual-adapter ICE candidates
+
+- **Setup:** Windows desktop with the VirtualBox and Hyper-V adapters enabled.
+- **Steps:** Place a 1:1 video call.
+- **Pass:** No `error 10051` / "Failed to send STUN ping" lines for the 192.168.56.x or 172.x virtual adapters; the signalled candidates contain no virtual-adapter addresses.
+- **Source:** ERROR-1094; audit §2.1.
+- **Status:** TODO.
+
+### CALLLOG-05 - A/V drift shows a plausible value
+
+- **Setup:** Any 1:1 video call after the ERROR-1092 unit fix.
+- **Steps:** Read the `CALL_DIAG ... avDrift=` values for 60 s.
+- **Pass:** `avDrift` stays in double-digit to low three-digit milliseconds, never six or seven digits.
+- **Source:** ERROR-1092; audit §3.1.
+- **Status:** TODO.
+
+## 2026-12-03 — Cross-department relay fix (XDEPT-01..10)
+
+Source: `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` §10 (`ADR-386`, `ERROR-1100`, `ERROR-1096`). Device/manual acceptance tests for re-enrolment across departments, anchored sealing-key rotation, and hidden-department `externalContact` enforcement.
+
+### XDEPT-01 — Cross-department re-enrolment reaches peer via relay within 60 s
+
+- **Setup:** Phone P and desktop D enrolled in departments A and A of the same Hub; chat works. Disconnect LAN (relay only).
+- **Steps:** P leaves the organisation and re-enrols into department B via invite. Within 60 s, D sends text to P and P sends text to D through the relay.
+- **Pass:** Both messages arrive. `chat.path path=hub` on the sender. No manual key confirmation is needed if P and D are paired or ORG-anchored (D3); `hub.sealing.rotated` appears when rotating.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, ADR-386, ERROR-1100.
+- **Status:** TODO.
+
+### XDEPT-02 — Unanchored peer still requires manual key confirmation
+
+- **Setup:** Same as `XDEPT-01`, except P and D have never paired and D has no verified `OrgMemberStatement` for P.
+- **Steps:** P leaves and re-enrols into B; D sends to P through the relay.
+- **Pass:** D shows `"security key changed, confirm"` (`HubWaitReason.KEY_CHANGED`). After confirming, the message delivers.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D3, ADR-386.
+- **Status:** TODO.
+
+### XDEPT-03 — Hidden closed department shows honest reason and blocks Hub traffic
+
+- **Setup:** P's new department B is marked hidden, and B's head has NOT enabled `"Members can be contacted from other departments"` (`externalContact = false`).
+- **Steps:** D (in department A) attempts to send a message to P through the Hub, and P attempts to send to D.
+- **Pass:** D shows `"This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments."` (never a silent wait). Nothing is delivered through the Hub in either direction.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D6–D7, ADR-386.
+- **Status:** TODO.
+
+### XDEPT-04 — Queued messages during re-enrolment arrive once in order
+
+- **Setup:** Phone P and desktop D enrolled on the Hub, LAN disconnected.
+- **Steps:** D sends 10 sequential messages to P while P is leaving and re-enrolling into department B.
+- **Pass:** All 10 messages arrive at P once, in order, after the move completes.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, §2.7.
+- **Status:** TODO.
+
+### XDEPT-05 — Re-enrolling back into original department leaves no stale department state
+
+- **Setup:** Continuation of `XDEPT-01` (P in department B).
+- **Steps:** P leaves and re-enrols back into department A; D chats with P via relay within 60 s.
+- **Pass:** Same as `XDEPT-01`; no stale department B appears anywhere on D.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D1/D5.
+- **Status:** TODO.
+
+### XDEPT-06 — Hub restart between unenrol and re-enrol
+
+- **Setup:** Phone P and desktop D enrolled on the Hub, LAN disconnected.
+- **Steps:** P leaves (`unenrol`), restart the Hub server, then P re-enrols into department B and D chats with P via relay.
+- **Pass:** Same as `XDEPT-01`.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, Phase 1.
+- **Status:** TODO.
+
+### XDEPT-07 — Hub-linked group works across hidden closed department (Q2b / ERROR-1096)
+
+- **Setup:** A Hub-linked group containing P and D (`GROUP_SEALED_V1`).
+- **Steps:** P moves to hidden department B (with `externalContact` off), then P and D send group messages both ways.
+- **Pass:** Group messages flow both ways without blocking on `LEGACY_MEMBERS_PRESENT`. Closes `ERROR-1096` once verified.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, Q2b, ERROR-1096.
+- **Status:** TODO.
+
+### XDEPT-08 — Admin console lists re-enrolled device only under new department
+
+- **Setup:** P moved from department A to department B via re-enrolment.
+- **Steps:** Open the Hub Admin Console and inspect Devices and People.
+- **Pass:** P is listed under department B only, in both Devices and People, with no old department A admin/group scope remaining.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, Phase 1.
+- **Status:** TODO.
+
+### XDEPT-09 — Enabling external contact opens relay reachability without restart
+
+- **Setup:** Continuation of `XDEPT-03` (B hidden, `externalContact = false`, D and P open).
+- **Steps:** B's head switches on `"Members can be contacted from other departments"` in the Admin Console; do not restart either app.
+- **Pass:** Within 60 s, D and P chat both ways through the relay with no app restart.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D7 / Phase 4A.
+- **Status:** TODO.
+
+### XDEPT-10 — Another department's head cannot toggle external contact
+
+- **Setup:** Two departments A and B with separate department heads (`DEPT_ADMIN`).
+- **Steps:** A head of department A attempts to change department B's `externalContact` switch via the API or console.
+- **Pass:** Request is refused (`403 ERR_FORBIDDEN`); department B's setting is unchanged, and the audit log records no change.
+- **Source:** `CROSS-DEPARTMENT-RELAY-FIX.md` §10, D7 / Phase 4A.
+- **Status:** TODO.
+
+### XDEPT-11 — Sealing-key rotation across an app restart (ERROR-1105)
+
+- **Setup:** D and P enrolled, LAN off. Case A: P is ORG-anchored for D (verified `OrgMemberStatement`), not paired. Case B: the same, but P's identity key is replaced on the Hub (re-enrol P from a reinstalled app so it has a new identity key).
+- **Steps:** D sends to P once (the pin and its identity are stored). Force-stop and reopen D. Case A: P re-enrols with a new sealing key but the same identity; D sends. Case B: P comes back with a new identity and a new sealing key; D sends.
+- **Pass:** Case A: the message is sent with no prompt, and `hub.sealing.rotated auto=true` appears on D. Case B: D shows the "security key changed" prompt (`HubWaitReason.KEY_CHANGED`), nothing is sent until it is confirmed, and no `hub.sealing.rotated` line appears.
+- **Source:** ERROR-1105, review X1 (`docs/audit/2026-12-05-implemented-plans-review.md`), ADR-386 D3.
+- **Status:** TODO.
+
+## 2026-12-03 — Name-change integration (NAME-01..10)
+
+Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). Device/manual acceptance tests for device rename propagation to Hub, directory, Admin Console, and colleagues across Android and Desktop, including offline queueing, admin lock/unlock, hostile input cleaning, and duplicate disambiguation.
+
+### NAME-01 — Enrolled Android rename reaches Hub console and People within 10 s
+
+- **Setup:** Enrolled Android phone A connected to Hub.
+- **Steps:** Settings -> rename device to `"Aurora"`.
+- **Pass:** Within 10 s Hub Admin Console Devices shows `"Aurora"`; People list shows `"Aurora"`; log records `PUT /api/v1/device/name` `200`.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, ADR-387, ERROR-1101.
+- **Status:** TODO.
+
+### NAME-02 — Colleague sees updated name across People, chat, and call screens
+
+- **Setup:** After `NAME-01`, enrolled phone B (colleague on the same Hub).
+- **Steps:** Open People and a chat/call screen with phone A on phone B.
+- **Pass:** Phone B shows `"Aurora"` after at most one sync interval; no screen shows the old name.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D8, ADR-387.
+- **Status:** TODO.
+
+### NAME-03 — Enrolled Desktop rename reaches Hub, phones, and LAN without restart
+
+- **Setup:** Enrolled Desktop and enrolled phones A and B on the same Hub and LAN.
+- **Steps:** Rename Desktop in Desktop Settings.
+- **Pass:** Hub, phone A, and phone B show the new name; Desktop's own hello and Nearby entry on LAN show it without restart.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D6, ADR-387.
+- **Status:** TODO.
+
+### NAME-04 — Offline rename queues persistently and flushes on reconnect
+
+- **Setup:** Enrolled phone A with Hub connection active.
+- **Steps:** Put phone A in airplane mode, rename device, then disable airplane mode to reconnect.
+- **Pass:** New name reaches the Hub after reconnect; no error toast is shown; Hub audit log records one `device.name.change`.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D7, ADR-387.
+- **Status:** TODO.
+
+### NAME-05 — Admin rename locks device name until admin unlocks
+
+- **Setup:** Enrolled phone A connected to Hub; admin signed into Hub Admin Console.
+- **Steps:** Admin renames A in the console; inspect A's Settings and attempt a self-rename on A; then admin clicks `"Unlock name"` and A renames again.
+- **Pass:** Hub, directory, and peers update; A shows `"Name set by your organisation"` and self-rename is refused (`409`) with that notice; after `"Unlock name"`, A can rename itself again.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D5, ADR-387.
+- **Status:** TODO.
+
+### NAME-06 — Paired-only (non-ORG) LAN rename updates both Android and Desktop
+
+- **Setup:** Paired-only (not enrolled in ORG) peers on LAN (Android and Desktop).
+- **Steps:** Peer renames on LAN, then starts a new session.
+- **Pass:** Paired peer's chat title, group member rows, notification, and call screen update at next session on BOTH Android and Desktop.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, Phase 4, ADR-387.
+- **Status:** TODO.
+
+### NAME-07 — Hostile rename input is sanitised and bounded without layout break
+
+- **Setup:** Enrolled device (Android or Desktop).
+- **Steps:** Rename to a hostile string containing control chars, RTL bidi override, 500 chars, and ZWJ emoji.
+- **Pass:** Stored and displayed name is cleaned by `HubNames.clean`, at most 128 Unicode code points, never blank, and causes no layout break.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D3, ADR-387.
+- **Status:** TODO.
+
+### NAME-08 — Identical peer names show 4-character disambiguator
+
+- **Setup:** Two distinct enrolled or paired devices with the same display name.
+- **Steps:** Open People, Nearby, and shared group-member lists.
+- **Pass:** Lists show the 4-character fingerprint disambiguator suffix (e.g. `"Sam (a1f3)"`) on both distinct entries, while unique names remain unsuffixed.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D8, ADR-387.
+- **Status:** TODO.
+
+### NAME-09 — New app against pre-change Hub degrades gracefully
+
+- **Setup:** Old Hub build (without `PUT /api/v1/device/name`, returning `404`/`405`) + new app build.
+- **Steps:** Rename the enrolled device locally in Settings and observe app logs.
+- **Pass:** Rename works locally; no error is shown to the user; no retry storm appears in the log.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, §5.3, D7.
+- **Status:** TODO.
+
+### NAME-10 — Rapid burst of 5 renames converges on last name without spam
+
+- **Setup:** Enrolled device connected to Hub.
+- **Steps:** Rename the device 5 times quickly in succession.
+- **Pass:** Hub ends with the 5th (last) name; peers converge on it; Hub log shows no more than a few `PUT /api/v1/device/name` calls.
+- **Source:** `NAME-CHANGE-INTEGRATION.md` §10, D7, ADR-387.
+- **Status:** TODO.
+
+### NAME-11 — Re-enrolling keeps an admin-locked name (ERROR-1104)
+
+- **Setup:** An enrolled phone whose name an administrator changed in the console (the name is locked).
+- **Steps:** On the phone, leave the organisation, rename the device in Settings, then re-enrol with a new invite.
+- **Pass:** The console's Devices and People, and colleagues, still show the administrator's name, and the console still shows it as locked. A rename on the phone is refused as before. After an administrator unlocks the name, the same sequence takes the phone's new name.
+- **Source:** ERROR-1104, review N1 (`docs/audit/2026-12-05-implemented-plans-review.md`), ADR-387 D5.
+- **Status:** TODO.
+
+## 2026-12-04 — Chat bubble upgrade baseline & verification (`BUB-*`)
+
+### BUB-PERF-01 — 2,000-message scroll frame baseline vs B1–B7 comparison (slowest phone & desktop)
+
+- **Setup:** Installed release/benchmark build of Flash on the slowest owned Android device (and Windows desktop host) with a seeded 2,000-message mixed conversation (`FlashStressMath` mix: grouped text runs, jumbo emoji, links, quoted replies, media, inline & docked reactions).
+- **Steps:** Clear frame stats (`adb shell dumpsys gfxinfo com.transfer.flash reset`), perform repeated flings across the 2,000-message thread (and run `:benchmark` `FrameTimingMetric` when seeded conversation title is provided), then capture `dumpsys gfxinfo` and Desktop frame timings.
+- **Pass:** Frame time P90 and janky-frame percentage are no worse than the Phase 0 baseline + 5 %, with smooth 60 Hz scroll and zero per-frame allocation spikes.
+- **Source:** `CHAT-BUBBLES-TELEGRAM-UPGRADE.md` §5.4, §10, `EXP-144`, `ADR-388`.
+- **Status:** TODO (pre-change baseline cannot be captured in Phase 0 without product-code test wiring on V760 `2.3.2` — see `EXP-144`).
+
+### BUB-01 — Grouped bubble corners (LTR, light & dark, wash & border)
+- **Setup:** Installed Android & Desktop debug builds showing `SINGLE`, `TOP`, `MIDDLE`, and `BOTTOM` message runs for both incoming and outgoing bubbles (`Default Light`, `Default Dark`, `minimalChrome`, `ultraLowUi`).
+- **Pass:** Sender-side abutting corners use 6 dp (`FlashShapes.bubbleInnerRadius`), outer corners keep 20 dp, only `SINGLE`/`BOTTOM` draw tails, outgoing gradient wash and incoming hairline border trace the grouped outline cleanly, and `ultraLowUi` stays plain rounded.
+- **Status:** TODO.
+
+### BUB-02 — Grouped bubble corners in RTL layout
+- **Setup:** Android & Desktop switched to an RTL locale (e.g., Arabic) showing incoming and outgoing runs.
+- **Pass:** Inner 6 dp corners and tails mirror onto the physical sender side without visual seams or clip artifacts.
+- **Status:** TODO.
+
+### BUB-03 — Inline timestamp and delivery status across wrapping and scaling
+- **Setup:** Short messages (`"ok"`), multi-line messages with short last lines, full last lines, messages ending with `\n`, invite cards, RTL strings, and 200 % font scaling on Android & Desktop.
+- **Pass:** Timestamp + delivery status sit inline on the last line whenever trailing room permits without clipping/overlap, wrap cleanly onto a trailing row otherwise, and remain accessible/readable at 200 % font scale.
+- **Status:** TODO.
+
+### BUB-04 — Large emoji-only messages (`1–3` hero emoji vs `4+` & exclusions)
+- **Setup:** Send/receive `😀`, `😀👍`, `👨‍👩‍👧‍👦🎉🔥`, `😀😀😀😀`, text `"1"`, `"#1"`, emoji + reply, emoji + attachment, and toggle `minimalChrome` and `ultraLowUi`.
+- **Pass:** 1–3 pure emoji render at scaled hero sizes without a bubble fill (with translucent timestamp pill, or pill-less in `minimalChrome`), 4+ emoji and digits/replies/attachments/`ultraLowUi` render inside standard bubbles, and selection highlight/long-press/swipe remain functional.
+- **Status:** TODO.
+
+### BUB-05 — Per-sender colours in groups (`FlashAvatar` & quoted replies parity)
+- **Setup:** Group chat with >=5 distinct members including two members sharing a display name (`senderId` differs), plus quoted replies between members and outgoing replies in Light & Dark themes.
+- **Pass:** Each member's `FlashAvatar`, group header name, and incoming quoted-reply bar/name share the same hue; distinct `senderId`s diverge cleanly; outgoing quote cards keep `chatTextOutgoing`; 1:1 DMs and `ultraLowUi` remain unchanged.
+- **Status:** TODO.
+
+### BUB-06 — Per-chat accent precedence and restore in groups (`ADR-375` / Q2)
+- **Setup:** Active group chat with per-sender colors; apply a per-chat accent via Chat Appearance sheet, inspect headers and incoming replies, then clear the accent back to default.
+- **Pass:** Active per-chat accent overrides per-sender header and reply accents consistently; clearing the accent immediately restores per-sender colors.
+- **Status:** TODO.
+
+### BUB-07 — Double-tap quick reaction (`👍`) and zero-delay selection mode
+- **Setup:** Double-tap an incoming/outgoing message (including one with an existing `❤️` reaction), enter multi-select mode and tap messages rapidly, and double-tap a `Pending` / `Failed` / left-group message.
+- **Pass:** Double-tap toggles `👍` independently without removing other reactions; single taps in selection mode toggle immediately with zero double-tap delay; `Pending`/`Failed`/inactive-group messages ignore double-tap with no haptic.
+- **Status:** TODO.
+
+### BUB-08 — Quick-reaction accessibility (`TalkBack`) and Desktop media/mouse checks
+- **Setup:** TalkBack enabled on Android (`"React with 👍"` custom action), plus Desktop mouse right-click and single-tap photo grid tiles.
+- **Pass:** TalkBack exposes and triggers `"React with 👍"`; single-tapping photos opens the media viewer once without accidental reaction or double-open; Desktop secondary-click still opens the context menu cleanly.
+- **Status:** TODO.
+
+### BUB-09 — Tappable links, IDN Punycode confirmation dialog, and contextual `Copy link`
+- **Setup:** Messages containing `https://...`, `www.`, bare domains with parens, `mailto:`, `tel:`/`+1-555-0100`, an IDN homograph (`https://аррӏе.com/login`), a Flash group invite URI, an unsupported scheme (`ftp://...`), search highlight overlaps, and quoted reply links.
+- **Pass:** Every external link tap opens `"Open this link?"` showing full URI, scheme, host, and Punycode `xn--` warning for IDN hosts plus Cancel / Copy / Open; invite links route to the in-app join flow; unsupported schemes toast safely without crash; long-press offers `"Copy link"`; selection mode disables link navigation; quoted replies remain non-clickable.
+- **Status:** TODO.
+
+### BUB-10 — In-bubble reactions vs external dock (`D8`) and last-bubble anchor (`DT-05`)
+- **Setup:** Messages with 1, 2, 3, and 4+ reactions across short text, wrapping text, media messages, jumbo emoji, `minimalChrome`, and `ultraLowUi`; react to the bottommost message while scrolled at bottom and while scrolled up.
+- **Pass:** Fitting text-message reactions (`<=3` normal / `<=2` at `>=150 %` font scale) render inside the bubble (`INLINE_WITH_REACTIONS` or `REACTIONS_ROW`) and NEVER duplicate the external `FlashReactionsDock`; `4+` chips / media / jumbo emoji / `minimalChrome` / `ultraLowUi` dock externally; scrolling/bottom-stick stays steady when reacting.
+- **Status:** TODO.
+
+### BUB-11 — Theme & tier visual matrix across `B1–B7`
+- **Setup:** Verify `Default Light`, `Default Dark`, custom imported `.flashtheme` presets (extreme bright/dark accents), `minimalChrome`, `ultraLowUi`, and 200 % font scale across representative `B1–B7` messages on Android & Desktop.
+- **Pass:** All bubble fills, sender names, inline links, gradient wash stops, and in-bubble reaction chips stay legible with zero clipping or contrast regressions.
+- **Status:** TODO.
+
+### BUB-12 — Accessibility & low-brightness OLED contrast audit (`B1–B7`)
+- **Setup:** Low-brightness dark theme on OLED device with TalkBack focus traversal and large text/display size.
+- **Pass:** Focus order moves logically through bubble body, links, in-bubble chips, and metadata; contrast targets (`4.5:1` text/links/counts, `3:1` bars/chips) hold visually on dark surfaces.
+- **Status:** TODO.
+
+---
+
+## 2026-12-04 — Overflow menu Telegram parity captures & `M2` gate (`PARITY-OVF-*`)
+
+> **Phase 10 (`M2` — migrating the remaining 5 `F22` `DropdownMenu` sites) is HELD until `PARITY-OVF-SIGNOFF` passes (`ADR-389` / `A9.10`).**
+
+### PARITY-OVF-01 — Reference vs Flash static geometry & anchor `screencap` (`T1–T2`)
+- **Setup:** Capture Telegram Android and Flash (`M1` `FlashConversationMenu`) on a physical Android phone in LTR & RTL plus near bottom anchor; measure popup width, corner radius, paddings, icon size, row height, and `⋮` anchor offset (`±1 dp` / `±2 dp`).
+- **Pass:** Measured pixels match `docs/ui/parity/overflow-menu/geometry.md` within `T1` (`±1 dp`) and `T2` (`±2 dp`), or tokens are adjusted + `docs/ui/parity/overflow-menu/geometry.md` updated.
+- **Status:** TODO (blocked on attached phone).
+
+### PARITY-OVF-02 — 240 fps open reveal, decelerate curve & per-item cascade (`T3–T7`)
+- **Setup:** Record 240 fps video (`ffmpeg` frame dump to `E:\FlashWork\parity\overflow-menu\`) tapping `⋮` on Telegram and Flash; extract `t_first`, `t_50`, `t_settle`, overshoot, curve RMS, and item stagger order/offsets.
+- **Pass:** Meets `TELEGRAM-PARITY-STANDARD.md` §4 tolerances `T3–T7`; numeric frame measurements recorded in `EXP-145` & `docs/ui/parity/overflow-menu/README.md`.
+- **Status:** TODO (blocked on attached phone + `ffmpeg`).
+
+### PARITY-OVF-03 — Dismiss choreography & immediate action dispatch (`T8` / `G2–G5`)
+- **Setup:** Record 240 fps dismiss paths: item tap (e.g. `Search in conversation`), outside tap, system Back gesture/button, and rapid anchor re-tap.
+- **Pass:** Selected action runs synchronously on tap frame without waiting for the 150 ms exit slide/fade; close timing & -5 dp drift satisfy `T3–T8`.
+- **Status:** TODO (blocked on attached phone + `ffmpeg`).
+
+### PARITY-OVF-04 — Mid-flight interruption & spam stress (`T9` / `G6`)
+- **Setup:** Interrupt open at ~50% (`expanded` flip to `false`), reopen mid-close, and toggle 10× rapidly on physical phone.
+- **Pass:** Zero visible frame step jump `> 2%`, zero stuck invisible menu, zero crash.
+- **Status:** TODO (blocked on attached phone).
+
+### PARITY-OVF-05 — Slowest phone jank (`dumpsys gfxinfo` / allocation profiler, `T10–T11`)
+- **Setup:** Run `dumpsys gfxinfo` reset/framestats and Studio allocation profiler over 10 consecutive open/close cycles on the slowest phone (`EXP-145`).
+- **Pass:** Flash jank % <= Telegram, `P90` frame overrun <= 0, and 0 per-frame heap allocations during steady open/close frames.
+- **Status:** TODO (blocked on attached phone).
+
+### PARITY-OVF-06 — TalkBack, 200% font scaling & `reduceMotion` on device
+- **Setup:** Enable TalkBack + `200%` font scale + Android `ANIMATOR_DURATION_SCALE = 0` on phone; traverse and dismiss `FlashConversationMenu`.
+- **Pass:** Pane title announces `"Conversation menu"`, every item stays single-node `Button` `>= 48.dp`, wraps cleanly at `200%`, and snaps immediately when `reduceMotion` is on.
+- **Status:** TODO (blocked on attached phone).
+
+### PARITY-OVF-120HZ — `StartupBenchmark.conversationOverflowMenu120Hz` on 120 Hz phone (`:benchmark`)
+- **Setup:** Attach 120 Hz phone and run `:benchmark:connectedBenchmarkAndroidTest` filtering `conversationOverflowMenu120Hz` with `flash.benchmark.conversationTitle` seeded.
+- **Pass:** 20 open/close cycles complete with zero missed/jank frame spikes above reference baseline in `EXP-145`.
+- **Status:** TODO (blocked on attached 120 Hz device).
+
+### PARITY-OVF-DESK — Desktop 60 Hz pointer, hover, keyboard, `640x480` & `150%` DPI capture (`T12`)
+- **Setup:** Capture side-by-side 60 Hz video of `tdesktop` vs Flash Desktop (`100%` & `150%` DPI, `640x480` viewport): hover highlight, `Up`/`Down`/`Home`/`End`, `Enter` activation, `Esc` focus return to `⋮`.
+- **Pass:** Pointer, keyboard, and DPI behavior match Desktop parity checklist in `docs/ui/conversation-overflow-menu.md` with zero clipping.
+- **Status:** TODO.
+
+### PARITY-OVF-SIGNOFF — Owner side-by-side 1× & 0.25× sign-off (unlocks Phase 10 `M2`)
+- **Setup:** Produce 1× & 0.25× side-by-side comparison videos (`Android` + `Desktop`) from `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, and `PARITY-OVF-DESK` for owner review.
+- **Pass:** Owner explicitly marks `PARITY-OVF-SIGNOFF` PASS before starting Phase 10 (`M2` migration of the 5 `F22` `DropdownMenu` sites).
+- **Status:** TODO (GATE FOR PHASE 10 `M2`).
+- **Note (owner Q4, restated 2026-12-05):** after sign-off, only the menus that open from a button (anchored, like `⋮`) move straight to `FlashPopupMenu`. Menus that open where you long-press or right-click (for example the chat-list row) each need their own Telegram recording and parity addendum first (`CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 10 step 3). Flash keeps its Tick on menu items (Q5).
+
+## 2026-12-05 — Customization port C1/C2 and chat-bar transparency (`CUST-01`, `CUST-02`, `CHROME-OS-01`, `CHROME-AND-01`)
+
+Source: `docs/plans/CHAT-CUSTOMIZATION-PORT.md` (C1, C2), `docs/plans/CHROME-BACKDROP-BLUR.md` (D9, Q2, Q5), `ERROR-1102`. Host tests only so far; nothing below has been run on a device or an installed desktop.
+
+### CUST-01 — Desktop Interface size (C1)
+- **Setup:** Installed Windows build; a 1920 x 1080 screen at 100 % OS scale and a 1366 x 768 screen (or a window on one) at 100 % and 150 % OS scale.
+- **Steps:** Settings → Appearance → Interface size: pick 75, 85, 100, 115, 125, 150 %, then "Reset to 100 %". Repeat with Ctrl+Plus (also Ctrl+Shift+= and numpad +), Ctrl+Minus and Ctrl+0, including while typing in the composer and during a call. Restart Flash. At 150 % on the 1366 x 768 screen, try to shrink the window to its minimum. At 100 % OS scale, check the minimum window is 640 x 480 (`ERROR-1102`: it used to be OS-scale times larger).
+- **Pass:** Each step applies at once without a restart and survives a restart; the shortcuts step through the six sizes and stop at 75 % and 150 %; Ctrl+0 returns to 100 %; typing in the composer is unaffected; the window always fits the screen and nothing is clipped; at 150 % OS scale the minimum is about 960 x 720 physical pixels at 100 % interface size (not 1440 x 1080).
+- **Status:** TODO.
+
+### CUST-02 — Animations row on both hosts (C2)
+- **Setup:** Android phone (HIGH or MEDIUM tier) and the Windows app. OS reduce-motion: Android "Remove animations" (Accessibility), Windows "Animation effects" (Settings → Accessibility → Visual effects).
+- **Steps:** Settings → Appearance → Animations: System, Reduced, Full, each with the OS setting off and on; open a chat and send a message each time. Then pin Performance mode to Low.
+- **Pass:** System follows the OS; Reduced removes motion; Full animates even with the OS setting on and the row shows "Your system asks for less motion; Flash is following your choice here."; on Low the row is disabled and says "Reduced by Performance mode" and nothing animates; the choice survives a restart on both hosts (same stored token `reduce_motion_override`).
+- **Status:** TODO.
+
+### CHROME-OS-01 — Windows Transparency effects off makes the chat bars solid (blur plan Q5)
+- **Setup:** Windows app, Settings → Appearance → "Translucent chat bars" on, HIGH tier.
+- **Steps:** Open a chat and scroll messages under the header and composer. Turn Windows Settings → Personalization → Colors → "Transparency effects" off; wait up to 5 s. Open Flash Settings. Turn Transparency effects back on.
+- **Pass:** With transparency off the header and composer become solid (no tint) within about 5 s, the Flash switch shows off and disabled with "Solid while Windows transparency effects are off"; turning it back on restores the tint and the user's switch value.
+- **Status:** TODO.
+
+### CHROME-AND-01 — Android "Translucent chat bars" switch (blur plan D9)
+- **Setup:** Android phone on HIGH tier with an existing install (upgrade in place).
+- **Steps:** Open a chat: the bars are tinted as before. Settings → Appearance → "Translucent chat bars" off, back to the chat; then on. Restart the app. Pin Performance mode to Low.
+- **Pass:** The upgrade keeps the tint (default on); off gives solid bars at once and survives a restart; on Low the row is disabled with its reason.
+- **Status:** TODO.
+
+## 2026-12-05 — Call video CPU: hardware H.264, desktop MEDIUM camera, load governor (`CALLHW-01..06`)
+
+Source: ADR-390, `docs/audit/2026-12-04-webrtc-video-call-cpu-review.md` §3 items 1–4, 6–8, `docs/plans/CALL-HARDWARE-VIDEO.md`.
+Host tests only; none of this is device-verified. Record numbers in `logs/experiments.md` (CALLLOG-03 applies).
+
+### CALLHW-01 - Two phones negotiate H.264
+
+- **Setup:** two Android phones on this build, same Wi-Fi, `adb logcat` on both.
+- **Steps:** 1:1 video call for 60 s; open the stats panel.
+- **Pass:** `session.up … features=` lists `hwv1` on both; the stats codec reads H264 on both directions; the picture is
+  live both ways. A phone without an H.264 encoder still shows video (VP8 fallback).
+- **Status:** TODO.
+
+### CALLHW-02 - Phone CPU and heat before/after H.264
+
+- **Setup:** the same two phones; one build before ADR-390 and this build.
+- **Steps:** 5-minute 1:1 video call on each build; read CPU (`top -H` or Android Studio profiler) and battery temperature.
+- **Pass:** lower CPU on this build, recorded as an EXP entry; no new picture freeze.
+- **Status:** TODO.
+
+### CALLHW-03 - Load governor steps down and back up
+
+- **Setup:** Windows desktop ↔ phone 1:1 video call on a clean LAN; desktop under a synthetic CPU load (for example a
+  `stress` loop on all cores) for 20 s, then idle.
+- **Steps:** watch `CALL: load governor: video →` lines and the sent resolution in the stats panel.
+- **Pass:** `LIGHT` after about 8 s of load, `HEAVY` 8 s later if the load stays; back up one rung after 30 s of idle each;
+  audio never breaks. If 35 % / 18 % are wrong for real hardware, record the measured values and adjust.
+- **Status:** TODO.
+
+### CALLHW-04 - Desktop sends 540p24 when no tier is pinned
+
+- **Setup:** Windows desktop with Performance mode on Automatic.
+- **Steps:** 1:1 video call; read the stats panel's outgoing resolution and the desktop's CPU (CALLLOG-02 method).
+- **Pass:** outgoing ≤ 960 × 540 at ≤ 24 fps; CPU lower than the pre-change build; pinning HIGH restores 1080p30.
+- **Status:** TODO.
+
+### CALLHW-05 - Preview off when the camera is off, small tiles at 15 fps
+
+- **Setup:** Windows desktop 1:1 and group video calls.
+- **Steps:** turn the camera off and on; watch `CALL_RENDER render stats` lines for the preview track.
+- **Pass:** no render stats for the preview while the camera is off; the preview reports `converted≈15fps` while on; the main
+  tile is unchanged; Task Manager shows lower CPU/GPU with the preview visible than the pre-change build.
+- **Status:** TODO.
+
+### CALLHW-06 - Android opens a camera mode no larger than requested
+
+- **Setup:** Android phone, MEDIUM or LOW tier, `adb logcat`.
+- **Steps:** start a video call; read the camera's opened size (`Camera2Session` / `CameraCapturer` log lines).
+- **Pass:** the opened size is ≤ the requested profile size (for example 960 × 540 or smaller for MEDIUM), not 1280 × 720 or
+  1920 × 1080; the picture is not stretched.
+- **Status:** TODO.
+
+## 2026-12-05 — Hub v3 "Front Page" redesign mock, owner review (`HUBV3-01..08`)
+
+Source: `docs/ui/hub-v3-redesign.md` (Status DESIGNED — awaiting owner review), mock `design/hub-v3/index.html`. A standalone
+HTML/CSS/JS design mock, **not product code, not in the Gradle build, nothing committed**. Screenshot-checked in headless Chrome
+(`design/hub-v3/shots/`, zero console errors) but not yet looked at by a person. Open `design/hub-v3/index.html` directly in Chrome or
+Edge (no server needed). The Compose port starts only after these checks pass. All **Status: TODO**.
+
+### HUBV3-01 — It resonates, and it is not the current screen
+
+- **Setup:** the mock at State = Fresh, Light, then Dark; the running app's current Hub tab (or `docs/ui/hub-workspace-renders/`) beside it.
+- **Steps:** look at the phone and the desktop frames for a minute each before clicking anything.
+- **Pass:** the owner says it no longer feels flat/generic and does not read as a restyle of the 2026-11-06 workspace (no segmented
+  tabs, no section heading + help sentence, no status chip/chevron, no cards). Record the owner's words in the Results log.
+- **Status:** TODO.
+
+### HUBV3-02 — Same app as Chats / Nearby / Transfers, inside the real shells
+
+- **Setup:** mock, both themes; the installed app on a phone and on Windows.
+- **Steps:** compare the bottom-nav capsule, the desktop rail, colours, type and avatars against the app.
+- **Pass:** Pulse teal and graphite only (no new hue), the UI-046 capsule with Hub badge, the 68dp rail with medallion and edge bar,
+  round `FlashAvatar` faces in the real palette; nothing feels like a separate product.
+- **Status:** TODO.
+
+### HUBV3-03 — Simple enough ("the hub is a simple thing")
+
+- **Steps:** on the phone frame, State = Fresh, scroll the front page once top to bottom.
+- **Pass:** the first viewport shows the organisation, the Line, search, the lead announcement and the department faces; the whole page
+  is at most one lead, one latest item, one faces row and three groups; nothing looks like a dashboard (no stat tiles, rings, counters).
+- **Status:** TODO.
+
+### HUBV3-04 — The Line tells every connection state
+
+- **Steps:** switch State through Fresh, Updating, Offline · cached, Trust needs renewal, Never synced, Removed; read the legend
+  section under the frames.
+- **Pass:** each state is distinguishable by the words alone and by the Line alone; Trust shows the sentence with a working "Why?";
+  Updating's travelling light stops with Motion = Reduced; Retry on Offline/Trust/Never plays Updating then Fresh.
+- **Status:** TODO.
+
+### HUBV3-05 — Every feature still reachable
+
+- **Steps:** on both frames click "All news · 12", a news item, "Everyone · 42", a face, the People "Departments" action and a
+  department row, "All groups · 7", the status line; switch Role = Admin.
+- **Pass:** News list, reader, People with department chips, person profile (sheet on phone, detail pane on desktop), Departments,
+  Groups (Yours/Other with Join/Request/Pending), Hub status all reachable in ≤ 2 taps from the front page; Admin shows "Share an update"
+  and the reader's More menu; owner answers open questions 3 and 4 of the design doc (desktop person tap, department page).
+- **Status:** TODO.
+
+### HUBV3-06 — Empty and terminal states
+
+- **Steps:** State = No announcements (Member, then Admin), Never synced, Removed, Not enrolled.
+- **Pass:** No announcements keeps people and groups and shows the member/poster sentence; Never synced is one calm statement with
+  Retry and a zero Hub badge; Removed shows the removal sentence and "Sign out of organisation" with a broken Line and no badge; Not
+  enrolled has Transfers instead of Hub on both navs.
+- **Status:** TODO.
+
+### HUBV3-07 — Honesty and presence rules kept
+
+- **Steps:** open Kofi (unpaired, through the server), Priya (paired, on Wi-Fi), Elin (presence withheld); open any announcement.
+- **Pass:** reach sentences match `FlashHubCopy` exactly; the unpaired footer appears only for unpaired people; Elin has no dot at all
+  (D2); the plain-text announcement notice is in the front-page footer, the News list and the reader.
+- **Status:** TODO.
+
+### HUBV3-08 — Open design questions answered
+
+- **Steps:** read "Open questions for the owner" in `docs/ui/hub-v3-redesign.md` (date eyebrow, faces source, desktop person tap,
+  department page, masthead curves — Chrome = Minimal shows the flat variant).
+- **Pass:** each question has an owner answer recorded in the design doc; the doc's status moves to APPROVED (or the rejected parts are
+  listed) before any Compose work starts.
+- **Status:** PARTIAL (2026-12-05): the owner asked for the Compose port to start without answering the five questions. The port uses the mock's defaults: keep the date eyebrow; faces = your department (department heads for an administrator without one); desktop person tap opens the profile in the detail pane; a department row still opens the department page, and People has a "Departments" action; keep the curves. Answers still owed; recording them closes this test.
+
+## 2026-12-05 - Hub v3 front page, Compose port (`HUBV3-09..16`)
+
+Source: `docs/ui/hub-v3-redesign.md` "Implementation log", commits `9e24ba4b` and `ec5fa1bc`. Unit-tested and rendered by the desktop fixture
+(`FLASH_HUB_RENDER_DIR`), not seen on a phone or an installed desktop.
+
+### HUBV3-09 - The tab lands on the front page
+- **Steps:** open the Hub tab on an enrolled phone; kill and reopen the app; rotate. Repeat on the installed desktop.
+- **Pass:** the front page shows (date eyebrow, organisation name, role line, the Line, search, News / your department / groups). An install that was on a v2 segment (for example Groups) also opens on the front page; an open person or announcement is kept across rotation.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
+
+### HUBV3-10 - The Line tells the connection in every state
+- **Steps:** with the phone online, pull to refresh; turn Wi-Fi off; let colleague trust come within 3 days of expiry (or use a test hub with a short lease); set the clock a day wrong; revoke the device on the console.
+- **Pass:** solid teal + "Connected · updated ..."; a light travels hub -> device while "Updating..." (none with Remove animations on); dotted grey + "Offline · showing information from ..." + Retry; amber dotted with the trust or clock sentence and "Why?" even while offline; the revoked page. The words always match the Line.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
+
+### HUBV3-11 - Front page content and caps
+- **Steps:** in an organisation with pinned and unpinned news, a department of 10+ colleagues and 5+ groups, read the front page as a member, then as an administrator without a department.
+- **Pass:** one lead (the pinned item) and one latest item; at most 8 faces (heads first, presence dot only when known, never yourself) plus "All N"; at most 3 groups with yours first. The administrator sees "Department heads". "All news", "Everyone" and "All groups" open the lists.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
+
+### HUBV3-12 - Lists, back and reselect
+- **Steps:** open each list from the front page; use the back arrow, system back, and tap the Hub tab while on a list and again on the front page.
+- **Pass:** a list slides in; back returns to the front page at its scroll position; tapping Hub on a list returns to the front page, on the front page scrolls to the top. People has a "Departments" action. Search still works from the front page and from a list.
+- **Status:** TODO.
+
+### HUBV3-13 - Opening news marks it read
+- **Steps:** with an unread announcement, tap the lead story.
+- **Pass:** the reader opens; back on the front page the unread dot shrinks away and the tab badge drops by one.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
+
+### HUBV3-14 - Large text, RTL and screen reader
+- **Steps:** font size 200 %; an RTL language; TalkBack (Android) and Narrator (Windows) over the front page.
+- **Pass:** the masthead wraps to 2 lines then ellipsis, nothing overlaps, the search hint ellipsizes; in RTL the Line starts at the right and the arrows point left; the status row is read as one button ("Connected, updated ... Open hub status"), faces as "Name, head of Department", unread items say "Unread"; the Line itself is silent.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
+
+### HUBV3-15 - Minimal chrome and ultra-low UI
+- **Steps:** turn on Minimal chrome, then the low-UI mode.
+- **Pass:** the masthead curves disappear; everything else stays.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
+
+### HUBV3-16 - Refresh light cost
+- **Steps:** on a MEDIUM-tier phone, start a refresh on the front page and watch with the GPU profiler or a frame-time overlay.
+- **Pass:** no dropped-frame burst while the light travels; the infinite animation stops when "Updating..." ends.
+- **Status:** OBSOLETE (2026-12-06) — the v3 front page was replaced by the v4 "Badge" home (ADR-392); see `HUBV4-01..08`.
+
+## 2026-12-06 — Hub v4 "Badge" home and rectangular bottom nav (`HUBV4-01..08`)
+
+Source: `docs/ui/hub-v4-badge.md`, ADR-392. Unit-tested (`FlashHubFrontMathTest`) and rendered by the desktop fixture (`FLASH_HUB_RENDER_DIR`,
+`phone-front*`, `phone-front-latest[-dark]`, `phone-large-text`). The debug APK is installed in place on the V760, but the phone was locked,
+so nothing has been seen on a device. Compare with `design/hub-v4-options/index.html`, option D.
+
+### HUBV4-01 - The home matches design D
+- **Steps:** on the enrolled V760 open the Hub tab in light and dark theme; put the screenshot beside option D of the mock.
+- **Pass:** membership card (MEMBER OF, organisation, your avatar, name and role, dot + "Connected · updated …" + Details), the three doors with their lines, and LATEST when there are two or more announcements. Spacing, corners and type sizes match the mock; nothing else is on the page.
+- **Status:** TODO.
+
+### HUBV4-02 - The bottom nav is the slightly rectangular bar
+- **Steps:** look at the bar on every tab; switch tabs quickly; reselect a tab.
+- **Pass:** 64dp bar with clearly rounded (not pill) corners and a shadow, a ~72dp chip with 16dp corners behind the selected tab, teal icon and label; the chip slides with the usual squash, the reselect ring still plays; nothing on any tab is hidden behind the bar (Chats, Nearby, Settings, Hub lists).
+- **Status:** TODO.
+
+### HUBV4-03 - The status row in every connection state
+- **Steps:** pull to refresh; turn Wi-Fi off; let colleague trust near expiry (or set the clock a day wrong); a never-synced device offline; revoke the device.
+- **Pass:** green dot + "Connected" / "Updating…"; dimmed dot + "Offline · showing information from …" + Retry (Retry refreshes, the rest of the row opens Hub status); amber dot with the attention note and "Why?" under the card; "Not loaded yet" + Retry with the empty state; the removed page.
+- **Status:** TODO.
+
+### HUBV4-04 - The doors open the lists
+- **Steps:** tap News, People, Groups and the LATEST card; use back and the Hub tab reselect.
+- **Pass:** News opens the News list, People opens everyone (not filtered to your department), Groups opens Groups, LATEST opens that announcement; back and reselect return to the home.
+- **Status:** TODO.
+
+### HUBV4-05 - Door lines are true
+- **Steps:** with pinned and unread news, colleagues on the same Wi-Fi and through the hub, joined and joinable groups, compare each line with its list.
+- **Pass:** the pill equals the unread count; "Pinned: <title>" shows the pinned item; "N colleagues · M reachable now" excludes you and counts LAN + hub; "X joined · Y you can join" matches Groups; the faces are your department, heads first, never you.
+- **Status:** TODO.
+
+### HUBV4-06 - Large text, RTL and screen reader
+- **Steps:** font size 200 %; an RTL language; TalkBack over the home.
+- **Pass:** nothing overlaps or clips (the pill grows, the dot stays on the first line), lines ellipsize; in RTL the curves and the face stack mirror; each door is one button read with its line (News adds "N unread items"), the status row is read as one button ending "Open hub status".
+- **Status:** TODO.
+
+### HUBV4-07 - Minimal chrome
+- **Steps:** turn on Minimal chrome, then the low-UI mode.
+- **Pass:** the card curves disappear; the bottom nav loses its shadow and shows a hairline edge instead.
+- **Status:** TODO.
+
+### HUBV4-08 - Installed desktop
+- **Steps:** open the Hub tab on the installed Windows desktop (wide window).
+- **Pass:** the same card, doors and latest with 28dp side margins; the rail is unchanged; the reader/person panes still open beside the list.
+- **Status:** TODO.
+
+## 2026-12-06 — Hub v4 other screens (`HUBV4-09..13`)
+
+Source: `docs/ui/hub-v4-badge.md` "Other screens", ADR-392 amendment. Rendered by the desktop fixture (`v4-*` cases, light, dark, 200 %
+text). Not installed on a phone (the V760 was not connected). Compare with `design/hub-v4-screens/index.html`.
+
+### HUBV4-09 - The lists match the mock
+- **Steps:** on the enrolled V760 open News, People, Departments and Groups from the home in light and dark; put each beside screens 1, 3, 5 and 7.
+- **Pass:** section labels over rounded cards with hairlines between rows, 40dp faces/tiles, filter pills, small Open/Join buttons; nothing is cut off and the last card clears the bottom bar.
+- **Status:** TODO.
+
+### HUBV4-10 - Announcement actions
+- **Steps:** as an admin, long-press an announcement in News; with TalkBack use the "More actions" action; open an announcement and use Copy text, Pin/Unpin, Edit and Delete in its action card.
+- **Pass:** the long press opens the same Copy / Edit / Pin / Delete sheet as before; a member sees no sheet on long press and only "Copy text" in the reader; each action works as before (pin limit note, delete confirmation, edit composer).
+- **Status:** TODO.
+
+### HUBV4-11 - Colleague, department and status sheets
+- **Steps:** open a colleague on the same Wi-Fi and one through the hub; open a department and tap a head's Message and "See all N people"; open Details on the membership card.
+- **Pass:** the colleague sheet shows the face, name, badges, reachability and ID card, Message and (on Wi-Fi only) Call; Message opens the chat; "See all" opens People filtered to that department; the status sheet shows the state word with its dot, four rows and Refresh.
+- **Status:** TODO.
+
+### HUBV4-12 - Search
+- **Steps:** tap search in any list, type part of a colleague's name and a word from an announcement.
+- **Pass:** results appear as PEOPLE, DEPARTMENTS, NEWS and GROUPS cards; "See all people" appears with more than the preview; each result opens.
+- **Status:** TODO.
+
+### HUBV4-13 - Large text and RTL on the other screens
+- **Steps:** font size 200 %, then an RTL language, through every screen above.
+- **Pass:** the People bar shows a building icon instead of "Departments" and the title stays readable; badges move under names; group lines wrap instead of cutting off; chevrons point the reading direction.
+- **Status:** TODO.
+## 2026-12-05 — First-run database open race (`DBRACE-01`, ERROR-1130)
+
+Source: ERROR-1130, fix `9021a0f0`.
+
+### DBRACE-01 - A fresh install opens one database, once
+- **Setup:** an Android phone with Flash installed. The owner removes Flash first (uninstalling deletes its data), then installs a debug or release build that contains `9021a0f0`.
+- **Steps:**
+  1. Open Flash and leave it in the foreground for 2 minutes.
+  2. Export the log, or `adb shell run-as com.transfer.flash cat files/logs/flash-0.log`.
+  3. List `databases/` with `run-as`.
+  4. Repeat once with the screen off right after the first open, so the keepalive worker is likely to run during the create.
+- **Pass:**
+  - No `E/CRASH`.
+  - No `Database key was lost … Moved … aside` line.
+  - Exactly one `Applied auto_vacuum after create`.
+  - No `flash.db.unrecoverable-*` file.
+  - A second launch logs `Configured SQLite pragmas` with no quarantine.
+- **Status:** TODO.
+
+## 2026-12-05 — Desktop pairing prompt and rename flip (`DPAIR-01`, `DNAME-FLIP-01`; ERROR-1131/1132)
+
+### DPAIR-01 - A pairing request reaches the desktop's Nearby
+- **Setup:** desktop built from `899c6f72` or later, started fresh; a phone that is not paired with it.
+- **Steps:**
+  1. On the desktop, open Nearby before the engine finishes starting.
+  2. On the phone, tap the desktop and Pair.
+  3. Read `~/.flash/desktop.log`.
+  4. Also open Transfers and the Hub tab (if enrolled).
+- **Pass:**
+  - The desktop shows the pairing prompt with the same code as the phone.
+  - The log has `[shell] Nearby screen state: requestPresent=true … reqCode=<code>` while the engine reports `AwaitingLocalDecision` or `RequestReceived`.
+  - After pairing, `trusted=[…]` lists the phone.
+  - Transfers lists live transfers, and Hub status is not stuck.
+- **Status:** TODO.
+
+### DNAME-FLIP-01 - A renamed phone keeps its new name on the desktop
+- **Setup:** desktop built from `a2096971` or later; a phone visible in its Nearby.
+- **Steps:**
+  1. Rename the phone in Settings.
+  2. Watch the desktop's Nearby row for 3 minutes.
+  3. With the phone on adb, check whether the old instance is still advertised (for example the desktop log's `Peer capabilities … name=Flash <old>` lines after the rename, or `adb shell dumpsys servicediscovery` where available).
+- **Pass:**
+  - The row changes to the new name within ~10 s and never shows the old one again.
+  - `Discovered endpoints` lines only carry the new name.
+  - Step 3 records whether the phone still answers for the old instance; if it does, open a phone-side ERROR.
+- **Status:** TODO.
+
+## 2026-12-05 — Test Hub delegation expired; fresh invites said "already used" (`HUBDLG-01..02`, ERROR-1136)
+
+### HUBDLG-01 - Renew the test Hub's delegation and enrol the phone
+- **Setup:** `myserver` test Hub; organisation root key; a server build containing the ERROR-1136 fix (or `0956d26d` for the renewal alone).
+- **Steps:**
+  1. Run `keytool issue-delegation` with a serial higher than 1 for the Hub's existing public key.
+  2. Copy the result to `~/flash-hub/data/delegation.cert` and restart `flash-hub-hub-1`.
+  3. Check that `/health/detail` reports `delegationDaysRemaining` > 14.
+  4. Create a new invite and enrol the V760.
+  5. Restart both desktops (`adb2d87d`, `f2229c17`).
+- **Pass:**
+  - The phone enrols, or fails with a reason other than "already used". If it is still "already used", the device id is ACTIVE with another key (DEVICE_CONFLICT): unenrol it in the console and retry.
+  - The Hub log has no new `ERR_EXPIRED` rejections for the desktops after they renew or re-enrol.
+- **Status:** TODO.
+
+### HUBDLG-02 - A Hub that cannot sign says so
+- **Setup:** a Hub with the ERROR-1136 fix whose delegation has expired (an isolated Hub with a 1-day delegation and the clock moved forward, or before step 2 of `HUBDLG-01`).
+- **Steps:** enrol a phone with a fresh invite.
+- **Pass:**
+  - The phone says "The hub had a problem. Try again in a little while.", not "This link was already used".
+  - The audit log has `device.enroll.refused reason=hub-cannot-issue`.
+- **Status:** TODO.
+
+## 2026-12-05 — Hub group shown as "Unknown device" (`HGUNK-01..06`, ERROR-1103)
+
+Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.
+
+### HGUNK-01 - Which failure was it (no code change)
+- **Steps:** on the device where the group showed "Unknown device", report two things. First, whether the row is still a group (members sheet, group header) or looks like a 1:1 chat. Second, the group's exact console name (`test`, `Test`, other). If that device is the desktop, export its log.
+- **Pass:** the root cause is labelled proven: path A (title overwritten) or path B (direct row).
+- **Status:** OBSOLETE (owner, 2026-12-05): both paths are fixed (`10388841`), so which one occurred no longer matters. `HGUNK-02..04/06` verify the fixes.
+
+### HGUNK-02 - Group title survives send, call and file (after fix 1)
+- **Steps:** create a console group named exactly `test` with two members; send text, place a call, send a file.
+- **Pass:** the title stays `test` on Android and desktop.
+- **Status:** TODO.
+
+### HGUNK-03 - A deleted hub group chat comes back as the group (after fix 2)
+- **Steps:** delete the hub group chat on the phone; open the group from the Hub tab; send a text.
+- **Pass:** the chat reappears as the group (`conv.group.restored from=missing`), the members receive the message (`group.msg.out recipients>=1`), and no direct row exists.
+- **Status:** TODO.
+
+### HGUNK-04 - Damaged rows are repaired by sync (after fix 3)
+- **Steps:** install over a build that has a damaged row, then sync.
+- **Pass:** the row is the named group again, with its history, pin and mute (`org.roster.title reason=direct` or `reason=placeholder`).
+- **Status:** TODO.
+
+### HGUNK-05 - No roster offer dropped at cold start (after the startup-race fix)
+- **Steps:** cold-start the phone with a colleague's session coming up at once.
+- **Pass:** no `org.roster.offer.drop reason=not_org_peer` line, or a later adoption.
+- **Status:** TODO.
+
+### HGUNK-06 - A console rename reaches both hosts
+- **Steps:** rename the group in the console.
+- **Pass:** both hosts show the new name after the next sync (`org.roster.title reason=rename`). A group renamed locally on the LAN keeps its local name.
+- **Status:** TODO.
+
+## 2026-12-07 — Master roadmap: encode once, master server, Cloudflare (PLANNED — nothing built)
+
+Every test below is owed by a phase that does not exist yet. **Every server-side test runs on the test server before any formal deployment (D-16).** What "done" means: [`IMPLEMENTER-EXPECTATIONS.md`](../plans/IMPLEMENTER-EXPECTATIONS.md). The phase writes the full setup and log lines into the test when it is
+built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). **Status of every item: TODO (not runnable until its phase exists).**
+
+### Stream E — shared video encoder ([ENCODE-ONCE-PLAN](../plans/ENCODE-ONCE-PLAN.md))
+
+| ID | Phase | Check | Pass |
+|---|---|---|---|
+| SHENC-01 | E0 | Baseline S1 (3 phones + desktop, 10 min ×3) and S2 (1:1) with `tools/call-bench/sample.ps1` on the V760 and Infinix | EXP-148 written with encoder count, median/p95 CPU, thermal and battery per run |
+| SHENC-02 | E2 | Flag on, S1 once on the V760 | `call.sharedenc event=stats` with deliveries/encodes ≈ legs; video on every tile |
+| SHENC-03 | E2 | Flag on, S2 once | No regression in picture or CPU you can see; no `leg.detach` |
+| SHENC-04 | E2 | Flag on, one member joins late and one leaves | The late joiner gets video within 2 s (`event=key reason=join`); no green blocks |
+| SHENC-05 | E2 | Flag on, mixed H.264/VP8 peers (desktop in the call) | Desktop legs use their own encoder (`event=group.open` per key); everyone sees video |
+| SHENC-06 | E3 | S1 ×3 against EXP-148 | One camera encoder in `dumpsys media.codec`; median CPU ≥ 15 % lower; EXP-149 |
+| SHENC-07 | E3 | Visual and keyframe load | Receivers' `pliCount`/`firCount` ≤ baseline + 20 %; owner sees no smearing |
+| SHENC-08 | E3 | 20 join/leave cycles in one call | No leaked encoder after the call; no crash |
+| SHENC-09 | E4 | Screen share during a group call with sharing on | The share is a separate group with `size=` of the share; the camera group is unaffected |
+| SHENC-10 | E4 | Default on after a fresh install, then turn it off in Settings | On by default; an explicit off survives restart and the probe then shows no groups |
+
+### Stream M — master server ([MASTER-MULTITENANT-PLAN](../plans/MASTER-MULTITENANT-PLAN.md))
+
+| ID | Phase | Check | Pass |
+|---|---|---|---|
+| PGSQL-01 | M1 | Standalone hub on Postgres via Docker compose on the test server | Health OK; enrol, chat relay, announcements and files work |
+| PGSQL-02 | M1 | `migrate-from-sqlite` on a copy of the test Hub's `flash-hub.db` | Row counts match per table; enrolled devices reconnect without re-enrolling |
+| PGSQL-03 | M1 | Announcement search on Postgres | Prefix and multi-word search find the same items as before |
+| PGSQL-04 | M1 | `pg_dump -Fc` backup and restore onto a fresh database | The hub starts on the restored database with the same devices |
+| MTEN-01 | M2 | Standalone hub at `/` after M2 | Every existing invite and App Link still opens Flash |
+| MTEN-02 | M2 | Hub at `/o/acme` behind a test proxy | Enrol, relay and console work; the console's API calls use `/o/acme/console/api/v1` |
+| MTEN-03 | M2 | `https://<master>/o/acme/invite/enroll#...` on Android | Opens Flash, not the browser (after App Links verification) |
+| SRVMOD-01 | M2b | Rebuild the hub from the split modules and redeploy it on the test server (after a backup) | `/health` OK; an existing device reconnects without re-enrolling; a new device enrols; the test count before and after the split is equal |
+| MTEN-04 | M3 | `master-init`, `master-admin-add` (TOTP), `serve-master` | Master console login needs the code; wrong code locks after 5 tries |
+| MTEN-05 | M3 | Create two organisations | Both `active`; setup links shown once; delegation files present |
+| MTEN-06 | M3 | Enrol one phone in each through the front door | Both chat within their org; neither sees the other's directory |
+| MTEN-07 | M3 | Suspend one org | Its devices get "This organisation is suspended."; the other org is unaffected |
+| MTEN-08 | M3 | Kill one tenant's database connection | That org answers 503; others keep working; Restart recovers it |
+| MTEN-09 | M3 | Tenant A's database role tries to connect to tenant B's database | Refused |
+| MTEN-10 | M8 | Test deployment end to end with the owner (V760, Infinix, Windows) | List, request, accept, message, call across two orgs |
+| MTEN-11 | M8 | Delegation renewal with `master-debug-renew` | New serial; devices stay connected |
+| MTEN-12 | M8 | Master restart | Every tenant comes back; devices reconnect without user action |
+| MTEN-13 | M8 | Restore drill from the backup runbook on a fresh machine | All orgs come back with the KEK file; without it, startup refuses |
+| MTEN-14 | M8 | 50-tenant load test (`-PincludeLoad`) | Numbers recorded as an EXP; the owner decides whether it fits |
+| MTEN-15 | M9 | Production domain: `adb shell pm get-app-links com.transfer.flash` | Master host `verified`; invite links open the app |
+| MDIR-01 | M4 | Org list with each combination of the two switches | Listed only when both are on |
+| MDIR-02 | M4 | App first run with the built-in master | Chooser shows; "Find my organisation" lists active, listed orgs |
+| MDIR-03 | M4 | Tamper an entry (test proxy changes `rootFingerprint`) | The app drops it (`master.list.reject reason=signature`) |
+| MDIR-04 | M4 | Search with `%`, `_` and accented names | Literal match; no SQL wildcard effect |
+| OJR-01..08 | M5 | Server behaviour: request, poll, cancel, accept, reject, expiry, limits, bound invite | As listed in MASTER-MULTITENANT-PLAN §9 exit |
+| OJR-09 | M7 | Request from the app, admin accepts | Phone enrols by itself within 20 s in the foreground; "You're in {org}" |
+| OJR-10 | M7 | Admin accepts while the app is killed (Android) | Enrolled within 15 min via WorkManager; notification shown |
+| OJR-11 | M7 | Admin rejects with a reason | The app shows the reason; a new request is possible |
+| OJR-12 | M7 | Request while already enrolled | Refused with "leave first" and a Leave button |
+| OJR-13 | M7 | Open an invite link while a request is pending | The app asks; "Use invite link" cancels the request |
+| OJR-14 | M7 | Request left for 14 days (fake clock on test server) | Expired; the app says so |
+| OJR-15 | M7 | Desktop request and accept | Same as OJR-09 on Windows |
+| OJR-16 | M7 | TalkBack over the chooser, list and sheet | Every control read correctly; 48 dp targets |
+| CONS-01..07 | M6 | Simple console: setup link, optional TOTP, email login, `/console` entry, join requests, one-click invite, listing switch | Each page at 1440/768/390 px works; screenshots in `docs/testing/measurements/` |
+| CONS-08 | M6 | In a SIMPLE org: invite an admin, revoke a device, change a setting | No phone proof, approver or extra prompt is asked; each action is audited |
+| CONS-09 | M6 | The same actions on a self-hosted (FULL) hub | Phone proof is still demanded exactly as before (D-13 keeps FULL strict) |
+| CONS-10 | M6 | Settings → Admins: add an admin, remove one, try to remove the last organisation admin | Invite email arrives; the removed admin is signed out; the last one is refused with `admins_last_owner` |
+| MAIL-01 | M6/M8 | Master console → Mail → Send test email | Arrives in the owner's inbox; `mail.send template=master_test status=sent` |
+| MAIL-02 | M6/M8 | Create an org with SMTP set | `admin_welcome` arrives; its link sets the password once; a second use shows `setup_link_used` |
+| MAIL-03 | M6/M8 | Tenant login → Forgot password? with a real address and with an unknown address | Same on-screen answer for both; only the real one gets `password_reset`; the link works for 60 min and once |
+| MAIL-04 | M6/M8 | Reset the password of an admin who has TOTP on | Password changes, TOTP is still asked at login; `password_changed` arrives |
+| MAIL-05 | M6/M8 | Master changes an admin's email | Old address gets `email_changed_old`, new gets `email_changed_new`; login works only with the new one; old sessions ended |
+| MAIL-06 | M6/M8 | Admin changes their own email in Settings | Confirmation link to the new address; until it is opened the old email still logs in |
+| MAIL-07 | M6/M8 | Stop SMTP (wrong password) and request a reset; fix it within 15 min | Row retries, then sends after the fix; no link in any log |
+| MAIL-08 | M6/M8 | Forgot password 4 times in an hour for one email | The 4th is not sent; the screen looks the same |
+| LOGO-01 | M6 | Upload a PNG logo during first setup | Shown in the console, the app's org list, the join sheet and the Hub card after joining |
+| LOGO-02 | M6 | Upload a phone JPEG photo with location data | Stored 256×256, no location metadata in the downloaded PNG |
+| LOGO-03 | M6 | Upload a GIF, a 2 MB image and an 8000 px image | Each refused with its own sentence |
+| LOGO-04 | M6 | Remove the logo | The app falls back to the coloured initial after the next list refresh |
+
+### Stream C — Cloudflare ([INTERNET-CALLS-CLOUDFLARE-PLAN](../plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md))
+
+| ID | Phase | Check | Pass |
+|---|---|---|---|
+| CFTURN-01..06 | C1 | See the plan §4.4 table (mobile data ↔ Wi-Fi, relay-only, TTL renewal, 3-network group, LAN call never uses Cloudflare, wrong token) | As in the plan |
+| CFTURN-07 | C2 | A 10-min relay call, then wait 2 h and open the master Cloudflare page | The org's and the account's usage grow by about the call's bytes (Cloudflare analytics, sampled) |
+| CFTURN-08 | C2 | A LAN call | Usage unchanged |
+| CFACC-01..08 | C1/C2 | Account pool: add (valid token, token without analytics), two orgs on two accounts, two orgs on one account, move an org, backup failover, warning at a low threshold, master restart | As in the Cloudflare plan §5 table; run on the test server (D-16) |
+| CFTURN-09 | C4 | — | OBSOLETE before written: push is on hold (D-15) |
+| CFSFU-01..10 | C3 | Written when C3 starts (blocked on OD-2) | — |

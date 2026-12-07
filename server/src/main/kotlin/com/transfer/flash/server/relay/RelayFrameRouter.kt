@@ -5,6 +5,7 @@ package com.transfer.flash.server.relay
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.RevocationList
 import com.transfer.flash.core.hubprotocol.relay.AckStatus
 import com.transfer.flash.core.hubprotocol.relay.QueueEvent
@@ -13,6 +14,7 @@ import com.transfer.flash.core.hubprotocol.relay.RelayFrameCodec
 import com.transfer.flash.core.hubprotocol.relay.RelayLimits
 import com.transfer.flash.core.security.enterprise.GroupRelaySealing
 import com.transfer.flash.server.auth.RevocationService
+import com.transfer.flash.server.directory.ContactPolicy
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.mailbox.EnqueueResult
 import com.transfer.flash.server.mailbox.ExpiredRow
@@ -47,6 +49,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -103,11 +106,15 @@ public class RelayFrameRouter(
     private val mailboxTtlMs: () -> Long = { HubContract.DEFAULT_MAILBOX_TTL_MS },
     private val audit: com.transfer.flash.server.auth.AuditSink = com.transfer.flash.server.auth.AuditSink.None,
     private val groupE2eeMode: () -> String = { HubContract.GROUP_E2EE_REQUIRED },
+    public val contactPolicy: ContactPolicy = directory?.contactPolicy ?: ContactPolicy.AllowAll,
 ) {
+
+    private data class ActiveCallKey(val callId: String, val peerA: String, val peerB: String)
 
     private val logger = LoggerFactory.getLogger(RelayFrameRouter::class.java)
     private val accepting = AtomicBoolean(true)
     private val limiter = ConnectionLimiter(policy.maxConnections, policy.maxConnectionsPerIp)
+    private val activeCalls = ConcurrentHashMap<ActiveCallKey, Long>()
 
     /** Sockets currently open (handshaking or established). */
     public val openConnections: Int get() = limiter.openCount
@@ -356,6 +363,10 @@ public class RelayFrameRouter(
         preEncodedJson: String? = null,
     ): RouteKind {
         if (blocksGroupContent(type, group)) return RouteKind.POLICY
+        if (group == null && !contactPolicy.mayContact(originId, recipientId)) {
+            metrics.inc(RelayMetrics.MESSAGES, 1, "outcome" to "unknown_recipient")
+            return RouteKind.UNKNOWN_RECIPIENT
+        }
         val target = connectionPool.get(recipientId)
         if (target != null) {
             val json = preEncodedJson ?: RelayFrameCodec.encode(
@@ -496,7 +507,9 @@ public class RelayFrameRouter(
 
         val directRecipient = meta.to
         if (!directRecipient.isNullOrBlank()) {
-            offerEphemeral(directRecipient, forwarded)
+            if (contactPolicy.mayContact(sender, directRecipient)) {
+                offerEphemeral(directRecipient, forwarded)
+            }
             return
         }
 
@@ -544,6 +557,13 @@ public class RelayFrameRouter(
             noteRefusal(origin)
             return
         }
+        val action = callSignalAction(signal.payload)
+        val allowedByPolicy = contactPolicy.mayContact(origin.deviceId, signal.to) ||
+            (action != "invite" && isActiveCall(signal.callId, origin.deviceId, signal.to, now))
+        if (!allowedByPolicy) {
+            offerFrame(origin, RelayFrame.Error(HubErrorCodes.ERR_NOT_FOUND, "Peer is offline"))
+            return
+        }
         if (isRevokedNow(null, signal.to)) {
             connectionPool.get(signal.to)?.let { kickRevoked(it, "revoked") }
             offerFrame(origin, RelayFrame.Error(HubErrorCodes.ERR_REVOKED, "Recipient device is revoked"))
@@ -561,10 +581,41 @@ public class RelayFrameRouter(
         }
         val forwarded = RelayFrameCodec.encode(signal.copy(from = origin.deviceId))
         if (target.offer(forwarded) == OfferResult.OK) {
+            trackCallSignal(signal.callId, origin.deviceId, signal.to, action, now)
             metrics.inc(RelayMetrics.FRAMES_OUT, 1, "kind" to "FLASH_CALL_SIGNAL")
         } else {
             offerFrame(origin, RelayFrame.Error(HubErrorCodes.ERR_RATE_LIMIT, "Recipient signaling queue full"))
         }
+    }
+
+    private fun activeCallKey(callId: String, a: String, b: String): ActiveCallKey =
+        if (a <= b) ActiveCallKey(callId, a, b) else ActiveCallKey(callId, b, a)
+
+    private fun callSignalAction(payload: String): String? =
+        payload.split(' ').firstOrNull { it.startsWith("action=") }?.removePrefix("action=")?.lowercase()
+
+    private fun isActiveCall(callId: String, sender: String, recipient: String, now: Long): Boolean {
+        val key = activeCallKey(callId, sender, recipient)
+        val lastAt = activeCalls[key] ?: return false
+        if (now - lastAt > ACTIVE_CALL_TTL_MS) {
+            activeCalls.remove(key, lastAt)
+            return false
+        }
+        return true
+    }
+
+    private fun trackCallSignal(callId: String, sender: String, recipient: String, action: String?, now: Long) {
+        val key = activeCallKey(callId, sender, recipient)
+        if (action == "hangup" || action == "reject" || action == "busy") {
+            activeCalls.remove(key)
+            return
+        }
+        if (activeCalls.size >= MAX_ACTIVE_CALLS) {
+            val cutoff = now - ACTIVE_CALL_TTL_MS
+            activeCalls.entries.removeIf { it.value < cutoff }
+            if (activeCalls.size >= MAX_ACTIVE_CALLS) activeCalls.clear()
+        }
+        activeCalls[key] = now
     }
 
     // =====================================================================================================
@@ -765,9 +816,11 @@ public class RelayFrameRouter(
 
         // 4. WELCOME, then register, then drain. WELCOME is queued first so no other frame can precede it, and the
         // session is `draining` from the start so nothing live overtakes the mailbox.
+        // Hello is presence-only: it never writes hub_devices or dir_members, and falls back to stored/principal name if clean() is null.
+        val storedName = directory?.getDepartmentMember(principal.deviceId)?.displayName?.takeIf { it.isNotBlank() }
         val relaySession = RelaySession(
             deviceId = principal.deviceId,
-            friendlyName = sanitizeName(hello.name, principal.deviceId),
+            friendlyName = sanitizeName(hello.name, storedName ?: principal.deviceId),
             role = principal.role,
             remoteAddress = remoteAddress,
             websocketSession = session,
@@ -1105,10 +1158,8 @@ public class RelayFrameRouter(
         else -> MESSAGE_AUTH_FAILED
     }
 
-    private fun sanitizeName(raw: String, fallback: String): String {
-        val cleaned = raw.filter { it.code >= 0x20 && it.code != 0x7F }.trim().take(HubContract.MAX_NAME_LENGTH)
-        return cleaned.ifBlank { fallback }
-    }
+    private fun sanitizeName(raw: String, fallback: String): String =
+        HubNames.clean(raw) ?: fallback
 
     public companion object {
         // Fixed sentences: the wire never carries exception text or a certificate detail (SEC-16).
@@ -1127,6 +1178,8 @@ public class RelayFrameRouter(
         private const val DRAIN_RETRY_DELAY_MS: Long = 1_000L
         private const val CALL_SIGNAL_CLOCK_GRACE_MS: Long = 5_000L
         private const val CALL_SIGNAL_FUTURE_SKEW_MS: Long = 30_000L
+        private const val ACTIVE_CALL_TTL_MS: Long = 12L * 60L * 60L * 1000L
+        private const val MAX_ACTIVE_CALLS: Int = 10_000
     }
 }
 

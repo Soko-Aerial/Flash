@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
@@ -101,11 +102,11 @@ data class FlashBottomNavItem(
 object FlashBottomNavDefaults {
 
     /** Height of the floating capsule itself. */
-    val barHeight: Dp = 60.dp
+    val barHeight: Dp = 64.dp
 
     /** Gap between the capsule and the screen edges. */
     val horizontalMargin: Dp = FlashSpacing.space16
-    val bottomMargin: Dp = FlashSpacing.space12
+    val bottomMargin: Dp = FlashSpacing.space16
     val topMargin: Dp = FlashSpacing.space8
 
     /**
@@ -395,12 +396,20 @@ object FlashBottomNavMath {
     }
 }
 
-private val ChipHeight = 44.dp
+// 2026-12-06 (Hub v4, docs/ui/hub-v4-badge.md "Bottom nav"): a slightly rectangular bar instead of the full capsule:
+// 24dp corners on a 64dp bar, a 72dp chip with 16dp corners that wraps icon and label, 22dp icons, 12sp labels.
+private val BarShape = RoundedCornerShape(24.dp)
+private val ChipShape = RoundedCornerShape(16.dp)
+private val ChipHeight = 52.dp
+private val ChipMaxWidth = 72.dp
 private val ChipGap = FlashSpacing.space8
-private val CapsuleInnerPadding = FlashSpacing.space4
+private val CapsuleInnerPadding = FlashSpacing.space8
+private val NavIconSize = 22.dp
+private val NavIconLabelGap = 3.dp
 private val RingCanvasSize = 56.dp
 private val BadgeMinPadding = FlashSpacing.space4
-private const val IndicatorAlpha = 0.16f
+private const val IndicatorAlphaLight = 0.10f
+private const val IndicatorAlphaDark = 0.12f
 private const val LabelWeightSelected = 600
 private const val LabelWeightIdle = 400
 
@@ -497,6 +506,7 @@ fun FlashBottomNav(
     // one piece of chrome in the shell that costs a blur every frame the page scrolls underneath,
     // so a low-tier device gets the hairline border alone (ERROR-033).
     val elevation = if (FlashTheme.minimalChrome) FlashElevation.none else FlashElevation.floating
+    val indicatorAlpha = if (colors.backgroundApp.luminance() < 0.5f) IndicatorAlphaDark else IndicatorAlphaLight
     val haptics = rememberFlashHaptics()
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val selectedIndex = items.indexOfFirst { it.destination == selectedTab }.coerceAtLeast(0)
@@ -546,8 +556,8 @@ fun FlashBottomNav(
             content = {
                 Box(
                     Modifier
-                        .clip(FlashShapes.navBar)
-                        .background(colors.accentPrimary.copy(alpha = IndicatorAlpha)),
+                        .clip(ChipShape)
+                        .background(colors.accentPrimary.copy(alpha = indicatorAlpha)),
                 )
 
                 Row(Modifier.fillMaxWidth()) {
@@ -580,10 +590,17 @@ fun FlashBottomNav(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(effectiveBarHeight)
-                .shadow(elevation, FlashShapes.navBar, clip = false)
-                .clip(FlashShapes.navBar)
+                .shadow(elevation, BarShape, clip = false)
+                .clip(BarShape)
                 .background(colors.backgroundSurface)
-                .border(FlashDimensions.borderHairline, colors.borderSubtle, FlashShapes.navBar)
+                // The shadow draws the edge; without it (minimal chrome) a hairline keeps the bar off the page.
+                .then(
+                    if (FlashTheme.minimalChrome) {
+                        Modifier.border(FlashDimensions.borderHairline, colors.borderSubtle, BarShape)
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = CapsuleInnerPadding)
                 .selectableGroup(),
         ) { measurables, constraints ->
@@ -591,7 +608,7 @@ fun FlashBottomNav(
             val itemCount = items.size
             val tabWidthPx = if (itemCount > 0) innerWidth.toFloat() / itemCount else 0f
             val chipGapPx = ChipGap.toPx()
-            val chipWidthPx = (tabWidthPx - chipGapPx).coerceAtLeast(0f)
+            val chipWidthPx = (tabWidthPx - chipGapPx).coerceAtMost(ChipMaxWidth.toPx()).coerceAtLeast(0f)
             val chipHeightPx = effectiveChipHeight.roundToPx().coerceAtMost(constraints.maxHeight)
 
             val chipPlaceable = measurables[0].measure(
@@ -796,12 +813,20 @@ private fun FlashBottomNavItemCell(
     }
 
     val tintState = animateColorAsState(
-        targetValue = if (isSelected) colors.accentPrimary else colors.textSecondary,
+        // The mock draws the selected icon in the link colour like its label (4.5:1 on the wash).
+        targetValue = if (isSelected) colors.textLink else colors.textSecondary,
         animationSpec = motion.tweenFastSpec(),
         label = "flashNavItemTint",
     )
     val tint by tintState
-    val labelColorProducer = remember(tintState) { ColorProducer { tintState.value } }
+    // 2026-12-01 (ERROR-1086): the label is text, so it animates to the 4.5:1 textLink; the icon keeps
+    // the 3:1 accentPrimary above.
+    val labelTintState = animateColorAsState(
+        targetValue = if (isSelected) colors.textLink else colors.textSecondary,
+        animationSpec = motion.tweenFastSpec(),
+        label = "flashNavItemLabelTint",
+    )
+    val labelColorProducer = remember(labelTintState) { ColorProducer { labelTintState.value } }
     val labelWeight by animateIntAsState(
         targetValue = if (isSelected) LabelWeightSelected else LabelWeightIdle,
         animationSpec = motion.tweenFastSpec(),
@@ -856,7 +881,7 @@ private fun FlashBottomNavItemCell(
                 FlashIcon(
                     icon = item.icon,
                     tint = tint,
-                    size = FlashDimensions.iconMd,
+                    size = NavIconSize,
                     contentDescription = null,
                     modifier = Modifier
                         .clearAndSetSemantics {}
@@ -875,8 +900,8 @@ private fun FlashBottomNavItemCell(
             }
             BasicText(
                 text = item.label,
-                modifier = Modifier.padding(horizontal = FlashSpacing.space2),
-                style = typography.captionDefault.copy(
+                modifier = Modifier.padding(horizontal = FlashSpacing.space2, vertical = 0.dp).padding(top = NavIconLabelGap),
+                style = typography.metadataDefault.copy(
                     fontWeight = FontWeight(labelWeight),
                     textAlign = TextAlign.Center,
                 ),

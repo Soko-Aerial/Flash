@@ -101,6 +101,7 @@ object AdminRoutePolicies {
         "PUT /admin/api/v1/devices/{id}" to AdminRoutePolicy.OWN,
         "POST /admin/api/v1/devices/{id}/replace" to AdminRoutePolicy.OWN,
         "POST /admin/api/v1/devices/{id}/revoke" to AdminRoutePolicy.ORG,
+        "POST /admin/api/v1/devices/{id}/unlock-name" to AdminRoutePolicy.OWN,
         "POST /admin/api/v1/devices/{id}/unrevoke" to AdminRoutePolicy.ORG,
         "GET /admin/api/v1/invites" to AdminRoutePolicy.OWN,
         "POST /admin/api/v1/invites" to AdminRoutePolicy.OWN,

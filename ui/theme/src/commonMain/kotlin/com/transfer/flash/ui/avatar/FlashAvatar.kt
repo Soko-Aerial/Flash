@@ -32,7 +32,7 @@ fun FlashAvatar(
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography.metadataEmphasis
-    val paletteIndex = (abs(seed.hashCode().toLong()) % colors.avatarPaletteBackgrounds.size).toInt()
+    val paletteIndex = flashAvatarPaletteIndex(seed, colors.avatarPaletteBackgrounds.size)
     val resolvedBackground = background ?: colors.avatarPaletteBackgrounds[paletteIndex]
     val resolvedForeground = foreground ?: colors.avatarPaletteForegrounds[paletteIndex]
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -75,9 +75,20 @@ fun avatarSeed(name: String): String = name
  * Seeded background/foreground pair from the shared avatar palette — same hashing as
  * [FlashAvatar], exposed for composite avatars (UI-028 group collage tiles).
  */
+/**
+ * Maps an avatar or sender [seed] deterministically to an index in [0, paletteSize).
+ *
+ * Shared between [FlashAvatar] and FlashColors.senderColor so avatar tint, sender header name,
+ * and quoted-reply accents never disagree about who sent a message (B4, D5).
+ */
+public fun flashAvatarPaletteIndex(seed: String, paletteSize: Int): Int {
+    if (paletteSize <= 0) return 0
+    return (abs(seed.hashCode().toLong()) % paletteSize).toInt()
+}
+
 @Composable
 fun flashAvatarColorsFor(seed: String): Pair<Color, Color> {
     val colors = FlashTheme.colors
-    val paletteIndex = (abs(seed.hashCode().toLong()) % colors.avatarPaletteBackgrounds.size).toInt()
+    val paletteIndex = flashAvatarPaletteIndex(seed, colors.avatarPaletteBackgrounds.size)
     return colors.avatarPaletteBackgrounds[paletteIndex] to colors.avatarPaletteForegrounds[paletteIndex]
 }

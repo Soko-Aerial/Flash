@@ -29,6 +29,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -49,6 +51,7 @@ public actual fun FlashVideoSurface(
     onFirstFrame: () -> Unit,
     onBuffering: (Boolean) -> Unit,
     onHostPaused: () -> Unit,
+    progressiveMedia: FlashProgressiveMedia?,
 ) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
@@ -65,14 +68,34 @@ public actual fun FlashVideoSurface(
     val reportBuffering by rememberUpdatedState(onBuffering)
     val reportHostPaused by rememberUpdatedState(onHostPaused)
 
-    key(mediaUri) {
+    // A different media identity must rebuild the player: the DataSource is bound to one partial
+    // file, and a player built for another one cannot be repointed after `prepare()`.
+    key(mediaUri, progressiveMedia) {
         val player = remember {
-            ExoPlayer.Builder(context).build().apply {
+            val builder = if (progressiveMedia != null) {
+                // Task 4: read the still-growing receive through the chunk-aware DataSource. Three
+                // retries with 1/2/3 s back-off is the whole budget for "the bytes have not arrived
+                // yet"; after that the viewer shows its error banner and offers the system player,
+                // which is the Download-Only fallback.
+                val mediaSourceFactory = DefaultMediaSourceFactory(context)
+                    .setDataSourceFactory(
+                        FlashProgressiveDataSourceFactory(context, progressiveMedia, mediaUri),
+                    )
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(3))
+                ExoPlayer.Builder(context, mediaSourceFactory)
+            } else {
+                ExoPlayer.Builder(context)
+            }
+            builder.build().apply {
                 setAudioAttributes(AudioAttributes.DEFAULT, true)
                 setHandleAudioBecomingNoisy(true)
             }
         }
         var aspectRatio by remember { mutableFloatStateOf(0f) }
+        // Progressive recovery bookkeeping. Deliberately NOT snapshot state: a recovery must not
+        // trigger a recomposition, and the counters are read only from the player listener.
+        val recovery = remember { intArrayOf(0) }
+        val lastFrontier = remember { longArrayOf(0L) }
 
         DisposableEffect(player) {
             val listener = object : Player.Listener {
@@ -102,6 +125,41 @@ public actual fun FlashVideoSurface(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    val media = progressiveMedia
+                    if (media != null) {
+                        if (media.isTerminal()) {
+                            // A failed/cancelled/dismissed receive will never grow. Retrying or
+                            // seeking cannot help, and the bytes past the prefix are zeros.
+                            Log.w("FLASH_VIDEO", "Progressive transfer stopped (code=${error.errorCode})")
+                            reportError("The transfer stopped before this part arrived")
+                            return
+                        }
+                        val frontier = runCatching { media.contiguousBytes() }.getOrDefault(0L)
+                        val stillArriving = frontier < media.totalBytes
+                        // A seek past the verified prefix is the common progressive error: the player
+                        // asked for bytes that are not on disk yet. Seek back into the readable part
+                        // and prepare again instead of tearing the controls down for good. Only
+                        // retried while the frontier actually advances, so a real stall still ends.
+                        if (stillArriving && frontier > 0L && frontier > lastFrontier[0] &&
+                            recovery[0] < MAX_PROGRESSIVE_RECOVERIES
+                        ) {
+                            recovery[0]++
+                            lastFrontier[0] = frontier
+                            // ERROR-1070: `frontier` is bytes and `seekTo` takes milliseconds. Convert
+                            // through the duration (or go back to the start when it is unknown).
+                            val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                            val safeMs = FlashProgressiveSeekMath.safeRecoveryPositionMs(
+                                currentMs = player.currentPosition,
+                                durationMs = duration,
+                                contiguousBytes = frontier,
+                                totalBytes = media.totalBytes,
+                            )
+                            player.seekTo(safeMs)
+                            player.prepare()
+                            reportBuffering(true)
+                            return
+                        }
+                    }
                     Log.w("FLASH_VIDEO", "Playback failed (code=${error.errorCode})")
                     reportError("Couldn't play this video")
                 }
@@ -130,6 +188,10 @@ public actual fun FlashVideoSurface(
             player.volume = if (isMuted) 0f else 1f
             if (seekToMs != null) {
                 player.seekTo(seekToMs)
+                // A scrub back after a progressive stall leaves the player in IDLE; seeking alone
+                // does not resume it, so prepare again (the DataSource will re-open at the new
+                // position and wait for the bytes).
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
                 reportSeekHandled()
             }
             player.playWhenReady = isPlaying && lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false
@@ -180,3 +242,11 @@ private fun localVideoUri(source: String): Uri? {
         else -> null
     }
 }
+
+/**
+ * How many times a progressive player may seek back into the verified prefix after asking for bytes
+ * that have not arrived. Each attempt needs the prefix to have advanced, so this only bounds a
+ * pathological loop; a genuine stall still surfaces the error banner.
+ */
+private const val MAX_PROGRESSIVE_RECOVERIES = 8
+

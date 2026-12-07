@@ -123,6 +123,11 @@ kotlin {
             // room-runtime in 09B-1. (PHASE-18 step 6 downgrades this to `implementation`;
             // that would re-break what Phase 17 fixed.)
             api(compose.components.resources)
+            // Task 7a: `FlashThemePresetCodec` reads and writes `.flashtheme` JSON by hand
+            // (`JsonElement`, no `@Serializable` and NO serialization compiler plugin). The
+            // coordinate/version are already declared here and covered by
+            // `verification-metadata.xml`, so this is not a new external dependency.
+            implementation(libs.kotlinx.serialization.json)
         }
         androidMain.dependencies {
             // Kept, not hoisted. `:core:common` has zero references anywhere in this module

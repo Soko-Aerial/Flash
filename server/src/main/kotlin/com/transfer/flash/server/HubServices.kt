@@ -1,5 +1,6 @@
 package com.transfer.flash.server
 
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.HubRoles
 import com.transfer.flash.core.hubprotocol.certs.GroupRosterStatement
 import com.transfer.flash.core.hubprotocol.certs.OrgMemberStatement
@@ -49,8 +50,10 @@ import com.transfer.flash.server.files.FileSettings
 import com.transfer.flash.server.files.FileStore
 import com.transfer.flash.server.files.fileRoutes
 import com.transfer.flash.server.relay.RelayFrameRouter
+import com.transfer.flash.server.identity.DeviceNameService
 import com.transfer.flash.server.identity.DeviceStatus
 import com.transfer.flash.server.identity.IdentityStore
+import com.transfer.flash.server.identity.deviceNameRoutes
 import com.transfer.flash.server.identity.sealingKeyRoutes
 import com.transfer.flash.server.mailbox.DatabaseDeviceRegistry
 import com.transfer.flash.server.mailbox.MailboxLimits
@@ -111,6 +114,7 @@ class HubServices private constructor(
     val bearerTokens: BearerTokenStore,
     val limits: HubRateLimits,
     val tls: TlsMaterial?,
+    val deviceNames: DeviceNameService,
     private val scheduler: ScheduledExecutorService,
     private val delegationFile: File,
 ) {
@@ -297,6 +301,7 @@ class HubServices private constructor(
                 knownDevice = { deviceId ->
                     identities.device(deviceId)?.status == DeviceStatus.ACTIVE
                 },
+                mayContact = directory.contactPolicy::mayContact,
             )
 
             val stepUp = StepUpAuth(admins, identities, clock = clock)
@@ -317,6 +322,7 @@ class HubServices private constructor(
                 metrics = metrics,
                 secrets = dataSecrets,
                 enforceGroupMembership = true,
+                mayContact = directory.contactPolicy::mayContact,
             )
             // OPS-01: scrapes and the console overview read a short-lived snapshot, never the pool, on their own thread.
             val mailboxStatsView = com.transfer.flash.server.observability.CachedMailboxStats(mailbox, clock = clock)
@@ -393,6 +399,7 @@ class HubServices private constructor(
 
             val resolver = BearerPrincipalResolver(bearerTokens)
             val apiGate = HubApiGate(resolver, limits, addresses)
+            val deviceNames = DeviceNameService(identities, directory, audit)
             val authService = challengeAuth
             val enrollService = enrollment
             val revService = revocations
@@ -441,6 +448,7 @@ class HubServices private constructor(
                             files = fileStore,
                             router = routerRef,
                             groupJoinLinks = joinLinks,
+                            deviceNames = deviceNames,
                         ),
                     )
                     announcementRoutes(
@@ -470,6 +478,8 @@ class HubServices private constructor(
                         delegationChain = { delegations.current?.let { listOf(it) } ?: emptyList() },
                         offlineGraceDays = { admins.getSetting("offlineGraceDays")?.toIntOrNull() ?: 30 },
                         groupJoinLinks = joinLinks,
+                        contactPolicy = directory.contactPolicy,
+                        isNameLocked = identities::isNameLocked,
                     )
                     sealingKeyRoutes(
                         identities = identities,
@@ -477,6 +487,11 @@ class HubServices private constructor(
                         limits = limits,
                         audit = audit,
                         clock = clock,
+                    )
+                    deviceNameRoutes(
+                        deviceNames = deviceNames,
+                        principalResolver = resolver,
+                        limits = limits,
                     )
                     approvalRoutes(stepUp = stepUp, principalResolver = resolver, limits = limits, audit = audit)
                     val callIce = CallIceService(
@@ -511,6 +526,8 @@ class HubServices private constructor(
                             offLanCallingSupported = { callIce.isSupported },
                             allowPersonalHubLink = { com.transfer.flash.server.admin.effectiveAllowPersonalHubLink(admins, config) },
                             groupE2eeMode = { com.transfer.flash.server.admin.effectiveGroupE2eeMode(admins, config) },
+                            router = routerRef,
+                            deviceNames = deviceNames,
                         )
                     }
                 },
@@ -519,7 +536,7 @@ class HubServices private constructor(
 
             return HubServices(
                 config, engine, db, delegations, identities, directory, announcements, fileStore, admins, audit, revocations, enrollment,
-                challengeAuth, bearerTokens, limits, tls, scheduler, delegationFile,
+                challengeAuth, bearerTokens, limits, tls, deviceNames, scheduler, delegationFile,
             )
         }
 
@@ -589,11 +606,12 @@ class HubServices private constructor(
         }
 
         /** Repair a crash between the registry/revocation write and the corresponding directory write. */
-        private fun reconcileDirectory(
+        internal fun reconcileDirectory(
             identities: IdentityStore,
             directory: OrganizationDirectory,
             revocations: SqliteRevocationService,
-        ) {
+        ): Int {
+            var healedNames = 0
             var offset = 0
             while (true) {
                 val page = identities.listDevices(limit = 500, offset = offset)
@@ -606,7 +624,31 @@ class HubServices private constructor(
                         directory.removeDevice(device.deviceId)
                         continue
                     }
-                    if (directory.getDepartmentMember(device.deviceId) != null) continue
+                    val existing = directory.getDepartmentMember(device.deviceId)
+                    if (existing != null) {
+                        val targetDept = device.department.orEmpty()
+                        val targetName = HubNames.clean(device.name).orEmpty()
+                        val deptChanged = existing.departmentId != targetDept
+                        val nameChanged = existing.displayName != targetName
+                        if (deptChanged || nameChanged) {
+                            if (deptChanged && existing.departmentId.isNotBlank()) {
+                                directory.removeFromDepartmentScope(existing.departmentId, device.deviceId)
+                            }
+                            directory.registerMember(
+                                existing.copy(
+                                    departmentId = targetDept,
+                                    displayName = targetName,
+                                    role = roleOf(device.role),
+                                    subjectPublicKey = device.subjectPublicKey,
+                                ),
+                            )
+                            if (deptChanged && device.role == HubRoles.DEPT_ADMIN) {
+                                directory.addDepartmentAdmin(targetDept, device.deviceId)
+                            }
+                            if (nameChanged) healedNames++
+                        }
+                        continue
+                    }
                     directory.applyEnrollment(
                         DepartmentMember(
                             deviceId = device.deviceId,
@@ -625,6 +667,38 @@ class HubServices private constructor(
                 if (page.size < 500) break
                 offset += page.size
             }
+            if (healedNames > 0) {
+                log.info("directory.name.healed count={}", healedNames)
+            }
+            return healedNames
         }
+    }
+}
+
+/**
+ * Shared department-move and re-enrolment cleanup:
+ * - When [previousDepartment] is non-blank and differs from [newDepartment], strips [deviceId] from
+ *   [previousDepartment]'s admin list and all groups scoped to [previousDepartment].
+ * - When [revokeSession] is true, revokes cached bearer tokens for [deviceId] and kicks any open relay
+ *   session with [kickReason] so the device re-authenticates under its updated principal.
+ */
+internal suspend fun cleanupDepartmentTransition(
+    deviceId: String,
+    previousDepartment: String?,
+    newDepartment: String?,
+    directory: OrganizationDirectory?,
+    bearerTokens: BearerTokenStore?,
+    router: RelayFrameRouter?,
+    kickReason: String,
+    revokeSession: Boolean = previousDepartment?.trim().orEmpty() != newDepartment?.trim().orEmpty(),
+) {
+    val prev = previousDepartment?.trim().orEmpty()
+    val next = newDepartment?.trim().orEmpty()
+    if (prev.isNotEmpty() && prev != next) {
+        directory?.removeFromDepartmentScope(prev, deviceId)
+    }
+    if (revokeSession) {
+        bearerTokens?.revokeDevice(deviceId)
+        router?.kick(deviceId, kickReason)
     }
 }

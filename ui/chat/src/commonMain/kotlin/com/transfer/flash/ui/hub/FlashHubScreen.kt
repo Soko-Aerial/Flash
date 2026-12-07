@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -73,10 +74,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import com.transfer.flash.core.messaging.util.platformDayLabelCalendar
 
 /** Where the user is inside the Hub tab. Owned by the route (it drives the repository queries); saved across rotation. */
 public data class FlashHubSelection(
-    public val segment: FlashHubSegment = FlashHubSegment.PEOPLE,
+    public val segment: FlashHubSegment = FlashHubSegment.HOME,
     public val searchOpen: Boolean = false,
     public val query: String = "",
     public val peopleFilter: FlashHubPeopleFilter = FlashHubPeopleFilter.All,
@@ -175,6 +178,7 @@ public fun FlashHubScreen(
 ) {
     val colors = FlashTheme.colors
     val hasSectionContent = when (selection.segment) {
+        FlashHubSegment.HOME -> data.news.isNotEmpty() || data.people.isNotEmpty() || data.groups.isNotEmpty()
         FlashHubSegment.NEWS -> data.news.isNotEmpty()
         FlashHubSegment.PEOPLE -> data.people.isNotEmpty()
         FlashHubSegment.DEPARTMENTS -> data.departments.isNotEmpty()
@@ -249,9 +253,9 @@ private fun FlashHubBody(
         when (val route = data.pendingRoute) {
             null -> Unit
             is FlashHubMath.Route.Announcement ->
-                onSelection(selection.copy(segment = FlashHubSegment.NEWS, announcementId = route.id, searchOpen = false, query = ""))
+                onSelection(selection.copy(segment = FlashHubSegment.HOME, announcementId = route.id, searchOpen = false, query = ""))
             is FlashHubMath.Route.Person ->
-                onSelection(selection.copy(segment = FlashHubSegment.PEOPLE, personId = route.deviceId, searchOpen = false, query = ""))
+                onSelection(selection.copy(segment = FlashHubSegment.HOME, personId = route.deviceId, searchOpen = false, query = ""))
         }
         if (data.pendingRoute != null) actions.onRouteConsumed()
     }
@@ -383,26 +387,25 @@ private fun FlashHubBody(
     val listStates = FlashHubSegment.entries.associateWith { rememberLazyListState() }
     val searchState = rememberLazyListState()
     val pullState = rememberPullToRefreshState()
-    // Tapping the tab you are on: the first tap returns the list to the top, a second one in a row jumps to News.
+    // Tapping the tab you are on (v3): a pushed list returns to the front page; the front page scrolls to the top.
     val currentSelection by rememberUpdatedState(selection)
     var handledReselect by remember { mutableIntStateOf(reselectSignal) }
     LaunchedEffect(reselectSignal) {
         if (reselectSignal == handledReselect) return@LaunchedEffect
         handledReselect = reselectSignal
         val current = currentSelection
-        val state = if (current.searchOpen && FlashHubMath.normaliseQuery(current.query).isNotEmpty()) {
-            searchState
-        } else {
-            listStates.getValue(current.segment)
+        if (current.searchOpen && FlashHubMath.normaliseQuery(current.query).isNotEmpty()) {
+            searchState.animateScrollToItem(0)
+            return@LaunchedEffect
         }
-        val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
-        when (FlashHubMath.reselect(atTop, current.segment)) {
-            FlashHubMath.ReselectResult.SCROLL_TOP -> state.animateScrollToItem(0)
-            FlashHubMath.ReselectResult.JUMP_TO_NEWS -> onSelection(current.copy(segment = FlashHubSegment.NEWS))
+        when (FlashHubMath.reselect(current.segment)) {
+            FlashHubMath.ReselectResult.SCROLL_TOP -> listStates.getValue(current.segment).animateScrollToItem(0)
+            FlashHubMath.ReselectResult.POP_TO_HOME -> onSelection(current.copy(segment = FlashHubSegment.HOME))
         }
     }
     val motion = FlashTheme.motion
-    // One int names the page on screen: the segment's position, or SEARCH_PAGE. The page transition slides toward the new tab.
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // One int names the page on screen: the view's position (HOME is 0), or SEARCH_PAGE.
     val page = if (searching) SEARCH_PAGE else selection.segment.ordinal
     val unreadIds = remember(news) { news.filter { !it.isRead }.mapTo(HashSet()) { it.id } }
 
@@ -421,6 +424,35 @@ private fun FlashHubBody(
         }
     }
 
+    // --- Home content (Hub v4 "Badge", computed here, drawn by hubFrontItems) ---------------------------
+    val myDeptName = state.myDepartmentId?.let(deptName)
+    // While searching data.people holds the hits, not the directory: the home keeps its last value off screen.
+    val homePeople = remember { FlashHubHomePeople() }
+    if (!searching) homePeople.value = data.people
+    val lastFrontPeople = homePeople.value
+    val front = remember(state, data.link, data.nowMs / 60_000L, news, data.newsUnsupported, lastFrontPeople, data.groups, data.groupsLoadError, myDeptName) {
+        FlashHubFrontContent(
+            badge = FlashHubFrontMath.badge(state, news, lastFrontPeople, data.groups, data.groupsLoadError, myDeptName),
+            selfSeed = state.myDeviceId,
+            line = FlashHubLineMath.lineState(state, data.link, data.nowMs),
+            status = FlashHubLineMath.status(state, data.link, data.nowMs),
+            attention = FlashHubLineMath.attentionNote(state, data.link, data.nowMs),
+            info = FlashHubLineMath.infoNote(state, data.link),
+            newsUnsupported = data.newsUnsupported,
+        )
+    }
+    val frontCallbacks = FlashHubFrontCallbacks(
+        onStatus = { statusOpen = true },
+        onRefresh = actions.onRefresh,
+        onWhy = { whyOpen = true },
+        onOpenAnnouncement = { onSelection(selection.copy(announcementId = it)) },
+        onNews = { onSelection(selection.copy(segment = FlashHubSegment.NEWS)) },
+        onPeople = { onSelection(selection.copy(segment = FlashHubSegment.PEOPLE, peopleFilter = FlashHubPeopleFilter.All)) },
+        onGroups = { onSelection(selection.copy(segment = FlashHubSegment.GROUPS)) },
+    )
+    val margin = if (widthDp >= WIDE_PANE_DP) 28.dp else 16.dp
+    fun toHome() = onSelection(selection.copy(segment = FlashHubSegment.HOME))
+
     val listPane: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 880.dp).fillMaxSize()) {
@@ -435,74 +467,57 @@ private fun FlashHubBody(
                     searchFocus = searchFocus,
                     modifier = Modifier.statusBarsPadding(),
                 )
-                else FlashHubWorkspaceHeader(
-                    data = data,
-                    departmentName = state.myDepartmentId?.let(deptName),
+                else if (selection.segment != FlashHubSegment.HOME) FlashHubListBar(
+                    title = FlashHubMath.segmentLabel(selection.segment),
+                    onBack = ::toHome,
                     onSearch = { onSelection(selection.copy(searchOpen = true)) },
-                    onStatus = { statusOpen = true },
-                    onRefresh = actions.onRefresh,
+                    action = if (selection.segment == FlashHubSegment.PEOPLE) FlashHubCopy.FRONT_DEPARTMENTS else null,
+                    onAction = { onSelection(selection.copy(segment = FlashHubSegment.DEPARTMENTS)) },
                     modifier = Modifier.statusBarsPadding(),
-                    firstLoad = mode == FlashHubMode.LOADING,
                 )
                 LaunchedEffect(selection.searchOpen) { if (selection.searchOpen) runCatching { searchFocus.requestFocus() } }
-                FlashHubStrip(data, actions, onWhy = { whyOpen = true })
-                if (!selection.searchOpen) {
-                    FlashHubSegments(selection.segment, ::select, unreadNews = unread)
+                val onHome = !selection.searchOpen && selection.segment == FlashHubSegment.HOME
+                if (!onHome) {
+                    actionNote?.let { NoticeLine(it) }
+                    if (data.showMovedTip) FlashHubTip(actions.onDismissTip)
                 }
-                actionNote?.let { NoticeLine(it) }
-                if (data.showMovedTip) FlashHubTip(actions.onDismissTip)
                 val compactBottomPad = if (twoPane) 0.dp else bottomInset
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    when (mode) {
-                        FlashHubMode.LOADING -> Column(Modifier.fillMaxWidth().padding(bottom = compactBottomPad)) {
-                            if (!selection.searchOpen) FlashHubWorkspaceSection(selection.segment, count = null)
-                            FlashHubLoading()
-                        }
-                        FlashHubMode.NEVER_SYNCED_OFFLINE -> FlashHubEmptyState(
-                            icon = FlashIcons.Hub,
-                            headline = FlashHubCopy.NEVER_SYNCED_TITLE,
-                            body = FlashHubCopy.NEVER_SYNCED_BODY,
-                            actionLabel = FlashHubCopy.RETRY,
-                            onAction = actions.onRefresh,
-                            actionBusy = state.isRefreshing,
-                            modifier = Modifier.padding(bottom = compactBottomPad),
-                        )
-                        else -> PullToRefreshBox(
-                            isRefreshing = state.isRefreshing,
-                            onRefresh = actions.onRefresh,
-                            state = pullState,
+                    PullToRefreshBox(
+                        isRefreshing = state.isRefreshing,
+                        onRefresh = actions.onRefresh,
+                        state = pullState,
+                        modifier = Modifier.fillMaxSize(),
+                        indicator = {
+                            if (!state.isRefreshing) PullToRefreshDefaults.Indicator(
+                                state = pullState,
+                                isRefreshing = false,
+                                modifier = Modifier.align(Alignment.TopCenter),
+                            )
+                        },
+                    ) {
+                        AnimatedContent(
+                            targetState = page,
                             modifier = Modifier.fillMaxSize(),
-                            indicator = {
-                                if (!state.isRefreshing) PullToRefreshDefaults.Indicator(
-                                    state = pullState,
-                                    isRefreshing = false,
-                                    modifier = Modifier.align(Alignment.TopCenter),
-                                )
+                            transitionSpec = {
+                                val home = FlashHubSegment.HOME.ordinal
+                                when {
+                                    initialState == home && targetState > home -> motion.screenPushEnter(rtl) togetherWith ExitTransition.None
+                                    initialState > home && targetState == home ->
+                                        (EnterTransition.None togetherWith motion.screenPopExit(rtl)).apply { targetContentZIndex = -1f }
+                                    else -> EnterTransition.None togetherWith ExitTransition.None
+                                }
                             },
-                        ) {
-                            AnimatedContent(
-                                targetState = page,
-                                modifier = Modifier.fillMaxSize(),
-                                transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-                                label = "hubPage",
-                            ) { pageNow ->
+                            label = "hubPage",
+                        ) { pageNow ->
                             val pageSearching = pageNow == SEARCH_PAGE
-                            val pageSegment = FlashHubSegment.entries.getOrElse(pageNow) { FlashHubSegment.PEOPLE }
+                            val pageSegment = FlashHubSegment.entries.getOrElse(pageNow) { FlashHubSegment.HOME }
                             LazyColumn(
                                 state = if (pageSearching) searchState else listStates.getValue(pageSegment),
                                 contentPadding = hubContentPadding(compactBottomPad),
-                                modifier = Modifier.fillMaxSize().widthIn(max = FlashHubContentMaxWidth),
+                                modifier = Modifier.fillMaxSize().widthIn(max = FlashHubContentMaxWidth)
+                                    .background(FlashTheme.colors.backgroundApp),
                             ) {
-                                if (!pageSearching) {
-                                    item(key = "hub-section", contentType = "section") {
-                                        FlashHubWorkspaceSection(pageSegment, when (pageSegment) {
-                                            FlashHubSegment.PEOPLE -> data.people.size
-                                            FlashHubSegment.DEPARTMENTS -> orderedDepartments.size
-                                            FlashHubSegment.GROUPS -> if (data.groupsLoadError == null) data.groups.size else null
-                                            FlashHubSegment.NEWS -> if (!data.newsUnsupported) news.size else null
-                                        })
-                                    }
-                                }
                                 when {
                                     pageSearching -> hubSearchItems(
                                         query = query, people = searchPeople, departments = searchDepartments, news = searchNews, groups = searchGroups,
@@ -514,6 +529,36 @@ private fun FlashHubBody(
                                         onGroup = ::groupAction, joiningGroupId = joiningGroupId,
                                         searchLoading = data.searchPeopleLoading,
                                     )
+                                    pageSegment == FlashHubSegment.HOME -> hubFrontItems(
+                                        orgName = state.orgName,
+                                        content = front,
+                                        mode = mode,
+                                        refreshing = state.isRefreshing,
+                                        nowMs = data.nowMs,
+                                        departmentName = deptName,
+                                        margin = margin,
+                                        callbacks = frontCallbacks,
+                                        notices = if (actionNote != null || data.showMovedTip || groupFeedback != null) {
+                                            {
+                                                actionNote?.let { NoticeLine(it) }
+                                                groupFeedback?.let { NoticeLine(it) }
+                                                if (data.showMovedTip) FlashHubTip(actions.onDismissTip)
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                    mode == FlashHubMode.LOADING -> item(key = "loading", contentType = "loading") { FlashHubLoading() }
+                                    mode == FlashHubMode.NEVER_SYNCED_OFFLINE -> item(key = "never", contentType = "empty") {
+                                        FlashHubEmptyState(
+                                            icon = FlashIcons.Hub,
+                                            headline = FlashHubCopy.NEVER_SYNCED_TITLE,
+                                            body = FlashHubCopy.NEVER_SYNCED_BODY,
+                                            actionLabel = FlashHubCopy.RETRY,
+                                            onAction = actions.onRefresh,
+                                            actionBusy = state.isRefreshing,
+                                        )
+                                    }
                                     pageSegment == FlashHubSegment.NEWS -> hubNewsItems(
                                         news = news, posting = data.posting, unsupported = data.newsUnsupported, nowMs = data.nowMs,
                                         departmentName = deptName,
@@ -537,16 +582,18 @@ private fun FlashHubBody(
                                     )
                                 }
                             }
-                            }
                         }
                     }
                 }
             }
-    }
+        }
     }
     if (selection.segment == FlashHubSegment.NEWS && !searching) {
         FlashHubReadMarking(listStates.getValue(FlashHubSegment.NEWS), unreadIds, actions.onMarkRead)
     }
+    // Opening an announcement marks it read (the front page shows only its first lines, so reading means opening it).
+    val openUnreadId = selection.announcementId?.takeIf { it in unreadIds }
+    LaunchedEffect(openUnreadId) { openUnreadId?.let(actions.onMarkRead) }
 
     // --- Detail content (wide: right pane; compact: overlays) -------------------------------------------
     val person = data.openedPerson
@@ -623,7 +670,8 @@ private fun FlashHubBody(
 
     // --- Back handling ----------------------------------------------------------------------------------
     val overlayOpen = whyOpen || statusOpen || composer != null || menuAnnouncementId != null || deleteConfirmId != null || linkConfirm != null ||
-        selection.personId != null || selection.announcementId != null || selection.departmentId != null || selection.searchOpen
+        selection.personId != null || selection.announcementId != null || selection.departmentId != null || selection.searchOpen ||
+        selection.segment != FlashHubSegment.HOME
     FlashBackHandler(enabled = overlayOpen) {
         when {
             linkConfirm != null -> linkConfirm = null
@@ -636,6 +684,7 @@ private fun FlashHubBody(
             selection.announcementId != null -> onSelection(selection.copy(announcementId = null))
             selection.departmentId != null -> onSelection(selection.copy(departmentId = null))
             selection.searchOpen -> closeSearch()
+            selection.segment != FlashHubSegment.HOME -> onSelection(selection.copy(segment = FlashHubSegment.HOME))
         }
     }
 
@@ -723,8 +772,11 @@ private fun FlashHubBody(
     }
 }
 
-/** The page number of the search results (segments use their ordinal 0..3). */
+/** The page number of the search results (views use their ordinal; HOME is 0). */
 private const val SEARCH_PAGE = -1
+
+/** At this width the Hub sits in a desktop-sized pane and uses the wider 28dp margins (design "Responsive behavior"). */
+private const val WIDE_PANE_DP = 840f
 
 private fun draftKey(a: FlashHubAudience): String = "${a.scope}:${a.departmentId.orEmpty()}"
 
@@ -737,17 +789,6 @@ internal fun NoticeLine(text: String) {
         style = FlashTheme.typography.metadataDefault,
         color = FlashTheme.colors.textSecondary,
     )
-}
-
-@Composable
-private fun FlashHubStrip(data: FlashHubScreenData, actions: FlashHubActions, onWhy: () -> Unit) {
-    val strip = FlashHubMath.strip(data.state, data.link, data.nowMs) ?: return
-    // The header carries the healthy connection state; strips are reserved for recovery and warnings.
-    if (strip.tone == FlashHubStripTone.CALM) return
-    val motion = FlashTheme.motion
-    AnimatedContent(targetState = strip, transitionSpec = { motion.statusCrossfade() }, label = "hubStrip") { s ->
-        FlashHubStatusStripView(s, onWhy = onWhy, onRetry = actions.onRefresh, retryEnabled = !data.state.isRefreshing)
-    }
 }
 
 @Composable
@@ -830,4 +871,9 @@ internal class FlashHubSingleFlight {
     fun finish() {
         busy = false
     }
+}
+
+/** The directory the home last saw outside search; a plain holder, written during composition only when not searching. */
+private class FlashHubHomePeople {
+    var value: List<com.transfer.flash.core.messaging.model.HubPersonUi> = emptyList()
 }

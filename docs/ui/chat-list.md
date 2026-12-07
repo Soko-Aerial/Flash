@@ -228,3 +228,39 @@ Pinned subtle surface uses dark `backgroundSurfaceSubtle`; unread badge stays pu
 ## What makes this Flash?
 
 Rows use Pulse typography weight for unread, teal typing indicator, and P2P presence dot — not generic Material lists or Stream clones. Motion is short and functional; swipe and selection hooks exist without slowing scroll.
+
+---
+
+## Folder motion and fixes (TGFIX-CHAT, 2026-12-01)
+
+Design recorded before implementation (§34). Status: **implemented, unit-tested, not device-verified**
+(`TGFIX-CHAT-01..04`, `-10`, `-11`).
+
+### Motion
+- **Sliding, stretching tab indicator.** One pill drawn behind the chips (`drawBehind`), its left and
+  right edges on two springs. The edge in the direction of travel uses `StiffnessMedium`, the trailing
+  edge `StiffnessMediumLow`, so the pill stretches toward the new tab and then contracts
+  (`FlashFolderIndicatorMath.stiffnesses`). Seated without animation on first layout; re-seated at rest
+  when chips re-measure. Reduce motion and the ultra-low tier snap.
+- **Rolling unread badges.** Each chip's count is an `AnimatedContent` that rolls up when the count rises
+  and down when it falls; reduce motion snaps.
+- **Direction-aware list change.** Changing folder slides the visible rows ±28 dp from the side of the
+  new tab and fades them in on a no-bounce spring. The layer exists only while the slide runs.
+- **Pager swipe: NOT built (owner decision needed).** Android rows already use a horizontal
+  `SwipeToDismissBox` to archive; a horizontal folder pager on the same surface would fight it. Options
+  for the owner: (a) pager swipe only from the folder bar, (b) move archive to a long-press action,
+  (c) keep tabs only. Until answered, the tab bar is the only way to switch.
+
+### Fixes
+- ERROR-1087: Android selection survives recreation (`foldersLoaded` separates "loading" from "no folders").
+- ERROR-1088: rapid sheet edits survive stale echoes (`FlashChatFolderDraftSync` pending queue).
+- An oversized folder document is refused, the draft reverts and the sheet says "Too many chats in folders to save".
+- Duplicate folder names (including built-ins) are refused; deleted chats are pruned from every folder;
+  the chooser lists archived chats that are already members.
+- Searching inside a folder shows "Searching in Work · Search all"; one tap widens to all chats.
+
+### Compact bar (2026-12-06)
+The owner found the bar too long. The visible chip is now a 32 dp pill with 8 dp corners and 10 dp
+side padding, 6 dp apart, inside a 48 dp touch box. The bar has no vertical padding, so it is 48 dp
+tall (was 64 dp). The sliding indicator draws the same 32 dp pill centred in the row, and the ripple
+belongs to the pill. Device check: `FOLDERBAR-01`.

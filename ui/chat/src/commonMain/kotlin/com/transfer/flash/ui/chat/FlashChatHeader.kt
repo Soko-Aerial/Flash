@@ -19,10 +19,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -42,6 +46,7 @@ import com.transfer.flash.ui.avatar.FlashAvatar
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.theme.FlashChromeRole
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashShapes
@@ -84,6 +89,12 @@ fun FlashChatHeader(
     isPeerTrusted: Boolean = true,
     /** Anchored menu slot placed directly under the More button on the top right. */
     menuContent: @Composable () -> Unit = {},
+    /**
+     * Task 7b: the optional per-conversation accent, already clamped for the active theme. It tints
+     * the conversation title only; the status line, the actions and the background are untouched,
+     * and null (the default) keeps today's `textPrimary`.
+     */
+    titleAccent: Color? = null,
 ) {
     val colors = FlashTheme.colors
     val haptics = rememberFlashHaptics()
@@ -100,7 +111,9 @@ fun FlashChatHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.backgroundSurface)
+            // T9: the one chrome surface that may be translucent; it falls back to the opaque
+            // surface under reduced motion, minimal chrome or the ultra-low tier.
+            .flashChromeGlass(FlashChromeRole.Header, colors.backgroundSurface)
             .statusBarsPadding(),
     ) {
         Row(
@@ -178,7 +191,7 @@ fun FlashChatHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = FlashTheme.typography.headingConversation,
-                        color = colors.textPrimary,
+                        color = titleAccent ?: colors.textPrimary,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (state.isColleague && !state.isGroup) {
@@ -374,10 +387,17 @@ private fun FlashChatHeaderActions(
             }
         }
         Box {
-            FlashHeaderIconButton(onClick = onMenuClick, description = "Conversation menu") {
+            val menuAnchorFocusRequester = remember { FocusRequester() }
+            FlashHeaderIconButton(
+                onClick = onMenuClick,
+                description = "Conversation menu",
+                modifier = Modifier.focusRequester(menuAnchorFocusRequester),
+            ) {
                 FlashIcon(icon = FlashIcons.More)
             }
-            menuContent()
+            CompositionLocalProvider(LocalFlashPopupAnchorFocusRequester provides menuAnchorFocusRequester) {
+                menuContent()
+            }
         }
     }
 }
@@ -387,11 +407,12 @@ private fun FlashChatHeaderActions(
 private fun FlashHeaderIconButton(
     onClick: () -> Unit,
     description: String,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(FlashDimensions.minTouchTarget)
             // House press feel instead of a Material ripple, matching FlashChatListRow.
             .flashPressScale(interaction)

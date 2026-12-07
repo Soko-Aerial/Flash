@@ -274,11 +274,13 @@ class FlashLaunchSplashTest {
         val violet = Color(0xFF6D4AE0)
         for (base in listOf(FlashColors.light(), FlashColors.dark())) {
             val brand = FlashInkSplashPalette.from(base)
-            val tinted = FlashInkSplashPalette.from(base.withAccent(violet, Color(0xFF8E7CC3)))
-            assertEquals(violet, tinted.a2)
-            assertEquals(violet, tinted.a4)
-            assertTrue(tinted.a1.luminance() > violet.luminance())
-            assertTrue(tinted.a3.luminance() < violet.luminance())
+            val tintedColors = base.withAccent(violet, Color(0xFF8E7CC3))
+            val tinted = FlashInkSplashPalette.from(tintedColors)
+            // The splash uses the theme's (contrast-clamped) accent, not the raw seed.
+            assertEquals(tintedColors.accentPrimary, tinted.a2)
+            assertEquals(tintedColors.accentPrimary, tinted.a4)
+            assertTrue(tinted.a1.luminance() > tintedColors.accentPrimary.luminance())
+            assertTrue(tinted.a3.luminance() < tintedColors.accentPrimary.luminance())
             assertEquals(brand.groundCenter, tinted.groundCenter)
             assertEquals(brand.groundEdge, tinted.groundEdge)
         }

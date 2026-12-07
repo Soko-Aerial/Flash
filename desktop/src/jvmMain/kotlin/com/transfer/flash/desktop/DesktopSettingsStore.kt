@@ -1,5 +1,7 @@
 package com.transfer.flash.desktop
 
+import com.transfer.flash.ui.settings.FlashInterfaceScale
+import com.transfer.flash.ui.settings.FlashMotionPreference
 import com.transfer.flash.core.common.model.FlashChatWallpaper
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
@@ -26,6 +28,11 @@ public data class DesktopSettings(
     val prioritiseVoiceQuality: Boolean = true,
     /** "Send smaller video in groups" (ADR-053), default off. */
     val smallerVideoForMany: Boolean = false,
+    /**
+     * Settings → Calling → "Calls only through a relay": force `IceTransportPolicy.Relay` when the
+     * hub offers TURN, refuse the call when it does not, never fall back to direct. Default false.
+     */
+    val callsRelayOnly: Boolean = false,
     val dynamicAccent: Boolean = false,
     val performanceMode: FlashPerformanceMode? = null,
     val closeToTray: Boolean = true,
@@ -55,10 +62,34 @@ public data class DesktopSettings(
     val chatWallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
     /** ADR-355: the "Yours" ground, `#RRGGBB`. */
     val chatWallpaperCustom: String = FlashChatWallpaper.DefaultCustomColour,
+    /**
+     * Task 7b: per-conversation accent colours as `conversationId=#RRGGBB;...`, owned by
+     * `FlashChatAccentCodec` in `:ui:chat`. Same token as Android's DataStore key.
+     */
+    val chatAccents: String = "",
+    /**
+     * Task 7c: the user's chat folders as the `FlashChatFolderCodec` string, owned by `:ui:chat`.
+     * Same token as Android's DataStore key.
+     */
+    val chatFolders: String = "",
     /** ADR-121: let the organisation hub carry readable chat text to colleagues who are not reachable directly. Default FALSE. */
     val hubContentViaHub: Boolean = false,
     /** HR7: whether new company/department announcement notifications are shown. Default TRUE. */
     val announcementNotifications: Boolean = true,
+    /** Task 7a: the selected shareable `.flashtheme` document, or "" for the default palette. */
+    val themePreset: String = "",
+    /**
+     * Task 7a (F6): the imported `.flashtheme` library. Since 2026-12-01 a JSON array of up to
+     * `FlashThemeLibrary.MAX_IMPORTED` documents; an older single document still reads.
+     */
+    val themePresetImported: String = "",
+    /** Settings -> Appearance -> "Translucent chat bars" (ADR-380 amendment 2026-12-01). */
+    val chromeGlass: Boolean = true,
+    /**
+     * C2: Settings -> Appearance -> "Animations". The `FlashMotionPreference` token: "system",
+     * "on" (always reduce) or "off" (allow motion), exactly Android's `reduce_motion_override` values.
+     */
+    val reduceMotionOverride: String = "system",
 )
 
 /**
@@ -119,13 +150,15 @@ internal class DesktopSettingsStore(
             autoDownloadFile = props.getProperty(KEY_AUTO_DOWNLOAD_FILE, "false").toBoolean(),
             prioritiseVoiceQuality = props.getProperty(KEY_PRIORITISE_VOICE_QUALITY, "true").toBoolean(),
             smallerVideoForMany = props.getProperty(KEY_SMALLER_VIDEO_FOR_MANY, "false").toBoolean(),
+            callsRelayOnly = props.getProperty(KEY_CALLS_RELAY_ONLY, "false").toBoolean(),
             dynamicAccent = props.getProperty(KEY_DYNAMIC_ACCENT, "false").toBoolean(),
             performanceMode = performanceModeFromKey(props.getProperty(KEY_PERFORMANCE_MODE)),
             closeToTray = props.getProperty(KEY_CLOSE_TO_TRAY, "true").toBoolean(),
             showNotifications = props.getProperty(KEY_SHOW_NOTIFICATIONS, "true").toBoolean(),
             autoStartOnBoot = props.getProperty(KEY_AUTO_START_ON_BOOT, "false").toBoolean(),
             windowsContextMenu = props.getProperty(KEY_WINDOWS_CONTEXT_MENU, "true").toBoolean(),
-            uiScale = props.getProperty(KEY_UI_SCALE)?.toFloatOrNull()?.coerceIn(0.75f, 1.5f) ?: 1.0f,
+            // C1: NaN / Infinity in a hand-edited file used to pass coerceIn and reach the density.
+            uiScale = FlashInterfaceScale.sanitize(props.getProperty(KEY_UI_SCALE)?.toFloatOrNull()),
             includeVirtualAdapters = props.getProperty(KEY_INCLUDE_VIRTUAL_ADAPTERS, "false").toBoolean(),
             groupSwarmEnabled = props.getProperty(KEY_GROUP_SWARM_ENABLED, "true").toBoolean(),
             swarmHelpShare = props.getProperty(KEY_SWARM_HELP_SHARE, "true").toBoolean(),
@@ -134,8 +167,14 @@ internal class DesktopSettingsStore(
             chatWallpaper = FlashChatWallpaper.fromStorageKey(props.getProperty(KEY_CHAT_WALLPAPER)),
             chatWallpaperCustom = props.getProperty(KEY_CHAT_WALLPAPER_CUSTOM)
                 ?: FlashChatWallpaper.DefaultCustomColour,
+            chatAccents = props.getProperty(KEY_CHAT_ACCENTS, ""),
+            chatFolders = props.getProperty(KEY_CHAT_FOLDERS, ""),
             hubContentViaHub = props.getProperty(KEY_HUB_CONTENT_VIA_HUB, "false").toBoolean(),
             announcementNotifications = props.getProperty(KEY_ANNOUNCEMENT_NOTIFICATIONS, "true").toBoolean(),
+            themePreset = props.getProperty(KEY_THEME_PRESET, ""),
+            themePresetImported = props.getProperty(KEY_THEME_PRESET_IMPORTED, ""),
+            chromeGlass = props.getProperty(KEY_CHROME_GLASS, "true").toBoolean(),
+            reduceMotionOverride = FlashMotionPreference.fromToken(props.getProperty(KEY_REDUCE_MOTION_OVERRIDE)).token,
         )
     }
 
@@ -170,12 +209,13 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_AUTO_DOWNLOAD_FILE, settings.autoDownloadFile.toString())
             props.setProperty(KEY_PRIORITISE_VOICE_QUALITY, settings.prioritiseVoiceQuality.toString())
             props.setProperty(KEY_SMALLER_VIDEO_FOR_MANY, settings.smallerVideoForMany.toString())
+            props.setProperty(KEY_CALLS_RELAY_ONLY, settings.callsRelayOnly.toString())
             props.setProperty(KEY_DYNAMIC_ACCENT, settings.dynamicAccent.toString())
             props.setProperty(KEY_CLOSE_TO_TRAY, settings.closeToTray.toString())
             props.setProperty(KEY_SHOW_NOTIFICATIONS, settings.showNotifications.toString())
             props.setProperty(KEY_AUTO_START_ON_BOOT, settings.autoStartOnBoot.toString())
             props.setProperty(KEY_WINDOWS_CONTEXT_MENU, settings.windowsContextMenu.toString())
-            props.setProperty(KEY_UI_SCALE, settings.uiScale.coerceIn(0.75f, 1.5f).toString())
+            props.setProperty(KEY_UI_SCALE, FlashInterfaceScale.sanitize(settings.uiScale).toString())
             props.setProperty(KEY_INCLUDE_VIRTUAL_ADAPTERS, settings.includeVirtualAdapters.toString())
             props.setProperty(KEY_GROUP_SWARM_ENABLED, settings.groupSwarmEnabled.toString())
             props.setProperty(KEY_SWARM_HELP_SHARE, settings.swarmHelpShare.toString())
@@ -183,8 +223,17 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_LAUNCH_ANIMATION, settings.launchAnimation.toString())
             props.setProperty(KEY_CHAT_WALLPAPER, settings.chatWallpaper.storageKey)
             props.setProperty(KEY_CHAT_WALLPAPER_CUSTOM, settings.chatWallpaperCustom)
+            props.setProperty(KEY_CHAT_ACCENTS, settings.chatAccents)
+            props.setProperty(KEY_CHAT_FOLDERS, settings.chatFolders)
             props.setProperty(KEY_HUB_CONTENT_VIA_HUB, settings.hubContentViaHub.toString())
             props.setProperty(KEY_ANNOUNCEMENT_NOTIFICATIONS, settings.announcementNotifications.toString())
+            props.setProperty(KEY_THEME_PRESET, settings.themePreset)
+            props.setProperty(KEY_THEME_PRESET_IMPORTED, settings.themePresetImported)
+            props.setProperty(KEY_CHROME_GLASS, settings.chromeGlass.toString())
+            props.setProperty(
+                KEY_REDUCE_MOTION_OVERRIDE,
+                FlashMotionPreference.fromToken(settings.reduceMotionOverride).token,
+            )
             if (settings.performanceMode != null) {
                 props.setProperty(KEY_PERFORMANCE_MODE, settings.performanceMode.name)
             } else {
@@ -236,6 +285,8 @@ internal class DesktopSettingsStore(
         const val KEY_AUTO_DOWNLOAD_FILE: String = "auto_download_file"
         const val KEY_PRIORITISE_VOICE_QUALITY: String = "prioritise_voice_quality"
         const val KEY_SMALLER_VIDEO_FOR_MANY: String = "smaller_video_for_many"
+        /** Same token as Android's `FlashSettingsDataStore.Keys.callsRelayOnly`. */
+        const val KEY_CALLS_RELAY_ONLY: String = "calls_relay_only"
         const val KEY_DYNAMIC_ACCENT: String = "dynamic_accent"
         const val KEY_PERFORMANCE_MODE: String = "performance_mode"
         const val KEY_CLOSE_TO_TRAY: String = "close_to_tray"
@@ -250,6 +301,18 @@ internal class DesktopSettingsStore(
         const val KEY_LAUNCH_ANIMATION: String = "launch_animation"
         const val KEY_CHAT_WALLPAPER: String = "chat_wallpaper"
         const val KEY_CHAT_WALLPAPER_CUSTOM: String = "chat_wallpaper_custom"
+        /** Task 7b: same snake_case token as Android's `FlashSettingsDataStore.Keys.chatAccents`. */
+        const val KEY_CHAT_ACCENTS: String = "chat_accents"
+        /** Task 7c: same snake_case token as Android's `FlashSettingsDataStore.Keys.chatFolders`. */
+        const val KEY_CHAT_FOLDERS: String = "chat_folders"
+        /** Task 7a: same snake_case token as Android's `FlashSettingsDataStore.Keys.themePreset`. */
+        const val KEY_THEME_PRESET: String = "theme_preset"
+        /** Task 7a (F6): same token as Android's `Keys.themePresetImported`. */
+        const val KEY_THEME_PRESET_IMPORTED: String = "theme_preset_imported"
+        /** 2026-12-01: same token as Android's `Keys.chromeGlass` (Android gained it 2026-12-05). */
+        const val KEY_CHROME_GLASS: String = "chrome_glass"
+        /** C2: same token and values as Android's `Keys.reduceMotionOverride`. */
+        const val KEY_REDUCE_MOTION_OVERRIDE: String = "reduce_motion_override"
 
         /** Same three tokens `FlashSettingsDataStore.THEME_MODE_*` uses. */
         const val THEME_MODE_SYSTEM: String = "system"

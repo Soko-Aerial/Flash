@@ -53,9 +53,11 @@ public object FlashHubNoticeMath {
         FlashHubNoticeKind.HUB_SWITCHED_OFF -> "Waiting for ${nameOf(notice)} to be reachable"
         FlashHubNoticeKind.GROUP_ENCRYPTED -> "Group messages are end-to-end encrypted"
         FlashHubNoticeKind.GROUP_E2EE_BLOCKED -> "Encrypted group relay paused"
+        FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE -> FlashOrgStrings.groupMembersNotVisibleText(notice.notVisibleCount)
         FlashHubNoticeKind.GROUP_READABLE -> "The hub can read this group's messages"
         FlashHubNoticeKind.GROUP_HUB_OFF -> "Group messages through the hub are off"
         FlashHubNoticeKind.IDENTITY_MISMATCH -> "${nameOf(notice)}'s key does not match"
+        FlashHubNoticeKind.PEER_NOT_VISIBLE -> FlashOrgStrings.HUB_PEER_NOT_VISIBLE_TITLE
     }
 
     public fun body(notice: FlashHubNoticeUi): String = when (notice.kind) {
@@ -75,6 +77,9 @@ public object FlashHubNoticeMath {
         FlashHubNoticeKind.GROUP_E2EE_BLOCKED ->
             "One or more active members do not have verified encryption keys yet (older app or pending key check). " +
                 "Hub sending is paused instead of falling back to readable text."
+        FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE ->
+            "Messages still go to everyone else in the group. Members in hidden departments that are closed to other " +
+                "departments can't be reached here."
         FlashHubNoticeKind.GROUP_READABLE ->
             "Group messages are not sealed yet, so the hub can read the ones it carries. Messages sent directly between " +
                 "phones stay private."
@@ -84,6 +89,7 @@ public object FlashHubNoticeMath {
         FlashHubNoticeKind.IDENTITY_MISMATCH ->
             "Your organisation's server shows a different key for ${nameOf(notice)} than the one your phone saved when you " +
                 "paired. Nothing is sent to them through the server. Meet to pair again, or ask your administrator."
+        FlashHubNoticeKind.PEER_NOT_VISIBLE -> FlashOrgStrings.HUB_PEER_NOT_VISIBLE_BODY
     }
 
     /** True when the notice asks the user to decide (Continue / Verify). */

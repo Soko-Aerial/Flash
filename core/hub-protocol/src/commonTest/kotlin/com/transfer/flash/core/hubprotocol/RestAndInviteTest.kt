@@ -5,6 +5,8 @@ import com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite
 import com.transfer.flash.core.hubprotocol.relay.HubPrincipal
 import com.transfer.flash.core.hubprotocol.rest.AuthChallengeResponse
 import com.transfer.flash.core.hubprotocol.rest.AuthVerifyResponse
+import com.transfer.flash.core.hubprotocol.rest.DeviceNameRequest
+import com.transfer.flash.core.hubprotocol.rest.DeviceNameResponse
 import com.transfer.flash.core.hubprotocol.rest.EnrollRequest
 import com.transfer.flash.core.hubprotocol.rest.EnrollResponse
 import com.transfer.flash.core.hubprotocol.rest.ErrorBody
@@ -12,6 +14,7 @@ import com.transfer.flash.core.hubprotocol.rest.GroupDto
 import com.transfer.flash.core.hubprotocol.rest.HubDirectoryValues
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.MemberDto
+import com.transfer.flash.core.hubprotocol.rest.RenewRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -68,6 +71,35 @@ class RestAndInviteTest {
         assertEquals("cGs=", rich.subjectPublicKey)
         assertEquals("c2s=", rich.sealingPublicKey)
         assertEquals(true, HubRestCodec.decode<com.transfer.flash.core.hubprotocol.rest.OkResponse>("""{"ok":true}""").ok)
+    }
+
+    @Test
+    fun deviceNameContractDtosAndOptionalRenewFriendlyNameRoundTrip() {
+        assertEquals("/api/v1/device/name", HubContract.PATH_DEVICE_NAME)
+
+        val nameReq = DeviceNameRequest(name = "Aurora")
+        assertEquals(nameReq, HubRestCodec.decode<DeviceNameRequest>(HubRestCodec.encode(nameReq)))
+
+        val defaultResp = HubRestCodec.decode<DeviceNameResponse>("""{"name":"Aurora"}""")
+        assertEquals("Aurora", defaultResp.name)
+        assertEquals(false, defaultResp.locked)
+        val lockedResp = DeviceNameResponse(name = "Aurora", locked = true)
+        assertEquals(lockedResp, HubRestCodec.decode<DeviceNameResponse>(HubRestCodec.encode(lockedResp)))
+
+        val cert = FakeSigs.device()
+        val legacyRenew = RenewRequest(
+            serverNonce = "sn",
+            clientNonce = "cn",
+            deviceId = "dev-1",
+            deviceCert = cert,
+            signature = "sig",
+        )
+        val legacyJson = HubRestCodec.encode(legacyRenew)
+        assertTrue(!legacyJson.contains("friendlyName"), "null friendlyName must be omitted for old hubs")
+        assertNull(HubRestCodec.decode<RenewRequest>(legacyJson).friendlyName)
+
+        val namedRenew = legacyRenew.copy(friendlyName = "Aurora")
+        assertEquals(namedRenew, HubRestCodec.decode<RenewRequest>(HubRestCodec.encode(namedRenew)))
     }
 
     @Test

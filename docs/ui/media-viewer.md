@@ -2,7 +2,7 @@
 
 **Status:** IMPLEMENTED  
 **Component ID:** UI-018  
-**Last updated:** 2026-11-15
+**Last updated:** 2026-12-01
 
 **Owner phase:** Premium Chat UI — media track (after UI-017 image grid)  
 **Master plan:** [flash-premium-chat-ui-implementation.md](flash-premium-chat-ui-implementation.md)  
@@ -30,6 +30,56 @@ The Windows implementation uses `IMFMediaEngine` behind `FlashVideoSurface`. Loc
 | Bundled libVLC | Mature embedding API. The Windows x64 VLC 3.0.22 portable archive is 39,098,035 bytes (37.3 MiB). That archive includes the app and serves as a reference, so the installer delta for a curated libVLC plugin bundle needs its own measurement. [Portable artifacts](https://download.videolan.org/pub/videolan/vlc/3.0.22/win64/) · [Native plugin layout](https://github.com/videolan/vlc/blob/master/doc/BUILD-win32.md) |
 
 Recorded 2026-11-15. The comparison uses published archives or locally measured binaries. The Windows installer remains to be checked under MEDIA-PLAY-03.
+
+## Hero v2, drag physics and progressive playback · 2026-12-01
+
+**Status:** DESIGNED, then implemented on `agent/tg-video` (ADR-382). Not device-verified: `TGFIX-VID-*` in the stream fragment `logs/streams/telegram-fix/video.md`.
+
+### Shared-bounds transition (crop morph)
+
+One progress value `t` (0 = the tile, 1 = the full viewer) drives every property, so a single spring animates them together and an interruption retargets that spring from its current value and velocity:
+
+| Property | At `t = 0` | At `t = 1` |
+|---|---|---|
+| Page scale | `max(tileW / fittedW, tileH / fittedH)`, so the fitted photo covers the tile like its own centre crop | 1 |
+| Translation | tile centre minus viewport centre | 0 |
+| Clip (page coordinates, centred) | the tile's rect divided by the start scale | the fitted photo, then no clip at all from `t >= 0.999` so pinch-zoom is never cropped |
+| Corner radius | the tile's 12 dp, divided by the current scale so it stays 12 dp on screen | 0 |
+| Scrim | 0 | the graphite backdrop |
+| Chrome (counter, dock, timeline) | 0 | 1; it fades twice as fast as the scrim on drag |
+
+`fittedW/H` is the photo's pixel size fitted into the viewport; with an unknown size the whole viewport is the content, which is the v1 behaviour. Open and close use `FlashMotion.springDefaultSpec` (no tween), and the clip is drawn by `drawWithContent` with one remembered `Path`. Every per-frame value lives in one remembered mutable `FlashHeroFrame` read in the layer and draw phases, so the animation allocates nothing and recomposes nothing (math: `FlashMediaHeroMath`).
+
+**Origin and return target.** The tile rects arrive in window coordinates; the viewer converts them with its own root position (it is not always at 0,0, for example under the desktop rail). Dismiss returns to the tile of the **current page**, looked up by message id, not the tile that opened the viewer. When that tile is gone, unmeasured or less than a quarter visible, the close is the fade-and-fling below instead of a flight to an off-screen rect.
+
+### Drag to dismiss
+
+- The vertical drag is held in an `Animatable`, read only in `graphicsLayer`/draw. The page follows the finger 1:1 and shrinks to 0.82 at two thresholds of travel; the scrim and chrome fade with distance so the chat shows through.
+- Release is velocity aware: a flick of at least 900 px/s in either vertical direction dismisses, a slow release dismisses past the threshold, and a flick back toward the centre always settles.
+- Dismiss with a visible return tile: the hero spring runs to `t = 0`, started with the release velocity converted to progress units, while the drag spring returns to 0 in parallel. Without a tile: the page flies away in the drag direction and the scrim fades.
+- Settle: the drag springs back with `springSnappySpec` and the release velocity.
+
+### Reduced motion and low tiers
+
+Reduced motion, the ultra-low tier and the minimal-chrome (LOW) tier never run the morph: they get the existing quick fade (`tweenFastSpec`), no scale on drag, and a drag that only moves the page and dims the scrim.
+
+### Progressive playback states (ERROR-1072)
+
+- A video that is still arriving opens in a **waiting** state: the poster or a calm graphite stage, a small spinner and "Waiting for the start of the video". The viewer re-probes about every 750 ms. The partial file is never handed to the plain player or the frame retriever, because its zero-filled tail is not a video.
+- Only a positive probe (`moov` complete and before `mdat`) starts playback. A camera file (`moov` last) stays in the waiting state until the receive completes.
+- Save, Share and Forward stay hidden while a page is arriving.
+- The sender's own outgoing video plays with the plain player: the whole file is on disk.
+
+### Progressive scrubber
+
+- The track shows three layers: the full track, a **verified** layer up to the hole-free verified prefix (as a share of the file size, a proportional estimate), and the played layer. The verified layer is drawn only while playback is progressive and the file is not yet complete.
+- While playback waits for bytes, a calm pill reads "Receiving · 43%". It fades in after 400 ms so a short stall never flickers.
+- The playhead is interpolated between position polls with a frame clock, and the timestamp is read only in the Canvas draw. Reduced motion and the ultra-low tier skip the interpolation and use the polled position.
+
+### Taps on media that is still arriving
+
+- A tap on an image or document that is still arriving now gives feedback instead of nothing, for example "Still receiving · 43%".
+- A video tap that cannot stream yet says the same thing, instead of "Video is still downloading".
 
 ---
 

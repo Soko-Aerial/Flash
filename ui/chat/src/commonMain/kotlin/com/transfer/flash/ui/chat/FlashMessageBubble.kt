@@ -31,23 +31,32 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 // Compile repair, not part of OPT-O03-05's intent: the per-card lambda hoist rewrote the file and
@@ -66,6 +75,7 @@ import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.radio.FlashRadioChatMath
 import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashDimensions
+import com.transfer.flash.ui.theme.FlashEmojiTokens
 import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
@@ -148,6 +158,10 @@ fun FlashMessageBubble(
     inSelectionMode: Boolean = false,
     onSelectToggle: () -> Unit = {},
     onToggleReaction: (String) -> Unit = {},
+    /** B5 (D6, Q1): double-tap quick reaction callback (`👍`). Null disables double-tap (zero delay). */
+    onQuickReact: (() -> Unit)? = null,
+    /** B5: whether reactions are allowed in this conversation (e.g. active membership). */
+    reactionsAllowed: Boolean = true,
     onOpenReactionDetails: ((com.transfer.flash.core.messaging.model.FlashReaction?) -> Unit)? = null,
     onReplySwipe: () -> Unit = {},
     onJumpToMessage: (String) -> Unit = {},
@@ -181,8 +195,101 @@ fun FlashMessageBubble(
     onStopRadioRetry: (() -> Unit)? = null,
     /** UI-054 (O-14): join action triggered from an inline group invite card. */
     onJoinInvite: ((String) -> Unit)? = null,
+    /** B6 (D7, Q3): callback when an inline message link span is tapped. Disabled in selection mode. */
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
+    /**
+     * Task 7b: the optional per-conversation accent, already resolved for the active theme. The
+     * sender name, the quoted-reply bar and the quoted-reply sender take these colours; body text,
+     * timestamps and the outgoing bubble are never tinted. Null (the default) keeps today's
+     * rendering.
+     */
+    senderAccent: Color? = null,
+    quoteBarAccent: Color? = null,
+    quoteSenderAccent: Color? = null,
+    /**
+     * B4 (D5): optional stable sender seed (e.g. target message `senderId`) for [FlashMessageUi.replyTo]
+     * so quoted reply bar and name match the quoted author's avatar even after a display-name change.
+     */
+    quoteSenderSeed: String? = null,
+    /**
+     * Task 7d: the list viewport, so an outgoing bubble's subtle gradient can agree with where the
+     * row sits on screen. Null (the default) keeps the flat outgoing fill, so every other caller —
+     * previews, the desktop workspace test, a future host — is unchanged.
+     */
+    viewportAnchor: FlashViewportAnchor? = null,
+    /**
+     * No longer read (2026-12-01): the wash is positioned from the bubble's own window coordinates,
+     * not a lazy-list index. Kept so the message list's call sites compile unchanged; remove it
+     * together with the list's `layoutIndex = …` argument.
+     */
+    @Suppress("UNUSED_PARAMETER") layoutIndex: Int = -1,
+    /** T8: reports a tapped photo tile's window bounds so the viewer can open from it. */
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val alignment = if (message.isMine) Alignment.End else Alignment.Start
+    val colors = FlashTheme.colors
+    val isDark = FlashTheme.isDark
+    val ultraLow = FlashTheme.ultraLowUi
+    val perSenderReply = !suppressSenderHeader && !ultraLow && !message.isMine
+    val replySeed = message.replyTo?.let { reply -> quoteSenderSeed?.ifBlank { null } ?: reply.senderName }
+    val effectiveQuoteBarAccent = quoteBarAccent ?: if (perSenderReply && replySeed != null) {
+        colors.senderColor(seed = replySeed, isDark = isDark, forBar = true)
+    } else {
+        null
+    }
+    val effectiveQuoteSenderAccent = quoteSenderAccent ?: if (perSenderReply && replySeed != null) {
+        colors.senderColor(seed = replySeed, isDark = isDark, forBar = false)
+    } else {
+        null
+    }
+    val effectiveQuickReact: (() -> Unit)? = if (
+        onQuickReact != null &&
+        FlashQuickReaction.canQuickReact(
+            inSelectionMode = inSelectionMode,
+            reactionsAllowed = reactionsAllowed,
+            deliveryStatus = message.deliveryStatus,
+        )
+    ) {
+        onQuickReact
+    } else {
+        null
+    }
+    val effectiveLinkClick = if (inSelectionMode) null else onLinkClick
+    val inviteUrl = if (message.text.isNotBlank()) {
+        remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
+    } else {
+        null
+    }
+    val emojiCount = if (message.text.isNotBlank()) {
+        remember(message.text) { FlashEmojiOnly.count(message.text) }
+    } else {
+        null
+    }
+    val jumboEmojiCount = FlashEmojiOnly.eligibleCount(
+        emojiCount = emojiCount,
+        hasReply = message.replyTo != null,
+        hasAttachments = message.images.isNotEmpty() ||
+            message.fileAttachments.isNotEmpty() ||
+            message.voiceAttachments.isNotEmpty(),
+        hasCallEvent = message.callEvent != null,
+        hasSearchQuery = !searchQuery.isNullOrBlank(),
+        ultraLowUi = ultraLow,
+    )
+    val minimalChrome = FlashTheme.minimalChrome
+    val fontScale = LocalDensity.current.fontScale
+    val reactionsInBubble = FlashInlineMetaMath.isInBubbleReactionsEligible(
+        reactionCount = message.reactions.size,
+        hasText = message.text.isNotBlank(),
+        hasMedia = message.images.isNotEmpty(),
+        hasFiles = message.fileAttachments.isNotEmpty(),
+        hasVoice = message.voiceAttachments.isNotEmpty(),
+        hasCall = message.callEvent != null,
+        hasInvite = inviteUrl != null,
+        isEmojiOnly = jumboEmojiCount != null,
+        minimalChrome = minimalChrome,
+        ultraLowUi = ultraLow,
+        fontScale = fontScale,
+    )
 
     // H-17: while messages are being selected a tap on an attachment toggles the selection like a tap on text does. Before, a photo
     // opened the viewer and a file card ran its action, so a message with an attachment could not be picked.
@@ -229,13 +336,14 @@ fun FlashMessageBubble(
         horizontalAlignment = alignment,
     ) {
         if (message.showSenderHeader && !suppressSenderHeader && !message.isMine) {
-            FlashMessageSenderHeader(message = message)
+            FlashMessageSenderHeader(message = message, accent = senderAccent)
         }
 
-        if (FlashTheme.ultraLowUi) {
+        if (ultraLow) {
             FlashMessageBubbleUltraLow(
                 message = message,
                 onOpenActions = onOpenActions,
+                onQuickReact = effectiveQuickReact,
                 isSelected = isSelected,
                 inSelectionMode = inSelectionMode,
                 onSelectToggle = onSelectToggle,
@@ -254,6 +362,10 @@ fun FlashMessageBubble(
                 onRetryMessage = onRetryMessage,
                 onStopRadioRetry = onStopRadioRetry,
                 onJoinInvite = onJoinInvite,
+                onLinkClick = effectiveLinkClick,
+                quoteBarAccent = effectiveQuoteBarAccent,
+                quoteSenderAccent = effectiveQuoteSenderAccent,
+                onTileBounds = onTileBounds,
             )
         } else {
             FlashSwipeToReplyContainer(
@@ -264,6 +376,10 @@ fun FlashMessageBubble(
                 FlashBubbleSurface(
                     message = message,
                     onOpenActions = onOpenActions,
+                    onQuickReact = effectiveQuickReact,
+                    reactionsInBubble = reactionsInBubble,
+                    onToggleReaction = onToggleReaction,
+                    onOpenReactionDetails = onOpenReactionDetails,
                     isSelected = isSelected,
                     inSelectionMode = inSelectionMode,
                     onSelectToggle = onSelectToggle,
@@ -282,11 +398,16 @@ fun FlashMessageBubble(
                     onRetryMessage = onRetryMessage,
                     onStopRadioRetry = onStopRadioRetry,
                     onJoinInvite = onJoinInvite,
+                    onLinkClick = effectiveLinkClick,
+                    quoteBarAccent = effectiveQuoteBarAccent,
+                    quoteSenderAccent = effectiveQuoteSenderAccent,
+                    viewportAnchor = viewportAnchor,
+                    onTileBounds = onTileBounds,
                 )
             }
         }
 
-        if (message.reactions.isNotEmpty()) {
+        if (message.reactions.isNotEmpty() && !reactionsInBubble) {
             FlashReactionsDock(
                 reactions = message.reactions,
                 outgoing = message.isMine,
@@ -304,6 +425,7 @@ fun FlashMessageBubble(
 private fun FlashMessageBubbleUltraLow(
     message: FlashMessageUi,
     onOpenActions: () -> Unit,
+    onQuickReact: (() -> Unit)? = null,
     isSelected: Boolean,
     inSelectionMode: Boolean,
     onSelectToggle: () -> Unit,
@@ -322,6 +444,10 @@ private fun FlashMessageBubbleUltraLow(
     onRetryMessage: ((String) -> Unit)? = null,
     onStopRadioRetry: (() -> Unit)? = null,
     onJoinInvite: ((String) -> Unit)? = null,
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
+    quoteBarAccent: Color? = null,
+    quoteSenderAccent: Color? = null,
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -338,7 +464,7 @@ private fun FlashMessageBubbleUltraLow(
     // Zero clip, zero graphicsLayer, zero offscreen buffers. A rounded `background`/`border` only draws a path (no layer), so the
     // bubble keeps rounded corners instead of the old hard rectangle; the padded content never reaches the corners, and the
     // press ripple (an unclipped overdraw that spilled past the border) is dropped: the long-press haptic is the feedback here.
-    val shape = FlashShapes.attachment
+    val shape = bubbleShapeFor(message, FlashTheme.minimalChrome, ultraLowUi = true)
     Box(
         modifier = Modifier
             .bubbleWidthCap()
@@ -358,6 +484,12 @@ private fun FlashMessageBubbleUltraLow(
                         onSelectToggle()
                     }
                 },
+                onDoubleClick = onQuickReact?.let { quickReact ->
+                    {
+                        haptics(FlashHaptic.Tick)
+                        quickReact()
+                    }
+                },
                 onLongClick = {
                     haptics(FlashHaptic.Confirm)
                     onOpenActions()
@@ -366,6 +498,14 @@ private fun FlashMessageBubbleUltraLow(
             .semantics(mergeDescendants = true) {
                 if (isHighlighted || isSelected) {
                     stateDescription = "Selected"
+                }
+                if (onQuickReact != null) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(FlashQuickReaction.SEMANTICS_LABEL) {
+                            onQuickReact()
+                            true
+                        },
+                    )
                 }
             },
     ) {
@@ -382,6 +522,8 @@ private fun FlashMessageBubbleUltraLow(
                     quotedReply = reply,
                     isParentOutgoing = message.isMine,
                     onJumpToMessage = { onJumpToMessage(reply.messageId) },
+                    accentBar = quoteBarAccent,
+                    accentSender = quoteSenderAccent,
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
@@ -394,6 +536,7 @@ private fun FlashMessageBubbleUltraLow(
                         haptics(FlashHaptic.Confirm)
                         onOpenActions()
                     },
+                    onTileBounds = onTileBounds,
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
@@ -440,10 +583,19 @@ private fun FlashMessageBubbleUltraLow(
             }
             if (message.text.isNotBlank()) {
                 val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
-                FlashText(
+                val linkColor = FlashLinkConfirmMath.resolveLinkColor(
+                    colors = colors,
+                    isMine = message.isMine,
+                    isDark = FlashTheme.isDark,
+                )
+                FlashBubbleBodyText(
                     text = message.text,
+                    searchQuery = searchQuery,
                     style = typography.bodyDefault,
                     color = bodyColor,
+                    linkColor = linkColor,
+                    highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
+                    onLinkClick = onLinkClick,
                 )
                 val inviteUrl = remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
                 if (inviteUrl != null) {
@@ -521,6 +673,10 @@ private fun FlashMessageTimestampRowUltraLow(
 private fun FlashBubbleSurface(
     message: FlashMessageUi,
     onOpenActions: () -> Unit,
+    onQuickReact: (() -> Unit)? = null,
+    reactionsInBubble: Boolean = false,
+    onToggleReaction: (String) -> Unit = {},
+    onOpenReactionDetails: ((com.transfer.flash.core.messaging.model.FlashReaction?) -> Unit)? = null,
     isSelected: Boolean,
     inSelectionMode: Boolean,
     onSelectToggle: () -> Unit,
@@ -539,6 +695,11 @@ private fun FlashBubbleSurface(
     onRetryMessage: ((String) -> Unit)? = null,
     onStopRadioRetry: (() -> Unit)? = null,
     onJoinInvite: ((String) -> Unit)? = null,
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
+    quoteBarAccent: Color? = null,
+    quoteSenderAccent: Color? = null,
+    viewportAnchor: FlashViewportAnchor? = null,
+    onTileBounds: ((Int, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -580,7 +741,19 @@ private fun FlashBubbleSurface(
         }
     }
 
-    val shape = bubbleShapeFor(message, FlashTheme.minimalChrome)
+    val emojiCount = remember(message.text) { FlashEmojiOnly.count(message.text) }
+    val jumboEmojiCount = FlashEmojiOnly.eligibleCount(
+        emojiCount = emojiCount,
+        hasReply = message.replyTo != null,
+        hasAttachments = message.images.isNotEmpty() ||
+            message.fileAttachments.isNotEmpty() ||
+            message.voiceAttachments.isNotEmpty(),
+        hasCallEvent = message.callEvent != null,
+        hasSearchQuery = !searchQuery.isNullOrBlank(),
+        ultraLowUi = FlashTheme.ultraLowUi,
+    )
+    val isJumboEmoji = jumboEmojiCount != null
+    val shape = if (isJumboEmoji) FlashShapes.bubbleGrouped else bubbleShapeFor(message, FlashTheme.minimalChrome, FlashTheme.ultraLowUi)
     // OPT-O03-13: Hoist and memoize BorderStroke instances to avoid allocation on every recomposition.
     val highlightBorder = remember(colors.accentPrimary) {
         BorderStroke(1.5.dp, colors.accentPrimary)
@@ -590,16 +763,44 @@ private fun FlashBubbleSurface(
     }
     val selectionBorder = when {
         isHighlighted || isSelected -> highlightBorder
-        !message.isMine -> incomingBorder
+        !message.isMine && !isJumboEmoji -> incomingBorder
         else -> null
     }
     val baseBackground = if (message.isMine) colors.chatBgOutgoing else colors.chatBgIncoming
-    val surfaceBackground = when {
-        isHighlighted -> colors.accentPrimary.copy(alpha = 0.24f).compositeOver(baseBackground)
-        isSelected -> colors.accentPrimary.copy(alpha = 0.12f).compositeOver(baseBackground)
-        else -> baseBackground
+    // Task 7d: the selection/search wash stays a second layer. The gradient (below) replaces only
+    // the base fill; the tint still lands on top of whatever the base is, exactly as the composite
+    // below lands on the flat fill today.
+    val selectionTint = when {
+        isHighlighted -> colors.accentPrimary.copy(alpha = 0.24f)
+        isSelected -> colors.accentPrimary.copy(alpha = 0.12f)
+        else -> null
+    }
+    val surfaceBackground = selectionTint?.compositeOver(baseBackground) ?: baseBackground
+    val gradientEnabled = !isJumboEmoji && FlashBubbleGradientMath.enabled(
+        isMine = message.isMine,
+        minimalChrome = FlashTheme.minimalChrome,
+        ultraLowUi = FlashTheme.ultraLowUi,
+    )
+    val isDark = FlashTheme.isDark
+    // Task 7d (2026-12-01): an eligible outgoing bubble paints its base fill as a window of the
+    // list's ONE shared wash shader (FlashViewportAnchor); the node tracks the bubble's window top
+    // in a plain field and allocates nothing per scroll frame. Every other bubble keeps today's
+    // single flat background. The highlighted/selected tint is a second layer on top in both cases.
+    val surfaceModifier = when {
+        isJumboEmoji -> if (selectionTint != null) Modifier.background(selectionTint, shape) else Modifier
+        gradientEnabled && viewportAnchor != null -> Modifier
+            .flashBubbleWash(viewportAnchor, shape, colors, isDark)
+            .then(
+                if (selectionTint != null) {
+                    Modifier.background(selectionTint, shape)
+                } else {
+                    Modifier
+                },
+            )
+        else -> Modifier.background(surfaceBackground, shape)
     }
     val currentOnOpenActions by rememberUpdatedState(onOpenActions)
+    val currentOnQuickReact by rememberUpdatedState(onQuickReact)
 
     // Custom bubble surface — zero clip() / graphicsLayer() on idle rows; shaped background +
     // optional border stroke draw the bubble outline directly without an offscreen layer.
@@ -617,7 +818,7 @@ private fun FlashBubbleSurface(
                     Modifier
                 }
             )
-            .background(surfaceBackground, shape)
+            .then(surfaceModifier)
             .then(
                 if (selectionBorder != null) {
                     Modifier.border(selectionBorder, shape)
@@ -634,6 +835,12 @@ private fun FlashBubbleSurface(
                     // (the overlay is opened exclusively by onLongClick below).
                     if (inSelectionMode) {
                         onSelectToggle()
+                    }
+                },
+                onDoubleClick = onQuickReact?.let {
+                    {
+                        haptics(FlashHaptic.Tick)
+                        currentOnQuickReact?.invoke()
                     }
                 },
                 onLongClick = {
@@ -666,9 +873,62 @@ private fun FlashBubbleSurface(
                 if (isHighlighted || isSelected) {
                     stateDescription = "Selected"
                 }
+                if (onQuickReact != null) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(FlashQuickReaction.SEMANTICS_LABEL) {
+                            currentOnQuickReact?.invoke()
+                            true
+                        },
+                    )
+                }
             },
     ) {
-        Column(
+        if (jumboEmojiCount != null) {
+            Column(
+                modifier = Modifier.padding(vertical = FlashSpacing.space2),
+                horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
+            ) {
+                FlashText(
+                    text = remember(message.text) { message.text.trim() },
+                    style = FlashEmojiTokens.styleForCount(jumboEmojiCount),
+                    color = colors.textPrimary,
+                    modifier = Modifier.padding(
+                        horizontal = FlashSpacing.space4,
+                        vertical = FlashSpacing.space2,
+                    ),
+                )
+                val pillModifier = if (FlashTheme.minimalChrome) {
+                    Modifier.padding(top = FlashSpacing.space2)
+                } else {
+                    Modifier
+                        .padding(top = FlashSpacing.space2)
+                        .clip(CircleShape)
+                        .background(colors.backgroundSurface.copy(alpha = FlashEmojiTokens.PILL_SURFACE_ALPHA))
+                        .border(FlashDimensions.borderHairline, colors.borderSubtle, CircleShape)
+                        .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space2)
+                }
+                Box(modifier = pillModifier) {
+                    FlashMessageTimestampRow(
+                        message = message,
+                        deliveryStatus = deliveryStatus,
+                        onOpenActions = onOpenActions,
+                        onOpenMessageInfo = onOpenMessageInfo,
+                        onRetryMessage = onRetryMessage,
+                    )
+                }
+                FlashMessageFailedRetryRow(
+                    message = message,
+                    onRetryMessage = onRetryMessage,
+                    modifier = Modifier.align(Alignment.End),
+                )
+                FlashRadioDeliveryLine(
+                    message = message,
+                    modifier = Modifier.align(Alignment.End),
+                    onStopRadioRetry = onStopRadioRetry,
+                )
+            }
+        } else {
+            Column(
             modifier = Modifier.padding(
                 start = FlashSpacing.space12,
                 end = FlashSpacing.space12,
@@ -681,6 +941,8 @@ private fun FlashBubbleSurface(
                     quotedReply = reply,
                     isParentOutgoing = message.isMine,
                     onJumpToMessage = { onJumpToMessage(reply.messageId) },
+                    accentBar = quoteBarAccent,
+                    accentSender = quoteSenderAccent,
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
@@ -693,6 +955,7 @@ private fun FlashBubbleSurface(
                         haptics(FlashHaptic.Confirm)
                         onOpenActions()
                     },
+                    onTileBounds = onTileBounds,
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
@@ -742,47 +1005,78 @@ private fun FlashBubbleSurface(
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
-            if (message.text.isNotBlank()) {
+            val inviteUrl = if (message.text.isNotBlank()) {
+                remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
+            } else {
+                null
+            }
+            if (message.text.isNotBlank() && inviteUrl == null) {
                 val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
-                if (searchQuery.isNullOrBlank()) {
-                    FlashText(
+                val linkColor = FlashLinkConfirmMath.resolveLinkColor(
+                    colors = colors,
+                    isMine = message.isMine,
+                    isDark = FlashTheme.isDark,
+                )
+                val hasWideSibling = message.replyTo != null ||
+                    message.images.isNotEmpty() ||
+                    message.fileAttachments.isNotEmpty() ||
+                    message.voiceAttachments.isNotEmpty()
+                FlashInlineTextAndMeta(
+                    text = message.text,
+                    searchQuery = searchQuery,
+                    bodyStyle = typography.bodyDefault,
+                    bodyColor = bodyColor,
+                    linkColor = linkColor,
+                    stretchToLimit = hasWideSibling,
+                    highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
+                    onLinkClick = onLinkClick,
+                    reactions = if (reactionsInBubble) message.reactions else emptyList(),
+                    isOutgoingBubble = message.isMine,
+                    onToggleReaction = onToggleReaction,
+                    onOpenReactionDetails = onOpenReactionDetails,
+                ) {
+                    FlashMessageTimestampRow(
+                        message = message,
+                        deliveryStatus = deliveryStatus,
+                        onOpenActions = onOpenActions,
+                        onOpenMessageInfo = onOpenMessageInfo,
+                        onRetryMessage = onRetryMessage,
+                    )
+                }
+            } else {
+                if (message.text.isNotBlank()) {
+                    val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
+                    val linkColor = FlashLinkConfirmMath.resolveLinkColor(
+                        colors = colors,
+                        isMine = message.isMine,
+                        isDark = FlashTheme.isDark,
+                    )
+                    FlashBubbleBodyText(
                         text = message.text,
+                        searchQuery = searchQuery,
                         style = typography.bodyDefault,
                         color = bodyColor,
+                        linkColor = linkColor,
+                        highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
+                        onLinkClick = onLinkClick,
                     )
-                } else {
-                    // UI-023: highlight every occurrence of the active query.
-                    val highlightColor = colors.accentPrimary.copy(alpha = 0.35f)
-                    val highlightedText = remember(message.text, searchQuery, highlightColor) {
-                        buildHighlightedMessageText(
-                            text = message.text,
-                            query = searchQuery,
-                            highlightColor = highlightColor,
+                    if (inviteUrl != null) {
+                        Spacer(modifier = Modifier.height(FlashSpacing.space8))
+                        FlashInlineInviteCard(
+                            inviteUrl = inviteUrl,
+                            onJoinInvite = { onJoinInvite?.invoke(it) },
                         )
                     }
-                    FlashText(
-                        text = highlightedText,
-                        style = typography.bodyDefault,
-                        color = bodyColor,
-                    )
                 }
-                val inviteUrl = remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
-                if (inviteUrl != null) {
-                    Spacer(modifier = Modifier.height(FlashSpacing.space8))
-                    FlashInlineInviteCard(
-                        inviteUrl = inviteUrl,
-                        onJoinInvite = { onJoinInvite?.invoke(it) },
-                    )
-                }
+                FlashMessageTimestampRow(
+                    message = message,
+                    modifier = Modifier.align(Alignment.End).padding(top = FlashSpacing.space2),
+                    deliveryStatus = deliveryStatus,
+                    onOpenActions = onOpenActions,
+                    onOpenMessageInfo = onOpenMessageInfo,
+                    onRetryMessage = onRetryMessage,
+                )
             }
-            FlashMessageTimestampRow(
-                message = message,
-                modifier = Modifier.align(Alignment.End).padding(top = FlashSpacing.space2),
-                deliveryStatus = deliveryStatus,
-                onOpenActions = onOpenActions,
-                onOpenMessageInfo = onOpenMessageInfo,
-                onRetryMessage = onRetryMessage,
-            )
             FlashMessageFailedRetryRow(
                 message = message,
                 onRetryMessage = onRetryMessage,
@@ -793,6 +1087,214 @@ private fun FlashBubbleSurface(
                 modifier = Modifier.align(Alignment.End),
                 onStopRadioRetry = onStopRadioRetry,
             )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlashBubbleBodyText(
+    text: String,
+    searchQuery: String?,
+    style: TextStyle,
+    color: Color,
+    linkColor: Color,
+    highlightColor: Color,
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+) {
+    val links = remember(text) { FlashLinkify.find(text) }
+    if (links.isEmpty() && searchQuery.isNullOrBlank()) {
+        FlashText(
+            text = text,
+            style = style,
+            color = color,
+            onTextLayout = onTextLayout,
+        )
+    } else {
+        // UI-023 + B6: merge search highlights and tappable link spans in one AnnotatedString.
+        val annotatedText = remember(text, links, searchQuery, linkColor, highlightColor, onLinkClick) {
+            buildBubbleBodyAnnotatedText(
+                text = text,
+                links = links,
+                searchQuery = searchQuery,
+                linkColor = linkColor,
+                highlightColor = highlightColor,
+                onLinkClick = onLinkClick,
+            )
+        }
+        FlashText(
+            text = annotatedText,
+            style = style,
+            color = color,
+            onTextLayout = onTextLayout,
+        )
+    }
+}
+
+private class TextLayoutRef {
+    var value: TextLayoutResult? = null
+}
+
+/**
+ * Measures the message text and its timestamp/status metadata row in one pass and places the
+ * metadata row inline on the last text line when trailing space allows (B2, D3, ADR-388).
+ */
+@Composable
+private fun FlashInlineTextAndMeta(
+    text: String,
+    searchQuery: String?,
+    bodyStyle: TextStyle,
+    bodyColor: Color,
+    linkColor: Color,
+    stretchToLimit: Boolean,
+    highlightColor: Color,
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
+    reactions: List<com.transfer.flash.core.messaging.model.FlashReaction> = emptyList(),
+    isOutgoingBubble: Boolean = false,
+    onToggleReaction: (String) -> Unit = {},
+    onOpenReactionDetails: ((com.transfer.flash.core.messaging.model.FlashReaction?) -> Unit)? = null,
+    metaContent: @Composable () -> Unit,
+) {
+    val layoutRef = remember { TextLayoutRef() }
+    val onTextLayout: (TextLayoutResult) -> Unit = remember {
+        { result -> layoutRef.value = result }
+    }
+    val endsWithNewline = text.endsWith('\n') || text.endsWith('\r')
+
+    Layout(
+        content = {
+            FlashBubbleBodyText(
+                text = text,
+                searchQuery = searchQuery,
+                style = bodyStyle,
+                color = bodyColor,
+                linkColor = linkColor,
+                highlightColor = highlightColor,
+                onLinkClick = onLinkClick,
+                onTextLayout = onTextLayout,
+            )
+            metaContent()
+            if (reactions.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space4),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    reactions.forEach { reaction ->
+                        FlashReactionChip(
+                            reaction = reaction,
+                            onToggle = { onToggleReaction(reaction.emoji) },
+                            onLongClick = { onOpenReactionDetails?.invoke(reaction) },
+                            inBubble = true,
+                            isOutgoingBubble = isOutgoingBubble,
+                            compact = true,
+                        )
+                    }
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val textMeasurable = measurables[0]
+        val metaMeasurable = measurables[1]
+        val reactionsMeasurable = measurables.getOrNull(2)
+        val availableWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val childConstraints = constraints.copy(minWidth = 0, maxWidth = availableWidth)
+
+        val textPlaceable = textMeasurable.measure(childConstraints)
+        val metaPlaceable = metaMeasurable.measure(childConstraints)
+        val reactionsPlaceable = reactionsMeasurable?.measure(childConstraints)
+
+        val isRtl = layoutDirection == LayoutDirection.Rtl
+        val gapPx = with(this) { FlashSpacing.space8.roundToPx() }
+        val newLineGapPx = with(this) { FlashSpacing.space2.roundToPx() }
+        val reactionsGapPx = with(this) { FlashSpacing.space4.roundToPx() }
+
+        val textLayout = layoutRef.value?.takeIf {
+            it.lineCount > 0 && it.layoutInput.text.text == text
+        }
+        val limitForMath = if (constraints.hasBoundedWidth) {
+            availableWidth
+        } else {
+            textPlaceable.width + gapPx + metaPlaceable.width + (reactionsPlaceable?.let { gapPx + it.width } ?: 0)
+        }
+
+        val placement = if (textLayout != null) {
+            val lastLine = textLayout.lineCount - 1
+            val lastLineOccupied = if (isRtl) {
+                (textPlaceable.width.toFloat() - textLayout.getLineLeft(lastLine)).coerceAtLeast(0f)
+            } else {
+                textLayout.getLineRight(lastLine).coerceAtLeast(0f)
+            }
+            FlashInlineMetaMath.placeWithReactions(
+                lastLineRight = lastLineOccupied,
+                lastLineWidthLimit = limitForMath,
+                metaWidth = metaPlaceable.width,
+                gap = gapPx,
+                rtl = isRtl,
+                reactionsWidth = reactionsPlaceable?.width ?: 0,
+                reactionsHeight = reactionsPlaceable?.height ?: 0,
+                hasReactions = reactionsPlaceable != null,
+                inBubbleEligible = reactionsPlaceable != null,
+                textWidth = textPlaceable.width,
+                textHeight = textPlaceable.height,
+                metaHeight = metaPlaceable.height,
+                lastLineTop = kotlin.math.floor(textLayout.getLineTop(lastLine)).toInt(),
+                lastLineBottom = kotlin.math.ceil(textLayout.getLineBottom(lastLine)).toInt(),
+                newLineGap = newLineGapPx,
+                reactionsGap = reactionsGapPx,
+                forceNewLine = endsWithNewline,
+                stretchToLimit = stretchToLimit,
+            )
+        } else {
+            FlashInlineMetaMath.placeWithReactions(
+                lastLineRight = textPlaceable.width.toFloat(),
+                lastLineWidthLimit = limitForMath,
+                metaWidth = metaPlaceable.width,
+                gap = gapPx,
+                rtl = isRtl,
+                reactionsWidth = reactionsPlaceable?.width ?: 0,
+                reactionsHeight = reactionsPlaceable?.height ?: 0,
+                hasReactions = reactionsPlaceable != null,
+                inBubbleEligible = reactionsPlaceable != null,
+                textWidth = textPlaceable.width,
+                textHeight = textPlaceable.height,
+                metaHeight = metaPlaceable.height,
+                newLineGap = newLineGapPx,
+                reactionsGap = reactionsGapPx,
+                forceNewLine = true,
+                stretchToLimit = stretchToLimit,
+            )
+        }
+
+        val resolvedWidth = placement.bubbleContentWidthPx.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val fallbackReactionsY = if (reactionsPlaceable != null && placement.reactionsY < 0) {
+            textPlaceable.height + reactionsGapPx
+        } else {
+            placement.reactionsY
+        }
+        val fallbackMetaY = if (reactionsPlaceable != null && placement.reactionsY < 0) {
+            fallbackReactionsY + reactionsPlaceable.height + newLineGapPx
+        } else {
+            placement.metaY
+        }
+        val desiredHeight = maxOf(
+            placement.totalHeightPx,
+            fallbackMetaY + metaPlaceable.height,
+        )
+        val resolvedHeight = desiredHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val metaX = if (isRtl) 0 else (resolvedWidth - metaPlaceable.width).coerceAtLeast(0)
+        val reactionsX = if (placement.reactionsY >= 0) {
+            placement.reactionsX.coerceIn(0, (resolvedWidth - (reactionsPlaceable?.width ?: 0)).coerceAtLeast(0))
+        } else if (isRtl) {
+            (resolvedWidth - (reactionsPlaceable?.width ?: 0)).coerceAtLeast(0)
+        } else {
+            0
+        }
+
+        layout(resolvedWidth, resolvedHeight) {
+            textPlaceable.placeRelative(0, 0)
+            reactionsPlaceable?.place(reactionsX, fallbackReactionsY)
+            metaPlaceable.place(metaX, fallbackMetaY)
         }
     }
 }
@@ -846,12 +1348,21 @@ private fun FlashRadioDeliveryLine(
 }
 
 @Composable
-private fun FlashMessageSenderHeader(
+internal fun FlashMessageSenderHeader(
     message: FlashMessageUi,
     modifier: Modifier = Modifier,
+    accent: Color? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
+    val isDark = FlashTheme.isDark
+    val ultraLow = FlashTheme.ultraLowUi
+    val senderSeed = message.senderId.ifBlank { message.senderName }
+    val nameColor = accent ?: if (ultraLow) {
+        colors.chatTextUsername
+    } else {
+        colors.senderColor(seed = senderSeed, isDark = isDark)
+    }
     Row(
         modifier = modifier.padding(
             start = FlashSpacing.space8,
@@ -862,13 +1373,15 @@ private fun FlashMessageSenderHeader(
     ) {
         FlashAvatar(
             initials = message.senderInitials,
-            seed = message.senderName,
+            seed = senderSeed,
             size = FlashDimensions.avatarXs,
         )
         FlashText(
             text = message.senderName,
             style = typography.captionEmphasis,
-            color = colors.chatTextUsername,
+            // Task 7b / B4 (D5): per-chat accent takes precedence (Q2); otherwise avatar and sender
+            // name share senderSeed so both come from the same palette family.
+            color = nameColor,
         )
     }
 }
@@ -1138,24 +1651,24 @@ internal fun groupDeliveryAccessibilityText(deliveredTo: Int?, deliveredTotal: I
     }
 
 /**
- * Bubble silhouette for [message]'s position in its sender run.
+ * Bubble silhouette for [message]'s position in its sender run (B1, ADR-388).
  *
- * [minimalChrome] (ERROR-033) drops the tail scoop. The scoop is an [androidx.compose.ui.graphics.
- * Outline.Generic], and a generic outline cannot take the fast rounded-rect clip path — it clips
- * through the path instead, once for `Modifier.clip` and again for the incoming bubble's
- * `Modifier.border`. Most bubbles in a conversation are tailed (every SINGLE message plus the BOTTOM
- * of every run), so below HIGH the whole list clips as round-rects. Same 20 dp corner radius either
- * way; the only difference on screen is the 8 dp concave notch. HIGH is untouched.
+ * Delegates to [FlashBubbleCorners.shapeFor] so non-tailed bubbles (`TOP`, `MIDDLE`, and all
+ * `minimalChrome`/`ultraLowUi` bubbles) reuse pre-allocated `RoundedCornerShape` instances
+ * (fast `Outline.Rounded` clip/border path) and only `SINGLE`/`BOTTOM` bubbles outside simple
+ * modes use cached [com.transfer.flash.ui.theme.FlashBubbleShape] instances with inner-corner
+ * continuity.
  */
-private fun bubbleShapeFor(message: FlashMessageUi, minimalChrome: Boolean): Shape {
-    if (minimalChrome) return FlashShapes.bubbleGrouped
-    return when (message.groupPosition) {
-        FlashMessageGroupPosition.SINGLE -> if (message.isMine) FlashShapes.bubbleOutgoingTail else FlashShapes.bubbleIncomingTail
-        FlashMessageGroupPosition.TOP -> FlashShapes.bubbleGrouped
-        FlashMessageGroupPosition.MIDDLE -> FlashShapes.bubbleGrouped
-        FlashMessageGroupPosition.BOTTOM -> if (message.isMine) FlashShapes.bubbleOutgoingTail else FlashShapes.bubbleIncomingTail
-    }
-}
+private fun bubbleShapeFor(
+    message: FlashMessageUi,
+    minimalChrome: Boolean,
+    ultraLowUi: Boolean = false,
+): Shape = FlashBubbleCorners.shapeFor(
+    position = message.groupPosition,
+    outgoing = message.isMine,
+    minimalChrome = minimalChrome,
+    ultraLowUi = ultraLowUi,
+)
 
 @Preview(name = "Message Bubble - Selected", showBackground = true)
 @Composable

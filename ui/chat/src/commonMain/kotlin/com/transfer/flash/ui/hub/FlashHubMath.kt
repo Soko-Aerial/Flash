@@ -19,8 +19,12 @@ import com.transfer.flash.core.messaging.model.HubSyncStatus
 import com.transfer.flash.core.messaging.model.HubUiState
 import com.transfer.flash.ui.settings.FlashHubStatusMath
 
-/** The four parts of the Hub screen, in display order. */
-public enum class FlashHubSegment { NEWS, PEOPLE, DEPARTMENTS, GROUPS }
+/**
+ * Where the Hub tab is: the v3 front page ([HOME], the landing view) or one of the full lists pushed from it
+ * (`docs/ui/hub-v3-redesign.md`, implementation note 5). The design calls this `FlashHubView`; the type keeps its old name
+ * because hosts, previews and saved state already use it.
+ */
+public enum class FlashHubSegment { HOME, NEWS, PEOPLE, DEPARTMENTS, GROUPS }
 
 /** Tone of the status strip. Never colour alone: every tone also has an icon and a text. */
 public enum class FlashHubStripTone { CALM, INFO, WARNING }
@@ -122,28 +126,22 @@ public object FlashHubMath {
     // --- Segments ----------------------------------------------------------------------------------------
 
     public fun segmentLabel(segment: FlashHubSegment): String = when (segment) {
+        FlashHubSegment.HOME -> FlashHubCopy.TAB_LABEL
         FlashHubSegment.NEWS -> FlashHubCopy.SEGMENT_NEWS
         FlashHubSegment.PEOPLE -> FlashHubCopy.SEGMENT_PEOPLE
         FlashHubSegment.DEPARTMENTS -> FlashHubCopy.SEGMENT_DEPARTMENTS
         FlashHubSegment.GROUPS -> FlashHubCopy.SEGMENT_GROUPS
     }
 
-    /** News when something is unread, otherwise the segment used last, otherwise People (owner decision, design doc section 9). */
-    public fun defaultSegment(unreadAnnouncements: Int, last: FlashHubSegment?): FlashHubSegment = when {
-        unreadAnnouncements > 0 -> FlashHubSegment.NEWS
-        last != null -> last
-        else -> FlashHubSegment.PEOPLE
-    }
-
     /** Reads the persisted `hubLastSegment` value; unknown or old values give null (never a crash). */
     public fun segmentFromName(name: String?): FlashHubSegment? =
         FlashHubSegment.entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) }
 
-    /** Tab reselect: first reselect scrolls to top, a second one in a row jumps to News (design doc "Interaction"). */
-    public enum class ReselectResult { SCROLL_TOP, JUMP_TO_NEWS }
+    /** Tab reselect (v3): on a pushed list it returns to the front page; on the front page it scrolls to the top. */
+    public enum class ReselectResult { SCROLL_TOP, POP_TO_HOME }
 
-    public fun reselect(alreadyAtTop: Boolean, current: FlashHubSegment): ReselectResult =
-        if (alreadyAtTop && current != FlashHubSegment.NEWS) ReselectResult.JUMP_TO_NEWS else ReselectResult.SCROLL_TOP
+    public fun reselect(current: FlashHubSegment): ReselectResult =
+        if (current == FlashHubSegment.HOME) ReselectResult.SCROLL_TOP else ReselectResult.POP_TO_HOME
 
     // --- Mode and status strip ---------------------------------------------------------------------------
 

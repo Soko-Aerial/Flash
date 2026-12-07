@@ -2,6 +2,7 @@ package com.transfer.flash.core.transfer.chunked
 
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
+import okio.ForwardingSource
 import okio.Source
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -278,5 +279,148 @@ class PipelineEndToEndTest {
         assertNotNull(completedFrame)
         assertTrue(completedFrame!!.verified)
         assertEquals(true, resumedSender.receiverVerified)
+    }
+
+    // ---- ADR-252: the resumed send must not read the prefix it is skipping ---------------------
+
+    @Test
+    fun `resume mid-file with a counting seekable source reads zero prefix bytes`() = runTest {
+        val chunker = Chunker()
+        val meta = meta("seek-count")
+        val plan = chunker.plan(meta, chunkSize)
+        val donePrefix = (0 until 10).toList()
+        val source = CountingSeekableSource(payload)
+
+        val result = SendPipeline(chunker) { true }.send(
+            meta = meta,
+            source = source,
+            requestedChunkSize = chunkSize,
+            fileSha256Hex = Sha256.digestHex(payload),
+            doneIndexes = donePrefix,
+        )
+
+        val completed = result as SendResult.Completed
+        assertEquals(plan.totalChunks - donePrefix.size, completed.chunksSent)
+        assertEquals(10L * chunkSize, source.openedOffsets.first())
+        assertEquals(
+            totalBytes - 10L * chunkSize,
+            source.bytesServed,
+            "a positioned resume must read only the missing range",
+        )
+    }
+
+    @Test
+    fun `resume via a seekable source emits chunk hashes identical to a non-seekable resume`() = runTest {
+        val chunker = Chunker()
+        val meta = meta("seek-hashes")
+        val donePrefix = (0 until 10).toList()
+        val digest = Sha256.digestHex(payload)
+
+        val seekFrames = mutableListOf<ChunkFrame>()
+        SendPipeline(chunker) { bytes -> seekFrames.add(ChunkFrame.parse(bytes)!!); true }.send(
+            meta = meta,
+            source = CountingSeekableSource(payload),
+            requestedChunkSize = chunkSize,
+            fileSha256Hex = digest,
+            doneIndexes = donePrefix,
+        )
+
+        val linearFrames = mutableListOf<ChunkFrame>()
+        SendPipeline(chunker) { bytes -> linearFrames.add(ChunkFrame.parse(bytes)!!); true }.send(
+            meta = meta,
+            source = source(),
+            requestedChunkSize = chunkSize,
+            fileSha256Hex = digest,
+            doneIndexes = donePrefix,
+        )
+
+        assertEquals(chunkHashes(linearFrames), chunkHashes(seekFrames))
+    }
+
+    @Test
+    fun `resume with a non-contiguous done set through SendPipeline verifies the whole file from chunk zero`() = runTest {
+        val chunker = Chunker()
+        val meta = meta("non-contiguous")
+        val plan = chunker.plan(meta, chunkSize)
+        val holes = listOf(1, 3, 7)
+
+        // Chunk 0 is missing, so the stream opens at 0 and the whole-file digest guard is live:
+        // the skipped holes must be read and hashed or validateEnd throws.
+        val result = SendPipeline(chunker) { true }.send(
+            meta = meta,
+            source = source(),
+            requestedChunkSize = chunkSize,
+            fileSha256Hex = Sha256.digestHex(payload),
+            doneIndexes = holes,
+        )
+
+        val completed = result as SendResult.Completed
+        assertEquals(holes.size, completed.chunksSkippedResume)
+        assertEquals(plan.totalChunks - holes.size, completed.chunksSent)
+    }
+
+    @Test
+    fun `openAt returning null never changes the resumed bytes`() = runTest {
+        val chunker = Chunker()
+        val meta = meta("seek-refused")
+        val donePrefix = (0 until 10).toList()
+        val digest = Sha256.digestHex(payload)
+
+        val refusedFrames = mutableListOf<ChunkFrame>()
+        SendPipeline(chunker) { bytes -> refusedFrames.add(ChunkFrame.parse(bytes)!!); true }.send(
+            meta = meta,
+            source = CountingSeekableSource(payload, refuseSeek = true),
+            requestedChunkSize = chunkSize,
+            fileSha256Hex = digest,
+            doneIndexes = donePrefix,
+        )
+
+        val plainFrames = mutableListOf<ChunkFrame>()
+        SendPipeline(chunker) { bytes -> plainFrames.add(ChunkFrame.parse(bytes)!!); true }.send(
+            meta = meta,
+            source = source(),
+            requestedChunkSize = chunkSize,
+            fileSha256Hex = digest,
+            doneIndexes = donePrefix,
+        )
+
+        assertEquals(chunkHashes(plainFrames), chunkHashes(refusedFrames))
+    }
+
+    /** index -> hex chunk hash, over the CHUNK frames only (FILE_START carries no chunk hash). */
+    private fun chunkHashes(frames: List<ChunkFrame>): Map<Int, String> =
+        frames.filterIsInstance<ChunkFrame.Chunk>()
+            .associate { it.index to it.chunkSha256.joinToString("") { b -> (b.toInt() and 0xFF).toString(16).padStart(2, '0') } }
+
+    /**
+     * Counts positional opens and bytes served so a test can tell a seek from a read-and-discard.
+     * [refuseSeek] models a pipe or sub-section provider, which answers null.
+     */
+    private class CountingSeekableSource(
+        private val data: ByteArray,
+        private val refuseSeek: Boolean = false,
+    ) : SeekableChunkSource {
+
+        val openedOffsets = mutableListOf<Long>()
+        var bytesServed = 0L
+
+        override fun open(): Source = counting(0L)
+
+        override fun openAt(byteOffset: Long): Source? {
+            if (refuseSeek) return null
+            openedOffsets.add(byteOffset)
+            return counting(byteOffset)
+        }
+
+        private fun counting(offset: Long): Source =
+            object : ForwardingSource(
+                Buffer().write(data).also { it.skip(minOf(offset, data.size.toLong())) },
+            ) {
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    val n = super.read(sink, byteCount)
+                    if (n > 0) bytesServed += n
+                    return n
+                }
+            }
     }
 }

@@ -272,6 +272,16 @@ public class JmdnsTransport(
     private val deviceIdsByServiceName = HashMap<String, FlashDeviceId>()
 
     /**
+     * ERROR-1132: one device can be resolvable under two instance names at once. A rename re-registers the service under
+     * the new name, and the old name lives on in this host's JmDNS cache when its goodbye was missed. The directory is keyed
+     * by device, so whichever instance resolved last used to win: Nearby showed the new name, then the old one after the
+     * next re-resolve, then the new one again. The instance that appeared most recently is the current one. An older
+     * instance's resolve is liveness only while the newer one is still vouched for. Both maps are lane-confined.
+     */
+    private val instanceFirstSeenMs = HashMap<String, Long>()
+    private val instanceEndpoints = HashMap<String, FlashDiscoveredEndpoint>()
+
+    /**
      * serviceNames JmDNS currently vouches for: added on a successful resolve, removed when a
      * debounced removal fires. This is the desktop analogue of `NsdTransport.monitoredServices`
      * and it is what makes the presence heartbeat honest — a tick only re-affirms peers the
@@ -585,7 +595,20 @@ public class JmdnsTransport(
             serviceName = data.serviceName,
             deviceKind = FlashDeviceKind.fromCapabilities(parsed.capabilities),
         )
-        val diff = directory.applySeen(endpoint, timeSourceMs())
+        val now = timeSourceMs()
+        val firstSeen = instanceFirstSeenMs.getOrPut(data.serviceName) { now }
+        instanceEndpoints[data.serviceName] = endpoint
+        val current = directory.get(deviceId)?.endpoint
+        if (current != null && current.serviceName != data.serviceName && isNewerLiveInstance(current.serviceName, deviceId, firstSeen)) {
+            // An older instance of a device that now advertises under a newer name (ERROR-1132): it vouches that the device
+            // is there, but its name and address are not the current ones.
+            deviceIdsByServiceName[data.serviceName] = deviceId
+            vouchedServices += data.serviceName
+            pendingLost.remove(data.serviceName)?.cancel()
+            emitEvent(FlashTransportEvent.Presence(current))
+            return
+        }
+        val diff = directory.applySeen(endpoint, now)
         deviceIdsByServiceName[data.serviceName] = deviceId
         // A resolved service needs no further asks for as long as it stays in the directory; the
         // `persistent = true` subscription from the original request covers every later
@@ -620,11 +643,23 @@ public class JmdnsTransport(
                 // the flag would outlive the sighting and a returning peer would never be resolved
                 // a second time — the failure mode of making a retry once-only.
                 resolveRequested.remove(serviceName)
+                instanceFirstSeenMs.remove(serviceName)
+                instanceEndpoints.remove(serviceName)
                 val deviceId = deviceIdsByServiceName.remove(serviceName) ?: return@launch
                 // Another instance name still maps to this device (restart under a new name, or a
                 // name-conflict suffix): the directory is keyed by device, so applying the loss
                 // would evict a live peer. Its own name's removal retires it later.
-                if (deviceIdsByServiceName.containsValue(deviceId)) return@launch
+                if (deviceIdsByServiceName.containsValue(deviceId)) {
+                    // If the withdrawn instance was the one shown, show the newest remaining one now (ERROR-1132).
+                    if (directory.get(deviceId)?.endpoint?.serviceName == serviceName) {
+                        val successor = deviceIdsByServiceName.entries
+                            .filter { it.value == deviceId && it.key in vouchedServices }
+                            .mapNotNull { e -> instanceEndpoints[e.key]?.let { e.key to it } }
+                            .maxByOrNull { (name, _) -> instanceFirstSeenMs[name] ?: Long.MIN_VALUE }
+                        if (successor != null) emitDiff(directory.applySeen(successor.second, timeSourceMs()), successor.second)
+                    }
+                    return@launch
+                }
                 // The typed Lost below already carries the serviceName, so the generic Diff.Lost
                 // mapping is skipped — one radio goodbye must not produce two Lost events.
                 directory.applyLost(deviceId)
@@ -710,6 +745,12 @@ public class JmdnsTransport(
         }
     }
 
+    /** True when [serviceName] is another live instance of [deviceId] that first appeared after [otherFirstSeenMs]. */
+    private fun isNewerLiveInstance(serviceName: String, deviceId: FlashDeviceId, otherFirstSeenMs: Long): Boolean =
+        serviceName in vouchedServices &&
+            deviceIdsByServiceName[serviceName] == deviceId &&
+            (instanceFirstSeenMs[serviceName] ?: Long.MIN_VALUE) > otherFirstSeenMs
+
     private fun findServiceNameFor(deviceId: FlashDeviceId): String? =
         deviceIdsByServiceName.entries.firstOrNull { it.value == deviceId }?.key
 
@@ -753,6 +794,8 @@ public class JmdnsTransport(
         pendingLost.clear()
         vouchedServices.clear()
         deviceIdsByServiceName.clear()
+        instanceFirstSeenMs.clear()
+        instanceEndpoints.clear()
         // Drain the directory too. A stopped transport knows nothing; leaving entries behind means
         // the NEXT browse session re-sights the same peers, dedups them to Unchanged, and publishes
         // only Presence for peers the consumer was never told about.

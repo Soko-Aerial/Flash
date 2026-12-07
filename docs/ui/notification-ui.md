@@ -200,18 +200,22 @@ so it adapts automatically. Nothing app-side.
 - [ ] Android 13+ with notifications denied → silently suppressed, app otherwise fine.
 - [ ] Tap notification with app dead (cold start) → conversation opens after engine boot.
 
+## Inline replies and conversation shortcuts
+
+ADR-369 introduced MessagingStyle notifications and launcher conversation shortcuts. The F2 audit follow-up makes an inline reply wait for the shared message and outbox transaction. Every unsuccessful reply updates the matching active notification silently so the shade can restore Reply. A successful reply updates the active transcript and retains the previous label if the live title is unavailable. Opening a chat clears the notification. Deleting the chat, leaving the group, or revoking the pairing also removes the conversation shortcut. Successful enterprise credential removal clears all conversation notification and shortcut state.
+
+Robolectric covers the reply action, cold transcript and label, budget, alias migration, and removal. The real Room JVM suite covers direct and group commit ordering. Physical shade and launcher cases remain in [P1W2-NOTIF-01..06](../testing/TEST-BACKLOG.md#p1w2-notif-01---inline-notification-reply-warm-and-cold-process).
+
 ## Known limitations
 
-- No direct reply / remote input (future).
 - No per-conversation mute enforcement yet (the `muted` flag exists on rows but is not
   consulted by the notifier — natural follow-up).
 - No notification for **pending** file offers (only accepted ones) in this pass.
 - Group conversations: notifications show sender name only; group naming arrives with
-  group-messaging support.
+  group-messaging support. Superseded by ADR-369 group conversation titles.
 
 ## Future improvements
 
-- `MessagingStyle` + conversation shortcuts (Android 11+ conversation space).
 - Respect the `muted` conversation flag.
 - Transfer-offer notification ("Peer wants to send photo.pdf — Accept/Decline" actions).
 - Notification channels settings deep-link from the app's Settings page.

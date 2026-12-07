@@ -1,5 +1,58 @@
 # Error Log
 
+## ERROR-1133 — Macrobenchmark taps through the Android launch overlay too early
+
+### Date and area
+
+2026-12-05. Android UI Automator and Macrobenchmark on a V760 running Android 13 / API 33.
+
+### Symptoms and cause
+
+An initial accessibility-tree assertion required the tab label and selected state on one node. The V760 put the label on a child of the selectable tab. Supporting both shapes fixed the physical tab smoke check. The first profileable Macrobenchmark then exposed a separate startup race. The shell is already in the accessibility tree while the full-screen launch overlay consumes pointer input, so an early Transfers tap never reaches the tab.
+
+### Fix and verification
+
+The benchmark accepts the selected label or selected parent. The Android launch overlay exposes a test tag to UI Automator so the benchmark can wait for its disappearance before interacting. The production tab semantics and splash visuals are unchanged. The performance run is tracked under UIPERF-01.
+
+### Related files
+
+- `app/src/main/java/com/transfer/flash/MainActivity.kt`
+- `benchmark/src/main/java/com/transfer/flash/benchmark/FlashBenchmarkJourneys.kt`
+
+**Status:** RESOLVED. Verified the overlay appears alongside the tabs, disappears before input, and the profileable rerun completes its navigation assertions.
+
+## ERROR-1134 — V760 did not acknowledge the benchmark shader-cache reset
+
+### Date and area
+
+2026-12-05. Cold Macrobenchmark, V760 Android 13 / API 33, Macrobenchmark 1.3.3, ProfileInstaller 1.4.0.
+
+### Symptoms
+
+The profileable app installed successfully. Cold startup instrumentation stopped before measurement with `The DROP_SHADER_CACHE broadcast was not received`. The profileable APK manifest exposes `androidx.profileinstaller.ProfileInstallReceiver` under its original name. The device-specific reason for the missing response is unconfirmed.
+
+### Workaround
+
+Use the instrumentation argument `androidx.benchmark.dropShaders.enable=false` for this device. This keeps the shader cache in its current condition and still allows a process-cold startup capture. Record the override with the result.
+
+**Status:** OPEN for the device broadcast. The workaround completed all five process-cold iterations (EXP-147).
+
+## ERROR-1135 — V760 Perfetto tab trace lacks the RenderThread slices expected by Macrobenchmark
+
+### Date and area
+
+2026-12-05. R8 profileable Flash at `14c85d42`, V760 Android 13 / API 33, 60 Hz, Macrobenchmark 1.3.3.
+
+### Symptoms
+
+The tab test passed its navigation assertions during the first iteration. Perfetto produced a trace, but `FrameTimingMetric` reported `Observed no renderthread slices in trace`. The device-specific tracing cause remains unconfirmed.
+
+### Workaround and verification
+
+On the same profileable build, Android graphics counters produced a sample for 12 verified tab selections. See `EXP-147` for the numbers and measurement limits. The failed Perfetto capture was saved locally for diagnosis.
+
+**Status:** OPEN for Perfetto deadline-overrun data. The `gfxinfo` fallback worked.
+
 ## ERROR-1054 — Hub link revocation does not bind the link to the authorised group
 
 ### Date and area
@@ -17947,3 +18000,1088 @@ RESOLVED 2026-11-08 — proven cause, fix and focused regressions in the working
   passed (1,455 cases); Android compilation passed. Playback was inspected and left unchanged.
 - **Status:** OPEN pending VOICE-BTN-01..06 and confirmation that the locked control is the one
   from the user's report. Short taps on the idle mic still follow the approved hold-to-record design.
+
+## ERROR-1055 — Album rows double-suffixed their LazyColumn content type and broke jump-to-message
+
+- **Date / area:** 2026-11-30, `ui/chat` album rows (Task 7d part two).
+- **Symptoms:** The chat JVM gate failed three times: two tests saw `image_in_sep_sep`/`image_out_sep_sep`,
+  and every "jump to message" landed on the wrong row in a photo-heavy thread.
+- **Root cause:** `flashRowContentType` delegated single rows to `flashMessageContentType` (which already
+  appends `_sep`) and then appended `_sep` again. Separately, `jumpToMessage` kept converting a *message*
+  index into a LazyColumn index after the list started rendering *rows* (several photos per item), so the
+  target index was too large or pointed at a neighbouring album.
+- **Fix:** Single rows return the delegated type unchanged; albums add `_sep` themselves. `jumpToMessage`
+  builds rows from the displayed messages and resolves the target id through
+  `FlashAlbumMath.rowIndexForMessage`. A regression test pins the fourth photo to the row that holds it.
+- **Verification:** `:core:messaging` and `:ui:chat` (JVM + Android host) green; commit `b67dc9b5`.
+- **Status:** RESOLVED (device check `P1W2-ALBUM-02` still owed for the scroll position itself).
+
+## ERROR-1056 — Ordinary LAN calls stalled on a hub ICE fetch after the relay-only change
+
+- **Date / area:** 2026-11-30, Android and Desktop call ICE resolution (Task 6).
+- **Symptoms:** Found in verification before commit: on an enrolled device every LAN call (outgoing and
+  incoming) could block for tens of seconds while the resolver fetched a fresh hub ICE configuration.
+- **Root cause:** Removing the old LAN short-circuit made all paths call `ensureFreshCallIceConfig()`,
+  which is network I/O bounded by the hub client's timeouts (10 s connect / 20 s request / 45 s budget).
+  With the hub unreachable, a plain direct call waited for that fetch before falling back to direct.
+- **Fix:** A direct LAN call that is not forced through the relay reads only the cached
+  `validCallIceConfig()` (no I/O); a fresh fetch is made only when the answer can change (forced relay or
+  an off-LAN peer).
+- **Verification:** `:core:calling` (JVM + Android host), `:ui:chat`, `:app` and `:desktop` green; commit
+  `e90b2d93`.
+- **Status:** RESOLVED (device latency check `P1W2-CALLICE-01` owed).
+
+## ERROR-1057 — Positional resume mishandles final partial chunks and failed skips
+
+### Date and area
+
+2026-11-30, F1 transfer audit. Shared chunk streaming, Android document sources, and Desktop path sources.
+
+### Symptoms and reproduction
+
+A fully confirmed `SendPipeline` resume on a non-aligned file could throw `EOFException`. An initial failed linear skip left its source open. Runs of confirmed chunks reopened the positioned source for each chunk, and a confirmed tail skipped the final whole-file digest check on a stream that started at zero. Android opened a descriptor for a negative offset and threw the wrong exception for a negative read length. The Desktop opener accepted offsets beyond EOF.
+
+### Cause and fix
+
+The resume loop used a full chunk boundary at EOF, treated adjacent confirmations as independent skips, and assumed the iterator would validate a tail consumed by `skipTo`. It now completes fully confirmed sends after `FILE_START`, groups adjacent confirmations, and validates a hashed tail. The shared stream clamps EOF to the declared length and releases the source on failed skip. Host adapters validate offset bounds before they use the source, and Android checks a negative read length before touching the channel.
+
+### Verification
+
+Ten targeted regressions failed against the untouched implementation and passed after the fix. The independent transfer, engine and Desktop gate passed 1,147 tests across 140 suites, with three pre-existing Desktop render skips and zero failures. The Android file-URI tests ran on Robolectric API 34. P1W2-SEEK-01/02 track installed-device and provider checks.
+
+### Status
+
+RESOLVED.
+
+## ERROR-1058 — Inline replies can acknowledge before commit and leave stale shortcuts
+
+### Date and area
+
+2026-11-30, F2 audit. Android MessagingStyle notifications, launcher shortcuts, and the shared text outbox.
+
+### Symptoms and reproduction
+
+The broadcast returned after starting a coroutine that wrote the message later. An empty, refused, unavailable, or timed-out reply could leave the shade spinner visible. A stale cached descriptor masked a group rename, a reply after process restart could publish a UUID as the shortcut label, and notification posting could exceed the conversation shortcut budget. Delete, leave, and credential or pairing removal left launcher state behind. Switching the launcher alias after a restart could strand or lose its dynamic shortcuts.
+
+### Cause and fix
+
+The receiver now awaits the shared Room write transaction and wakes delivery after commit. Its timeout covers the cancellable wait for engine startup and the send work. The notification manager silently recovers the matching active notification for unsuccessful replies, resolves live descriptors first, enforces the dynamic budget, and snapshots dynamic shortcuts before alias changes. Android cleanup follows committed conversation deletion or leave, peer revocation, and successful removal of enterprise credentials.
+
+### Verification
+
+The tests-only baseline reproduced eight regressions across real Room and Robolectric tests. The first gate found a Kotlin array type mismatch in the Android platform lookup. After that correction, the gate still reproduced ERROR-403 with `flash-announcements-test` in the suppressed database path. The test fixture now joins its repository coroutines before closing Room and removing the temporary DB. The corrected Android test sources compile, and the combined F2 gate passed all 600 tests across 67 suites plus `:app:assembleDebug`. P1W2-NOTIF-01..06 track shade, launcher, and installed-device behavior.
+
+### Status
+
+RESOLVED.
+
+## ERROR-1059 — Voice playback can hang after completion and lose mixer output
+
+### Date and area
+
+2026-11-30, F3 audit. Android Media3, shared chat voice playback, Desktop PCM and AAC, and WSOLA.
+
+### Symptoms and cause
+
+The voice card and shared audio row inferred completion from stored duration, so a short decode, permanent focus loss, or failure could leave the UI playing. The Android shim dropped seeks before creating the player and mishandled unusual file paths and scheme case. On Desktop the UI shared mixer lifecycle calls with the playback thread and decoder work held the command lock. Buffered audio could be lost on short writes or EOF. The stretcher reused the wrong overlap when entering non-identity speed and omitted the crossfade when returning to 1x. A closed AAC reader retained decoded samples.
+
+### Fix and verification
+
+The platform shims expose explicit playback state. The shared surfaces release or hold their claim according to that state. Android keeps pending seeks and maps the Media3 listener events and errors. Desktop serializes mixer and decoder operations on one worker, retains unsent frames and commits accepted frames even when Pause arrives during a write, drains EOF without blocking, retries mixer creation, and seeks AAC through the MP4 packet table. WSOLA uses bounded input and finishes partial tails.
+
+Fourteen focused tests failed on the baseline. The first candidate gate found an in-flight Desktop write-position race and a Windows Robolectric path assumption, both corrected. The final split gate passed 2,555 tests across 302 suites, with four pre-existing skips and zero failures or errors. The combined invocation reported a five-second `DesktopSettingsSyncAndRevealTest` latch timeout that passed in the separate full `:desktop:jvmTest` rerun. Separate app lint passed with zero errors. P1W2-VOICE-01..04 track native acceptance.
+
+### Status
+
+RESOLVED.
+
+## ERROR-1060 - Progressive Media3 playback could serve zeros, hang, or tear down the controls
+
+### Date and area
+
+2026-11-30, F4 audit. Android Media3 progressive playback of a still-arriving direct video receive: `FlashProgressiveReader`, `FlashProgressiveDataSource`, `Mp4BoxIndex`, `AndroidProgressiveMedia`, `FlashMediaViewer`, `FlashConversationScreen`, `FlashFileTapAction`.
+
+### Symptoms and cause
+
+Six verified defects:
+
+1. A `Transferring` video card still opened the viewer when the host had no progressive source, so the ordinary player read the pre-allocated, zero-filled destination. Save/Share/Forward and "Open in system player" were offered on that partial path, and the poster decode ran `MediaMetadataRetriever` on it. `Paused` was treated differently by the card (resume) and the source policy (streamable).
+2. `DataReader.read(length == 0)` returned `-1`, so a zero-length probe read as end-of-file.
+3. A failed, cancelled or dismissed transfer returned a clean `-1` (playback appears to end) after burning the 2 s wait plus three retries; `everComplete` latched from `availability.complete`, which is the chunk bitfield, not the whole-file digest, so a `WholeFileCheck.MISMATCH` kept serving the discarded bytes.
+4. A seek past the verified prefix produced a permanent playback error that hid the scrubber and play control, leaving only "open externally" (which opened the partial file). `InterruptedException` from the sleep was wrapped as a retryable `IOException`.
+5. `progressiveMediaFor` compared the raw `localPath` with the requested uri (no percent-decoding), opened the file and probed the boxes on the Compose main thread, shared one closeable handle between two owners without a reference count, and could not find the published file after a rotation that followed completion. `Mp4BoxIndex.fill` assumed one read returns the whole header.
+6. Coverage was source-grep only.
+
+### Fix and verification
+
+The card probes the host on `Dispatchers.IO` and opens the viewer only for a non-null source; the viewer suppresses file actions and the external opener while a source is active and skips the poster decode. A zero-length read returns `0`. A stopped transfer (including a missing row) throws `FlashProgressiveTerminal`, mapped to `DataSourceException.POSITION_OUT_OF_RANGE`, one of the few shapes `DefaultLoadErrorHandlingPolicy` refuses to retry; `everComplete` latches only from the row reaching `Completed`. A progressive error seeks back 64 KiB behind the frontier and prepares again (bounded, only while the frontier advances), the scrubber stays visible, and dragging it clears the error and retries; an interrupted loader restores the interrupt flag and aborts non-retryably. Paths are percent-decoded, the source is acquired by transfer id with a `playableUri` for a completed move, the open/probe run off the main thread, the handle is reference counted, and the box walk loops on short reads.
+
+Behavioural tests now drive the real reader, the real `FlashProgressiveDataSource` (Robolectric), the MP4 walk, the real `AndroidProgressiveMedia` (Robolectric), the tap policy and `FlashVideoPlayback`. The existing test that asserted the buggy terminal `-1` was replaced.
+
+### Status
+
+RESOLVED for the code and automated gate. Native acceptance remains `P1W2-STREAM-01`/`P1W2-STREAM-02` in `docs/testing/TEST-BACKLOG.md`.
+
+## ERROR-1061 - Relay-only calls could signal off-LAN, start a group call with no route, and never pre-gather
+
+### Date and area
+
+2026-11-30, F5 audit. `core:calling` (`CallRouteCapabilities`, `CallCoordinator`, `CallIcePolicy`), `core:messaging` call-button visibility, Android and Desktop call hosts.
+
+### Symptoms and cause
+
+Four verified defects:
+
+1. `CallRouteCapabilities.evaluateOffLanEligibility` ignored `userRelayOnly`, so an off-LAN signal could leave the device with a STUN-only configuration (revealing its address) even though the user had asked for relay only. Separately, `resolveCallIce(userRelayOnly = true)` returned `Ready` for an off-LAN peer without asking whether the hub could carry the call or whether the peer was enrolled, producing a call that never connected.
+2. `startGroupCall`/`joinGroupCall` created the session and fanned out invites before any ICE resolution; `FlashGroupCallSession` acquires the microphone before sending `GroupInvite`/`GroupJoin` and only skips individual legs whose ICE is unavailable. With no usable route at all (relay-only without TURN), the microphone opened and invites went out for a call that could not exist.
+3. The candidate pool was derived from `iceTransportPolicy != Relay`, so a normal off-LAN `DIRECT_PREFERRED_RELAY_FALLBACK` call with a TURN server ran `All` and pre-gathered nothing. `groupLegs` was never passed.
+4. Call buttons were offered under relay-only without TURN for LAN and unknown-transport chats and for groups; Desktop's conversation pane read `engine.settings.value.callsRelayOnly` inside a `remember` without it as a key, so toggling the setting never updated the header. The Desktop group-join refusal was silent.
+
+### Fix and verification
+
+Eligibility now refuses relay-only without TURN before the hub checks, and forced-relay off-LAN calls require a supported hub route and an enrolled peer. Group start/join resolve every member's ICE (`resolveGroupIce`) before the session exists and reuse that answer per leg; members left out are named. The pool comes from `CallIcePolicy.poolForRoute` (TURN presence, wired leg count). Call visibility is a tested pure decision (`directCallActionsVisible`/`groupCallActionsVisible`) with the relay-only veto applied to every chat kind; Desktop collects the setting and ICE config reactively; refusals use `FlashCallRefusalText`, and the Desktop join refusal now shows a snackbar.
+
+Behavioural tests: `RelayOnlyPrivacyTest` (eligibility, forced-relay off-LAN refusals, Ready cases, call-action hiding, refusal copy), `CallIcePolicyTest` (pool from servers, group legs, TURN detection), `GroupCallRelayOnlyTest` (no invite/join and no session when every route is unavailable; partial plans), `CallActionVisibilityTest` (the full visibility matrix).
+
+### Status
+
+RESOLVED for the code and automated gate. Native acceptance remains `P1W2-CALLICE-04..05` in `docs/testing/TEST-BACKLOG.md`.
+
+## ERROR-1062 - Imported themes could vanish, invisible accents, and no file picker
+
+### Date and area
+
+2026-11-30, F6 audit. `ui:theme` (`FlashColors.withAccent`, `FlashThemePreset*`), `ui:chat` Settings, Android `MainActivity`/`FlashSettingsDataStore`, Desktop `DesktopShell`/`DesktopMain`/`DesktopSettingsStore`, and `FlashChatAccentCodec`.
+
+### Symptoms and cause
+
+Six verified defects:
+
+1. `withAccent` copied `accentPrimary`/`accentSecondary` unchanged, and `clampReport` reported only fill/link. Importing `#FFFFFF` (light) or `#000000` (dark) made every icon, indicator and the selected theme chip label invisible; the chip used the raw accent as its label colour.
+2. The active preset and the imported document shared one key, so selecting Default/Pulse/Amber/Teal overwrote the imported theme and it could not be chosen again.
+3. Import was paste-only (no SAF `OpenDocument`, no `JFileChooser`), and Desktop export wrote the file on the Compose/AWT UI thread.
+4. Name validation accepted blank/whitespace-only and untrimmed names, `LINE_SEPARATOR`/`PARAGRAPH_SEPARATOR`/`FORMAT` characters, and the built-in collision check was exact and case-sensitive.
+5. `FlashThemePresetMath.apply` ran on every recomposition of each theme scope instead of being remembered.
+6. The Android accent write read `chatAccents.first()` and then wrote in a separate edit (a lost-update window), both hosts decoded the whole accent map on every recomposition, and `FlashChatAccentCodec.with` sorted then truncated at 200 entries, dropping the newest selection.
+
+### Fix and verification
+
+`withAccent` clamps the raw accents to the 3:1 non-text minimum (text keeps the 4.5:1 `textLink`) and `clampReport` reports both pairs with ratios; the chip label uses `textLink`. The imported document is stored in `theme_preset_imported` on both hosts and the chip list comes from it. Import gained a real picker (SAF `OpenDocument` bounded to `MAX_BYTES` and read on `Dispatchers.IO`; Desktop `JFileChooser` with the same bound and IO read), and Desktop export writes on `Dispatchers.IO`. Names reject blank/trimmed/separator input and `FlashThemePresetNames.isReserved` blocks "Default" and built-ins case-insensitively. `apply` is remembered at all three theme scopes. `updateChatAccents` is one atomic edit, both hosts remember the decoded accent and callback, and the codec evicts an older key at the cap.
+
+Behavioural tests: `FlashThemePresetMathTest` (extreme raw accents, report, built-ins, reserved names), `FlashThemePresetCodecTest` (blank/padded/separator names), `FlashChatAccentCodecTest` (newest survives eviction), `FlashSettingsDataStoreTest` (imported slot, atomic update), `DesktopSettingsSyncAndRevealTest` (imported survives restart).
+
+### Status
+
+RESOLVED for the code and automated gate. Native acceptance remains `P1W2-THEME-04..05` and `P1W2-ACCENT-03` in `docs/testing/TEST-BACKLOG.md`.
+
+## ERROR-1063 - Folder archive leak, album selection loop, and a diagonal bubble wash
+
+### Date and area
+
+2026-11-30, F7 audit. `ui:chat` chat folders (`FlashChatListScreen`, `FlashChatFoldersSheet`, `FlashChatFolderBar`, `FlashChatFolderCodec`), wallpapers/wash (`FlashChatWallpaper`, `FlashMessageBubble`) and album mosaics (`FlashAlbumMath`, `FlashMessageAlbum`, `FlashImageGrid`, `FlashMessageList`), plus both hosts' folder persistence.
+
+### Symptoms and cause
+
+- **Folders:** opening the archive while a folder was selected filtered the archived chats by that folder (usually to nothing) and kept the "Archived" row visible; a deleted folder left a dead selection that a later `f1` could silently reuse; there was no Rename and no way to change `showInTabBar`; each edit launched an unordered write and a stale host echo re-seeded the sheet draft; `visibleSearchResults` did not key on the selected folder; the chooser offered archived chats that could never appear in a folder; `encode` silently dropped folders past 8 KiB; the bar stayed live during multi-select; the empty state's "Choose chats" did not open the chooser; `FlashChatFolder` was not `@Immutable`; and `unreadCount` allocated a filtered list per chip.
+- **Wallpaper/wash:** the outgoing bubble used `Brush.linearGradient`, a diagonal stripe that shifted with scrolling, and the wallpaper rebuilt its gradient and dot grid on every frame.
+- **Albums:** selecting an album called the per-message toggle once per member (N state updates, a half-selected mosaic possible); a photo that started a day could never start an album; reactions on earlier members were hidden and always attributed to the newest; there was no Desktop right-click, no search/jump highlight, no tile index for the context menu, no `senderId` disambiguation, no delivery icon and no wash parity.
+
+### Fix and verification
+
+The archive view drops the folder filter and hides the archived row under a folder; a stale selection resets; the sheet gained Rename and a "Show in bar" toggle; writes are serialized and the draft ignores its own echo; search results key on the effective folder; the chooser is inbox-only with an honest count; the cap is 64 KiB with `encodeOrNull` refusal; the bar hides during selection, the empty state pre-opens the chooser, the model is `@Immutable` and `unreadCount` is allocation-free. The wash is vertical and the wallpaper caches its brush and dots. Album selection is one set-level update, day-first folding is allowed, reactions merge and target their owner, right-click/highlight/tile-index/`senderId`/delivery-icon/anchor parity are in.
+
+Behavioural tests: `FlashAlbumMathTest` (day-first album, `senderId` split), `FlashChatFolderCodecTest` (`encodeOrNull` refusal), plus the updated album/folder source guards.
+
+### Status
+
+RESOLVED for the code and automated gate. Native acceptance remains `P1W2-FOLDER-03..04`, `P1W2-WALL-02`, `P1W2-BUBGRAD-02` and `P1W2-ALBUM-04..05` in `docs/testing/TEST-BACKLOG.md`.
+
+## ERROR-1064 - Combined gate flakes in core:messaging (HubFile waits and a closed DB pool)
+
+### Date and area
+
+2026-11-30, F7 gate. `:core:messaging:jvmTest` inside a multi-module invocation.
+
+### Symptoms
+
+The combined F7 gate failed `:core:messaging:jvmTest` with three unrelated cases:
+
+- `RealFlashChatRepositoryHubFileTest :: HUBFILE-U23 ...` � `AssertionError: timed out waiting for: queued`.
+- `RealFlashChatRepositoryHubFileTest :: HUBFILE-P4-U53 ...` � `AssertionError: timed out waiting for: the ticket stored`.
+- `RealFlashChatRepositoryPagingAndIdentityTest :: fast-moving draft, progress, reaction, and radio note updates preserve unchanged row object identity` � `UncaughtExceptionsBeforeTest` with `SQLiteException: Connection pool is closed` (a fixture coroutine outliving its closed database).
+
+### Root cause
+
+Not established; the same suite passed alone (`BUILD SUCCESSFUL in 5m 30s`) with no source change, so this is the known load-sensitive real-time-wait class (ERROR-957/958/959/960). The F7 changes touch `FlashMessageUi` (a trailing defaulted `senderId`), the projector (one extra field), the repository's call-visibility decision and UI files; none of them is on the HubFile queue or ticket path, and none changes a wait budget.
+
+### Verification
+
+`:core:messaging:jvmTest` rerun alone: 27 tasks, `BUILD SUCCESSFUL`, no failures. Nothing was weakened and no test was skipped.
+
+Recurrence 2026-12-05 (ERROR-1105 gate). A seven-task invocation failed the same test, `fast-moving draft, progress, reaction, and radio note updates preserve unchanged row object identity`, with `UncaughtExceptionsBeforeTest`. The leaked coroutine was a `ConversationDao.observeAll` read on `Dispatchers.IO` that hit `SQLException: statement is not executing` / `database connection closed` after an earlier fixture closed its database. The same invocation rerun with `--continue` passed (472/472). The source of the leak is still not identified.
+
+### Status
+
+OPEN (intermittent, root cause unknown).
+
+## ERROR-1065 - A comment stripper ate a source file at the MIME wildcard "*/*"
+
+### Date and area
+
+2026-11-30, T8 wiring test. `ui/chat` jvmTest helper.
+
+### Symptoms
+
+Three `FlashMotionWiringTest` assertions failed while the strings were plainly present in `FlashConversationScreen.kt`. `FlashMotionPolishTest` also failed one assertion with `expected:<0.0> but was:<-0.0>`.
+
+### Root cause
+
+The test helper stripped block comments with `Regex("/\\*[\\s\\S]*?\\*/")`. That also matches the MIME wildcard `"*/*"` (used by the attachment picker), so the match ran from that string to the next `*/` far down the file and deleted most of the source before the assertions ran. Separately, `startX * 0f` yields `-0.0f`, and `assertEquals(Float, Float)` compares the sign bit.
+
+### Fix and verification
+
+The helper now strips only line-leading block comments (`(?m)^\\s*/\\*[\\s\\S]*?\\*/`), which every KDoc uses and which cannot match `"*/*"`. The hero assertion compares with an absolute tolerance. `:ui:chat:jvmTest` passes on the final tree.
+
+### Status
+
+RESOLVED.
+
+## ERROR-1092 - Call diagnostics report A/V drift 1000x too large
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review (`docs/audit/2026-12-01-desktop-video-call-log-review.md` §3.1). Area: `core/calling` diagnostics.
+
+### Symptoms
+
+During a normal 38 s call, `CALL_DIAG` logged `avDrift=1185000ms`, and later values from `103000` to `426000ms`.
+
+### Root cause
+
+VERIFIED. `CallDiagnostics.kt:145-148` passes the inbound audio and video `estimatedPlayoutTimestamp` to `CallQualityMath.avDriftMs` (`CallQualityMath.kt:56-59`). That function multiplies by 1000 as if its inputs were seconds. The W3C stat is a `DOMHighResTimeStamp`, which is already in milliseconds. `CallQualityMathTest.kt:54-56` also assumes seconds, so the test passes with the bug in place. The real drift was about 103-1185 ms.
+
+### Proposed fix
+
+Treat the inputs as milliseconds and rename the parameters to say so. Change the test to use a realistic input: an NTP-epoch time in ms, about `3.9e12`.
+
+### Verification
+
+Not done. After the fix, a normal call should log an `avDrift` of two or three digits. Proposed device check `CALLLOG-05`.
+
+### Status
+
+OPEN.
+
+## ERROR-1093 - Desktop calls always use the HIGH video tier with software VP8
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §4. Areas: the `desktop` engine, `FlashVideoProfile` in `core/common`, and SDP handling in `core/calling`.
+
+### Symptoms
+
+The owner reports near-full CPU and about 50 % GPU on the desktop during a 1:1 video call. The log shows:
+- process CPU at 137-256 % of one core, which is 17-32 % of 8 cores;
+- outgoing video at 1280x720, 27-30 fps;
+- encoder `enc=libvpx`, taking 16.8-21.4 ms per frame;
+- about 2.5 Mbit/s sent.
+
+### Root cause
+
+The default is VERIFIED. How much of the load each cause accounts for is SUSPECTED, because nothing was profiled.
+
+- **No hardware classification.** `DesktopEngine.kt:1524, 2146` and `DesktopMain.kt:339` use `performanceMode ?: FlashPerformanceMode.HIGH`. HIGH asks for 1080p30 at 600-2500 kbit/s. This camera opens at 720p30.
+- **Software-only encoding.** `CallSdp.enforceVp8Only` leaves only VP8, which runs in software (libvpx). Encoding alone costs about 0.5-0.65 cores.
+- **Per-frame work in the video sink** (`FlashCallVideoSurface.jvm.kt:273-337`):
+  - It creates a new native `SkiaImage.makeRaster` for every frame, which means a new GPU texture upload each time.
+  - It writes `frameTick` from the WebRTC thread. That redraws the whole Compose window about 30 times a second, from the 150x84 self-preview alone. This is the most likely cause of the GPU load.
+- **Load outside the JVM.** If Task Manager showed CPU near 100 %, the rest is in other processes. Candidates are Camera Frame Server, audiodg and dwm.
+
+### Proposed fix
+
+In order of expected payoff:
+
+- A. Choose the desktop tier properly: classify the hardware, or default to MEDIUM and offer HIGH as a choice.
+- B. Use hardware H.264 where webrtc-java offers it. This needs an ADR because of OPT-O11-05.
+- C. Reuse one Skia bitmap or texture per surface instead of creating one per frame.
+- D. Cap how often the self-preview triggers a redraw.
+- E. Move the remote-frame conversion off the decode thread.
+- F. Poll call stats less often while the stats sheet is closed.
+
+Measure each change before and after, and record the result as an EXP.
+
+### Verification
+
+Not done. Run a 2-minute call before and after each change. Compare `CALL_DIAG proc` and `vout enc`, `CALL_RENDER`, and Task Manager's per-process CPU and GPU-engine figures. Proposed checks `CALLLOG-02` and `CALLLOG-03`.
+
+### Status
+
+OPEN.
+
+## ERROR-1094 - Call ICE gathers and signals virtual-adapter candidates
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §2.1. Areas: `core/calling`, and the JVM `RtcConfiguration` in `third_party/webrtc-kmp`.
+
+### Symptoms
+
+A 38 s call logged about 40 lines like `stun_port.cc:324 ... Net[VirtualBox:192.168.56.x] / Hyper-V 172.18.112.x ... failed with error 10051` (WSAENETUNREACH). The phone receives the desktop's VirtualBox host-only and Hyper-V addresses as ICE candidates.
+
+### Root cause
+
+VERIFIED. The fork's `RtcConfiguration.asNative()` (`RtcConfiguration.kt:8-14`) sets no network filter, and `CallCoordinator.kt:295-304` does not pass one. The `VirtualAdapters` filter (ADR DR5) exists, but only discovery uses it.
+
+### Proposed fix
+
+Keep virtual adapters out of ICE. If webrtc-java exposes a factory option to ignore networks, use it; this has not been checked. Otherwise, drop outgoing local candidates on any adapter that `VirtualAdapters` classifies as virtual. Keep DR5's rule that the filter never removes every adapter.
+
+### Verification
+
+Not done. Make a call with the VirtualBox and Hyper-V adapters up. Pass:
+- no 10051 lines in the desktop log;
+- the path stays `host/host`;
+- the phone logs no `192.168.56.` or `172.18.` candidates.
+
+Proposed check `CALLLOG-04`.
+
+### Status
+
+OPEN.
+
+## ERROR-1095 - Video start bitrate is never applied and starts below the floor
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §2.5. Areas: `FlashVideoProfile` in `core/common`, and `CallSdp` in `core/calling`.
+
+### Symptoms
+
+The log shows `goog_cc_network_control.cc:353: start bitrate smaller than min bitrate` and `Estimated available bandwidth 300 kbps is below configured min bitrate 649600 bps`. The first `CALL_DIAG` line shows `bwe=300kbps`.
+
+### Root cause
+
+VERIFIED.
+- `FlashVideoProfile.startBitrateKbps` (1200 on HIGH) is never read.
+- `CallSdp.enforceVp8Only` (`CallSdp.kt:141-149`) removes every video fmtp line, so `x-google-start-bitrate` cannot carry the value either.
+- libwebrtc therefore starts at its default of 300 kbit/s, while `encoding.minBitrate` is 600 kbit/s (about 650 kbit/s with audio).
+
+### Proposed fix
+
+Choose one:
+- apply the start rate through an API that webrtc-java honours (check what the bundled version supports);
+- lower the floor for the first few seconds of a call;
+- remove the field.
+
+In every case, correct the KDoc, which claims the field seeds the bandwidth estimate.
+
+### Verification
+
+Not done. After the fix, the first `CALL_DIAG` `bwe` should equal the chosen start rate, and the warning should not appear.
+
+### Status
+
+OPEN.
+
+## ERROR-1096 - A hub group member the directory cannot see blocks all hub group sends as "legacy"
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §5.1. Areas in `core/messaging/hub`: `DirectoryHubSealing`, `HubGroupE2eeCoordinator` and `HubChatBridge`.
+
+### Symptoms
+
+`W/WS: Group frame dropped: no active session for fe91abce...` is followed each time by `I/HUB: group E2EE send blocked (fail-closed) group=data-group reason=group E2EE cannot send (LEGACY_MEMBERS_PRESENT)`. The pair repeats about 14 times. The text shown to the user blames an "older app or offline sync".
+
+### Root cause
+
+VERIFIED.
+- `DirectoryHubSealing.statusFor` (`DirectoryHubSealing.kt:66-80`) returns `NOT_PUBLISHED` whenever the directory lookup returns null. That includes members this device cannot see: someone in a hidden or moved department, or a member missing from a stale cache.
+- `HubGroupE2eeCoordinator.kt:147-176` then marks the whole group `LEGACY_MEMBERS_PRESENT` if any member is `NOT_PUBLISHED`.
+- `HubChatBridge.sendGroup` (`HubChatBridge.kt:414-443`) then blocks the send, because it fails closed.
+- In this log, the org snapshot had `membersCount=0` after the phone moved departments.
+
+Related plan: `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`, Phase 4.
+
+### Proposed fix
+
+Add a separate status, for example `NOT_VISIBLE`, with its own user-facing sentence. The owner decides whether an invisible member blocks the whole group or is skipped for hub delivery. The owner's direction on 2026-12-01 is that people in hidden departments cannot be contacted unless a department head enables it.
+
+Also check that the `Blocked` branch's `setWaiting` does not overwrite a 1:1 waiting reason. This was not traced.
+
+### Fix and verification
+
+Fixed in code (`53ecc397` server Q2b key-only `/api/v1/directory/members?deviceId=` / `?groupId=` group exception + `08f1e5e7` client `HubSealingStatus.NOT_VISIBLE`, `GroupE2eeCompatStatus.NOT_VISIBLE`, partial invisible-member skip, 1:1 `waiting` isolation, and `HubPeerDirectoryGroupLookupTest` / `Phase4VisibilityAndRefusalTest` / `CrossDepartmentRelayReproTest`); host-verified in A5.2 gate (`:server:test` 763/763, `:core:enterprise` 495/495, `:core:messaging` 1,186/1,186).
+
+### Status
+
+OPEN (host-verified in code; keep `OPEN` pending physical-device check `XDEPT-07`).
+
+## ERROR-1097 - One refused hub file logs ten hubfile.ticket.dropped lines
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §5.2. Areas: `HubFileBinding` in `core/engine/hubfiles`, and `HubFileMessages` in `core/messaging/hub`.
+
+### Symptoms
+
+`hubfile.send.claimed id=b0e4ad8a ... outcome=refused` is followed by ten `hubfile.ticket.dropped id=b0e4ad8a reason=failed` lines. The file was later delivered over LAN (`hubfile.handover.hub_to_lan`), so the user saw no loss.
+
+### Root cause
+
+SUSPECTED. `HubFileMessages.giveUp` (`HubFileMessages.kt:110-116`) logs one line per call. It is reached from `ended()` and from the outbox drain (`RealFlashChatRepository.kt:7318-7321`). Ten lines therefore mean either the outbox row was recreated and drained again, or `ended()` ran repeatedly. Not proven: if a LAN retry re-enqueues the same message id, the hub-ticket drain could delete that LAN outbox row each time.
+
+### Proposed fix
+
+First trace what re-enqueues the row. Then make the give-up run once per file id, and make sure it never deletes an outbox row that does not belong to the hub path.
+
+### Verification
+
+Not done. Add a repository test: a refused hub file whose message is re-queued logs one `ticket.dropped` and leaves the LAN outbox row in place.
+
+### Status
+
+OPEN.
+
+## ERROR-1098 - Non-ASCII characters in desktop console logs print as mojibake
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §5.7. Areas: the `desktop` run configuration and logging.
+
+### Symptoms
+
+The console shows `[bring-up] session collectors armed ∩┐╜ assemble complete` and similar lines. The source contains a correct UTF-8 em dash at `DesktopEngine.kt:2591` (bytes `E2 80 94`).
+
+### Root cause
+
+SUSPECTED:
+1. The JVM writes stdout in the Windows ANSI code page.
+2. The reader (Gradle `run` forwarding, or the shell) decodes it as UTF-8, which produces U+FFFD.
+3. The CP437 console then displays U+FFFD as `∩┐╜`.
+
+`desktop/build.gradle.kts` (lines 190-228) sets neither `stdout.encoding` nor `stderr.encoding`.
+
+### Proposed fix
+
+Add `-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8` to the jvmArgs for both the run task and the packaged app, or keep log text ASCII-only.
+
+### Verification
+
+Not done. After the fix, the bring-up line shows a dash.
+
+### Status
+
+OPEN (low, cosmetic).
+
+## ERROR-1099 - Incoming phone video plays at 4-7 fps on a clean LAN link
+
+### Date and area
+
+2026-12-01. Found in the desktop 1:1 video call log review §3.2. Areas: diagnostics in `core/calling`, and the phone's video sender.
+
+### Symptoms
+
+On the desktop, `CALL_DIAG vin` showed 640x360 at 23-31 fps. Once the phone raised its send resolution to 960x540 and then 1280x720, the received rate fell to 3.6-7 fps at about 2 Mbit/s, with jitter of 96-158 ms.
+
+The link was clean throughout:
+- rtt 7-23 ms, bandwidth estimate about 4.5 Mbit/s;
+- zero packet loss, zero PLI and zero dropped frames.
+
+The desktop was not the bottleneck:
+- the `CALL_RENDER` `in=` rate equals the decode rate, with `dropped=0`;
+- decoding took 10-16 ms per frame.
+
+### Root cause
+
+SUSPECTED on the phone side: its camera, its encoder CPU, or its adaptation logic is delivering few frames. The desktop's sink and decoder are fast enough. Resolution going up while fps goes down also contradicts the phone's `MAINTAIN_FRAMERATE` preference.
+
+This is not proven, for two reasons:
+- The desktop diagnostics take fps only from `framesDecoded` (`CallDiagnostics.kt:60`) and never log `framesReceived`.
+- The phone's log for this call was not supplied.
+
+### Proposed fix
+
+1. Add `framesReceived` (received fps) to the `vin` diagnostics.
+2. Capture both devices' logs during one call, and read the phone's `vout ... fps limit=` and `cam` fps lines.
+3. Fix whichever side is limiting.
+
+### Verification
+
+Not done. Proposed device check `CALLLOG-01`.
+
+### Status
+
+OPEN.
+
+## ERROR-1100 - Re-enrolled device in another department cannot be reached through the Hub relay
+
+### Date and area
+
+2026-12-03 (owner report 2026-12-01; Phase 0 investigation of `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`). Areas: `core/enterprise` (`HubPeerDirectory`, `OrgDirectorySync`), `core/messaging` (`DirectoryHubSealing`, `HubSealingPins`, `HubChatBridge`, `HubGroupE2eeCoordinator`), and `server` (`AuthRoutes`, `HubServices`, `DirectoryRoutes`, `RelayFrameRouter`).
+
+### Symptoms
+
+After a phone (`adb2d87d`) leaves an organisation and re-enrols into a different department, a desktop in the original department cannot chat with it through the Hub relay:
+- In the 2026-12-01 desktop log, message `0c7760ed` logged `chat.path ... path=none` 7 times while `hub.online result=read count=3` showed the relay was up, and `hubfile.send.claimed id=b0e4ad8a ... outcome=refused` was followed by ten `hubfile.ticket.dropped reason=failed` lines.
+- No pre-existing log line distinguished `KEY_CHANGED` from standing `UNKNOWN` when `HubChatBridge.canCarry` returned `false` (addressed in Phase 0 step 1a by `hub.carry` in commit `a25518f1`).
+- Once the phone moved to a hidden or non-visible department, `HubGroupE2eeCoordinator` also reported `LEGACY_MEMBERS_PRESENT` and blocked hub group sends (`ERROR-1096`).
+
+### Root cause
+
+VERIFIED by Phase 0 static code analysis (board #7–#11; runtime Gradle execution deferred per user rule):
+
+**Confirmed reproducing causes (`R1`–`R4`, `S1`/`S2` active re-enrol & reconcile, `S3`):**
+1. **`R1` — 10-minute `DEFAULT_TTL_MS` stale peer cache (`HubPeerDirectory.kt:50-53,120`, `DirectoryHubSealing.kt:92-108`, `HubChatBridge.kt:608-615,565`):** `HubPeerDirectory.lookup` returns cached key `K1` without refetching while age `< 10m`. Outbound messages seal to discarded `K1`; the recipient fails `open()` with `K2` (`openFailureMayClear` returns `false` when the directory still lists a sender identity), drops the frame as `REJECTED` (`droppedUnverified++`), and emits `FLASH_RECV_ACK` (mapped by the Hub to `DELIVERED`). After TTL expiry, `lookupByKnownIdLocked` fetches `K2` and triggers `KEY_CHANGED`.
+2. **`R2` — Unconfirmed sealing-key rotation for ORG-anchored unpaired peers (`HubSealingPins.kt:42-46`, `DirectoryHubSealing.kt:53,66-70`, `HubChatBridge.kt:327-330,491-497`):** `HubSealingPinMath.evaluate` and `DirectoryHubSealing.sealingStatus` return `HubKeyVerdict.CHANGED` -> `HubSealingStatus.KEY_CHANGED` whenever the sealing key fingerprint changes, even when `verifyBinding` passes under the same ORG-verified identity key. `HubChatBridge` holds all sends under `HubWaitReason.KEY_CHANGED` awaiting manual confirmation.
+3. **`R3` — Hidden department standing `UNKNOWN` causes silent wait + `ERROR-1096` (`HubPeerDirectory.kt:63-67,107-116`, `HubChatBridge.kt:318-319,353-354`, `HubNotice.kt:75-80`, `DirectoryHubSealing.kt:72`, `HubGroupE2eeCoordinator.kt:149-154,169-174`):** When `lookupPerson` returns `null`, peer standing becomes `UNKNOWN`. `canSignal` returns `false` and `canCarry` exits early without updating `waiting[peer]` (leaving `null` or a stale prior reason), so `HubNoticeMath.notice` returns `null` (silent wait). Simultaneously `DirectoryHubSealing.sealingStatus` returns `NOT_PUBLISHED`, causing `HubGroupE2eeCoordinator.evaluateGroup` to mark the group `LEGACY_MEMBERS_PRESENT` (`ERROR-1096`).
+4. **`R4` — Inbound messages from hidden/unpaired `UNKNOWN` peers rejected (`HubChatBridge.kt:580-585,778-781,565`):** An unpaired sender with `standing == UNKNOWN` is rejected before `open()` with `"sender is neither paired nor in the organisation directory"` and acked via `recvAck`.
+5. **`S1/S2` — Active re-enrolment & startup reconcile gaps (`HubServices.kt:361,540-556,609`, `AuthRoutes.kt:176-223`, `RelayFrameRouter.kt:959-964`, `FlashRelayClient.kt:352`):**
+   - `HubServices.applyToDirectory` (`HubServices.kt:540-556`) does not remove old department admin entries (`removeFromAdmins`) or old department group memberships when an `ACTIVE` device re-enrols into a new department (unlike `AdminApi.kt:477-478`).
+   - `HubServices.reconcileDirectory` (`HubServices.kt:609`) skips updating `dir_members` when `directory.getDepartmentMember(device.deviceId) != null`, leaving a stale department after a crash between registry and directory writes.
+   - `POST /api/v1/enroll` (`AuthRoutes.kt:176-223`, `HubServices.kt:361`) does not call `RelayFrameRouter.kick` (`RelayFrameRouter.kt:959-964`) or `bearerTokens.revokeDevice` on active re-enrolment, leaving open relay sessions with stale `principal?.departmentId` and old bearer tokens valid until expiry. (`RelayFrameRouter.kt` also has no department contact check on 1:1 frames; only `broadcastAnnouncement` at `1020-1021` checks `departmentId`.)
+6. **`S3` — `lookupPerson` returns HTTP 200 for hidden-department targets (`DirectoryRoutes.kt:211-255`, `OrganizationDirectory.kt:197,236`, `DirectoryPrivacyDtos.kt:14-21`):** Any authenticated outsider (`canLookupMember == true`) calling `GET /api/v1/directory/people/{deviceId}` for a hidden-department member receives HTTP 200 `PersonDto` with `deviceId` and `displayName` populated, `departmentId = ""`, `departmentName = ""`, `online = null`, and no keys — whereas `/members` returns 404 (`DirectoryRoutes.kt:284-287`) and `/people` search + `/sync` omit hidden members (`OrganizationDirectory.kt:841,1386`).
+
+**Non-reproduced guards (kept as regression tests) & skipped path:**
+- **`S1/S2` unenrol → re-enrol (`...Guard`):** Does not reproduce. Unenrol (`AuthRoutes.kt:293-305`, `SqliteRevocationService.kt:185-201`) triggers `RelayFrameRouter.kickIfRevoked`, revokes bearer tokens, deletes the old sealing key (`trg_hub_sealing_on_status` at `IdentityStore.kt:790-794`), and removes the directory member; re-enrol (`IdentityStore.kt:287-296`, `OrganizationDirectory.kt:1034-1058,900-941`) bumps `currentVersion`, updates `department_id`, clears `"member"` tombstones, and serves the new sealing key.
+- **`C1` `OrgDirectorySync` tombstone/stale row (`...Guard`):** Does not reproduce. `accumulatedRemovedMemberIds` (`OrgDirectorySync.kt:196-202`) is per-sync-round local state only with no persistent tombstone; prior-sync removals delete via `DELETE FROM org_directory_member` (`OrgDirectoryDao.kt:18-22`) and same-batch removal + re-enrol replaces the `@PrimaryKey deviceId` row (`OrgDirectorySync.kt:332,436-445`). Phase 1 caveat: `OrgDirectoryDao.kt:136-138` filters delta upserts by `incoming.statementSerial >= existing.statementSerial` (`OrgMemberStatement.kt:16`).
+- **`D2(c)` decrypt-failure `hub.ack`:** Skipped. `HubAckKind` (`HubRelayPort.kt:94-119`), `RelayFrame.kt:146-191,307-336`, and `docs/protocol.md:1322-1351,1688` contain only hub delivery/mailbox verdicts (`DELIVERED`, `HELD`, `UNDELIVERABLE`, `QUOTA`, `REFUSED`, `EXPIRED`, `DROPPED`); no decrypt-failure nack exists.
+
+### Proposed fix
+
+Follow Phases 1–5 of `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md`:
+1. **Phase 1 (Server):** Shared move/cleanup helper on active re-enrolment (old department admins/groups), fix `reconcileDirectory` stale `dir_members` overwrite, and call `RelayFrameRouter.kick` + `bearerTokens.revokeDevice` on re-enrolment (preserving `statementSerial >= oldSerial`).
+2. **Phase 2 (Client targeted refresh):** Add rate-limited `HubPeerDirectory.refresh(deviceId)` and wire D2(a), D2(b), D2(d), D2(e).
+3. **Phase 3 (Client safe rotation):** Implement D3 anchored-identity auto-acceptance policy (`HubSealingRotationPolicy.mayAutoAccept`) while keeping unanchored confirmation and `unenrolStillForgetsSealingKey` (D4).
+4. **Phase 4 & 4A (Visibility & hidden-department policy):** Add `HubWaitReason.NOT_VISIBLE` (D6) and `NOT_VISIBLE` sealing status for `ERROR-1096`, emit `hub.inbound.rejected reason=unknown_sender`, and enforce department `externalContact` (`ContactPolicy.mayContact`, D7) across Hub lookup, sealing-key lookup (with shared-group exception), relay, file tickets, and mailbox.
+
+### Verification
+
+All code phases (Phases 1, 2, 3, 4, 4A) and verification fixes (`1a73dcb9`) are fixed in code and host-verified in the A5.2 gate (630 Gradle suites / 5,740 passed / 0 failed / 5 pre-existing skips, `:app:lintDebug` 0 errors, Admin UI Node 94/94):
+- Phase 0 (`a25518f1`, `1ae176f4`, `f569bc4f`, `d6161593`): `HubCarryProbeTest`, `CrossDepartmentRelayReproTest`, `CrossDepartmentReEnrolmentReproTest`, `OrgDirectorySyncReEnrolCheckTest`.
+- Phase 1 (`93e6109f`): `ReEnrolmentDirectoryTest`, `AdminConsoleApiTest.movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships`.
+- Phase 2 (`a83e0de3`, host wiring completed in `b0e66085`): `HubPeerDirectoryRefreshTest`, `OrgDirectorySyncMemberChangeTest`, `TargetedRefreshIntegrationTest`, `HubChatBridgeRefreshTest`, `CrossDepartmentRelayReproTest` (`r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes`).
+- Phase 3 (`b0e66085`): `HubSealingKeyStoreTest`, `HubSealingRotationPolicyTest`, `HubSealingAutoRotationTest`, `CrossDepartmentRelayReproTest` (ORG-statement & pairing auto-accept tests), `EnterpriseHubSealingLifecycleTest.unenrolStillForgetsSealingKey`.
+- Phase 4A server & console (`53ecc397`): `ContactPolicyTest`, `DepartmentExternalContactRoutesTest`, `HiddenDepartmentContactEnforcementTest`, `server/admin-ui-tests/department-external-contact.test.mjs`.
+- Phase 4 & 4A client (`08f1e5e7`): `HubPeerDirectoryGroupLookupTest`, `OrgDirectorySyncHiddenDeptSnapshotTest`, `Phase4VisibilityAndRefusalTest`, `HubNoticeMathTest`, `FlashHubNoticeMathTest`, `FlashOrgStringsTest`, `HubStringsResourcesTest`, `DesktopHubNoticeStringsTest`, and `CrossDepartmentRelayReproTest` (`r3_hiddenDepartment_setsNotVisibleReasonAndHandlesGroupVisibilityWithoutLegacyMisclassification`, `r3_hiddenDepartment_updatesStaleWaitingReasonToNotVisibleWhenPeerBecomesUnknown`).
+  - **Intentionally updated tests (plan §0 rule 5):** `DirectoryPrivacyTest.lookupByKnownIdFindsHiddenMembersWithBlankedDepartmentAnd404ForMissing` and `CrossDepartmentReEnrolmentReproTest.s3LookupPersonForHiddenDepartmentFromAnotherDepartmentCurrentBehaviour` were updated in `53ecc397` to assert HTTP `404` when `externalContact == false` and HTTP `200` with blanked department fields once `externalContact == true` (D7 default-closed `lookupPerson`); `CrossDepartmentRelayReproTest.r3_hiddenDepartment_setsNotVisibleReasonAndHandlesGroupVisibilityWithoutLegacyMisclassification` and `r3_hiddenDepartment_updatesStaleWaitingReasonToNotVisibleWhenPeerBecomesUnknown` were updated in `08f1e5e7` for Phase 4 fixed behavior.
+
+### Status
+
+Updated `DirectoryTombstoneTest.migration4AddsTheDepartmentColumnsAndKeepsOldTombstonesVisible` (hardcoded schema version `5` -> `OrganizationDirectory.MIGRATIONS.maxOf { it.version }` = `6`) in `1a73dcb9`.
+
+### Status
+
+OPEN (host-verified across A5.2 gate in `93e6109f..1a73dcb9`; keep `OPEN` pending physical-device test `XDEPT-01`).
+
+## ERROR-1101 - Device name changes do not propagate to Hub, directory, or peers consistently
+
+### Date and area
+
+2026-12-03 (owner problem statement 2026-12-01; `docs/plans/NAME-CHANGE-INTEGRATION.md`). Areas: `:core:hub-protocol` (`HubNames`, `HubContract`, `RestDtos`), `server` (`IdentityStore`, `DeviceNameService`, `DeviceNameRoutes`, `AdminApi`, `AuthRoutes`, `HubServices`, `RelayFrameRouter`), `:core:enterprise` (`EnterpriseHub`, `EnterpriseTrustStore`, `EnterpriseDirectoryClient`, `OrgDirectorySync`), `:core:messaging` (`PeerNameDirectory`, `PeerNameRefresher`, `PeerNameDisambiguator`), and host wiring (`app`, `desktop`).
+
+### Symptoms
+
+When a user renames an enrolled device in Settings (or an administrator renames a device in the Hub Admin Console), the updated name does not propagate reliably to the Hub, the organisation directory, or colleagues' Android and desktop screens:
+- Device self-renames update local LAN/NSD adverts only and never reach the Hub.
+- Admin renames update `hub_devices.name` without updating `dir_members.display_name` or bumping the directory version.
+- Drifted `dir_members.display_name` rows are never repaired on Hub restart.
+- Desktop sessions do not refresh peer display names on live connect, and different screens show conflicting names for the same peer.
+
+### Root cause
+
+Twelve structural causes (`F1`–`F12`) verified against the pre-fix codebase (`docs/plans/NAME-CHANGE-INTEGRATION.md` §1):
+1. **`F1` / `F2` — Split storage without a shared writer (`IdentityStore.kt`, `HubServices.kt`, `OrganizationDirectory.kt`):** `hub_devices.name` (written only at enrolment and admin rename) and `dir_members.display_name` (written from enrolment `applyToDirectory` and `registerMember`) had no single authoritative writer.
+2. **`F3` — Admin rename skipped the directory (`AdminApi.kt`):** `PUT /admin/api/v1/devices/{id}` called `identities.rename(...)` only, leaving `dir_members.display_name` stale and omitting any directory version bump.
+3. **`F4` — Startup reconcile skipped drifted names (`HubServices.kt` `reconcileDirectory`):** Existing `dir_members` rows were skipped (`continue`), so name drift between `hub_devices.name` and `dir_members.display_name` persisted across restarts.
+4. **`F5` — No device rename route (`HubContract.kt`):** No `/api/v1/device/name` endpoint existed for an enrolled device to push its name change to the Hub.
+5. **`F6` — Static `friendlyName` captured at boot (`EnterpriseHub.kt`, `KtorRelayTransport.kt`, `RelayIdentity.kt`):** `EnterpriseHub.friendlyName` was an immutable constructor `val`, so reconnect `FLASH_HUB_HELLO` and renewal kept announcing the startup name until app restart.
+6. **`F7` — Three inconsistent cleaners (`RelayFrameRouter.kt`, `AdminAuthService.kt`, `IdentityStore.kt`):** Relay `Hello`, admin display names, and enrolment/admin rename each applied ad-hoc filters/truncation with differing control/bidi/whitespace rules.
+7. **`F8` — Display name outside `OrgMemberStatement` (`OrgMemberStatement.kt`, `OrgDirectorySync.kt`):** `flash-org-member-v1` does not sign `displayName`; peers must treat directory names as presentation metadata governed by key-based trust and precedence rather than relying on statement signatures.
+8. **`F9` — Android rename did not notify the Hub (`MainActivity.kt`, `DiscoveryEngineHolder.kt`):** `DiscoveryEngineHolder.updateFriendlyName` updated NSD, pairing hello, and local chat repo display name, never `EnterpriseHub`.
+9. **`F10` / `F11` — Missing desktop session name refresh (`DesktopEngine.kt`):** Desktop lacked Android's live session peer-name refresh (`trustStore`, `updateDirectTitle`, `updateMemberDisplayName`) and had boot-captured name reads.
+10. **`F12` — Divergent per-screen name resolution (`DiscoveryEngineHolder.kt`, `DesktopEngine.kt`):** Ad-hoc `peerNameResolver` / `getTrustedPeers()` lookups differed across screens, and colliding peer names had no disambiguator.
+
+### Fix & current status
+
+**All code phases (Phases 1–4, `b9ac975f..dd423cf1`) landed and statically verified by `verifier` (board #43, #56, #64, #70); runtime Gradle/Node host gate (`A5.2`) and physical-device verification (`NAME-01..10`) pending:**
+- **Phase 1 (`b9ac975f`):** Added `HubNames.clean` (`:core:hub-protocol`) with NFC normalisation, control/bidi/zero-width stripping, Q2 ZWJ-between-emoji handling, and 128-code-point surrogate-safe truncation.
+- **Phase 2 (`7b905cf9`, `ce007158`):** Added `PUT /api/v1/device/name` (`DeviceNameRoutes`), optional `RenewRequest.friendlyName` (`AuthRoutes`), `DeviceNameService` authoritative 64-stripe writer, Migration 5 `name_locked_by_admin` + `POST /admin/api/v1/devices/{id}/unlock-name` + Admin UI lock controls, `HubServices.reconcileDirectory` drift heal (`directory.name.healed`), presence-only `RelayFrameRouter` `Hello`, and `NameWritesGoThroughServiceTest`.
+- **Phase 3 core (`daafeec3`):** Converted `EnterpriseHub`, `FlashRelayClient`, and `RelayIdentity` to `friendlyNameProvider: () -> String`, added persistent offline pending rename & admin-lock state (`EnterpriseTrustStore`), latest-wins `nameStateLock` + `nameSeq` sync/409-adoption (`onAdminLockedName`), and `OrgDirectorySync` cleaning + `onDisplayNameChanged`.
+- **Phase 4 messaging core (`e30ee7b3`):** Added `PeerNameDirectory` (`DefaultPeerNameDirectory`, D8 6-level precedence), `refreshPeerNameIfChanged` / `reconcilePeerNameFromDirectory`, `PeerNameDisambiguator` (4-char fingerprint suffix), and `HubNames.clean` inbound sanitisation across `RealFlashChatRepository`, `HubFacade`, `HubFileMessages`, and `SignedGroups`.
+- **Phase 3/4 UI + engine/security cleanups (`706a0263`, `fea6996f`):** Added `FlashOrgStrings` `DEVICE_NAME_*` constants, `FlashDisplayNameMath` / `cleanName` / `isAdminLocked` in `FlashDisplayNameDialog`, and `FlashDeviceNameSyncStatus` + locked `IdentityRow` in `FlashSettingsScreen` (`706a0263`); wired `DefaultPeerNameDirectory` in `Flash.kt`, eliminated `getTrustedPeers()[...]` in `Flash`/`FlashPairingCoordinator`, and cleaned inbound/outbound pairing names in `FlashPairingCoordinator`/`FlashPairingProtocol` (`fea6996f`).
+- **Phase 3/4 Desktop + Android host wiring (`9607ddbd`, `dd423cf1`):** Wired `HubNames.clean`, `fromHub` ping-pong guards, `EnterpriseHub` `friendlyNameProvider`/`onAdminLockedName`, `DefaultPeerNameDirectory` (zero `getTrustedPeers()[...]` lookups remaining in `desktop/src/jvmMain/` and `app/src/main/`), live `activeSessions` / `OrgDirectorySync` / `orgSnapshotCoordinator` peer-name refreshes, Settings sync-status/lock UI + `strings.xml`, and `PeerNameDisambiguator` across `DesktopEngine`, `DesktopShell`, `DiscoveryEngineHolder`, `AppEngine`, `MainActivity`, and `PairingCoordinator`, plus `FlashNotificationManager.onConversationTitleChanged` dynamic shortcut & silent notification refresh.
+- **Verification fixes (`f2398366`):** `RealFlashChatRepository.kt` `senderName ?: frame.from` in `updateGroupContext`, and test-harness fixes in `AdminDeviceRenameDirectoryTest.kt`, `DeviceNameRoutesTest.kt`, `Phase4VisibilityAndRefusalTest.kt`, `FlashNotificationNameRefreshTest.kt`, `PairingCoordinatorNameTest.kt`, and `NameChangeHostWiringTest.kt`.
+- **Remaining:** Physical-device/desktop + live Hub checks `NAME-01..10`.
+
+### Verification
+
+- Static verification PASS by `verifier` across all code and Phase 5 docs commits (`b9ac975f..dd423cf1`, board #43, #56, #64, #70).
+- Host A5.2 gate PASS after `f2398366`: **97/97** Admin UI Node tests; **745 Gradle suites, 6,915 tests (6,910 passed, 0 failed, 5 pre-existing skips)** across `:server:test` (`88/781`), `:core:hub-protocol`, `:core:security`, `:core:enterprise`, `:core:engine`, `:core:messaging`, `:core:calling`, `:ui:chat`, `:desktop:jvmTest`, and `:app:testDebugUnitTest`, plus `:desktop:compileKotlinJvm`, `:app:assembleDebug`, and `:app:lintDebug` (**0 errors**, 190 warnings, 1 hint).
+- Physical-device/Hub matrix tracked in `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`).
+
+### Status
+
+OPEN (Phases 1–5 fixes and host A5.2 test/lint/build gates verified in `b9ac975f..f2398366`; keep `OPEN` pending physical-device/Hub verification `NAME-01..10`).
+
+## ERROR-1102 — Desktop minimum window size multiplied by the OS display scale twice
+
+### Date
+2026-12-05
+
+### Area
+Desktop / window sizing (AD-1, `docs/plans/CHAT-CUSTOMIZATION-PORT.md` C1)
+
+### Symptoms
+Found by reading the code while building C1, not reported by a user. On a Windows display scaled above 100 %, the window could not be made as small as the documented 640 x 480 dp minimum: at 150 % OS scale the minimum was 960 x 720 dp (1440 x 1080 physical pixels), taller than a 1920 x 1080 screen's usable height. The interface size (`ui_scale`) did not affect the minimum at all.
+
+### Environment
+- Windows 11 desktop app, Compose Multiplatform 1.9.3, any OS display scale above 100 %.
+
+### Error
+```text
+DesktopMain.kt (before): val minWidthPx = (640 * density.density).toInt(); window.minimumSize = Dimension(minWidthPx, ...)
+```
+
+### Root cause
+`window.minimumSize` is in AWT units, which the JDK already scales by the OS display scale, and Compose Desktop treats one AWT unit as one dp (`WindowState.size` is a `DpSize` applied unchanged). Multiplying by `LocalDensity.current.density` (the OS scale) counted the scale twice. The `LocalDensity` read at the `Window` level is also the OS density, not the one that includes `ui_scale`, so the user's interface size never reached the minimum.
+
+### Failed attempts
+None.
+
+### Working fix
+`FlashInterfaceScale.minimumWindowUnits(baseMinDp, scale, maxUnits)` computes 640 x 480 times the interface size in AWT units, capped to the screen's usable area (screen bounds minus insets), and `DesktopMain` re-applies it whenever the interface size changes.
+
+### Verification
+Host only: `FlashCustomizationSettingsTest` (minimum math) and `DesktopCustomizationTest` (wiring pins that `640 * density.density` is gone). Not checked on a scaled display yet: `CUST-01`.
+
+### Related files
+- `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopMain.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/settings/FlashCustomizationSettings.kt`
+
+### Status
+OPEN (fixed in code; closes when `CUST-01` passes on a 150 % display)
+
+## ERROR-1103 — A hub group's chat title becomes "Unknown device"
+
+### Date
+2026-12-05
+
+### Area
+Messaging / hub-linked groups / conversation titles
+
+### Symptoms
+The owner reported "a hub group became unknown device". The log from the enrolled Android phone `adb2d87d` (2.3.2, 12-01 17:43 to 12-05 09:42 UTC) shows the owner had group `test` open 42 s before the export. The log does not contain the moment of the rename: no probe records title changes, and the export prints no group titles.
+
+### Root cause (LIKELY: the code path is certain, the log neither shows nor contradicts it)
+`RealFlashChatRepository.touchConversationInTransaction` (`core/messaging/.../RealFlashChatRepository.kt`, ~7957) never checks `isGroup`. When the stored title equals the conversation id, it writes `UNKNOWN_DEVICE_TITLE` (ADR-353 behaviour, `af1e42e7`, in v2.3.2). Paths that go through it:
+- group text send;
+- the group call log row;
+- group media and file rows;
+- hub group file tickets.
+
+The admin console derives a group id by slugifying the name (`organization.js`, `format.js`), so a group named `test` has id `test`. Its title then equals its id, and the first send, call or file renames it. A second likely path is that a hub group with no local row (deleted chat, or the roster dropped while the hub link stayed) is recreated as a direct (`isGroup=false`) "Unknown device" row. `projectHubRosters` only inserts missing rows, so it never repairs one.
+
+Investigation, evidence and the edge-case table: `docs/audit/2026-12-05-hub-group-unknown-device.md`.
+
+### Side finding (PROVEN from the log)
+17 `org.roster.offer.drop reason=not_org_peer` lines appear 1.5–16 s after process start, before `org.lease.state VALID`. Roster offers from colleagues are refused until the org directory loads. This delays delivery; it does not cause the rename.
+
+### Proposed fix (not applied)
+1. Group rows keep their title in `touchConversationInTransaction`, and `upsertDirectConversation` is a no-op on a group row.
+2. No direct row is ever created for a known hub group id.
+3. `projectHubRosters` repairs damaged rows and applies hub-side renames.
+
+### Working fix (2026-12-05: fixes 1–3 of the audit's §6; 4–7 not done)
+1. **Path A.** `touchConversationInTransaction` writes only `sortOrder` and `archived` on a group row, as its KDoc says. `upsertDirectConversation` never turns a group row into a direct one or renames it.
+2. **Path B.**
+   - Group file, media and call rows, outgoing group attachments and hub group file tickets use `touchGroupConversation`. This calls `groupConversationRowInTransaction`, which rebuilds a missing or direct-stored row as a group row and never creates a direct row.
+   - A group id is "known" when any of these holds: a hub roster statement exists for it, it is linked to the hub, or it has member rows.
+   - The rebuilt row is named after the roster, or the title cache, or the id.
+   - A hub group whose current roster does not name this device, or a LAN group it left, is not rebuilt.
+   - `enqueueText` sends a text for a known group id down the group path. If the row cannot be rebuilt, nothing is queued, so a text is never addressed to a group id as a direct message.
+   - `openConversation` rebuilds the row before it decides between group and direct.
+3. **Repair in `projectHubRosters`.**
+   - An existing row of a roster that names this device is repaired. A direct-stored row becomes a group again. A title that is blank, the id or "Unknown device" becomes the roster name, or the id if the roster has no name.
+   - The pin, mute, read cursor and position are kept.
+   - A hub-side rename is applied only while the title still equals the roster name projection saw before, so a LAN rename of a hub-linked group is not reverted.
+4. **New probes.** `conv.group.restored` and `org.roster.title`, registered in `docs/testing/PROBES.md`. Neither logs a title.
+
+### Verification
+- New `HubGroupConversationIdentityTest` (Android host, 5 tests):
+  - A send and a call keep the title of a group whose title equals its id (`test`).
+  - A deleted hub group comes back as the group when it is opened or sent to, and the text goes to the members.
+  - A text to a hub group this device is not in creates no row, message or outbox entry.
+  - Projection repairs a damaged row, keeping pin, mute, cursor and position, applies a hub rename, and does not overwrite a local name.
+  - A damaged row with no roster name falls back to the id.
+- Mutation check: disabling the three fixes together failed all 5 tests. Each test depends on one fix.
+- Gate: `:core:messaging:testAndroidHostTest` 58 suites / 748 tests and `:core:messaging:jvmTest` 50 suites / 472 tests, 0 failures.
+
+### Not done
+- Fix 4: the startup race in the side finding.
+- Fix 5: raw device ids stored as member names.
+- Fix 6: `FlashLogContext` group kind and title kind.
+- Fix 7: prefixed console group ids, which needs an owner decision.
+- Which path the owner actually hit is still unknown: `HGUNK-01`.
+
+### Status
+OPEN: fixes 1–3 are in code and unit-tested. The owner decided (2026-12-05) that both paths are fixed and the path need not be identified, so `HGUNK-01` is OBSOLETE. Close this entry after `HGUNK-02..04/06` pass on devices; fixes 4–6 are separate follow-ups.
+
+## ERROR-1104 — Re-enrolling overwrites an admin-locked device name (review N1)
+
+### Date
+2026-12-05
+
+### Area
+Hub server / name change (ADR-387 D5)
+
+### Root cause (traced in code, not reproduced)
+`IdentityStore.enroll` (`server/.../identity/IdentityStore.kt` ~288-298) takes the name from the client (`HubNames.clean(friendlyName) ?: existing.name`). Its upsert writes `name = excluded.name` without checking `name_locked_by_admin`, and `EnterpriseHub.unenrol()` clears the client's local lock. The failure sequence:
+1. A user unenrols.
+2. They rename the device locally.
+3. They re-enrol with an invite.
+
+The admin-locked name is replaced while the lock flag stays 1.
+
+### Source
+`docs/audit/2026-12-05-implemented-plans-review.md` N1.
+
+### Working fix
+`IdentityStore.enroll` keeps the stored name when the existing row has `name_locked_by_admin = 1`, and takes the name the client offers only when the row is unlocked. The upsert never touched the lock column, so the lock itself already survived. The directory row registered by the enrolment hook is built from the returned device record, so it gets the locked name too. Renewal was already safe: it goes through `DeviceNameService.setName(source = DEVICE)`, which refuses a locked name.
+
+### Verification
+- New test: `DeviceNameServiceTest.reEnrollingKeepsAnAdminLockedName`. An admin rename locks the name. The device is set to UNENROLLED and re-enrolls offering "My Phone". The registry and directory keep "Corp Device", and the lock remains. After an unlock, the same sequence takes "My Phone".
+- Mutation check: disabling the lock branch failed exactly that test.
+- `:server:test`: 88 suites, 782 tests, 0 failures.
+- Device check: `NAME-11`.
+
+### Status
+RESOLVED in code (2026-12-05); device confirmation owed (`NAME-11`).
+
+## ERROR-1105 — Hub sealing-key "same identity" check is lost on restart (review X1)
+
+### Date
+2026-12-05
+
+### Area
+Messaging / hub sealing key rotation (ADR-386 D3.3)
+
+### Root cause (traced in code, not reproduced)
+`DirectoryHubSealing` keeps `pinnedIdentityFingerprints` in memory only (`core/messaging/.../hub/DirectoryHubSealing.kt` ~71). After a restart, `oldBindingVerified` is true because the recorded fingerprint is null (~118-120). A hub that signs a new identity statement plus a new sealing key for an unpaired colleague is then auto-accepted with no KEY_CHANGED prompt. Before a restart the same swap is blocked. `HubSealingPins` persists only the sealing-key fingerprint.
+
+### Source
+`docs/audit/2026-12-05-implemented-plans-review.md` X1.
+
+### Working fix
+The identity is now stored with the pin, so the check survives a restart:
+- `HubSealingPin` has an `identity` field: the SHA-256 fingerprint of the identity key that signed the pinned sealing key.
+- `HubSealingPinCodec` writes it as a fourth tab-separated column. Old two- and three-column lines still decode, with no identity.
+- `HubSealingPins.bindIdentity` records the identity on a check that confirms the pinned key, but only when none is recorded and no change is pending.
+- `rotate` stores the new key's identity. `confirm` clears it, and the next check records it again.
+- `DirectoryHubSealing` no longer keeps the in-memory `pinnedIdentityFingerprints` map. The old key counts as bound to the served identity only when the pin's recorded identity, or the fingerprint saved at pairing, equals it. With no record, the change goes to the user as KEY_CHANGED instead of being accepted.
+
+Two compatibility notes:
+- **Upgrade.** A pin written before this fix gets its identity on the first check after the upgrade. A colleague whose key rotated before that first check is asked about once.
+- **Downgrade.** A build from before this fix skips four-column lines, so it forgets those pins and treats the next key as a first use.
+
+### Verification
+- New tests:
+  - `HubSealingAutoRotationTest.aRestartDoesNotLetTheHubSwapAnUnpairedColleaguesIdentity`: a fresh `HubSealingPins` and `DirectoryHubSealing` over the same store; the hub serves a new identity, a statement for it and a sealing key it signed; the result is KEY_CHANGED.
+  - `aRestartStillAutoRotatesForTheSameAnchoredIdentity`.
+  - `aPinWithNoRecordedIdentityAsksInsteadOfAutoRotating`.
+  - `HubSealingKeyStoreTest.theRecordedIdentitySurvivesARestartAndMovesOnlyByRotateOrConfirm` and `theCodecOfPinsCarriesTheIdentityAndStillReadsOldLines`.
+- The 20 older whole-pin assertions in `HubSealingAutoRotationTest` and `CrossDepartmentRelayReproTest` now compare `pinOf(..)?.copy(identity = null)`. This is the same check as before; the identity itself is asserted by the new tests.
+- Mutation check: restoring the old behaviour (no identity recorded, and "no record" counted as verified) failed 3 of the 12 `HubSealingAutoRotationTest` tests, including the restart test.
+- Gate:
+  - `:core:security:jvmTest`: 192 tests (2 skips).
+  - `:core:security:testAndroidHostTest`: 279 tests.
+  - `:core:messaging:jvmTest`: 472 tests.
+  - `:core:messaging:testAndroidHostTest`: 743 tests.
+  - `:ui:chat:compileKotlinJvm`, `:desktop:compileKotlinJvm` and `:app:compileDebugKotlin` compiled.
+  - Result: 0 failures, on the second run. The first run hit ERROR-1064 in `RealFlashChatRepositoryPagingAndIdentityTest`.
+- Device check: `XDEPT-11`.
+
+### Status
+RESOLVED in code (2026-12-05); device confirmation owed (`XDEPT-11`).
+
+## ERROR-1106 — Link confirmation can name the wrong host (review B-F1)
+
+### Date
+2026-12-05
+
+### Area
+Chat UI / confirmed links (ADR-388 B6)
+
+### Root cause (traced in code, not reproduced)
+`FlashLinkConfirmMath.extractHostOrTarget` (`ui/chat/.../FlashLinkConfirmMath.kt` ~87-105) takes the host as the text after the last `@` and ignores `\`. The linkify pattern (`FlashLinkify.kt` ~52) accepts `\` inside links. For `https://evil.com\@google.com`, the dialog shows "Host: google.com", but Android opens evil.com. The IDN check also runs on the wrong host.
+
+### Source
+`docs/audit/2026-12-05-implemented-plans-review.md` B-F1.
+
+### Working fix
+`FlashLinkConfirmMath.build` now canonicalises the link the way a WHATWG parser does: for http, https, ws, wss, ftp and file, every `\` before the query or fragment becomes `/`. The dialog shows that canonical link and its host, the IDN check runs on that host, and the same canonical string is what opens (`FlashConversationScreen` opens `confirm.normalizedUri`). `https://evil.com\@google.com` now reads and opens as `https://evil.com/@google.com`, with host `evil.com`.
+
+### Verification
+`:ui:chat:jvmTest --tests *FlashLinkConfirmMathTest* --tests *FlashLinkify*`: `FlashLinkConfirmMathTest` 5/5, including the new backslash, userinfo, query and non-special-scheme cases; `FlashLinkifyTest` green. Device check `BUB-*` link steps still owed.
+
+### Status
+RESOLVED in code (2026-12-05); device confirmation owed.
+
+## ERROR-1107 — A camera restart or the end of a share undid the call's video step-down (review, ADR-390)
+
+### Date
+2026-12-05
+
+### Area
+Calls / 1:1 video sender tuning
+
+### Root cause
+`FlashCallSession.tuneVideoSender` resets the sender to the full profile (scale 1.0, full frame rate). It runs when the camera is restarted or re-added and when a share ends. The voice-priority rung and the `CallLoadGovernor` step therefore lapsed until their next change.
+
+### Working fix
+After a successful retune, `applyVideoConcession(concession)` is re-applied when either the concession or the load step is not at its default.
+
+### Verification
+Host suites `:core:calling:jvmTest` and `:core:calling:testAndroidHostTest` (see `logs/progress.md`). Not unit-tested directly, because the sender tuning is native. The device check is `CALLHW-03` step: "restart the camera while stepped down".
+
+### Status
+OPEN until `CALLHW-03`.
+
+## ERROR-1130 — First launch after a fresh install crashes once: "no such table: group_invite"
+
+### Date
+2026-12-05
+
+### Area
+Android persistence / encrypted database open (`EncryptedDatabaseRecovery`, audit B7)
+
+### Symptoms
+The owner removed the release install and installed the debug APK on the V760 (Android 13). About 7 s after the first launch the app crashed. It started normally after that and kept running.
+
+### Environment
+- Device: V760, Android 13, debug build of `bb12b9b5`
+- Fresh install: no `flash_db_secure.xml` wrapper and no database
+
+### Error
+```text
+12-05 14:25:00.321 E/DATABASE: Database key was lost (restore or keystore wipe); chat history is unrecoverable. Moved 2 file(s) aside: flash.db.unrecoverable-1796480700317, flash.db.unrecoverable-1796480700317-journal
+12-05 14:25:06.504 E/CRASH: uncaught in thread DefaultDispatcher-worker-21
+android.database.sqlite.SQLiteException: no such table: group_invite (code 1)
+	at com.transfer.flash.core.persistence.db.dao.GroupInviteDao_Impl.getAll$lambda$3(GroupInviteDao_Impl.kt:195)
+12-05 14:25:06.539 W/SWARM: retention cleanup failed: no such table: swarm_content (code 1)
+```
+The phone kept the moved-aside files. `flash.db.unrecoverable-…` was 4,096 bytes (only a header), its `-journal` was 512 bytes, and both were dated 14:24. The working `flash.db` was 421,888 bytes.
+
+### Root cause
+Two callers in the same process ran `EncryptedDatabaseRecovery.openRecoveringLostKey` at the same moment. One was `DiscoveryEngineHolder` (app start). The other was `FlashKeepaliveWorker`: `isRunning()` was still false, and its `dbFile.exists()` guard passed because the first open had just created the file.
+1. The first open mints passphrase A. It defers the commit, so the wrapper is not stored yet. It then starts creating `flash.db`.
+2. The second open finds no stored wrapper and mints its own passphrase B. Because the file exists and the passphrase is minted, it decides the key was lost. It moves the first open's half-created file and journal aside and creates a new database with B.
+3. The engine's handle still points at the moved-aside file, which has no schema. Its first query on a worker thread (`GroupInviteDao.getAll`, not inside `runCatching`) crashes the process. On restart, the committed wrapper opens B's database.
+
+The same race carries two worse risks:
+- If A's wrapper were committed last, every later launch would fail to open B's file.
+- Two parallel mints can regenerate the keystore alias under each other, which loses history on the next launch.
+
+A restore from Auto Backup is ruled out: the move happened in the first launch's own second, on files created in that same launch.
+
+### Failed attempts
+None.
+
+### Working fix
+`9021a0f0`: `openRecoveringLostKey` now runs under one process-wide lock (`EncryptedDatabaseRecovery.serialized`). The second caller waits until the first has created the database and committed its wrapper. It then unwraps the same passphrase, is not "minted", and moves nothing aside.
+
+### Verification
+- New host test `EncryptedDatabaseRecoveryTest` "a second open during a first-run create waits and reuses the first passphrase instead of quarantining" uses the real `PassphraseKeeper` and `quarantineIfUnreadable`. It and `PassphraseKeeperTest` pass (`:core:engine:testAndroidHostTest`).
+- Mutation check: with the lock removed, the test failed with exactly the device symptom (the file was moved to `flash.db.unrecoverable-7`). The lock was then restored.
+- `:app:assembleDebug` passed.
+- Not device-verified: the phone disconnected before the new APK could be installed. See `DBRACE-01`.
+
+### Related files
+- `core/engine/src/androidMain/kotlin/com/transfer/flash/core/engine/store/EncryptedDatabaseRecovery.kt`
+- `app/src/main/java/com/transfer/flash/debug/FlashKeepaliveWorker.kt`
+- `app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt`
+
+### Status
+OPEN until `DBRACE-01`.
+
+## ERROR-1131 — Desktop Nearby never shows a pairing request (and lists no paired devices)
+
+### Date
+2026-12-05
+
+### Area
+Desktop shell / Compose state (`DesktopShell.kt` retained list pane)
+
+### Symptoms
+A phone started pairing with the Windows desktop. No pairing prompt appeared on the desktop, and the request expired after 30 s, twice. The owner reported "pairing not showing on desktop".
+
+### Environment
+- Windows 11 desktop, `:desktop:run` from `bb12b9b5` (`local=f2229c17`)
+- Phone: V760 (`09d66eec`, renamed "Flash Swan" -> "SigTrack Phone")
+
+### Error
+```text
+I/PAIRING: [shell] engine pairing state: phase=AwaitingLocalDecision code=533771 secondsLeft=24
+I/PAIRING: [shell] Nearby screen state: requestPresent=false phase=Idle reqCode=null trusted=[] peers=[09d66eec-…, 11452c12-…, adb2d87d-…]
+I/PAIRING: [shell] engine pairing state: phase=Expired code=533771 secondsLeft=0
+```
+
+### Root cause
+The engine had the request; the screen never received it.
+- `movableListPane = remember { movableContentOf<DesktopListPaneArgs> { args -> … } }` has no keys, so its lambda closes over the outer values of its first composition.
+- `5ce221db` (2026-11-29, P1 Wave 1 retained tabs) created it. That first composition runs before the engine is ready, when `engine.readyPairing` is null.
+- So `DesktopNearbyTabPane` got `pairing = null` for the life of the window. It read its placeholder flows instead, which is why every Nearby line shows `requestPresent=false … trusted=[]`.
+
+The same capture froze `calls` (the Hub call action), `hubCall`, `hubStatusFlow` (from `remember(ready)`), `transfersSource`, `pacedTransfers` and `transfersReady` (the Transfers tab could stay on its empty placeholder), and `osReduceMotion`.
+
+### Failed attempts
+None. The runbook's older cause, a `derivedStateOf` reading a plain `val` (2026-09-14), was ruled out: `nearbyUiStateOf` maps a non-null engine state to a request.
+
+### Working fix
+`899c6f72`:
+- Those values now travel in `DesktopListPaneArgs`, the way the conversation pane already receives `pairing`.
+- `hubCall` is `remember(calls, …)` so the args stay equal between recompositions.
+- Source guard in `DesktopRetainedTabsTest`: the list pane must use `args.*` for each value.
+
+### Verification
+- `:desktop:jvmTest` `DesktopRetainedTabsTest` + `DesktopNearbyStateTest` pass, and `:desktop:compileKotlinJvm` passes.
+- Mutation check: restoring `pairing = pairing` fails the guard with "the list pane captures `pairing`".
+- Not yet seen on the desktop: the running `:desktop:run` predates the fix. See `DPAIR-01`.
+
+### Related files
+- `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt`
+- `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopRetainedTabsTest.kt`
+- `docs/migration/PAIRING-GATE-RUNBOOK.md` (diagnostic row "no dialog on the desktop")
+
+### Status
+OPEN until `DPAIR-01`.
+
+## ERROR-1132 — Desktop Nearby alternates between a renamed phone's old and new names
+
+### Date
+2026-12-05
+
+### Area
+Discovery / desktop JmDNS (`JmdnsTransport`)
+
+### Symptoms
+After the phone was renamed "Flash Swan" -> "SigTrack Phone", the desktop's Nearby row showed the new name, then the old one after a refresh, then the new one again, every 5–10 s.
+
+### Error
+```text
+17:58:20 I/JmdnsTransport: Peer capabilities caps=mobile name=Flash SigTrack Phone
+18:00:13 I/JmdnsTransport: Peer capabilities caps=mobile name=Flash Flash Swan
+18:00:22 Discovered endpoints: 'SigTrack Phone' id=09d66eec…
+18:00:27 Discovered endpoints: 'Flash Swan' id=09d66eec…
+18:01:57 Discovery sources: jmdns=[… 'Flash Swan' at 192.168.0.112 4s …], multicast=[…]
+```
+
+### Root cause
+- The rename re-registered the phone's mDNS service under the new instance name. The desktop's JmDNS kept the old instance `Flash Flash Swan` and resolved it again at 18:00:13. Either the goodbye was missed or the phone still answers for it; with the phone off adb this is not yet known.
+- `JmdnsTransport` keeps one directory entry per device, and whichever instance resolved last overwrote it. The heartbeat then kept the old entry fresh.
+- In `CompositeDiscovery`, `jmdns` and `multicast` share a rank. The beacon carries the new name, so the most recent sighting won and the row alternated.
+
+### Working fix
+`a2096971`: per instance name, the transport now remembers when the instance was first seen and its last endpoint.
+- While a newer instance of the same device is still vouched for, an older instance's resolve counts as presence only.
+- When the shown instance is withdrawn and another remains, the remaining one is shown at once. Previously the withdrawn endpoint stayed.
+- Known limit: if both goodbyes are missed and the phone is renamed back to an earlier name, the desktop keeps the newer name until that instance ages out.
+
+### Verification
+- `:core:discovery:jvmTest *Jmdns*`: 48 tests pass, including two new ones (old instance re-resolving after a rename; withdrawing the shown instance).
+- Mutation check: disabling the rule fails the rename test.
+
+### Remaining
+- Phone side checked at 18:21. The renamed peer `09d66eec` is the SigTrack app (`com.sigtrack.fieldcom`, port 43709) on the V760, not Flash. Android's `MdnsAdvertiser` announced only `Flash SigTrack Phone` for it and nothing under the old name. So the old instance the desktop resolved came from its own JmDNS cache, and the fix above covers it.
+- `DNAME-FLIP-01` still confirms this on a fresh rename.
+- Seen in passing, not investigated: both apps on the phone remove and re-add their mDNS services every ~6 s, and Flash discovers `Flash Flash Apricot (2)`, a name-conflict copy of its own instance.
+
+### Related files
+- `core/discovery/src/jvmMain/kotlin/com/transfer/flash/core/discovery/jmdns/JmdnsTransport.kt`
+- `core/discovery/src/jvmTest/kotlin/com/transfer/flash/core/discovery/jmdns/JmdnsTransportTest.kt`
+- `app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt` (Android rename re-advertise)
+
+### Status
+OPEN until `DNAME-FLIP-01`.
+
+## ERROR-1136 — "This link was already used" for a fresh invite: the test Hub's delegation expired
+
+### Date
+2026-12-05
+
+### Area
+Hub enrolment (`server/.../auth`), test Hub on `myserver`
+
+### Symptoms
+The owner made a new invite for the V760 and the phone said "This link was already used. Ask your administrator for a new one."
+
+### Environment
+- Test Hub on `myserver`, build `0956d26d` (deployed 2026-11-26, JAR SHA-256 `f766f66d…`). It has not been updated since: 11 server or hub-protocol commits since then are not deployed (cross-department re-enrolment `93e6109f`, name change `ce007158`/`999d4f5e`, and others).
+- Phone V760 (`ZX89924000195`), debug build from this branch.
+
+### Error
+```text
+2026-12-05T13:10:26Z INFO  RelayFrameRouter - Closing session of 'adb2d87d-…': its certificate or the hub delegation expired
+2026-12-05T13:10:59Z WARN  RelayFrameRouter - Rejecting connection … (claimed 'adb2d87d-…'): ERR_EXPIRED - Device certificate chain verification failed: EXPIRED
+2026-12-05T20:00:45Z WARN  RelayFrameRouter - Rejecting connection … (claimed 'f2229c17-…'): ERR_EXPIRED - …
+```
+
+### Root cause
+1. **Operations:** the test Hub's delegation `#1` expired on 2026-12-05 at about 13:10 UTC. The 2026-11-26 handoff warned that it had 9 days left. Since then the Hub cannot sign a certificate for anyone, so every enrolment fails. Both enrolled desktops are also rejected by the relay with `ERR_EXPIRED`, because a device certificate never outlives its delegation.
+2. **Code (wrong sentence):** `EnrollmentService.enrollDevice` and `renew` return a plain `IllegalStateException("Server delegation certificate has expired")`. `AuthRoutes.refusalStatus` maps every `IllegalStateException` without "quota" in it to `409 ERR_CONFLICT`. The client maps `ERR_CONFLICT` to `INVITE_USED`. So a Hub that cannot sign makes every fresh link look used. The same path covers a delegation that is not active, revoked or badly signed, and the `check(validTo > nowMs)` in `signLeaf`.
+
+Not checked: whether the phone also hits `DEVICE_CONFLICT` (device id already ACTIVE with another key, also `409 ERR_CONFLICT` → "already used"). The Hub refuses on the delegation first, so that cannot be seen until the delegation is renewed.
+
+### Working fix (code)
+New `HubCannotIssueException` (still an `IllegalStateException`) is thrown for all seven delegation refusals and for `signLeaf`. `refusalStatus` maps it to `503 ERR_INTERNAL`. Existing clients already show `HUB_ERROR`: "The hub had a problem. Try again in a little while." The audit reason is `hub-cannot-issue`.
+
+### Remaining (operations, owner decision)
+- Issue a new delegation (higher serial) with the organisation root key and put it in `~/flash-hub/data/delegation.cert`. Then restart the Hub, deploy this branch's server, and re-enrol or renew the devices.
+- `/health/detail` already reports `delegationDaysRemaining` and the `delegation_expiring` alert. Nobody was watching the test Hub's alerts.
+
+### Verification
+- `E2eEnrollmentContractTest.aHubWhoseDelegationExpiredIsAHubProblemNotAUsedLink` failed before the fix (`HTTP 409 expected:<HUB_ERROR> but was:<INVITE_USED>`) and passes after it.
+- The enrolment, delegation, revocation and certificate-lifetime server suites pass, and so does the full `:server:test` (88 suites, 783 tests, 0 failures).
+- Nothing is deployed: the test Hub still runs `0956d26d` with the expired delegation.
+
+### Related files
+- `server/src/main/kotlin/com/transfer/flash/server/auth/EnrollmentService.kt`
+- `server/src/main/kotlin/com/transfer/flash/server/auth/AuthRoutes.kt`
+- `server/src/test/kotlin/com/transfer/flash/server/e2e/E2eEnrollmentContractTest.kt`
+- `docs/protocol.md` (enrolment refusal table)
+
+### Status
+OPEN until `HUBDLG-01`/`HUBDLG-02`. Code fixed (`15a1fb12`). On 2026-12-06 the test Hub was updated to `15a1fb12`, and its restart minted delegation `#2` (dev-embedded root, 29 days).
+
+## ERROR-1137 — A received APK could not be installed and non-media files could not be saved on Android
+
+### Date
+2026-12-07
+
+### Area
+Android chat attachments / package installer / storage
+
+### Symptoms
+The owner reported: "on mobile there is no way to save an unknown file which is not a video or image extension like i cant save or open an apk file".
+
+### Root cause
+1. **Save.** Received files are written to Flash's app-specific `FlashReceived/` folder. The phone's file manager cannot see that folder on Android 11+. The only save action was the media viewer's "Save", which reaches photos and videos only, so a document or an APK could never leave the app.
+2. **APK.** A tap on an APK sent it to the system installer with `ACTION_VIEW` and `application/vnd.android.package-archive` through the FileProvider. Since Android 8, the installer refuses a calling app that does not declare `android.permission.REQUEST_INSTALL_PACKAGES`, and the manifest did not declare it (https://developer.android.com/reference/android/Manifest.permission#REQUEST_INSTALL_PACKAGES).
+
+### Working fix
+- A long-press "Save to Downloads" item copies the file into `MediaStore.Downloads` (`Download/Flash`). It is offered when `flashSavableFile` returns a file. Android 7–9 gets the share sheet instead.
+- The manifest declares `REQUEST_INSTALL_PACKAGES`. The user still allows "Install unknown apps" for Flash once, and the installer prompts for it.
+
+### Verification
+- Unit tests and APK build passed.
+- Not device-verified: `FILESAVE-01`.
+
+### Related files
+- `app/src/main/AndroidManifest.xml`
+- `app/src/main/java/com/transfer/flash/MainActivity.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashFileTapAction.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashMessageContextMenu.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashConversationScreen.kt`
+
+### Status
+OPEN (fixed in code, awaiting `FILESAVE-01`)

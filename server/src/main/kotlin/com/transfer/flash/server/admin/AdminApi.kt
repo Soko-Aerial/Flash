@@ -21,12 +21,15 @@ import com.transfer.flash.server.directory.DirectoryActor
 import com.transfer.flash.server.directory.DirectoryConflictException
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.identity.BeginReplacementOutcome
+import com.transfer.flash.server.identity.DeviceNameService
 import com.transfer.flash.server.identity.DeviceRecord
 import com.transfer.flash.server.identity.DeviceReplacementRecord
 import com.transfer.flash.server.identity.DeviceStatus
 import com.transfer.flash.server.identity.IdentityStore
 import com.transfer.flash.server.identity.InviteRecord
 import com.transfer.flash.server.identity.InviteState
+import com.transfer.flash.server.identity.NameChangeOutcome
+import com.transfer.flash.server.identity.NameChangeSource
 import com.transfer.flash.server.observability.MailboxStats
 import com.transfer.flash.server.observability.RelayMetrics
 import io.ktor.http.HttpStatusCode
@@ -77,6 +80,7 @@ class AdminApiDeps(
     val files: com.transfer.flash.server.files.FileStore? = null,
     val router: com.transfer.flash.server.relay.RelayFrameRouter? = null,
     val groupJoinLinks: com.transfer.flash.server.directory.HubGroupJoinLinks? = null,
+    val deviceNames: DeviceNameService = DeviceNameService(identities, directory, audit),
 )
 
 internal const val ERR_STEP_UP = "ERR_STEP_UP"
@@ -410,6 +414,7 @@ internal fun DeviceRecord.toDto(online: Boolean, replacement: DeviceReplacementR
     deviceId, name, department, role, status.name, serial, enrolledAt, certExpiry, lastSeenAt, online, subjectPublicKey, inviteId,
     replacementState = replacement?.state?.name,
     replacementInviteId = replacement?.inviteId,
+    nameLocked = nameLockedByAdmin,
 )
 
 private fun Route.deviceRoutes(d: AdminApiDeps) {
@@ -465,29 +470,52 @@ private fun Route.deviceRoutes(d: AdminApiDeps) {
                 }
                 val changes = ArrayList<String>()
                 if (b.name != null) {
-                    require(b.name.isNotBlank() && b.name.length <= IdentityStore.MAX_NAME)
-                    d.identities.rename(id, b.name.trim())
-                    changes += "name"
+                    when (d.deviceNames.setName(id, b.name, actor = session.username, source = NameChangeSource.ADMIN)) {
+                        is NameChangeOutcome.Changed -> changes += "name"
+                        is NameChangeOutcome.Unchanged -> Unit
+                        is NameChangeOutcome.InvalidName ->
+                            return@guarded call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, "Device name cannot be blank.")
+                        is NameChangeOutcome.NotActive ->
+                            return@guarded call.respondError(HttpStatusCode.Forbidden, HubErrorCodes.ERR_FORBIDDEN, "Only active devices can be renamed.")
+                        is NameChangeOutcome.Locked ->
+                            return@guarded call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, MSG_CONFLICT)
+                    }
                 }
                 if (b.moveToDepartment) {
                     val previous = d.directory.getDepartmentMember(id)?.departmentId
                     val registryBefore = device.department.orEmpty()
+                    val targetDepartment = target.orEmpty()
                     d.identities.setDepartment(id, target)
-                    d.directory.getDepartmentMember(id)?.let { d.directory.registerMember(it.copy(departmentId = target.orEmpty())) }
-                    if (previous != null && previous != target.orEmpty()) {
-                        d.directory.removeFromAdmins(previous, id)
-                    }
-                    changes += "department=${target.orEmpty()}"
-                    if (registryBefore != target.orEmpty()) {
-                        // The principal now comes from the registry (DEV-01): drop the old scope everywhere it is cached
-                        // so the device's next handshake carries the new department. The device reconnects by itself.
-                        d.bearerTokens?.revokeDevice(id)
-                        d.router?.kick(id, "department_changed")
-                    }
+                    d.directory.getDepartmentMember(id)?.let { d.directory.registerMember(it.copy(departmentId = targetDepartment)) }
+                    changes += "department=$targetDepartment"
+                    // The principal now comes from the registry (DEV-01): drop old department scope and, when
+                    // the registry department changed, revoke cached bearers and kick the live relay session.
+                    com.transfer.flash.server.cleanupDepartmentTransition(
+                        deviceId = id,
+                        previousDepartment = previous,
+                        newDepartment = targetDepartment,
+                        directory = d.directory,
+                        bearerTokens = d.bearerTokens,
+                        router = d.router,
+                        kickReason = "department_changed",
+                        revokeSession = registryBefore != targetDepartment,
+                    )
                 }
-                d.audit.log(session.username, "device.update", "device=${device.deviceId} ${changes.joinToString(" ")}")
+                if (changes.isNotEmpty()) {
+                    d.audit.log(session.username, "device.update", "device=${device.deviceId} ${changes.joinToString(" ")}")
+                }
                 call.respondJson(d.identities.device(id)!!.toDto(d.directory.isOnline(id)))
             }
+        }
+
+        post("/{id}/unlock-name") {
+            val session = call.adminSession(d) ?: return@post
+            val scope = d.scopeOf(session)
+            val id = call.parameters["id"].orEmpty()
+            val device = d.identities.device(id) ?: return@post call.notFound()
+            if (scope !is ConsoleScope.Org && !scope.allows(device.department)) return@post call.notFound()
+            d.deviceNames.unlockName(id, session.username)
+            call.respondJson(d.identities.device(id)!!.toDto(d.directory.isOnline(id), d.identities.getDeviceReplacement(id)))
         }
 
         post("/{id}/revoke") {

@@ -8,6 +8,7 @@ import com.transfer.flash.core.common.result.runSuspendCatching
 import com.transfer.flash.core.common.time.SystemTimeSource
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite
 import com.transfer.flash.core.hubprotocol.rest.EnrollRequest
 import com.transfer.flash.core.hubprotocol.rest.EnrollResponse
@@ -87,7 +88,7 @@ public class EnterpriseEnrollmentClient(
             token = invite.token,
             deviceId = deviceId,
             subjectPublicKey = pubKeyBase64,
-            friendlyName = friendlyName.take(HubContract.MAX_NAME_LENGTH),
+            friendlyName = HubNames.clean(friendlyName) ?: friendlyName.take(HubContract.MAX_NAME_LENGTH),
             proof = HubClientAuth.signEnrollProof(crypto, invite.token, deviceId, pubKeyBase64, pinned),
         )
 

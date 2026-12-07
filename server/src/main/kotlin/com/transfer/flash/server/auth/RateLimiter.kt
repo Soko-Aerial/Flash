@@ -129,9 +129,11 @@ class HubRateLimits(
     val fileRead: TokenBucketLimiter = TokenBucketLimiter(240, 40.0, clock = clock),
     /** Per authenticated device on `POST /api/v1/groups/join-links*`: burst 20, then 1 every 3 s. */
     val joinLinks: TokenBucketLimiter = TokenBucketLimiter(20, 1.0 / 3.0, clock = clock),
+    /** Per authenticated device on `PUT /api/v1/device/name`: burst 10, then 10 per minute. */
+    val deviceName: TokenBucketLimiter = TokenBucketLimiter(10, 10.0 / 60.0, clock = clock),
 ) {
     fun sweepAll() {
-        auth.sweep(); verify.sweep(); verifyIp.sweep(); enroll.sweep(); adminLogin.sweep(); principal.sweep(); unauthenticated.sweep(); sealingKey.sweep(); directorySync.sweep(); directoryPeople.sweep(); announcementPost.sweep(); announcementRead.sweep(); fileWrite.sweep(); fileRead.sweep(); joinLinks.sweep()
+        auth.sweep(); verify.sweep(); verifyIp.sweep(); enroll.sweep(); adminLogin.sweep(); principal.sweep(); unauthenticated.sweep(); sealingKey.sweep(); directorySync.sweep(); directoryPeople.sweep(); announcementPost.sweep(); announcementRead.sweep(); fileWrite.sweep(); fileRead.sweep(); joinLinks.sweep(); deviceName.sweep()
     }
 
     companion object {
@@ -154,6 +156,7 @@ class HubRateLimits(
                 fileWrite = big(),
                 fileRead = big(),
                 joinLinks = big(),
+                deviceName = big(),
             )
         }
     }

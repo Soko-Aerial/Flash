@@ -1,5 +1,29 @@
 # Android Platform Notes
 
+## 2026-12-05 — Fully drawn startup and frame benchmarking
+
+`ReportDrawnWhen` is available from Activity Compose 1.7.0. Flash’s Android shell uses it to report a successful startup once the engine is ready and the launch animation gate is settled. Android 12/API 31 and later expose `frameOverrunMs` alongside CPU frame duration. Use the non-debuggable, profileable benchmark variant for those measurements. Android 14/API 34 and later preserve app data when Macrobenchmark resets compilation state. [Activity API](https://developer.android.com/reference/kotlin/androidx/activity/compose/ReportDrawnWhen.composable) · [Macrobenchmark metrics](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics) · [Macrobenchmark setup](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview)
+
+## 2026-11-30 — Media3 voice playback state and audio focus
+
+Media3 exposes playback state, play intent, suppression reason, and playback errors separately. A `Player.Listener` can read them together in `onEvents`. `onPlayerError` arrives before the transition to `STATE_IDLE`. Flash uses the explicit ended state for completion and retains its playback claim during transient focus suppression. The voice player uses speech content attributes so audio focus treats the note as spoken content. On apps targeting API 35 or higher, Android 15 and later require the top-app or foreground-service state to obtain audio focus. The voice cards are driven from the visible conversation or shared media sheet. [Media3 player events](https://developer.android.com/media/media3/exoplayer/listening-to-player-events) · [Android audio focus](https://developer.android.com/media/optimize/audio-focus)
+
+## 2026-11-30 — Updating direct replies and moving conversation shortcuts
+
+Direct replies are available from API 24. Android ends the inline reply UI when the app updates the same notification ID and tag. The posting app can retrieve its active notifications from API 23, including their original IDs and tags. Flash can use that record after a process restart to keep the current actions and transcript during a silent reply refresh. [Android direct reply guide](https://developer.android.com/develop/ui/compose/notifications/create-notification#add-a-direct-reply-action) · [Active notification API](https://developer.android.com/reference/android/app/NotificationManager#getActiveNotifications())
+
+Removing a dynamic shortcut can leave a long-lived shortcut cached by Android. The compat API can query dynamic and cached shortcuts and remove long-lived IDs on supported releases. The Android launcher service can remove a dynamic shortcut when its activity stops qualifying as a launcher activity, so Flash snapshots the current shortcuts before disabling the old launcher alias. [ShortcutManagerCompat reference](https://developer.android.com/reference/androidx/core/content/pm/ShortcutManagerCompat) · [Android shortcut package implementation](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/pm/ShortcutPackage.java)
+
+## 2026-11-30 — Positional reads from Android document providers
+
+On Flash's supported API 24+ range, `ContentResolver.openFileDescriptor(uri, "r")` accepts
+`content:` and `file:` URIs. Read providers can return pipes or sockets, and a provider returning
+a file subsection can reject a raw descriptor request. `ParcelFileDescriptor.getStatSize()`
+returns `-1` for non-files. Flash uses its linear source in these cases and checks an invalid
+negative offset before it asks the resolver to open a descriptor. Host coverage uses a file URI
+and a real `FileChannel` with Robolectric API 34. Device provider coverage remains in P1W2-SEEK-01/02.
+[ContentResolver reference](https://developer.android.com/reference/android/content/ContentResolver#openFileDescriptor(android.net.Uri,%20java.lang.String)) · [ParcelFileDescriptor reference](https://developer.android.com/reference/android/os/ParcelFileDescriptor#getStatSize())
+
 ## 2026-11-23 — LAN and foreground-service requirements for SDK hosts
 
 The Flash 2.3.2 APK targets API 36. Starting on Android 17 (API 37), consumer apps targeting API 37

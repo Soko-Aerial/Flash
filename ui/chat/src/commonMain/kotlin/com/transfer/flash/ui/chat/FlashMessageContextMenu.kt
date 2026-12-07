@@ -45,10 +45,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -99,6 +102,11 @@ fun FlashMessageFocusOverlay(
     onMessageInfo: (() -> Unit)? = null,
     onPin: (() -> Unit)? = null,
     isPinned: Boolean = false,
+    onCopyLink: (() -> Unit)? = null,
+    /** T8: reports each quick emoji's window bounds, for the reaction flight. */
+    onEmojiBounds: ((String, Rect) -> Unit)? = null,
+    /** Copies the message's received file to the device's Downloads. The host passes it only for a file it can save. */
+    onSaveFile: (() -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
 
@@ -168,6 +176,7 @@ fun FlashMessageFocusOverlay(
                         }
                     },
                     modifier = Modifier.padding(bottom = FlashSpacing.space8),
+                    onEmojiBounds = onEmojiBounds,
                 )
 
                 // Elevated Focus Bubble Mirror (capped height + internal scroll for long messages)
@@ -224,6 +233,18 @@ fun FlashMessageFocusOverlay(
                         }
                     },
                     isPinned = isPinned,
+                    onCopyLink = onCopyLink?.let { copyLink ->
+                        {
+                            copyLink()
+                            onDismiss()
+                        }
+                    },
+                    onSaveFile = onSaveFile?.let { save ->
+                        {
+                            save()
+                            onDismiss()
+                        }
+                    },
                 )
             }
         }
@@ -242,6 +263,8 @@ fun FlashQuickReactionsBar(
     onReactionSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpenEmojiPicker: () -> Unit = {},
+    /** T8: reports each emoji's window bounds so the picker can launch a flight. */
+    onEmojiBounds: ((String, Rect) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
@@ -297,6 +320,15 @@ fun FlashQuickReactionsBar(
                         scaleY = scale * pressScale
                         this.alpha = alpha
                     }
+                    .then(
+                        if (onEmojiBounds != null) {
+                            Modifier.onGloballyPositioned { coordinates ->
+                                onEmojiBounds.invoke(emoji, coordinates.boundsInWindow())
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clip(CircleShape)
                     .clickable(
                         interactionSource = interactionSource,
@@ -440,6 +472,8 @@ fun FlashContextMenuCard(
     onMessageInfo: (() -> Unit)? = null,
     onPin: (() -> Unit)? = null,
     isPinned: Boolean = false,
+    onCopyLink: (() -> Unit)? = null,
+    onSaveFile: (() -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val hasCopyableText = message.text.isNotBlank()
@@ -464,11 +498,25 @@ fun FlashContextMenuCard(
                 onClick = onCopy,
             )
         }
+        if (onCopyLink != null) {
+            FlashContextMenuItem(
+                icon = FlashIcons.Copy,
+                label = "Copy link",
+                onClick = onCopyLink,
+            )
+        }
         FlashContextMenuItem(
             icon = FlashIcons.Forward,
             label = "Forward",
             onClick = onForward,
         )
+        if (onSaveFile != null) {
+            FlashContextMenuItem(
+                icon = FlashIcons.Download,
+                label = SAVE_FILE_LABEL,
+                onClick = onSaveFile,
+            )
+        }
         if (onPin != null) {
             FlashContextMenuItem(
                 icon = FlashIcons.Pin,
@@ -518,6 +566,9 @@ fun FlashContextMenuCard(
     }
 }
 
+/** The menu item that copies a received file out of Flash's private folder. */
+internal const val SAVE_FILE_LABEL: String = "Save to Downloads"
+
 /** Pure action visibility used by common tests and the context menu. */
 internal fun messageActionLabels(
     isMine: Boolean,
@@ -525,10 +576,14 @@ internal fun messageActionLabels(
     canPin: Boolean = false,
     canStopRadioRetry: Boolean = false,
     hasText: Boolean = true,
+    hasLink: Boolean = false,
+    canSaveFile: Boolean = false,
 ): List<String> = buildList {
     add("Reply")
     if (hasText) add("Copy Text")
+    if (hasLink) add("Copy link")
     add("Forward")
+    if (canSaveFile) add(SAVE_FILE_LABEL)
     if (canPin) add("Pin")
     add("Select Multiple")
     if (hasMessageInfo) add(FlashMessageInfoMath.MENU_LABEL)

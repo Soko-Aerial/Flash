@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,7 +44,8 @@ import com.transfer.flash.ui.theme.FlashTheme
  *
  * Mirrors `design/chat-web/src/flash/Wallpaper.tsx`:
  * - a live preview with a day chip and two bubbles,
- * - the five presets plus **Yours** (a flat colour of the user's own),
+ * - the presets (flat, patterned, and the two Task 7d gradient washes) plus **Yours**, a flat
+ *   colour of the user's own,
  * - the six named colours,
  * - an `Applied · <name>` line with **Undo** back to the value the sheet opened with, and Done.
  *
@@ -57,12 +60,27 @@ public fun FlashChatAppearanceSheet(
     onDismiss: () -> Unit,
     custom: String = FlashChatWallpaper.DefaultCustomColour,
     onCustom: (String) -> Unit = {},
+    /**
+     * Task 7b: the conversation this sheet was opened from, or null for a preview / a host with no
+     * per-conversation storage. Only used to key what the sheet opened with, so Undo reverts the
+     * accent as well.
+     */
+    conversationId: String? = null,
+    /** Task 7b: the accent currently stored for [conversationId]; null means "Default". */
+    accent: Color? = null,
+    /**
+     * Task 7b: called with the chosen chip, or null for Default. Null (the default) HIDES the
+     * conversation-colour section entirely, so previews and hosts that do not persist accents are
+     * unchanged.
+     */
+    onAccent: ((Color?) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     // What the sheet found when it opened, so Undo is a real revert rather than a second guess.
     val openedWallpaper = remember { wallpaper }
     val openedCustom = remember { custom }
+    val openedAccent = remember(conversationId) { accent }
 
     FlashSheetHost(
         onDismiss = onDismiss,
@@ -179,6 +197,12 @@ public fun FlashChatAppearanceSheet(
                             onSelect = { onSelect(FlashChatWallpaper.Custom) },
                             modifier = Modifier.weight(1f),
                         )
+                        // Task 7d added two presets, so the last row (and the Yours tile with it) can
+                        // be short. Fill the remaining slots so a short row keeps the same tile width
+                        // as a full one instead of stretching.
+                        repeat((3 - row.size - 1).coerceAtLeast(0)) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -249,6 +273,52 @@ public fun FlashChatAppearanceSheet(
                 modifier = Modifier.padding(top = FlashSpacing.space16),
             )
 
+            // Task 7b: per-conversation accent. Absent entirely without a host callback, so a
+            // preview (and any host that does not persist accents) renders exactly as before.
+            val accentPicker = onAccent
+            if (accentPicker != null) {
+                FlashText(
+                    text = "Conversation colour",
+                    style = typography.metadataEmphasis,
+                    color = colors.textTertiary,
+                    modifier = Modifier.padding(top = FlashSpacing.space20, bottom = FlashSpacing.space8),
+                )
+                val selectedAccent = accent?.copy(alpha = 1f)
+                val accentOptions = remember {
+                    listOf<Pair<String, Color?>>("Default" to null) +
+                        FlashConversationAccentMath.pickerColours.mapIndexed { index, colour ->
+                            ConversationAccentNames.getOrElse(index) { "Colour ${index + 1}" } to colour
+                        }
+                }
+                accentOptions.chunked(3).forEachIndexed { index, row ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (index == 0) 0.dp else FlashSpacing.space4),
+                        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space4),
+                    ) {
+                        row.forEach { (label, colour) ->
+                            val tint = colour?.copy(alpha = 1f)
+                            AccentChip(
+                                label = label,
+                                // Default shows the colour it means: the theme's own sender name.
+                                swatch = tint ?: colors.chatTextUsername,
+                                selected = if (colour == null) selectedAccent == null else tint == selectedAccent,
+                                onClick = { accentPicker?.invoke(colour) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+                FlashText(
+                    text = "Tints this chat's title, group sender names and quoted-reply bar. Colours are checked for contrast against the default chat background, in light and dark.",
+                    style = typography.metadataDefault,
+                    color = colors.textTertiary,
+                    modifier = Modifier.padding(top = FlashSpacing.space8),
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -266,12 +336,14 @@ public fun FlashChatAppearanceSheet(
                 FlashText(
                     text = "Undo",
                     style = typography.metadataEmphasis,
-                    color = colors.accentPrimary,
+                    color = colors.textLink,
                     modifier = Modifier
                         .clip(RoundedCornerShape(FlashShapes.radius8))
                         .clickable {
                             onSelect(openedWallpaper)
                             onCustom(openedCustom)
+                            // Task 7b: Undo reverts the whole sheet, accent included.
+                            accentPicker?.invoke(openedAccent)
                         }
                         .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4),
                 )
@@ -352,6 +424,61 @@ private fun PresetTile(
         }
     }
 }
+
+/**
+ * Task 7b: one conversation-colour chip — a 22 dp swatch plus its name, with the same swatch recipe
+ * the wallpaper colours use and a 48 dp minimum touch target.
+ */
+@Composable
+private fun AccentChip(
+    label: String,
+    swatch: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FlashTheme.colors
+    val typography = FlashTheme.typography
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(FlashShapes.radius12))
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(horizontal = FlashSpacing.space4, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(swatch)
+                .border(
+                    width = if (selected) 2.dp else FlashDimensions.borderHairline,
+                    color = if (selected) colors.accentPrimary else colors.borderSubtle,
+                    shape = CircleShape,
+                ),
+        )
+        FlashText(
+            text = label,
+            style = typography.metadataDefault,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Task 7b: the names beside [FlashConversationAccentMath.pickerColours], in list order. Kept beside
+ * the sheet because they are presentation; a new picker colour without a name falls back to
+ * "Colour N" rather than reusing a stale label.
+ */
+private val ConversationAccentNames: List<String> = listOf("Teal", "Cyan", "Violet", "Amber", "Green")
 
 @Composable
 private fun PreviewBubble(

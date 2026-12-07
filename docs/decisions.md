@@ -8827,3 +8827,560 @@ admins. Repeating the cleanup after restart does not advance the version again.
 The Android SDK supplies the same revocation-cache readiness gate as both apps. The linked
 group receive path can retry while the cache loads instead of acknowledging a transient
 trust refusal. Device checks are HUBREADY-04 and REL22-02.
+
+## ADR-368 — Resume seeks to the first missing chunk instead of skipping the prefix
+
+2026-11-30. ADR-252 introduced `SeekableChunkSource` but no production host implemented it, so every resume read and discarded the confirmed prefix. `FileSourceOpener` now has a defaulted, nullable `openAt(uri, offset)`; a null answer means "cannot seek" and keeps the linear fallback. Android opens a `content://`/`file://` descriptor and reads through `FileChannel` at explicit positions, answering null for pipes and sub-section providers; desktop opens an okio `FileHandle` at the offset and closes both the stream and the handle (okio 3.4.0 releases the fd only when both are closed).
+
+`ChunkStream.skipTo` has three explicit modes: read-and-hash when the stream opened at chunk 0 (the whole-file digest guard is live), reposition when the stream opened past 0 and a seek is available, and the linear read-and-discard fallback. That also fixes a non-contiguous resume whose first pending chunk was 0, which used to skip holes without hashing and fail the whole-file cross-check. The honest limit remains: a send without a caller-supplied digest still runs `hashOnly` over the whole file, so the saving is in the chunking pass only. Device checks: `P1W2-SEEK-01`.
+
+**F1 audit follow-up (ERROR-1057).** An all-confirmed `SendPipeline` resume sends `FILE_START` and returns the exact confirmed byte count without opening the chunk stream. Partial resumes group adjacent confirmed chunks into one skip. If the stream started at zero, a confirmed tail is still read and checked against the whole-file digest. A positional resume can leave an already confirmed tail untouched. Offset validation and initial skip cleanup apply to the shared stream, with matching EOF bounds in the Android and Desktop adapters. Device check `P1W2-SEEK-02` covers the new edge cases.
+
+## ADR-369 — Conversation notifications keep a process-local transcript and follow the enabled launcher alias
+
+2026-11-30. Chat notifications are `NotificationCompat.MessagingStyle` with a `Person` per sender, a group conversation title for groups, a bounded process-local transcript (eight conversations, ten entries), and an explicit mutable `RemoteInput` reply `PendingIntent` on API 31+ that routes into `FlashChatRepository.sendTextTo`. The reply is persisted first, the notification is updated rather than cancelled (messaging guidance), and the background service is promoted for delivery. Join requests and refused group offers stay plain notices because they share the conversation slot and have nothing to reply to.
+
+Dynamic conversation shortcuts are long-lived, carry `Person` and `LocusId`, follow the currently enabled launcher `<activity-alias>` (five aliases exist), and are re-published after an icon switch. The budget leaves room for the three static shortcuts. The transcript is deliberately not restored after process death; the system keeps the posted notification. Device checks: `P1W2-NOTIF-01..03`.
+
+**F2 audit follow-up (ERROR-1058).** Inline reply now calls `sendTextToPersisted`. It waits for the existing conversation, message, and outbox transaction to resolve before refreshing the notification. Delivery continues through the repository's outbox after commit. The receiver can time out while a shared engine startup completes on its own. A refused, empty, unavailable, or timed-out reply silently updates the matching active notification while preserving its transcript and Reply action. A successful reply adds one line and uses the live descriptor when available. The previous shortcut label survives a cold reply with no resolved title. Dynamic eviction respects the launcher's budget and preserves Android's long-lived cache. Delete, leave, peer revocation, and successful credential removal clear the corresponding notification and long-lived state. Icon changes snapshot existing dynamic shortcuts before disabling the old alias and republish to the new one. Device checks `P1W2-NOTIF-04..06` cover the follow-up.
+
+## ADR-370 — Android voice notes play through Media3, and "ended" is decided by duration
+
+2026-11-30. `android.media.MediaPlayer` was replaced by a lazily built ExoPlayer: asynchronous preparation, media `AudioAttributes` with `handleAudioFocus = true`, becoming-noisy handling, `PlaybackParameters` for 1x/1.5x/2x, and restart-at-zero for a finished clip. Because focus loss now pauses mid-note, the voice bubble and the shared-content sheet decide "ended" from the known duration instead of `!isPlaying`; the old rule snapped the bubble to full during a call and dropped its playback claim while the note later resumed. An unknown duration keeps the old rule so the progress loop can terminate. Device checks: `P1W2-VOICE-01`.
+
+**F3 audit follow-up (ERROR-1059).** The voice card and shared audio row use the platform player's explicit playback state. Ended releases the playback claim and enables replay at zero even when stored duration differs from the decoded file. Paused and Failed release the claim at the current position. Buffering and transient suppression keep the claim while the player can resume. The Android implementation handles Media3 listener events, preserves a seek requested before the first play, normalizes file and content schemes, and configures speech audio attributes. P1W2-VOICE-03 covers installed Android behavior.
+
+## ADR-371 — A direct video receive can play before Downloaded, from the verified prefix only
+
+2026-11-30. The receive destination is pre-allocated at final size and zero-filled, so `File.length()` says nothing. `RealFlashTransferRepository.receiveAvailability` walks the verified-chunk bitfield under its existing lock and exposes the hole-free prefix; a pure `FlashProgressiveReader` waits in bounded slices for more; a Media3 `DataSource` serves that prefix and throws a plain `IOException` for "not yet" so the default retry policy applies. `Mp4BoxIndex` refuses a `moov`-after-`mdat` file instead of streaming zeros. The host opens one `RandomAccessFile` per in-progress transfer and closes it with the viewer; the fd survives the completion move.
+
+Scope is deliberately narrow: MP4-family direct 1:1 receives only. Swarm and hub rows expose no partial path, `moov`-last files fall back to Download-Only, and audio stays on the ordinary player. No wire or integrity change. Device checks: `P1W2-STREAM-01`.
+
+**Amendment 2026-11-30 (F4).** Six audit defects were fixed without changing the model:
+
+1. A card whose transfer is still `Transferring` opens the viewer **only** after the host returns a non-null source (probed on `Dispatchers.IO`); otherwise it stays Download-Only. Save, Share, Forward and "Open in system player" are suppressed while a progressive source is active, and the poster decode (`MediaMetadataRetriever`) is skipped on the partial path. `Paused` is streamable for an already-open viewer but a tap resumes (`shouldStream` vs `shouldStreamOnTap`).
+2. A zero-length read returns `0`, per Media3's `DataReader` contract.
+3. A stopped transfer throws `FlashProgressiveTerminal` (mapped to the one non-retryable `DataSourceException` reason, `POSITION_OUT_OF_RANGE`); a missing row is terminal; `everComplete` latches **only** from the row reaching `Completed`, so a whole-file hash mismatch aborts playback instead of serving discarded bytes.
+4. A seek past the verified prefix is recovered by seeking back 64 KiB and preparing again (bounded, only while the frontier advances); the scrubber stays visible for a progressive page, and dragging it clears the error and retries. An interrupted loader restores the interrupt flag and aborts non-retryably instead of becoming a retryable `IOException`.
+5. Paths are percent-decoded before comparison; the viewer acquires the source by media/transfer id (rotation after completion finds the published file via `playableUri`); the file open and box probe run off the main thread; the handle is reference counted across the tap probe and the viewer; `Mp4BoxIndex.fill` loops on short reads.
+6. Source-grep coverage was replaced by behavioural tests for the reader, the DataSource (Robolectric), the MP4 walk, the host media (Robolectric), the tap policy and the viewer playback state.
+
+## ADR-372 — Desktop voice playback streams PCM and time-stretches incrementally
+
+2026-11-30. The desktop player no longer decodes a whole note into RAM (up to 32 MB) or rebuilds a `Clip` on every speed change. One daemon thread reads bounded PCM blocks (JDK SPI or JCodec AAC one packet at a time), an incremental WSOLA stretcher consumes them with fixed history, and hops are written to a `SourceDataLine`. Pause, seek and speed changes are applied in the loop; memory is fixed rather than proportional to the file, and a missing mixer degrades to silence. Opus was deliberately not added: neither Concentus nor a JNI libopus binding is in `gradle/verification-metadata.xml`, so `.m4a`/`.wav` stay the supported formats and a future decision must add and verify a decoder. Device checks: `P1W2-VOICE-02`.
+
+**F3 audit follow-up (ERROR-1059).** The playback worker owns decoder and mixer operations. Public commands snapshot state under a short lock, and a newer seek invalidates queued output from the older position. Short mixer writes leave output queued for subsequent iterations. EOF emits the remaining WSOLA tail and waits for mixer progress without a blocking drain. Resume can finish a retained mixer tail, and a later Play can retry a failed mixer open. JCodec seeks by AAC packet and decodes forward to the requested sample frame. The JVM regression fixture is a synthetic chirp encoded once using Windows Media Foundation. P1W2-VOICE-04 covers installed Desktop playback.
+
+## ADR-373 — ICE pre-gathering is tiered and the relay-only switch refuses instead of leaking
+
+2026-11-30. `CallIcePolicy` pre-gathers 0 candidate sets on LOW/ULTRA_LOW tiers and on direct routes (host candidates are immediate) and 2 on a relay route, capped at 4; the pool is latched per `PeerConnection` because JSEP forbids changing it after `setLocalDescription`, and every refreshed configuration re-applies the latched value so a TURN credential renewal still lands. `CallRouteCapabilities.userRelayOnly` forces `IceTransportPolicy.Relay` only when a `turn:`/`turns:` server exists; without one the resolution is `NO_COMPATIBLE_ROUTE` and the call is refused rather than silently going direct. The discovered-on-LAN rescue is disabled under force-relay, the call button is hidden when a forced call cannot work, and a direct LAN call reads only the cached hub ICE config so an unreachable hub cannot stall it on network I/O. Desktop cannot honour the pool size (webrtc-java 0.19 has no field). A mid-call toggle change applies to the next call. Device checks: `P1W2-CALLICE-01..03`.
+
+**Amendment 2026-11-30 (F5).** Four audit defects were fixed:
+
+1. `CallRouteCapabilities.evaluateOffLanEligibility` now refuses under `userRelayOnly` when no `turn:`/`turns:` server exists, before any hub question, so an off-LAN signal cannot leave the device through a STUN-only candidate. `resolveCallIce(userRelayOnly = true)` additionally requires the hub and peer to be able to carry the relayed path when the peer is not on the LAN (disconnected hub, no off-LAN support, unenrolled peer → `Unavailable`, not `Ready`).
+2. `startGroupCall`/`joinGroupCall` resolve every member's ICE through `resolveGroupIce` **before** a `FlashGroupCallSession` exists: no microphone, no camera and no `GroupInvite`/`GroupJoin` when no member has a usable route. Members whose route failed are named on the caller's tile (`No usable call route`), and the resolved configuration is reused per leg instead of being re-resolved.
+3. The candidate pool is derived from whether the resolved `iceServers` contain TURN, not from `iceTransportPolicy != Relay`: a normal off-LAN `DIRECT_PREFERRED_RELAY_FALLBACK` call with TURN now pre-gathers (2, or 4 for a group with two or more legs — `groupLegs` is wired). A STUN-only route still gathers nothing. Desktop's `webrtc-java` 0.19 has no pool field, so the value is Android-only.
+4. The call button is hidden under `callsRelayOnly` without TURN for every chat kind (LAN, offline paired, colleague, group) on both hosts, via `directCallActionsVisible`/`groupCallActionsVisible`. Desktop's conversation pane now collects the setting and the hub ICE config and includes both in its `remember` keys, so toggling Settings updates the header immediately. Refusals use `FlashCallRefusalText` (the relay-only sentence wins), and a refused Desktop group join now shows a snackbar instead of nothing.
+
+Device checks: `P1W2-CALLICE-04..05`.
+
+## ADR-374 — `.flashtheme` is JSON validated through the existing accent clamp
+
+2026-11-30. A theme preset is a JSON document (`format: flashtheme`, `version: 1`, name, light/dark accent pairs) decoded by a strict non-throwing codec: exact version, required variants and `accent`, `#RRGGBB` only, bounded name with control/bidi/zero-width rejection, 4 KiB cap, unknown keys ignored. Applying a preset funnels the seed through `FlashColors.withAccent`, so only the accent roles move and text/link/fill stay AA; surfaces, bubbles and text remain Flash-owned (ADR-005). The `kotlinx-serialization-json` runtime was added to `:ui:theme` commonMain; it is already declared and verified, used through `JsonElement` with no compiler plugin.
+
+A preset disables the OS dynamic-accent override for as long as it is selected, so the picker, the clamp notice and Export describe what is actually on screen. An imported name that collides with a built-in is refused. Device checks: `P1W2-THEME-01..03`.
+
+**Amendment 2026-11-30 (F6).** Six defects were fixed:
+
+1. `FlashColors.withAccent` now clamps `accentPrimary` and `accentSecondary` to the 3:1 WCAG non-text minimum against every theme surface (text keeps the 4.5:1 `textLink`), and `clampReport` reports both raw-accent pairs with their ratios. Importing `#FFFFFF` in the light theme or `#000000` in the dark one can no longer make an icon, indicator or chip label disappear. `ThemePresetChip`'s selected label uses `textLink`.
+2. The imported document is persisted in its own slot (`theme_preset_imported`, same token on both hosts) and the chip list is built from it, so switching to Default/Pulse/Amber/Teal no longer erases the user's theme. Selecting the imported chip applies that document rather than whatever is active.
+3. Import has a real picker: SAF `OpenDocument` on Android (bounded to `MAX_BYTES` and read on `Dispatchers.IO`) and `JFileChooser.showOpenDialog` on Desktop (size-checked, read on `Dispatchers.IO`). Desktop export writes on `Dispatchers.IO` instead of the AWT UI thread. Paste remains available.
+4. `isValidName` rejects blank and untrimmed names, `CharCategory.FORMAT`, `LINE_SEPARATOR` and `PARAGRAPH_SEPARATOR`; `FlashThemePresetNames.isReserved` blocks "Default" and every built-in case-insensitively on both hosts.
+5. `FlashThemePresetMath.apply` is `remember`ed on `(preset, dark)` at all three theme scopes.
+6. See ADR-375's amendment for the per-chat accent write.
+
+Device checks: `P1W2-THEME-04..05`.
+
+## ADR-375 — Per-conversation accents are UI-side seeds, never stored colours
+
+2026-11-30. A conversation accent is a seed stored as a validated `id=#RRGGBB` map in the host preference store (no Room). The chat layer resolves it through `FlashColors.withAccent` once per conversation and tints only the chat title, the group sender name and the incoming quoted-reply bar; body text, timestamps, errors and outgoing bubbles keep their meaning. The write is read-modify-write against the store's current document so one pane cannot drop another chat's choice. Device checks: `P1W2-ACCENT-01..02`.
+
+**Amendment 2026-11-30 (F6).** The Android write is now a single atomic `dataStore.edit` through `FlashSettingsDataStore.updateChatAccents { }`, closing the read-then-write window two chats could interleave. Both hosts `remember` the decoded accent on `(document, conversationId)` and the callback on `(conversationId, store/engine)`, so the whole map is no longer decoded and the lambda no longer recreated on every recomposition. At `MAX_ENTRIES` the codec evicts an older key instead of letting the sort-then-truncate drop the selection the user just made. Device checks: `P1W2-ACCENT-03`.
+
+## ADR-376 — Chat folders are a UI-side filter over a validated id list
+
+2026-11-30. Built-in All/Unread/Direct/Groups are implicit; custom folders store a name and included conversation ids as an escaped, capped, validated string in the host preference store (no Room, no repository change). Filtering happens after the archive swap and before search, and body/file search hits are intersected with the active folder so a folder search cannot show or deep-link to an excluded chat. Muted chats remain in Unread. Reorder is up/down in a management sheet, not drag: it is fully testable and avoids pointer-input risk on a hot screen. Device checks: `P1W2-FOLDER-01..02`.
+
+**Amendment 2026-11-30 (F7).** Eight defects were fixed:
+
+1. The archive is never filtered by a folder (`effectiveFolder = if (viewingArchived) null else selectedFolder`) and the "Archived" row is hidden while a folder is active, so opening the archive no longer shows an empty, doubly-filtered list.
+2. A selected folder that no longer exists resets the stored selection (`LaunchedEffect` on the resolved folder) instead of keeping an id that a later folder could reuse.
+3. The management sheet can Rename a folder (same name field and `isValidName`, plus a case-insensitive duplicate check) and toggle "Show in bar", which the model already stored but no UI wrote.
+4. Folder writes are serialized (an Android `Mutex`; Desktop's `updateSettings` is already ordered) and the sheet ignores the host echo of its own commit, so a stale earlier emission cannot rewrite a newer draft.
+5. `visibleSearchResults` is keyed on the effective folder, so a folder search cannot keep an All-scoped result set.
+6. The chooser offers the inbox only (folders are inbox-only) and the row count counts chats that actually exist, so an archived id cannot inflate it.
+7. The stored cap is 64 KiB (it was 8 KiB, which twenty folders of two hundred chats could exceed) and `encodeOrNull` refuses an oversized document; the hosts show a message instead of silently dropping folders.
+8. The bar hides during multi-select, the empty state's "Choose chats" opens that folder's chooser directly, `FlashChatFolder` is `@Immutable`, and `unreadCount` is one allocation-free pass per chip.
+
+Device checks: `P1W2-FOLDER-03..04`.
+
+## ADR-377 — Gradient wallpapers and the outgoing bubble wash are opt-in and gated
+
+2026-11-30. Presets may declare four stops per theme plus a pattern; the ground stays the first stop (Scaffold/overscroll contract), Custom keeps its exact lerp, and ultraLowUi keeps the flat ground. An eligible outgoing bubble (mine, HIGH tier: not minimalChrome, not ultraLowUi) may carry a subtle viewport-anchored vertical wash derived from the outgoing fill and the accent; the fraction is read only inside a draw cache, the outline is cached per size, the selection tint remains a layer on top, and the accent mix is capped so message and timestamp text keep their contrast. This extends the ADR-355 conversation language rather than replacing it. Device checks: `P1W2-WALL-01`, `P1W2-BUBGRAD-01`.
+
+**Amendment 2026-11-30 (F7).** The bubble wash is now a `Brush.verticalGradient` (the diagonal `linearGradient` read as a stripe that shifted as the list scrolled), and `Modifier.flashChatWallpaper` uses `drawWithCache`, so the gradient Brush and the dot grid are built once per viewport size instead of on every frame. The pattern layer is split out (`drawChatWallpaperPattern`) so the cached modifier can reuse a prebuilt brush and dot list. Device checks: `P1W2-WALL-02`, `P1W2-BUBGRAD-02`.
+
+## ADR-378 — Album rows are keyed by a message id and attribute to the newest photo
+
+2026-11-30. Consecutive same-sender photos within sixty seconds, with no caption, reply, file, voice note, call event, radio note, day separator, failed or pending status, fold into one row of at most four. The row key is the first member's message id so DT-05 anchors, paging and jump-to-message keep resolving to the row that holds the target; paging and anchor restore count rows. `FlashMessageUi.sentAtMs` is a trailing defaulted field copied from the entity (no wire/Room change); zero means unknown and never folds. One reaction dock and the timestamp attribute to the newest member (the representative), because aggregation has no message id to act on; the sender header comes from the first member. The viewer opens with every member. Device checks: `P1W2-ALBUM-01..03`.
+
+**Amendment 2026-11-30 (F7).** Seven defects were fixed:
+
+1. Selection mode toggles the whole album in **one** state update (`onSetAlbumSelected(ids, selected)`) instead of calling the per-message toggle once per member; "Select multiple" from an album's focus overlay selects every member, resolved from the live rows.
+2. A photo that starts a calendar day can start an album: `isAlbumEligible` no longer rejects `daySeparator`, while `canJoin` still refuses a later member that starts a new day, so the row carries the separator and the day label renders above a mosaic.
+3. Reactions from every member are merged into the one dock (count, self flag and reactors combined); toggling or opening details targets the member that actually carries the emoji, not always the representative.
+4. The album has the bubble's Desktop secondary-press (right-click) handler.
+5. The album receives `isHighlighted` and renders the same 0.24f tint and 1.5 dp border as a bubble, including `stateDescription = "Selected"`.
+6. `FlashImageGrid` reports the long-pressed tile index, so Reply/Pin/Message Info act on the pressed photo.
+7. `FlashMessageUi.senderId` is projected from the entity and `canJoin` compares it when both sides carry one, so two people with the same display name never fold. An outgoing album renders `FlashDeliveryStatusIcon` beside its timestamp, and the row takes `viewportAnchor`/`layoutIndex` for the outgoing wash.
+
+Device checks: `P1W2-ALBUM-04..05`.
+
+## ADR-379 - Viewer and motion polish is measured geometry in a bounded overlay
+
+2026-11-30. Three flourishes share one rule: geometry is measured from the widgets the user touched, the animation draws in a viewport overlay, and nothing on the persistence or layout path waits for it.
+
+- **Hero open/close.** Each photo tile reports its window bounds (`onGloballyPositioned` ? `boundsInWindow`) when tapped; `FlashMediaViewer` takes the optional `originBounds` and starts the page at that rect (uniform scale from the thumbnail box, translation from its centre) via `FlashHeroTransitionMath`. Closing animates back to the thumbnail before `onDismiss`. With no bounds, reduced motion, or the ultra-low tier the ordinary fade plays, so a tile that scrolled away never blocks the open.
+- **Send morph.** A single plain text send (no reply, no attachments) captures the composer input's bounds and the optimistic echo row's bounds. `FlashSendMorphMath` interpolates a bounded overlay for 180 ms; the destination row is alpha-hidden only while the overlay is in flight. Multi-message bursts, media/voice/reply sends, reduced motion, `minimalChrome`, `ultraLowUi`, or a row that never measures all fall back to plain insertion. The send callback never awaits geometry.
+- **Reaction flight.** Picking a quick reaction captures the emoji's bounds and the target row's bounds; `FlashReactionFlightMath` draws a parabolic glyph in a viewport overlay (no row height or list re-layout), caps at three concurrent flights (oldest dropped), and expires each after 320 ms. The Unicode glyph and count update immediately and independently of the overlay. Both overlays convert window coordinates to the content Box origin and are skipped under reduced motion.
+
+The maths are pure and unit-tested; a wiring guard asserts the screens pass the bounds through. Device checks: `P1W2-MOTION-01..03`.
+
+## ADR-380 - Chrome glass is a role-specific tint, gated by a capability policy
+
+2026-11-30. The header and the composer are the only chrome surfaces that may be translucent. `FlashChromeMaterial` defines role tokens (`Header`, `Composer`, `FloatingControl`) with an independent surface alpha, a 1 px top rim, a bottom hairline and a blur-radius hint; `FlashChromeGlassPolicy` answers the capability question as a mode: `None` (reduced motion, minimal chrome, the ultra-low tier, or a disabled preference), `Tint` (the crisp translucent surface every platform can draw), or `Blur` (API 31+). `supportsAgsl(apiLevel)` reports API 33+ separately so a future runtime-shader material can opt in without changing the gate. `Modifier.flashChromeGlass(role, fallback)` applies the tint + rim + hairline to exactly `FlashChatHeader` and `FlashComposer`; every other surface (message bubbles, password/security/enrolment sheets) keeps its opaque material, and a wiring test pins both facts. The cache key is `(width, height, isDark, tintArgb)` so an idle settled chrome reuses an effect instead of allocating per frame.
+
+**Deliberately deferred, with reasons.** The live backdrop blur/AGSL material is not shipped yet:
+
+1. A true backdrop effect needs the chat content captured into a `GraphicsLayer`/`RenderNode` and fed to `RenderEffect`/`RuntimeShader`; `Modifier.blur` on the chrome node would blur its own text. The capture path cannot be validated without a physical device, and the AGSL route would either need `androidx.graphics:graphics-core` (not in `gradle/verification-metadata.xml`, so barred by the dependency guardrail) or raw `android.graphics.RuntimeShader` behind a `GraphicsLayer` that is not yet wired.
+2. There is no separate Settings toggle yet; the tier plus the existing reduce-motion/minimal-chrome/ultra-low gates control the material. Adding `glass_chrome` to both stores and the Appearance section is the next step when the backdrop path lands.
+
+The policy already returns `Blur` for API 31+ and reports AGSL at 33+, so adopting the backdrop material later changes only the renderer. Device checks: `P1W2-GLASS-01..02`.
+
+**Amendment 2026-12-05 (owner answers of 2026-12-01 to `docs/plans/CHROME-BACKDROP-BLUR.md` Q2 and Q5, restated by the owner on 2026-12-05).** The text above is stale where it describes a `Blur` mode and `supportsAgsl`: the code removed both on 2026-12-01 (`3a10e28a`), and `FlashChromeGlassMode` is `{ None, Tint }` until the blur plan's Phase 3 ships a real renderer. Two pieces of that plan are now built ahead of its Phase 0 spike, because neither depends on the blur measurement:
+
+1. **One switch on both hosts (Q2, D9).** Android stores `chrome_glass` (default true, the same token the desktop has had since 2026-12-01) and shows "Translucent chat bars" in Settings → Appearance. Deferral point 2 above is closed.
+2. **The OS transparency switch wins (Q5).** `FlashChromeGlassPolicy.mode/available(..., systemTransparency)` return `None` / unavailable when the OS asks for no transparency. The desktop reads Windows "Transparency effects" (`HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\EnableTransparency`, polled every 5 s off the UI thread, failures read as on) and passes it as `FlashTheme(systemTransparency = ...)`. The bars are then **solid, not tinted**, and the row says "Solid while Windows transparency effects are off". Other hosts pass true.
+
+Not changed: blur stays HIGH-tier only when it lands (Q1), no blur library unless Phase 0 shows the built-in approach fails and the library meets the same budget (Q3), and the vibrancy pass is built only if the owner's Phase 4 review finds the plain blur flat (Q4). Device checks: `CHROME-OS-01`, `CHROME-AND-01`.
+
+## ADR-386 — Cross-department relay reachability, anchored sealing-key rotation, and hidden-department contactability
+
+2026-12-03. Owner decision (2026-12-01, Q1–Q3) for `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` (D1–D7; `ADR-381..385` are reserved in `logs/streams/telegram-fix/`). When a device leaves an organisation and re-enrols into another department under the same `deviceId`, cross-department Hub relay messaging must recover within 60 s without weakening `HubSealingPins` protection or bypassing hidden-department privacy.
+
+1. **D1 — Targeted per-id refresh (`HubPeerDirectory.refresh(deviceId)`).** Drop/replace only the target peer's cached row under `HubPeerDirectory.lock`, executing network `lookupPerson` outside the lock. Rate-limited per `deviceId` (`DEFAULT_MIN_PEER_REFRESH_MS = 10 s`; negative clock deltas allow refresh) so a queued send burst cannot hammer the Hub. Network failures retain the existing row; a `null` ("not found") removes only that row so standing becomes `UNKNOWN`.
+2. **D2 — Targeted refresh triggers.** All triggers call D1: (a) `DirectoryHubSealing` refreshes once before reporting `KEY_CHANGED` and passes the refreshed key to `seal()`; (b) `DirectoryHubSealing.open()` and `HubChatBridge` trigger a rate-limited sender refresh when envelope opening fails; (c) **skipped** (no decrypt-failure `hub.ack` kind exists in `HubAckKind` / `RelayFrame`, and no new wire frame is added in this plan); (d) `OrgDirectorySync.onMemberChanged` and `EnterpriseHub.pollHubPresence()` invoke `peers.refresh(id)` for changed members; (e) `HubChatBridge` / `RealFlashChatRepository` triggers one refresh after a queued 1:1 message waits longer than `STALE_WAIT_REFRESH_MS` (2 minutes) with an unchanged reason.
+3. **D3 — Anchored auto-rotation (`HubSealingRotationPolicy.mayAutoAccept`).** On `HubKeyVerdict.CHANGED`, `DirectoryHubSealing` auto-accepts and atomically calls `HubSealingPins.rotate(deviceId, expectedOld, newFingerprint)` **only** when all three hold: (i) the peer's identity key is anchored outside the Hub directory's bare say-so—either matching `pairedIdentityFingerprint` from direct pairing or matching a verified, non-expired, non-revoked `OrgMemberStatement` under the trusted organisation root; (ii) the new sealing key's binding signature verifies against that same identity key; and (iii) the pinned old key and the new key both bind to that same unchanged identity key. On auto-rotation, emit `hub.sealing.rotated` (`auto=true`) once and insert one quiet local system line (`"<name>'s security key was updated."`). Unanchored peers keep the manual `KEY_CHANGED` confirmation flow; identity mismatches remain `IDENTITY_MISMATCH`.
+4. **D4 — Leaving still forgets the sealing key.** `EnterpriseHub.unenrol()` keeps `sealingKeys?.forget(tellHub = false)` (verified by `unenrolStillForgetsSealingKey`). Re-enrolment generates a fresh sealing keypair; D3 makes rotation seamless for anchored peers without retaining keys on exit.
+5. **D5 — Hub-side re-enrolment nudge.** Re-enrolment (`POST /api/v1/enroll`) with an existing `deviceId` bumps the member/directory version, strips stale department admin/group/preauth/join-request scope via shared `cleanupDepartmentTransition` / `OrganizationDirectory.removeFromDepartmentScope` (and repairs mismatched departments in `HubServices.reconcileDirectory`), revokes prior bearer tokens, and kicks any live relay session (`FLASH_KICK reason="re_enrolled"`).
+6. **D6 — Visible wait reasons (`HubWaitReason.NOT_VISIBLE`, `HubSealingStatus.NOT_VISIBLE`).** When the Hub is usable and peer standing is `UNKNOWN` (or the Hub refuses a lookup/relay frame), `HubChatBridge` surfaces `HubWaitReason.NOT_VISIBLE` mapped to `"This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments."` instead of a silent wait. Group sealing separates `HubSealingStatus.NOT_VISIBLE` from `NOT_PUBLISHED` (`ERROR-1096`) so invisible members never mark a group `LEGACY_MEMBERS_PRESENT`.
+7. **D7 — Hidden-department `externalContact` switch and exemptions.** Each department gains `externalContact: Boolean` (default `false`, Migration 6), editable only by organisation admins and that department's own `DEPT_ADMIN` via `PUT /admin/api/v1/departments/{id}` (audited as `directory.department.external_contact`). `ContactPolicy.mayContact` enforces it symmetrically across lookup, sealing-key lookup, 1:1 `FLASH_RELAY` (`ERR_UNKNOWN_RECIPIENT`), `FLASH_CALL_SIGNAL` (`ERR_NOT_FOUND`, allowing already-active calls to finish), 1:1 `FLASH_META` (silent drop), `MailboxQueue.enqueue`, and 1:1 `FileStore` upload/download; refusals match "not found" (`404`). Exemptions: **hub-linked groups** (Q2b — server serves redacted key-only `MemberDto` on `/api/v1/directory/members?deviceId=` / `?groupId=` so `GROUP_SEALED_V1` keeps working) and **explicit LAN pairing** (Q2a — direct LAN traffic between paired peers is unaffected).
+
+**Rejected alternatives:**
+- *Lower `DEFAULT_TTL_MS` globally:* increases Hub directory read load and battery/network churn for all peers instead of refreshing only on change or failure.
+- *Remove or bypass `HubSealingPins`:* allows a compromised Hub to swap a colleague's sealing key silently even for unanchored peers.
+- *Retain/reuse the local sealing key across `unenrol()`:* weakens the guarantee that leaving an organisation deletes all local enterprise keys.
+
+Device checks: `XDEPT-01..10`.
+
+## ADR-387 — Authoritative device display-name sync, admin lock, and unified peer precedence
+
+2026-12-03. Owner problem statement (2026-12-01) for `docs/plans/NAME-CHANGE-INTEGRATION.md` (D1–D8, Q1–Q3): when a device changes its friendly name, the Hub (`hub_devices.name` and `dir_members.display_name`), Admin Console, and colleagues' Android and desktop clients must reflect one consistent, sanitised name without requiring an app restart and without weakening admin governance or backward compatibility.
+
+1. **D1 — Device rename route (`PUT /api/v1/device/name`).** Authenticated by device bearer only (`requirePrincipal`); the target `deviceId` always comes from the authenticated principal and never from the request body. Accepts `DeviceNameRequest(name: String)` (bounded to 64 KiB, rate-limited per device in `HubRateLimits.deviceName` at burst 10, 10/min) and returns `DeviceNameResponse(name: String, locked: Boolean)` (`200` on change or idempotent no-op, `400` on invalid JSON or empty-after-clean, `403` when not `ACTIVE`, `409` when admin-locked, `429` with `Retry-After`).
+2. **D2 — Optional `RenewRequest.friendlyName` during certificate renewal.** Added `public val friendlyName: String? = null` at the end of `RenewRequest`. Safe without a protocol bump because `HubAuth.renewProofBytes` (`flash-hub-renew-v1`) signs `(serverId, serverNonce, clientNonce, deviceId, currentCertSerial, subjectPublicKey)` only (matching `EnrollRequest.friendlyName`), and `HubJson.rest` sets `explicitNulls = false` and `ignoreUnknownKeys = true`. `AuthRoutes` best-effort passes non-null `friendlyName` to `DeviceNameService` (`DEVICE` source), never failing renewal when locked or invalid.
+3. **D3 — Single shared cleaner (`HubNames.clean`).** Public `@FlashInternalApi` helper in `:core:hub-protocol` (`commonMain` + `expect/actual normalizeNfc` using `java.text.Normalizer` `Form.NFC` in `jvmMain`/`androidMain`), replacing the three prior server cleaners (`RelayFrameRouter`, `AdminAuthService`, `IdentityStore`) and shared with clients. Applies in order: bounded prefix scan (`MAX_NAME_LENGTH * 4 = 512` code points) stripping control chars (`< 0x20`, `0x7F`, `0x80..0x9F`), bidi overrides/isolates (`U+202A..202E`, `U+2066..2069`), zero-width/format chars (`U+200B`, `U+200C`, `U+200E`, `U+200F`, `U+2060`, `U+FEFF`), and unpaired surrogates while collapsing whitespace runs to `' '`; NFC normalisation; **Q2 ZWJ (`U+200D`) rule**: retain `U+200D` only when immediately joining two emoji code points (`0x2300..0x23FF`, `0x2600..0x27BF`, `0x2B00..0x2BFF`, `0x1F000..0x1FAFF`, allowing trailing `U+FE0F` on the left emoji) and strip elsewhere; truncate to `HubContract.MAX_NAME_LENGTH` (`128`) Unicode code points without splitting surrogate pairs, dropping trailing `' '` or `U+200D` for strict idempotency (`clean(clean(x)) == clean(x)`); return `null` if empty. *Limitation:* ZWJ sequences in non-emoji scripts (e.g. Indic/Arabic joining) or emoji outside those Unicode blocks have `U+200D` stripped.
+4. **D4 — Single authoritative Hub writer (`DeviceNameService.setName`).** `hub_devices.name` is the single source of truth and `dir_members.display_name` is its projection. `DeviceNameService` serialises per-device updates under a 64-stripe lock, updates `dir_members.display_name` first via `OrganizationDirectory.registerMember` (when a directory row exists, bumping directory version by 1 and broadcasting `RelayFrameRouter.broadcastDirectorySync`; skipped cleanly for departmentless devices without a directory row), and then writes `hub_devices.name` (avoiding nested cross-store JDBC lock deadlocks). Startup `HubServices.reconcileDirectory` heals any mid-crash or legacy drift toward `HubNames.clean(device.name)` once (`directory.name.healed count=N`, idempotent on restart). `NameWritesGoThroughServiceTest` guards against stray column writers; `RelayFrameRouter` `Hello` stays presence-only and never writes either table.
+5. **D5 — Admin lock (`name_locked_by_admin`, Q1).** `IdentityStore` Migration 5 adds `name_locked_by_admin INTEGER NOT NULL DEFAULT 0` to `hub_devices`. Admin rename (`PUT /admin/api/v1/devices/{id}` via `DeviceNameService(..., ADMIN)`) sets the lock to `1`, rejecting subsequent device self-renames with `409 Conflict` (`DeviceNameResponse(currentName, locked = true)`). `POST /admin/api/v1/devices/{id}/unlock-name` (`DeviceNameService.unlockName`, `OWN` scope) clears the lock without modifying the name. `DeviceDto.nameLocked` and `MeDto.nameLocked` surface the lock state.
+6. **D6 — Live client name provider.** `EnterpriseHub`, `FlashRelayClient`, and `RelayIdentity` accept `friendlyNameProvider: () -> String` (retaining compatibility `friendlyName: String` constructors) so enrolment, reconnect `FLASH_HUB_HELLO`, and certificate renewal always read the live device name rather than a value captured at startup.
+7. **D7 — Persistent offline rename queue and admin-lock adoption.** `EnterpriseTrustStore` persists `pendingDeviceName` and `deviceNameLocked` (`AndroidPreferencesEnterpriseTrustStore`, `JvmFileEnterpriseTrustStore`, cleared on `clearCredentials()`). `EnterpriseHub.onLocalNameChanged` uses a single `nameStateLock` and monotonic `nameSeq` guard so rapid renames keep only the latest target and stale in-flight HTTP responses never overwrite newer edits. Flushes run immediately when enrolled, and retry after enrolment, relay reconnect, and cert renewal with `HubSealingKeyManager`-aligned exponential backoff (`15 s` to `15 min`) and `429 Retry-After` handling. `403` drops the pending rename; `404`/`405` (pre-change Hub) pauses Hub sync until next app start without surfacing an error; `409` or `MeDto.nameLocked` adopts the Hub name locally via `onAdminLockedName` without echoing a `PUT` back (no ping-pong).
+8. **D8 — Single peer display-name precedence (`PeerNameDirectory`) and disambiguation.** `DefaultPeerNameDirectory.nameOf(id)` in `:core:messaging` resolves peer names in strict 6-level order, passing every candidate through `HubNames.clean`: (1) local user alias hook (reserved/empty today), (2) Hub directory `OrgPeerResolver.displayName` when an active ORG member under a valid lease, (3) non-revoked `FlashTrustStore` name, (4) current live session name, (5) NSD/discovered name, (6) `deviceId` fallback (`nameOrId`). Whenever Hub directory (level 2) and trust store (level 3) disagree, level 2 wins and `reconcilePeerNameFromDirectory` / `refreshPeerNameIfChanged` updates trust store, direct chat title, and legacy (`certSig == null`) group member rows once per real change. Inbound LAN/group/file names are cleaned via `HubNames.clean` (keeping prior name on `null`), and `PeerNameDisambiguator` appends a 4-char fingerprint (or `deviceId` tail) suffix (e.g. `"Sam (a1f3)"`) in People, Nearby, and group-member lists only when distinct IDs collide.
+
+**Rejected alternatives:**
+- *Sign the display name inside `OrgMemberStatement` (`flash-org-member-v1`):* rejected because changing signed statement bytes breaks wire compatibility across clients and hubs, and display names are presentation metadata rather than cryptographic trust anchors.
+- *Update Hub and directory names solely via relay `FLASH_HUB_HELLO`:* rejected because `Hello` has no rename-authorisation/conflict semantics, cannot enforce admin-locked names (`409`), and leaves REST-only or offline-queued clients inconsistent until WebSocket reconnect.
+- *Sync device renames over LAN only:* rejected because off-LAN Hub directory sync, the Admin Console, and remote colleagues would never learn a device's new name.
+
+Device checks: `NAME-01..10`.
+
+## ADR-388 — Chat bubble polish architecture (`B1–B7`): grouped corners, inline meta, jumbo emoji, sender colours, double-tap 👍, confirmed links, and inline reactions
+
+2026-12-04. Architecture record for `docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` (D1–D9; `docs/ui/message-bubble.md` §`Upgrade 2026-12 (B1-B7)` **IMPLEMENTED** across commits `e9cea055..914689a7` and host-verified `2026-12-04`; device/desktop checks `BUB-01..12` and `BUB-PERF-01` owed). Pure UI upgrade in `:ui:theme` and `:ui:chat` (zero Room, wire, or repository schema changes). All Flash shapes, palettes, icons, typography, and motion tokens remain Flash-owned; zero Telegram/Signal source code or assets are copied.
+
+1. **D1 — Research-driven values within fixed architecture.** Comparative research (Telegram Android `DrKLO/Telegram`, Telegram Desktop `tdesktop`, Signal Android `Signal-Android`, WhatsApp reported UX, and Compose `developer.android.com` docs checked 2026-12-04) validates the interaction model; Flash token values may be tuned only with written design rationale.
+2. **D2 — Grouped corners via hybrid `RoundedCornerShape` + inner-radius `FlashBubbleShape` (`B1`).** `TOP`/`MIDDLE` positions use cached `RoundedCornerShape` instances (`Outline.Rounded` fast clip path) with `FlashShapes.bubbleInnerRadius` (`6.dp`) on sender-side abutting corners and `FlashShapes.radius20` (`20.dp`) on outer corners; `BOTTOM` passes `bubbleInnerRadius` as the tail-side top corner into `FlashBubbleShape`, while `SINGLE` keeps `radius20`. Shape objects are cached (`<= 16` instances) to avoid per-recomposition allocations.
+3. **D3 — Inline time & status via one custom `Layout` + `TextLayoutResult` (`B2`).** Replaces vertical `Column(text, timestamp)` with a single custom `Layout` using `onTextLayout` (`lineCount`, `getLineRight(lastLine)`, paragraph direction at the last line) — no `SubcomposeLayout`. Trailing space fitting `gap + metaWidth` places metadata inline and sets width `max(textWidth, lastLineRight + gap + metaWidth)`; trailing newlines, invite cards, full lines, and `ultraLowUi` fall back to `NEW_LINE`.
+4. **D4 — Pure grapheme emoji scanner & backgroundless jumbo emoji (`B3`).** `FlashEmojiOnly.count(text): Int?` splits extended emoji clusters (ZWJ sequences, skin tones, regional-indicator flags, keycaps, variation selectors) and returns `1..3` only when no non-emoji text (including digits/`#`/`*`/lone ZWJ/lone regional indicators) is present. Eligible messages (no reply, attachment, call event, or forward) render at `44/36/28.sp` with no bubble background and time in a translucent pill (`minimalChrome` drops the pill; `ultraLowUi` renders normal bubble).
+5. **D5 — Group sender colours shared with `FlashAvatar` + per-chat accent precedence (`B4`).** Shared `flashAvatarPaletteIndex(seed, size)` and `FlashColors.senderColor(seed, isDark)` in `:ui:theme` keep `FlashAvatar`, group sender headers, and quoted-reply accents consistent on `senderId.ifBlank { senderName }` (falling back to quoted `senderName` when the target message isn't loaded), clamped to `>= 4.5:1` for text and `>= 3.0:1` for bars against `chatBgIncoming`. Owner decision (2026-12-01, Q2): an active per-chat accent (`ADR-375`) overrides sender colours everywhere until cleared.
+6. **D6 — Double-tap quick reaction 👍 (`B5`).** `FlashQuickReaction.EMOJI = "👍"` (owner decision 2026-12-01, Q1) wired via `combinedClickable(onDoubleClick = ...)` only when `!inSelectionMode && reactionsAllowed` (keeping selection-mode taps zero-delay), calling the repository's existing multi-reaction `toggleReaction` path guarded by `PeerTrustPolicy.mayReact`. Exposed via `"React with 👍"` custom TalkBack semantics action and guarded against double-opening media or selecting text on desktop.
+7. **D7 — Confirmed links via `LinkAnnotation.Clickable` + punycode check (`B6`).** `FlashLinkify.find(text)` detects URLs, emails, and phone numbers cleanly (excluding trailing punctuation and `javascript:`), combined with search highlighting in one cached `AnnotatedString`. Owner decision (2026-12-01, Q3): every link tap uses `LinkAnnotation.Clickable` and asks first via `FlashConfirmHost` (`"Open this link?"`, scheme + host emphasis, Unicode + `xn--` punycode via `expect/actual` `IDN.toASCII`, and Open / Copy / Cancel), while only `http`/`https`/`mailto`/`tel` are openable and Flash group invite links keep their existing join confirmation sheet. Long-press adds **Copy link** inside `FlashMessageContextMenu`.
+8. **D8 — Width-measured inline reactions (`B7`).** Extends the Phase 2 layout math with `INLINE_WITH_REACTIONS`, `REACTIONS_ROW`, and `DOCKED`, placing chips inside only when measured widths fit cleanly (media, emoji-only, `minimalChrome`, and `ultraLowUi` always dock; never both), passing `3:1` contrast against bubble and wash stops.
+9. **D9 — Simpler paths & out-of-scope deferral.** `ultraLowUi` keeps plain rounded corners (`FlashShapes.attachment`), separate footer line, standard-size emoji, single `chatTextUsername`, and docked reactions; `minimalChrome` drops tails, the B3 pill, and inline reactions. Explicitly **out of scope** (future, requires wire/data-model protocol work): (8) "Edited" label, (9) forwarded-from header, (10) rich text entities/markdown/spoilers, and remote link previews. Overflow menu parity (`M1`/`M2`) is governed separately by `TELEGRAM-PARITY-STANDARD.md` in Phases 9–10.
+
+Device/host checks: `BUB-PERF-01` (Phase 0 baseline, `EXP-144`) and `BUB-01..12` (Phases 1–8).
+
+---
+
+## ADR-389 — Conversation overflow popup menu (`M1`, `UI-079`) and `M2` parity gate (`CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 9)
+
+### Decision
+Replace Material 3 `DropdownMenu` / `DropdownMenuItem` / `HorizontalDivider` in `FlashConversationMenu` (`M1`) with a Flash-owned `FlashPopupMenu` built directly on `androidx.compose.ui.window.Popup`, `FlashPopupMenuMath`, and `FlashPopupMenuTokens` (`:ui:theme`), while preserving `FlashConversationMenu`'s public signature, `FlashConversationMenuItem`, `FlashConversationMenuMath`, and `FlashHaptic.Tick`. Hold Phase 10 (`M2` — migrating the remaining 5 `F22` `DropdownMenu` call sites) until physical 240 fps Android + Desktop 60 Hz captures and `PARITY-OVF-SIGNOFF` pass.
+
+### Context
+`FlashConversationMenu` relied on M3 `DropdownMenu` with a fixed `252.dp` width, M3 `Scale`/`Fade` transition, and zero per-item staggered reveal. `docs/plans/TELEGRAM-PARITY-STANDARD.md` requires measurable geometric/motion parity against Telegram Android (`Telegram-Android@21f7d10`) and Desktop (`tdesktop@c2d0ad9`), single-clock animation read exclusively in graphics/layout phases, immediate click dispatch on tap without waiting for the 150 ms close fade/slide, and zero per-frame recompositions or allocations.
+
+No physical Android phone (`adb devices -l` empty) or `ffmpeg` binary is available in the current host environment (`EXP-145`). Under owner-approved Option 1, `M1` is implemented from verified upstream source geometry/timing tokens (`docs/ui/parity/overflow-menu/geometry.md`), explicitly labeled **built, parity unproven** (`A9.10`), and `M2` migration is blocked behind `PARITY-OVF-SIGNOFF`.
+
+### Intentional Deviations from Reference (see `docs/ui/conversation-overflow-menu.md`)
+1. **Window clipping & edge behavior (`D-OVF-01`):** `Popup` uses Compose clip bounds (`RoundedCornerShape(12.dp)` + vertical clip fraction `clipFraction`) plus `PopupPositionProvider` flip-above-anchor and `>= 8.dp` window edge clamping instead of Android `NinePatch` bitmap shadows (`popup_fixed_alert`).
+2. **Container width (`D-OVF-02`):** Adaptive width `min = 196.dp`, `max = 300.dp`, capped at `windowWidth - 40.dp` (instead of Flash's old fixed `252.dp` or `tdesktop`'s narrower `156px` floor) to prevent crowding across compact/tablet/desktop viewports (`200%` font scale safe).
+3. **Scroll & focus restoration (`D-OVF-03`):** Scrollable column inside max height (`windowHeight - 32.dp`) + Desktop hover/keyboard navigation (`Up`/`Down`/`Home`/`End`/`Enter`/`Space`/`Esc`) + anchor focus restoration; haptic remains `FlashHaptic.Tick` (Q5).
+
+### Rejected Alternatives
+- **Keep M3 `DropdownMenu` and wrap in custom `AnimatedVisibility`:** Rejected (`A9.2`, `D10` — retains M3 container chrome, `252.dp` lock, and conflicting open/close transitions).
+- **`SubcomposeLayout` two-pass item measurement inside every frame:** Rejected (risks per-frame measurement overhead; single-pass `PopupPositionProvider` + `remember` / reusable `ContainerState` & `ItemState` avoids allocations).
+- **Proceed immediately to `M2` without physical captures:** Rejected (`PARITY-OVF-SIGNOFF` gate).
+
+Device/host checks owed (`TODO` in `docs/testing/TEST-BACKLOG.md`): `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF`.
+
+## ADR-390 — Call video CPU: hardware H.264 between phones (`hwv1`), desktop MEDIUM camera, 1:1 load governor (2026-12-05)
+
+### Status
+ACCEPTED in code (owner request 2026-12-05: "do the webrtc optimizations for windows and android and also find other
+optimizations like actual hardware"). Host-tested only; nothing here is device-verified (`CALLHW-01..06`).
+
+### Context
+`docs/audit/2026-12-04-webrtc-video-call-cpu-review.md` found that every call leg is forced to VP8 (`CallSdp.enforceVp8Only`,
+the desktop black-video fix), so Android phones encode VP8 in software even when MediaCodec has an H.264 block; that the desktop
+(webrtc-java 0.19.0, software codecs only) sends the HIGH camera when no tier is pinned; that only the network drives the 1:1
+step-down, so a busy or hot device on a clean LAN stays at full resolution; that the desktop renderer converts frames for tiles
+with no size and redraws the whole window 30 times a second for the preview; and that the preview stays bound while the
+camera is off.
+
+### Decision
+1. **`hwv1` HELLO token (`FEATURE_HW_VIDEO`).** Android advertises it (`DiscoveryEngineHolder.localFeatures`); the desktop does
+   not. `CallCoordinator(localHardwareVideo = …)` decides per leg: `hardwareVideoFor(peer) = localHardwareVideo && hwv1 ∈ peer
+   features`. `CallSdp.applyCodecPolicy(sdp, hardware)` is `enforceVp8Only` when false (unchanged desktop path) and
+   `preferH264` when true: H.264 payload types move to the front of `m=video` (packetization-mode=1 first) and **nothing is
+   removed**, so offer/answer still lands on VP8 when one phone has no H.264 encoder. Group calls apply it per leg (each leg is
+   its own peer connection). The library facade `Flash.kt` has no calling and does not advertise it.
+2. **Desktop camera MEDIUM when no tier is pinned** (`desktopCallVideoProfile`, `CallCoordinator(callVideoProfile = …)`,
+   `FlashCallSession(videoProfile = …)`): 960 × 540 @ 24 instead of 1920 × 1080 @ 30. A pinned tier keeps its own profile. Audio
+   and every other tier knob still follow `performanceMode`.
+3. **1:1 load governor** (`CallLoadGovernor`): process CPU (share of all cores) ≥ 35 % for 8 s steps down one rung
+   (NONE → LIGHT 1.5×/20 fps → HEAVY 2×/15 fps); ≤ 18 % for 30 s steps up one; MODERATE heat is a LIGHT floor and SEVERE+ a
+   HEAVY floor at once. Combined with the network concession by the stricter value; the bitrate floor is dropped while a load
+   rung is active; `maxFramerate` is now always sent explicitly so stepping up restores the tier rate on both backends. The
+   thresholds are provisional like `CallHealthMonitor`'s (owed: `CALLHW-03`).
+4. **Desktop renderer**: a surface with no size converts nothing; a small tile (longest side ≤ 480 px: the preview, strip
+   thumbnails) draws at most 15 fps (camera send rate unchanged); no per-frame `Pair`. The preview is unbound while the local
+   camera is off (`pipVideoTrack`), and a swapped main tile showing the off camera is unbound too.
+5. **Android capture size** (fork `CaptureSizeChoice`): the largest camera mode within the request, requested shape first;
+   `getClosestSupportedSize` only when nothing fits, so a 540p call no longer opens 720p/1080p.
+6. **"stats flow" log**: on start/stop of the flow and every 10 s while flowing, instead of every tick.
+
+### Alternatives considered
+- **Drop `enforceVp8Only` everywhere:** rejected — the desktop's black video (NullVideoDecoder) is not re-tested on 0.19.0.
+- **A "VP8-only" token from the desktop instead of `hwv1` from Android:** rejected — an older Android build without the token
+  would then be offered H.264 by a new phone with nothing proving the old build handles it; opt-in by the capable side is safe.
+- **Remove VP8 from Android-to-Android offers:** rejected — a phone without an H.264 encoder would then have no video.
+- **Hardware encode on the desktop now:** deferred — webrtc-java 0.19.0 has no encoder-factory hook (verified with `javap`).
+  0.20.0+ (current 1.0.2, Maven Central) adds `HardwareVideoEncoderFactory` (NVENC, Media Foundation H.264) through
+  `PeerConnectionFactory.builder()`. That is an upgrade of the vendored fork with API changes, a TLS-roots change in 1.0.2 and
+  device checks; recorded as the next step in `docs/plans/CALL-HARDWARE-VIDEO.md`. A home-made Media Foundation MFT encoder
+  through JNA was rejected (weeks of D3D11/NV12/rate-control work that the upgrade provides).
+
+### Revisit when
+`CALLHW-01..06` report (H.264 negotiated between two phones, CPU before/after, governor thresholds), or when the webrtc-java
+upgrade lands (then the desktop can advertise `hwv1` and `enforceVp8Only` can be retired per leg).
+
+## ADR-391 — Hub tab lands on a front page; the segment bar is removed (Hub v3, 2026-12-05)
+
+### Status
+ACCEPTED in code (owner request 2026-12-05: "start the hub redesign"). Host-tested and rendered only; not device-verified
+(`HUBV3-09..16`). The five open design questions are unanswered; the mock's defaults are used (`HUBV3-08`).
+
+### Context
+`docs/ui/hub-v3-redesign.md` replaces the v2 workspace header, status strip and four-segment bar with a front page: masthead, "the Line"
+for the connection, the lead and latest news, the caller's department as faces, three groups, and "All …" links to full lists.
+
+### Decision
+1. `FlashHubSegment` gains `HOME` as its first entry and is the default selection. The four lists are views pushed from HOME with a back
+   bar. The type keeps its name (the design called it `FlashHubView`) because hosts, previews and saved state use it.
+2. The tab always lands on HOME. `FlashHubMath.defaultSegment` ("News first when something is unread, else the last segment") is removed:
+   the lead story carries the news. `FlashHubUiPrefs.lastSegment` is still written and no longer read.
+3. Reselecting the Hub tab pops a list to HOME (`ReselectResult.POP_TO_HOME`) or scrolls HOME to the top. `JUMP_TO_NEWS` is gone.
+   System back on a list returns to HOME.
+4. `FlashHubSelectionCodec` writes an eighth field, `"v3"`. A seven-field v2 value restores everything except its segment, which becomes
+   HOME. An unknown version is rejected and restores the default.
+5. The connection is one pure rule, `FlashHubLineMath`: six Line states, a status row and an attention note. The attention note is not
+   hidden while offline, unlike the v2 strip.
+6. Opening an announcement marks it read. The News list's visibility marking stays.
+
+### Alternatives considered
+- Keep the segment bar and restyle it (v2 workspace): rejected by the design review. It was the part that did not resonate.
+- A new `FlashHubView` type beside `FlashHubSegment`: two names for one concept, with no gain.
+- Keep "News first when unread": the front page already leads with news, so this would add a second landing rule.
+
+### Consequences
+- An install that saved a v2 segment opens on the front page once.
+- Notes 6 and 8 of the design (list, reader, person and status restyle, and the 440dp desktop pane) are follow-ups.
+
+### Revisit when
+The owner answers the open design questions, or device checks show that people miss a direct landing on News.
+
+## ADR-392 — Hub home becomes the "Badge" (design D); the bottom nav becomes slightly rectangular (Hub v4, 2026-12-06)
+
+### Status
+ACCEPTED in code (owner, 2026-12-06: "implement the D design pixel perfect", "I like the bottom nav in that design, it's a little
+rectangular on mobile"). Host-tested and rendered only; not device-verified (`HUBV4-01..08`). Supersedes ADR-391's front page content;
+ADR-391's navigation model (HOME first, lists pushed with a back bar, reselect pops to HOME, selection codec `v3`) stays.
+
+### Context
+After being enrolled on the test Hub the owner found the v3 front page cluttered ("a lot of things and not giving easy UI"). Four options
+were mocked without code (`design/hub-v4-options/index.html`); the owner chose D.
+
+### Decision
+1. The Hub home is a membership card (organisation, this device and role, the connection in words, "Details" or "Retry"), three doors
+   (News, People, Groups, each with one summary line) and at most one latest announcement. Spec: `docs/ui/hub-v4-badge.md`.
+2. Removed from the home: the date eyebrow, the masthead, the Line drawing, the search field, the lead story, the faces strip, the groups
+   rows, "Write an announcement" and the honesty footer. Each still exists in its list (search in every list bar, compose and the honesty
+   note in News, departments in People, group actions in Groups).
+3. The People door opens everyone, not the caller's department (the v3 "Everyone" link filtered by department).
+4. The connection dot reuses `FlashHubLineMath` states; the Line composable stays in the code but is unused on the home.
+5. Mobile bottom nav: 64dp bar with 24dp corners (was a 60dp full capsule), a ≤ 72dp × 52dp chip with 16dp corners, 22dp icons and 12sp
+   labels in `textLink` when selected, 16dp bottom margin, the hairline only under minimal chrome. Motion is unchanged.
+
+### Alternatives considered
+- A "Main" (calmer v3 sections), B "Channel" (news as a channel), C "Directory" (people first): see the design doc's options table.
+- Keeping a search field on the home: rejected to match D exactly; every pushed list keeps its search button.
+
+### Consequences
+- `FlashBottomNavDefaults.contentInset` grows from 80dp to 88dp, so screens reserve 8dp more above the bar.
+- The dark card colour is derived from tokens (`accentFill` mixed into `backgroundApp`), so a custom accent keeps working; it is close to,
+  not identical with, the mock's `#085F58`.
+
+### Revisit when
+`HUBV4-01..08` report, or the owner asks for the home to carry search or compose again.
+
+### Amendment 2026-12-06 — the other screens
+The owner liked the home ("i like it now design the other screens and wire them all"). Every screen behind the home (News, announcement,
+People, colleague, Departments, department, Groups, Hub status, search) now uses the home's language: section eyebrows over grouped 16dp
+surface cards of hairline rows, 40dp faces and tiles, small 32dp row buttons and 48dp wide buttons (`docs/ui/hub-v4-badge.md` "Other
+screens", mock `design/hub-v4-screens/index.html`). The News row loses its "More" button; its actions open on long press and through a
+screen-reader action. The department page previews five members instead of 25. No action, selection or repository call changed. Device
+checks `HUBV4-09..13`.
+
+## ADR-393 — Encode once per group call on Android with a shared hardware encoder (Stream E, 2026-12-07)
+
+### Status
+PROPOSED, then ACCEPTED in direction by the owner (D-7, 2026-12-07: "build a first then we add cloudflare after that"). Nothing built.
+Plan: `docs/plans/ENCODE-ONCE-PLAN.md`. It moves to ACCEPTED in code only after the E3 device gate (`SHENC-*`, EXP-149).
+
+### Context
+In a group video call, each `PeerConnection` leg has its own video encoder fed by the same camera track. Four people means three
+hardware encodes of the same picture on every phone (`FlashGroupCallSession.kt:1259-1270`, ENCODE-ONCE-PLAN §2). The owner asked
+for "one stream to multiple devices so we encode once".
+
+### Decision
+1. On Android, wrap `HardwareVideoEncoderFactory` (not `DefaultVideoEncoderFactory`, which returns a native fallback that cannot be
+   wrapped). Return `VideoEncoderFallback(software, SharedLegEncoder)` so the software fallback stays.
+2. Legs whose key (codec, codec parameters, width, height, fps) matches share one real encoder, run on a serial executor per group.
+   Encoded frames are copied into pooled ref-counted buffers for each leg.
+3. A late joiner or a lost packet requests a keyframe for the whole group. Bitrate is the minimum across the group. A weak leg,
+   simulcast, a key mismatch or an init failure detaches that leg to its own encoder.
+4. It is behind the flag `shared_video_encoding` (off until E4) with the probe `call.sharedenc`.
+5. The desktop is not changed (P-8): `webrtc-java 0.19.0` has no Java encoder-factory hook.
+
+### Alternatives considered
+- Simulcast per leg: still encodes several times. An SFU (Cloudflare, C3): needs the internet, so it does not help LAN calls.
+  A local SFU on a phone: one more relay hop and more CPU on the host phone. A native libwebrtc patch: too large to maintain.
+
+### Revisit when
+E3 measurements show less than a 25 % CPU saving, or a webrtc-sdk upgrade changes the encoder factory API.
+
+## ADR-394 — PostgreSQL is the only hub server database (Stream M, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-3). Nothing built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5 (M1).
+
+### Context
+The hub uses one SQLite file through raw JDBC and `BEGIN IMMEDIATE`. The master server needs a master database and one database per
+organisation, with backups, roles and concurrent writers.
+
+### Decision
+1. Master and self-hosted hubs both use Postgres (P-5). There is one engine and one test matrix.
+2. `immediate` becomes a transaction plus `pg_advisory_xact_lock(0x464C415348554231)`, which keeps SQLite's single-writer
+   semantics. Every `INTEGER` becomes `BIGINT`. FTS5 becomes a `tsvector` GIN index (`'simple'`). The full mapping table is
+   MASTER-MULTITENANT-PLAN §5.4.
+3. Migrations are squashed to one Postgres baseline per component. `migrate-from-sqlite` imports a 2.3.x hub read-only.
+4. Tests use embedded Postgres (zonky), with no Docker on the dev box.
+
+### Alternatives considered
+- Keep SQLite and use one file per organisation: no roles, weak concurrent writes, awkward backups across 50+ files.
+- Supporting both SQLite and Postgres: two test matrices.
+
+### Revisit when
+M1 shows the advisory lock is a throughput bottleneck (measure it in M8).
+
+## ADR-395 — Master server: tenant runtimes, custodial organisation roots, path-based URLs (Stream M, 2026-12-07)
+
+### Status
+PROPOSED (design choices P-1, P-2, P-3 in `docs/plans/FLASH-MASTER-ROADMAP.md` §2; the owner may veto). It serves owner
+decisions D-1, D-4 and D-10. Nothing built.
+
+### Decision
+1. Each organisation runs as a tenant runtime inside the master JVM: today's `HubServices`, unchanged, on loopback ports with its
+   own Postgres database and role, data directory and keys. A front door proxies `/o/<slug>/...` (HTTP and WebSocket) to it.
+2. The master generates each organisation's P-256 root, seals it under `master.kek` (AES-256-GCM, AAD
+   `flash-master-root-v1|<org_id>`), and renews the 90-day delegation when fewer than 30 days remain.
+3. Tenant URLs are `https://<master>/o/<slug>`. One domain, one certificate and one App Links file serve every organisation.
+4. `HubUrlPolicy.sameHub` becomes path-aware, and the console JS takes its base path from the page.
+
+### Consequences
+Anyone holding `master.kek` plus a database dump can act as any organisation. This is stated in `docs/security.md` when M3 is built.
+Self-hosted hubs keep the offline-root model.
+
+### Alternatives considered
+- One shared hub with a tenant column on every table: rewrites and re-reviews about 23 500 lines, and one missed `WHERE` leaks data
+  between organisations.
+- Subdomains: wildcard certificates and one App Links file per host.
+- A separate process or container per organisation: heavier, needs an orchestrator.
+
+### Revisit when
+M8's 50-tenant load test does not fit the chosen server. The fallback is lazy start and stop of idle tenants, as an amendment.
+
+## ADR-396 — Organisation list and request to join (Stream M, 2026-12-07)
+
+### Status
+PROPOSED for P-4 and P-7; it serves owner decisions D-6, D-11 and D-12. Nothing built. Plan: MASTER-MULTITENANT-PLAN §8, §9, §11.
+
+### Decision
+1. `GET /api/v1/orgs` returns entries signed by the master's listing key, under the domain tag `flash-org-listing-v1` and the
+   canonical encoder of `OrgMemberStatement`. The app has the listing key built in, and drops an entry that is unsigned, older than
+   24 h, or whose `hubUrl` is not `<master>/o/<slug>`.
+2. An organisation is listed only when the master switch, the organisation switch and `status = active` are all true. Self-hosted
+   hubs are never listed.
+3. A request is signed with the device identity key (`flash-org-join-v1`). The admin's Accept mints a one-time invite bound to that
+   key's SPKI hash. The app then runs the existing `/enroll` unchanged.
+4. One organisation per device (D-2): the app refuses a request while enrolled, and an invite link cancels a pending request after
+   asking.
+
+### Alternatives considered
+- Joining from the list without approval: rejected by D-11.
+- An unsigned list protected by TLS alone: a compromised proxy could swap the root.
+
+## ADR-397 — Simple tenant console: email login, optional TOTP (Stream M, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-5); P-6 (email as login id, master `/console` lookup) PROPOSED. Nothing built.
+Plan: MASTER-MULTITENANT-PLAN §10.
+
+### Decision
+1. `consoleProfile = SIMPLE` for master tenants: email plus password, and TOTP optional per admin (`totp_secret` becomes
+   nullable). Step-up is the password again. No approver phone, delegation panel or keytool text.
+2. The first admin and password resets use one-time setup links (72 h) made by the master operator. No email is sent.
+3. The master `/console` asks for the email and redirects to the organisation's console. This reveals whether an email has a
+   console account, accepted as a trade-off and rate-limited to 10 per minute per IP.
+4. The master console always requires TOTP. Standalone hubs keep `FULL` (today's console).
+
+### Consequences
+Tenant consoles are reachable from the internet. An admin with a weak password and no TOTP is the residual risk the owner accepted.
+
+## ADR-398 — Cloudflare TURN behind a provider interface; SFU later (Stream C, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-8; P-9 PROPOSED). Nothing built. Plan: `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md`.
+C1 must record here the Cloudflare endpoint URL and the date it was checked. The SFU (C3) waits for OD-2, push (C4) for OD-1.
+
+### Decision
+1. `CallIceService` takes a `TurnCredentialProvider`: `CoturnProvider` (today's HMAC output, byte-identical) or
+   `CloudflareTurnProvider` (`generate-ice-servers`). It is selected by `FLASH_TURN_PROVIDER`, and the secrets live only in server files.
+2. Credentials are cached per device and reused while more than half their TTL is left (default TTL 7 200 s). The client is unchanged:
+   it already renews at 75 % of the TTL.
+3. When the provider is down: STUN only, or `offLanCallingSupported = false` under `RELAY_ONLY`.
+4. Usage is estimated from client-reported relay bytes, for warnings only (C2). There is no enforcement until OD-4 is answered.
+
+### Alternatives considered
+- coturn only: the owner wants a managed provider. RealtimeKit: per-minute pricing, and a second WebRTC stack in the app.
+
+### Amendments 2026-12-07 (second round of owner answers)
+- **ADR-397 amended (D-13):** SIMPLE removes the step-up phone proof (including when inviting an admin), the approver phone,
+  mandatory TOTP and recovery codes/key screens. Step-up is **not** replaced by a password prompt. Self-hosted hubs keep FULL unchanged,
+  and a standalone server refuses `SIMPLE`. Kept: lockout, CSRF, `SameSite=Strict`, session timeouts, audit chain, role scopes, rate
+  limits. Residual risk recorded in MASTER-MULTITENANT-PLAN §14.
+- **ADR-396 amended (D-18):** listing entries carry a signed `logoSha256`. The logo is a server-normalised 256×256 PNG uploaded by
+  the organisation admin during onboarding.
+- **ADR-398 amended (D-15, D-17):** push (C4) is on hold. The master keeps a pool of Cloudflare accounts, with one TURN key per
+  organisation per account, a primary plus an optional backup used only on failure, and monthly usage read from Cloudflare's GraphQL
+  analytics (`callsTurnUsageAdaptiveGroups`, *reported*, verify when building). There are no client-reported usage numbers.
+- **D-16:** every server change runs on the test server before any formal deployment (`IMPLEMENTER-EXPECTATIONS.md` §6).
+
+## ADR-399 — Master sends email for console password reset, admin invites and email change (Stream M, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-14: "send forgot password request to their email or even change their email too"). Nothing
+built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider is OD-6.
+
+### Decision
+1. Only the master sends mail, through **Eclipse Angus Mail** over SMTP with STARTTLS or TLS and certificate checking on. There is no
+   hand-written SMTP client. Tenants queue mail through `MasterHooks`.
+2. A database outbox (`master_mail_outbox`) holds sealed parameters, retries temporary failures (1/5/15/60/240 min), and wipes the
+   link after sending.
+3. Forgot password always answers the same, at constant cost, rate-limited per email and per IP. A reset link lasts 60 minutes, is
+   one-time, and **never removes TOTP**. Password and email changes notify the old address.
+4. The master operator can send a reset, change an admin's email (old and new addresses notified, sessions ended) and remove an
+   authenticator.
+5. Self-hosted FULL hubs send no mail.
+
+### Alternatives considered
+- Showing links to the operator only (the previous plan): rejected by D-14.
+- A provider HTTP API (Postmark, SES API): SMTP works with any provider and keeps the choice open (OD-6).
+
+### Consequences
+A mailbox compromise gives the console password for an account without TOTP. This is stated in `docs/security.md` when built.
+
+## ADR-400 — Split the hub server into Gradle modules after M2; no Rust port now (Stream M, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-19). Nothing built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §6b (phase M2b).
+
+### Context
+`:server` is one Gradle module of about 23 500 lines in 13 packages. The master (M3) and later backends need to reuse parts of it.
+The owner asked whether to port the server to Rust now instead.
+
+### Decision
+1. After M2 and before M3, split `:server` into `foundation`, `identity`, `directory`, `messaging`, `calls`, `announcements`,
+   `files`, `admin` and `runtime`, plus `master` and `mail` when they are built. `calls` holds the ICE/TURN service and the
+   active-call policy now, and all of Stream C's server code later. Signal forwarding stays on the relay socket in `messaging`. Dependency rules are enforced by a test. It is a pure
+   refactor.
+2. The modules are made publishable but not published (OD-7). Anyone building another backend imports them as libraries.
+3. **No Rust port now.**
+   - The Kotlin server is tested and security-reviewed. A rewrite throws that away and delays every M phase.
+   - The server shares `:core:hub-protocol` (wire DTOs, certificates, canonical signing) with the Android and desktop clients. A
+     Rust server would need a second copy that can drift.
+   - Call media goes to Cloudflare or device to device, not through the server, so the server is a control plane where the JVM is
+     fast enough.
+   - Postgres moves the heavy data work out of the process.
+4. What keeps a later port possible is the **protocol**, not the language: `docs/protocol.md`, `docs/protocol-routes.txt` with
+   `RouteTableContractTest`, and the golden vectors. Any future implementation, Rust included, must pass those.
+
+### Alternatives considered
+- Port everything to Rust now: months of rewrite and re-review, a duplicated protocol layer, and the M plan blocked.
+- Port only hot parts now: no measurement says any part is hot.
+- Keep one module: M3 would reach into internals, and nothing can be imported later.
+
+### Revisit when
+M8's 50-tenant load test shows the JVM does not fit the chosen server, or the relay needs more connections per GB than the JVM can
+hold. Then port the **relay** first, as a separate process speaking the same wire protocol and checked against the golden vectors.
+

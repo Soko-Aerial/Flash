@@ -94,3 +94,29 @@ A dedicated, deterministic Compose `Layout` measuring fixed mosaic patterns base
 - **Data Models:** `FlashImageAttachmentUi` in `:core:messaging` with `id`, `uri`, `thumbUri`, `width`, `height`, `mimeType`, and optional `caption`.
 - **Composable:** `FlashImageGrid` in `:ui:chat` (`com.transfer.flash.ui.chat`).
 - **Integration:** Integrated seamlessly into `FlashMessageBubble` body.
+
+---
+
+## Album and tile fixes (TGFIX-CHAT, 2026-12-01)
+
+Status: **implemented, unit-tested, not device-verified** (`TGFIX-CHAT-02/03/05/06/07/12`).
+
+- **Every grid shape reports tile bounds** with its index (only the single tile did). The list stores
+  them in the per-conversation `FlashChatGeometry` under `(message id, index)` and the image id; the
+  viewer opens from `tile(messageId, index)` and can dismiss to `boundsForImage(page.image.id)`.
+- **Right-click on a tile** (`onImageSecondaryClick`): an album passes it, the tile consumes the press and
+  the menu targets the clicked photo. A plain bubble does not pass it, so its own menu still gets the click.
+  The "+N" overlay forwards right-clicks for tile 3.
+- **Merged reaction chip** (`FlashAlbumReactionMath`): counts people, not reactions; a tap removes your
+  reaction from every photo carrying it, or adds it once to the newest photo; details open on the member
+  with the most reactors.
+- **Stable album keys** (`FlashAlbumRowKeyer`): deleting the head photo or prepending an older page keeps
+  the row key; the entrance plays only for a genuinely new arrival.
+- **Pending photos fold**; the album's delivery icon shows the least-advanced member. Failed photos still
+  keep their own retryable bubble. Per-tile upload progress is NOT built: outgoing photos render as file
+  cards until their transfer completes (`RealFlashChatRepository.applyAttachmentWithLive`), a
+  `:core:messaging` projection change outside this task.
+- **Swipe-to-reply** on an album replies to its newest photo, like a bubble.
+- **Decoded-tile cross-fade** (160 ms): only when the decode lands ≥ 80 ms after the tile appeared (a
+  cache hit snaps, so scrolling never shimmers); alpha read in the draw phase; off under reduce motion
+  and on the ultra-low tier (no layer there).

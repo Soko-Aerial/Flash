@@ -58,6 +58,13 @@ enum class InviteRefusal { EXPIRED, USED }
  */
 class InviteRefusedException(val refusal: InviteRefusal, message: String) : IllegalArgumentException(message)
 
+/**
+ * The hub itself cannot sign certificates: its delegation is missing, revoked, expired or invalid (ERROR-1136). It stays an
+ * [IllegalStateException] for existing callers; [AuthRoutes] maps it to `503 ERR_INTERNAL`, which the client words as a hub
+ * problem. Before this class it became `409 ERR_CONFLICT`, and every fresh link was reported as "already used".
+ */
+class HubCannotIssueException(message: String) : IllegalStateException(message)
+
 /** An invite just created: the token exists ONLY here, the store keeps its hash. */
 data class CreatedInvite(val token: String, val link: String, val record: InviteRecord)
 
@@ -268,16 +275,16 @@ class EnrollmentService(
         // 2. The hub's own authority (no skew: the hub's own clock decides).
         val delegation = delegationCert
         if (delegations != null && !delegations.canIssue) {
-            return Result.failure(IllegalStateException("Server delegation certificate is not active"))
+            return Result.failure(HubCannotIssueException("Server delegation certificate is not active"))
         }
         if (revocations.isDelegationRevoked(delegationCert.serial)) {
-            return Result.failure(IllegalStateException("Server delegation certificate was revoked by the organisation root"))
+            return Result.failure(HubCannotIssueException("Server delegation certificate was revoked by the organisation root"))
         }
         if (!delegation.isValidAt(currentTimeMs, 0L)) {
-            return Result.failure(IllegalStateException("Server delegation certificate has expired"))
+            return Result.failure(HubCannotIssueException("Server delegation certificate has expired"))
         }
         if (!delegation.verifySignature()) {
-            return Result.failure(IllegalStateException("Server delegation certificate signature is invalid"))
+            return Result.failure(HubCannotIssueException("Server delegation certificate signature is invalid"))
         }
 
         // 3. One transaction: invite, duplicate/revoked device, quota, serial, signature, registry.
@@ -342,13 +349,13 @@ class EnrollmentService(
     fun renew(presented: DeviceCert, currentTimeMs: Long = System.currentTimeMillis()): Result<EnrollmentResult> {
         val delegation = delegationCert
         if (delegations != null && !delegations.canIssue) {
-            return Result.failure(IllegalStateException("Server delegation certificate is not active"))
+            return Result.failure(HubCannotIssueException("Server delegation certificate is not active"))
         }
         if (revocations.isDelegationRevoked(delegationCert.serial)) {
-            return Result.failure(IllegalStateException("Server delegation certificate was revoked by the organisation root"))
+            return Result.failure(HubCannotIssueException("Server delegation certificate was revoked by the organisation root"))
         }
         if (!delegation.isValidAt(currentTimeMs, 0L)) {
-            return Result.failure(IllegalStateException("Server delegation certificate has expired"))
+            return Result.failure(HubCannotIssueException("Server delegation certificate has expired"))
         }
         if (!HubRoles.isValid(presented.role) || !presented.verifySignature() ||
             presented.issuerPublicKey != delegation.delegatePublicKey
@@ -434,7 +441,7 @@ class EnrollmentService(
         // ago must still contain the 10 s back-date).
         val validFrom = maxOf(nowMs - DeviceCert.ISSUE_BACKDATE_MS, delegation.validFrom)
         val validTo = minOf(nowMs + certValidityMs, delegation.validTo)
-        check(validTo > nowMs) { "Server delegation certificate has expired" }
+        if (validTo <= nowMs) throw HubCannotIssueException("Server delegation certificate has expired")
         return DeviceCert.issue(
             issuerPrivateKey = serverPrivateKey,
             issuerPublicKey = delegation.delegatePublicKey,

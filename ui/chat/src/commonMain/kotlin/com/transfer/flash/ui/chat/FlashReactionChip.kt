@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -46,7 +47,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import com.transfer.flash.core.messaging.model.FlashReaction
+import com.transfer.flash.ui.theme.FlashColors
+import com.transfer.flash.ui.theme.FlashContrast
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashMotion
@@ -57,11 +62,125 @@ import com.transfer.flash.ui.theme.flashPressScale
 import com.transfer.flash.ui.theme.rememberFlashHaptics
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
+@Immutable
+data class FlashReactionChipColors(
+    val background: Color,
+    val border: Color,
+    val countText: Color,
+)
+
 /**
- * UI-009 Interactive Reaction Chip.
- *
- * Displays an emoji glyph, an animated count odometer, and an active accent
- * state when [FlashReaction.isSelfReacted] is true.
+ * Resolves reaction-chip fill, border, and count text colors so in-bubble chips preserve >= 3:1
+ * non-text contrast against both incoming/outgoing bubble fills and gradient wash stops, and
+ * >= 4.5:1 text contrast for counts (`B7`, `D8`).
+ */
+object FlashReactionChipColorsMath {
+
+    fun bubbleSurfaces(colors: FlashColors, isOutgoingBubble: Boolean, isDark: Boolean): List<Color> =
+        if (isOutgoingBubble) {
+            listOf(colors.chatBgOutgoing) + FlashBubbleGradientMath.viewportStops(colors, isDark)
+        } else {
+            listOf(colors.chatBgIncoming)
+        }
+
+    fun resolve(
+        colors: FlashColors,
+        isSelfReacted: Boolean,
+        inBubble: Boolean,
+        isOutgoingBubble: Boolean,
+        isDark: Boolean,
+    ): FlashReactionChipColors {
+        if (!inBubble) {
+            return FlashReactionChipColors(
+                background = if (isSelfReacted) colors.accentPrimary.copy(alpha = 0.14f) else colors.backgroundSurfaceSubtle,
+                border = if (isSelfReacted) colors.accentPrimary else colors.borderSubtle,
+                countText = if (isSelfReacted) colors.textLink else colors.textSecondary,
+            )
+        }
+        val surfaces = bubbleSurfaces(colors, isOutgoingBubble, isDark)
+        val anchorSurface = surfaces.first()
+        val pole = if (FlashContrast.ratio(Color.Black, anchorSurface) >= FlashContrast.ratio(Color.White, anchorSurface)) {
+            Color.Black
+        } else {
+            Color.White
+        }
+        return if (isSelfReacted) {
+            val bg = adjustToward(
+                base = colors.accentFill.copy(alpha = 1f),
+                target = pole,
+                surfaces = surfaces,
+                minRatio = FlashContrast.NON_TEXT,
+            )
+            val textPole = if (FlashContrast.ratio(Color.Black, bg) >= FlashContrast.ratio(Color.White, bg)) {
+                Color.Black
+            } else {
+                Color.White
+            }
+            val countText = adjustToward(
+                base = colors.onAccentFill.copy(alpha = 1f),
+                target = textPole,
+                surfaces = listOf(bg),
+                minRatio = FlashContrast.TEXT_AA,
+            )
+            FlashReactionChipColors(
+                background = bg,
+                border = bg,
+                countText = countText,
+            )
+        } else {
+            val baseBg = if (isOutgoingBubble) {
+                lerp(colors.chatBgOutgoing.copy(alpha = 1f), pole, 0.10f)
+            } else {
+                colors.backgroundSurfaceSubtle.copy(alpha = 1f)
+            }
+            val borderBase = if (isOutgoingBubble) colors.chatTextOutgoing.copy(alpha = 1f) else colors.borderDefault.copy(alpha = 1f)
+            val border = adjustToward(
+                base = borderBase,
+                target = pole,
+                surfaces = surfaces,
+                minRatio = FlashContrast.NON_TEXT,
+            )
+            val textBase = if (isOutgoingBubble) colors.chatTextOutgoing.copy(alpha = 1f) else colors.textPrimary.copy(alpha = 1f)
+            val textPole = if (FlashContrast.ratio(Color.Black, baseBg) >= FlashContrast.ratio(Color.White, baseBg)) {
+                Color.Black
+            } else {
+                Color.White
+            }
+            val countText = adjustToward(
+                base = textBase,
+                target = textPole,
+                surfaces = listOf(baseBg),
+                minRatio = FlashContrast.TEXT_AA,
+            )
+            FlashReactionChipColors(
+                background = baseBg,
+                border = border,
+                countText = countText,
+            )
+        }
+    }
+
+    private fun adjustToward(
+        base: Color,
+        target: Color,
+        surfaces: List<Color>,
+        minRatio: Float,
+    ): Color {
+        if (surfaces.all { FlashContrast.ratio(base, it) >= minRatio }) return base
+        var lo = 0f
+        var hi = 1f
+        repeat(20) {
+            val mid = (lo + hi) * 0.5f
+            val candidate = lerp(base, target, mid)
+            if (surfaces.all { FlashContrast.ratio(candidate, it) >= minRatio }) hi = mid else lo = mid
+        }
+        val adjusted = lerp(base, target, hi)
+        return if (surfaces.all { FlashContrast.ratio(adjusted, it) >= minRatio }) adjusted else target
+    }
+}
+
+/**
+ * UI-009 Interactive Reaction Chip with animated count roll and gentle selection scale/puff.
  *
  * 1-tap toggles reaction; long-press opens reactor attribution list.
  */
@@ -72,11 +191,22 @@ fun FlashReactionChip(
     onToggle: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    inBubble: Boolean = false,
+    isOutgoingBubble: Boolean = false,
+    compact: Boolean = false,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     val motion = FlashTheme.motion
+    val isDark = FlashTheme.isDark
     val haptics = rememberFlashHaptics()
+    val chipColors = FlashReactionChipColorsMath.resolve(
+        colors = colors,
+        isSelfReacted = reaction.isSelfReacted,
+        inBubble = inBubble,
+        isOutgoingBubble = isOutgoingBubble,
+        isDark = isDark,
+    )
     val interactionSource = remember { MutableInteractionSource() }
 
     val scaleAnim = remember { Animatable(1f) }
@@ -110,21 +240,13 @@ fun FlashReactionChip(
 
     // OPT-O03-02: Keep color and border width animations as State to defer reads into drawBehind
     val backgroundColorAnim = animateColorAsState(
-        targetValue = if (reaction.isSelfReacted) {
-            colors.accentPrimary.copy(alpha = 0.14f)
-        } else {
-            colors.backgroundSurfaceSubtle
-        },
+        targetValue = chipColors.background,
         animationSpec = motion.tweenFastSpec(),
         label = "reactionChipBg",
     )
 
     val borderColorAnim = animateColorAsState(
-        targetValue = if (reaction.isSelfReacted) {
-            colors.accentPrimary
-        } else {
-            colors.borderSubtle
-        },
+        targetValue = chipColors.border,
         animationSpec = motion.tweenFastSpec(),
         label = "reactionChipBorder",
     )
@@ -173,7 +295,10 @@ fun FlashReactionChip(
                     scaleX = scaleAnim.value
                     scaleY = scaleAnim.value
                 }
-                .sizeIn(minWidth = 36.dp, minHeight = 28.dp)
+                .sizeIn(
+                    minWidth = if (compact) 32.dp else 36.dp,
+                    minHeight = if (compact) 24.dp else 28.dp,
+                )
                 .flashPressScale(interactionSource, pressedScale = 0.94f)
                 .clip(CircleShape)
                 .drawBehind {
@@ -205,7 +330,10 @@ fun FlashReactionChip(
                         onLongClick()
                     },
                 )
-                .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4)
+                .padding(
+                    horizontal = if (compact) FlashSpacing.space4 else FlashSpacing.space8,
+                    vertical = if (compact) FlashSpacing.space2 else FlashSpacing.space4,
+                )
                 .semantics {
                     role = Role.Button
                     contentDescription = contentDesc
@@ -245,11 +373,7 @@ fun FlashReactionChip(
                         } else {
                             typography.numericDefault
                         },
-                        color = if (reaction.isSelfReacted) {
-                            colors.accentPrimary
-                        } else {
-                            colors.textSecondary
-                        },
+                        color = chipColors.countText,
                     )
                 }
             }

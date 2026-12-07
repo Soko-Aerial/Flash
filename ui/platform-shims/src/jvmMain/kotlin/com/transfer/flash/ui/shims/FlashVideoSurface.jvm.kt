@@ -43,6 +43,7 @@ public actual fun FlashVideoSurface(
     onFirstFrame: () -> Unit,
     onBuffering: (Boolean) -> Unit,
     onHostPaused: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") progressiveMedia: FlashProgressiveMedia?,
 ) {
     val playing by rememberUpdatedState(isPlaying)
     val muted by rememberUpdatedState(isMuted)

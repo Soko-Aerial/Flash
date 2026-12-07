@@ -76,7 +76,8 @@ class FlashHotScreenLayoutRegressionTest {
         val content = stripComments(uiChatFile("chat/FlashVoiceMessageCard.kt").readText())
         val cardStart = content.indexOf("fun FlashVoiceMessageCard(")
         assertTrue(cardStart >= 0)
-        val cardEnd = content.indexOf("private class FlashVoiceProgressState", startIndex = cardStart)
+        val cardEnd = content.indexOf("internal fun FlashVoicePlaybackFrames(", startIndex = cardStart)
+        assertTrue(cardEnd > cardStart)
         val cardBody = content.substring(cardStart, cardEnd)
 
         assertFalse(
@@ -85,7 +86,7 @@ class FlashHotScreenLayoutRegressionTest {
         )
         assertTrue(
             cardBody.contains("snapshotFlow { FlashVoicePlaybackCoordinator.activePlaybackKey }"),
-            "FlashVoiceMessageCard must observe activePlaybackKey via snapshotFlow only while playing",
+            "FlashVoiceMessageCard must observe activePlaybackKey via snapshotFlow only while it holds the claim",
         )
     }
 

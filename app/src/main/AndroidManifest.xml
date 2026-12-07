@@ -59,6 +59,10 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_CONNECT"
         tools:targetApi="s" />
+    <!-- Opening a received .apk hands it to the system installer (ACTION_VIEW). Since Android 8 the
+         installer refuses a source app that does not declare this; the user still has to allow
+         "Install unknown apps" for Flash, and the installer asks for that itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Tier 2 Transsion Hiber keep-alive overlay window (HIB-17). -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-feature
@@ -343,6 +347,19 @@
                 <action android:name="com.transfer.flash.action.RESUME_TRANSFER" />
                 <action android:name="com.transfer.flash.action.ACCEPT_TRANSFER" />
                 <action android:name="com.transfer.flash.action.DECLINE_TRANSFER" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Inline reply to a conversation notification (MessagingStyle RemoteInput).
+             Not exported: only the system notification UI can send it, through the explicit
+             FLAG_MUTABLE PendingIntent the notification carries, so no other app can post
+             messages as this device. -->
+        <receiver
+            android:name=".notifications.FlashMessageReplyReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.transfer.flash.action.REPLY_MESSAGE" />
+                <action android:name="com.transfer.flash.action.RETRY_REPLY_MESSAGE" />
             </intent-filter>
         </receiver>
 

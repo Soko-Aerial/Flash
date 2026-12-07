@@ -392,7 +392,7 @@ private fun VerificationCodeBlock(code: String) {
                 FlashText(
                     text = group,
                     style = codeStyle,
-                    color = colors.accentPrimary,
+                    color = colors.textLink,
                 )
             }
         }

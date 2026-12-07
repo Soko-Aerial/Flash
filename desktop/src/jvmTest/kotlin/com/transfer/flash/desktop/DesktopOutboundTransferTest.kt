@@ -13,6 +13,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -86,6 +87,55 @@ class DesktopOutboundTransferTest {
         val sourceFromPath = opener.open(sampleFile.absolutePath)
         val readFromPath = sourceFromPath.buffer().readByteArray()
         assertTrue(expectedBytes.contentEquals(readFromPath), "Bytes read via raw path must match source")
+    }
+
+    // ---- ADR-252: the desktop opener can also open at an offset ------------------------------
+
+    @Test
+    fun `desktop opener openAt reads from the offset for a file uri and a raw path`() {
+        val tempDir = Files.createTempDirectory("flash-opener-seek").toFile()
+        tempDirs += tempDir
+        val sampleFile = File(tempDir, "sample.dat")
+        val expectedBytes = ByteArray(200) { (it * 3 + 7).toByte() }
+        sampleFile.writeBytes(expectedBytes)
+        val offset = 40L
+        val expectedTail = expectedBytes.copyOfRange(offset.toInt(), expectedBytes.size)
+
+        // file: URI - the form the desktop app produces for a picked file.
+        DesktopTransferSources.openAt(sampleFile.toURI().toString(), offset)!!.buffer().use { source ->
+            assertTrue(
+                expectedTail.contentEquals(source.readByteArray()),
+                "openAt(file:) must start at the offset",
+            )
+        }
+
+        // Raw absolute path, including the Windows drive letter and separators.
+        DesktopTransferSources.openAt(sampleFile.absolutePath, offset)!!.buffer().use { source ->
+            assertTrue(
+                expectedTail.contentEquals(source.readByteArray()),
+                "openAt(raw path) must start at the offset",
+            )
+        }
+    }
+
+    @Test
+    fun `desktop opener openAt on a missing file returns null`() {
+        val tempDir = Files.createTempDirectory("flash-opener-missing").toFile()
+        tempDirs += tempDir
+        val missing = File(tempDir, "absent.dat")
+
+        assertNull(DesktopTransferSources.openAt(missing.absolutePath, 0L))
+        assertNull(DesktopTransferSources.openAt(missing.toURI().toString(), 8L))
+    }
+
+    @Test
+    fun `desktop opener openAt past EOF returns null`() {
+        val tempDir = Files.createTempDirectory("flash-opener-past-eof").toFile()
+        tempDirs += tempDir
+        val sampleFile = File(tempDir, "sample.dat")
+        sampleFile.writeBytes(byteArrayOf(1, 2, 3))
+
+        assertNull(DesktopTransferSources.openAt(sampleFile.absolutePath, 4L)?.use { true })
     }
 
     @Test

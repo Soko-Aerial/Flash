@@ -3,6 +3,7 @@
 package com.transfer.flash.core.messaging
 
 import com.transfer.flash.core.common.logging.FlashLog
+import com.transfer.flash.core.hubprotocol.HubNames
 import kotlinx.coroutines.sync.withLock
 import com.transfer.flash.core.messaging.protocol.GroupCanonical
 import com.transfer.flash.core.messaging.protocol.GroupCharter
@@ -1159,7 +1160,9 @@ internal class SignedGroups(
 
     /** A label the cert rules accept: never blank, never over the cap. */
     private fun label(preferred: String, fallback: String): String =
-        preferred.trim().take(GroupPolicy.MAX_LABEL_LENGTH).ifBlank { fallback.take(GroupPolicy.MAX_LABEL_LENGTH) }
+        (HubNames.clean(preferred) ?: preferred.trim())
+            .take(GroupPolicy.MAX_LABEL_LENGTH)
+            .ifBlank { fallback.take(GroupPolicy.MAX_LABEL_LENGTH) }
 
     private fun MemberCert.toRow(joinedAt: Long): GroupMemberEntity = GroupMemberEntity(
         groupId = groupId,

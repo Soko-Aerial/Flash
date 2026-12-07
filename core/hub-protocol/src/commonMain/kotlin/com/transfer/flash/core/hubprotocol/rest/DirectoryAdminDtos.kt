@@ -24,6 +24,8 @@ public data class MeDto(
     public val certSerial: Long = 0L,
     /** Epoch ms the caller's certificate stops being honoured (its `validTo` clamped to the delegation). */
     public val certExpiresAt: Long = 0L,
+    /** True when an administrator has locked this device's display name against self-rename (D5). */
+    public val nameLocked: Boolean = false,
 )
 
 /** Body of `POST /api/v1/departments`. */

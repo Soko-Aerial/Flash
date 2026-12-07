@@ -22,8 +22,13 @@ import com.transfer.flash.core.common.protocol.FlashTextFraming
 import com.transfer.flash.core.discovery.core.CompositeDiscovery
 import com.transfer.flash.core.discovery.core.FlashAdvertisedIdentity
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.core.messaging.DefaultPeerNameDirectory
 import com.transfer.flash.core.messaging.FlashChatRepository
+import com.transfer.flash.core.messaging.PeerNameDirectory
 import com.transfer.flash.core.messaging.RealFlashChatRepository
+import com.transfer.flash.core.messaging.reconcilePeerNameFromDirectory
+import com.transfer.flash.core.messaging.refreshPeerNameIfChanged
 import com.transfer.flash.core.messaging.protocol.ChatTextFrameCodec
 import com.transfer.flash.core.messaging.protocol.DirectChatFamily
 import com.transfer.flash.core.messaging.protocol.DirectMessageActionCodec
@@ -71,8 +76,10 @@ import com.transfer.flash.core.security.crypto.FlashFingerprint
 import com.transfer.flash.core.security.crypto.KeystoreFlashCrypto
 import com.transfer.flash.core.security.crypto.SecureBinaryFrameCodec
 import com.transfer.flash.core.security.enterprise.EnterpriseTrustStore
+import com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore
 import com.transfer.flash.core.engine.FlashPathSanitizer
 import com.transfer.flash.core.engine.bindLanSession
+import com.transfer.flash.core.engine.openSeekableSource
 import com.transfer.flash.core.security.trust.AndroidPreferencesTrustStore
 import com.transfer.flash.core.enterprise.AndroidPreferencesEnterpriseTrustStore
 import com.transfer.flash.core.enterprise.EnterpriseHub
@@ -87,9 +94,12 @@ import com.transfer.flash.core.calling.CallIceResolution
 import com.transfer.flash.core.calling.CallIceServerSpec
 import com.transfer.flash.core.calling.CallMediaPathPolicy
 import com.transfer.flash.core.calling.CallRouteCapabilities
+import com.transfer.flash.core.calling.FEATURE_HW_VIDEO
 import com.transfer.flash.core.calling.FEATURE_VIDEO_UPGRADE
 import com.transfer.flash.core.calling.FlashCalling
 import com.transfer.flash.core.calling.FlashWebRtcEngine
+import com.transfer.flash.core.calling.HubCallIceSnapshot
+import com.transfer.flash.core.calling.resolvePeerCallIce
 import com.transfer.flash.core.calling.OffLanCallEligibility
 import com.transfer.flash.core.calling.parseCallMediaPathPolicy
 import com.transfer.flash.core.calling.model.FlashCallDirection
@@ -104,6 +114,7 @@ import com.transfer.flash.core.ptt.PttPressOutcome
 import com.transfer.flash.core.ptt.PttSessionEngine
 import com.transfer.flash.ptt.PttSessionService
 import com.transfer.flash.core.ptt.floor.PttFloorState
+import com.transfer.flash.core.transfer.FileSourceOpener
 import com.transfer.flash.core.transfer.FlashTransferRepository
 import com.transfer.flash.core.transfer.RealFlashTransferRepository
 import com.transfer.flash.core.transfer.TransferFailureText
@@ -121,6 +132,7 @@ import com.transfer.flash.core.transfer.policy.TransferReconnectResumePolicy
 import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.identity.AppIdentity
 import com.transfer.flash.MainActivity
+import com.transfer.flash.notifications.FlashConversationDescriptor
 import com.transfer.flash.notifications.FlashNotificationManager
 import java.io.File
 import java.io.IOException
@@ -130,10 +142,12 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,6 +165,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.Source
 import okio.source
 import com.transfer.flash.core.common.perf.AndroidNetworkBand
 
@@ -278,6 +293,15 @@ object DiscoveryEngineHolder {
     /** The one object for everything about the organisation hub (ADR-120); null while the engine is stopped. */
     @Volatile
     private var enterpriseHubRef: EnterpriseHub? = null
+
+    /** Single D8 peer display-name resolver shared across chat, calling, pairing, hub files, and notifications. */
+    @Volatile
+    private var peerNamesRef: PeerNameDirectory? = null
+
+    /** Hook installed by [com.transfer.flash.di.AppEngine] so an admin-locked Hub rename updates DataStore too. */
+    @Volatile
+    internal var onLocalNameAdopted: ((String) -> Unit)? = null
+
     private val offLanCallSignalSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
     /** User opt-in to let the hub carry readable chat content (ADR-121). Default OFF; stored in SharedPreferences. */
@@ -398,6 +422,8 @@ object DiscoveryEngineHolder {
     /** Local display name, cached for the PTT ping frame's senderName field. */
     @Volatile
     private var localDeviceName: String? = null
+    private val _localFriendlyName = MutableStateFlow<String?>(null)
+    val localFriendlyName: StateFlow<String?> = _localFriendlyName.asStateFlow()
 
     /**
      * Attempt budget for restarting roam-killed sends, hoisted to a field so the budget survives
@@ -478,6 +504,38 @@ object DiscoveryEngineHolder {
     /** "Send smaller video in groups" (ADR-053), mirrored like [prioritiseVoiceQuality]. */
     @Volatile
     var smallerVideoForMany: Boolean = false
+
+    /**
+     * Settings → Calling → "Calls only through a relay", mirrored from `FlashSettingsDataStore` by
+     * `AppEngine` and read by the call ICE resolver for every call.
+     *
+     * A mirrored `var` for the same ADR-024 reason as the flags above. Unlike them it changes what
+     * ICE may be offered at all: when it is on and a TURN relay exists, calls are forced through
+     * `IceTransportPolicy.Relay`; when it is on and no relay exists, a call is refused rather than
+     * quietly going direct — which is what the user asked to prevent. A change applies to the NEXT
+     * call: a live call keeps the policy it started with (ADR-381).
+     *
+     * TGFIX finding 1: this used to be a `var` defaulting to `false` whose only writer was `AppEngine`,
+     * so a process booted by the background service, the keepalive worker or a notification action
+     * resolved every call with the switch OFF. It is now [relayOnlyGate]: unknown until the persisted
+     * value is read, unknown fails closed, and a cold-process copy is loaded at engine boot.
+     */
+    val relayOnlyGate: RelayOnlyCallsGate = RelayOnlyCallsGate(
+        readCached = { relayOnlyFlagsContext?.let { readRelayOnlyFlag(it) } },
+        writeCached = { enabled -> relayOnlyFlagsContext?.let { writeRelayOnlyFlag(it, enabled) } },
+    )
+
+    @Volatile
+    private var relayOnlyFlagsContext: Context? = null
+
+    /** The relay-only value to enforce right now: unknown counts as ON (fail closed). */
+    val relayOnlyCalls: Boolean get() = relayOnlyGate.effective
+
+    /** The single writer, called by `AppEngine` with the settings store's value. */
+    fun setRelayOnlyCalls(context: Context, enabled: Boolean) {
+        relayOnlyFlagsContext = context.applicationContext
+        relayOnlyGate.set(enabled)
+    }
 
     /**
      * ERROR-033: the device's performance tier, mirrored from `FlashSettingsDataStore` by
@@ -635,6 +693,12 @@ object DiscoveryEngineHolder {
 
     private fun newAppScope() = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    // Engine startup can outlive the broadcast waiting on it. The listener's timeout detaches
+    // from the startup job while ensureStarted retains its atomic start/stop contract.
+    private val notificationReplyStartupScope = newAppScope()
+    private val notificationReplyStartupLock = Any()
+    private var notificationReplyStartup: Deferred<FlashChatRepository?>? = null
+
     @Volatile
     private var networkRestartJob: Job? = null
 
@@ -673,6 +737,23 @@ object DiscoveryEngineHolder {
 
     fun currentChats(): FlashChatRepository? = chatRepo
 
+    suspend fun chatsForNotificationReply(context: Context): FlashChatRepository? {
+        currentChats()?.let { return it }
+        val appContext = context.applicationContext
+        val startup = synchronized(notificationReplyStartupLock) {
+            notificationReplyStartup ?: notificationReplyStartupScope.async {
+                ensureStarted(appContext)
+                currentChats()
+            }.also { attempt ->
+                notificationReplyStartup = attempt
+                attempt.invokeOnCompletion {
+                    synchronized(notificationReplyStartupLock) { notificationReplyStartup = null }
+                }
+            }
+        }
+        return startup.await()
+    }
+
     fun currentEnterpriseTrustStore(): EnterpriseTrustStore? = enterpriseTrustStoreRef
 
     fun currentOrgPeerResolver(): com.transfer.flash.core.enterprise.OrgPeerResolver? = orgPeerResolverRef
@@ -690,6 +771,17 @@ object DiscoveryEngineHolder {
         if (enterpriseTrustStoreRef?.isEnrolled == true) orgPeerResolverRef?.isKnownColleague(deviceId) == true else false
 
     fun currentEnterpriseHub(): EnterpriseHub? = enterpriseHubRef
+
+    fun currentPeerNames(): PeerNameDirectory? = peerNamesRef
+
+    internal fun installEnterpriseHubForTesting(
+        hub: EnterpriseHub?,
+        initialLocalName: String? = null,
+    ) {
+        enterpriseHubRef = hub
+        localDeviceName = initialLocalName
+        _localFriendlyName.value = initialLocalName
+    }
 
     fun hubContentViaHub(): kotlinx.coroutines.flow.StateFlow<Boolean> = hubContentViaHubFlag
 
@@ -735,6 +827,9 @@ object DiscoveryEngineHolder {
     private const val PREFS_FLAGS = "flash_flags"
     private const val KEY_KEEP_LISTENING = "keep_listening_in_background"
 
+    /** Cold-process copy of "Calls only through a relay"; see [relayOnlyGate]. */
+    private const val KEY_CALLS_RELAY_ONLY = "calls_relay_only"
+
     private val _discoveryMode = MutableStateFlow(FlashDiscoveryMode.STANDARD)
     val discoveryMode: kotlinx.coroutines.flow.StateFlow<FlashDiscoveryMode> = _discoveryMode
 
@@ -779,19 +874,48 @@ object DiscoveryEngineHolder {
      * [keepListeningInBackground] instead: a broken read must never silently switch off an opt-in
      * the user chose, and the cost of being wrong that way is one engine boot per 15 minutes.
      */
+    private fun writeRelayOnlyFlag(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_FLAGS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CALLS_RELAY_ONLY, enabled)
+            .apply()
+    }
+
+    /** `null` when the copy was never written (the relay gate then stays unknown, i.e. fails closed). */
+    private fun readRelayOnlyFlag(context: Context): Boolean? {
+        val prefs = context.getSharedPreferences(PREFS_FLAGS, Context.MODE_PRIVATE)
+        return if (prefs.contains(KEY_CALLS_RELAY_ONLY)) prefs.getBoolean(KEY_CALLS_RELAY_ONLY, true) else null
+    }
+
     private fun readKeepListeningFlag(context: Context): Boolean =
         context.getSharedPreferences(PREFS_FLAGS, Context.MODE_PRIVATE)
             .getBoolean(KEY_KEEP_LISTENING, false)
 
-    fun updateFriendlyName(newName: String) {
-        val trimmed = newName.trim()
-        if (trimmed.isBlank()) return
-        localDeviceName = trimmed
-        (network as? WsFlashNetwork)?.localFriendlyName = trimmed
-        pairing?.updateLocalName(trimmed)
+    /**
+     * Updates this device's local display name after sanitising through [HubNames.clean].
+     *
+     * Returns `false` if [newName] cleans to `null` (blank, control-only, or zero-width-only).
+     * When [fromHub] is `false`, notifies [EnterpriseHub.onLocalNameChanged] so the rename reaches
+     * the organisation Hub; when [fromHub] is `true` (admin-locked adoption from the Hub), the Hub
+     * notification is skipped to prevent ping-pong.
+     */
+    fun updateFriendlyName(newName: String, fromHub: Boolean = false): Boolean {
+        val cleaned = HubNames.clean(newName) ?: return false
+        val changed = localDeviceName != cleaned
+        localDeviceName = cleaned
+        _localFriendlyName.value = cleaned
+        appContextRef?.let { ctx ->
+            runCatching { AndroidPreferencesIdentityStore(ctx).updateFriendlyName(cleaned) }
+                .onFailure { Log.w(TAG_DISCOVERY, "Failed to persist updated friendly name", it) }
+        }
+        if (fromHub) {
+            onLocalNameAdopted?.invoke(cleaned)
+        }
+        (network as? WsFlashNetwork)?.localFriendlyName = cleaned
+        pairing?.updateLocalName(cleaned)
         chatRepo?.let { chat ->
             appScope.launch {
-                runCatching { chat.updateLocalDisplayName(trimmed) }
+                runCatching { chat.updateLocalDisplayName(cleaned) }
             }
         }
         val engine = composite
@@ -800,13 +924,14 @@ object DiscoveryEngineHolder {
         if (engine != null && id != null) {
             val newIdentity = FlashAdvertisedIdentity(
                 deviceId = FlashDeviceId(id),
-                friendlyName = trimmed,
+                friendlyName = cleaned,
                 deviceModel = android.os.Build.MODEL ?: "unknown",
                 protocolVersion = 2,
                 capabilities = setOf(FlashDeviceKind.CAP_MOBILE),
             )
+            identityRef = newIdentity
             engine.updateIdentity(newIdentity)
-            if (port > 0) {
+            if (changed && port > 0) {
                 appScope.launch {
                     if (engine.state.value.isAdvertising) {
                         engine.stopAdvertising()
@@ -815,6 +940,10 @@ object DiscoveryEngineHolder {
                 }
             }
         }
+        if (!fromHub) {
+            enterpriseHubRef?.onLocalNameChanged(cleaned)
+        }
+        return true
     }
 
     /**
@@ -840,6 +969,10 @@ object DiscoveryEngineHolder {
         if (!appScope.isActive) appScope = newAppScope()
         val appContext = context.applicationContext
         appContextRef = appContext
+        // TGFIX finding 1: a background boot never reaches AppEngine, so read the relay-only copy now.
+        if (relayOnlyFlagsContext == null) relayOnlyFlagsContext = appContext
+        relayOnlyGate.loadCachedIfUnknown()
+        Log.i(TAG_WS, "CALL_ICE relayOnly boot known=${relayOnlyGate.value != null} effective=$relayOnlyCalls")
         // Power locks first: everything below (socket bind, NSD registration, first sessions) needs
         // an awake CPU and a fully-powered radio, and they now outlive any single service instance.
         // Audit S3: TLS is mandatory and is built BEFORE any side effect (power locks, receivers,
@@ -874,11 +1007,12 @@ object DiscoveryEngineHolder {
         registerScreenReceiver(appContext)
         registerPttReceiver(appContext)
         val identity0 = AppIdentity(appContext)
+        val cleanedBootName = HubNames.clean(identity0.friendlyName) ?: "Flash Device"
         val identity = FlashAdvertisedIdentity(
             deviceId = FlashDeviceId(
                 value = identity0.deviceId.ifBlank { UUID.randomUUID().toString() },
             ),
-            friendlyName = identity0.friendlyName.ifBlank { "Flash Device" },
+            friendlyName = cleanedBootName,
             deviceModel = android.os.Build.MODEL ?: "unknown",
             protocolVersion = 2,
             capabilities = setOf(FlashDeviceKind.CAP_MOBILE),
@@ -887,6 +1021,7 @@ object DiscoveryEngineHolder {
         Log.i(TAG_DISCOVERY, "Starting Flash discovery with deviceId=${identity.deviceId.value} friendlyName=${identity.friendlyName}")
         localDeviceId = identity.deviceId.value
         localDeviceName = identity.friendlyName
+        _localFriendlyName.value = identity.friendlyName
         identityRef = identity
 
         val transport = com.transfer.flash.core.discovery.nsd.NsdTransport(
@@ -960,9 +1095,9 @@ object DiscoveryEngineHolder {
             transportProfile = { connectionPolicy().transport },
             localFeatures = {
             if (swarmBinding != null) {
-                setOf("sw1", "gs1", "hrs1", FEATURE_VIDEO_UPGRADE, "pr1", HubRevocationGossip.FEATURE)
+                setOf("sw1", "gs1", "hrs1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
             } else {
-                setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, "pr1", HubRevocationGossip.FEATURE)
+                setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
             }
         },
         )
@@ -1240,10 +1375,18 @@ object DiscoveryEngineHolder {
                     wsFallback()
                 }
             },
-            fileSourceOpener = { uriString ->
+            fileSourceOpener = object : FileSourceOpener {
                 // Phase 13B-2: FileSourceOpener.open() returns okio.Source; openSource() still
                 // yields the ContentResolver's InputStream, bridged here with `.source()`.
-                openSource(uriString, appContext).source()
+                override fun open(fileUri: String): Source = openSource(fileUri, appContext).source()
+
+                // ADR-252: the Dev Console payload is generated on the fly, so there is no offset
+                // to open at; null keeps the resume on the linear skip. Everything else asks the
+                // provider, which answers null for pipes and sub-section documents.
+                override fun openAt(fileUri: String, byteOffset: Long): Source? {
+                    if (fileUri == TEST_PAYLOAD_URI) return null
+                    return openSeekableSource(fileUri, appContext, byteOffset)
+                }
             },
             store = RoomTransferStore(db.transferDao(), db.transferChunkDao()),
             // #5: park every outbound send after FILE_START until the receiver accepts (a RESUME).
@@ -1342,7 +1485,38 @@ object DiscoveryEngineHolder {
         )
         modeController = modes
 
-        val enterpriseTrustStore = AndroidPreferencesEnterpriseTrustStore(appContext)
+        val savedEnterpriseTrustStore = AndroidPreferencesEnterpriseTrustStore(appContext)
+        val enterpriseTrustStore = object : EnterpriseTrustStore by savedEnterpriseTrustStore {
+            override suspend fun clearCredentials() {
+                val wasEnrolled = savedEnterpriseTrustStore.isEnrolled
+                // TGFIX-NOTIF (ERROR-1078): only conversations that exist because of the hub go with the
+                // enrolment — hub groups, and colleagues this device never paired with. Decided BEFORE the
+                // credentials are cleared, because the colleague check needs the enrolment. A paired LAN
+                // chat keeps its notification and shortcut.
+                val hubScoped = if (wasEnrolled) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val chats = chatRepo
+                            FlashNotificationManager.trackedConversationIds(appContext).filter { id ->
+                                chats?.isHubGroup(id) == true || (isOrgPeer(id) && !trustStore.isTrusted(id))
+                            }
+                        }.getOrElse {
+                            Log.w(TAG_DISCOVERY, "Could not classify conversations before unenrolment", it)
+                            emptyList()
+                        }
+                    }
+                } else {
+                    emptyList()
+                }
+                savedEnterpriseTrustStore.clearCredentials()
+                if (wasEnrolled) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { FlashNotificationManager.removeConversations(appContext, hubScoped) }
+                            .onFailure { Log.w(TAG_DISCOVERY, "Failed to remove conversation shortcuts after unenrolment", it) }
+                    }
+                }
+            }
+        }
         enterpriseTrustStoreRef = enterpriseTrustStore
         val hubRevocations = HubRevocationCache(
             directory = File(appContext.noBackupFilesDir, "hub-revocations").path,
@@ -1358,7 +1532,7 @@ object DiscoveryEngineHolder {
         appContextRef = appContext
         val hub = EnterpriseHub(
             deviceId = identity.deviceId.value,
-            friendlyName = identity.friendlyName,
+            friendlyNameProvider = { currentFriendlyName() ?: identity.friendlyName },
             crypto = crypto,
             trustStore = enterpriseTrustStore,
             scope = appScope,
@@ -1366,9 +1540,35 @@ object DiscoveryEngineHolder {
             allowCleartext = { debuggable },
             // ADR-126: this device's own sealing key, wrapped by the Android Keystore, published to the hub after enrolment.
             sealingKeyStore = com.transfer.flash.core.security.enterprise.AndroidHubSealingKeyStore(appContext),
+            onAdminLockedName = { hubName -> updateFriendlyName(hubName, fromHub = true) },
         )
         enterpriseHubRef = hub
         hub.start()
+
+        val orgPeerResolver = com.transfer.flash.core.enterprise.RealOrgPeerResolver(
+            dao = db.orgDirectoryDao(),
+            trustStore = trustStore,
+            isEnrolled = { enterpriseTrustStore.isEnrolled },
+            permitsOrg = hubRevocations::permitsOrg,
+            revocations = hubRevocations::current,
+            enrolledRoot = { enterpriseTrustStore.credentials.value?.rootFingerprint },
+            localDeviceId = identity.deviceId.value,
+            ownFingerprintProvider = {
+                crypto.identityPublicKeyEncoded.let {
+                    com.transfer.flash.core.security.crypto.FlashFingerprint.fingerprint(it).joinToString("") { b ->
+                        (b.toInt() and 0xFF).toString(16).padStart(2, '0').uppercase()
+                    }
+                }
+            },
+        )
+        orgPeerResolverRef = orgPeerResolver
+        val peerNames = DefaultPeerNameDirectory(
+            trustStore = trustStore,
+            orgPeerResolver = orgPeerResolver,
+            sessionName = { peerId -> networkImpl.activeSessions.value[FlashDeviceId(peerId)]?.peer?.friendlyName },
+            discoveredName = { peerId -> engine.discoveredEndpoints.value.firstOrNull { it.deviceId.value == peerId }?.friendlyName },
+        )
+        peerNamesRef = peerNames
 
         // ADR-126: end-to-end sealing of hub chat content, with the colleague key pins that notice a changed key.
         val hubSealingPins = com.transfer.flash.core.security.enterprise.HubSealingPins(
@@ -1383,6 +1583,10 @@ object DiscoveryEngineHolder {
             pairedIdentityFingerprint = { id ->
                 if (trustStore.isTrusted(id) && trustStore.isVerified(com.transfer.flash.core.common.model.FlashDeviceId(id))) trustStore.getPin(id) else null
             },
+            orgStatementIdentityFingerprint = { id -> orgPeerResolver.resolve(id)?.keyFingerprint },
+            refresh = { hub.peers.refresh(it) },
+            groupMemberLookup = { groupId, deviceId -> hub.peers.lookupGroupMember(groupId, deviceId) },
+            groupMemberRefresh = { groupId, deviceId -> hub.peers.refreshGroupMember(groupId, deviceId) },
             lookup = { hub.peers.lookup(it) },
         )
         val hubGroupE2ee = com.transfer.flash.core.messaging.hub.HubGroupE2eeCoordinator(
@@ -1403,24 +1607,6 @@ object DiscoveryEngineHolder {
                 )
             }
         }
-
-        val orgPeerResolver = com.transfer.flash.core.enterprise.RealOrgPeerResolver(
-            dao = db.orgDirectoryDao(),
-            trustStore = trustStore,
-            isEnrolled = { enterpriseTrustStore.isEnrolled },
-            permitsOrg = hubRevocations::permitsOrg,
-            revocations = hubRevocations::current,
-            enrolledRoot = { enterpriseTrustStore.credentials.value?.rootFingerprint },
-            localDeviceId = identity.deviceId.value,
-            ownFingerprintProvider = {
-                crypto.identityPublicKeyEncoded.let {
-                    com.transfer.flash.core.security.crypto.FlashFingerprint.fingerprint(it).joinToString("") { b ->
-                        (b.toInt() and 0xFF).toString(16).padStart(2, '0').uppercase()
-                    }
-                }
-            },
-        )
-        orgPeerResolverRef = orgPeerResolver
         // Plan B B4: the hub-signed group rosters (hub groups keep working on the LAN). The chat is built below; the holder
         // lets the directory sync's refresh reach it once it exists.
         var hubRosterChat: RealFlashChatRepository? = null
@@ -1460,6 +1646,24 @@ object DiscoveryEngineHolder {
             verifier = com.transfer.flash.core.security.enterprise.FlashCryptoEcdsaVerifier(crypto),
             revocationsProvider = { hubRevocations.current() },
             scope = appScope,
+            onMemberChanged = { hub.onDirectoryMemberChanged(it) },
+            onDisplayNameChanged = { deviceId, newDisplayName ->
+                val changed = refreshPeerNameIfChanged(
+                    peerId = deviceId,
+                    rawNewName = newDisplayName,
+                    trustStore = trustStore,
+                    conversationDao = db.conversationDao(),
+                    groupMemberDao = db.groupMemberDao(),
+                    orgPeerResolver = orgPeerResolver,
+                    fromHubDirectory = true,
+                    onTitleChanged = { peerId, cleanedName ->
+                        FlashNotificationManager.onConversationTitleChanged(appContext, peerId, cleanedName)
+                    },
+                )
+                if (changed) {
+                    pairing?.refreshTrustedPeers()
+                }
+            },
         )
         val groupPolicyMonitor = com.transfer.flash.core.enterprise.HubGroupPolicyMonitor(
             credentials = enterpriseTrustStore.credentials,
@@ -1485,6 +1689,27 @@ object DiscoveryEngineHolder {
                 orgPeerResolver.refreshFromSnapshot()
                 val chat = hubRosterChat
                 if (chat == null) hubGroupRosters.refresh() else chat.refreshHubGroupRosters()
+                appScope.launch {
+                    var anyReconciled = false
+                    trustStore.getTrustedPeers().forEach { (deviceId, _) ->
+                        if (peerNames.conflictingDirectoryName(deviceId.value) != null) {
+                            val reconciled = reconcilePeerNameFromDirectory(
+                                peerId = deviceId.value,
+                                trustStore = trustStore,
+                                conversationDao = db.conversationDao(),
+                                groupMemberDao = db.groupMemberDao(),
+                                orgPeerResolver = orgPeerResolver,
+                                onTitleChanged = { peerId, cleanedName ->
+                                    FlashNotificationManager.onConversationTitleChanged(appContext, peerId, cleanedName)
+                                },
+                            )
+                            if (reconciled) anyReconciled = true
+                        }
+                    }
+                    if (anyReconciled) {
+                        pairing?.refreshTrustedPeers()
+                    }
+                }
             },
             clearResolver = {
                 orgPeerResolver.clear()
@@ -1529,7 +1754,7 @@ object DiscoveryEngineHolder {
         val chatImpl = RealFlashChatRepository(
             scope = appScope,
             localDeviceId = identity.deviceId.value,
-            localDisplayName = identity.friendlyName,
+            localDisplayName = currentFriendlyName() ?: identity.friendlyName,
             isOrgPeer = { peerId -> if (enterpriseTrustStore.isEnrolled) orgPeerResolver.isOrgPeer(peerId) else false },
             orgPeerResolver = orgPeerResolver,
             hubGroupRosters = hubGroupRosters,
@@ -1580,7 +1805,7 @@ object DiscoveryEngineHolder {
             radioOnlyPeerIds = radioPort?.radioPeerIds ?: kotlinx.coroutines.flow.emptyFlow(),
             // A conversationId is the peer's device UUID; resolve it to the paired friendly name so
             // the chat list / header show the real name instead of the raw id. Falls back to org snapshot display name.
-            peerNameResolver = { id -> trustStore.getTrustedPeers()[FlashDeviceId(id)] ?: orgPeerResolver.displayName(id) },
+            peerNameResolver = peerNames::nameOf,
             // B4: join live transfer progress onto chat attachment rows so a chat bubble mirrors the
             // Transfers tab (image thumbnail / file card with progress). Completed transfers drop out
             // of activeTransfers; applyAttachment then falls back to the row's stored path so the
@@ -1770,7 +1995,7 @@ object DiscoveryEngineHolder {
             hubFileDao = db.hubFileDao(),
             offLanCallSupported = {
                 val cfg = hub.validCallIceConfig()
-                CallRouteCapabilities(
+                val caps = CallRouteCapabilities(
                     isDirectLanReachable = false,
                     isHubConnected = hub.relay.state.value.canSend,
                     hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
@@ -1780,7 +2005,27 @@ object DiscoveryEngineHolder {
                     iceServers = cfg?.iceServers.orEmpty()
                         .filter { it.urls.isNotEmpty() }
                         .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-                ).evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+                    userRelayOnly = relayOnlyCalls,
+                )
+                // Under force-relay the only question is "is there a TURN relay to carry it":
+                // a hub that "supports off-LAN calling" with STUN-only servers cannot hide this
+                // device's address, so the call must not be offered.
+                if (relayOnlyCalls) {
+                    caps.resolveCallIce() is CallIceResolution.Ready
+                } else {
+                    caps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+                }
+            },
+            callsForbiddenByRelayOnly = {
+                // The same "no TURN" answer as above, but asked about *every* path: with the switch
+                // on and no relay, resolveCallIce refuses a LAN peer too, so the call buttons must
+                // not be offered for any chat kind.
+                relayOnlyCalls && !hasTurnRelay(hub.validCallIceConfig())
+            },
+            // TGFIX finding 7: the two lambdas above are read when the header recomputes; re-run it when
+            // any of their inputs changes so the call buttons follow the switch, the TURN config and the relay.
+            callRouteInputs = combine(relayOnlyGate.flow, hub.callIceConfig, hub.relay.state) { a, b, c ->
+                Triple(a, b, c.canSend)
             },
             allowPersonalHubLink = { groupPolicyMonitor.currentPolicy().allowPersonalHubLink },
             groupE2eeMode = { groupPolicyMonitor.currentPolicy().groupE2eeMode },
@@ -1797,28 +2042,74 @@ object DiscoveryEngineHolder {
         chatImpl.onGroupOfferRefused = { groupId, groupName, message ->
             FlashNotificationManager.showGroupOfferRefused(appContext, groupId, groupName, message)
         }
+        // Conversation notifications: the manager holds no engine reference (it must stay usable without a
+        // context), so the host supplies the two facts only the engine knows. The resolver reads the live
+        // chat-list snapshot, so a conversation renamed since its last message still notifies under its
+        // current title, and a group frame whose title the caller did not pass is still recognised as a
+        // group. Archived rows count too: an archived chat still arrives in the shade.
+        FlashNotificationManager.peerNameResolver = peerNames::nameOf
+        FlashNotificationManager.conversationDescriptorResolver = { conversationId ->
+            val list = chatImpl.chatListState.value
+            val item = list.items.firstOrNull { it.id == conversationId }
+                ?: list.archivedItems.firstOrNull { it.id == conversationId }
+            val resolvedPeerName = peerNames.nameOf(conversationId)
+            when {
+                item != null && !item.isGroup ->
+                    FlashConversationDescriptor(title = resolvedPeerName ?: item.title, isGroup = false)
+                item != null ->
+                    FlashConversationDescriptor(title = item.title, isGroup = true)
+                resolvedPeerName != null ->
+                    FlashConversationDescriptor(title = resolvedPeerName, isGroup = false)
+                else -> null
+            }
+        }
+        FlashNotificationManager.localUserNameResolver = { currentFriendlyName() }
+        chatImpl.onConversationsRemoved = { conversationIds ->
+            conversationIds.forEach { FlashNotificationManager.removeConversation(appContext, it) }
+        }
         hubRosterChat = chatImpl
         // The coordinator above may have finished its first sync while hubRosterChat was still null: project the stored
         // rosters now so a group an administrator put this device in appears without waiting for the next sync.
         appScope.launch { runCatching { chatImpl.refreshHubGroupRosters() } }
         presenceChat = chatImpl
 
-        // Sync peer friendly name across paired devices when peer connects with an updated name
+        // Sync peer friendly name across paired devices / org colleagues when session reports a changed name.
         appScope.launch {
             networkImpl.activeSessions.collect { sessions ->
+                var anyTrustedRenamed = false
                 sessions.values.forEach { session ->
-                    val peerId = session.peerDeviceId
-                    val reportedName = session.peer.friendlyName.trim()
-                    if (reportedName.isNotBlank() && trustStore.isTrusted(peerId)) {
-                        val knownName = trustStore.getTrustedPeers()[peerId]
-                        if (knownName != reportedName) {
-                            Log.i(TAG_DISCOVERY, "Syncing updated friendly name for trusted peer ${peerId.value}: '$knownName' -> '$reportedName'")
-                            trustStore.trustPeer(peerId, reportedName)
-                            db.conversationDao().updateDirectTitle(peerId.value, reportedName)
-                            // Also update the member's display name in every group they belong to.
-                            db.groupMemberDao()?.updateMemberDisplayName(peerId.value, reportedName)
-                        }
+                    val peerId = session.peerDeviceId.value
+                    val changed = refreshPeerNameIfChanged(
+                        peerId = peerId,
+                        rawNewName = session.peer.friendlyName,
+                        trustStore = trustStore,
+                        conversationDao = db.conversationDao(),
+                        groupMemberDao = db.groupMemberDao(),
+                        orgPeerResolver = orgPeerResolver,
+                        onTitleChanged = { id, cleanedName ->
+                            FlashNotificationManager.onConversationTitleChanged(appContext, id, cleanedName)
+                        },
+                    )
+                    val reconciled = if (peerNames.conflictingDirectoryName(peerId) != null) {
+                        reconcilePeerNameFromDirectory(
+                            peerId = peerId,
+                            trustStore = trustStore,
+                            conversationDao = db.conversationDao(),
+                            groupMemberDao = db.groupMemberDao(),
+                            orgPeerResolver = orgPeerResolver,
+                            onTitleChanged = { id, cleanedName ->
+                                FlashNotificationManager.onConversationTitleChanged(appContext, id, cleanedName)
+                            },
+                        )
+                    } else {
+                        false
                     }
+                    if (changed || reconciled) {
+                        anyTrustedRenamed = true
+                    }
+                }
+                if (anyTrustedRenamed) {
+                    pairing?.refreshTrustedPeers()
                 }
             }
         }
@@ -1836,7 +2127,7 @@ object DiscoveryEngineHolder {
         val pairingCoordinator = PairingCoordinator(
             localFingerprintHex = localFingerprintHex,
             localDeviceId = identity.deviceId.value,
-            localName = identity.friendlyName,
+            localName = currentFriendlyName() ?: identity.friendlyName,
             localModel = identity.deviceModel,
             ephemeralPublicKey = ephemeralPublicKey,
             trustStore = trustStore,
@@ -1875,7 +2166,12 @@ object DiscoveryEngineHolder {
                     else "The other device no longer trusts you. Pair again to reconnect.",
                 )
                 appScope.launch { networkImpl.disconnect(FlashDeviceId(peerId)) }
+                appScope.launch(Dispatchers.IO) {
+                    runCatching { FlashNotificationManager.removeConversation(appContext, peerId) }
+                        .onFailure { Log.w(TAG_DISCOVERY, "Failed to remove a revoked peer shortcut", it) }
+                }
             },
+            peerNameResolver = peerNames::nameOf,
         )
 
         // ---- calling (C7 / ADR-025 / UI-050): WebRTC voice/video, signaling over the same WS
@@ -1902,7 +2198,7 @@ object DiscoveryEngineHolder {
         )
         val callCoordinator = CallCoordinator(
             localDeviceId = identity.deviceId.value,
-            localName = identity.friendlyName,
+            localName = currentFriendlyName() ?: identity.friendlyName,
             scope = appScope,
             // Group Phase 0 trust closure: paired peers and verified ORG colleagues may ring (mayRing).
             isTrustedPeer = { peerId ->
@@ -1923,6 +2219,9 @@ object DiscoveryEngineHolder {
             reachPeer = { peerId -> autoConnector?.ensureSession(peerId, AutoConnector.CALL_DIAL_BUDGET_MS) ?: false },
             // ADR-078: "Turn on camera" is offered only to a peer whose HELLO advertised cv1.
             peerFeatures = { peerId -> networkImpl.activeSessions.value[FlashDeviceId(peerId)]?.peer?.features.orEmpty() },
+            // ADR-390: MediaCodec H.264 (DefaultVideoEncoderFactory) is preferred on a leg whose peer
+            // advertised hwv1 too; the desktop never does, so its legs stay VP8-only.
+            localHardwareVideo = true,
             // Read per sample, not captured once: flipping the switch mid-call has to take effect
             // on that call, not the next one.
             prioritiseVoice = { prioritiseVoiceQuality },
@@ -1930,48 +2229,26 @@ object DiscoveryEngineHolder {
             // ERROR-033: capture size, Opus packetization and the call-recovery windows all come
             // from the device's tier. Read per call for the same reason as above.
             performanceMode = { performanceMode },
-            peerNameResolver = { peerId ->
-                trustStore.getTrustedPeers()[FlashDeviceId(peerId)]
-                    ?: engine.discoveredEndpoints.value.firstOrNull { it.deviceId.value == peerId }?.friendlyName
-            },
+            peerNameResolver = peerNames::nameOf,
             // G2: Ethernet or the connected Wi-Fi band, cached by AndroidNetworkBand.
             networkBand = { AndroidNetworkBand.read(appContext) },
-            callIceResolver = { peerId ->
-                val isRevoked = trustStore.isRevoked(FlashDeviceId(peerId)) ||
-                    (enterpriseTrustStore.isEnrolled && orgPeerResolver.isRevokedColleague(peerId))
-                val hasLanSession = networkImpl.activeSessions.value.containsKey(FlashDeviceId(peerId))
-                val discoveredOnLan = engine.discoveredEndpoints.value.any { it.deviceId.value == peerId }
-                if (isRevoked) {
-                    CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_REVOKED)
-                } else if (hasLanSession || !enterpriseTrustStore.isEnrolled) {
-                    CallRouteCapabilities(
-                        isDirectLanReachable = true,
-                        isHubConnected = false,
-                        hubSupportsOffLanCalling = false,
-                        peerSupportsOffLanCalling = false,
-                        isPeerRevoked = false,
-                    ).resolveCallIce()
-                } else {
-                    val cfg = hub.ensureFreshCallIceConfig() ?: hub.validCallIceConfig()
-                    val caps = CallRouteCapabilities(
-                        isDirectLanReachable = false,
-                        isHubConnected = hub.relay.state.value.canSend,
-                        hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
-                        peerSupportsOffLanCalling = orgPeerResolver.isOrgPeer(peerId) ||
-                            peerId in hub.hubOnlinePeerIds.value,
-                        isPeerRevoked = false,
-                        mediaPolicy = parseCallMediaPathPolicy(cfg?.mediaPolicy),
-                        iceServers = cfg?.iceServers.orEmpty()
-                            .filter { it.urls.isNotEmpty() }
-                            .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-                    )
-                    val resolved = caps.resolveCallIce(ttlSeconds = cfg?.ttlSeconds)
-                    if (resolved is CallIceResolution.Unavailable && discoveredOnLan) {
-                        caps.copy(isDirectLanReachable = true).resolveCallIce()
-                    } else {
-                        resolved
-                    }
-                }
+            // ADR-381: the coordinator passes the relay-only value it froze at call start; the rule itself
+            // lives in core:calling (resolvePeerCallIce) so Android and Desktop cannot drift.
+            userRelayOnly = { relayOnlyGate.value },
+            callRouteResolver = { peerId, relayOnly ->
+                resolvePeerCallIce(
+                    userRelayOnly = relayOnly,
+                    isRevoked = trustStore.isRevoked(FlashDeviceId(peerId)) ||
+                        (enterpriseTrustStore.isEnrolled && orgPeerResolver.isRevokedColleague(peerId)),
+                    isEnrolled = enterpriseTrustStore.isEnrolled,
+                    hasLanSession = networkImpl.activeSessions.value.containsKey(FlashDeviceId(peerId)),
+                    discoveredOnLan = engine.discoveredEndpoints.value.any { it.deviceId.value == peerId },
+                    isHubConnected = hub.relay.state.value.canSend,
+                    peerSupportsOffLanCalling = orgPeerResolver.isOrgPeer(peerId) ||
+                        peerId in hub.hubOnlinePeerIds.value,
+                    cachedConfig = { hub.validCallIceConfig().toCallIceSnapshot() },
+                    freshConfig = { hub.ensureFreshCallIceConfig().toCallIceSnapshot() },
+                )
             },
             sendFrame = { frame, peerId ->
                 val encoded = CallFrameCodec.encode(frame)
@@ -2004,6 +2281,7 @@ object DiscoveryEngineHolder {
                         iceServers = iceCfg?.iceServers.orEmpty()
                             .filter { it.urls.isNotEmpty() }
                             .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+                        userRelayOnly = relayOnlyCalls,
                     )
                     if (offLanCaps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported) {
                         val sent = hub.relay.sendCallSignal(
@@ -2046,6 +2324,7 @@ object DiscoveryEngineHolder {
                     video = entry.video,
                     durationMs = entry.durationMs,
                     endedAt = entry.endedAt,
+                    groupId = entry.groupId,
                 )
             },
         )
@@ -2368,13 +2647,22 @@ object DiscoveryEngineHolder {
             queueTicket = chatImpl::queueHubFile,
             outgoingEnded = chatImpl::hubFileEnded,
             outgoingRetried = chatImpl::hubFileRetried,
-            openSource = { uriString -> openSource(uriString, appContext).source() },
+            // ADR-252: same opener as the direct path, with the positional half where the host can
+            // provide it (the hub engine only ever calls `open`, so behaviour is unchanged there).
+            openSource = object : FileSourceOpener {
+                override fun open(fileUri: String): Source = openSource(fileUri, appContext).source()
+
+                override fun openAt(fileUri: String, byteOffset: Long): Source? {
+                    if (fileUri == TEST_PAYLOAD_URI) return null
+                    return openSeekableSource(fileUri, appContext, byteOffset)
+                }
+            },
             receivedDirectory = { receivedDir.path },
             isDirectlyReachable = { peerId ->
                 networkImpl.activeSessions.value.containsKey(FlashDeviceId(peerId)) ||
                     engine.discoveredEndpoints.value.any { it.deviceId.value == peerId }
             },
-            peerName = { id -> trustStore.getTrustedPeers()[FlashDeviceId(id)] ?: orgPeerResolver.displayName(id) },
+            peerName = peerNames::nameOf,
             autoDownload = { peerId, mime ->
                 // Voice notes follow their own setting for a verified hub colleague too; every other kind needs a paired sender.
                 (mime.startsWith("audio/") && autoDownloadVoice && orgPeerResolver.isOrgPeer(peerId)) || trustStore.isTrusted(peerId) && when {
@@ -2395,7 +2683,7 @@ object DiscoveryEngineHolder {
             pairingCoordinator.pairing.collect { model ->
                 val ctx = appContextRef ?: return@collect
                 if (model != null && model.phase == com.transfer.flash.ui.chat.FlashPairingPhase.RequestReceived && !FlashNotificationManager.appForeground) {
-                    FlashNotificationManager.showPairingRequest(ctx, model.request.peerName)
+                    FlashNotificationManager.showPairingRequest(ctx, model.request.peerName, model.peerDeviceId)
                 } else if (model == null || model.phase != com.transfer.flash.ui.chat.FlashPairingPhase.RequestReceived) {
                     FlashNotificationManager.clearPairingRequest(ctx)
                 }
@@ -3695,6 +3983,11 @@ object DiscoveryEngineHolder {
         autoConnector = null
         localDeviceId = null
         localDeviceName = null
+        _localFriendlyName.value = null
+        peerNamesRef = null
+        FlashNotificationManager.peerNameResolver = null
+        FlashNotificationManager.conversationDescriptorResolver = null
+        FlashNotificationManager.localUserNameResolver = null
         sendXferControl = null
         sendXferRefuseControl = null
         onIncomingOffer = null
@@ -3732,6 +4025,26 @@ object DiscoveryEngineHolder {
 
     const val TOTAL_TEST_BYTES: Long = 10L * 1024 * 1024
 
+
+    /** Whether the cached hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */
+    private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.toCallIceSnapshot(): HubCallIceSnapshot? =
+        this?.let { cfg ->
+            HubCallIceSnapshot(
+                offLanCallingSupported = cfg.offLanCallingSupported,
+                mediaPolicy = cfg.mediaPolicy,
+                iceServers = cfg.iceServers
+                    .filter { it.urls.isNotEmpty() }
+                    .map { CallIceServerSpec(it.urls, it.username, it.credential) },
+                ttlSeconds = cfg.ttlSeconds,
+            )
+        }
+
+    private fun hasTurnRelay(cfg: com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?): Boolean =
+        cfg?.iceServers.orEmpty().any { server ->
+            server.urls.any { url ->
+                url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+            }
+        }
 
     private const val WAKE_LOCK_TAG = "flash:ws-mesh"
     private const val WIFI_LOCK_TAG = "flash:ws-mesh-wifi"

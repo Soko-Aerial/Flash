@@ -144,6 +144,8 @@ Uses semantic tokens exclusively — incoming/outgoing surfaces and text colors 
 
 **Implementation status (2026-08-21):** UI-019 implemented. `ui/chat/.../FlashVoiceMessageCard.kt` contains `FlashVoiceMessageCard`, `FlashVoiceBadge`, `FlashVoiceWaveform` (Canvas, tap-to-seek + drag scrub), `FlashVoiceSpeedPill`, and `FlashVoiceMath` (pure logic). Model: `FlashVoiceAttachmentUi` + `FlashMessageUi.voiceAttachments` in `:core:messaging`. Integrated in `FlashMessageBubble`; sample voice message added to `sampleFlashConversationState()`. Unit tests: `FlashVoiceLogicTest.kt` (13 tests — duration format, bucketing/peak preservation, tap fraction/bar mapping, elapsed-from-fraction, speed cycle/labels, trailing-label swap, played-bar count).
 
+**Playback state update (2026-11-30).** The voice card and Shared content both use the player's explicit result. Actual EOF fills the voice waveform and the next Play rewinds. Buffering and transient suppression keep the active playback claim. A permanent pause or error frees the claim and keeps the current position. Host tests exercise the production claim and replay logic. Device checks are P1W2-VOICE-01..04.
+
 Implementation deviations from this spec (minor):
 - Scrub preview uses the same played-color rendering as settled progress (no separate scrub tint).
 - The demo-mode ticker advances `elapsedMs` by `TICK_MS × speed` per tick; playback auto-stops at track end.
@@ -182,6 +184,67 @@ Dependencies: **none added**. Real audio decode/playback intentionally deferred 
 - Accessibility custom seek actions + scrubbing announcements.
 - Voice-to-text transcript chip under the waveform.
 - Paused-position persistence per message.
+
+## Revision 2026-12-01 — playback truth, failure state and motion (TGFIX-VOICE, ADR-384)
+
+**Status:** DESIGNED → IMPLEMENTED (unit-tested, not device-verified; device checks `TGFIX-VOICE-01..08`).
+
+### Why
+
+A review of the Telegram-upgrade branch found that the card and the Shared content audio row kept
+their own `isPlaying` flag and only sampled the player while that flag was true. When the player and
+the flag disagreed (Android scrubbing a finished note restarted audio by itself; ERROR-1079) the UI
+showed Paused, held no coordinator claim and froze its progress. Failures were silent on both hosts.
+Progress moved in 100 ms steps, whole bars at a time.
+
+### One controller, one truth
+
+`FlashVoicePlaybackController` (`ui/chat/.../FlashVoicePlaybackController.kt`) is shared by the card
+and the Shared content row. The **player's** `playbackState()` is the only source of "playing": after
+every command (play, pause, seek, speed) the controller re-reads it, and the frame loop keeps reading it
+while the state keeps the coordinator claim. The controller owns the claim, the progress, the scrub
+preview, the speed and the failure. The Shared content row now reuses the card's waveform, speed pill
+and badge, so it gains a waveform progress bar, tap/drag seek, a position label and the speed pill.
+
+### Failed state
+
+| Element | Spec |
+|---|---|
+| Badge | `textError` fill, `Retry` glyph, description "Retry voice message". Tap = retry (`play()` again; Android rebuilds the player, desktop reopens). |
+| Reason | One line under the waveform, `metadataDefault`, `textError`, ellipsized. Sentences: UnsupportedFormat "Can't play this format on this device"; SourceMissing "The recording is missing"; OutputUnavailable "No audio output available"; AudioBusy "Audio is in use by another app"; PlaybackError "Couldn't play this voice message". |
+| Waveform | Drawn at 40 % alpha; seek still allowed (the position is kept for the retry). |
+| Announcement | Card `stateDescription` = "Couldn't play. <reason>", `liveRegion = Polite` only while failed, so TalkBack/Narrator read it once without chattering on play/pause. |
+| Shake | Badge `translationX` 0 → −4 → 4 → −2 → 0 dp over 280 ms, once per new failure. Skipped under reduce motion and ultra-low. |
+
+### Motion (all gated)
+
+Gate: `motion.reduceMotion || FlashTheme.ultraLowUi` → **snap** (no animation, same end state). Every
+animated value is read in the **draw** or **graphicsLayer** phase; nothing allocates per frame
+(`Size`/`Offset` are value classes, bar geometry is cached in `drawWithCache`).
+
+| Animation | Trigger | Spec |
+|---|---|---|
+| Progress fill + playhead | Playing | Under reduce motion / ultra-low the loop runs every 100 ms instead of every frame (the playhead steps, as before). Otherwise display-rate: each frame `withFrameNanos` interpolates `anchor + elapsed × speed` from the last player sample (`FlashVoiceMath.interpolatePositionMs`, lead capped at 250 ms). The played colour fills the bar under the playhead **partially** (clip at the playhead x), and a 2 dp playhead tick is drawn while playing or scrubbing. Samples arrive every 100 ms; a sample slightly behind the display (≤ 150 ms) does not pull it backwards (`reconcilePositionMs`), a larger gap (seek, stall) snaps. |
+| Scrub lift | Drag starts | Haptic `Tick`; `lift` springs 0 → 1 (`springSnappySpec`). Bar under the finger scales to 1.6× height and rises 2 dp, neighbours 1.33× / 1.12×. Release: `lift` springs back to 0 (`springGentleSpec`), the fill settles at the committed position. |
+| Play ↔ pause ↔ retry | State change | Existing `AnimatedContent` scale 0.6 + fade, `springSnappySpec`; `EnterTransition.None` under the gate. |
+| Speed pill | Tap | Width morphs with `animateContentSize(springSnappySpec)`; `snap()` under the gate. |
+| Bar rise-in | Note newly arrived | Each bar's height grows from zero with a 12 ms stagger left → right; one linear clock (468 + 320 ms) drives all bars and each bar follows a back-out curve over 320 ms (peak ≈ 1.10, `FlashVoiceMath.riseScale`). One clock instead of 40 springs keeps it to a single animated value read in draw. **Only** when the attachment turns `Downloaded` while its card is on screen, or a caller passes `animateEntrance = true`; a process-wide bounded registry (128 ids) makes it play once per id, so scrolling back never replays it. |
+
+### Decisions
+
+- **Speed range:** the pill stays 1× / 1.5× / 2× (Telegram offers the same plus 0.5× in a menu; no
+  request for slower speech). `MIN_SPEED 0.5` / `MAX_SPEED 3.0` remain only as accepted bounds for
+  corrupt or future values and are documented as unreachable from the UI.
+- **Desktop Opus/Ogg:** not supported (no verified decoder, ADR-372). An Ogg file fails fast as
+  `UnsupportedFormat` and the card says "Can't play this format on this device".
+- **Demo mode** (no player: previews and the sample conversation) uses the same controller with a
+  simulated clock, so previews show the same motion.
+
+### Verification
+
+`FlashVoiceLogicTest` covers interpolation, reconciliation, failure sentences, the entrance registry and
+the controller (fake player: Media3-style auto-resume after a scrub, failure → retry, claim loss). Device
+checks: `TGFIX-VOICE-01..08` in the stream fragment `logs/streams/telegram-fix/voice.md`.
 
 ## What makes this Flash?
 

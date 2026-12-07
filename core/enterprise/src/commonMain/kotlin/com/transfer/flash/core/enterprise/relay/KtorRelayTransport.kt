@@ -7,6 +7,7 @@ import com.transfer.flash.core.common.protocol.Base64
 import com.transfer.flash.core.common.time.SystemTimeSource
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.HubAuth
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
 import com.transfer.flash.core.hubprotocol.relay.RelayFrameCodec
@@ -218,10 +219,11 @@ public class KtorRelayTransport(
                     ),
                 ),
             )
+            val liveName = identity.friendlyName
             val hello = RelayFrame.Hello(
                 deviceId = identity.deviceId,
                 clientNonce = clientNonce,
-                name = identity.friendlyName.take(HubContract.MAX_NAME_LENGTH),
+                name = (HubNames.clean(liveName) ?: liveName).take(HubContract.MAX_NAME_LENGTH),
                 deviceCert = identity.deviceCert,
                 delegationChain = identity.delegationChain,
                 signature = signature,

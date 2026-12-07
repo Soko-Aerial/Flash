@@ -110,6 +110,23 @@ class E2eEnrollmentContractTest {
         assertNull(second.trust.credentials.value)
     }
 
+    /**
+     * ERROR-1136: a hub whose delegation expired cannot sign anyone, and a fresh link must not be blamed for it. The
+     * refusal used to be a plain `IllegalStateException`, which became `409 ERR_CONFLICT` and "This link was already used".
+     */
+    @Test
+    fun aHubWhoseDelegationExpiredIsAHubProblemNotAUsedLink() = runBlocking<Unit> {
+        val hub = hub()
+        val phone = device(hub, "phone-a")
+        val invite = hub.invite(expiresInMs = 60L * DAY_MS)
+        hub.clock.advance(31L * DAY_MS) // provision() issues a 30-day delegation
+
+        val failed = assertIs<EnrollmentOutcome.Failed>(phone.client.enroll(invite))
+
+        assertEquals(EnrollFailureReason.HUB_ERROR, failed.reason, "detail=${failed.detail}")
+        assertNull(phone.trust.credentials.value)
+    }
+
     @Test
     fun anExhaustedDeviceQuotaIsSaidToBeFull() = runBlocking<Unit> {
         val hub = hub { it.copy(deviceQuota = 1) }
@@ -136,3 +153,5 @@ class E2eEnrollmentContractTest {
         assertIs<EnrollmentOutcome.Enrolled>(strict.client.enroll(hub.invite()))
     }
 }
+
+private const val DAY_MS: Long = 24L * 60L * 60L * 1000L

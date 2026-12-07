@@ -166,6 +166,7 @@ data class DeviceDto(
     val inviteId: String? = null,
     val replacementState: String? = null,
     val replacementInviteId: String? = null,
+    val nameLocked: Boolean = false,
 )
 
 @Serializable
@@ -241,10 +242,24 @@ data class BulkInviteRowDto(val line: Int, val name: String, val created: Invite
 data class BulkInviteDto(val rows: List<BulkInviteRowDto>)
 
 @Serializable
-data class DepartmentBody(val id: String? = null, val name: String? = null, val adminDeviceIds: List<String>? = null, val hidden: Boolean? = null)
+data class DepartmentBody(
+    val id: String? = null,
+    val name: String? = null,
+    val adminDeviceIds: List<String>? = null,
+    val hidden: Boolean? = null,
+    val externalContact: Boolean? = null,
+)
 
 @Serializable
-data class AdminDepartmentDto(val id: String, val name: String, val adminDeviceIds: List<String>, val memberCount: Int, val groupCount: Int, val hidden: Boolean = false)
+data class AdminDepartmentDto(
+    val id: String,
+    val name: String,
+    val adminDeviceIds: List<String>,
+    val memberCount: Int,
+    val groupCount: Int,
+    val hidden: Boolean = false,
+    val externalContact: Boolean = false,
+)
 
 @Serializable
 data class GroupBody(

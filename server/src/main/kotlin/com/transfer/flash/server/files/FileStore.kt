@@ -39,6 +39,8 @@ class FileStore(
     private val groupMembers: (String) -> List<String>? = { null },
     /** Whether a device is enrolled; a direct send to an unknown device is refused by name. */
     private val knownDevice: (String) -> Boolean = { true },
+    /** Cross-department contact predicate for 1:1 transfers; group transfers are exempt (Q2b). */
+    private val mayContact: (senderDevice: String, recipientDevice: String) -> Boolean = { _, _ -> true },
 ) {
 
     private val log = LoggerFactory.getLogger(FileStore::class.java)
@@ -74,7 +76,7 @@ class FileStore(
         val recipients: List<String> = when {
             target != null -> {
                 if (target == sender) return FileOutcome.Refused(HubErrorCodes.ERR_BAD_REQUEST, FileMessages.BAD_RECIPIENT)
-                if (!knownDevice(target)) {
+                if (!knownDevice(target) || !mayContact(sender, target)) {
                     return FileOutcome.Refused(HubErrorCodes.ERR_UNKNOWN_RECIPIENT, FileMessages.UNKNOWN_RECIPIENT)
                 }
                 listOf(target)
@@ -200,6 +202,9 @@ class FileStore(
                 if (blob.senderDeviceId != sender) {
                     return@withConnection FileOutcome.Refused(HubErrorCodes.ERR_FORBIDDEN, FileMessages.NOT_SENDER)
                 }
+                if (blob.groupId == null && blob.targetDeviceId != null && !mayContact(sender, blob.targetDeviceId)) {
+                    return@withConnection FileOutcome.Refused(HubErrorCodes.ERR_UNKNOWN_RECIPIENT, FileMessages.UNKNOWN_RECIPIENT)
+                }
                 if (blob.state != FileStates.UPLOADING || now > blob.uploadExpiresAtMs) {
                     return@withConnection FileOutcome.Refused(HubErrorCodes.ERR_CONFLICT, FileMessages.NOT_UPLOADING)
                 }
@@ -238,6 +243,9 @@ class FileStore(
                         ?: return@withTransaction FileOutcome.Refused(HubErrorCodes.ERR_NOT_FOUND, FileMessages.NO_SUCH_FILE)
                     if (blob.senderDeviceId != sender) {
                         return@withTransaction FileOutcome.Refused(HubErrorCodes.ERR_FORBIDDEN, FileMessages.NOT_SENDER)
+                    }
+                    if (blob.groupId == null && blob.targetDeviceId != null && !mayContact(sender, blob.targetDeviceId)) {
+                        return@withTransaction FileOutcome.Refused(HubErrorCodes.ERR_UNKNOWN_RECIPIENT, FileMessages.UNKNOWN_RECIPIENT)
                     }
                     if (blob.state != FileStates.UPLOADING || now > blob.uploadExpiresAtMs) {
                         return@withTransaction FileOutcome.Refused(HubErrorCodes.ERR_CONFLICT, FileMessages.NOT_UPLOADING)
@@ -296,6 +304,9 @@ class FileStore(
                     ?: return@withTransaction FileOutcome.Refused(HubErrorCodes.ERR_NOT_FOUND, FileMessages.NO_SUCH_FILE)
                 if (blob.senderDeviceId != sender) {
                     return@withTransaction FileOutcome.Refused(HubErrorCodes.ERR_FORBIDDEN, FileMessages.NOT_SENDER)
+                }
+                if (blob.groupId == null && blob.targetDeviceId != null && !mayContact(sender, blob.targetDeviceId)) {
+                    return@withTransaction FileOutcome.Refused(HubErrorCodes.ERR_UNKNOWN_RECIPIENT, FileMessages.UNKNOWN_RECIPIENT)
                 }
                 if (blob.state == FileStates.READY) {
                     return@withTransaction FileOutcome.Ok(statusDto(conn, blob))
@@ -574,6 +585,9 @@ class FileStore(
         if (!isSender && !listed) {
             return FileOutcome.Refused(HubErrorCodes.ERR_FORBIDDEN, FileMessages.NOT_RECIPIENT)
         }
+        if (blob.groupId == null && blob.targetDeviceId != null && !mayContact(blob.senderDeviceId, blob.targetDeviceId)) {
+            return FileOutcome.Refused(HubErrorCodes.ERR_NOT_FOUND, FileMessages.NO_SUCH_FILE)
+        }
         if (!isSender && blob.groupId != null) {
             val live = groupMembers(blob.groupId) ?: emptyList()
             if (requester !in live) {
@@ -825,10 +839,11 @@ class FileStore(
             limits: () -> FileLimits = { FileLimits() },
             groupMembers: (String) -> List<String>? = { null },
             knownDevice: (String) -> Boolean = { true },
+            mayContact: (String, String) -> Boolean = { _, _ -> true },
         ): FileStore {
             Migrator(db).apply { register(COMPONENT, MIGRATIONS) }.migrate()
             rootDir.mkdirs()
-            return FileStore(db, rootDir, clock, limits, groupMembers, knownDevice).also { it.reconcile() }
+            return FileStore(db, rootDir, clock, limits, groupMembers, knownDevice, mayContact).also { it.reconcile() }
         }
 
         /** Ceil(`total / chunk`), the only chunk arithmetic the hub accepts. */

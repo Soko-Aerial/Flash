@@ -51,6 +51,22 @@ class DesktopSettingsSyncAndRevealTest {
     }
 
     @Test
+    fun `the imported theme document survives a preset switch and a restart`() {
+        val store = DesktopSettingsStore(stateDir = tempDir, syncAutoStart = {}, syncContextMenu = { _, _ -> })
+        val imported = """{"format":"flashtheme","version":1,"name":"Sunset"}"""
+        val builtIn = """{"format":"flashtheme","version":1,"name":"Pulse"}"""
+
+        store.saveSettings(
+            store.loadSettings().copy(themePreset = imported, themePresetImported = imported),
+        )
+        store.saveSettings(store.loadSettings().copy(themePreset = builtIn))
+
+        val reloaded = store.loadSettings()
+        assertEquals(builtIn, reloaded.themePreset)
+        assertEquals(imported, reloaded.themePresetImported, "choosing a built-in must not erase the import")
+    }
+
+    @Test
     fun `OS sync runs off the calling thread when autoStartOnBoot changes`() {
         val callerThread = Thread.currentThread().name
         val syncThreadNames = CopyOnWriteArrayList<String>()

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -33,7 +34,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -45,6 +51,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.model.FlashMessageGroupPosition
 import com.transfer.flash.core.common.model.FlashChatWallpaper
 import com.transfer.flash.core.messaging.model.FlashMessageUi
@@ -75,6 +82,42 @@ fun FlashMessageList(
     onReplySwipe: (FlashMessageUi) -> Unit = {},
     onJumpToMessage: (String) -> Unit = {},
     onImageClick: (message: FlashMessageUi, index: Int) -> Unit = { _, _ -> },
+    /** Task 7d (part two): a tile inside a folded album row was tapped. */
+    onAlbumImageClick: (messages: List<FlashMessageUi>, index: Int) -> Unit = { _, _ -> },
+    /** Task 7d (part two): a long press anywhere on an album row; the host opens actions for the newest photo. */
+    onAlbumLongPress: (message: FlashMessageUi) -> Unit = {},
+    /**
+     * Task 7d (part two, F7): select or deselect **all** members of an album at once.
+     *
+     * The old path called the per-message toggle once per member, which emitted N state updates and
+     * left the set half-toggled if a recomposition landed mid-loop. A set-level callback is one
+     * update and cannot disagree with itself.
+     */
+    onSetAlbumSelected: (ids: List<String>, selected: Boolean) -> Unit = { _, _ -> },
+    /**
+     * T8: a tapped photo tile's window bounds, keyed by message id. The conversation screen stores
+     * these so the viewer can open from the thumbnail; a missing entry falls back to a plain fade.
+     */
+    onImageBounds: (messageId: String, bounds: Rect) -> Unit = { _, _ -> },
+    /**
+     * T8: a row's window bounds, keyed by its row key (the first member's message id). Used by the
+     * send morph and the reaction flight; a missing entry simply skips the animation.
+     */
+    onRowBounds: (rowKey: String, bounds: Rect) -> Unit = { _, _ -> },
+    /** T8: the row currently hidden while its send-morph overlay is in flight. */
+    morphTargetId: String? = null,
+    /**
+     * TGFIX-CHAT-05 / -09: the conversation's measured row and tile geometry. Every row registers
+     * its bounds and members, every photo tile its `(message id, index)` and image id, and a row
+     * that leaves the screen is forgotten. Null (the default) records nothing.
+     */
+    geometry: FlashChatGeometry? = null,
+    /**
+     * TGFIX-CHAT layout: the header and composer heights the list now draws behind. The list adds
+     * them to [contentPadding] so the first and last rows still rest clear of the chrome, and the
+     * floating pill sits above the composer rather than under it.
+     */
+    chromePadding: PaddingValues = PaddingValues(0.dp),
     onFileClick: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     onAcceptOffer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     onDeclineOffer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
@@ -90,6 +133,17 @@ fun FlashMessageList(
     ),
     /** Group chats show sender headers; direct chats keep timestamps in-bubble (UI-005). */
     showSenderHeaders: Boolean = true,
+    /** B5: whether double-tap quick reactions are permitted in this conversation. */
+    reactionsAllowed: Boolean = true,
+    /**
+     * Task 7b: the optional per-conversation accent, already resolved for the active theme (see
+     * [FlashConversationAccentMath]). It tints the group sender names and the incoming quoted-reply
+     * bar/sender; body text, timestamps and the outgoing bubble are never tinted. Null (the
+     * default) keeps today's rendering.
+     */
+    senderAccent: Color? = null,
+    quoteBarAccent: Color? = null,
+    quoteSenderAccent: Color? = null,
     /** UI-023: active in-chat search query — matching substrings are highlighted in bubbles. */
     searchQuery: String? = null,
     /**
@@ -103,6 +157,8 @@ fun FlashMessageList(
     onStopRadioRetry: (String) -> Unit = {},
     /** UI-054 (O-14): join action triggered from an inline group invite card. */
     onJoinInvite: ((String) -> Unit)? = null,
+    /** B6 (D7, Q3): callback when an inline message link span is tapped. */
+    onLinkClick: ((FlashLinkify.LinkSpan) -> Unit)? = null,
     /** ADR-355: the app-wide chat wallpaper, painted behind the bubbles only. */
     wallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
     /** ADR-355: the "Yours" ground, only read when [wallpaper] is Custom. */
@@ -141,9 +197,35 @@ fun FlashMessageList(
         }
     }
 
-    val ordered = messages.asReversed()
-    val useReverseLayout = FlashChatScrollMath.shouldUseReverseLayout(ordered.size)
+    // Task 7d (part two): one row per message today, except consecutive same-sender photos inside
+    // the album window, which fold into one mosaic row. Built once per conversation snapshot.
+    // TGFIX-CHAT-06 (ERROR-1091): the keyer keeps an album's key when its head photo is deleted or an
+    // older page prepends onto it, so the lazy item (and its state, anchor and entrance) survives.
+    val rowKeyer = remember(conversationKey) { FlashAlbumRowKeyer() }
+    val rows = remember(messages, rowKeyer) { rowKeyer.assign(FlashAlbumMath.buildRows(messages)) }
+    val orderedRows = rows.asReversed()
+    val replySenderSeedsByMessageId = remember(messages, showSenderHeaders) {
+        if (!showSenderHeaders) {
+            emptyMap()
+        } else {
+            HashMap<String, String>(messages.size).apply {
+                for (msg in messages) {
+                    val seed = msg.senderId.ifBlank { msg.senderName }
+                    if (seed.isNotBlank()) put(msg.id, seed)
+                }
+            }
+        }
+    }
+    val useReverseLayout = FlashChatScrollMath.shouldUseReverseLayout(orderedRows.size)
     val hasTypingBubble = FlashChatScrollMath.hasTypingBubble(peerTypingName)
+    // Task 7d: the outgoing-bubble gradient asks the list where a row sits in the viewport. One
+    // anchor per list, shared by every row: it is a read-only view over `listState.layoutInfo`.
+    val viewportAnchor = remember(listState) { FlashViewportAnchor() }
+    // The rows before `itemsIndexed` (a banner and the typing bubble) shift every message's lazy
+    // index; without this a row's anchor lookup misses and the bubble silently falls back to centre.
+    val leadingListItemCount =
+        (if (!useReverseLayout && topBanners != null) 1 else 0) +
+            (if (hasTypingBubble) 1 else 0)
 
     // --- DT-05 / UI-021: stabilize initial/known IDs, unseen counter, and scroll anchor across prepends. ---
     val timelineTracker = remember(conversationKey) { FlashTimelineStateTracker() }
@@ -211,11 +293,18 @@ fun FlashMessageList(
         } else if (timelineUpdate.shouldRestoreAnchor) {
             val anchor = anchorHolder.lastAnchor
             if (anchor != null) {
-                val expectedIndex = FlashChatScrollMath.resolveAnchorLazyIndex(
-                    anchor = anchor,
-                    orderedMessages = ordered,
-                    hasTypingBubble = hasTypingBubble,
+                // Task 7d (part two): an album row holds several messages, so the saved anchor is
+                // resolved through the rows. `resolveAnchorLazyIndex` is kept untouched for the
+                // one-message-per-row contract its own tests pin.
+                val anchorRowIndex = FlashAlbumMath.rowIndexForAnyMessage(
+                    rows = orderedRows,
+                    messageIds = listOf(anchor.messageId) + anchor.fallbackMessageIds,
                 )
+                val expectedIndex = if (anchorRowIndex >= 0) {
+                    FlashChatScrollMath.targetScrollIndex(anchorRowIndex, hasTypingBubble)
+                } else {
+                    -1
+                }
                 if (expectedIndex >= 0 &&
                     (listState.firstVisibleItemIndex != expectedIndex ||
                         listState.firstVisibleItemScrollOffset != anchor.scrollOffsetPx)
@@ -255,7 +344,7 @@ fun FlashMessageList(
 
     // --- OP-01 / CH-10: paginate near the older-history viewport edge with dedupe, exhaustion stop & chat-switch cancel. ---
     val latestOnLoadMoreHistory by rememberUpdatedState(onLoadMoreHistory)
-    val currentMessageCount by rememberUpdatedState(ordered.size)
+    val currentMessageCount by rememberUpdatedState(orderedRows.size)
     val currentHasTypingBubble by rememberUpdatedState(hasTypingBubble)
     val nearOldestEdge by remember {
         derivedStateOf {
@@ -305,6 +394,11 @@ fun FlashMessageList(
     val currentOnOpenReactionDetails by rememberUpdatedState(onOpenReactionDetails)
     val currentOnReplySwipe by rememberUpdatedState(onReplySwipe)
     val currentOnImageClick by rememberUpdatedState(onImageClick)
+    val currentOnAlbumImageClick by rememberUpdatedState(onAlbumImageClick)
+    val currentOnAlbumLongPress by rememberUpdatedState(onAlbumLongPress)
+    val currentOnSetAlbumSelected by rememberUpdatedState(onSetAlbumSelected)
+    val currentOnImageBounds by rememberUpdatedState(onImageBounds)
+    val currentOnRowBounds by rememberUpdatedState(onRowBounds)
     val currentOnFileClick by rememberUpdatedState(onFileClick)
     val currentOnAcceptOffer by rememberUpdatedState(onAcceptOffer)
     val currentOnDeclineOffer by rememberUpdatedState(onDeclineOffer)
@@ -315,6 +409,7 @@ fun FlashMessageList(
     val currentOnRetryMessage by rememberUpdatedState(onRetryMessage)
     val currentOnStopRadioRetry by rememberUpdatedState(onStopRadioRetry)
     val currentOnJoinInvite by rememberUpdatedState(onJoinInvite)
+    val currentOnLinkClick by rememberUpdatedState(onLinkClick)
     val messageInfoOffered = onOpenMessageInfo != null
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -324,7 +419,7 @@ fun FlashMessageList(
                 .flashChatWallpaper(wallpaper, wallpaperCustom)
                 .padding(horizontal = FlashSpacing.space12),
             state = listState,
-            contentPadding = contentPadding,
+            contentPadding = flashListContentPadding(contentPadding, chromePadding),
             reverseLayout = useReverseLayout,
         ) {
         if (!useReverseLayout && topBanners != null) {
@@ -354,23 +449,35 @@ fun FlashMessageList(
         }
 
         itemsIndexed(
-            items = ordered,
-            key = { _, message -> flashMessageKey(message) },
-            contentType = { _, message -> flashMessageContentType(message) },
-        ) { layoutIndex, message ->
+            items = orderedRows,
+            key = { _, row -> row.key },
+            contentType = { _, row -> flashRowContentType(row) },
+        ) { layoutIndex, row ->
+            val message = row.representative
+            // TGFIX-CHAT-06: "newly arrived", not "new key". A row plays the entrance only when it is
+            // the newest row AND neither its key nor any member was on screen before: a photo that
+            // folds into a visible album, a head deletion and an older-page prepend never replay it.
             val animateEnter = shouldAnimateMessageEnter(
-                messageId = message.id,
+                messageId = row.key,
                 layoutIndex = layoutIndex,
                 initialMessageIds = initialMessageIds,
-            )
-            val enterProgress by motion.rememberMessageEnterProgress(animate = animateEnter)
+            ) && FlashAlbumMath.isNewArrival(row, initialMessageIds)
             // Only the row actually playing the entrance needs a render node. Every other row's
             // progress is pinned at 1f, so the layer they all used to get was an identity transform:
             // one render node, one offscreen-capable layer and one save/restore per visible row per
-            // frame, for nothing. Under reduce-motion no row animates, so no row gets a layer.
-            val entering = animateEnter && !motion.reduceMotion
+            // frame, for nothing. Under reduce-motion or the ultra-low tier no row animates.
+            val entering = animateEnter && !motion.reduceMotion && !FlashTheme.ultraLowUi
+            val enterProgress by rememberRowEnterProgress(animate = entering)
+            val memberIds = remember(row) { row.messages.map { it.id } }
+            if (geometry != null) {
+                // A row leaving the screen takes its geometry with it, so a reaction flight or a
+                // viewer dismiss never aims at a stale rectangle (TGFIX-CHAT-09).
+                DisposableEffect(geometry, row.key) {
+                    onDispose { geometry.forgetRow(row.key) }
+                }
+            }
 
-            val spacingBelow = when (message.groupPosition) {
+            val spacingBelow = when (row.groupPosition) {
                 FlashMessageGroupPosition.TOP,
                 FlashMessageGroupPosition.MIDDLE,
                 -> FlashSpacing.space2
@@ -380,82 +487,150 @@ fun FlashMessageList(
                 -> FlashSpacing.space8
             }
 
-            val isSelected = message.id in selectedMessageIds
-            val isHighlighted = message.id == highlightedMessageId
+            val isSelected = row.messages.any { it.id in selectedMessageIds }
+            val isHighlighted = row.messages.any { it.id == highlightedMessageId }
 
             Column(modifier = Modifier.then(flashAnimateItem(motion))) {
-                message.daySeparator?.let { label ->
+                row.daySeparator?.let { label ->
                     FlashDaySeparator(label = label)
                 }
 
-                // BOLT: Key callback lambdas on message.id rather than message instance and capture currentMessage via rememberUpdatedState to prevent lambda allocations per visible item on every progress/status update
-                val currentMessage by rememberUpdatedState(message)
-                val onOpenActions = remember(message.id) { { currentOnOpenMessageActions(currentMessage) } }
-                val onSelectToggleLambda = remember(message.id) { { currentOnSelectToggle(message.id) } }
-                val onToggleReactionLambda = remember(message.id) { { emoji: String -> currentOnToggleReaction(message.id, emoji) } }
-                val onOpenReactionDetailsLambda = remember(message.id) { { reaction: com.transfer.flash.core.messaging.model.FlashReaction? -> currentOnOpenReactionDetails(currentMessage, reaction) } }
-                val onReplySwipeLambda = remember(message.id) { { currentOnReplySwipe(currentMessage) } }
-                val onImageClickLambda = remember(message.id) { { index: Int, _: Any -> currentOnImageClick(currentMessage, index) } }
-                val onFileClickLambda = remember(message.id) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnFileClick(currentMessage, file) } }
-                val onAcceptOfferLambda = remember(message.id) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnAcceptOffer(currentMessage, file) } }
-                val onDeclineOfferLambda = remember(message.id) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnDeclineOffer(currentMessage, file) } }
-                val onPauseTransferLambda = remember(message.id) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnPauseTransfer(currentMessage, file) } }
-                val onResumeTransferLambda = remember(message.id) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnResumeTransfer(currentMessage, file) } }
-                val onCancelTransferLambda = remember(message.id) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnCancelTransfer(currentMessage, file) } }
-                val onRetryMessageLambda = remember(message.id) { { _: String -> currentOnRetryMessage(message.id) } }
-                val onStopRadioRetryLambda = remember(message.id) { { currentOnStopRadioRetry(message.id) } }
-                val onOpenMessageInfoLambda = remember(message.id) { { currentOnOpenMessageInfo?.invoke(currentMessage); Unit } }
-
-                FlashMessageBubble(
-                    message = message,
-                    onOpenActions = onOpenActions,
-                    isSelected = isSelected,
-                    inSelectionMode = inSelectionMode,
-                    onSelectToggle = onSelectToggleLambda,
-                    onToggleReaction = onToggleReactionLambda,
-                    onOpenReactionDetails = onOpenReactionDetailsLambda,
-                    onReplySwipe = onReplySwipeLambda,
-                    onJumpToMessage = onJumpToMessage,
-                    onImageClick = onImageClickLambda,
-                    onFileClick = onFileClickLambda,
-                    onAcceptOffer = onAcceptOfferLambda,
-                    onDeclineOffer = onDeclineOfferLambda,
-                    onPauseTransfer = onPauseTransferLambda,
-                    onResumeTransfer = onResumeTransferLambda,
-                    onCancelTransfer = onCancelTransferLambda,
-                    onOpenMessageInfo = if (messageInfoOffered && FlashMessageInfoMath.isAvailable(message)) onOpenMessageInfoLambda else null,
-                    onRetryMessage = onRetryMessageLambda,
-                    onStopRadioRetry = onStopRadioRetryLambda,
-                    onJoinInvite = currentOnJoinInvite,
-                    isHighlighted = isHighlighted,
-                    searchQuery = searchQuery,
-                    suppressSenderHeader = !showSenderHeaders,
-                    modifier = Modifier
-                        .padding(bottom = spacingBelow)
-                        .then(
-                            if (entering) {
-                                Modifier.graphicsLayer {
-                                    alpha = enterProgress
-                                    if (message.isMine) {
-                                        // Outgoing spring launch: originates from bottom-right (send button)
-                                        translationY = (1f - enterProgress) * (size.height / 2.5f)
-                                        translationX = (1f - enterProgress) * 32f
-                                        val s = 0.85f + (0.15f * enterProgress)
-                                        scaleX = s
-                                        scaleY = s
-                                    } else {
-                                        // Incoming entrance: subtle downward drift and scale settle
-                                        translationY = (1f - enterProgress) * (size.height / 5f)
-                                        val s = 0.95f + (0.05f * enterProgress)
-                                        scaleX = s
-                                        scaleY = s
-                                    }
+                val rowModifier = Modifier
+                    .padding(bottom = spacingBelow)
+                    .onGloballyPositioned {
+                        val bounds = it.boundsInWindow()
+                        geometry?.putRow(row.key, memberIds, bounds)
+                        currentOnRowBounds(row.key, bounds)
+                    }
+                    .then(
+                        if (morphTargetId != null && row.key == morphTargetId) {
+                            Modifier.alpha(0f)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .then(
+                        if (entering) {
+                            Modifier.graphicsLayer {
+                                alpha = enterProgress
+                                if (message.isMine) {
+                                    // Outgoing spring launch: originates from bottom-right (send button)
+                                    translationY = (1f - enterProgress) * (size.height / 2.5f)
+                                    translationX = (1f - enterProgress) * 32f
+                                    val s = 0.85f + (0.15f * enterProgress)
+                                    scaleX = s
+                                    scaleY = s
+                                } else {
+                                    // Incoming entrance: subtle downward drift and scale settle
+                                    translationY = (1f - enterProgress) * (size.height / 5f)
+                                    val s = 0.95f + (0.05f * enterProgress)
+                                    scaleX = s
+                                    scaleY = s
                                 }
-                            } else {
-                                Modifier
-                            },
-                        ),
-                )
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+
+                if (row.isAlbum) {
+                    // Task 7d (part two): one mosaic bubble, one timestamp, one reaction dock. Every
+                    // action names the newest photo (see FlashMessageAlbumRow) except a tile tap,
+                    // which opens the photo that was actually tapped.
+                    FlashMessageAlbumRow(
+                        row = row,
+                        selectionActive = inSelectionMode,
+                        selected = isSelected,
+                        onImageClick = { members, index -> currentOnAlbumImageClick(members, index) },
+                        onLongPress = { albumMessage -> currentOnAlbumLongPress(albumMessage) },
+                        onToggleReaction = { messageId, emoji -> currentOnToggleReaction(messageId, emoji) },
+                        onOpenReactionDetails = { albumMessage, reaction ->
+                            currentOnOpenReactionDetails(albumMessage, reaction)
+                        },
+                        onToggleSelectionForAlbum = if (inSelectionMode) {
+                            { ids -> currentOnSetAlbumSelected(ids, ids.none { it in selectedMessageIds }) }
+                        } else {
+                            null
+                        },
+                        suppressSenderHeader = !showSenderHeaders,
+                        senderAccent = senderAccent,
+                        onTileBounds = { index, bounds ->
+                            row.messages.getOrNull(index)?.let { member ->
+                                geometry?.putTile(member.id, 0, member.images.firstOrNull()?.id, bounds)
+                                currentOnImageBounds(member.id, bounds)
+                            }
+                        },
+                        onReplySwipe = { albumMessage -> currentOnReplySwipe(albumMessage) },
+                        isHighlighted = isHighlighted,
+                        viewportAnchor = viewportAnchor,
+                        layoutIndex = leadingListItemCount + layoutIndex,
+                        modifier = rowModifier,
+                    )
+                } else {
+                    // BOLT: Key callback lambdas on message.id rather than message instance and capture currentMessage via rememberUpdatedState to prevent lambda allocations per visible item on every progress/status update
+                    val currentMessage by rememberUpdatedState(message)
+                    val onOpenActions = remember(row.key) { { currentOnOpenMessageActions(currentMessage) } }
+                    val onSelectToggleLambda = remember(row.key) { { currentOnSelectToggle(message.id) } }
+                    val onToggleReactionLambda = remember(row.key) { { emoji: String -> currentOnToggleReaction(message.id, emoji) } }
+                    val onQuickReactLambda = remember(row.key) { { currentOnToggleReaction(message.id, FlashQuickReaction.EMOJI) } }
+                    val onOpenReactionDetailsLambda = remember(row.key) { { reaction: com.transfer.flash.core.messaging.model.FlashReaction? -> currentOnOpenReactionDetails(currentMessage, reaction) } }
+                    val onReplySwipeLambda = remember(row.key) { { currentOnReplySwipe(currentMessage) } }
+                    val onImageClickLambda = remember(row.key) { { index: Int, _: Any -> currentOnImageClick(currentMessage, index) } }
+                    val onFileClickLambda = remember(row.key) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnFileClick(currentMessage, file) } }
+                    val onAcceptOfferLambda = remember(row.key) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnAcceptOffer(currentMessage, file) } }
+                    val onDeclineOfferLambda = remember(row.key) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnDeclineOffer(currentMessage, file) } }
+                    val onPauseTransferLambda = remember(row.key) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnPauseTransfer(currentMessage, file) } }
+                    val onResumeTransferLambda = remember(row.key) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnResumeTransfer(currentMessage, file) } }
+                    val onCancelTransferLambda = remember(row.key) { { file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi -> currentOnCancelTransfer(currentMessage, file) } }
+                    val onRetryMessageLambda = remember(row.key) { { _: String -> currentOnRetryMessage(message.id) } }
+                    val onStopRadioRetryLambda = remember(row.key) { { currentOnStopRadioRetry(message.id) } }
+                    val onOpenMessageInfoLambda = remember(row.key) { { currentOnOpenMessageInfo?.invoke(currentMessage); Unit } }
+
+                    FlashMessageBubble(
+                        message = message,
+                        onOpenActions = onOpenActions,
+                        isSelected = isSelected,
+                        inSelectionMode = inSelectionMode,
+                        onSelectToggle = onSelectToggleLambda,
+                        onToggleReaction = onToggleReactionLambda,
+                        onQuickReact = onQuickReactLambda,
+                        reactionsAllowed = reactionsAllowed,
+                        onOpenReactionDetails = onOpenReactionDetailsLambda,
+                        onReplySwipe = onReplySwipeLambda,
+                        onJumpToMessage = onJumpToMessage,
+                        onImageClick = onImageClickLambda,
+                        onFileClick = onFileClickLambda,
+                        onAcceptOffer = onAcceptOfferLambda,
+                        onDeclineOffer = onDeclineOfferLambda,
+                        onPauseTransfer = onPauseTransferLambda,
+                        onResumeTransfer = onResumeTransferLambda,
+                        onCancelTransfer = onCancelTransferLambda,
+                        onOpenMessageInfo = if (messageInfoOffered && FlashMessageInfoMath.isAvailable(message)) onOpenMessageInfoLambda else null,
+                        onRetryMessage = onRetryMessageLambda,
+                        onStopRadioRetry = onStopRadioRetryLambda,
+                        onJoinInvite = currentOnJoinInvite,
+                        onLinkClick = currentOnLinkClick,
+                        isHighlighted = isHighlighted,
+                        searchQuery = searchQuery,
+                        suppressSenderHeader = !showSenderHeaders,
+                        senderAccent = senderAccent,
+                        quoteBarAccent = quoteBarAccent,
+                        quoteSenderAccent = quoteSenderAccent,
+                        quoteSenderSeed = message.replyTo?.messageId?.let { replySenderSeedsByMessageId[it] },
+                        viewportAnchor = viewportAnchor,
+                        layoutIndex = leadingListItemCount + layoutIndex,
+                        // TGFIX-CHAT-05: every tile keeps its index. Tile 0 reports under the message
+                        // id (the historical key); every tile also reports under its image id, so a
+                        // multi-photo message's tiles no longer overwrite each other.
+                        onTileBounds = { index, bounds ->
+                            val imageId = message.images.getOrNull(index)?.id
+                            geometry?.putTile(message.id, index, imageId, bounds)
+                            if (index == 0) currentOnImageBounds(message.id, bounds)
+                            if (imageId != null && imageId != message.id) currentOnImageBounds(imageId, bounds)
+                        },
+                        modifier = rowModifier,
+                    )
+                }
             }
         }
 
@@ -480,6 +655,7 @@ fun FlashMessageList(
             exit = fadeOut(motion.tweenFastSpec()),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .padding(chromePadding)
                 .padding(bottom = FlashSpacing.space16),
         ) {
             FlashNewMessagesPill(
@@ -544,6 +720,24 @@ internal fun flashMessageContentType(message: FlashMessageUi): String {
     }
     return if (message.daySeparator != null) "${base}_sep" else base
 }
+
+/**
+ * Task 7d (part two): the lazy-list content type of a row.
+ *
+ * An album gets its own two types (`album_out`/`album_in`) so the lazy list never reuses a
+ * single-message slot for a 3-tile mosaic, and the day-separator suffix still applies — both are
+ * height-affecting, exactly like [flashMessageContentType]. A single-message row delegates, so today's
+ * types are unchanged.
+ */
+internal fun flashRowContentType(row: FlashMessageRow): String =
+    if (row.isAlbum) {
+        val base = if (row.isMine) "album_out" else "album_in"
+        if (row.daySeparator != null) "${base}_sep" else base
+    } else {
+        // Single rows already carry their own `_sep` suffix; appending another here produced
+        // `image_in_sep_sep` and re-created the slot-reuse bug OPT-O04-06 guards against.
+        flashMessageContentType(row.representative)
+    }
 
 internal fun daySeparatorContentDescription(label: String): String = "Messages from $label"
 
@@ -870,4 +1064,45 @@ internal fun isAtBottom(
 ): Boolean {
     if (firstVisibleItemIndex != 0) return false
     return firstVisibleItemScrollOffset <= thresholdPx
+}
+
+/**
+ * TGFIX-CHAT layout: the list's own breathing room plus the chrome it draws behind. Only the vertical
+ * chrome is added; horizontal chrome padding (none today) is ignored on purpose because the list
+ * already pads itself horizontally.
+ */
+internal fun flashListContentPadding(base: PaddingValues, chrome: PaddingValues): PaddingValues =
+    PaddingValues(
+        start = base.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+        end = base.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+        top = base.calculateTopPadding() + chrome.calculateTopPadding(),
+        bottom = base.calculateBottomPadding() + chrome.calculateBottomPadding(),
+    )
+
+/**
+ * TGFIX-CHAT polish: the new-row entrance on a spring (slide + fade + a slight settle) instead of a
+ * fixed tween, so a burst of arrivals reads as physical rather than scheduled. Pinned at 1f when
+ * [animate] is false, which is every row but a genuinely new newest one.
+ */
+@Composable
+private fun rememberRowEnterProgress(animate: Boolean): androidx.compose.runtime.State<Float> {
+    val progress = remember { androidx.compose.animation.core.Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (progress.value != 1f) {
+            progress.animateTo(
+                1f,
+                androidx.compose.animation.core.spring(
+                    dampingRatio = FlashRowEnterMath.DAMPING_RATIO,
+                    stiffness = FlashRowEnterMath.STIFFNESS,
+                ),
+            )
+        }
+    }
+    return progress.asState()
+}
+
+/** TGFIX-CHAT polish: the entrance spring, slightly under-damped so a new bubble settles. */
+internal object FlashRowEnterMath {
+    const val DAMPING_RATIO: Float = 0.78f
+    const val STIFFNESS: Float = androidx.compose.animation.core.Spring.StiffnessMediumLow
 }

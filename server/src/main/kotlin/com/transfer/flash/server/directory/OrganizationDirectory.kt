@@ -1,6 +1,7 @@
 package com.transfer.flash.server.directory
 
 import com.transfer.flash.core.hubprotocol.HubContract
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.GroupRosterStatement
 import com.transfer.flash.core.hubprotocol.certs.HubRoles
@@ -24,6 +25,8 @@ import com.transfer.flash.server.storage.update
 import java.sql.Connection
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
@@ -63,8 +66,10 @@ enum class MemberRole {
  * Per D-E13: only organization admins may create departments.
  * [hidden] (Plan A2, option C): when true, outsiders (devices that are neither
  * members/admins of this department nor org admins) see neither the department
- * nor its people, counts, groups or keys. Listing-only: known ids can still
- * message and LAN device names are unchanged.
+ * nor its people, counts, groups or keys.
+ * [externalContact] (Phase 4A, D7): when true, outsiders who know a member's id may
+ * resolve/contact them through the Hub even while [hidden] is true (default false).
+ * Has no effect while [hidden] is false.
  */
 data class Department(
     val id: String,
@@ -72,6 +77,7 @@ data class Department(
     val adminDeviceIds: List<String> = emptyList(),
     val version: Long = 0L,
     val hidden: Boolean = false,
+    val externalContact: Boolean = false,
 ) {
     val adminSet: Set<String> by lazy(LazyThreadSafetyMode.NONE) { adminDeviceIds.toSet() }
     fun hasAdmin(deviceId: String): Boolean = deviceId in adminSet
@@ -335,8 +341,16 @@ class OrganizationDirectory(
 
     val tombstones = LinkedHashMap<Pair<String, String>, DirectoryTombstone>()
     private val memberStatements = LinkedHashMap<String, OrgMemberStatement>()
-    private val versionListeners = java.util.concurrent.CopyOnWriteArrayList<(Long) -> Unit>()
+    private val versionListeners = CopyOnWriteArrayList<(Long) -> Unit>()
+    private val changeListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val mutationSeq = AtomicLong(0L)
     private var pendingBumpedVersion: Long? = null
+
+    /** Monotonic counter incremented on every top-level write transaction in [writeLocked]. */
+    val mutationSequence: Long get() = mutationSeq.get()
+
+    /** Shared [ContactPolicy] over this directory, automatically invalidated on every directory change. */
+    val contactPolicy: ContactPolicy by lazy { ContactPolicy(this) }
 
     /** Registers a listener invoked after a write lock releases whenever [currentVersion] advances. */
     fun onVersionBumped(listener: (Long) -> Unit): () -> Unit {
@@ -344,16 +358,51 @@ class OrganizationDirectory(
         return { versionListeners.remove(listener) }
     }
 
+    /** Registers a listener invoked after a write lock releases on any directory change. */
+    fun onChanged(listener: () -> Unit): () -> Unit {
+        changeListeners.add(listener)
+        return { changeListeners.remove(listener) }
+    }
+
+    /** Builds a consistent immutable snapshot of device->department, department policy flags, and group memberships. */
+    internal fun contactPolicySnapshot(): ContactPolicySnapshot = lock.read {
+        val seq = mutationSeq.get()
+        val memberDepts = HashMap<String, String>(members.size)
+        for ((deviceId, member) in members) {
+            memberDepts[deviceId] = member.departmentId
+        }
+        val deptPolicies = HashMap<String, DepartmentPolicy>(departments.size)
+        for ((id, dept) in departments) {
+            deptPolicies[id] = DepartmentPolicy(hidden = dept.hidden, externalContact = dept.externalContact)
+        }
+        val deviceGroups = HashMap<String, MutableSet<String>>()
+        for ((groupId, group) in groups) {
+            for (deviceId in group.memberDeviceIds) {
+                deviceGroups.getOrPut(deviceId) { HashSet() }.add(groupId)
+            }
+        }
+        ContactPolicySnapshot(
+            sequence = seq,
+            memberDepartments = memberDepts,
+            departments = deptPolicies,
+            deviceGroups = deviceGroups,
+        )
+    }
+
     private inline fun <T> writeLocked(block: () -> T): T {
         var notifyVersion: Long? = null
+        var changed = false
         val result = lock.write {
             val r = block()
             if (lock.writeHoldCount == 1) {
+                mutationSeq.incrementAndGet()
+                changed = true
                 notifyVersion = pendingBumpedVersion
                 pendingBumpedVersion = null
             }
             r
         }
+        if (changed) changeListeners.forEach { it() }
         notifyVersion?.let { v -> versionListeners.forEach { it(v) } }
         return result
     }
@@ -524,11 +573,28 @@ class OrganizationDirectory(
     }
 
     /** Creates a department with an explicit hidden flag (Plan A2; org admin only). */
-    fun createDepartment(id: String, name: String, adminDeviceIds: List<String>, hidden: Boolean, actor: DirectoryActor): Department {
+    fun createDepartment(id: String, name: String, adminDeviceIds: List<String>, hidden: Boolean, actor: DirectoryActor): Department =
+        createDepartment(id, name, adminDeviceIds, hidden, false, actor)
+
+    /** Creates a department with explicit hidden and externalContact flags (Phase 4A; org admin only). */
+    fun createDepartment(
+        id: String,
+        name: String,
+        adminDeviceIds: List<String>,
+        hidden: Boolean,
+        externalContact: Boolean,
+        actor: DirectoryActor,
+    ): Department {
         if (!actor.isOrgAdmin) throw SecurityException("Only organization admin can create departments (D-E13)")
         requireId(id, "Department id")
         requireName(name, "Department name")
-        val dept = Department(id = id.trim(), name = name.trim(), adminDeviceIds = adminDeviceIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct(), hidden = hidden)
+        val dept = Department(
+            id = id.trim(),
+            name = name.trim(),
+            adminDeviceIds = adminDeviceIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            hidden = hidden,
+            externalContact = externalContact,
+        )
         return writeLocked {
             if (departments.containsKey(dept.id)) throw DirectoryConflictException("Department '${dept.id}' already exists")
             val newVer = bumpVersionLocked()
@@ -547,10 +613,21 @@ class OrganizationDirectory(
 
     /** Renames a department and/or replaces its admin list. Organisation admin only. */
     fun updateDepartment(id: String, name: String?, adminDeviceIds: List<String>?, actor: DirectoryActor): Department =
-        updateDepartment(id, name, adminDeviceIds, null, actor)
+        updateDepartment(id, name, adminDeviceIds, null, null, actor)
 
     /** Full update including the A2 hidden flag; any change of hidden bumps the directory epoch (forces full resync). */
-    fun updateDepartment(id: String, name: String?, adminDeviceIds: List<String>?, hidden: Boolean?, actor: DirectoryActor): Department {
+    fun updateDepartment(id: String, name: String?, adminDeviceIds: List<String>?, hidden: Boolean?, actor: DirectoryActor): Department =
+        updateDepartment(id, name, adminDeviceIds, hidden, null, actor)
+
+    /** Full update including the A2 hidden flag and Phase 4A externalContact flag; org admin only. */
+    fun updateDepartment(
+        id: String,
+        name: String?,
+        adminDeviceIds: List<String>?,
+        hidden: Boolean?,
+        externalContact: Boolean?,
+        actor: DirectoryActor,
+    ): Department {
         if (!actor.isOrgAdmin) throw SecurityException("Only organization admin can change departments")
         return writeLocked {
             val existing = departments[id] ?: throw DirectoryNotFoundException("Department '$id' not found")
@@ -562,8 +639,19 @@ class OrganizationDirectory(
                 adminDeviceIds = adminDeviceIds?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct() ?: existing.adminDeviceIds,
                 version = newVer,
                 hidden = hidden ?: existing.hidden,
+                externalContact = externalContact ?: existing.externalContact,
             )
-            persist { c -> c.update("UPDATE dir_departments SET name = ?, admin_ids = ?, hidden = ?, version = ? WHERE id = ?", updated.name, encodeList(updated.adminDeviceIds), if (updated.hidden) 1 else 0, newVer, id) }
+            persist { c ->
+                c.update(
+                    "UPDATE dir_departments SET name = ?, admin_ids = ?, hidden = ?, external_contact = ?, version = ? WHERE id = ?",
+                    updated.name,
+                    encodeList(updated.adminDeviceIds),
+                    if (updated.hidden) 1 else 0,
+                    if (updated.externalContact) 1 else 0,
+                    newVer,
+                    id,
+                )
+            }
             departments[id] = updated
             if (hiddenChanged) resetEpoch()
             updated
@@ -572,7 +660,36 @@ class OrganizationDirectory(
 
     /** Flips only the hidden flag (console toggle); bumps the epoch so every client resyncs fully. */
     fun setDepartmentHidden(id: String, hidden: Boolean, actor: DirectoryActor): Department =
-        updateDepartment(id, null, null, hidden, actor)
+        updateDepartment(id, null, null, hidden, null, actor)
+
+    /**
+     * Updates whether members of [id] may be contacted across departments while [Department.hidden] is true (Phase 4A).
+     * Allowed for organisation admins ([DirectoryActor.isOrgAdmin]) and that department's own heads
+     * (`DEPT_ADMIN` of [id] or in [Department.adminDeviceIds]).
+     */
+    fun setDepartmentExternalContact(id: String, externalContact: Boolean, actor: DirectoryActor): Department {
+        return writeLocked {
+            val existing = departments[id] ?: throw DirectoryNotFoundException("Department '$id' not found")
+            val isOwnHead = actor.role == MemberRole.DEPT_ADMIN &&
+                (actor.departmentId == id || actor.deviceId in existing.adminDeviceIds)
+            if (!actor.isOrgAdmin && !isOwnHead) {
+                throw SecurityException("Only organization admins or this department's heads can change externalContact")
+            }
+            if (existing.externalContact == externalContact) return@writeLocked existing
+            val newVer = bumpVersionLocked()
+            val updated = existing.copy(externalContact = externalContact, version = newVer)
+            persist { c ->
+                c.update(
+                    "UPDATE dir_departments SET external_contact = ?, version = ? WHERE id = ?",
+                    if (updated.externalContact) 1 else 0,
+                    newVer,
+                    id,
+                )
+            }
+            departments[id] = updated
+            updated
+        }
+    }
 
     /** Removes [deviceId] from the admin list of [departmentId] (member moved away; idempotent). */
     fun removeFromAdmins(departmentId: String, deviceId: String) {
@@ -583,6 +700,70 @@ class OrganizationDirectory(
             val updated = dept.copy(adminDeviceIds = dept.adminDeviceIds - deviceId, version = v)
             persist { c -> c.update("UPDATE dir_departments SET admin_ids = ?, version = ? WHERE id = ?", encodeList(updated.adminDeviceIds), v, departmentId) }
             departments[departmentId] = updated
+        }
+    }
+
+    /**
+     * Removes [deviceId] from [departmentId]'s admin list and from every group scoped to [departmentId]
+     * (member/admin lists, pre-authorisations, and pending join requests). Org-wide groups (`departmentId == ""`)
+     * are untouched. Idempotent; bumps [currentVersion] at most once when anything changed.
+     */
+    fun removeFromDepartmentScope(departmentId: String, deviceId: String) {
+        val deptId = departmentId.trim()
+        val devId = deviceId.trim()
+        if (deptId.isEmpty() || devId.isEmpty()) return
+        writeLocked {
+            val dept = departments[deptId]?.takeIf { devId in it.adminDeviceIds }
+            val affectedGroups = groups.values.filter {
+                it.departmentId == deptId && (devId in it.memberDeviceIds || devId in it.adminDeviceIds)
+            }
+            val affectedPreAuth = preAuthorized.filter { (groupId, d) ->
+                d == devId && groups[groupId]?.departmentId == deptId
+            }
+            val affectedPending = joinRequests.values.filter {
+                it.deviceId == devId && it.status == JoinRequestStatus.PENDING && groups[it.groupId]?.departmentId == deptId
+            }
+            if (dept == null && affectedGroups.isEmpty() && affectedPreAuth.isEmpty() && affectedPending.isEmpty()) {
+                return@writeLocked
+            }
+            val v = bumpVersionLocked()
+            persist { c ->
+                if (dept != null) {
+                    c.update(
+                        "UPDATE dir_departments SET admin_ids = ?, version = ? WHERE id = ?",
+                        encodeList(dept.adminDeviceIds - devId), v, deptId,
+                    )
+                }
+                for (g in affectedGroups) {
+                    c.update("DELETE FROM dir_group_members WHERE group_id = ? AND device_id = ?", g.id, devId)
+                    c.update(
+                        "UPDATE dir_groups SET admin_ids = ?, version = ? WHERE id = ?",
+                        encodeList(g.adminDeviceIds - devId), v, g.id,
+                    )
+                }
+                for ((groupId, _) in affectedPreAuth) {
+                    c.update("DELETE FROM dir_preauth WHERE group_id = ? AND device_id = ?", groupId, devId)
+                }
+                for (req in affectedPending) {
+                    c.update("DELETE FROM dir_join_requests WHERE id = ?", req.id)
+                }
+            }
+            if (dept != null) {
+                departments[deptId] = dept.copy(adminDeviceIds = dept.adminDeviceIds - devId, version = v)
+            }
+            for (g in affectedGroups) {
+                groups[g.id] = g.copy(
+                    memberDeviceIds = g.memberDeviceIds - devId,
+                    adminDeviceIds = g.adminDeviceIds - devId,
+                    version = v,
+                )
+            }
+            for (pair in affectedPreAuth) {
+                preAuthorized.remove(pair)
+            }
+            for (req in affectedPending) {
+                joinRequests.remove(req.id)
+            }
         }
     }
 
@@ -902,7 +1083,7 @@ class OrganizationDirectory(
         val stored = member.copy(
             deviceId = member.deviceId.trim(),
             departmentId = member.departmentId.trim(),
-            displayName = member.displayName.trim().take(128),
+            displayName = HubNames.clean(member.displayName).orEmpty(),
             version = newVer,
         )
         persist { c ->
@@ -1037,21 +1218,31 @@ class OrganizationDirectory(
         allowedGroups: Set<String>,
     ) {
         writeLocked {
+            val devId = member.deviceId.trim()
+            val nextDept = member.departmentId.trim()
+            val previous = members[devId]
+            if (previous != null && previous.departmentId.isNotBlank() && previous.departmentId != nextDept) {
+                removeFromDepartmentScope(previous.departmentId, devId)
+            } else if (previous != null && previous.departmentId == nextDept &&
+                previous.role == MemberRole.DEPT_ADMIN && member.role != MemberRole.DEPT_ADMIN && nextDept.isNotBlank()
+            ) {
+                removeFromAdmins(nextDept, devId)
+            }
             registerMember(member)
             for (groupId in autoJoinGroups) {
                 val group = groups[groupId] ?: continue
-                if (member.deviceId !in group.memberDeviceIds) {
+                if (devId !in group.memberDeviceIds) {
                     val v = bumpVersionLocked()
                     persist { c ->
-                        insertGroupMember(c, groupId, member.deviceId)
+                        insertGroupMember(c, groupId, devId)
                         c.update("UPDATE dir_groups SET version = ? WHERE id = ?", v, groupId)
                     }
-                    groups[groupId] = group.copy(memberDeviceIds = group.memberDeviceIds + member.deviceId, version = v)
+                    groups[groupId] = group.copy(memberDeviceIds = group.memberDeviceIds + devId, version = v)
                 }
             }
             for (groupId in allowedGroups) {
-                if (groups.containsKey(groupId) && preAuthorized.add(groupId to member.deviceId)) {
-                    persist { c -> c.update("INSERT OR IGNORE INTO dir_preauth(group_id, device_id) VALUES(?,?)", groupId, member.deviceId) }
+                if (groups.containsKey(groupId) && preAuthorized.add(groupId to devId)) {
+                    persist { c -> c.update("INSERT OR IGNORE INTO dir_preauth(group_id, device_id) VALUES(?,?)", groupId, devId) }
                 }
             }
         }
@@ -1306,7 +1497,10 @@ class OrganizationDirectory(
     }
 
     private fun insertDepartment(c: Connection, d: Department) {
-        c.update("INSERT INTO dir_departments(id, name, admin_ids, hidden, version) VALUES(?,?,?,?,?)", d.id, d.name, encodeList(d.adminDeviceIds), if (d.hidden) 1 else 0, d.version)
+        c.update(
+            "INSERT INTO dir_departments(id, name, admin_ids, hidden, external_contact, version) VALUES(?,?,?,?,?,?)",
+            d.id, d.name, encodeList(d.adminDeviceIds), if (d.hidden) 1 else 0, if (d.externalContact) 1 else 0, d.version,
+        )
     }
 
     private fun insertGroup(c: Connection, g: GroupCharter, now: Long) {
@@ -1515,6 +1709,10 @@ class OrganizationDirectory(
                 c.query("SELECT hidden FROM dir_departments LIMIT 1") { rs -> rs.getInt(1) }
                 true
             }.getOrDefault(false)
+            val hasExternalContact = runCatching {
+                c.query("SELECT external_contact FROM dir_departments LIMIT 1") { rs -> rs.getInt(1) }
+                true
+            }.getOrDefault(false)
             c.query("SELECT * FROM dir_departments ORDER BY rowid") { rs ->
                 Department(
                     rs.getString("id"),
@@ -1522,6 +1720,7 @@ class OrganizationDirectory(
                     decodeList(rs.getString("admin_ids")),
                     rs.getLong("version"),
                     hidden = if (hasHidden) runCatching { rs.getInt("hidden") }.getOrDefault(0) != 0 else false,
+                    externalContact = if (hasExternalContact) runCatching { rs.getInt("external_contact") }.getOrDefault(0) != 0 else false,
                 )
             }.forEach { departments[it.id] = it }
             val memberRows = c.query("SELECT group_id, device_id FROM dir_group_members ORDER BY rowid") { it.getString(1) to it.getString(2) }
@@ -1717,6 +1916,11 @@ class OrganizationDirectory(
                 conn.createStatement().use { st ->
                     st.execute("ALTER TABLE dir_groups ADD COLUMN join_link_revision INTEGER NOT NULL DEFAULT 0")
                     st.execute("UPDATE dir_groups SET join_link_revision = version")
+                }
+            },
+            Migration(6, "directory: per-department externalContact flag for hidden departments (Phase 4A)") { conn ->
+                conn.createStatement().use { st ->
+                    st.execute("ALTER TABLE dir_departments ADD COLUMN external_contact INTEGER NOT NULL DEFAULT 0")
                 }
             },
         )

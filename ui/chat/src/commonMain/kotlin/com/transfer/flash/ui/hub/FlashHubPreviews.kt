@@ -52,7 +52,7 @@ private fun data(
 @Composable
 private fun Host(
     data: FlashHubScreenData,
-    selection: FlashHubSelection = FlashHubSelection(segment = FlashHubSegment.PEOPLE),
+    selection: FlashHubSelection = FlashHubSelection(segment = FlashHubSegment.HOME),
 ) {
     FlashTheme { FlashHubScreen(data = data, selection = selection, onSelection = {}, actions = actions()) }
 }
@@ -61,9 +61,35 @@ private fun Host(
 @Composable
 private fun HubLoadingPreview() = Host(data(state = HubUiState(enrolled = true, loaded = false)))
 
-@Preview(name = "Hub - loaded fresh (people)", showBackground = true)
+@Preview(name = "Hub v3 - front page, fresh", showBackground = true)
 @Composable
 private fun HubFreshPreview() = Host(data())
+
+@Preview(name = "Hub v3 - front page, refreshing", showBackground = true)
+@Composable
+private fun HubFrontUpdatingPreview() = Host(data(state = HubSampleData.state.copy(isRefreshing = true)))
+
+@Preview(name = "Hub v3 - front page, trust needs renewal", showBackground = true)
+@Composable
+private fun HubFrontTrustPreview() =
+    Host(data(state = HubSampleData.state.copy(lease = OrgLease.Valid(NOW + 2 * 24L * 60L * 60L * 1000L)), posting = HubPostingRights.OrgWide()))
+
+@Preview(name = "Hub v3 - front page, no news", showBackground = true)
+@Composable
+private fun HubFrontNoNewsPreview() = Host(data(withNews = false))
+
+@Preview(name = "Hub v3 - front page, never loaded", showBackground = true)
+@Composable
+private fun HubFrontNeverPreview() = Host(
+    data(
+        state = HubUiState(enrolled = true, loaded = true, orgName = HubSampleData.state.orgName, syncStatus = HubSyncStatus.FAILED_OFFLINE),
+        link = HubLinkState.OFFLINE,
+    ).copy(people = emptyList(), groups = emptyList(), news = emptyList()),
+)
+
+@Preview(name = "Hub - people", showBackground = true)
+@Composable
+private fun HubPeoplePreview() = Host(data(), FlashHubSelection(segment = FlashHubSegment.PEOPLE))
 
 @Preview(name = "Hub - news", showBackground = true)
 @Composable
@@ -270,4 +296,16 @@ private fun HubStatusOfflinePreview() = FlashTheme {
         ),
         onRefresh = {},
     )
+}
+
+/** The colleague sheet's content, for the desktop render fixture (the sheet itself is a platform window). Review use only. */
+@Composable
+public fun FlashHubPersonSheetReview(person: com.transfer.flash.core.messaging.model.HubPersonUi, callAllowed: Boolean = true) {
+    FlashHubPersonContent(person, FlashHubPersonPaneState(callAllowed = callAllowed, pairAvailable = true), {}, {}, {}, null)
+}
+
+/** The Hub status sheet's content, for the desktop render fixture. Review use only. */
+@Composable
+public fun FlashHubStatusSheetReview(data: FlashHubScreenData) {
+    FlashHubStatusContent(data, {})
 }

@@ -15,6 +15,8 @@ private val LocalFlashMotion = compositionLocalOf { FlashMotion(reduceMotion = f
 private val LocalFlashMinimalChrome = compositionLocalOf { false }
 private val LocalFlashUltraLowUi = compositionLocalOf { false }
 private val LocalFlashDark = compositionLocalOf { false }
+private val LocalFlashChromeGlass = compositionLocalOf { true }
+private val LocalFlashSystemTransparency = compositionLocalOf { true }
 
 /**
  * Access Flash chat design tokens. Do not use MaterialTheme.colorScheme for chat-visible styling.
@@ -70,6 +72,25 @@ object FlashTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalFlashDark.current
+
+    /**
+     * The persisted "Translucent chat bars" preference (ADR-380 amendment 2026-12-01). The chrome
+     * glass still applies its own tier gates on top; this is only the user's opt-out.
+     */
+    val chromeGlass: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFlashChromeGlass.current
+
+    /**
+     * Whether the operating system allows transparency effects (Windows "Transparency effects").
+     * False keeps the chat bars opaque whatever [chromeGlass] says (CHROME-BACKDROP-BLUR Q5,
+     * owner 2026-12-01). True on every host that has no such setting.
+     */
+    val systemTransparency: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFlashSystemTransparency.current
 }
 
 /**
@@ -86,6 +107,14 @@ object FlashTheme {
  * @param minimalChrome ERROR-033. True strips decorative render work from the subtree — see
  *   [FlashTheme.minimalChrome]. The host derives it from the device performance tier
  *   (`FlashPerformanceMode.minimalChrome`); default false keeps the full Flash Pulse look.
+ * @param chromeGlass the user's "Translucent chat bars" preference, exposed as
+ *   [FlashTheme.chromeGlass]. Default true.
+ * @param systemTransparency the OS transparency-effects switch, exposed as
+ *   [FlashTheme.systemTransparency]. Default true (hosts without such a setting).
+ * @param animatePalette when true, a change of [colors], [darkTheme] or the dynamic accent
+ *   crossfades over [PALETTE_CROSSFADE_MS] — but only on the HIGH tier: reduced motion,
+ *   [minimalChrome] and [ultraLowUi] always switch instantly. Default false so previews, tests and
+ *   transient windows never animate; the two app roots opt in.
  */
 @Composable
 fun FlashTheme(
@@ -97,6 +126,9 @@ fun FlashTheme(
     colors: FlashColors = if (darkTheme) FlashColors.dark() else FlashColors.light(),
     typography: FlashTypography = FlashTypography.default(),
     motion: FlashMotion = rememberFlashMotion(),
+    chromeGlass: Boolean = true,
+    systemTransparency: Boolean = true,
+    animatePalette: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val dynamicScheme = if (dynamicAccent) flashDynamicColorScheme(dark = darkTheme) else null
@@ -114,17 +146,23 @@ fun FlashTheme(
             fallback = colors,
         )
     }
+    val shownColors = animateFlashColors(
+        target = resolvedColors,
+        animate = animatePalette && !motion.reduceMotion && !minimalChrome && !ultraLowUi,
+    )
     val rememberedTypography = remember(typography) { typography }
     val rememberedMotion = remember(motion) { motion }
 
     CompositionLocalProvider(
-        LocalFlashColors provides resolvedColors,
+        LocalFlashColors provides shownColors,
         LocalFlashTypography provides rememberedTypography,
         LocalFlashMotion provides rememberedMotion,
         LocalFlashMinimalChrome provides minimalChrome,
         LocalFlashUltraLowUi provides ultraLowUi,
         LocalFlashHapticsEnabled provides hapticsEnabled,
         LocalFlashDark provides darkTheme,
+        LocalFlashChromeGlass provides chromeGlass,
+        LocalFlashSystemTransparency provides systemTransparency,
         content = content,
     )
 }

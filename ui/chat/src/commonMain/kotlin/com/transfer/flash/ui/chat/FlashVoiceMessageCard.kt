@@ -1,6 +1,22 @@
 package com.transfer.flash.ui.chat
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.isActive
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,10 +45,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +71,9 @@ import com.transfer.flash.core.messaging.model.FlashFileTransferStatus
 import com.transfer.flash.core.messaging.model.FlashVoiceAttachmentUi
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.shims.FlashAudioFailure
+import com.transfer.flash.ui.shims.FlashAudioPlaybackState
+import com.transfer.flash.ui.shims.FlashAudioPlayer
 import com.transfer.flash.ui.shims.rememberFlashAudioPlayer
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashHaptic
@@ -133,6 +150,24 @@ object FlashVoiceMath {
         else -> "2×"
     }
 
+    /** Legacy completion heuristic for callers without an explicit player state. */
+    fun playbackEnded(elapsedMs: Long, durationMs: Long, playerReportsPlaying: Boolean): Boolean =
+        if (durationMs > 0L) {
+            elapsedMs >= durationMs
+        } else {
+            !playerReportsPlaying && elapsedMs > 0L
+        }
+
+    internal fun playbackElapsedMs(
+        state: FlashAudioPlaybackState,
+        positionMs: Long,
+        durationMs: Long,
+    ): Long = if (state == FlashAudioPlaybackState.Ended && durationMs > 0L) {
+        durationMs
+    } else {
+        positionMs.coerceIn(0L, if (durationMs > 0L) durationMs else Long.MAX_VALUE)
+    }
+
     /**
      * Telegram-style trailing label: remaining countdown while mid-playback,
      * total duration when untouched or finished.
@@ -183,6 +218,97 @@ object FlashVoiceMath {
     }
 
     const val MIN_BAR_HEIGHT = 0.12f
+
+    /** Display frames may lead the last player sample by at most this much (a stalled sampler cannot run away). */
+    const val MAX_INTERPOLATION_LEAD_MS = 250f
+
+    /** A sample this little behind the displayed position does not pull the playhead backwards. */
+    const val RECONCILE_TOLERANCE_MS = 150f
+
+    /** Rise-in: delay between neighbouring bars and each bar's own rise. */
+    const val ENTRANCE_STAGGER_MS = 12f
+    const val ENTRANCE_BAR_MS = 320f
+    val ENTRANCE_TOTAL_MS: Float get() = ENTRANCE_STAGGER_MS * (WAVEFORM_BAR_COUNT - 1) + ENTRANCE_BAR_MS
+
+    /**
+     * Position for a display frame at [frameNanos], extrapolated from the last player sample
+     * ([anchorMs] taken at [anchorNanos]) at [speed]. The lead is capped at [maxLeadMs] and the result
+     * clamped to `0..durationMs` (unbounded above when the duration is unknown).
+     */
+    fun interpolatePositionMs(
+        anchorMs: Float,
+        anchorNanos: Long,
+        frameNanos: Long,
+        speed: Float,
+        durationMs: Long,
+        maxLeadMs: Float = MAX_INTERPOLATION_LEAD_MS,
+    ): Float {
+        val elapsedMs = (frameNanos - anchorNanos).coerceAtLeast(0L) / 1_000_000f
+        val lead = (elapsedMs * speed.coerceAtLeast(0f)).coerceAtMost(maxLeadMs)
+        val upper = if (durationMs > 0L) durationMs.toFloat() else Float.MAX_VALUE
+        return (anchorMs + lead).coerceIn(0f, upper)
+    }
+
+    /**
+     * New interpolation anchor when a sample arrives. A sample slightly behind the display (sampling
+     * jitter, the desktop's per-write position steps) keeps the display, so the playhead never steps
+     * back; a sample ahead, or far behind (a seek, a stall), wins.
+     */
+    fun reconcilePositionMs(displayedMs: Float, sampledMs: Float, toleranceMs: Float = RECONCILE_TOLERANCE_MS): Float =
+        if (sampledMs < displayedMs && displayedMs - sampledMs <= toleranceMs) displayedMs else sampledMs
+
+    /**
+     * Height multiplier of [bar] during the staggered rise-in, [elapsedMs] after it started: 0 before
+     * the bar's turn, a back-out curve (peak about 1.10) during its [barMs], 1 after.
+     */
+    fun riseScale(
+        elapsedMs: Float,
+        bar: Int,
+        staggerMs: Float = ENTRANCE_STAGGER_MS,
+        barMs: Float = ENTRANCE_BAR_MS,
+    ): Float {
+        val t = ((elapsedMs - bar * staggerMs) / barMs).coerceIn(0f, 1f)
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        val x = t - 1f
+        return 1f + c3 * x * x * x + c1 * x * x
+    }
+
+    /** Extra height (fraction) of [bar] while the finger scrubs over [scrubBar]: 0.6, 0.33, 0.12, then 0. */
+    fun scrubLift(bar: Int, scrubBar: Int): Float {
+        if (scrubBar < 0) return 0f
+        return when (kotlin.math.abs(bar - scrubBar)) {
+            0 -> 0.6f
+            1 -> 0.33f
+            2 -> 0.12f
+            else -> 0f
+        }
+    }
+
+    /** The one-line reason a voice note could not play. */
+    fun failureSentence(failure: FlashAudioFailure?): String = when (failure) {
+        FlashAudioFailure.UnsupportedFormat -> "Can't play this format on this device"
+        FlashAudioFailure.SourceMissing -> "The recording is missing"
+        FlashAudioFailure.OutputUnavailable -> "No audio output available"
+        FlashAudioFailure.AudioBusy -> "Audio is in use by another app"
+        FlashAudioFailure.PlaybackError, null -> "Couldn't play this voice message"
+    }
+}
+
+/**
+ * Plays the waveform rise-in once per voice note id (UI-019 revision 2026-12-01): bounded, so a long
+ * session cannot grow it, and process-wide, so scrolling a note back into view never replays it.
+ */
+internal object FlashVoiceEntranceRegistry {
+    private const val MAX_IDS = 128
+    private val seen = LinkedHashSet<String>()
+
+    /** True the first time [id] is claimed (and after it was evicted by [MAX_IDS] newer ids). */
+    fun claim(id: String): Boolean = synchronized(seen) {
+        if (!seen.add(id)) return@synchronized false
+        if (seen.size > MAX_IDS) seen.remove(seen.iterator().next())
+        true
+    }
 }
 
 /**
@@ -197,12 +323,42 @@ internal object FlashVoicePlaybackCoordinator {
         activePlaybackKey = key
     }
 
+    fun play(key: String, player: FlashAudioPlayer?, replay: Boolean) {
+        claim(key)
+        if (replay) player?.seekTo(0L)
+        player?.play()
+    }
+
+    fun pause(key: String, player: FlashAudioPlayer?) {
+        player?.pause()
+        release(key)
+    }
+
+    fun sample(key: String, player: FlashAudioPlayer): FlashAudioPlaybackState {
+        val state = player.playbackState()
+        if (!state.keepsVoicePlaybackClaim) release(key)
+        return state
+    }
+
     fun release(key: String) {
         if (activePlaybackKey == key) {
             activePlaybackKey = null
         }
     }
 }
+
+internal val FlashAudioPlaybackState.keepsVoicePlaybackClaim: Boolean
+    get() = when (this) {
+        FlashAudioPlaybackState.Buffering,
+        FlashAudioPlaybackState.Playing,
+        FlashAudioPlaybackState.PausedTransient,
+        -> true
+        FlashAudioPlaybackState.Idle,
+        FlashAudioPlaybackState.Paused,
+        FlashAudioPlaybackState.Ended,
+        FlashAudioPlaybackState.Failed,
+        -> false
+    }
 
 /**
  * Bounded LRU cache of bucketed FloatArray waveforms to prevent repeated calculations during scroll
@@ -238,7 +394,8 @@ internal object FlashWaveformCache {
  *
  * In-bubble playback card: circular play/pause badge, discrete bar waveform with
  * tap-to-seek and drag scrubbing, Telegram-style remaining/duration label, and a
- * 1×/1.5×/2× speed pill. See docs/ui/voice-message.md.
+ * 1×/1.5×/2× speed pill. Playback state lives in [FlashVoicePlaybackController], whose truth is the
+ * player's own state. See docs/ui/voice-message.md (revision 2026-12-01).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -253,92 +410,61 @@ fun FlashVoiceMessageCard(
     /** H-17: while messages are being selected a tap toggles the selection instead of playing. */
     selectionMode: Boolean = false,
     onSelectToggle: () -> Unit = {},
+    /** Plays the waveform rise-in once for this note id (a note that has just arrived). */
+    animateEntrance: Boolean = false,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     val motion = FlashTheme.motion
     val haptics = rememberFlashHaptics()
+    val reduced = motion.reduceMotion || FlashTheme.ultraLowUi
 
     // --- Playback state ---
     // Real audio via [rememberFlashAudioPlayer] when the note has a downloaded local file; otherwise
-    // the demo-mode ticker still drives previews / not-yet-downloaded cards.
+    // the controller simulates playback for previews / not-yet-downloaded cards. The player's identity
+    // follows the file rather than the attachment row: same file, same player, so a re-keyed row does
+    // not restart a note that is already playing.
     val hasAudio = attachment.uri != null && attachment.transferStatus == FlashFileTransferStatus.Downloaded
-    // A null uri yields a null player, which is how the shim expresses "nothing to play" without the
-    // caller having to make a @Composable call conditionally. The player's identity now follows the
-    // file rather than the attachment row: same file, same player, so a re-keyed row does not restart
-    // a note that is already playing.
     val audioPlayer = rememberFlashAudioPlayer(uri = if (hasAudio) attachment.uri else null)
     DisposableEffect(audioPlayer) {
         onDispose { audioPlayer?.release() }
     }
 
-    var isPlaying by remember(attachment.id) { mutableStateOf(false) }
     val durationMs = attachment.durationMs
-    val progressState = remember(attachment.id, durationMs) { FlashVoiceProgressState(durationMs) }
-    var hasStarted by remember(attachment.id) { mutableStateOf(false) }
-    var playbackSpeed by remember(attachment.id) { mutableStateOf(1.0f) }
-
-    val playbackKey = remember(attachment.id) {
-        "voice_card_${attachment.id}_${kotlin.random.Random.nextLong()}"
+    val controller = remember(attachment.id, audioPlayer, durationMs) {
+        FlashVoicePlaybackController(
+            key = "voice_card_${attachment.id}_${kotlin.random.Random.nextLong()}",
+            player = audioPlayer,
+            durationMs = durationMs,
+        )
     }
-    DisposableEffect(playbackKey) {
-        onDispose { FlashVoicePlaybackCoordinator.release(playbackKey) }
+    DisposableEffect(controller) {
+        onDispose { FlashVoicePlaybackCoordinator.release(controller.key) }
     }
-    // Observe coordinator ownership only while this card is playing so starting/stopping one
+    // Observe coordinator ownership only while this card holds the claim so starting/stopping one
     // voice message never recomposes unrelated voice rows in the thread.
-    LaunchedEffect(playbackKey, isPlaying) {
-        if (isPlaying) {
+    val holdsClaim = controller.isPlaying
+    LaunchedEffect(controller, holdsClaim) {
+        if (holdsClaim) {
             snapshotFlow { FlashVoicePlaybackCoordinator.activePlaybackKey }
-                .collect { active ->
-                    if (active != null && active != playbackKey) {
-                        isPlaying = false
-                    }
-                }
+                .collect { active -> controller.onActiveKeyChanged(active) }
         }
     }
+    FlashVoicePlaybackFrames(controller, holdsClaim, reduced)
 
-    LaunchedEffect(isPlaying, playbackSpeed, attachment.id) {
-        if (isPlaying) {
-            FlashVoicePlaybackCoordinator.claim(playbackKey)
-        } else {
-            FlashVoicePlaybackCoordinator.release(playbackKey)
-        }
-        if (audioPlayer != null) {
-            audioPlayer.setSpeed(playbackSpeed)
-            if (isPlaying) audioPlayer.play() else audioPlayer.pause()
-            while (isPlaying) {
-                progressState.elapsedMs = audioPlayer.positionMs().coerceAtMost(if (durationMs > 0L) durationMs else Long.MAX_VALUE)
-                if (!audioPlayer.isPlaying() && progressState.elapsedMs > 0L) {
-                    // Reached the end (MediaPlayer stops itself) — snap to full and reset.
-                    if (durationMs > 0L) progressState.elapsedMs = durationMs
-                    isPlaying = false
-                    FlashVoicePlaybackCoordinator.release(playbackKey)
-                    break
-                }
-                delay(FlashVoiceMath.TICK_MS)
-            }
-        } else {
-            while (isPlaying && progressState.elapsedMs < durationMs) {
-                delay(FlashVoiceMath.TICK_MS)
-                progressState.elapsedMs = FlashVoiceMath.advanceDemoElapsedMs(
-                    elapsedMs = progressState.elapsedMs,
-                    durationMs = durationMs,
-                    tickMs = FlashVoiceMath.TICK_MS,
-                    playbackSpeed = playbackSpeed,
-                )
-            }
-            if (progressState.elapsedMs >= durationMs && durationMs > 0L) {
-                isPlaying = false
-                FlashVoicePlaybackCoordinator.release(playbackKey)
-            }
-        }
-    }
+    val playEntrance = rememberFlashVoiceEntrance(
+        id = attachment.id,
+        downloaded = attachment.transferStatus == FlashFileTransferStatus.Downloaded,
+        animateEntrance = animateEntrance,
+    )
 
     // --- Surface treatment (matches UI-016 file card language, ADR-355) ---
+    val playbackFailed = hasAudio && controller.isFailed
     val primaryTextColor = if (isParentOutgoing) colors.chatTextOutgoing else colors.chatTextIncoming
     val secondaryTextColor = if (isParentOutgoing) colors.chatTextTimestampOutgoing else colors.chatTextTimestamp
-    val playedColor = if (isParentOutgoing) colors.chatTextOutgoing else colors.accentFill
-    val unplayedColor = secondaryTextColor.copy(alpha = 0.45f)
+    val playedColor = (if (isParentOutgoing) colors.chatTextOutgoing else colors.accentFill)
+        .let { if (playbackFailed) it.copy(alpha = it.alpha * 0.4f) else it }
+    val unplayedColor = secondaryTextColor.copy(alpha = if (playbackFailed) 0.2f else 0.45f)
 
     val cardInteraction = remember { MutableInteractionSource() }
     val cardPressed by cardInteraction.collectIsPressedAsState()
@@ -348,6 +474,8 @@ fun FlashVoiceMessageCard(
         label = "voiceCardPressScale",
     )
 
+    val isPlaying = controller.isPlaying
+    val failureSentence = FlashVoiceMath.failureSentence(controller.failure)
     val a11yDescription = when (attachment.transferStatus) {
         FlashFileTransferStatus.NotDownloaded ->
             "Voice message, ${FlashVoiceMath.formatDuration(durationMs)}. Double-tap to download."
@@ -362,13 +490,16 @@ fun FlashVoiceMessageCard(
             "Voice message failed to download. Double-tap to retry."
         FlashFileTransferStatus.Cancelled ->
             "Voice message transfer was cancelled."
-        else ->
-            "Voice message, ${FlashVoiceMath.formatDuration(durationMs)}. Double-tap to ${if (isPlaying) "pause" else "play"}."
+        else -> when {
+            playbackFailed -> "Voice message, ${FlashVoiceMath.formatDuration(durationMs)}. Double-tap to retry."
+            else -> "Voice message, ${FlashVoiceMath.formatDuration(durationMs)}. Double-tap to ${if (isPlaying) "pause" else "play"}."
+        }
     }
     val a11yState = when {
         attachment.transferStatus != FlashFileTransferStatus.Downloaded -> ""
+        playbackFailed -> "Couldn't play. $failureSentence"
         isPlaying -> "Playing"
-        hasStarted -> "Paused"
+        controller.hasStarted -> "Paused"
         else -> ""
     }
 
@@ -383,18 +514,8 @@ fun FlashVoiceMessageCard(
             // Our own note waiting for the recipient has nothing for this device to accept.
             if (!(isParentOutgoing && attachment.transferStatus == FlashFileTransferStatus.AwaitingAcceptance)) onActionClick()
         } else {
-            if (isPlaying || progressState.elapsedMs < durationMs) hasStarted = true
-            if (!isPlaying && progressState.elapsedMs >= durationMs && durationMs > 0L) {
-                progressState.elapsedMs = 0L
-                audioPlayer?.seekTo(0L)
-            }
-            val nextPlaying = !isPlaying
-            if (nextPlaying) {
-                FlashVoicePlaybackCoordinator.claim(playbackKey)
-            } else {
-                FlashVoicePlaybackCoordinator.release(playbackKey)
-            }
-            isPlaying = nextPlaying
+            // Play, pause, replay a finished note or retry a failed one: the controller re-reads the player.
+            controller.toggle()
             onActionClick()
         }
     }
@@ -426,6 +547,8 @@ fun FlashVoiceMessageCard(
             .semantics(mergeDescendants = true) {
                 contentDescription = a11yDescription
                 stateDescription = a11yState
+                // Announce a failure once; a polite region on every play/pause would chatter.
+                if (playbackFailed) liveRegion = LiveRegionMode.Polite
             }
             .padding(
                 horizontal = FlashSpacing.space4,
@@ -440,86 +563,114 @@ fun FlashVoiceMessageCard(
                 isPlaying = isPlaying,
                 onTogglePlay = togglePlay,
                 outgoing = isParentOutgoing,
+                playbackFailed = playbackFailed,
+                failureSerial = controller.failureSerial,
             )
             Spacer(modifier = Modifier.height(FlashSpacing.space4))
             FlashVoiceSpeedPill(
-                speed = playbackSpeed,
+                speed = controller.speed,
                 textColor = secondaryTextColor,
-                onClick = {
-                    playbackSpeed = FlashVoiceMath.nextPlaybackSpeed(playbackSpeed)
-                },
+                onClick = { controller.cycleSpeed() },
             )
         }
 
         Spacer(modifier = Modifier.width(FlashSpacing.space12))
 
-        // Center: full-width waveform.
-        FlashVoiceWaveform(
-            amplitudes = attachment.amplitudes,
-            playedColor = playedColor,
-            unplayedColor = unplayedColor,
-            playedBarCount = {
-                FlashVoiceMath.playedBarCount(
-                    progressState.effectiveElapsedMs(),
-                    durationMs,
-                    FlashVoiceMath.WAVEFORM_BAR_COUNT,
+        // Center: full-width waveform, with the failure reason under it while failed.
+        Column(modifier = Modifier.weight(1f)) {
+            FlashVoiceWaveform(
+                amplitudes = attachment.amplitudes,
+                playedColor = playedColor,
+                unplayedColor = unplayedColor,
+                progress = controller::progressFraction,
+                showPlayhead = { controller.isPlaying || controller.scrubFraction != null },
+                seekEnabled = canSeek,
+                onSeek = controller::seek,
+                onScrub = controller::scrub,
+                onScrubEnd = controller::endScrub,
+                playEntrance = playEntrance,
+            )
+            if (playbackFailed) {
+                FlashText(
+                    text = failureSentence,
+                    style = typography.metadataDefault,
+                    color = colors.textError,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            },
-            seekEnabled = canSeek,
-            onSeek = { fraction ->
-                progressState.scrubFraction = null
-                val seekMs = FlashVoiceMath.elapsedForFraction(fraction, durationMs)
-                progressState.elapsedMs = seekMs
-                audioPlayer?.seekTo(seekMs)
-                hasStarted = true
-            },
-            onScrub = { fraction -> progressState.scrubFraction = fraction },
-            onScrubEnd = {
-                progressState.scrubFraction?.let { fraction ->
-                    val seekMs = FlashVoiceMath.elapsedForFraction(fraction, durationMs)
-                    progressState.elapsedMs = seekMs
-                    audioPlayer?.seekTo(seekMs)
-                }
-                progressState.scrubFraction = null
-                hasStarted = true
-            },
-            modifier = Modifier.weight(1f),
-        )
+            }
+        }
 
         Spacer(modifier = Modifier.width(FlashSpacing.space8))
 
         // Right side: remaining/duration label (MD-09: updates only when displayed whole second changes).
         FlashVoiceTrailingLabel(
-            progressState = progressState,
-            hasStarted = hasStarted,
+            controller = controller,
             color = primaryTextColor,
             style = typography.numericEmphasis.copy(fontSize = typography.metadataDefault.fontSize),
         )
     }
 }
 
-@Stable
-private class FlashVoiceProgressState(val durationMs: Long) {
-    var elapsedMs by mutableLongStateOf(0L)
-    var scrubFraction by mutableStateOf<Float?>(null)
-
-    fun effectiveElapsedMs(): Long =
-        scrubFraction?.let { FlashVoiceMath.elapsedForFraction(it, durationMs) } ?: elapsedMs
+/**
+ * Drives [FlashVoicePlaybackController.frame] while [active]: every display frame normally, every
+ * [FlashVoiceMath.TICK_MS] under reduce motion or ultra-low (the playhead then steps, as before).
+ */
+@Composable
+internal fun FlashVoicePlaybackFrames(
+    controller: FlashVoicePlaybackController,
+    active: Boolean,
+    reduced: Boolean,
+) {
+    LaunchedEffect(controller, active, reduced) {
+        if (!active) return@LaunchedEffect
+        while (isActive && controller.isPlaying) {
+            if (reduced) {
+                delay(FlashVoiceMath.TICK_MS)
+            } else {
+                withFrameNanos { }
+            }
+            controller.frame()
+        }
+    }
 }
 
 /**
- * 48dp circular play/pause/download badge (UI-016 badge geometry).
+ * True while this note should play its rise-in: when [animateEntrance] asks for it, or when the note
+ * becomes [downloaded] while on screen. Each id plays it at most once ([FlashVoiceEntranceRegistry]).
  */
 @Composable
-private fun FlashVoiceBadge(
+internal fun rememberFlashVoiceEntrance(id: String, downloaded: Boolean, animateEntrance: Boolean): Boolean {
+    val watch = remember(id) { FlashVoiceEntranceWatch(lastDownloaded = downloaded) }
+    var play by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id, downloaded, animateEntrance) {
+        val arrived = downloaded && !watch.lastDownloaded
+        watch.lastDownloaded = downloaded
+        if ((arrived || animateEntrance) && FlashVoiceEntranceRegistry.claim(id)) play = true
+    }
+    return play
+}
+
+private class FlashVoiceEntranceWatch(var lastDownloaded: Boolean)
+
+/**
+ * 48dp circular play/pause/download badge (UI-016 badge geometry). While playback has failed it is a
+ * Retry badge in the error colour and shakes once per new failure (not under reduce motion/ultra-low).
+ */
+@Composable
+internal fun FlashVoiceBadge(
     transferStatus: FlashFileTransferStatus,
     isPlaying: Boolean,
     onTogglePlay: () -> Unit,
     modifier: Modifier = Modifier,
     outgoing: Boolean = false,
+    playbackFailed: Boolean = false,
+    failureSerial: Int = 0,
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
+    val reduced = motion.reduceMotion || FlashTheme.ultraLowUi
+    val haptics = rememberFlashHaptics()
 
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -528,9 +679,26 @@ private fun FlashVoiceBadge(
         animationSpec = motion.springSnappySpec(),
         label = "voiceBadgePressScale",
     )
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(failureSerial) {
+        if (failureSerial <= 0) return@LaunchedEffect
+        haptics(FlashHaptic.Reject)
+        if (reduced) return@LaunchedEffect
+        shake.snapTo(0f)
+        shake.animateTo(
+            targetValue = 0f,
+            animationSpec = keyframes {
+                durationMillis = 280
+                -4f at 56
+                4f at 126
+                -2f at 196
+            },
+        )
+    }
 
     val (badgeColor, iconTint) = when (transferStatus) {
-        FlashFileTransferStatus.Downloaded -> colors.accentFill to colors.onAccentFill
+        FlashFileTransferStatus.Downloaded ->
+            if (playbackFailed) colors.textError to colors.onAccentFill else colors.accentFill to colors.onAccentFill
         FlashFileTransferStatus.Transferring,
         FlashFileTransferStatus.Paused,
         FlashFileTransferStatus.AwaitingAcceptance,
@@ -549,8 +717,11 @@ private fun FlashVoiceBadge(
         FlashFileTransferStatus.AwaitingAcceptance ->
             if (outgoing) FlashIcons.Clock to "Voice message waiting to be accepted"
             else FlashIcons.Download to "Download voice message"
-        FlashFileTransferStatus.Downloaded ->
-            if (isPlaying) FlashIcons.Pause to "Pause voice message" else FlashIcons.Play to "Play voice message"
+        FlashFileTransferStatus.Downloaded -> when {
+            playbackFailed -> FlashIcons.Retry to "Retry voice message"
+            isPlaying -> FlashIcons.Pause to "Pause voice message"
+            else -> FlashIcons.Play to "Play voice message"
+        }
     }
 
     Box(
@@ -560,6 +731,7 @@ private fun FlashVoiceBadge(
                 val s = scale.value
                 scaleX = s
                 scaleY = s
+                translationX = shake.value.dp.toPx()
             }
             .clip(CircleShape)
             .background(badgeColor)
@@ -574,18 +746,22 @@ private fun FlashVoiceBadge(
             },
         contentAlignment = Alignment.Center,
     ) {
-        // Animated play/pause morph: spring scale + fade swap between glyphs.
+        // Animated play/pause/retry morph: spring scale + fade swap between glyphs; a plain swap when reduced.
         AnimatedContent(
             targetState = icon,
             transitionSpec = {
-                (scaleIn(
-                    animationSpec = motion.springSnappySpec(),
-                    initialScale = 0.6f,
-                ) + fadeIn(motion.tweenFastSpec())) togetherWith
-                    (scaleOut(
+                if (reduced) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    (scaleIn(
                         animationSpec = motion.springSnappySpec(),
-                        targetScale = 0.6f,
-                    ) + fadeOut(motion.tweenFastSpec()))
+                        initialScale = 0.6f,
+                    ) + fadeIn(motion.tweenFastSpec())) togetherWith
+                        (scaleOut(
+                            animationSpec = motion.springSnappySpec(),
+                            targetScale = 0.6f,
+                        ) + fadeOut(motion.tweenFastSpec()))
+                }
             },
             label = "voiceBadgeIconSwap",
         ) { currentIcon ->
@@ -600,29 +776,63 @@ private fun FlashVoiceBadge(
 }
 
 /**
- * Discrete bar waveform with played/unplayed coloring, tap-to-seek and drag scrubbing.
- * Drawn entirely in Canvas — no allocation per frame, no recomposition during ticks.
+ * Discrete bar waveform with a partial played fill, a playhead, tap-to-seek and drag scrubbing.
+ *
+ * Everything that moves is read in the draw phase ([progress], the scrub lift, the rise-in), and the
+ * bar geometry is cached per size, so a playing note redraws per frame without recomposing or
+ * allocating. Scrubbing gives a haptic tick, magnifies and raises the bars under the finger, and
+ * springs them back on release; reduce motion / ultra-low snap instead.
  */
 @Composable
-private fun FlashVoiceWaveform(
+internal fun FlashVoiceWaveform(
     amplitudes: List<Int>,
     playedColor: Color,
     unplayedColor: Color,
-    playedBarCount: () -> Int,
+    progress: () -> Float,
+    showPlayhead: () -> Boolean,
     seekEnabled: Boolean,
     onSeek: (Float) -> Unit,
     onScrub: (Float) -> Unit,
     onScrubEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    playEntrance: Boolean = false,
 ) {
     val isUltraLow = FlashTheme.ultraLowUi
+    val motion = FlashTheme.motion
+    val reduced = motion.reduceMotion || isUltraLow
+    val haptics = rememberFlashHaptics()
     val barCount = FlashVoiceMath.WAVEFORM_BAR_COUNT
     val buckets = if (isUltraLow) FloatArray(0) else remember(amplitudes, barCount) {
         FlashWaveformCache.getOrBucket(amplitudes, barCount)
     }
 
+    val lift = remember { Animatable(0f) }
+    var scrubBar by remember { mutableIntStateOf(-1) }
+    var scrubbing by remember { mutableStateOf(false) }
+    LaunchedEffect(scrubbing, reduced) {
+        val target = if (scrubbing) 1f else 0f
+        if (reduced) {
+            lift.snapTo(target)
+        } else {
+            lift.animateTo(target, if (scrubbing) motion.springSnappySpec() else motion.springGentleSpec())
+        }
+        if (!scrubbing) scrubBar = -1
+    }
+
+    val entranceTotal = FlashVoiceMath.ENTRANCE_TOTAL_MS
+    val entrance = remember { Animatable(entranceTotal) }
+    LaunchedEffect(playEntrance, reduced) {
+        if (!playEntrance || reduced) {
+            entrance.snapTo(entranceTotal)
+            return@LaunchedEffect
+        }
+        entrance.snapTo(0f)
+        entrance.animateTo(entranceTotal, tween(entranceTotal.toInt(), easing = LinearEasing))
+    }
+
     Spacer(
         modifier = modifier
+            .fillMaxWidth()
             .height(28.dp)
             .then(
                 if (seekEnabled) {
@@ -637,11 +847,21 @@ private fun FlashVoiceWaveform(
                         .pointerInput(barCount) {
                             detectHorizontalDragGestures(
                                 onDragStart = { offset ->
+                                    haptics(FlashHaptic.Tick)
+                                    scrubbing = true
+                                    scrubBar = FlashVoiceMath.barIndexForTap(offset.x, size.width.toFloat(), barCount)
                                     onScrub(FlashVoiceMath.fractionForTap(offset.x, size.width.toFloat()))
                                 },
-                                onDragEnd = { onScrubEnd() },
-                                onDragCancel = { onScrubEnd() },
+                                onDragEnd = {
+                                    scrubbing = false
+                                    onScrubEnd()
+                                },
+                                onDragCancel = {
+                                    scrubbing = false
+                                    onScrubEnd()
+                                },
                             ) { change, _ ->
+                                scrubBar = FlashVoiceMath.barIndexForTap(change.position.x, size.width.toFloat(), barCount)
                                 onScrub(FlashVoiceMath.fractionForTap(change.position.x, size.width.toFloat()))
                                 change.consume()
                             }
@@ -656,42 +876,86 @@ private fun FlashVoiceWaveform(
                     val y = (size.height - trackHeight) / 2f
                     val fullWidth = size.width
                     onDrawBehind {
-                        val currentPlayed = playedBarCount()
                         drawRect(
                             color = unplayedColor,
                             topLeft = Offset(0f, y),
                             size = Size(fullWidth, trackHeight),
                         )
-                        val progress = (currentPlayed.toFloat() / barCount.toFloat()).coerceIn(0f, 1f)
-                        if (progress > 0f) {
+                        val fraction = progress().coerceIn(0f, 1f)
+                        if (fraction > 0f) {
                             drawRect(
                                 color = playedColor,
                                 topLeft = Offset(0f, y),
-                                size = Size(fullWidth * progress, trackHeight),
+                                size = Size(fullWidth * fraction, trackHeight),
                             )
                         }
                     }
                 } else {
-                    // Cache static bar geometry per layout size + buckets; playback ticks only
-                    // read `playedBarCount()` inside `onDrawBehind`.
+                    // Static bar geometry is cached per layout size + buckets; everything that moves
+                    // (progress, lift, rise-in) is read inside `onDrawBehind`.
                     val slot = minOf(5.dp.toPx(), size.width / barCount)
                     val barWidth = slot * 0.6f
                     val cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-                    val barSizes = Array(barCount) { bar ->
-                        val amplitude = buckets.getOrElse(bar) { FlashVoiceMath.MIN_BAR_HEIGHT }
-                        Size(barWidth, amplitude * size.height)
+                    val baseHeights = FloatArray(barCount) { bar ->
+                        buckets.getOrElse(bar) { FlashVoiceMath.MIN_BAR_HEIGHT } * size.height
                     }
-                    val barOffsets = Array(barCount) { bar ->
-                        Offset(bar * slot, (size.height - barSizes[bar].height) / 2f)
-                    }
+                    val minHeight = barWidth
+                    val raisePx = 2.dp.toPx()
+                    val playheadWidth = 2.dp.toPx()
+                    val trackWidth = slot * barCount
+                    val centerY = size.height / 2f
                     onDrawBehind {
-                        val currentPlayed = playedBarCount()
+                        val playX = progress().coerceIn(0f, 1f) * trackWidth
+                        val liftNow = lift.value
+                        val activeBar = scrubBar
+                        val rise = entrance.value
                         for (bar in 0 until barCount) {
+                            val magnify = 1f + FlashVoiceMath.scrubLift(bar, activeBar) * liftNow
+                            val riseFactor = if (rise >= entranceTotal) 1f else FlashVoiceMath.riseScale(rise, bar)
+                            val height = (baseHeights[bar] * magnify * riseFactor)
+                                .coerceIn(if (riseFactor > 0f) minHeight else 0f, size.height)
+                            if (height <= 0f) continue
+                            val left = bar * slot
+                            val raise = if (bar == activeBar) raisePx * liftNow else 0f
+                            val top = centerY - height / 2f - raise
+                            when {
+                                left + barWidth <= playX -> drawRoundRect(
+                                    color = playedColor,
+                                    topLeft = Offset(left, top),
+                                    size = Size(barWidth, height),
+                                    cornerRadius = cornerRadius,
+                                )
+                                left >= playX -> drawRoundRect(
+                                    color = unplayedColor,
+                                    topLeft = Offset(left, top),
+                                    size = Size(barWidth, height),
+                                    cornerRadius = cornerRadius,
+                                )
+                                else -> {
+                                    // The bar under the playhead fills partially.
+                                    drawRoundRect(
+                                        color = unplayedColor,
+                                        topLeft = Offset(left, top),
+                                        size = Size(barWidth, height),
+                                        cornerRadius = cornerRadius,
+                                    )
+                                    clipRect(right = playX) {
+                                        drawRoundRect(
+                                            color = playedColor,
+                                            topLeft = Offset(left, top),
+                                            size = Size(barWidth, height),
+                                            cornerRadius = cornerRadius,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (showPlayhead() && playX > 0f) {
                             drawRoundRect(
-                                color = if (bar < currentPlayed) playedColor else unplayedColor,
-                                topLeft = barOffsets[bar],
-                                size = barSizes[bar],
-                                cornerRadius = cornerRadius,
+                                color = playedColor,
+                                topLeft = Offset((playX - playheadWidth / 2f).coerceIn(0f, trackWidth - playheadWidth), 0f),
+                                size = Size(playheadWidth, size.height),
+                                cornerRadius = CornerRadius(playheadWidth / 2f, playheadWidth / 2f),
                             )
                         }
                     }
@@ -702,19 +966,18 @@ private fun FlashVoiceWaveform(
 
 /** Trailing duration / countdown label that recomposes only when the displayed whole second changes. */
 @Composable
-private fun FlashVoiceTrailingLabel(
-    progressState: FlashVoiceProgressState,
-    hasStarted: Boolean,
+internal fun FlashVoiceTrailingLabel(
+    controller: FlashVoicePlaybackController,
     color: Color,
     style: androidx.compose.ui.text.TextStyle,
     modifier: Modifier = Modifier,
 ) {
-    val secondKey by remember(progressState, hasStarted) {
+    val secondKey by remember(controller) {
         derivedStateOf {
             FlashVoiceMath.trailingDisplaySecondKey(
-                elapsedMs = progressState.effectiveElapsedMs(),
-                durationMs = progressState.durationMs,
-                hasStarted = hasStarted,
+                elapsedMs = controller.effectiveMs(),
+                durationMs = controller.durationMs,
+                hasStarted = controller.hasStarted,
             )
         }
     }
@@ -727,18 +990,21 @@ private fun FlashVoiceTrailingLabel(
     )
 }
 
-/** Compact playback-speed pill cycling 1× → 1.5× → 2×. */
+/** Compact playback-speed pill cycling 1× → 1.5× → 2×; its width morphs with the label. */
 @Composable
-private fun FlashVoiceSpeedPill(
+internal fun FlashVoiceSpeedPill(
     speed: Float,
     textColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = FlashTheme.colors
+    val motion = FlashTheme.motion
+    val reduced = motion.reduceMotion || FlashTheme.ultraLowUi
     val isActive = speed > 1.0f
     Box(
         modifier = modifier
+            .animateContentSize(animationSpec = if (reduced) snap() else motion.springSnappySpec())
             .clip(FlashShapes.chip)
             .border(
                 width = FlashDimensions.borderHairline,

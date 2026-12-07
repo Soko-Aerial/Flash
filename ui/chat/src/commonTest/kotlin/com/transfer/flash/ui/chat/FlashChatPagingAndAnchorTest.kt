@@ -1,6 +1,8 @@
 package com.transfer.flash.ui.chat
 
+import com.transfer.flash.core.messaging.model.FlashImageAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashMessageUi
+import com.transfer.flash.core.messaging.model.FlashReaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -16,6 +18,18 @@ class FlashChatPagingAndAnchorTest {
         timeLabel = "12:00",
         text = "Message $id",
         isMine = isMine,
+    )
+
+    /** Task 7d (part two): an album-eligible photo, so album rows can be exercised next to plain messages. */
+    private fun photo(id: String, sentAtMs: Long, isMine: Boolean = false): FlashMessageUi = FlashMessageUi(
+        id = id,
+        senderName = if (isMine) "You" else "Alice",
+        senderInitials = if (isMine) "YO" else "AL",
+        timeLabel = "12:00",
+        text = "",
+        isMine = isMine,
+        images = listOf(FlashImageAttachmentUi(id = "img-$id", uri = "file:///$id.jpg")),
+        sentAtMs = sentAtMs,
     )
 
     @Test
@@ -173,5 +187,113 @@ class FlashChatPagingAndAnchorTest {
         // Chat switch reset clears state.
         paging.reset()
         assertTrue(paging.tryBeginRequest("m51"))
+    }
+
+    @Test
+    fun `an anchor inside an album resolves to the album row`() {
+        val messages = listOf(
+            photo("m1", 1_000L),
+            photo("m2", 2_000L),
+            photo("m3", 3_000L),
+            photo("m4", 500_000L),
+        )
+        val rows = FlashAlbumMath.buildRows(messages)
+        assertEquals(2, rows.size)
+        val orderedRows = rows.asReversed()
+
+        // The capture stores lazy-item keys, so an anchor can name any member of a folded row.
+        val anchor = FlashScrollAnchor(messageId = "m2", scrollOffsetPx = 12)
+        val rowIndex = FlashAlbumMath.rowIndexForAnyMessage(
+            rows = orderedRows,
+            messageIds = listOf(anchor.messageId) + anchor.fallbackMessageIds,
+        )
+        assertEquals(1, rowIndex)
+        assertEquals(1, FlashChatScrollMath.targetScrollIndex(rowIndex, hasTypingBubble = false))
+        assertEquals(2, FlashChatScrollMath.targetScrollIndex(rowIndex, hasTypingBubble = true))
+        assertEquals(12, anchor.scrollOffsetPx)
+    }
+
+    @Test
+    fun `an anchor on a tombstoned album head falls back to the next member`() {
+        val messages = listOf(photo("m1", 1_000L), photo("m2", 2_000L), photo("m3", 3_000L))
+        val afterDelete = messages.filter { it.id != "m1" }
+        val orderedRows = FlashAlbumMath.buildRows(afterDelete).asReversed()
+
+        // m1 was the row key; the row re-forms around m2, and the saved fallback still finds it.
+        val anchor = FlashScrollAnchor(
+            messageId = "m1",
+            scrollOffsetPx = 7,
+            fallbackMessageIds = listOf("m2"),
+        )
+        val rowIndex = FlashAlbumMath.rowIndexForAnyMessage(
+            rows = orderedRows,
+            messageIds = listOf(anchor.messageId) + anchor.fallbackMessageIds,
+        )
+        assertEquals(0, rowIndex)
+        assertEquals(0, FlashChatScrollMath.targetScrollIndex(rowIndex, hasTypingBubble = false))
+    }
+
+    @Test
+    fun `the older-history threshold uses the folded row count`() {
+        // 120 photos in one window: 30 album rows of four instead of 120 single rows.
+        val messages = (1..120).map { index -> photo("m$index", index * 1_000L) }
+        val rows = FlashAlbumMath.buildRows(messages)
+        assertEquals(30, rows.size)
+
+        // Row count: oldest row index is 29, preload distance 15, so index 14 is the edge.
+        assertFalse(
+            FlashChatScrollMath.shouldRequestMoreHistory(
+                lastVisibleItemIndex = 5,
+                totalMessageCount = rows.size,
+                hasTypingBubble = false,
+            ),
+        )
+        assertTrue(
+            FlashChatScrollMath.shouldRequestMoreHistory(
+                lastVisibleItemIndex = 20,
+                totalMessageCount = rows.size,
+                hasTypingBubble = false,
+            ),
+        )
+        // The message count would have asked much later (oldest message index 119 -> edge at 104).
+        assertFalse(
+            FlashChatScrollMath.shouldRequestMoreHistory(
+                lastVisibleItemIndex = 20,
+                totalMessageCount = messages.size,
+                hasTypingBubble = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `DT-05 adding reaction to last visible bubble preserves anchor without fake unseen count or scroll jump`() {
+        val tracker = FlashTimelineStateTracker()
+        val initial = (1..20).map { msg("m$it") }
+        tracker.onMessagesUpdated(initial, wasAtBottom = true)
+
+        // User adds a reaction to the last bubble while at the bottom.
+        val lastReactedAtBottom = initial.dropLast(1) + initial.last().copy(
+            reactions = listOf(FlashReaction(emoji = FlashQuickReaction.EMOJI, count = 1, isSelfReacted = true)),
+        )
+        val bottomUpdate = tracker.onMessagesUpdated(lastReactedAtBottom, wasAtBottom = true)
+        assertNull(bottomUpdate.newTailMessage)
+        assertEquals(0, bottomUpdate.unseenCount)
+        assertFalse(bottomUpdate.shouldRestoreAnchor)
+
+        // Same mutation while user is scrolled up viewing older history (m10): index/anchor stays stable.
+        val scrolledUpUpdate = tracker.onMessagesUpdated(
+            messages = lastReactedAtBottom.dropLast(1) + lastReactedAtBottom.last().copy(
+                reactions = listOf(
+                    FlashReaction(emoji = FlashQuickReaction.EMOJI, count = 1, isSelfReacted = true),
+                    FlashReaction(emoji = "❤️", count = 1, isSelfReacted = false),
+                ),
+            ),
+            wasAtBottom = false,
+        )
+        assertNull(scrolledUpUpdate.newTailMessage)
+        assertEquals(0, scrolledUpUpdate.unseenCount)
+        assertTrue(scrolledUpUpdate.shouldRestoreAnchor)
+        val orderedRows = FlashAlbumMath.buildRows(lastReactedAtBottom).asReversed()
+        assertEquals(10, FlashAlbumMath.rowIndexForAnyMessage(orderedRows, listOf("m10")))
     }
 }

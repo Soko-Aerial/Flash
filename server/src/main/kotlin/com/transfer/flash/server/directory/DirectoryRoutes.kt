@@ -75,6 +75,8 @@ fun Route.directoryRoutes(
     delegationChain: () -> List<DelegationCert> = { emptyList() },
     offlineGraceDays: () -> Int = { 30 },
     groupJoinLinks: HubGroupJoinLinks? = null,
+    contactPolicy: ContactPolicy = directory.contactPolicy,
+    isNameLocked: (String) -> Boolean = { false },
 ) {
     route(HubContract.PATH_API) {
         route("/directory") {
@@ -132,6 +134,7 @@ fun Route.directoryRoutes(
                         groupIds = groups.map { it.id },
                         adminOfDepartments = directory.listDepartments().filter { principal.deviceId in it.adminDeviceIds }.map { it.id },
                         certSerial = principal.certSerial,
+                        nameLocked = isNameLocked(principal.deviceId),
                     ),
                 )
             }
@@ -218,12 +221,12 @@ fun Route.directoryRoutes(
                 }
                 val missLimiter = lookupMissLimiterFor(principal.deviceId)
                 val member = directory.getDepartmentMember(target)
-                val allowed = member != null && (DirectoryVisibility.canListMember(actor, member, directory) || member.deviceId == actor.deviceId)
-                // Hidden-department members ARE resolvable by known id (id known = allowed),
-                // but their department fields are blanked for outsiders.
-                val visibleMember = if (allowed) member else member?.takeIf {
-                    DirectoryVisibility.canLookupMember(actor, target)
-                }
+                val policyAllows = member == null || contactPolicy.mayContact(actor.deviceId, target)
+                val visibleMember = if (member != null && policyAllows &&
+                    (DirectoryVisibility.canListMember(actor, member, directory) ||
+                        member.deviceId == actor.deviceId ||
+                        DirectoryVisibility.canLookupMember(actor, target))
+                ) member else null
                 if (visibleMember == null) {
                     if (!missLimiter.check(principal.deviceId, true)) {
                         audit.record(principal.deviceId, "directory.lookup.missburst", "misses>=10/min")
@@ -265,7 +268,46 @@ fun Route.directoryRoutes(
                         return@get
                     }
                     val members = group.memberDeviceIds.mapNotNull { directory.getDepartmentMember(it) }
-                    call.respondJson(members.withSealing(sealingKeys, isOnline))
+                    call.respondJson(members.withSealing(sealingKeys, isOnline, actor, directory, contactPolicy))
+                    return@get
+                }
+                val targetDeviceId = call.request.queryParameters["deviceId"]
+                if (targetDeviceId != null) {
+                    val target = targetDeviceId.trim().take(128)
+                    val member = if (target.isBlank()) null else directory.getDepartmentMember(target)
+                    if (member == null) {
+                        call.respondNotFound()
+                        return@get
+                    }
+                    val policyAllows = contactPolicy.mayContact(actor.deviceId, target)
+                    val sharedGroup = !policyAllows && contactPolicy.shareHubGroup(actor.deviceId, target)
+                    if (!policyAllows && !sharedGroup) {
+                        call.respondNotFound()
+                        return@get
+                    }
+                    if (sharedGroup) {
+                        // Q2b / ERROR-1096: return ONLY sealing key + identity binding, never department or profile fields.
+                        call.respondJson(listOf(member.toGroupRedactedMemberDto(sealingKeys)))
+                        return@get
+                    }
+                    val dept = directory.getDepartment(member.departmentId)
+                    val maySeeDept = dept == null || DirectoryVisibility.canSeeDepartment(dept, actor) || member.deviceId == actor.deviceId
+                    val keys = sealingKeys.lookup(listOf(member.deviceId))
+                    val showPresence = DirectoryVisibility.presenceVisible(actor, member, directory)
+                    call.respondJson(
+                        listOf(
+                            MemberDto(
+                                deviceId = member.deviceId,
+                                departmentId = if (maySeeDept) member.departmentId else "",
+                                displayName = member.displayName,
+                                role = member.role.name,
+                                online = showPresence && isOnline(member.deviceId),
+                                subjectPublicKey = member.subjectPublicKey,
+                                sealingPublicKey = keys[member.deviceId]?.publicKey,
+                                sealingSignature = keys[member.deviceId]?.signature,
+                            ),
+                        ),
+                    )
                     return@get
                 }
                 val departmentId = call.request.queryParameters["departmentId"] ?: principal.departmentId
@@ -292,7 +334,7 @@ fun Route.directoryRoutes(
                 }
                 val scoped = directory.listDepartmentMembers(departmentId)
                     .filter { DirectoryVisibility.canListMember(actor, it, directory) }
-                call.respondJson(scoped.withPrivacy(sealingKeys, isOnline, actor, directory))
+                call.respondJson(scoped.withPrivacy(sealingKeys, isOnline, actor, directory, contactPolicy))
             }
 
             get("/departments") {
@@ -685,37 +727,78 @@ fun interface SealingKeyLookup {
     }
 }
 
-private fun List<DepartmentMember>.withSealing(sealing: SealingKeyLookup, isOnline: (String) -> Boolean): List<MemberDto> {
+private fun DepartmentMember.toGroupRedactedMemberDto(sealing: SealingKeyLookup): MemberDto {
+    val key = sealing.lookup(listOf(deviceId))[deviceId]
+    return MemberDto(
+        deviceId = deviceId,
+        departmentId = "",
+        displayName = "",
+        role = HubDirectoryValues.ROLE_MEMBER,
+        online = false,
+        subjectPublicKey = subjectPublicKey,
+        sealingPublicKey = key?.publicKey,
+        sealingSignature = key?.signature,
+    )
+}
+
+private fun List<DepartmentMember>.withSealing(
+    sealing: SealingKeyLookup,
+    isOnline: (String) -> Boolean,
+    actor: DirectoryActor,
+    directory: OrganizationDirectory,
+    contactPolicy: ContactPolicy,
+): List<MemberDto> {
     val keys = sealing.lookup(map { it.deviceId })
     return map { member ->
-        MemberDto(
-            deviceId = member.deviceId,
-            departmentId = member.departmentId,
-            displayName = member.displayName,
-            role = member.role.name,
-            online = isOnline(member.deviceId),
-            subjectPublicKey = member.subjectPublicKey,
-            sealingPublicKey = keys[member.deviceId]?.publicKey,
-            sealingSignature = keys[member.deviceId]?.signature,
-        )
+        val visibleProfile = actor.isOrgAdmin ||
+            member.deviceId == actor.deviceId ||
+            (DirectoryVisibility.canListMember(actor, member, directory) && contactPolicy.mayContact(actor.deviceId, member.deviceId))
+        if (!visibleProfile) {
+            // Q2b / ERROR-1096: group mates always receive sealing key + identity binding, never hidden department/profile fields.
+            MemberDto(
+                deviceId = member.deviceId,
+                departmentId = "",
+                displayName = "",
+                role = HubDirectoryValues.ROLE_MEMBER,
+                online = false,
+                subjectPublicKey = member.subjectPublicKey,
+                sealingPublicKey = keys[member.deviceId]?.publicKey,
+                sealingSignature = keys[member.deviceId]?.signature,
+            )
+        } else {
+            MemberDto(
+                deviceId = member.deviceId,
+                departmentId = member.departmentId,
+                displayName = member.displayName,
+                role = member.role.name,
+                online = DirectoryVisibility.presenceVisible(actor, member, directory) && isOnline(member.deviceId),
+                subjectPublicKey = member.subjectPublicKey,
+                sealingPublicKey = keys[member.deviceId]?.publicKey,
+                sealingSignature = keys[member.deviceId]?.signature,
+            )
+        }
     }
 }
 
 /**
  * A2 privacy rendering of a member list: keys are stripped unless
- * [DirectoryVisibility.keysVisible], presence is blanked (false, same shape as
- * offline) unless [DirectoryVisibility.presenceVisible]. No names in logs.
+ * [DirectoryVisibility.keysVisible] and [ContactPolicy.mayContact] (or shared hub group),
+ * presence is blanked (false, same shape as offline) unless [DirectoryVisibility.presenceVisible].
  */
 private fun List<DepartmentMember>.withPrivacy(
     sealing: SealingKeyLookup,
     isOnline: (String) -> Boolean,
     actor: DirectoryActor,
     directory: OrganizationDirectory,
+    contactPolicy: ContactPolicy,
 ): List<MemberDto> {
     val keys = sealing.lookup(map { it.deviceId })
     return map { member ->
-        val showKeys = DirectoryVisibility.keysVisible(actor, member, directory)
-        val showPresence = DirectoryVisibility.presenceVisible(actor, member, directory)
+        val policyOk = contactPolicy.mayContact(actor.deviceId, member.deviceId) ||
+            contactPolicy.shareHubGroup(actor.deviceId, member.deviceId)
+        val showKeys = DirectoryVisibility.keysVisible(actor, member, directory) && policyOk
+        val showPresence = DirectoryVisibility.presenceVisible(actor, member, directory) &&
+            contactPolicy.mayContact(actor.deviceId, member.deviceId)
         MemberDto(
             deviceId = member.deviceId,
             departmentId = member.departmentId,

@@ -40,22 +40,22 @@ Per-component docs use [`component-doc-template.md`](component-doc-template.md).
 | ID | Component | File | Status | Blocked by |
 |---|---|---|---|---|
 | UI-003 | Chat list | [chat-list.md](chat-list.md) | IMPLEMENTED | UI-001, UI-002, UI-037 |
-| UI-004 | Chat header | [chat-screen.md](chat-screen.md) (header section) | VERIFIED | UI-001, UI-002 |
-| UI-005 | Message bubble system | [message-bubble.md](message-bubble.md) | IMPLEMENTED | UI-001, UI-037 |
+| UI-004 | Chat header | [chat-screen.md](chat-screen.md) (header section) | VERIFIED + gated chrome material (T9, ADR-380; P1W2-GLASS-01 owed) | UI-001, UI-002 |
+| UI-005 | Message bubble system | [message-bubble.md](message-bubble.md) | IMPLEMENTED (incl. Upgrade 2026-12 `B1–B7`, `ADR-388`, host-verified `2026-12-04`; `BUB-01..12` & `BUB-PERF-01` owed) | UI-001, UI-037 |
 | UI-006 | Message insertion animation | [message-bubble.md](message-bubble.md) | IMPLEMENTED | UI-005 |
 | UI-007 | Message press & selection | [selection-mode.md](selection-mode.md) | IMPLEMENTED | UI-005 |
 | UI-008 | Context menu & focus overlay | [context-menu.md](context-menu.md) | IMPLEMENTED | UI-005, UI-007 |
 | UI-009 | Reaction system | [reaction-system.md](reaction-system.md) | IMPLEMENTED | UI-005, UI-008 |
 | UI-010 | Reply system | [reply-system.md](reply-system.md) | IMPLEMENTED | UI-005, UI-011 |
-| UI-011 | Custom message composer | [composer.md](composer.md) | IMPLEMENTED | UI-001, UI-002, UI-037 |
+| UI-011 | Custom message composer | [composer.md](composer.md) | IMPLEMENTED + gated chrome material (T9, ADR-380; P1W2-GLASS-01 owed) | UI-001, UI-002, UI-037 |
 | UI-012 | Custom attachment button | [attachment-button.md](attachment-button.md) | IMPLEMENTED | UI-011, UI-037 |
 | UI-013 | Custom send button | [composer.md](composer.md) | IMPLEMENTED | UI-011, UI-037 |
 | UI-014 | Typing indicator | [typing-indicator.md](typing-indicator.md) | IMPLEMENTED | UI-001, UI-037 |
 | UI-015 | Delivery / read states | [delivery-status.md](delivery-status.md) | IMPLEMENTED | UI-005, UI-002 |
 | UI-016 | File message card | [file-card.md](file-card.md) | IMPLEMENTED | UI-005 |
 | UI-017 | Image message | [image-grid.md](image-grid.md) | IMPLEMENTED | UI-005 |
-| UI-018 | Media viewer | [media-viewer.md](media-viewer.md) | Unified preview and playback IMPLEMENTED 2026-11-15. Android acceptance MEDIA-PLAY-01/02 owed. | UI-017 |
-| UI-019 | Voice message playback | [voice-message.md](voice-message.md) | IMPLEMENTED | UI-005 |
+| UI-018 | Media viewer | [media-viewer.md](media-viewer.md) | Unified preview and playback IMPLEMENTED 2026-11-15. Shared-bounds hero open/close (T8, ADR-379; P1W2-MOTION-01 owed). Android acceptance MEDIA-PLAY-01/02 owed. | UI-017 |
+| UI-019 | Voice message playback | [voice-message.md](voice-message.md) | IMPLEMENTED (F3 host verified, P1W2-VOICE-01..04 owed) | UI-005 |
 | UI-020 | Voice recording interface | [voice-message.md](voice-message.md) | IMPLEMENTED | UI-011, UI-019 |
 | UI-021 | Chat scrolling | [chat-screen.md](chat-screen.md) | IMPLEMENTED | UI-005, UI-006 |
 | UI-022 | Jump to latest | [chat-screen.md](chat-screen.md) | IMPLEMENTED | UI-021 |
@@ -101,7 +101,12 @@ Per-component docs use [`component-doc-template.md`](component-doc-template.md).
 | UI-055 | Group file availability (swarm row states, wait reasons, "Delivered to k of n", "You can go offline now", Cancel for everyone) | [group-file-availability.md](group-file-availability.md) | IMPLEMENTED 2026-10-05 (ADR-072, SW-11) | UI-016, UI-047, UI-027 |
 | UI-056 | Launch splash "Ink" (the name written by hand in Hershey Script 1-stroke, then the bolt; cold start only, plays to the end, setting to turn it off; Android + desktop) | [launch-splash.md](launch-splash.md) | IMPLEMENTED 2026-10-06 (ADR-080; unit-tested; device checks SPLASH-01..08 owed) | UI-001, UI-037, UI-049 |
 | UI-057 | Group history join card (new member picks how much earlier history to receive, clamped to the signed ceiling; "Load older messages"; admin ceiling control) | [group-history-join-card.md](group-history-join-card.md) | IMPLEMENTED on Android and desktop (ADR-100; GSY device checks owed) | UI-052, UI-053, UI-029 |
-| UI-058 | Flash Hub tab (enrolled devices only; replaces Transfers; News / People / Departments / Groups; Transfers moves to the chat-list top bar) | [flash-hub-tab.md](flash-hub-tab.md), [workspace redesign](hub-workspace-redesign.md) | Workspace redesign IMPLEMENTED 2026-11-06 (401 Hub host tests; Android APK/desktop compile; native renders; HUBWORK-01..05 owed). Original: IMPLEMENTED 2026-10-15 (H0-H10; unit-tested, NOT device-verified; ADR-133; plan `docs/plans/HUB-TAB-IMPLEMENTATION-PLAN.md`; device checks HUBT-01..32) | UI-046, UI-003, UI-002, UI-053 |
+| UI-058 | Flash Hub tab (enrolled devices only; replaces Transfers; News / People / Departments / Groups; Transfers moves to the chat-list top bar) | [flash-hub-tab.md](flash-hub-tab.md), [workspace redesign](hub-workspace-redesign.md), [v3 front page](hub-v3-redesign.md), [v4 Badge home](hub-v4-badge.md) | **v4 "Badge" home and all screens behind it IMPLEMENTED 2026-12-06** (design D; ADR-392; supersedes the v3 front page; bottom nav restyled; HUBV4-01..08 owed). v3 front page IMPLEMENTED IN PART 2026-12-05 (front page, the Line, HOME navigation; ADR-391; note 6 restyle and note 8 desktop pane open; HUBV3-09..16 owed). Workspace redesign IMPLEMENTED 2026-11-06 (401 Hub host tests; Android APK/desktop compile; native renders; HUBWORK-01..05 owed). Original: IMPLEMENTED 2026-10-15 (H0-H10; unit-tested, NOT device-verified; ADR-133; plan `docs/plans/HUB-TAB-IMPLEMENTATION-PLAN.md`; device checks HUBT-01..32) | UI-046, UI-003, UI-002, UI-053 |
+| UI-075 | `.flashtheme` presets (JSON palette file, WCAG-clamped through `withAccent`, Settings picker + import/export) | [chat-customization-pack.md](chat-customization-pack.md) | IMPLEMENTED 2026-11-30 (ADR-374; unit/host-tested; device checks P1W2-THEME-01..03 owed) | UI-001, UI-049 |
+| UI-076 | Per-conversation accent colours (title, group sender name, incoming quote bar; clamped in light/dark) | [chat-customization-pack.md](chat-customization-pack.md) | IMPLEMENTED 2026-11-30 (ADR-375; unit/host-tested; device checks P1W2-ACCENT-01/02 owed) | UI-004, UI-005, UI-001 |
+| UI-077 | Chat folders / filter tabs (All, Unread, Direct, Groups, custom include lists, up/down reorder) | [chat-customization-pack.md](chat-customization-pack.md) | IMPLEMENTED 2026-11-30 (ADR-376; unit/host-tested; device checks P1W2-FOLDER-01/02 owed) | UI-003, UI-001 |
+| UI-078 | Gradient wallpapers, gated outgoing bubble wash, and grouped media album mosaics | [chat-customization-pack.md](chat-customization-pack.md) | IMPLEMENTED 2026-11-30 (ADR-377/ADR-378; unit/host-tested; device checks P1W2-WALL-01, P1W2-BUBGRAD-01, P1W2-ALBUM-01..03 owed) | UI-001, UI-005, UI-010, UI-030 |
+| UI-079 | Conversation overflow popup menu (`M1` parity with Telegram Android & Desktop) | [conversation-overflow-menu.md](conversation-overflow-menu.md) | IMPLEMENTED 2026-12-04 (ADR-389, EXP-145, `9bfa8a05`; **built, parity unproven** — physical captures `PARITY-OVF-01..06` / `DESK` / `SIGNOFF` owed; `M2` held) | UI-001, UI-006 |
 
 > UI-046–UI-049 were added under Phase 8 App-Shell authority (`docs/ui-page-plan.md`, owner-approved plan).
 > All four research docs reached DESIGNED before their implementation per the research-first rule.

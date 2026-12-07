@@ -13,7 +13,10 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.OkResponse
 import com.transfer.flash.core.hubprotocol.rest.RenewRequest
 import com.transfer.flash.server.directory.OrganizationDirectory
+import com.transfer.flash.server.identity.DeviceNameService
+import com.transfer.flash.server.identity.NameChangeSource
 import com.transfer.flash.server.relay.HubPrincipalResolver
+import com.transfer.flash.server.relay.RelayFrameRouter
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
@@ -62,6 +65,10 @@ fun Route.authRoutes(
     allowPersonalHubLink: () -> Boolean = { true },
     /** Group E2EE policy: `E2EE_REQUIRED` (default) or `HUB_INSPECTABLE`. */
     groupE2eeMode: () -> String = { HubContract.GROUP_E2EE_REQUIRED },
+    /** Live relay router used to kick stale sessions on re-enrolment. */
+    router: RelayFrameRouter? = null,
+    /** Authoritative device-name writer used for best-effort `friendlyName` sync during renewal (D2). */
+    deviceNames: DeviceNameService? = null,
 ) {
     // GET /enroll: the browser landing page. Always shows the CONFIGURED hub address (a `?server=` parameter is ignored:
     // it would let a link point a browser, and the app it opens, at an attacker's hub), and says the same thing for an
@@ -186,6 +193,7 @@ fun Route.authRoutes(
                 return@post
             }
 
+            val previousDepartment = directory?.getDepartmentMember(request.deviceId)?.departmentId
             val result = enrollmentService.enrollDevice(
                 token = request.token,
                 deviceId = request.deviceId,
@@ -197,6 +205,16 @@ fun Route.authRoutes(
 
             result.fold(
                 onSuccess = { enrollment ->
+                    com.transfer.flash.server.cleanupDepartmentTransition(
+                        deviceId = request.deviceId,
+                        previousDepartment = previousDepartment,
+                        newDepartment = enrollment.deviceCert.department,
+                        directory = directory,
+                        bearerTokens = bearerTokens,
+                        router = router,
+                        kickReason = "re_enrolled",
+                        revokeSession = true,
+                    )
                     audit.record(
                         actor = request.deviceId,
                         action = if (enrollment.reissued) "device.enroll.reissued" else "device.enroll",
@@ -245,6 +263,16 @@ fun Route.authRoutes(
             }
             enrollmentService.renew(request.deviceCert, clock()).fold(
                 onSuccess = { renewal ->
+                    request.friendlyName?.let { rawName ->
+                        runCatching {
+                            deviceNames?.setName(
+                                deviceId = request.deviceId,
+                                rawName = rawName,
+                                actor = request.deviceId,
+                                source = NameChangeSource.DEVICE,
+                            )
+                        }
+                    }
                     audit.record(
                         actor = request.deviceId,
                         action = "device.renew",
@@ -322,6 +350,8 @@ private fun refusalStatus(error: Throwable): Pair<HttpStatusCode, String> = when
     error is InviteRefusedException && error.refusal == InviteRefusal.EXPIRED -> HttpStatusCode.Gone to HubErrorCodes.ERR_EXPIRED
     error is InviteRefusedException -> HttpStatusCode.Conflict to HubErrorCodes.ERR_CONFLICT
     error is IllegalArgumentException -> HttpStatusCode.BadRequest to HubErrorCodes.ERR_BAD_REQUEST
+    // ERROR-1136: before the generic IllegalStateException, or an expired delegation reads as "this link was already used".
+    error is HubCannotIssueException -> HttpStatusCode.ServiceUnavailable to HubErrorCodes.ERR_INTERNAL
     error is RoleNotAllowedException -> HttpStatusCode.Forbidden to HubErrorCodes.ERR_ROLE_NOT_ALLOWED
     error is SecurityException -> HttpStatusCode.Forbidden to HubErrorCodes.ERR_FORBIDDEN
     error is IllegalStateException && error.message.orEmpty().contains("quota", ignoreCase = true) ->
@@ -335,6 +365,7 @@ private fun refusalReason(error: Throwable): String = "reason=" + when (error) {
     is InviteRefusedException -> if (error.refusal == InviteRefusal.EXPIRED) "invite-expired" else "invite-used"
     is IllegalArgumentException -> "invalid"
     is SecurityException -> "forbidden"
+    is HubCannotIssueException -> "hub-cannot-issue"
     is IllegalStateException -> if (error.message.orEmpty().contains("quota", ignoreCase = true)) "quota" else "conflict"
     else -> "error"
 }

@@ -1,8 +1,13 @@
 package com.transfer.flash.ui.chat
 
 import com.transfer.flash.core.messaging.model.FlashVoiceAttachmentUi
+import com.transfer.flash.ui.shims.FlashAudioPlayback
+import com.transfer.flash.ui.shims.FlashAudioPlaybackState
+import com.transfer.flash.ui.shims.FlashAudioPlayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FlashVoiceLogicTest {
@@ -79,6 +84,111 @@ class FlashVoiceLogicTest {
         assertEquals("1×", FlashVoiceMath.speedLabel(1.0f))
         assertEquals("1.5×", FlashVoiceMath.speedLabel(1.5f))
         assertEquals("2×", FlashVoiceMath.speedLabel(2.0f))
+    }
+
+    @Test
+    fun `every speed the pill can offer falls inside the player's accepted range`() {
+        // The UI↔player contract behind Task 3. The pill only ever produces 1x/1.5x/2x, and the
+        // player clamps defensively (`FlashAudioPlayback.clampSpeed`) because the Android decoder
+        // throws outside 0.5x..3x. Both may drift independently — a new 3x pill, a future 0.25x —
+        // so this walks the whole plausible input space (`nextPlaybackSpeed` is defined for any
+        // Float, including the stale/restored values the bubble can hold) and asserts the two sides
+        // agree. Widening a clamp or adding a speed therefore fails here, in one cheap common test,
+        // instead of on a phone where the note just stops playing.
+        var step = -12
+        while (step <= 20) {
+            val requested = step * 0.25f
+            val offered = FlashVoiceMath.nextPlaybackSpeed(requested)
+            assertTrue(
+                offered in FlashAudioPlayback.MIN_SPEED..FlashAudioPlayback.MAX_SPEED,
+                "nextPlaybackSpeed($requested) offered $offered, outside " +
+                    "${FlashAudioPlayback.MIN_SPEED}..${FlashAudioPlayback.MAX_SPEED}",
+            )
+            step++
+        }
+    }
+
+    @Test
+    fun `legacy elapsed heuristic retains its contract for callers without an explicit state`() {
+        assertFalse(FlashVoiceMath.playbackEnded(elapsedMs = 4_000L, durationMs = 23_000L, playerReportsPlaying = false))
+        assertTrue(FlashVoiceMath.playbackEnded(elapsedMs = 23_000L, durationMs = 23_000L, playerReportsPlaying = false))
+        assertFalse(FlashVoiceMath.playbackEnded(elapsedMs = 22_999L, durationMs = 23_000L, playerReportsPlaying = true))
+        assertTrue(FlashVoiceMath.playbackEnded(elapsedMs = 1_000L, durationMs = 0L, playerReportsPlaying = false))
+        assertFalse(FlashVoiceMath.playbackEnded(elapsedMs = 1_000L, durationMs = 0L, playerReportsPlaying = true))
+    }
+
+    @Test
+    fun `a short decoder EOF releases the claim and replays from zero`() {
+        val coordinator = FlashVoicePlaybackCoordinator
+        val audio = TestAudioPlayer(state = FlashAudioPlaybackState.Ended, position = 2_250L)
+        val key = "voice-with-inexact-duration"
+        coordinator.claim(key)
+        try {
+            val ended = coordinator.sample(key, audio)
+            assertEquals(FlashAudioPlaybackState.Ended, ended)
+            assertFalse(ended.keepsVoicePlaybackClaim)
+            assertNull(coordinator.activePlaybackKey)
+            assertEquals(23_000L, FlashVoiceMath.playbackElapsedMs(ended, audio.positionMs(), 23_000L))
+            assertEquals(2_250L, FlashVoiceMath.playbackElapsedMs(ended, audio.positionMs(), 0L))
+
+            coordinator.play(key, audio, replay = ended == FlashAudioPlaybackState.Ended)
+            assertEquals(listOf("seek:0", "play"), audio.calls)
+            assertEquals(key, coordinator.activePlaybackKey)
+        } finally {
+            coordinator.release(key)
+        }
+    }
+
+    @Test
+    fun `buffering and transient focus loss retain the claim while pause and failure release it`() {
+        val coordinator = FlashVoicePlaybackCoordinator
+        val audio = TestAudioPlayer(state = FlashAudioPlaybackState.Buffering, position = 3_100L)
+        val key = "voice-with-focus-change"
+        try {
+            for (state in listOf(FlashAudioPlaybackState.Buffering, FlashAudioPlaybackState.PausedTransient)) {
+                coordinator.claim(key)
+                audio.state = state
+                val observed = coordinator.sample(key, audio)
+                assertTrue(observed.keepsVoicePlaybackClaim)
+                assertEquals(key, coordinator.activePlaybackKey)
+                assertEquals(3_100L, FlashVoiceMath.playbackElapsedMs(observed, audio.positionMs(), 23_000L))
+            }
+            for (state in listOf(FlashAudioPlaybackState.Paused, FlashAudioPlaybackState.Failed)) {
+                coordinator.claim(key)
+                audio.state = state
+                val observed = coordinator.sample(key, audio)
+                assertFalse(observed.keepsVoicePlaybackClaim)
+                assertNull(coordinator.activePlaybackKey)
+                assertEquals(3_100L, FlashVoiceMath.playbackElapsedMs(observed, audio.positionMs(), 23_000L))
+            }
+            coordinator.play(key, audio, replay = false)
+            assertEquals(listOf("play"), audio.calls)
+        } finally {
+            coordinator.release(key)
+        }
+    }
+
+    private class TestAudioPlayer(
+        var state: FlashAudioPlaybackState,
+        private var position: Long,
+    ) : FlashAudioPlayer {
+        val calls = mutableListOf<String>()
+
+        override fun play() {
+            calls += "play"
+        }
+
+        override fun pause() = Unit
+        override fun seekTo(ms: Long) {
+            position = ms
+            calls += "seek:$ms"
+        }
+
+        override fun setSpeed(speed: Float) = Unit
+        override fun positionMs(): Long = position
+        override fun isPlaying(): Boolean = state == FlashAudioPlaybackState.Playing
+        override fun playbackState(): FlashAudioPlaybackState = state
+        override fun release() = Unit
     }
 
     @Test

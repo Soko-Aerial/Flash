@@ -66,6 +66,10 @@ internal class CameraVideoCapturerController(
         val sizes = formats?.map { Size(it.width, it.height) } ?: emptyList()
         if (sizes.isEmpty()) throw CameraVideoCapturerException.notFound(constraints)
 
+        // Flash: the largest mode within the request, so a 540p call never opens 720p/1080p and
+        // scales every frame down (CaptureSizeChoice); the closest size only when nothing fits.
+        CaptureSizeChoice.largestWithin(sizes.map { it.width to it.height }, requestedWidth, requestedHeight)
+            ?.let { (w, h) -> return Size(w, h) }
         return CameraEnumerationAndroid.getClosestSupportedSize(
             sizes,
             requestedWidth,

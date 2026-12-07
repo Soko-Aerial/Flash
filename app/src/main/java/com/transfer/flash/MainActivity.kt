@@ -28,6 +28,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
@@ -69,10 +70,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
+import com.transfer.flash.ui.theme.FlashColors
+import com.transfer.flash.ui.theme.FlashThemePresetCodec
+import com.transfer.flash.ui.theme.FlashThemePresetMath
+import com.transfer.flash.ui.theme.FlashThemePresetNames
 import com.transfer.flash.ui.adaptive.FlashAdaptiveMath
 import com.transfer.flash.ui.adaptive.FlashAdaptiveTwoPane
 import com.transfer.flash.ui.adaptive.FlashNavigationRail
@@ -95,11 +101,12 @@ import com.transfer.flash.ui.chat.FlashPairingDialog
 import com.transfer.flash.ui.chat.FlashSearchScope
 import com.transfer.flash.ui.chat.FlashSheetHost
 import com.transfer.flash.ui.nearby.FlashManualConnectDialog
+import com.transfer.flash.transfer.progressiveMediaFor
+import com.transfer.flash.ui.shims.FlashProgressiveMedia
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -114,6 +121,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.EmptyFlashChatRepository
 import com.transfer.flash.core.common.model.FlashDevice
@@ -138,6 +146,8 @@ import com.transfer.flash.debug.OemBatteryOptimizationHelper
 import com.transfer.flash.debug.TranssionGuideDialog
 import com.transfer.flash.debug.TranssionSetupGuide
 import com.transfer.flash.ui.chat.FlashChatListScreen
+import com.transfer.flash.ui.chat.FlashChatAccentCodec
+import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.navigation.FlashAnimatedScreen
 import com.transfer.flash.ui.shell.FlashShellTabs
@@ -156,6 +166,7 @@ import com.transfer.flash.ui.nearby.NearbyPeerUi
 import com.transfer.flash.ui.nearby.NearbyTrustedPeerUi
 import com.transfer.flash.ui.nearby.NearbyUiState
 import com.transfer.flash.ui.chat.FlashPairingPhase
+import com.transfer.flash.core.calling.FlashCallRefusalText
 import com.transfer.flash.core.calling.model.FlashCallUiState
 import com.transfer.flash.core.calling.model.FlashCallState
 import com.transfer.flash.calling.FlashCallAudioRouter
@@ -173,6 +184,9 @@ import com.transfer.flash.ptt.PttSessionOverlay
 import com.transfer.flash.pairing.PairingUiModel
 import com.transfer.flash.ui.calling.FlashCallScreen
 import com.transfer.flash.ui.calling.FlashCallShareHost
+import com.transfer.flash.core.enterprise.DeviceNameSyncState
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.ui.settings.FlashDeviceNameSyncStatus
 import com.transfer.flash.ui.settings.FlashDisplayNameDialog
 import com.transfer.flash.ui.settings.FlashLauncherIconOption
 import com.transfer.flash.ui.settings.FlashLauncherIconPresets
@@ -206,6 +220,7 @@ import com.transfer.flash.ui.theme.FlashMaterialTheme
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashMotion
 import com.transfer.flash.ui.theme.rememberSystemReduceMotion
+import com.transfer.flash.ui.settings.FlashMotionPreference
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import java.io.IOException
@@ -225,6 +240,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -561,6 +577,9 @@ class MainActivity : ComponentActivity() {
     private fun dispatchIncomingIntent(intent: Intent?) {
         if (intent == null) return
         // Bug 7: notification tap on cold start or singleTop resume.
+        // The conversation is identified by this extra alone, which is why a conversation launcher shortcut
+        // (action com.transfer.flash.action.VIEW_CONVERSATION, same extra) needs no branch of its own in
+        // handleIncomingIntent — it opens the thread by the identical route a notification tap takes.
         intent.getStringExtra(FlashNotificationManager.EXTRA_CONVERSATION_ID)
             ?.takeIf { it.isNotBlank() }
             ?.let { pendingNotificationConversation.value = it }
@@ -941,10 +960,19 @@ private const val LAUNCH_SETTING_READ_TIMEOUT_MS: Long = 1_000L
 /** ADR-102: how long a screen-share start waits for the system consent dialog before it gives up. */
 private const val SCREEN_CAPTURE_CONSENT_TIMEOUT_MS: Long = 5L * 60L * 1_000L
 
-/** Toast when a group call could not be placed at all (ERROR-095); a call that starts but leaves someone out names them on its screen. */
-private const val GROUP_CALL_NOT_STARTED: String =
-    "Couldn't start the group call: none of its members can be called from this device " +
-        "(you must be paired with them, or a call is already running)"
+/**
+ * TGFIX finding 4: the toast for a call the coordinator refused names its real cause
+ * ([com.transfer.flash.core.calling.CallStartRefusal]) instead of the old fixed "must be paired"
+ * sentences, which blamed pairing when the hub was simply down. Shared with Desktop.
+ */
+private fun callRefusalMessage(engine: AppEngine, video: Boolean, group: Boolean): String =
+    FlashCallRefusalText.forRefusal(
+        refusal = engine.calls?.lastStartRefusal,
+        relayOnly = DiscoveryEngineHolder.relayOnlyCalls,
+        relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+        video = video,
+        group = group,
+    )
 
 /** #14: maps the UI theme enum to/from the persisted DataStore string keys (pure, JVM-testable). */
 object SettingsKeys {
@@ -1017,10 +1045,13 @@ fun FlashApp(
 
     val themeModeKey by store.themeMode.collectAsStateWithLifecycle(initialValue = FlashSettingsDataStore.THEME_MODE_SYSTEM)
     val dynamicAccent by store.dynamicAccent.collectAsStateWithLifecycle(initialValue = false)
+    val themePresetText by store.themePreset.collectAsStateWithLifecycle(initialValue = "")
     val hapticsEnabled by store.hapticsEnabled.collectAsStateWithLifecycle(initialValue = true)
     // ERROR-033: effectivePerformanceMode + motion override drive FlashTheme.motion.
     val effectivePerformanceMode by engine.performanceMode.collectAsStateWithLifecycle()
     val motionOverrideForcesReduce by store.reduceMotionOverrideForcesReduce.collectAsStateWithLifecycle(initialValue = null)
+    // CHROME-BACKDROP-BLUR D9: the "Translucent chat bars" switch exists on Android too now.
+    val chromeGlass by store.chromeGlass.collectAsStateWithLifecycle(initialValue = true)
     val ready by engine.ready.collectAsStateWithLifecycle()
 
     val radioHostContext = LocalContext.current
@@ -1059,12 +1090,19 @@ fun FlashApp(
     val launcherIconController = remember(settingsContext) { FlashLauncherIconController(settingsContext) }
     var activeAppIconId by remember(launcherIconController) { mutableStateOf(launcherIconController.currentIconId()) }
     val onSelectAppIcon: (String) -> Unit = { iconId ->
-        val changed = launcherIconController.selectIcon(iconId)
-        activeAppIconId = launcherIconController.currentIconId()
-        if (changed) {
-            val label = launcherIconController.options.firstOrNull { it.id == activeAppIconId }?.label
-            if (label != null) {
-                Toast.makeText(settingsContext, "App icon set to $label", Toast.LENGTH_SHORT).show()
+        persistScope.launch {
+            val (changed, selectedId) = withContext(Dispatchers.IO) {
+                val switched = FlashNotificationManager.changeLauncherIcon(settingsContext) {
+                    launcherIconController.selectIcon(iconId)
+                }
+                switched to launcherIconController.currentIconId()
+            }
+            activeAppIconId = selectedId
+            if (changed) {
+                val label = launcherIconController.options.firstOrNull { it.id == selectedId }?.label
+                if (label != null) {
+                    Toast.makeText(settingsContext, "App icon set to $label", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -1074,6 +1112,14 @@ fun FlashApp(
         systemDark = isSystemInDarkTheme(),
     )
 
+    // Task 7a: a stored .flashtheme preset contributes its accent pair only; surfaces, bubbles and
+    // text stay on the authored palette (ADR-005) and withAccent re-derives readable fill/link.
+    val themePreset = remember(themePresetText) { FlashThemePresetCodec.decodeSelection(themePresetText) }
+    val flashColors = remember(themePreset, darkTheme) {
+        themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
+            ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
+    }
+
     // ERROR-033: ULTRA_LOW and LOW force reduce-motion; MEDIUM allows lightweight GPU-composited
     // slides/fades unless overridden by user/system preference while keeping minimalChrome = true.
     val reduceMotionResolved = FlashMotionPolicy.resolveReduceMotion(
@@ -1082,17 +1128,22 @@ fun FlashApp(
         systemReduceMotion = rememberSystemReduceMotion(),
     )
 
-    FlashMaterialTheme(darkTheme = darkTheme, dynamicColor = dynamicAccent) {
+    FlashMaterialTheme(darkTheme = darkTheme, dynamicColor = dynamicAccent && themePreset == null) {
         FlashTheme(
             darkTheme = darkTheme,
-            dynamicAccent = dynamicAccent,
+            // A preset IS the user's accent choice: letting the OS wallpaper accent win would make
+            // the picker, the clamp notice and Export all claim a theme that is not on screen.
+            dynamicAccent = dynamicAccent && themePreset == null,
             hapticsEnabled = hapticsEnabled,
             minimalChrome = effectivePerformanceMode.minimalChrome,
             ultraLowUi = effectivePerformanceMode.ultraLowUi,
             motion = rememberFlashMotion(reduceMotionResolved),
+            colors = flashColors,
+            chromeGlass = chromeGlass,
         ) {
             val splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
                 launchSplash.phase == FlashLaunchSplashGate.Phase.Finished
+            ReportDrawnWhen { ready && splashSettled }
             Box(modifier = Modifier.fillMaxSize()) {
                 FlashShell(
                     engine = engine,
@@ -1195,6 +1246,7 @@ private fun LaunchSplashOverlayHost(
     FlashLaunchSplashOverlay(
         gate = launchSplash,
         engineSettled = ready || startError != null,
+        modifier = Modifier.testTag("flash_launch_overlay").semantics { testTagsAsResourceId = true },
     )
 }
 
@@ -1263,7 +1315,9 @@ private fun FlashShell(
     FlashNotificationManager.openConversationId = openConversationEntry
     val notifyContext = LocalContext.current
     LaunchedEffect(openConversationEntry) {
-        openConversationEntry?.let { FlashNotificationManager.clearConversation(notifyContext, it) }
+        openConversationEntry?.let { id ->
+            withContext(Dispatchers.IO) { FlashNotificationManager.clearConversation(notifyContext, id) }
+        }
     }
 
     // ERROR-087: any way off the Conversation destination - the system back gesture above all, which only pops the nav
@@ -1488,7 +1542,15 @@ private fun FlashShell(
         scope.launch(Dispatchers.IO) {
             when (call) {
                 is PendingOutgoingCall.Direct -> {
-                    engine.calls?.startCall(call.peerId, call.peerName, video = call.video)
+                    val started = engine.calls?.startCall(call.peerId, call.peerName, video = call.video)
+                    // A refusal is a real outcome (revoked pairing, or force-relay with no TURN).
+                    // Dropping it made the Call tap look like nothing happened.
+                    if (started == false) {
+                        val message = callRefusalMessage(engine, video = call.video, group = false)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(callCtx, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
                 is PendingOutgoingCall.StartGroup -> {
                     val started = engine.calls?.startGroupCall(
@@ -1498,8 +1560,9 @@ private fun FlashShell(
                         video = call.video,
                     )
                     if (started == false) {
+                        val message = callRefusalMessage(engine, video = call.video, group = true)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(callCtx, GROUP_CALL_NOT_STARTED, Toast.LENGTH_LONG).show()
+                            Toast.makeText(callCtx, message, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -1511,8 +1574,9 @@ private fun FlashShell(
                         video = call.video,
                     )
                     if (joined == false) {
+                        val message = callRefusalMessage(engine, video = call.video, group = true)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(callCtx, GROUP_CALL_NOT_STARTED, Toast.LENGTH_LONG).show()
+                            Toast.makeText(callCtx, message, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -2185,6 +2249,9 @@ private fun FlashShell(
         val chatWallpaper by store.chatWallpaper.collectAsStateWithLifecycle(initialValue = FlashChatWallpaper.Default)
         val chatWallpaperCustom by store.chatWallpaperCustom
             .collectAsStateWithLifecycle(initialValue = FlashChatWallpaper.DefaultCustomColour)
+        // Task 7b: the stored per-conversation accents ("id=#RRGGBB;..."). Read here, in the
+        // conversation scope, so the root shell keeps its narrow collector set.
+        val chatAccents by store.chatAccents.collectAsStateWithLifecycle(initialValue = "")
         val trustedPeers by (engine.pairing?.trustedPeers
             ?: remember { MutableStateFlow(emptyList<NearbyTrustedPeerUi>()) }
             ).collectAsStateWithLifecycle()
@@ -2212,13 +2279,60 @@ private fun FlashShell(
                 { chatRepository.loadMoreHistory(cid) }
             }
         }
+        // Task 4: a chunk-aware source for a video this device is still receiving, keyed by the
+        // partial file's path. Consulted twice - once for the file card's tap decision and once by
+        // the viewer for the page it opens - and the host caches one handle per transfer so the two
+        // calls share it instead of opening (and leaking) two descriptors. The id-keyed form is
+        // authoritative: a viewer restored after a rotation still holds the partial path, while the
+        // row already points at the published final file. Both BLOCK on file I/O, so every caller
+        // invokes them from Dispatchers.IO.
+        val progressiveVideoFor: (String) -> FlashProgressiveMedia? = remember {
+            { uri ->
+                runCatching {
+                    progressiveMediaFor(toastContext, DiscoveryEngineHolder.currentTransfers(), uri)
+                }.getOrNull()
+            }
+        }
+        val progressiveVideoForTransfer: (String) -> FlashProgressiveMedia? = remember {
+            { transferId ->
+                runCatching {
+                    progressiveMediaFor(
+                        context = toastContext,
+                        repo = DiscoveryEngineHolder.currentTransfers(),
+                        uri = "",
+                        transferId = transferId,
+                    )
+                }.getOrNull()
+            }
+        }
+        // Task 7b (F6): decode once per (document, chat) instead of on every recomposition, and
+        // write through one DataStore edit so two chats cannot lose each other's accent.
+        val conversationAccent = remember(chatAccents, conversationId) {
+            conversationId?.let { FlashChatAccentCodec.get(chatAccents, it) }
+        }
+        val onConversationAccentChanged = remember(conversationId, store, persistScope) {
+            conversationId?.let { cid ->
+                { accent: androidx.compose.ui.graphics.Color? ->
+                    persistScope.launch {
+                        store.updateChatAccents { current ->
+                            FlashChatAccentCodec.with(current, cid, accent)
+                        }
+                    }
+                    Unit
+                }
+            }
+        }
         conversationStateHolder.SaveableStateProvider(convKey) {
         FlashConversationScreen(
             state = conversationState,
+            progressiveFor = progressiveVideoFor,
+            progressiveForTransfer = progressiveVideoForTransfer,
             chatWallpaper = chatWallpaper,
             chatWallpaperCustom = chatWallpaperCustom,
             onSetChatWallpaper = onSetChatWallpaper,
             onSetChatWallpaperCustom = onSetChatWallpaperCustom,
+            conversationAccent = conversationAccent,
+            onConversationAccentChanged = onConversationAccentChanged,
             onBack = closeActiveConversation,
             // UI-032: tapping the header avatar opens the in-screen peer-details sheet.
             // Feed it the peer's live trust status + a revoke action keyed by the
@@ -2292,6 +2406,9 @@ private fun FlashShell(
             onDeleteMessageForEveryone = chatRepository::deleteMessageForEveryone,
             onOpenAttachment = { path, mime, _ -> openAttachment(toastContext, path, mime) },
             onSaveImage = { uri, mime -> saveMediaToGallery(toastContext, uri, mime) },
+            onSaveFile = { path, mime, name ->
+                scope.launch { saveFileToDownloads(toastContext, path, mime, name) }
+            },
             onShareImage = { uri, mime -> shareImageUri(toastContext, uri, mime) },
             onVoiceRecordingStarting = DiscoveryEngineHolder::beginVoiceNote,
             onVoiceRecordingStopped = DiscoveryEngineHolder::endVoiceNote,
@@ -2897,6 +3014,7 @@ private fun FlashShell(
         val trustedPeers by (engine.pairing?.trustedPeers
             ?: remember { MutableStateFlow(emptyList<NearbyTrustedPeerUi>()) }
             ).collectAsStateWithLifecycle()
+        val nearbyLiveFriendlyName by DiscoveryEngineHolder.localFriendlyName.collectAsStateWithLifecycle()
 
         // A hosted hotspot can gain or lose its LAN address without a ConnectivityManager Network.
         val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -2930,7 +3048,7 @@ private fun FlashShell(
                 }
                 NearbyUiState(
                     identity = NearbyIdentityUi(
-                        displayName = engine.localFriendlyName,
+                        displayName = nearbyLiveFriendlyName ?: engine.localFriendlyName,
                         deviceIdShort = engine.localDeviceId.take(8).ifBlank { "00000000" },
                         port = discoveryState.advertisedPort,
                         localAddresses = localLanAddresses,
@@ -3054,6 +3172,8 @@ private fun FlashShell(
     val settingsScreenContent: @Composable () -> Unit = {
         val themeModeKey by store.themeMode.collectAsStateWithLifecycle(initialValue = FlashSettingsDataStore.THEME_MODE_SYSTEM)
         val dynamicAccent by store.dynamicAccent.collectAsStateWithLifecycle(initialValue = false)
+        val themePresetText by store.themePreset.collectAsStateWithLifecycle(initialValue = "")
+        val themePresetImportedText by store.themePresetImported.collectAsStateWithLifecycle(initialValue = "")
         val hapticsEnabled by store.hapticsEnabled.collectAsStateWithLifecycle(initialValue = true)
         val backgroundTransfers by store.backgroundTransfers.collectAsStateWithLifecycle(initialValue = false)
         val displayNamePref by store.displayName.collectAsStateWithLifecycle(initialValue = "")
@@ -3063,6 +3183,7 @@ private fun FlashShell(
         val autoDownloadFile by store.autoDownloadFile.collectAsStateWithLifecycle(initialValue = false)
         val prioritiseVoiceQuality by store.prioritiseVoiceQuality.collectAsStateWithLifecycle(initialValue = true)
         val smallerVideoForMany by store.smallerVideoForMany.collectAsStateWithLifecycle(initialValue = false)
+        val callsRelayOnly by store.callsRelayOnly.collectAsStateWithLifecycle(initialValue = false)
         val pinnedPerformanceMode by store.performanceMode.collectAsStateWithLifecycle(initialValue = null)
         val batteryExempt by ignoringBatteryOptimizations.collectAsStateWithLifecycle()
         val receivedStorage by receivedStorageState.collectAsStateWithLifecycle()
@@ -3070,11 +3191,22 @@ private fun FlashShell(
         val swarmKeepFinishedFiles by store.swarmKeepFinishedFiles.collectAsStateWithLifecycle(initialValue = true)
         val swarmEnabled by store.groupSwarmEnabled.collectAsStateWithLifecycle(initialValue = true)
         val launchAnimation by store.launchAnimation.collectAsStateWithLifecycle(initialValue = true)
+        // C2 (CHAT-CUSTOMIZATION-PORT): the stored "Animations" token and what the OS asks for.
+        val motionOverrideToken by store.reduceMotionOverride.collectAsStateWithLifecycle(
+            initialValue = FlashSettingsDataStore.MOTION_OVERRIDE_SYSTEM,
+        )
+        val settingsSystemReduceMotion = rememberSystemReduceMotion()
+        val settingsChromeGlass by store.chromeGlass.collectAsStateWithLifecycle(initialValue = true)
         val trustedPeers by (engine.pairing?.trustedPeers
             ?: remember { MutableStateFlow(emptyList<NearbyTrustedPeerUi>()) }
             ).collectAsStateWithLifecycle()
         val currentDiscoveryMode by DiscoveryEngineHolder.discoveryMode.collectAsStateWithLifecycle()
         val hubObject = remember(ready) { engine.enterpriseHub }
+        val deviceNameSyncFallback = remember { MutableStateFlow(DeviceNameSyncState.IDLE) }
+        val deviceNameSyncState by (hubObject?.deviceNameSyncState ?: deviceNameSyncFallback)
+            .collectAsStateWithLifecycle()
+        val deviceNameSyncStatus = deviceNameSyncState.toFlashDeviceNameSyncStatus()
+        val liveFriendlyName by DiscoveryEngineHolder.localFriendlyName.collectAsStateWithLifecycle()
         val hubStatus by remember(hubObject) {
             hubObject?.status ?: MutableStateFlow<com.transfer.flash.core.enterprise.HubStatus?>(null)
         }.collectAsStateWithLifecycle(initialValue = null)
@@ -3118,10 +3250,63 @@ private fun FlashShell(
                 ?: MutableStateFlow(com.transfer.flash.ui.radio.RadioGatewayUiState())
         }.collectAsStateWithLifecycle()
 
+        // "Calls only through a relay": whether the hub currently offers a TURN relay at all. Read from the
+        // cached ICE config the hub keeps refreshed, synchronously — the suspending ensureFresh… belongs to
+        // the call path, never to composition.
+        val hubIceConfigFallback = remember {
+            MutableStateFlow<com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?>(null)
+        }
+        val hubIceConfig by (hubObject?.callIceConfig ?: hubIceConfigFallback).collectAsStateWithLifecycle()
+        val relayAvailable = hubIceConfig?.let { cfg ->
+            cfg.offLanCallingSupported && cfg.iceServers.any { server ->
+                server.urls.any { url ->
+                    url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+                }
+            }
+        } == true
+
+        // Task 7a: the selected preset is stored as its own `.flashtheme` document, so an imported
+        // preset survives restart without any separate file. Both the chips and the contrast notice
+        // are derived from that same document.
+        val themePreset = remember(themePresetText) { FlashThemePresetCodec.decodeSelection(themePresetText) }
+        // F6: the imported document is a separate slot, so selecting a built-in chip does not erase it.
+        val importedThemePreset = remember(themePresetImportedText) {
+            FlashThemePresetCodec.decodeSelection(themePresetImportedText)
+        }
+        val builtInThemePresets = remember { FlashThemePresetMath.builtInPresets }
+        val themePresetNames = remember(importedThemePreset, builtInThemePresets) {
+            builtInThemePresets.map { it.name } + listOfNotNull(
+                importedThemePreset?.name?.takeIf { name ->
+                    builtInThemePresets.none { it.name.equals(name, ignoreCase = true) }
+                },
+            )
+        }
+        val presetSystemDark = isSystemInDarkTheme()
+        val themePresetNotice = remember(themePreset, themeModeKey, presetSystemDark, themePresetNames) {
+            // Built-ins are the app's own palette: the clamp truthfully moves their fill, but telling
+            // the user "Accent adjusted for contrast" about the shipped default reads like a defect.
+            themePreset
+                ?.takeIf { preset -> builtInThemePresets.none { it.name == preset.name } }
+                ?.let { preset ->
+                    val presetDark = FlashSettingsMath.resolveDarkTheme(
+                        mode = SettingsKeys.themeModeFromKey(themeModeKey),
+                        systemDark = presetSystemDark,
+                    )
+                    if (FlashThemePresetMath.clampReport(preset, presetDark).clamped) {
+                        "Accent adjusted for contrast"
+                    } else {
+                        null
+                    }
+                }
+        }
+
         val settings = FlashSettingsModel(
-            displayName = displayNamePref.ifBlank { engine.localFriendlyName },
+            displayName = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
+            deviceNameSyncStatus = deviceNameSyncStatus,
             themeMode = SettingsKeys.themeModeFromKey(themeModeKey),
             dynamicAccent = dynamicAccent,
+            themePresets = themePresetNames,
+            selectedThemePreset = themePreset?.name,
             hapticsEnabled = hapticsEnabled,
             backgroundTransfers = backgroundTransfers,
             discoveryMode = currentDiscoveryMode.name,
@@ -3132,6 +3317,8 @@ private fun FlashShell(
             ignoringBatteryOptimizations = batteryExempt,
             prioritiseVoiceQuality = prioritiseVoiceQuality,
             smallerVideoForMany = smallerVideoForMany,
+            callsRelayOnly = callsRelayOnly,
+            relayAvailable = relayAvailable,
             performanceMode = pinnedPerformanceMode,
             detectedPerformanceMode = engine.detectedPerformance.mode,
             trustedPeerCount = trustedPeers.size,
@@ -3146,6 +3333,9 @@ private fun FlashShell(
             swarmKeepFinishedFiles = swarmKeepFinishedFiles,
             swarmEnabled = swarmEnabled,
             launchAnimation = launchAnimation,
+            chromeGlass = settingsChromeGlass,
+            motionPreference = FlashMotionPreference.fromToken(motionOverrideToken),
+            systemReduceMotion = settingsSystemReduceMotion,
             isEnterpriseEnrolled = isEnterpriseEnrolled,
             enterpriseHubUrl = enterpriseCreds?.hubUrl,
             enterpriseDepartment = enterpriseDepartment,
@@ -3175,6 +3365,43 @@ private fun FlashShell(
                 )
             }
         }
+        // F6: one import path for the paste dialog and the SAF picker.
+        val importThemePresetText: (String) -> Unit = { text ->
+            val imported = FlashThemePresetCodec.decode(text)
+            when {
+                imported == null ->
+                    Toast.makeText(toastContext, "That file is not a Flash theme", Toast.LENGTH_SHORT).show()
+                FlashThemePresetNames.isReserved(imported.name) ->
+                    Toast.makeText(
+                        toastContext,
+                        "A theme called ${imported.name} already exists. Rename the file and try again.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                else -> persistScope.launch {
+                    // Keep the document in its own slot so choosing a built-in preset later does
+                    // not erase the user's theme.
+                    val encoded = FlashThemePresetCodec.encodeSelection(imported)
+                    store.setThemePresetImported(encoded)
+                    store.setThemePreset(encoded)
+                }
+            }
+        }
+        val themeFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                persistScope.launch {
+                    val text = withContext(Dispatchers.IO) { readThemeDocument(toastContext, uri) }
+                    if (text == null) {
+                        Toast.makeText(
+                            toastContext,
+                            "That file is too large or unreadable",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        importThemePresetText(text)
+                    }
+                }
+            }
+        }
         FlashSettingsScreen(
             model = settings,
             onThemeModeSelected = { mode ->
@@ -3188,6 +3415,12 @@ private fun FlashShell(
             },
             onLaunchAnimationChanged = {
                 onSettingsChange(settings.copy(launchAnimation = it))
+            },
+            onChromeGlassChanged = {
+                onSettingsChange(settings.copy(chromeGlass = it))
+            },
+            onMotionPreferenceSelected = {
+                onSettingsChange(settings.copy(motionPreference = it))
             },
             onBackgroundTransfersChanged = {
                 // Bug 6: opting into background mesh = ask the system (AOSP Doze/
@@ -3213,6 +3446,70 @@ private fun FlashShell(
             onSmallerVideoForManyChanged = {
                 onSettingsChange(settings.copy(smallerVideoForMany = it))
             },
+            onCallsRelayOnlyChanged = {
+                // Applies to the NEXT call: a live connection latches its candidate pool (JSEP). Persisted
+                // only while a relay exists, so a stored "on" can never outlive the relay it depended on.
+                onSettingsChange(settings.copy(callsRelayOnly = it))
+            },
+            onSelectThemePreset = { name ->
+                // "" means the Default palette. A built-in is looked up by name; the imported chip
+                // applies the document kept in its own slot (not whatever is currently selected).
+                val selectedPreset = if (name == null) {
+                    null
+                } else {
+                    FlashThemePresetMath.builtInPresets.firstOrNull { it.name == name }
+                        ?: importedThemePreset?.takeIf { it.name == name }
+                }
+                persistScope.launch {
+                    store.setThemePreset(FlashThemePresetCodec.encodeSelection(selectedPreset))
+                }
+            },
+            onImportThemePreset = importThemePresetText,
+            onPickThemeFile = {
+                themeFilePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onExportThemePreset = {
+                val presetToExport = themePreset
+                if (presetToExport == null) {
+                    Toast.makeText(toastContext, "Choose a preset to export first", Toast.LENGTH_SHORT).show()
+                } else {
+                    persistScope.launch {
+                        val text = FlashThemePresetCodec.encode(presetToExport)
+                        val shareUri = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val dir = File(toastContext.cacheDir, "theme-export").apply { mkdirs() }
+                                dir.listFiles()?.forEach { it.delete() }
+                                val safeName = presetToExport.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                val out = File(dir, "flash-theme-$safeName.flashtheme")
+                                out.writeText(text)
+                                androidx.core.content.FileProvider.getUriForFile(
+                                    toastContext,
+                                    "${toastContext.packageName}.fileprovider",
+                                    out,
+                                )
+                            }.getOrNull()
+                        }
+                        if (shareUri == null) {
+                            Toast.makeText(toastContext, "Can't export this theme", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, shareUri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching {
+                                toastContext.startActivity(
+                                    Intent.createChooser(send, "Share Flash theme")
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }.onFailure {
+                                Toast.makeText(toastContext, "No app to share with", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            },
+            themePresetNotice = themePresetNotice,
             onPerformanceModeSelected = {
                 onSettingsChange(settings.copy(performanceMode = it))
             },
@@ -3385,6 +3682,17 @@ private fun FlashShell(
         }.collectAsStateWithLifecycle(initialValue = emptyList())
         val hubPendingJoins by chatRepository.pendingEnterpriseJoins.collectAsStateWithLifecycle()
         val domainTransfers by pacedTransfers.collectAsStateWithLifecycle(initialValue = emptyList())
+        // Task 7c: the user's chat folders, decoded by the shared codec. Collected here in the chat-list
+        // scope rather than the root shell, so the root keeps its narrow collector set.
+        // TGFIX-CHAT (ERROR-1087): null until DataStore has emitted, so "not loaded" is never mistaken
+        // for "no folders" — the screen used to clear (and wipe) the saved selection on that frame.
+        val chatFoldersText by store.chatFolders.collectAsStateWithLifecycle(initialValue = null)
+        val chatFolders = remember(chatFoldersText) { FlashChatFolderCodec.decode(chatFoldersText.orEmpty()) }
+        // The screen owns the selection while it is composed; the host keeps the last one so a
+        // recreated list reopens on the same tab instead of jumping back to All.
+        var selectedChatFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+        // F7: folder edits are written one at a time, in the order the user made them.
+        val folderWriteMutex = remember { kotlinx.coroutines.sync.Mutex() }
         FlashChatListScreen(
             state = chatListState,
             activeConversationId = if (twoPane) (nav.current.conversationId ?: selectedChatConversationId) else null,
@@ -3495,6 +3803,28 @@ private fun FlashShell(
                 domainTransfers.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) }
             } else 0,
             pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
+            // Task 7c: folders are stored through the shared codec; the screen applies a change
+            // immediately and this write makes it survive a restart.
+            folders = chatFolders,
+            foldersLoaded = chatFoldersText != null,
+            selectedFolderId = selectedChatFolderId,
+            onSelectFolder = { folderId -> selectedChatFolderId = folderId },
+            onFoldersChanged = { next ->
+                // F7: one write at a time, in tap order. Each edit used to launch its own coroutine,
+                // so completion order (not intent order) decided what was persisted.
+                val encoded = FlashChatFolderCodec.encodeOrNull(next)
+                if (encoded == null) {
+                    Toast.makeText(
+                        toastContext,
+                        "Too many chats in folders to save",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    scope.launch {
+                        folderWriteMutex.withLock { store.setChatFolders(encoded) }
+                    }
+                }
+            },
             modifier = Modifier.fillMaxSize(),
             listState = chatListScroll,
             bottomInset = tabBottomInset,
@@ -4188,15 +4518,29 @@ private suspend fun persistSettingsChange(
     if (updated.smallerVideoForMany != previous.smallerVideoForMany) {
         store.setSmallerVideoForMany(updated.smallerVideoForMany)
     }
+    if (updated.callsRelayOnly != previous.callsRelayOnly) {
+        // Turning the privacy switch OFF is always allowed; turning it ON is only written while the hub
+        // offers a TURN relay. A stored "on" CAN still outlive the relay (the hub may later drop TURN or
+        // the device may leave the hub); such a call is then refused, and the refusal names the cause
+        // (FlashCallRefusalText.RELAY_ONLY_WITHOUT_RELAY), rather than going direct.
+        if (!updated.callsRelayOnly || updated.relayAvailable) {
+            store.setCallsRelayOnly(updated.callsRelayOnly)
+        }
+    }
     if (updated.performanceMode != previous.performanceMode) {
         store.setPerformanceMode(updated.performanceMode)
     }
-    if (updated.displayName != previous.displayName) {
-        store.setDisplayName(updated.displayName)
-        com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore(
-            settingsContext,
-        ).updateFriendlyName(updated.displayName)
-        DiscoveryEngineHolder.updateFriendlyName(updated.displayName)
+    if (updated.displayName != previous.displayName &&
+        previous.deviceNameSyncStatus != FlashDeviceNameSyncStatus.ADMIN_LOCKED
+    ) {
+        val cleaned = HubNames.clean(updated.displayName)
+        if (cleaned != null) {
+            store.setDisplayName(cleaned)
+            com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore(
+                settingsContext,
+            ).updateFriendlyName(cleaned)
+            DiscoveryEngineHolder.updateFriendlyName(cleaned)
+        }
     }
     if (updated.swarmHelpShare != previous.swarmHelpShare) store.setSwarmHelpShare(updated.swarmHelpShare)
     if (updated.swarmKeepFinishedFiles != previous.swarmKeepFinishedFiles) {
@@ -4204,6 +4548,11 @@ private suspend fun persistSettingsChange(
     }
     if (updated.swarmEnabled != previous.swarmEnabled) store.setGroupSwarmEnabled(updated.swarmEnabled)
     if (updated.launchAnimation != previous.launchAnimation) store.setLaunchAnimation(updated.launchAnimation)
+    if (updated.chromeGlass != previous.chromeGlass) store.setChromeGlass(updated.chromeGlass)
+    // C2: the same token the desktop stores (FlashMotionPreference.token == MOTION_OVERRIDE_*).
+    if (updated.motionPreference != previous.motionPreference) {
+        store.setReduceMotionOverride(updated.motionPreference.token)
+    }
 }
 
 private fun buildPairedRecipients(
@@ -4300,6 +4649,7 @@ private fun ShellNavigationRailHost(
     }.collectAsStateWithLifecycle(initialValue = 0)
     val hubUnread by chatRepository.hubUnreadAnnouncementCount.collectAsStateWithLifecycle(initialValue = 0)
     val displayNamePref by engine.settingsStore.displayName.collectAsStateWithLifecycle(initialValue = "")
+    val liveFriendlyName by DiscoveryEngineHolder.localFriendlyName.collectAsStateWithLifecycle()
     val ready by engine.ready.collectAsStateWithLifecycle()
     val enterpriseCreds by (engine.enterpriseTrustStore?.credentials
         ?: remember { MutableStateFlow<com.transfer.flash.core.security.enterprise.EnrollmentCredentials?>(null) }
@@ -4315,7 +4665,7 @@ private fun ShellNavigationRailHost(
         tabs = navigationRailTabs,
         selectedTab = selectedTab,
         onTabSelected = onTabSelected,
-        localDisplayName = displayNamePref.ifBlank { engine.localFriendlyName },
+        localDisplayName = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
         onProfileClick = onProfileClick,
     )
 }
@@ -4671,16 +5021,26 @@ private fun RenameDisplayNameDialogHost(
     onDismiss: () -> Unit,
 ) {
     val displayNamePref by store.displayName.collectAsStateWithLifecycle(initialValue = "")
+    val liveFriendlyName by DiscoveryEngineHolder.localFriendlyName.collectAsStateWithLifecycle()
+    val ready by engine.ready.collectAsStateWithLifecycle()
+    val hubObject = remember(ready) { engine.enterpriseHub }
+    val deviceNameSyncFallback = remember { MutableStateFlow(DeviceNameSyncState.IDLE) }
+    val deviceNameSyncState by (hubObject?.deviceNameSyncState ?: deviceNameSyncFallback)
+        .collectAsStateWithLifecycle()
+    val deviceNameSyncStatus = deviceNameSyncState.toFlashDeviceNameSyncStatus()
     FlashDisplayNameDialog(
-        initial = displayNamePref.ifBlank { engine.localFriendlyName },
+        initial = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
         onDismiss = onDismiss,
+        cleanName = HubNames::clean,
+        isAdminLocked = deviceNameSyncStatus == FlashDeviceNameSyncStatus.ADMIN_LOCKED,
         onConfirm = { newName ->
+            val cleaned = HubNames.clean(newName) ?: return@FlashDisplayNameDialog
             persistScope.launch {
-                store.setDisplayName(newName)
+                store.setDisplayName(cleaned)
                 com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore(
                     settingsContext,
-                ).updateFriendlyName(newName)
-                DiscoveryEngineHolder.updateFriendlyName(newName)
+                ).updateFriendlyName(cleaned)
+                DiscoveryEngineHolder.updateFriendlyName(cleaned)
             }
             onDismiss()
         },
@@ -5507,6 +5867,84 @@ private fun saveMediaToGallery(
 }
 
 /**
+ * Copies a received file of any type to the shared Downloads folder (`Download/Flash`), keeping its
+ * own name. Received files live in Flash's app-specific folder, which the phone's file manager cannot
+ * open on Android 11+, so before this a document or an APK could be opened only from the chat.
+ *
+ * API 29+ inserts into `MediaStore.Downloads`, which needs no storage permission. Older Android has
+ * no Downloads collection and writing the public folder would need WRITE_EXTERNAL_STORAGE, which
+ * Flash does not hold, so there the system share sheet is offered instead (any file manager can
+ * take the file from it). The copy runs on [Dispatchers.IO]; the toast is shown on the caller's
+ * thread.
+ */
+private suspend fun saveFileToDownloads(
+    context: android.content.Context,
+    path: String,
+    mimeType: String,
+    fileName: String,
+) {
+    val source = resolveShareableUri(context, path)
+    if (source == null) {
+        Toast.makeText(context, "File not available yet", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val mime = mimeType.takeIf { it.isNotBlank() && it != "*/*" && it != "application/octet-stream" }
+        ?: guessMimeType(fileName, path, context).takeIf { it.isNotBlank() && it != "*/*" }
+        ?: "application/octet-stream"
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+        shareImageUri(context, path, mime)
+        return
+    }
+    val name = fileName.ifBlank { "flash_${System.currentTimeMillis()}" }
+    val saved = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(
+                android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                "${android.os.Environment.DIRECTORY_DOWNLOADS}/Flash",
+            )
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val target = runCatching {
+            resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull() ?: return@withContext null
+        val copied = runCatching {
+            resolver.openInputStream(source).use { input ->
+                requireNotNull(input) { "no input stream" }
+                resolver.openOutputStream(target).use { output ->
+                    requireNotNull(output) { "no output stream" }
+                    input.copyTo(output)
+                }
+            }
+        }.isSuccess
+        if (!copied) {
+            runCatching { resolver.delete(target, null, null) }
+            return@withContext null
+        }
+        values.clear()
+        values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+        runCatching { resolver.update(target, values, null, null) }
+        // MediaStore renames on a clash ("app (1).apk"); report the name it actually kept.
+        runCatching {
+            resolver.query(
+                target,
+                arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull() ?: name
+    }
+    Toast.makeText(
+        context,
+        if (saved != null) "Saved to Download/Flash/$saved" else "Couldn't save file",
+        Toast.LENGTH_LONG,
+    ).show()
+}
+
+/**
  * Opens a chat attachment (video / generic file) in the system viewer via ACTION_VIEW (B4). Content
  * URIs open directly; absolute received-file paths are exposed through our FileProvider (a raw
  * file:// URI would throw FileUriExposedException). Images use the in-app viewer, so they never hit
@@ -5913,3 +6351,38 @@ private fun NotificationPermissionBanner(
         }
     }
 }
+
+/** Maps Hub [DeviceNameSyncState] onto the Settings UI [FlashDeviceNameSyncStatus]. */
+internal fun DeviceNameSyncState?.toFlashDeviceNameSyncStatus(): FlashDeviceNameSyncStatus = when (this) {
+    DeviceNameSyncState.QUEUED -> FlashDeviceNameSyncStatus.QUEUED
+    DeviceNameSyncState.ADMIN_LOCKED -> FlashDeviceNameSyncStatus.ADMIN_LOCKED
+    DeviceNameSyncState.IDLE, null -> FlashDeviceNameSyncStatus.IDLE
+}
+
+/** Whether the cached hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */
+private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.hasTurnRelay(): Boolean =
+    this?.iceServers.orEmpty().any { server ->
+        server.urls.any { url ->
+            url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+        }
+    }
+
+/**
+ * Reads at most [FlashThemePresetCodec.MAX_BYTES] of a picked `.flashtheme` file.
+ *
+ * Null means "too large or unreadable"; the codec still validates the text afterwards. Reading is
+ * bounded so a multi-gigabyte pick cannot be loaded into memory just to be rejected.
+ */
+private fun readThemeDocument(context: android.content.Context, uri: android.net.Uri): String? =
+    runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(FlashThemePresetCodec.MAX_BYTES + 1)
+            var total = 0
+            while (total < buffer.size) {
+                val read = input.read(buffer, total, buffer.size - total)
+                if (read <= 0) break
+                total += read
+            }
+            if (total > FlashThemePresetCodec.MAX_BYTES) null else buffer.decodeToString(0, total)
+        }
+    }.getOrNull()

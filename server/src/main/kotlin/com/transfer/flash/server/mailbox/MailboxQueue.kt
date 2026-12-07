@@ -45,6 +45,8 @@ class MailboxQueue(
     /** The hub data key (ADR-130): payloads are stored sealed when it is active. [SecretBox.None] stores them as given (tests). */
     private val secrets: SecretBox = SecretBox.None,
     private val enforceGroupMembership: Boolean = false,
+    /** Cross-department contact predicate for 1:1 messages (`group == null`); group traffic is exempt (Q2b). */
+    private val mayContact: (senderDevice: String, recipientDevice: String) -> Boolean = { _, _ -> true },
 ) : MailboxStore, MailboxStats {
 
     private val logger = LoggerFactory.getLogger(MailboxQueue::class.java)
@@ -100,6 +102,11 @@ class MailboxQueue(
         val payloadBytes = message.payload.toByteArray(Charsets.UTF_8)
         if (payloadBytes.size > limits.maxPayloadBytes) {
             return refused(QuotaScope.PAYLOAD, "payload of ${payloadBytes.size} bytes exceeds ${limits.maxPayloadBytes}")
+        }
+        if (message.group == null && !mayContact(message.origin, message.target)) {
+            dropped.incrementAndGet()
+            metrics?.inc(RelayMetrics.MAILBOX_EVENTS, 1, "event" to "dropped")
+            return EnqueueResult.UnknownRecipient
         }
         val known = try {
             registry.isEnrolled(message.target)

@@ -45,6 +45,28 @@ class FlashShimContractTest {
     }
 
     @Test
+    fun `the audio player seam exposes commands and explicit playback state`() {
+        // The voice surfaces depend on these commands and playback observations across both actuals.
+        val seam: List<kotlin.reflect.KFunction<*>> = listOf(
+            FlashAudioPlayer::play,
+            FlashAudioPlayer::pause,
+            FlashAudioPlayer::seekTo,
+            FlashAudioPlayer::setSpeed,
+            FlashAudioPlayer::positionMs,
+            FlashAudioPlayer::isPlaying,
+            FlashAudioPlayer::playbackState,
+            FlashAudioPlayer::failure,
+            FlashAudioPlayer::release,
+        )
+
+        assertEquals(
+            listOf("play", "pause", "seekTo", "setSpeed", "positionMs", "isPlaying", "playbackState", "failure", "release"),
+            seam.map { it.name },
+            "The FlashAudioPlayer seam is what both platform actuals are written against",
+        )
+    }
+
+    @Test
     fun `microphone and camera are the permissions both actuals have to map`() {
         // Each actual translates this enum to something platform-specific: a manifest name on Android
         // (RECORD_AUDIO, CAMERA), an unconditional `true` on desktop. A new constant added without

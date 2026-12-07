@@ -3,9 +3,11 @@
 package com.transfer.flash.core.enterprise
 
 import com.transfer.flash.core.common.annotation.FlashInternalApi
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.rest.DepartmentDto
 import com.transfer.flash.core.hubprotocol.rest.GroupDto
 import com.transfer.flash.core.hubprotocol.rest.HubDirectoryValues
+import com.transfer.flash.core.hubprotocol.rest.MeDto
 import com.transfer.flash.core.hubprotocol.rest.MemberDto
 
 // The enrolment invite moved to `:core:hub-protocol` (`com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite`)
@@ -69,6 +71,34 @@ public data class EnterpriseDepartment(
     public val hidden: Boolean = false,
 )
 
+/**
+ * Caller's own directory identity returned by `/api/v1/directory/me`.
+ */
+@FlashInternalApi
+public data class EnterpriseMe(
+    public val deviceId: String,
+    public val role: String,
+    public val departmentId: String,
+    public val displayName: String,
+    public val groupIds: List<String> = emptyList(),
+    public val adminOfDepartments: List<String> = emptyList(),
+    public val certSerial: Long = 0L,
+    public val certExpiresAt: Long = 0L,
+    public val nameLocked: Boolean = false,
+)
+
+internal fun MeDto.toEnterpriseMe(): EnterpriseMe = EnterpriseMe(
+    deviceId = deviceId,
+    role = role,
+    departmentId = departmentId,
+    displayName = HubNames.clean(displayName) ?: displayName,
+    groupIds = groupIds,
+    adminOfDepartments = adminOfDepartments,
+    certSerial = certSerial,
+    certExpiresAt = certExpiresAt,
+    nameLocked = nameLocked,
+)
+
 internal fun GroupDto.toDirectoryGroup(): EnterpriseDirectoryGroup = EnterpriseDirectoryGroup(
     groupId = id,
     name = name,
@@ -85,7 +115,7 @@ internal fun GroupDto.toDirectoryGroup(): EnterpriseDirectoryGroup = EnterpriseD
 
 internal fun MemberDto.toDirectoryMember(): EnterpriseDirectoryMember = EnterpriseDirectoryMember(
     deviceId = deviceId,
-    friendlyName = displayName.ifBlank { deviceId },
+    friendlyName = HubNames.clean(displayName) ?: deviceId,
     department = departmentId,
     role = role,
     online = online,

@@ -1,5 +1,59 @@
 # Experiments Log
 
+## EXP-147 — V760 launch and tab frame baseline, 2026-12-05
+
+- **Device and build:** V760, Android 13 / API 33, active display mode 60 Hz at 1080 × 2340, thermal status 0. R8-optimized non-debuggable `benchmark` APK at `14c85d42`. The Android shell used its existing launch animation setting.
+- **Cold startup:** `StartupBenchmark#startupColdNoCompilation`, five process-cold iterations. Automatic compilation resets were disabled to preserve app data on Android 13, and the V760 shader-reset broadcast required `androidx.benchmark.dropShaders.enable=false`. These samples use the APK’s installed compilation state and the existing shader cache.
+- **Startup results:** time to initial display min 360.9 ms, median **378.4 ms**, max 577.5 ms. Time to full display min 3,757.6 ms, median **3,762.9 ms**, max 3,865.7 ms. Macrobenchmark reported `OK (1 test)`.
+- **Tab transitions:** The fully compiled Macrobenchmark completed its tab assertions in the first iteration. Its Perfetto query could not find RenderThread slices (`ERROR-1135`). A separate run on the same profileable APK reset Android frame counters after startup and verified 12 selections, three cycles of Transfers → Nearby → Settings → Chats. Android `dumpsys gfxinfo ... framestats` reported **941 frames**, **73 janky (7.76%)**, latency P50/P90/P95/P99 **13/21/36/53 ms**. The counters include frames rendered between taps. This is an Android graphics counter sample, with different timing semantics from Macrobenchmark frame deadline overrun.
+- **Evidence:** Host temporary directory `flash-ui-v760-2026-12-05` contains both Macrobenchmark output logs, the tab Perfetto trace, and `tab-transitions-gfxinfo.txt`. The next instrumentation run rotated out the startup Perfetto files before collection. Pull a journey’s files before starting the next run when traces are needed for comparison.
+- The measurements establish a baseline for the updated build. A same-device comparison against the earlier revision and app-specific profile generation are tracked in `UIPERF-01..03` and `P0-PROF-01`. The debug variant was restored in place and the V760 app data inode matched its original value.
+
+## EXP-146 — Allocation cost of building a 2,000-message timeline on JVM, 2026-12-05
+
+- Windows x64, JetBrains JBR 21, Kotlin 2.2.10. Compiled `FlashAlbumMath.kt` from `6d8dea95` and from the optimized worktree against the same model libraries. Ran each variant in a separate JVM with `-Xmx192m`. Used `ThreadMXBean.currentThreadAllocatedBytes`, with 400 warm-up calls and five batches of 200 calls per input. The result escaped through a volatile reference, and fixture generation and output checking were outside the samples.
+- `FlashStressMath.generateMessages(2000, 42)` produced 2,000 standalone rows. Median allocated bytes per `buildRows` fell from **272,200** to **136,040**, a **50.0% reduction**. Baseline batches were all 272,200. Optimized batches were 136,072, 136,064, 136,040, 136,040 and 136,040.
+- A second fixture replaced the first four messages of each 100-message block with consecutive eligible photo messages. It produced 1,940 rows, including 20 albums. Median allocated bytes fell from **267,128** to **137,000**, a **48.7% reduction**. All five batches matched their respective medians.
+- Row counts, album counts and the checksum of row keys, day separators, message IDs and image IDs matched for each fixture across variants. This measures allocations in timeline row construction on the host JVM. Device frame timing and rendering cost use `UIPERF-01` and `UIPERF-02`.
+
+## EXP-145 — Overflow menu Telegram parity baseline (`M1`, source-derived; hardware captures NOT MEASURED, 2026-12-04)
+
+### Environment & Scope
+- Branch: `feature/telegram-audit-p1w2-p2`
+- Reference checkouts inspected:
+  - `Telegram-Android` commit `21f7d10` (`ActionBarPopupWindow.java`, `ActionBarMenuSubItem.java`, `ActionBarMenuItem.java`)
+  - `tdesktop` commit `c2d0ad9` (`popup_menu.cpp`, `widgets.style`, `panel_animation.cpp`)
+- Attached Android devices (`adb devices -l`): **0 devices (`NOT MEASURED`)**
+- Host `ffmpeg`: **not installed (`NOT MEASURED`)**
+- Desktop screen recording (`PARITY-OVF-DESK`): **`NOT MEASURED`**
+
+### Source-Derived Timing & Geometry Baseline (`docs/ui/parity/overflow-menu/geometry.md`)
+- Container corner radius: `12.dp` (Android `dp(12)`), vertical outer pad `8.dp`, gap separator height `6.dp`, min width `196.dp`, max width `300.dp` (clamped `<= windowWidth - 40.dp`), min edge margin `8.dp`.
+- Item row: min height `48.dp` (`56.dp` multiline cap), horizontal pad `18.dp`, icon `24.dp`, icon-to-label gap `19.dp` (`dp(43) - dp(24)`), selector corner `12.dp`, press scale `0.97f`.
+- Open duration formula: `min(360, 150 + 16 * itemCount)` ms with `DecelerateInterpolator` (`1 - (1 - t)^2`) over `backScaleY` vertical clip-reveal (`transformOrigin` top-end LTR / top-start RTL, flipped bottom when above anchor).
+- Per-item cascade: `waveLength = 4f`, top-down entry (`bottom-up` when `shownAbove`), fade alpha `<= itemProgress` and vertical offset `(1 - itemProgress) * -6.dp` (`+6.dp` when `shownAbove`).
+- Close duration: `150` ms decelerate alpha fade + `-5.dp` upward drift (`+5.dp` when `shownAbove`) with synchronous action dispatch on click.
+
+### Hardware & Frame Measurements (`T1..T12`)
+- **All physical telemetry (`T1..T12`, 240 fps Pixel/Samsung captures, 120 Hz macrobenchmark `StartupBenchmark`, Desktop 60 Hz pointer/keyboard captures): `NOT MEASURED`.**
+- Phase 9 `M1` parity status remains **built, parity unproven** until `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, and `PARITY-OVF-SIGNOFF` are recorded and passed.
+
+---
+
+## EXP-144 — Chat-bubble upgrade Phase 0 performance baseline (`CHAT-BUBBLES-TELEGRAM-UPGRADE.md`, 2026-12-04)
+
+- **Purpose:** Establish the mandatory pre-change baseline before Phases 1–7 (`B1–B7`) modify bubble layout, text spans, or shapes (`docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` §5.4, A0.4, `AGENTS.md` §23).
+- **Measured host metrics (exact, pre-change commit `565bb091`):**
+  - `:ui:chat` Compose compiler stability (`ui/chat/build/compose_compiler/metrics/android/main/chat-module.json`): `totalComposables=2884`, `skippableComposables=1471`, `restartableComposables=2840`, `knownStableArguments=29350 / 29668` (`98.93 %`), `knownUnstableArguments=212`, `unknownStableArguments=106`, `effectivelyStableClasses=217 / 228`; `FlashMessageBubble`, `FlashMessageBubbleUltraLow`, `FlashBubbleSurface`, `FlashMessageTimestampRow`, and `FlashReactionsDock` are all `restartable skippable` (`chat-composables.txt`).
+  - `:ui:chat` 2,000-message synthetic thread model generation (`FlashStressLogicTest.2000-message generation completes well under one second[jvm]`, `TEST-com.transfer.flash.ui.chat.FlashStressLogicTest.xml`): **77 ms** (CI target `< 1000 ms`, device target `< 100 ms`).
+- **Device / Desktop frame baseline status — NOT MEASURED (tracked in `BUB-PERF-01`):**
+  - Attached Android test phone `V760` (`ZX89924000195`, Android 13) currently has signed `com.transfer.flash` `versionName=2.3.2` (`versionCode=7`) installed. `FlashStressTestScreen` (`ui/chat/.../FlashStressTestScreen.kt`) has no entry point in `app/` navigation or `FlashBenchmarkJourneys.kt` (`rg "FlashStressTestScreen" app/ ui/` confirmed zero app wiring), and Phase 0 prohibits any product code changes (`A0.5`).
+  - Therefore `dumpsys gfxinfo` / Macrobenchmark `FrameTimingMetric` P50/P90/jank % on a 2,000-message chat (phone + Desktop) cannot be captured until a debug/benchmark run or `BUB-PERF-01` executes against a seeded 2,000-message conversation on the test phone.
+- **Target & Post-`B1–B7` Host Comparison (`914689a7`, `2026-12-04`):**
+  - `:ui:chat:compileAndroidMain -PflashComposeCompilerMetrics=true` (`chat-module.json`, mtime `2026-12-04 08:42`): `totalComposables=2993`, `skippableComposables=1529`, `restartableComposables=2946`, `knownStableArguments=32191 / 32560` (`98.87 %`), `knownUnstableArguments=262`, `unknownStableArguments=107`, `effectivelyStableClasses=255 / 277`, `memoizedLambdas=2701 / 2701`.
+  - `FlashStressLogicTest` (`2000-message generation`, Phase 8 gate): **140 ms** (`jvmTest`) / **135 ms** (`testAndroidHostTest`), well within the `< 1000 ms` CI guard (single-run JVM timings vary modestly across runs; no device frame metric claimed).
+  - Live device/desktop scroll frame P90 / jank % comparison remains **NOT MEASURED** until `BUB-PERF-01` runs on physical devices & Desktop.
+
 ## EXP-143 — HR11 PERF-H03 synthetic Hub relay & mailbox capacity benchmark (2026-11-13)
 
 - **Note:** **Synthetic in-process JVM benchmark, not physical devices or production VPS network.**

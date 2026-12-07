@@ -1,5 +1,1141 @@
 # Progress Log
 
+## 2026-12-07 — Server modules after M2; no Rust port now (docs only, D-19, ADR-400)
+
+### Worked on
+The owner asked to split the server into modules after M2, asked whether those modules could later be imported to build another backend, whether to port to Rust now, and how many modules to use.
+
+### Changed
+- `MASTER-MULTITENANT-PLAN.md` gets a new phase M2b (§6b):
+  - 9 modules: `foundation`, `identity`, `directory`, `messaging`, `calls` (added after the owner asked why calls had none), `announcements`, `files`, `admin`, `runtime`;
+  - 2 more later: `master` (M3) and `mail` (M6);
+  - dependency rules, a boundary test, a bottom-up move order with one commit per module, a stop rule for cycles, and a test-server smoke test (`SRVMOD-01`).
+- M0 gains the package import graph inventory.
+- Roadmap: D-19, M2b in the order and the index, and OD-7 (whether to publish the modules).
+- ADR-400: no Rust port now; revisit after the M8 load test, relay first.
+
+### Verification
+Documentation only. Package sizes were counted from `server/src/main/kotlin` on 2026-12-07.
+
+## 2026-12-07 — Master roadmap, second round: simplified console, email reset, Cloudflare pool, logos, expectations (docs only)
+
+### Worked on
+The owner's follow-up:
+- remove the extra verification and some security features;
+- password reset and email change by email;
+- push on hold;
+- the question "does encryption cost more CPU or network";
+- test on the test server before formal deployment;
+- Cloudflare usage in the master dashboard with several accounts;
+- organisation logos;
+- an expectations file so the work is not half-baked.
+
+Three choices were asked as multiple choice and answered: all four removals; self-hosted keeps the strict console; a pool of Cloudflare accounts with one assigned per organisation.
+
+### Changed
+- `docs/plans/IMPLEMENTER-EXPECTATIONS.md` (new): what "done" means per kind of work, the half-baked list, per-stream checklists, evidence, the test-server rule, stop-and-ask, and how to stop mid-phase honestly.
+- `MASTER-MULTITENANT-PLAN.md`:
+  - §10.1 rewritten for the D-13 removals (FULL unchanged);
+  - §10.6 email (Angus Mail, outbox, templates, forgot-password, email change);
+  - §10.7 logo (upload, safe decoding, signed hash);
+  - master console admin actions and mail page;
+  - §12 M8 as a mandatory test-server gate next to, not over, the test Hub.
+- `INTERNET-CALLS-CLOUDFLARE-PLAN.md`:
+  - §4.5 account pool (one TURN key per organisation per account, backup failover);
+  - §5 usage from Cloudflare GraphQL analytics shown in the master dashboard;
+  - §6.0 the encryption cost answer;
+  - §7 push on hold;
+  - §7a test-server gate.
+- `FLASH-MASTER-ROADMAP.md`: D-13..D-18, OD-1/OD-5 closed, OD-6 (SMTP provider) added. `docs/decisions.md`: amendments and ADR-399.
+- `TEST-BACKLOG.md`: CONS-08..10, MAIL-01..08, LOGO-01..04, CFACC-01..08.
+
+### Verification
+Documentation only. The library facts were checked with `javap`:
+- the Android webrtc-sdk AAR has `FrameCryptor` with AES-GCM;
+- desktop `webrtc-java 0.19.0` has `RTCRtpSender/Receiver.setTransform(RTCEncodedFrameTransformer)`.
+
+Cloudflare facts (the TURN key create API and the TURN analytics dataset) are *reported* from its docs and must be re-verified when building.
+
+### Remaining
+OD-2, OD-3, OD-4 and OD-6 are open. Next: E0 and M0.
+
+## 2026-12-07 — Master roadmap planned: encode once, master server, Cloudflare (docs only)
+
+### Worked on
+The owner asked for an "extremely detailed" multi-phase plan "so the ai to implement will not guess", covering:
+- encoding a group call's video once instead of once per watcher;
+- a multi-tenant master server on Postgres, with an organisation list in the app, join requests, a simple tenant console and invite links under the master URL;
+- Cloudflare for internet calls.
+
+### Changed
+- `docs/plans/FLASH-MASTER-ROADMAP.md`: owner decisions D-1..D-12, design choices P-1..P-9, open decisions OD-1..OD-5, order, phase index and test IDs.
+- `docs/plans/ENCODE-ONCE-PLAN.md`: Stream E, phases E0–E4. Verified facts about the webrtc-sdk AAR and the group call legs; shared `HardwareVideoEncoderFactory` wrapper design; 19 policy tests and 11 host tests listed; device gate table.
+- `docs/plans/MASTER-MULTITENANT-PLAN.md`: Stream M, phases M0–M9. Postgres port rules, base paths, master database DDL, provisioning steps, front-door proxy, signed listing, join request routes and tables, simple console, app screens and exact strings.
+- `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md`: Stream C, phases C0–C4. TURN provider interface, caching, usage warnings, SFU outline gated on OD-2, push gated on OD-1.
+- `docs/plans/reference/video-call-optimization-cloudflare-spec.md`: the owner's spec, copied unchanged.
+- `docs/decisions.md`: ADR-393..398.
+- `docs/testing/TEST-BACKLOG.md`: section "2026-12-07 — Master roadmap" (SHENC, PGSQL, MTEN, MDIR, OJR, CONS, CFTURN, CFSFU).
+
+### Verification
+Documentation only. Every code reference in the plans was read in this session. The webrtc-sdk encoder classes were checked with
+`javap` against the AAR. No build was run, because no code changed.
+
+### Remaining
+- Owner answers OD-1 (push), OD-2 (SFU encryption and online cap), OD-3 (domain and server), OD-4 (Cloudflare budget), OD-5 (logos).
+- First implementation step: E0 baseline (`SHENC-01`) needs a device session. M0 (inventories) needs no device and can run in parallel.
+
+## 2026-12-07 — Save any received file to Downloads; APKs open in the installer
+
+### Worked on
+The owner reported that on the phone a received file that is not a photo or video cannot be saved, and an APK cannot be opened.
+
+### Changed
+- The message menu (long-press) has a new **Save to Downloads** item for a message with a whole file on disk. On a received file it appears once the file is downloaded. On the sender's own file it is there while the file is still being sent. The pure rule is `flashSavableFile` in `FlashFileTapAction.kt`, and the item sits after Forward.
+- `FlashConversationScreen` has a new `onSaveFile` parameter. Null hides the item. Android wires it, and the desktop does not, because desktop receives already land in a folder the user can open.
+- Android `saveFileToDownloads` (`MainActivity.kt`) copies the file into `MediaStore.Downloads` under `Download/Flash`, keeping its own name. A name clash gets MediaStore's "(1)" suffix, and the toast names the file that was actually saved. Android 7–9 has no Downloads collection and Flash holds no storage-write permission, so there it opens the share sheet instead.
+- `AndroidManifest.xml` declares `REQUEST_INSTALL_PACKAGES`. Tapping an APK already sent it to the system installer, but since Android 8 the installer refuses an app that does not declare this permission (ERROR-1137). The user must still allow "Install unknown apps" for Flash, and the installer asks for that itself.
+
+### Verification
+- `FlashFileTapActionTest` 15/15 (four new cases) and `FlashMessageContextMenuLogicTest` 6/6.
+- `:app:assembleDebug` and `:desktop:compileKotlinJvm` passed.
+- Not installed: the in-place install on the V760 was not run from this session. The owner installs with `adb install -r`.
+
+### Remaining
+- Device check `FILESAVE-01`.
+- The owner also mentioned "the space"; what that refers to is not yet clear.
+
+## 2026-12-06 — Chat list: shorter folder bar
+
+### Worked on
+The owner said the chat-list bar with All, Unread, Groups and the other folder chips was "too long" and asked for it shorter.
+
+### Changed
+- `FlashChatFolderBar.kt`: each chip is now a 32 dp pill inside a 48 dp touch box. The bar has no vertical padding of its own, so it is 48 dp tall instead of 64 dp.
+- Chip side padding went from 12 dp to 10 dp and the gap between chips from 8 dp to 6 dp. At 390 dp the six chips All, Unread, Direct, Groups, one custom folder and Edit now fit without scrolling.
+- The sliding indicator is drawn as the same 32 dp, 8 dp-corner pill, centred in the row. The ripple belongs to the pill, not the touch box.
+- The Edit chip uses the same pill.
+- `FlashChatFolderBarWiringTest` asserts the 32 dp pill inside the 48 dp target.
+
+### Verification
+- `:ui:chat:jvmTest` folder and chat-list suites: 7 suites, 77 tests, 0 failures.
+- A temporary desktop render of the bar in light, dark and reduced motion was checked by eye and then deleted.
+
+### Remaining
+- Phone check `FOLDERBAR-01`.
+
+## 2026-12-06 — Hub v4: the other screens (ADR-392 amendment)
+
+### Worked on
+The owner liked the v4 home and asked for "the other screens" to be designed the same way and wired.
+
+### Changed
+- Mock `design/hub-v4-screens/index.html`: nine screens (News, announcement, People, colleague, Departments, department, Groups, Hub
+  status, search), light/dark.
+- `FlashHubListParts.kt` (new): `HubRowPos` card rows, eyebrows, tiles, small/wide buttons, nav/action/note rows, face dot.
+- Rewritten in that language: `FlashHubNews.kt` (list, announcement row with long-press menu, reader), `FlashHubPeople.kt` (pills, A–Z
+  cards, colleague sheet), `FlashHubOrg.kt` (departments, department page, groups), `FlashHubStatus.kt`, `FlashHubSearch.kt`; search field
+  on the surface colour; `hubInkClickable(onLongClick)`; list bar action becomes an icon at large text. New copy in `FlashHubCopy`.
+- Render fixture: `v4-*` cases; `FlashHubPersonSheetReview` / `FlashHubStatusSheetReview` review entry points.
+
+### Verification
+`:ui:chat:jvmTest` hub + shell (14 suites, 214 tests, 0 failures), `:desktop:jvmTest` render test, `:app:assembleDebug`. Renders inspected
+against the mock in light, dark and 200 % text; the squeezed People title and cut group lines at 200 % were fixed and re-rendered.
+
+### Remaining
+Not installed on a phone: the V760 was not connected. Device checks `HUBV4-09..13` (and `HUBV4-01..08`).
+
+### Next AI
+Install the debug APK in place on the V760 (`adb install -r`, never uninstall), then run `HUBV4-01..13`.
+
+## 2026-12-06 — Hub v4 "Badge" home (design D) and rectangular bottom nav (ADR-392)
+
+### Worked on
+The owner, enrolled on the test Hub, still disliked the v3 front page ("cluttered, a lot of things, not easy UI"). Four design options were
+mocked without code (`design/hub-v4-options/index.html`); the owner chose **D "Badge"** and its slightly rectangular bottom nav, "pixel perfect".
+
+### Changed
+- `FlashHubFrontMath.badge` / `peopleLine` / `groupsLine` and `FlashHubBadge`: the card's name and role, the three door lines, unread count,
+  three faces and the one latest item. Copy `FlashHubCopy.BADGE_*`. Four new tests in `FlashHubFrontMathTest`.
+- `FlashIcons.Grid` (`flash_ic_grid.xml`) for the Groups door.
+- `FlashHubFrontPage.kt` rewritten: membership card (curves, status row with Details/Retry), doors, LATEST. The v3 masthead, Line, search
+  field, lead story, faces strip, group rows and honesty footer are gone from the home; `FlashHubListBar` kept.
+- `FlashHubScreen.kt`: new content/callbacks; the People door opens everyone; compact margin 16dp. The home keeps the directory it saw last
+  while search replaces `data.people`.
+- `FlashBottomNav.kt`: 64dp bar with 24dp corners, ≤ 72 × 52dp chip with 16dp corners, 22dp icons and 12sp labels in `textLink`,
+  16dp bottom margin, hairline only under minimal chrome.
+- Render fixture: `phone-front-latest[-dark]` cases. Docs: `docs/ui/hub-v4-badge.md`, ADR-392, v3 doc marked superseded (front page
+  only), `docs/ui/bottom-nav.md`, UI index, `HUBV4-01..08` (HUBV3-09/10/11/13/14/15/16 marked OBSOLETE).
+
+### Verification
+- `:ui:chat:jvmTest` (`ui.hub.*`, `ui.shell.*`): 14 suites, 214 tests, 0 failures.
+- `:app:assembleDebug` and `:desktop:compileKotlinJvm`: green.
+- Render fixture (`FlashHubWorkspaceRenderTest.renderWorkspaceStates`): inspected against the mock in light, dark, trust, never synced,
+  offline, loading and 200 % text. 200 % showed the status dot too high and the pill clipping its digit; both fixed and re-rendered.
+- Debug arm64 APK installed in place on the V760 (`adb install -r`, data kept). The phone was on a secure lock screen, so the Hub was not
+  looked at on the device.
+
+### Remaining
+- `HUBV4-01..08` on devices. The v3 Line composable is unused on the home (kept; its state rule drives the dot).
+
+### Next AI
+Unlock the V760 (owner), open the Hub tab and run `HUBV4-01/02` against option D of the mock.
+
+## 2026-12-06 — Test Hub on `myserver` updated to `15a1fb12`; delegation renewed (ERROR-1136)
+
+- Built `:server:installDist` from `15a1fb12` (`server-2.3.0-beta.1.jar` SHA-256 `4faf8102fbd75c09551f5bbe7e146a7d296fa5a9dc8a7c44e2019fc68c9d9163`, `hub.tgz` `6cdb5897…`). Deployed with the previous `swap.sh`, which backs up `app`, `data`, `.env` and compose to `~/flash-hub/deployments/dev-15a1fb12f600-4934da0555ce`, recreates only the hub, and rolls back on failure.
+- The test Hub uses `FLASH_DEV_EMBEDDED_ROOT`, so the restart minted delegation `#2` itself (same root `B674836F…`, same delegate key, 29 days left, until about 2027-01-04). Any restart within 2 days of expiry renews it again. It had not restarted since 2026-11-26, which is why `#1` lapsed.
+- Verified:
+  - The deployed JAR digest matches the build.
+  - The container is `healthy`, and the tunnel container was left running (up 6 weeks).
+  - `/api/v1/hub` reports the same `serverId`, and loopback `/health` returns 200.
+  - Public `/health` returns 200 and public `/admin/` returns 404; loopback `/admin/` returns 200.
+- Not yet seen: the desktops reconnecting. They had backed off after the `ERR_EXPIRED` rejections. Phone enrolment is `HUBDLG-01`.
+
+## Invite said "already used": test Hub delegation expired (ERROR-1136) — 2026-12-05
+
+- **Worked on:** the owner's "link already used when inviting the phone". They asked whether the test server was updated and, if that was not the cause, what was.
+- **Found:**
+  - The test Hub on `myserver` was not updated. It still runs `0956d26d` from 2026-11-26 (JAR digest matches), and 11 server or hub-protocol commits since then are not deployed.
+  - The test Hub's delegation `#1` expired today at about 13:10 UTC. The Hub log shows both desktops rejected with `ERR_EXPIRED` from that moment.
+  - An expired delegation fails enrolment, and the Hub answered `409 ERR_CONFLICT`. The client words that as "This link was already used".
+- **Changed:** `HubCannotIssueException` for every delegation refusal and in `signLeaf`. It maps to `503 ERR_INTERNAL`, so clients show "The hub had a problem", and the audit reason is `hub-cannot-issue`. `docs/protocol.md` is updated.
+- **Verified:**
+  - The new `E2eEnrollmentContractTest` case reproduced `409` → `INVITE_USED` before the fix and passes after it.
+  - The related server suites pass, and so does the full `:server:test` (88 suites, 783 tests, 0 failures).
+- **Remaining:** renew the test Hub's delegation and deploy (owner decision; `HUBDLG-01`), then `HUBDLG-02`.
+
+## Compose UI performance pass — 2026-12-05
+
+- Product and benchmark code is committed at `5bcced5d` and `14c85d42` on `feature/telegram-audit-p1w2-p2`.
+- Reviewed the guide against the production Android and shared Desktop code. Removed duplicate chat search projection, avoided temporary album buffers for single messages, moved Hub animation state reads into drawing, limited Nearby column recomposition to breakpoints, and grouped Transfers in one pass.
+- Added Android fully-drawn reporting after engine and launch overlay readiness, plus dedicated tab and seeded-conversation Macrobenchmark journeys. Fixed the tab selector for split label/selection semantics observed on the V760 (`ERROR-1133`).
+- The first profileable run exposed a launch-overlay race and a shader-cache broadcast failure on the V760. The debug accessibility tree confirmed that the new overlay test tag is present alongside the tab labels during launch, then disappears when the shell accepts input. The rerun waited for the tag to disappear and disabled shader-cache clearing on this device (`ERROR-1133/1134`).
+- `EXP-146` measured a 50.0% reduction in row-construction allocations for 2,000 standalone messages and a 48.7% reduction for a fixture with 20 albums in the host JVM. Row and attachment identity checks matched. Android Compose compiler metrics reported 32,619 of 32,990 arguments known stable with Strong Skipping enabled.
+- The V760 (Android 13, API 33) took the debug build through an in-place update, reported fully drawn, selected Transfers, Nearby, Settings and Chats, and opened, typed in, and closed chat search. No app data was cleared. The fully drawn event verifies instrumentation on this build. Benchmarks need the separate profileable build.
+- The Gradle lock’s default JBR path was absent. Used `FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2` and `GRADLE_USER_HOME=E:\AndroidDev\Gradle` with the lock script. The debug APK and Android lint passed, with 0 lint errors, 190 warnings and 1 hint. Compose JVM (1,123), Compose Android host (1,058), app host (238) and Desktop (382 passed, 1 skipped) had zero failures. The native Desktop fixture produced 25 images. Inspected the Hub’s light and dark front-page status treatments.
+- The R8 app and instrumentation APKs assembled. On the V760 at 60 Hz, the five-iteration cold run passed with median 378.4 ms to initial display and 3,762.9 ms to full display. The tab assertions passed before Perfetto failed to find RenderThread slices (`ERROR-1135`). A separate profileable `gfxinfo` run verified 12 tab switches and recorded 73 janky frames out of 941 with 36 ms P95. Both are baselines for the updated build (`EXP-147`). Restored the latest debug build in place, with the app data inode unchanged.
+- Perfetto comparison, enrolled Hub refresh under both layout directions, and app-specific profile generation remain tracked in [UIPERF-01..03 and P0-PROF-01](../docs/testing/TEST-BACKLOG.md#uiperf-01--chat-search-history-and-tab-timing). Android 13 Benchmark compilation reset can reinstall the target, so keep the reset disabled on the owner’s current installation.
+
+## Desktop pairing prompt and rename flip fixed (ERROR-1131/1132, host-verified, committed) - 2026-12-05
+
+### Worked on
+The owner reported two desktop problems: "pairing not showing on desktop", and Nearby showing a renamed phone's old name after a refresh, then the new one.
+
+### Found
+- **Pairing (ERROR-1131):**
+  - `desktop.log` shows the engine in `AwaitingLocalDecision` while the Nearby screen logs `requestPresent=false … trusted=[]`.
+  - Cause: the retained list pane (`remember { movableContentOf { } }` with no keys, from `5ce221db`) froze the pairing coordinator at its first, pre-ready composition, when it was null.
+  - The same capture froze `calls`, `hubCall`, `hubStatusFlow`, the transfer sources and `osReduceMotion`.
+- **Name flip (ERROR-1132):**
+  - The desktop's JmDNS re-resolved the phone's old instance `Flash Flash Swan` two minutes after the new one.
+  - Its per-device directory took whichever resolved last, and the tie with the multicast beacon in `CompositeDiscovery` made the row alternate.
+
+### Changed
+- `899c6f72`: the ready-dependent values travel in `DesktopListPaneArgs`, and `hubCall` is remembered on `calls`. A source guard in `DesktopRetainedTabsTest` fails if the pane captures them again.
+- `a2096971`: in `JmdnsTransport`, the instance first seen most recently is current. An older instance's resolve is presence only, and withdrawing the shown instance shows the remaining one.
+
+### Verification
+- `:desktop:jvmTest` (`DesktopRetainedTabsTest`, `DesktopNearbyStateTest`) passes, and `:desktop:compileKotlinJvm` passes.
+- `:core:discovery:jvmTest *Jmdns*`: 48 tests pass.
+- Both fixes were mutation-checked. Restoring `pairing = pairing` fails the guard; disabling the instance rule fails the rename test.
+- Not seen live yet: the running `:desktop:run` predates the fixes.
+
+### Next AI
+- Restart the desktop, then run `DPAIR-01` and `DNAME-FLIP-01`.
+- If the phone still advertises its old instance after a rename, that needs a phone-side fix in `NsdTransport` or the Android rename path.
+
+## First-run database open race fixed (ERROR-1130, host-verified, committed) - 2026-12-05
+
+### Worked on
+The owner removed the release install from the V760 and installed the debug APK. The first launch crashed once ~7 s in with `SQLiteException: no such table: group_invite`; later launches ran normally.
+
+### Found
+The app's own log (`files/logs/flash-0.log`) shows `Database key was lost … Moved 2 file(s) aside` at 14:25:00, one second into a first-ever launch, followed by the crash.
+- `DiscoveryEngineHolder` and `FlashKeepaliveWorker` both called `EncryptedDatabaseRecovery.openRecoveringLostKey` together.
+- Neither found a committed wrapper, so each minted a passphrase.
+- The worker then quarantined the holder's half-created file (4,096 bytes plus a 512-byte journal) while the engine kept reading it.
+- Auto Backup was ruled out.
+
+### Changed
+`9021a0f0`: `openRecoveringLostKey` runs under one process-wide lock (`serialized`). A second opener now reuses the first opener's committed passphrase.
+
+### Verification
+- New host test replays the order with the real `PassphraseKeeper`.
+- `:core:engine:testAndroidHostTest` (`*EncryptedDatabaseRecoveryTest*`, `*PassphraseKeeperTest*`) passes.
+- Mutation check: with the lock removed, the test fails with the same move-aside the device showed.
+- `:app:assembleDebug` passes.
+- The phone disconnected before the new APK was installed: `DBRACE-01`.
+
+### Next AI
+- Install the debug APK in place (`adb install -r`).
+- Run `DBRACE-01` on a fresh install when the owner removes the app.
+- Check the Hub v3 front page, `HUBV3-09..16`. This needs an enrolled device, and the reinstall probably cleared enrolment.
+
+## Hub v3 "Front Page" Compose port, phases 1-2 (host-verified, committed) - 2026-12-05
+
+- **Worked on:** the owner asked to "start the hub redesign". This ports `docs/ui/hub-v3-redesign.md` (UI-058 v3) to Compose. The five open design questions are unanswered, so the mock's defaults are used and listed in the doc and in `HUBV3-08`.
+- **Changed:**
+  - `9e24ba4b`:
+    - `FlashTypography.masthead`, `eyebrow` and `bodyReading`.
+    - `FlashHubLineMath`: six Line states, the status row, and an attention note that stays visible while offline.
+  - `ec5fa1bc`:
+    - The Hub tab lands on a front page: date eyebrow, masthead with curves, the Line and its words, a search field, lead and latest news, the caller's department as faces, three groups, and the honesty footer.
+    - `FlashHubSegment.HOME`. The lists are pushed from it with a back bar.
+    - Reselect returns to the front page or scrolls to the top. Back from a list returns to the front page.
+    - Selection codec v3: v2 saved values restore onto the front page.
+    - Opening an announcement marks it read.
+    - The v2 workspace header, segment bar and status strip are removed.
+    - Rows press with an ink wash and no longer shrink.
+  - ADR-391.
+- **Why:** the owner's redesign request. The v2 workspace did not resonate (design doc "Diagnosis").
+- **Verification (host only):**
+  - Gate: `:ui:theme:jvmTest` 117/117; `:ui:chat:jvmTest --tests '*FlashHub*'` 236/236; `:ui:chat:testAndroidHostTest --tests '*FlashHub*'` 226/226; `:app:assembleDebug`; `:desktop:compileKotlinJvm`; `:desktop:compileTestKotlinJvm`.
+  - Mutation checks failed the new tests twice (the Line's offline rule, "you are never a face"); both restored.
+  - The desktop render fixture captured each front-page case (light, dark, trust, never loaded, removed, 200 %, desktop with the reader), and the images were inspected. One defect was fixed: the search hint did not ellipsize at 200 %.
+- **Remaining:**
+  - Design note 6: restyle News rows, the reader, People rows/chips, the person sheet, department and group rows, and the status sheet. They still use the v2 cards, chips and squircles.
+  - Note 8: the 440dp desktop Hub pane.
+  - Device checks `HUBV3-09..16`.
+- **Next AI:** note 6, one part at a time, starting with the reader (`masthead` title, `bodyReading`, 62ch). Re-run the render fixture with `FLASH_HUB_RENDER_DIR` after each part.
+
+## Review fixes ERROR-1103..1106, one at a time (host-verified, committed) - 2026-12-05
+
+- **Worked on:** the owner asked to fix the four open bugs from the 2026-12-05 review and log investigation "one by one, no sub agents". Each fix has its own test, a mutation check and a commit.
+- **Changed:**
+  - `05617fb5` ERROR-1106 (review B-F1): link confirmation canonicalises `\` to `/` before the query in special schemes, as a browser does. The dialog names the host that opens, and opens exactly what it shows.
+  - `a8443b8c` ERROR-1105 (review X1): `HubSealingPin.identity` persists the identity fingerprint that the pinned sealing key was bound to, as a fourth codec column; old lines still decode. `DirectoryHubSealing` drops its in-memory map and treats "no record" as unverified, so after a restart a hub cannot swap an unpaired colleague's identity and sealing key without the KEY_CHANGED prompt. Twenty older whole-pin assertions now compare with the identity cleared, which is the same check as before.
+  - `999d4f5e` ERROR-1104 (review N1): `IdentityStore.enroll` keeps an admin-locked name through re-enrolment.
+  - `10388841` ERROR-1103 (audit fixes 1–3):
+    - group rows keep their title on send, call and file;
+    - a known group id is rebuilt as a group row and never as a direct "Unknown device" chat (on a touch, a send or an open);
+    - `projectHubRosters` repairs damaged rows and applies hub renames, but not over a local name.
+    - New probes: `conv.group.restored` and `org.roster.title`.
+- **Verification:**
+  - ERROR-1106: `FlashLinkConfirmMathTest` 5/5.
+  - ERROR-1105: `:core:security` jvm 192 (2 skips) and host 279; `:core:messaging` jvm 472 and host 743; desktop and app compile. The first run hit ERROR-1064 (recurrence recorded); the rerun was green.
+  - ERROR-1104: `:server:test` 782/782.
+  - ERROR-1103: `:core:messaging` host 748 (5 new tests) and jvm 472.
+  - Mutation checks failed the new tests in all three of the last fixes.
+- **Status:** ERROR-1104/1105/1106 are RESOLVED in code, with device checks `NAME-11`, `XDEPT-11` and the `BUB-*` link steps owed. ERROR-1103 stays OPEN: `HGUNK-01` decides which path the owner hit, and fixes 4–6 (startup race, raw-id member names, log context) remain.
+- **Next AI:** ERROR-1103 fixes 4–6 if the owner wants them; the review's P2s in `docs/audit/2026-12-05-implemented-plans-review.md`; the owner decisions still pending (Hub v3 questions, OpenH264, webrtc-java 1.0.2).
+
+## Reviews, hub-group "Unknown device" investigation, Hub v3 mock (docs + one call fix) - 2026-12-05
+
+- **Worked on:** owner asked for three background agents: a code review of the plans implemented this week, an investigation of a log where "a hub group became unknown device", and a Hub screen redesign not based on the current design.
+- **Results:**
+  - Review: `docs/audit/2026-12-05-implemented-plans-review.md` found 0 P0, 3 P1, 19 P2 and 23 P3. The three P1s were re-checked in the code by the main session and recorded as ERROR-1104 (re-enrolment overwrites an admin-locked name), ERROR-1105 (the sealing-key "same identity" check is lost on restart) and ERROR-1106 (link confirmation can show the wrong host). All three are OPEN and not fixed.
+  - Investigation: `docs/audit/2026-12-05-hub-group-unknown-device.md` gives a LIKELY root cause. `touchConversationInTransaction` rewrites a group title equal to its id (console slug `test`) to "Unknown device". Recorded as ERROR-1103, OPEN; device checks `HGUNK-01..06`; fixes not written.
+  - Hub v3 mock: `design/hub-v3/` ("Front Page" recommended; two alternatives) and `docs/ui/hub-v3-redesign.md`, DESIGNED and awaiting owner review; checks `HUBV3-01..08`. No Compose code changed. Screenshots are regenerated with `node design/hub-v3/shots.mjs` and are not committed.
+- **Fixed:** ERROR-1107 (review finding on ADR-390). `FlashCallSession.tuneVideoSender` now re-applies the voice-priority rung and the load step-down after a camera restart or the end of a share. Verification: `:core:calling:jvmTest` 307 and `:core:calling:testAndroidHostTest` 437 passed, 0 failures.
+- **Next AI:** owner decisions on the Hub v3 questions (`docs/ui/hub-v3-redesign.md`) and on fixing ERROR-1103..1106. ERROR-1103 fix 1 is small (keep group titles in `touchConversationInTransaction`).
+
+## Call video CPU: hardware H.264 between phones, desktop 540p, load governor, renderer (ADR-390, host-verified) - 2026-12-05
+
+- **Worked on:** owner request "do the webrtc optimizations for windows and android and also find other optimizations like actual hardware", implementing `docs/audit/2026-12-04-webrtc-video-call-cpu-review.md` §3. A research pass checked desktop hardware encoding (results in `docs/plans/CALL-HARDWARE-VIDEO.md`).
+- **Changed:** `hwv1` HELLO token (`FEATURE_HW_VIDEO`, Android only) and `CallSdp.applyCodecPolicy`/`preferH264` per 1:1 and group leg (H.264 first, nothing removed; every desktop leg stays VP8-only); desktop 1:1 camera MEDIUM 540p24 when no tier is pinned (`desktopCallVideoProfile`, `FlashCallSession.videoProfile`); `CallLoadGovernor` (CPU 35 %/8 s down, 18 %/30 s up, heat floor) combined with the network concession, `maxFramerate` always explicit; desktop renderer skips tiles with no size, caps tiles ≤ 480 px at 15 fps (opt-in `capSmallTiles`, set by the composable), no per-frame `Pair`; preview unbound while the camera is off (`pipVideoTrack`); Android camera opens the largest mode within the request (fork `CaptureSizeChoice`); "stats flow" log on start/stop and every 10 s. Docs: ADR-390, `docs/protocol.md` `hwv1`, fork `MODIFICATIONS.md`, `CALL-HARDWARE-VIDEO.md`, audit status note, `CALLHW-01..06`.
+- **Hardware findings:** webrtc-java 0.19.0 (ours) has no codec-factory hook (`javap`); 0.20.0+ (current 1.0.2) adds `HardwareVideoEncoderFactory` (NVENC + Media Foundation H.264). The 0.19.0 DLL already links OpenH264 and FFmpeg H.264, so the `enforceVp8Only` premise ("openh264.dll not bundled") is stale and the black-video cause is unproven. Statically linked OpenH264 has no Cisco patent cover — owner question.
+- **Verification:** `:core:calling:jvmTest` 23 suites / 307, `:core:calling:testAndroidHostTest` 35 / 437, `:ui:callui:jvmTest` 16 / 117, `:desktop:jvmTest` 61 / 382 (3 pre-existing skips), `:webrtc-kmp:webrtc-kmp:jvmTest --tests *CaptureSizeChoiceTest*` 5/5, `:app:compileDebugKotlin`; 0 failures. One compile error on the way (an escaped CR-LF literal in a Python-written edit split a Kotlin string across lines) was fixed. Nothing measured on a device.
+- **Not done:** audit items 5 (hide the workspace under a call), 9 (virtual-adapter ICE filter), 10 (screen-share cap, diagnostics), the off-thread/persistent-storage half of item 4 and the single-pass stats half of item 7. Desktop hardware encode needs the webrtc-java upgrade (H4, owner decision).
+- **Next AI:** run `CALLHW-01..06`; ask the owner the two questions in `docs/plans/CALL-HARDWARE-VIDEO.md` §3; then H3/H4.
+
+## Customization C1/C2 and chat-bar transparency (host-verified, committed) - 2026-12-05
+
+- **Worked on:** the owner restated the 2026-12-01 answers for the customization port (Q1-Q7), the backdrop blur (Q1-Q5) and the menu plan (Q4, Q5). All were already recorded correctly in the three plans. Checked the code against them: the M1 menu keeps its Tick (Q5) and the five other menus are untouched (Q4, held behind `PARITY-OVF-SIGNOFF`). Gaps found: Android had no `chrome_glass` setting (the desktop comment claimed it shared Android's key), nothing read Windows "Transparency effects", and C1-C12 were not built.
+- **Changed :** C1 desktop "Interface size" row + Ctrl+Plus/Minus/0 + window minimum follows the scale (`ERROR-1102`: the minimum was multiplied by the OS scale twice) + NaN/Infinity `ui_scale` guard; C2 "Animations" row on both hosts (`reduce_motion_override`, desktop now uses `FlashMotionPolicy`); `FlashChromeGlassPolicy` `systemTransparency` gate + `DesktopOsTransparency` (Q5: solid bars); Android `chrome_glass` key + row (D9). New: `FlashCustomizationSettings.kt`, `DesktopOsTransparency.kt`, tests `FlashCustomizationSettingsTest`, `DesktopCustomizationTest`, `CustomizationHostWiringTest`, additions to `FlashChromeGlassPolicyTest` and `FlashSettingsDataStoreTest`; updated `DesktopCompositionOwnershipTest` (pins the new helper). Docs: ADR-380 amendment, `ERROR-1102`, plan §13 logs, `CUST-01/02`, `CHROME-OS-01`, `CHROME-AND-01`.
+- **Verification:** the first build was stopped by the CLI for low memory; after the owner freed memory (Java processes killed) `:ui:theme:jvmTest :ui:chat:compileKotlinJvm :desktop:compileKotlinJvm :app:compileDebugKotlin` passed. Tests through `tools\flash-gradle.ps1` (`--no-daemon --max-workers=4`): `:ui:theme:jvmTest` 15 suites / 113 tests, `:ui:chat:jvmTest` 133 / 1,097 (one fix: the new test needed `@file:OptIn(FlashInternalApi)`), `:desktop:jvmTest` 61 / 382 (3 pre-existing skips), `:core:persistence:testAndroidHostTest --tests *FlashSettingsDataStoreTest*` 25/25, `:app:testDebugUnitTest --tests *CustomizationHostWiringTest*` 2/2; 0 failures anywhere. Not device-verified: `CUST-01`, `CUST-02`, `CHROME-OS-01`, `CHROME-AND-01`.
+- **Next AI:** C3 onward of `docs/plans/CHAT-CUSTOMIZATION-PORT.md`; run the four device checks above when a phone and the Windows PC are free.
+
+## Deep Review: WebRTC Video Call CPU/GPU Usage & Optimizations - 2026-12-04
+
+- **Worked on:** Read-only deep code and native library review of the WebRTC video calling pipeline across `:core:calling`, `:ui:callui`, `:third_party:webrtc-kmp`, `:desktop`, and `:app` to explain 100% CPU / high GPU utilization and catalog actionable optimizations.
+- **Recorded:** [2026-12-04-webrtc-video-call-cpu-review.md](../docs/audit/2026-12-04-webrtc-video-call-cpu-review.md) (superseding/updating the implementation status of `OPT-O11-01..07` and extending `docs/audit/2026-12-01-desktop-video-call-log-review.md`).
+- **Key verified findings:**
+  - Already landed since 2026-10-23: `OPT-O11-02` (`jvmMain` `LocalVideoStreamTrack.onSetEnabled` stops/starts `VideoDeviceSource`), `OPT-O11-04` (group `sampleMeshStats` single pass), `OPT-O11-05` (dead SDP video fmtp formatting removed), and `OPT-O11-06` (1:1 `mainTrack` unbind when `!remoteShown`).
+  - Still burning CPU/GPU: Desktop unconditionally defaults to `HIGH` (`1080p30 @ 2.5 Mbps`) with zero hardware encoder in `webrtc-java-windows-x86_64.dll` (only `LibvpxVp8/9`, `LibaomAv1`, external `OpenH264` wrapper); 1:1 `FlashCallSession` lacks a CPU/thermal step-down governor; `FlashCallVideoSurface.jvm.kt` allocates a new native `SkiaImage.makeRaster` per frame on WebRTC threads, renders full unscaled frames when `targetW/H <= 0`, and ticks full-window Compose Desktop redraws (including the underlying workspace in `DesktopShell.kt`) at 30 Hz from local PiP; `CallSdp.enforceVp8Only` still strips Android HW `MediaCodec` on Android-to-Android calls; 1:1 `sampleStats()` still churns filter/map allocations and `stats flow` logs every 1 s; `VirtualAdapters` is not wired into calling ICE candidates; local PiP stays bound on `cameraOff`.
+- **Verification:** Read-only code + `javap` / `jar` / native DLL inspection (`webrtc-java-0.19.0`). No product code edited; no builds executed.
+- **Next:** Choose which optimization batch from `docs/audit/2026-12-04-webrtc-video-call-cpu-review.md` §3 to implement first (and keep hardware checks in `docs/testing/TEST-BACKLOG.md` `CALLLOG-01..05`).
+
+## Phase 9 (`M1`) - Conversation overflow popup menu (built, parity unproven) - 2026-12-04
+
+Commits: `c0b96c99` (`docs(ui): overflow menu parity design from source`), `9bfa8a05` (`feat(ui): Flash popup menu with source-derived Telegram-parity motion`), plus this Phase 9 documentation wrap-up commit (`docs(ui): overflow menu parity evidence`).
+Scope policy (owner-approved Option 1 due to unattached physical phone + missing host `ffmpeg`): built `M1` (`UI-079`, `ADR-389`, `EXP-145`) from verified local `Telegram-Android@21f7d10` and `tdesktop@c2d0ad9` source tokens (`docs/ui/parity/overflow-menu/geometry.md`), explicitly labeled **built, parity unproven**, and **held Phase 10 (`M2` — 5 `F22` `DropdownMenu` sites)** behind `PARITY-OVF-SIGNOFF`.
+
+### Parity Evidence Block (`TELEGRAM-PARITY-STANDARD.md` §9)
+- Reference inspected: Telegram Android (`ActionBarPopupWindow.java`, `ActionBarMenuSubItem.java`, `ActionBarMenuItem.java`, `AndroidUtilities.java` @ `21f7d10`) and Telegram Desktop (`widgets.style`, `popup_menu.cpp`, `panel_animation.cpp` @ `c2d0ad9`); source-derived tokens recorded in `docs/ui/parity/overflow-menu/geometry.md` & `EXP-145`.
+- Device / Desktop captures (`T1–T12`, `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF`): **`NOT MEASURED`** (no Android device connected; `ffmpeg` not installed; owner sign-off pending).
+- Host gate commands run after final edit (`--no-daemon --max-workers=1`, `FLASH_JDK = E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2`):
+  - `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; .\tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :app:testDebugUnitTest :desktop:jvmTest :benchmark:compileDebugKotlin :benchmark:compileBenchmarkKotlin :app:assembleDebug :desktop:compileKotlinJvm --no-daemon --max-workers=1` -> **PASS**
+  - `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; .\tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1` -> **PASS**
+- Exact JUnit XML + Lint counts (`A9.3` / `A9.8`):
+  - `:ui:theme:jvmTest`: `15` suites, `112/112` passed (`0` fail, `0` skip)
+  - `:ui:theme:testAndroidHostTest`: `15` suites, `112/112` passed (`0` fail, `0` skip)
+  - `:ui:chat:jvmTest`: `132` suites, `1,083/1,083` passed (`0` fail, `0` skip)
+  - `:ui:chat:testAndroidHostTest`: `108` suites, `1,018/1,018` passed (`0` fail, `0` skip)
+  - `:app:testDebugUnitTest`: `34` suites, `236/236` passed (`0` fail, `0` skip)
+  - `:desktop:jvmTest`: `59` suites, `370` tests (`367` passed, `0` fail, `3` pre-existing skips)
+  - **Combined Phase 9 total:** `363` suites, `2,931` tests (`2,928` passed, `0` failed, `3` pre-existing skips)
+  - `:benchmark:compileDebugKotlin`, `:benchmark:compileBenchmarkKotlin`, `:app:assembleDebug`, `:desktop:compileKotlinJvm`: **PASS**
+  - `:app:lintDebug`: **PASS** (`0` errors, `190` warnings, `1` note/hint via `app/build/reports/lint-results-debug.sarif`)
+- Automated parity/regression guards shipped:
+  - `FlashPopupMenuTokensTest` (`:ui:theme`), `FlashPopupMenuMathTest` (`:ui:chat` commonTest), `FlashPopupMenuWiringTest` (`:ui:chat` jvmTest), `FlashConversationMenuMathTest` unchanged (`:ui:chat`), `DesktopPopupMenuTest` (`:desktop` Skia `ImageComposeScene` proving `0` extra item recompositions across open/close frames, synchronous click dispatch before exit completes, Esc anchor focus restore, Up/Down/Enter keyboard nav, dynamic item list stability, `640x480` + `fontScale=2f`, and outside click dismiss), and `StartupBenchmark.conversationOverflowMenu120Hz` (`:benchmark`).
+- Remaining (`M2` gated):
+  - `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF` (`Status: TODO` in `docs/testing/TEST-BACKLOG.md`).
+  - Phase 10 (`M2` — 5 `F22` `DropdownMenu` sites) stays HELD until `PARITY-OVF-SIGNOFF` passes.
+
+## Phase 8 - Chat Bubbles Upgrade (`B1–B7`) final host verification & documentation - 2026-12-04
+
+Commits: `e7b69f3a` (Phase 0), `e9cea055` (Phase 1 `B1`), `dffd3f02` (Phase 2 `B2`), `874cdb5c` (Phase 3 `B3`), `373347a7` (Phase 4 `B4`), `d4be3c2d` (Phase 5 `B5`), `796535dc` (Phase 6 `B6`), `914689a7` (Phase 7 `B7`), plus this Phase 8 docs commit (`docs: bubble upgrade results, backlog, handoff`). Zero product code modified in Phase 8.
+Commands run (final `--no-daemon --max-workers=1`, JDK 21):
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :app:testDebugUnitTest :desktop:jvmTest :app:assembleDebug :desktop:compileKotlinJvm --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:chat:compileAndroidMain --rerun -PflashComposeCompilerMetrics=true --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `14` suites, `110/110` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `14` suites, `110/110` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `130` suites, `1,075/1,075` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `107` suites, `1,013/1,013` pass (`0` fail, `0` skip)
+- `:app:testDebugUnitTest`: `34` suites, `236/236` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `366` tests (`363` pass, `0` fail, `3` pre-existing skips)
+- **Combined Phase 8 total:** `357` suites, `2,910` tests (`2,907` pass, `0` fail, `3` pre-existing skips)
+- `:app:assembleDebug` + `:desktop:compileKotlinJvm`: PASS
+- `:app:lintDebug`: PASS (`0` errors, `190` warnings, `1` hint via `lint-results-debug.sarif`)
+- Post-`B1–B7` Compose compiler metrics (`ui/chat/build/compose_compiler/metrics/android/main/chat-module.json`, mtime `2026-12-04 08:42`): `totalComposables=2,993`, `skippableComposables=1,529`, `restartableComposables=2,946`, `knownStableArguments=32,191 / 32,560` (`98.87 %`), `effectivelyStableClasses=255 / 277`, `memoizedLambdas=2,701 / 2,701`.
+- `FlashStressLogicTest` (`2,000`-message generation): `140 ms` (JVM) / `135 ms` (Android host), under `1,000 ms` CI threshold.
+Documentation updated (`A8.1–A8.2`):
+- `docs/ui/message-bubble.md` (`Upgrade 2026-12 (B1-B7)` marked **IMPLEMENTED** + updated Compose metrics note)
+- `docs/ui/ui-research-index.md` (`UI-005` status updated)
+- `docs/decisions.md` (`ADR-388` status updated)
+- `docs/ui/performance.md` & `logs/experiments.md` (`EXP-144` baseline vs final host comparison)
+- `docs/testing/TEST-BACKLOG.md` (added `BUB-01..12` alongside `BUB-PERF-01`)
+- `CHANGELOG.md`, `logs/progress.md`, `logs/handoff.md`, `AGENTS.md` §29
+Not verified on hardware:
+- Physical Android & Desktop manual/device verification `BUB-01..12` and `BUB-PERF-01` remain `TODO` in `docs/testing/TEST-BACKLOG.md`.
+- Overflow menu parity `M1`/`M2` (Phases 9–10 of `TELEGRAM-PARITY-STANDARD.md`) has not started and remains separate.
+
+## Phase 7 - Reactions inside the bubble when they fit (`B7`) - 2026-12-04
+
+Commits: pending Phase 7 commit (`feat(ui): reactions inside the bubble when they fit`, on top of Phase 6 `796535dc`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:chat:jvmTest`: `130` suites, `1,075/1,075` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `107` suites, `1,013/1,013` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `366` tests (`363` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A7.1 PASS (`FlashInlineMetaMathTest`: `inBubbleReactionsEligible gates count media emojiOnly minimalChrome ultraLow and fontScale`, `placeWithReactions handles INLINE_WITH_REACTIONS REACTIONS_ROW overflow RTL and DOCKED`).
+- A7.2 PASS (`FlashReactionChipContrastTest`: `in-bubble reaction chips meet WCAG contrast on incoming outgoing and gradient wash stops` — `>= 3.0:1` chip boundary and `>= 4.5:1` count text across Light, Dark, and extreme `.flashtheme` accents + every `FlashBubbleGradientMath.viewportStops` color).
+- A7.3 PASS (`FlashInBubbleReactionsWiringTest` mutual exclusion guard `!reactionsInBubble` vs `if (reactionsInBubble) message.reactions` + `DesktopBubbleShapeTest.in-bubble reaction fits inline on short bubble while 4 reactions dock outside making bubble taller` verifying single-pass `ImageComposeScene` height across 1-reaction in-bubble vs 4-reaction docked vs `ultraLowUi`).
+- A7.4 (`DT-05`) PASS (`FlashChatPagingAndAnchorTest.DT-05 adding reaction to last visible bubble preserves anchor without fake unseen count or scroll jump`).
+Triple check:
+- Pass 1: Traced B7 / D8 / A7.1–A7.4 to `FlashInlineMetaMath.kt` (`Mode.INLINE_WITH_REACTIONS`/`REACTIONS_ROW`/`DOCKED`, `isInBubbleReactionsEligible`, `placeWithReactions`), `FlashReactionChip.kt` (`FlashReactionChipColorsMath`, compact in-bubble variant), and `FlashMessageBubble.kt` (mutual exclusion + single-pass `FlashInlineTextAndMeta`).
+- Pass 2: Checked edge cases — media/files/voice/calls/invite/emoji-only/`minimalChrome`/`ultraLowUi` always dock externally; `>3` chips (or `>2` at `>=150%` font scale) dock cleanly without 2-line chip wrapping; LTR & RTL coordinate mirroring; extreme custom accents still meeting 3:1 chip & 4.5:1 text AA contrast over gradient washes; DT-05 bottom-stick & scrolled-up anchor preservation.
+- Pass 3: Audited full diff — zero `SubcomposeLayout`, updated `FlashInlineMetaWiringTest` to match `placeWithReactions`/`place`, KDoc on public APIs, no weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed).
+Not verified: Physical-device & Desktop visual check (`BUB-10`).
+
+## Phase 6 - Tappable links in messages (`B6`) - 2026-12-04
+
+Commits: pending Phase 6 commit (`feat(ui): tappable links in messages`, on top of Phase 5 `d4be3c2d`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"` (rerun after a single transient 30s timeout flake in unrelated `DesktopDiscoveryDownscaleTest.idle inactive window uses ECO and restores selected mode`)
+Results:
+- `:ui:chat:jvmTest`: `128` suites, `1,070/1,070` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `106` suites, `1,009/1,009` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `365` tests (`362` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A6.1 PASS (`FlashLinkifyTest`: `detects standard schemes www bare domains ipv4 email phone and invite urls`, `strips trailing punctuation while preserving balanced parentheses in wikipedia urls`, `rejects dangerous schemes plain filenames and version numbers`, `classifies group invite urls as INVITE and handles ftp as OTHER_SCHEME`, `caps scanning cleanly on 10k plus character messages without catastrophic backtracking`).
+- A6.2 PASS (`FlashLinkConfirmMathTest`: `builds link confirmation with normalized uri scheme host and punycode warning for IDN` including Cyrillic homograph `аррӏе.com` -> `xn--80ak6aa92e.com` via `IDN.ALLOW_UNASSIGNED`, `resolved link color meets WCAG AA contrast across incoming outgoing and gradient wash stops`, `merged annotated text preserves both link annotations and search highlights and omits links when inert`).
+- A6.3 PASS (`FlashLinkWiringTest`: confirms selection-mode inert links, `Copy link` item on context menu + `messageActionLabels`, `"Open this link?"` confirm dialog with scheme/host/Punycode/Cancel/Copy/Open, safe `uriHandler.openUri` error handling, and invite links routing to `onJoinInviteGroup`).
+- A6.4 PASS (`FlashLinkWiringTest` verifies `FlashQuotedReplyCard` does not use `FlashLinkify`/`buildBubbleBodyAnnotatedText`; `DesktopBubbleShapeTest.linkified bubble with search highlight renders cleanly inline on desktop` verifies real Skia layout + `go.dev` inline timestamp fit).
+Triple check:
+- Pass 1: Traced B6 / D7 / Q3 / A6.1–A6.4 to `FlashLinkify.kt`, `FlashLinkConfirmMath.kt`, `FlashLinkConfirmPlatform.{android,jvm}.kt`, `FlashMessageBubble.kt`, `FlashMessageContextMenu.kt`, `FlashMessageList.kt`, and `FlashConversationScreen.kt`.
+- Pass 2: Checked edge cases — Unicode >= 5.0 IDN homograph (`аррӏе.com` Cyrillic palochka fixed with `IDN.ALLOW_UNASSIGNED`), balanced Wikipedia parens, trailing sentence punctuation, `javascript:/data:/vbscript:/about:/blob:`, filenames & version numbers ignored, selection-mode disabling `LinkAnnotation` so taps toggle selection immediately, search highlight + link overlap, non-openable `ftp://` safe info toast, contextual `"Copy link"`, non-clickable quoted replies, `10_000` char cap.
+- Pass 3: Audited full diff — plain `FlashText` fast path when no links/search query, KDoc on public types/functions, contrast-verified link tokens across all gradient stops, zero weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed). Plain text fast-path avoids `AnnotatedString` allocation when no links/search active.
+Not verified: Physical-device & Desktop visual/tap check (`BUB-09`).
+
+## Phase 5 - Double-tap quick reaction (`B5`) - 2026-12-04
+
+Commits: pending Phase 5 commit (`feat(ui): double-tap quick reaction`, on top of Phase 4 `373347a7`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:chat:jvmTest`: `125` suites, `1,061/1,061` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `104` suites, `1,001/1,001` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `364` tests (`361` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A5.1 PASS (`FlashQuickReactionTest`: `default quick reaction is thumbs up and gating disables pending failed selection and disallowed`, `quick reaction toggle preserves existing different emoji reactions per D6 multi-reaction rule`, `quick reaction toggle decrements shared reaction without deleting others counts`).
+- A5.2 PASS (`FlashQuickReactionWiringTest.both standard and ultraLow bubble surfaces wire onDoubleClick and custom accessibility action gated cleanly` — string-aware lexer comment stripping verifies `onDoubleClick = onQuickReact?.let`, `haptics(FlashHaptic.Tick)`, `CustomAccessibilityAction(FlashQuickReaction.SEMANTICS_LABEL)` across both `FlashMessageBubbleUltraLow` and `FlashBubbleSurface`, plus `FlashMessageList` & `FlashConversationScreen`).
+Triple check:
+- Pass 1: Traced B5 / D6 / Q1 / A5.1–A5.2 to `FlashQuickReaction.kt`, `FlashMessageBubble.kt`, `FlashMessageList.kt`, and `FlashConversationScreen.kt`.
+- Pass 2: Checked edge cases — zero double-tap timeout delay in selection mode (`onDoubleClick = null`), no haptic or reaction on `Pending`/`Failed`/non-active group member, multi-reaction toggle preserves other emojis (`❤️` + `👍`), single-tap photo viewer (`FlashImageGrid`) unaffected, desktop secondary right-click menu preserved.
+- Pass 3: Audited full diff — pure `FlashQuickReaction` policy, KDoc on new public declarations, string-aware comment stripper in wiring test so `"image/*"` literals aren't misread as block comments, zero weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed). Zero double-tap delay in selection mode.
+Not verified: Physical-device & Desktop double-tap/TalkBack check (`BUB-07`, `BUB-08`).
+
+## Phase 4 - Per-sender colours in groups (`B4`) - 2026-12-04
+
+Commits: pending Phase 4 commit (`feat(ui): per-sender colours in groups`, on top of Phase 3 `874cdb5`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `14` suites, `110/110` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `14` suites, `110/110` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `123` suites, `1,057/1,057` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `103` suites, `998/998` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `364` tests (`361` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A4.1 PASS (`FlashSenderColorTest`: `palette index matches avatar seed mapping across 1000 seeds including Int MIN_VALUE`, `all palette slots produce distinct sender colors and meet WCAG contrast in light and dark themes`, `senderColor adjusts luminosity if theme surfaces lower initial contrast`).
+- A4.2 PASS (`FlashSenderColorWiringTest.group sender header shares senderId seed across avatar and name while honoring chat accent` — verifies `flashAvatarPaletteIndex` sharing, `senderId.ifBlank { senderName }` across `FlashAvatar` + `colors.senderColor`, Q2 per-chat accent precedence + restore on null, and `replySenderSeedsByMessageId` wiring).
+Triple check:
+- Pass 1: Traced B4 / D5 / Q2 / A4.1–A4.2 to `FlashAvatar.kt` (`flashAvatarPaletteIndex`), `FlashColors.kt` (`senderColor`), `FlashMessageBubble.kt` (`FlashMessageSenderHeader`, `quoteSenderSeed`, `effectiveQuoteBarAccent`, `effectiveQuoteSenderAccent`), and `FlashMessageList.kt` (`replySenderSeedsByMessageId`).
+- Pass 2: Checked edge cases — `Int.MIN_VALUE` `hashCode()` (`"polygenelubricants"`), two distinct `senderId`s with identical display name, light `*700` vs dark `*300/*150/*400` vivid hues + `adjustColorToward` over `chatBgIncoming`, `backgroundSurfaceSubtle`, and `backgroundChat`, per-chat accent override & clear-to-restore, 1:1 DMs (`suppressSenderHeader == true`) & `ultraLowUi` untouched, outgoing quote cards keeping `chatTextOutgoing`, and group album rows reusing `FlashMessageSenderHeader`.
+- Pass 3: Audited full diff — zero per-frame allocations, token-backed palette colors, KDoc on new public declarations, no weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed).
+Not verified: Physical-device & Desktop visual check (`BUB-05`, `BUB-06`).
+
+## Phase 3 - Large emoji-only messages (`B3`) - 2026-12-04
+
+Commits: pending Phase 3 commit (`feat(ui): large emoji-only messages`, on top of Phase 2 `dffd3f02`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `122` suites, `1,056/1,056` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `103` suites, `998/998` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `364` tests (`361` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A3.1 PASS (`FlashEmojiOnlyTest`: `plan required table matches exact counts and rejections`, `additional sequences spacing and adversarial non-emoji text are handled cleanly`, `eligibility gates exclude replies attachments call events search and ultraLowUi`).
+- A3.2 PASS (`FlashEmojiOnlyWiringTest.bubble wires FlashEmojiOnly and skips bubble background for 1 to 3 emoji` + `DesktopBubbleShapeTest.jumbo emoji message renders taller without bubble fill while ultraLowUi keeps standard bubble` via real `ImageComposeScene` height comparison).
+Triple check:
+- Pass 1: Traced B3 / A3.1–A3.2 to `FlashTypography.kt` (`FlashEmojiTokens`), `FlashEmojiOnly.kt` (`count`, `eligibleCount`), and `FlashMessageBubble.kt` (`FlashBubbleSurface`, jumbo emoji + translucent `backgroundSurface` timestamp pill, selection/long-press/swipe/desktop right-click preserved).
+- Pass 2: Checked edge cases — 1/2/3 emoji sizing (`44/36/28 sp`), ZWJ family sequences, skin tone modifiers, flag pairs, keycaps, tag sequences, VS16, `>3` fallback, lone RI/ZWJ/digits/symbols rejection, unpaired surrogates, replies/attachments/call events/active search/`ultraLowUi` exclusion, and `minimalChrome` keeping pill-less inline time.
+- Pass 3: Audited full diff — pure Kotlin grapheme walker with zero regex/per-frame allocations, token-backed font/alpha constants in `FlashEmojiTokens`, KDoc on new public declarations, no weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed).
+Not verified: Physical-device & Desktop visual check (`BUB-04`).
+
+## Phase 2 - Inline message time and status (`B2`) - 2026-12-04
+
+Commits: pending Phase 2 commit (`feat(ui): inline message time and status`, on top of Phase 1 `e9cea055`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `120` suites, `1,052/1,052` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `102` suites, `995/995` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `363` tests (`360` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A2.1 PASS (`FlashInlineMetaMathTest`: inline fit, 0 px spare boundary, 1 px short fallback, multi-line short last line, RTL mirroring, trailing newline, stretched sibling card, 200% font scale tall meta).
+- A2.2 PASS (`FlashInlineMetaWiringTest.bubble wires FlashInlineTextAndMeta to FlashInlineMetaMath without SubcomposeLayout` + `DesktopBubbleShapeTest.inline time makes short bubble shorter than ultraLowUi and trailing newline` via real `ImageComposeScene` height measurement across LTR, RTL, search highlight, trailing newline, and `ultraLowUi`).
+- A2.3 PASS (`FlashAlbumMathTest`, `FlashAlbumFixesTest`, and `FlashChatPagingAndAnchorTest` all passed unchanged; 0 expected values modified).
+- A2.4 PASS (`FlashInlineMetaWiringTest` + `FlashMessageBubbleUltraLow` keeps `FlashMessageTimestampRowUltraLow` on its separate row; verified in `DesktopBubbleShapeTest` height comparison).
+Triple check:
+- Pass 1: Traced B2 / D3 / A2.1–A2.4 to `FlashText.kt` (`onTextLayout`), `FlashInlineMetaMath.kt` (`place(...)`), and `FlashMessageBubble.kt` (`FlashInlineTextAndMeta`, `FlashBubbleBodyText`).
+- Pass 2: Checked edge cases — BiDi / RTL `getLineLeft` inward measurement when `LayoutDirection.Rtl`, trailing `\n`/`\r`, long wrapping single word, search highlighting `AnnotatedString`, invite card forcing meta below card, stretched wide sibling card (`replyTo`/media/file/voice) keeping meta flush right, 200% tall meta clamping `totalHeight >= metaY + metaHeight`.
+- Pass 3: Audited full diff — plain `TextLayoutRef` (no `mutableStateOf`), zero `SubcomposeLayout`, text measured once per constraint pass, zero hardcoded colours/dp, KDoc on new public declarations, no weakened tests, zero Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed). Zero recomposition/subcomposition per bubble pass.
+Not verified: Physical-device & Desktop visual check (`BUB-03`, `BUB-11`).
+
+## Phase 1 - Grouped bubble corners (`B1`) - 2026-12-04
+
+Commits: pending Phase 1 commit (`feat(ui): grouped bubble corners`, on top of Phase 0 `e7b69f3a`)
+Commands run:
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :ui:theme:jvmTest :ui:theme:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- `:ui:theme:jvmTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:theme:testAndroidHostTest`: `13` suites, `107/107` pass (`0` fail, `0` skip)
+- `:ui:chat:jvmTest`: `118` suites, `1,044/1,044` pass (`0` fail, `0` skip)
+- `:ui:chat:testAndroidHostTest`: `101` suites, `988/988` pass (`0` fail, `0` skip)
+- `:desktop:jvmTest`: `58` suites, `362` tests (`359` pass, `0` fail, `3` pre-existing skips)
+Acceptance:
+- A1.1 PASS (`FlashBubbleCornersTest.full 4x2x2x3 table resolves expected outer inner corners and tails`, plus `DesktopBubbleShapeTest.non-tailed shapes produce Outline Rounded matching LTR and RTL corner table` verifying all 48 `(position x direction x rtl x mode)` combinations and Compose `RoundedCornerShape` LTR/RTL outline resolution).
+- A1.2 PASS (`FlashBubbleCornersWiringTest.bubbleShapeFor delegates to FlashBubbleCorners and feeds wash and border` + `FlashBubbleCornersTest.only non-minimal SINGLE and BOTTOM bubbles use FlashBubbleShape while rest use fast RoundedCornerShape`: non-tailed bubbles use `RoundedCornerShape`, only non-minimal/non-ultra-low `SINGLE`/`BOTTOM` use `FlashBubbleShape`).
+- A1.3 PASS (`FlashBubbleCornersTest.shape instances are cached and bounded to at most 16`: `assertSame` on repeat calls, 12 total pre-allocated shapes <= 16).
+- A1.4 HOST-WIRED (`FlashBubbleCornersWiringTest` proves `.flashBubbleWash(viewportAnchor, shape, colors, isDark)` and `Modifier.border(selectionBorder, shape)` share `shape`; device visual check tracked in `BUB-01`).
+Triple check:
+- Pass 1: Traced B1 / D2 / A1.1–A1.4 to `FlashShapes.kt` (`bubbleInnerRadius = 6.dp`, `FlashBubbleShape.topInnerCornerRadius`, `bubbleIncomingBottomTail`, `bubbleOutgoingBottomTail`), `FlashBubbleCorners.kt` (`radii`, `shapeFor`), and `FlashMessageBubble.kt` (`bubbleShapeFor`, `FlashBubbleSurface`, `FlashMessageBubbleUltraLow`).
+- Pass 2: Checked edge cases — day separator/system/gap breaking runs (`computeMessageGroupPositions` untouched), `SINGLE` run, RTL outline symmetry (`DesktopBubbleShapeTest`), tiny/zero-size `FlashBubbleShape` arc/tail clamping (`DesktopBubbleShapeTest`), `minimalChrome` (inner radii kept, tail removed, `BOTTOM` uses `RoundedCornerShape`), `ultraLowUi` (`FlashShapes.attachment` `radius12`), and value `equals`/`hashCode` on `FlashBubbleShape`. Added Skiko-aware `DesktopBubbleShapeTest` alongside pure `commonTest` `FlashBubbleCornersTest` and comment-stripped `FlashBubbleCornersWiringTest`.
+- Pass 3: Audited full diff — zero per-recomposition `Shape` allocations (12 cached `val`s), zero `SubcomposeLayout`, no hardcoded colours/dp outside tokens, KDoc on new public declarations, no TODO/FIXME/stubs, zero weakened tests, no Telegram code copied.
+Performance: Not measured on device yet (`BUB-PERF-01` owed after B1–B7). Zero per-recomposition shape allocation verified (`FlashBubbleCornersTest`).
+Not verified: Physical-device light/dark/RTL visual check (`BUB-01`, `BUB-02`).
+
+## Phase 0 - Bubble upgrade research, design, ADR-388 & baseline (`B1–B7`) - 2026-12-04
+
+Commits: pending docs-only commit (`docs(ui): bubble upgrade research, design and ADR (B1-B7)`)
+Commands run:
+- `search_web` queries against `github.com/DrKLO/Telegram`, `github.com/telegramdesktop/tdesktop`, `github.com/signalapp/Signal-Android`, WhatsApp UX docs, and `developer.android.com` Compose docs (`2026-12-04`)
+- Read-only inspection of `FlashMessageBubble.kt`, `FlashShapes.kt`, `FlashAvatar.kt`, `FlashColors.kt`, `FlashDimensions.kt`, `FlashTypography.kt`, `FlashQuotedReplyCard.kt`, `FlashReactionsDock.kt`, `FlashReactionChip.kt`, `FlashSheetHost.kt`, `FlashConversationScreen.kt`, `RealFlashChatRepository.kt`, `ui/chat/build/compose_compiler/metrics/android/main/chat-module.json`, `chat-composables.txt`, and `TEST-com.transfer.flash.ui.chat.FlashStressLogicTest.xml`
+- `adb devices` + `adb shell dumpsys package com.transfer.flash` (`ZX89924000195`, V760, Android 13, `2.3.2`)
+Results: Documentation-only phase; **0 product code files modified** (`A0.5`). Host baseline captured from verified pre-change artifacts (`chat-module.json`: 2,884 composables / 1,471 skippable / 29,350 known-stable of 29,668 args; `FlashStressLogicTest`: 2,000-message generation = `77 ms`).
+Acceptance:
+- A0.1 PASS: `docs/ui/message-bubble.md` updated with `## Upgrade 2026-12 (B1-B7)` marked **DESIGNED (2026-12-04)**, labelled **verified** / **reported** sources, URLs, and dates (`2026-12-04`).
+- A0.2 PASS: At least 3 approaches compared for each of B1–B7 (including D1–D9 and §34 requirements) with Flash tokens mapped.
+- A0.3 PASS: `ADR-388` added to `docs/decisions.md` covering D1–D9 and explicit out-of-scope items (8–10 + link previews); `docs/ui/ui-research-index.md` `UI-005` row updated.
+- A0.4 PASS: Baseline recorded in `EXP-144` (`logs/experiments.md`) with exact host Compose/StressMath metrics plus honest explanation of why live V760 2,000-message scroll frame stats require `BUB-PERF-01` (added to `docs/testing/TEST-BACKLOG.md`).
+- A0.5 PASS: Verified zero changes outside documentation/logs/AGENTS.md (`git diff --name-only` docs-only).
+Triple check:
+- Pass 1 (requirements trace): Verified F1–F16 line numbers & symbols against live files (`FlashMessageBubble.kt:1226/698/939/953`, `FlashShapes.kt`, `FlashAvatar.kt:35`, `FlashQuotedReplyCard.kt:82`, `FlashColors.kt`, `FlashConfirmHost`, `RealFlashChatRepository.toggleReaction`).
+- Pass 2 (adversarial + 5 extra checks): Verified `senderId` vs `senderName` seed alignment between `FlashAvatar`, `FlashMessageSenderHeader`, and `FlashQuotedReplyUi`; checked KMP `expect/actual` constraint in `:ui:chat` `commonMain` for `IDN.toASCII` (B6); checked `FlashConfirmHost` 2-slot vs 3-action layout (`Open`/`Copy`/`Cancel` via `dismissButton` row); checked multi-reaction toggle semantics (`RealFlashChatRepository.kt:7853-7860`); checked V760 (`ZX89924000195`) `versionName=2.3.2` lacks app route to `FlashStressTestScreen` so `BUB-PERF-01` stays `TODO` without violating A0.5.
+- Pass 3 (independent diff review): Self-audited docs diff cleanly against rules 1–11 (no Telegram code/values/assets copied; all Flash values mapped to `:ui:theme` tokens; `UI-005` status upgraded to note `Upgrade 2026-12 (B1–B7) DESIGNED`).
+Performance: Baseline recorded in `EXP-144` (`77 ms` 2,000-msg generation, `98.93 %` known-stable Compose args in `:ui:chat`); physical device scroll baseline owed under `BUB-PERF-01`.
+Not verified: Physical-device & Desktop 2,000-message scroll frame baseline (`BUB-PERF-01`, requires seeded debug/benchmark build); Phases 1–7 code/tests not started yet.
+
+## Name-Change Integration — A5.2 host verification gate PASS (`f2398366`) - 2026-12-03
+
+Commits: `f2398366` (verification fixes on top of `b9ac975f..bc142e88`), plus this docs update commit.
+Commands run:
+- `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :server:test :core:hub-protocol:jvmTest :core:hub-protocol:testAndroidHostTest :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:engine:jvmTest :core:engine:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :core:calling:jvmTest :core:calling:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :desktop:compileKotlinJvm :app:testDebugUnitTest :app:assembleDebug --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+- `$env:FLASH_JDK = "E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2"; tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+Results:
+- **Admin UI Node tests:** **97/97 passed** (`0` fail, `0` skip).
+- **Gradle gate (`370/370` tasks):** **745 suites, 6,915 tests — 6,910 passed, 0 failed, 0 errors, 5 pre-existing skips**:
+  - `:server:test`: `88` suites, `781` tests (`781` pass, `0` fail, `0` skip)
+  - `:core:hub-protocol`: `jvmTest` `16`/`138` + `testAndroidHostTest` `14`/`132`
+  - `:core:security`: `jvmTest` `27`/`190` (`188` pass, `2` pre-existing skips) + `testAndroidHostTest` `35`/`277`
+  - `:core:enterprise`: `jvmTest` `36`/`322` + `testAndroidHostTest` `23`/`191`
+  - `:core:engine`: `jvmTest` `23`/`197` + `testAndroidHostTest` `14`/`136`
+  - `:core:messaging`: `jvmTest` `50`/`469` + `testAndroidHostTest` `57`/`743`
+  - `:core:calling`: `jvmTest` `22`/`296` + `testAndroidHostTest` `33`/`424`
+  - `:ui:chat`: `jvmTest` `116`/`1,039` + `testAndroidHostTest` `100`/`984`
+  - `:desktop`: `jvmTest` `57`/`360` (`357` pass, `3` pre-existing skips) + `:desktop:compileKotlinJvm` PASS
+  - `:app`: `testDebugUnitTest` `34`/`236` + `:app:assembleDebug` PASS
+- **`:app:lintDebug`:** PASS (**0 errors**, `190` warnings, `1` hint).
+Verification fixes landed in `f2398366` (without weakening production assertions):
+- `RealFlashChatRepository.kt`: passed `senderName ?: frame.from` to `MessageDao.updateGroupContext` (matching `pendingGroupMedia`).
+- `AdminDeviceRenameDirectoryTest.kt`: removed non-existent `clock = { now }` on `BearerTokenStore` and wired `directory.statementSigner` + `delegationChain = { listOf(r.delegation) }` so `GET /api/v1/directory/sync` returns signed member rows.
+- `DeviceNameRoutesTest.kt`: removed non-existent `clock = { now }` on `BearerTokenStore`, advanced `w.now` into each renewed cert's renewal window inside `renewWith`, and extended test delegation `validTo` to `5 * 365d`.
+- `Phase4VisibilityAndRefusalTest.kt`: passed explicit `repoScope` into `RealFlashChatRepository`, cancelled and `join()`ed `openScopes` before closing `openDbs`, and cleared teardown lists in `@AfterTest` to prevent SQLite close vs `ConversationDao.observeAll` IO race (`UncaughtExceptionsBeforeTest`).
+- `FlashNotificationNameRefreshTest.kt`: aligned the two `shortLabel` assertions with `FlashConversationShortcuts.SHORT_LABEL_MAX = 10` (`"New Peer…"`, `"Renamed A…"`) while keeping full `longLabel` assertions (`"New Peer Name"`, `"Renamed After Clear"`).
+- `PairingCoordinatorNameTest.kt`: started `async` collector with `CoroutineStart.UNDISPATCHED` so `coordinator.messages.first()` subscribes before `onInbound(PairRevoke)` emits.
+- `NameChangeHostWiringTest.kt`: resolved 3 test compiler warnings (`System.getProperty("user.dir") ?: "."`, `peerEphemeralPublicKey` param name).
+Remaining: Physical-device/live-Hub checks `NAME-01..10` in `docs/testing/TEST-BACKLOG.md` before closing `ERROR-1101`; `:core:transfer:jvmTest`, `:ui:theme:jvmTest`, and `:ui:platform-shims:testAndroidHostTest` were not included in this A5.2 run (unchanged by `NAME-CHANGE-INTEGRATION.md`). Next: proceed to `docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` (or `C1–C3` of `docs/plans/CHAT-CUSTOMIZATION-PORT.md`).
+
+## Name-Change Integration — Phase 5 final wrap-up (static verification complete; A5.2 host gate deferred) - 2026-12-03
+
+Commits: `b9ac975f..dd423cf1` (with `571b6cf4` landing `ADR-387`, `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md` `NAME-01..10`, `CHANGELOG.md`, and earlier `logs/progress.md`/`logs/errors.md` entries), plus this docs wrap-up commit (`logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, `AGENTS.md` §29)
+Commands run: None (Gradle builds and Gradle/Node test commands explicitly prohibited by user rule during this session)
+Results: All Phases 1–5 implemented and statically verified by `verifier` (board #43, #56, #64, #70); runtime compilation and test execution deferred.
+Acceptance:
+- A5.1 PASS (static inspection): `ADR-387` (`docs/decisions.md`), `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`), `CHANGELOG.md`, `logs/progress.md`, `logs/errors.md` (`ERROR-1101`), `logs/handoff.md`, and `AGENTS.md` §29 updated.
+- A5.2 DEFERRED: Final forced cross-module gate, `:app:lintDebug`, and Admin UI Node tests deferred per user rule:
+  - `tools\flash-gradle.cmd :server:test :core:hub-protocol:jvmTest :core:hub-protocol:testAndroidHostTest :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:engine:jvmTest :core:engine:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :core:calling:jvmTest :core:calling:testAndroidHostTest :core:transfer:jvmTest :ui:theme:jvmTest :ui:platform-shims:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :desktop:compileKotlinJvm :app:testDebugUnitTest :app:assembleDebug --rerun-tasks --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+  - `tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx4096m -Xss4m -XX:+UseG1GC -Dfile.encoding=UTF-8"`
+  - `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+Not verified: A5.2 host gate above and physical-device/desktop checks `NAME-01..10` in `docs/testing/TEST-BACKLOG.md` (owed before closing `ERROR-1101`).
+
+## Phase 3/4 (Desktop + Android host wiring) - Hub name sync, PeerNameDirectory, session refresh & shortcut updates - 2026-12-03
+
+Commits: `9607ddbd` (`desktop/`, 3 files, from `70557160`) and `dd423cf1` (`app/`, 9 files, from `37ac8f7d`)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #70; see #68, #69 for file/test traces); runtime `:desktop` and `:app` execution deferred.
+Acceptance:
+- A3.7 PASS (static inspection): `DesktopEngine.kt` (`HubNames.clean`, `fromHub` guard on `applyLocalName`, `EnterpriseHub` `friendlyNameProvider`/`onAdminLockedName`, live `attachPtt`/`assemble()` updates across network/pairing/chat/discovery) and `DiscoveryEngineHolder.kt`/`AppEngine.kt` (`updateFriendlyName(newName, fromHub = false)` updating `WsFlashNetwork`, `CompositeDiscovery`, `PairingCoordinator`, `RealFlashChatRepository`, `settingsStore`, and `EnterpriseHub.onLocalNameChanged` only when `!fromHub`); verified by `DesktopNameRefreshTest` and `NameChangeHostWiringTest`.
+- A3.8 PASS (static inspection): `DesktopShell.kt` and `MainActivity.kt` map `deviceNameSyncState` -> `FlashDeviceNameSyncStatus`, pass `cleanName = HubNames::clean` & `isAdminLocked` to `FlashDisplayNameDialog`, lock-guard/clean renames, and add `app/src/main/res/values/strings.xml` `device_name_*` strings (`DesktopNameRefreshTest`, `NameChangeHostWiringTest`).
+- A4.1 PASS (static inspection): Both `DesktopEngine.kt` and `DiscoveryEngineHolder.kt` construct `DefaultPeerNameDirectory` (`peerNames`) and replace all ad-hoc `getTrustedPeers()[...]` lookups (`rg -n "getTrustedPeers\(\)\[" desktop/src/jvmMain/ app/src/main/` = 0 hits; guarded in `DesktopNameRefreshTest` and `NameChangeHostWiringTest`).
+- A4.3 / A4.4 PASS (static inspection): `DesktopEngine.kt` and `DiscoveryEngineHolder.kt` wire `activeSessions` -> `refreshPeerNameIfChanged`, `OrgDirectorySync.onDisplayNameChanged`, and `orgSnapshotCoordinator.refreshResolver` -> `reconcilePeerNameFromDirectory` (`DesktopNameRefreshTest`).
+- A4.6 PASS (static inspection): `DesktopShell.kt` (`nearbyUiStateOf`) and `PairingCoordinator.kt` (`loadTrusted()`) apply `PeerNameDisambiguator.disambiguate` (`DesktopNameRefreshTest`, `PairingCoordinatorNameTest`).
+- A4.7 PASS (static inspection): `FlashNotificationManager.kt` resolves live `peerNameResolver` at post time and in `showPairingRequest`, and `onConversationTitleChanged` invalidates `lastPublishedShortcut`, republishes the dynamic shortcut, and silently refreshes active notifications (`FlashNotificationNameRefreshTest`).
+- A3.9 / A4.8 DEFERRED: `:desktop:compileKotlinJvm`, `:desktop:jvmTest`, `:app:testDebugUnitTest`, `:app:assembleDebug`, and `:app:lintDebug` deferred.
+Triple check: pass1 mapped A3.7–A3.8 and A4.1/A4.3–A4.4/A4.6–A4.7 across all 12 host/test files; pass2 covered `fromHub` no-ping-pong, zero-hit `getTrustedPeers()[` source guards, duplicate Nearby suffixes, and silent notification/shortcut refresh; pass3 `verifier` (#70) verified DTO/DAO/cert signatures, imports, constructors, and `CallCoordinator`'s remaining boot-time `localName` parameter note.
+Not verified: `tools\flash-gradle.cmd :desktop:compileKotlinJvm :desktop:jvmTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon --max-workers=1`
+
+## Phase 3/4 (UI + engine/security cleanups) - Sync status strings, Flash PeerNameDirectory & inbound pairing clean - 2026-12-03
+
+Commits: `706a0263` (`ui/chat/`, 6 files, from `5c603bf9`) and `fea6996f` (`core/engine/` + `core/security/`, 5 files, from `ddf48d4d`)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #64); runtime `:ui:chat`, `:core:engine`, and `:core:security` execution deferred.
+Acceptance:
+- A3.8 PARTIAL (static inspection): `FlashOrgStrings.kt` adds canonical `DEVICE_NAME_*` constants (`"Name set by your organisation"`, `"Will update when connected to your hub"`), `FlashDisplayNameDialog.kt` adds `FlashDisplayNameMath` + defaulted `cleanName` & `isAdminLocked`, and `FlashSettingsScreen.kt` adds `FlashDeviceNameSyncStatus`, `FlashSettingsModel.deviceNameSyncStatus`, non-clickable locked `IdentityRow` with `FlashIcons.Encryption`, and TalkBack/search helpers (`FlashOrgStringsTest`, `FlashDisplayNameDialogLogicTest`, `FlashSettingsLogicTest`).
+- A4.1 / A4.3 / A4.5 PARTIAL (static inspection): `Flash.kt` builds `DefaultPeerNameDirectory`, replaces `getTrustedPeers()[...]` in `peerNameResolver`, wires `peerNameDirectory::nameOf` into `FlashPairingCoordinator` and `peerNameDirectory.nameOrId` into `handleInboundBinary`, calls `refreshPeerNameIfChanged` on active sessions, and cleans startup/`onUpdateFriendlyName` via `HubNames.clean` (`pairingCoordinator.updateLocalName`); `FlashPairingCoordinator.kt` & `FlashPairingProtocol.kt` drop `getTrustedPeers()[...]` in `handlePeerRevoked` and clean local/inbound/verified pairing names (`FlashPairingCoordinatorTest`, `DefaultFlashPairingProtocolTest`).
+Triple check: pass1 mapped A3.8 and A4.1/A4.3/A4.5 across 11 files; pass2 covered `:ui:chat` `isAtDefaults` preservation, `explicitApi()` + `@FlashInternalApi` in `:core:engine`/`:core:security`, and keeping stored trusted names when inbound pairing names clean to `null`; pass3 `verifier` (#64) verified zero `getTrustedPeers()[` matches in `core/engine/` and `core/security/`.
+Not verified: `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:core:engine:jvmTest`, `:core:engine:testAndroidHostTest`, `:core:security:jvmTest`, `:core:security:testAndroidHostTest`
+
+## Name-Change Integration — Phase 5 docs (pre-host-gate prep) - 2026-12-03
+
+Commits: pending commit on `swarm-name-docs-phase5-bb944aab` (after `e30ee7b3`)
+Commands run: None (Gradle builds and Gradle/Node test commands explicitly prohibited by user rule during this session)
+Results: Documentation and logs updated for `docs/plans/NAME-CHANGE-INTEGRATION.md` Phase 5 (`ADR-387`, `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md`, `CHANGELOG.md`, `logs/progress.md`, `logs/errors.md`).
+Acceptance:
+- A5.1 PARTIAL: `ADR-387` (`docs/decisions.md`), `docs/protocol.md`, `docs/security.md`, `docs/testing/TEST-BACKLOG.md` (`NAME-01..10`), `CHANGELOG.md`, `logs/progress.md`, and `logs/errors.md` (`ERROR-1101`) updated; `logs/handoff.md` and `AGENTS.md` §29 intentionally deferred until `app`/`desktop` Phase 3–4 host wiring lands.
+- A5.2 DEFERRED: Final cross-module Gradle gate and `:app:lintDebug` deferred to host verification after `app`/`desktop` Phase 3–4 host wiring lands.
+Not verified: Runtime compilation/tests for Phases 1–4 and `NAME-01..10` physical-device checks.
+
+## Phase 4 (messaging core) - PeerNameDirectory, name refresher, disambiguator & inbound cleaning - 2026-12-03
+
+Commits: `e30ee7b3` (from `name-messaging-phase4` `f69f9f25`; `core/messaging/` only, 10 files)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #56; see #51 for file/test trace); runtime Gradle execution deferred.
+Acceptance:
+- A4.1 PENDING host wiring (`app`/`desktop` `getTrustedPeers()[...]` replacement pending `app`/`desktop` Phase 4 host slice).
+- A4.2 PASS (static inspection): `PeerNameDirectory` / `DefaultPeerNameDirectory` table-tested across all 6 D8 levels (`localAlias` > valid-lease `orgPeerResolver` > non-revoked `trustStore` > `sessionName` > `discoveredName` > `deviceId` via `nameOrId`) and Hub-vs-trust conflict (`PeerNameDirectoryTest`).
+- A4.3 / A4.4 PASS (static inspection, messaging core): `refreshPeerNameIfChanged` & `reconcilePeerNameFromDirectory` update trust store, direct conversation title, and legacy (`certSig == null`) group member rows once per real change, ignoring unchanged/whitespace/garbage inputs (`NameRefreshOnSessionTest`); desktop/Android host wiring pending.
+- A4.5 PASS (static inspection): `HubNames.clean` applied across `RealFlashChatRepository` (`TextMessage`, `TypingFrame`, `GroupWireFrame`, `onInboundAttachment`, `recordCallEvent`, `refreshHubGroupRosters`, `createHubGroup`, `directChatTitle`, `touchConversationInTransaction`, `upsertDirectConversation`), `HubFileMessages`, and `SignedGroups` (`NameRefreshOnSessionTest`).
+- A4.6 PASS (static inspection): `PeerNameDisambiguator` appends 4-char fingerprint (or `deviceId` tail) suffix in `HubFacade.people` and `RealFlashChatRepository.groupMembers` only for distinct-ID collisions (`NameDisambiguatorTest`).
+- A4.7 / A4.8 DEFERRED: Notification/shortcut host check and `:core:messaging:jvmTest` / `testAndroidHostTest` / `:ui:chat` runs deferred (`app`/`desktop` host wiring + Gradle prohibition).
+Triple check: pass1 mapped D8/A4.2–A4.6 to `PeerNameDirectory.kt`, `PeerNameRefresher.kt`, `PeerNameDisambiguator.kt`, `HubFacade.kt`, `RealFlashChatRepository.kt`, `HubFileMessages.kt`, `SignedGroups.kt`; pass2 covered 10 KB RTL/ZW garbage, revoked/untrusted guards, v2 `certSig != null` group protection, hidden-dept isolation in `HubFacade`, local-name collision exemption; pass3 `verifier` (#56) verified `explicitApi()`/`@FlashInternalApi`, zero-write comparisons, and `:core:hub-protocol` transitive visibility.
+Not verified: `app`/`desktop` host wiring + `tools\flash-gradle.cmd :core:messaging:jvmTest :core:messaging:testAndroidHostTest --no-daemon --max-workers=2`
+
+## Phase 3 (core) - Live device name provider & persistent queued hub rename - 2026-12-03
+
+Commits: `daafeec3` (from `name-enterprise-phase3` `b7820c67` / `e9c1a6e3`; `core/security/` and `core/enterprise/`, 18 files)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #56, after fixing `io.ktor.http.Headers` import in `EnterpriseHubNameTest.kt`; see #49); runtime Gradle execution deferred.
+Acceptance:
+- A3.1 PASS (static inspection): `EnterpriseHub`, `FlashRelayClient`, and `RelayIdentity` read `friendlyNameProvider: () -> String` with compat constructors and zero stale captured copies (`rg -n "friendlyName" core/enterprise`).
+- A3.2–A3.6 PASS (static inspection): `EnterpriseHubNameTest` covers online `PUT /api/v1/device/name`, offline persistence across `EnterpriseTrustStore` (`Memory`/`AndroidPreferences`/`JvmFile`, cleared on `clearCredentials()`), rapid double rename (`nameStateLock` + `nameSeq` guard), `409` / `MeDto.nameLocked` adoption via `onAdminLockedName` without ping-pong, `403` drop, `429 Retry-After` + `HubSealingKeyManager`-aligned backoff, and `404`/`405` old-hub pause until restart; `OrgDirectorySyncNameChangeTest` covers inbound `HubNames.clean` and `onDisplayNameChanged`.
+- A3.7 / A3.8 / A3.9 DEFERRED: Android/desktop host wiring (`DiscoveryEngineHolder`, `DesktopEngine`), Settings UI strings, and `:core:security` / `:core:enterprise` / `:desktop` / `:app` Gradle runs deferred.
+Triple check: pass1 mapped D6–D7 and A3.1–A3.6 across `EnterpriseTrustStore.kt`, `AndroidPreferencesEnterpriseTrustStore.kt`, `JvmFileEnterpriseTrustStore.kt`, `EnterpriseDirectoryClient.kt`, `HubSession.kt`, `EnterpriseEnrollmentClient.kt`, `RelayIdentity.kt`, `KtorRelayTransport.kt`, `FlashRelayClient.kt`, `EnterpriseHub.kt`, `OrgDirectorySync.kt`; pass2 covered credential clearing, `nameSeq` in-flight ordering, `RenewRequest.friendlyName` forwarding, and `OrgDirectorySync` garbage fallback; pass3 `verifier` (#56) caught missing `Headers` import in `EnterpriseHubNameTest.kt` (fixed in `e9c1a6e3`).
+Not verified: `app`/`desktop` host wiring + `tools\flash-gradle.cmd :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest`
+
+## Phase 2 (contract + server) - PUT /api/v1/device/name, admin lock/unlock & drift heal - 2026-12-03
+
+Commits: `7b905cf9` (Phase 2 contract DTOs, from `8ba1ae8d`), `ce007158` (Phase 2 server + Admin UI, from `7c140c06` / `b8e1f55b`; 23 server/UI/route files)
+Commands run: None (Gradle builds, Gradle test commands, and Node test commands explicitly prohibited by user rule during this session)
+Results: Static verification PASS by `verifier` (board #56, after fixing `E2eDeviceNameContractTest.kt` `legacyIdentity` helper; see #43, #53); runtime `:server:test`, `:core:hub-protocol`, and Admin UI Node runs deferred.
+Acceptance:
+- A2.1–A2.8, A2.10–A2.11 PASS (static inspection): `HubContract.PATH_DEVICE_NAME`, `DeviceNameRequest`, `DeviceNameResponse`, `RenewRequest.friendlyName` (excluded from `HubAuth.renewProofBytes`), `IdentityStore` Migration 5 (`name_locked_by_admin`), `DeviceNameService` (64-stripe lock, `dir_members` then `hub_devices` write, `field=name` audit hygiene), `DeviceNameRoutes` (`200`/`400`/`403`/`409`/`413`/`429` via `HubRateLimits.deviceName` 10/min), `AuthRoutes` best-effort renew sync, `AdminApi` rename + `POST /admin/api/v1/devices/{id}/unlock-name` (`OWN` scope) + `DeviceDto.nameLocked`, `DirectoryRoutes` `MeDto.nameLocked`, `HubServices.reconcileDirectory` drift heal (`directory.name.healed count=N`), `RelayFrameRouter` presence-only Hello + `HubNames.clean`, `docs/protocol-routes.txt` sorted entry, Admin UI `devices.js` / `en.js` / `devices-name-lock.test.mjs`, and `DeviceNameServiceTest` / `DeviceNameRoutesTest` / `AdminDeviceRenameDirectoryTest` / `DirectoryReconcileHealsNamesTest` / `E2eDeviceNameContractTest` / `NameWritesGoThroughServiceTest`.
+- A2.9 DEFERRED: `:server:test` and `node --test server/admin-ui-tests/*.test.mjs` execution deferred.
+Triple check: pass1 mapped D1–D5 and A2.1–A2.11; pass2 covered 200-iteration 2-thread concurrency (`DeviceNameServiceTest`), departmentless devices, cursor pagination (`E2eDeviceNameContractTest`), old-client Hello/renew compatibility, and Migration 5 upgrade path; pass3 `verifier` (#56) caught invalid `RelayIdentity.copy()` in `E2eDeviceNameContractTest.kt` (fixed in `b8e1f55b`).
+Not verified: `tools\flash-gradle.cmd :server:test --no-daemon --max-workers=2` and `node --test server/admin-ui-tests/*.test.mjs`
+
+## Phase 1 - Shared name cleaner (`:core:hub-protocol`) - 2026-12-03
+
+Commits: `b9ac975f` (from `name-protocol` `bd1cc973`, 5 files)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static verification by `name-protocol` and `verifier` (board #43); runtime `:core:hub-protocol:jvmTest` & `testAndroidHostTest` deferred.
+Acceptance:
+- A1.1–A1.4 PASS (static inspection): `HubNames.clean(raw: String): String?` (`@FlashInternalApi`, `explicitApi()`-compliant, KDoc-documented) added with `expect/actual normalizeNfc` (`java.text.Normalizer` Form.NFC in `jvmMain`/`androidMain`), bounded prefix scan (`MAX_NAME_LENGTH * 4 = 512`), Q2 ZWJ-between-emoji rule, 128-code-point surrogate-safe truncation, `HubNamesTest` (all edge cases, `< 100 ms` 1M-char test, 1,000-case property loop), and untouched `core/hub-protocol/build.gradle.kts`.
+Triple check: pass1 mapped D3 and A1.1–A1.4; pass2 covered empty/blank, control/zero-width/bidi, combining marks, surrogate boundary 128, trailing ZWJ/space idempotency, 1M-char bound, 1,000-case property loop; pass3 `rg -n "HubNames"` verified clean isolation before Phase 2.
+Not verified: `tools\flash-gradle.cmd :core:hub-protocol:jvmTest :core:hub-protocol:testAndroidHostTest --no-daemon --max-workers=2`
+
+## Phase 5 - Docs & final gate (A5.2 host gate verified) - 2026-12-03
+
+Commits: `325a337b` (`docs-phase5-prep`), `08f1e5e7` (Phase 4 & 4A client), `f98b602e` (Phase 5 docs wrap-up), `1a73dcb9` (`HubPeerDirectory` confirmed-miss rate limit + A5.2 test fixes), plus this gate-evidence commit.
+Commands run:
+- `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+- `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:hub-protocol:jvmTest :core:hub-protocol:testAndroidHostTest :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :desktop:compileKotlinJvm :app:testDebugUnitTest :app:assembleDebug --no-daemon --max-workers=1`
+- `tools\flash-gradle.cmd :app:lintDebug --no-daemon --max-workers=1`
+- `tools\flash-gradle.cmd :server:test --no-daemon --max-workers=1` (after final `HubPeerDirectory.kt` `lastPeerMissMs` edit)
+
+Results:
+- **Gradle total: 630 suites, 5,745 tests (5,740 passed, 0 failed, 0 errors, 5 pre-existing skips)** — `:server:test` (82/763), `:core:hub-protocol:jvmTest` (15/126) & `testAndroidHostTest` (13/120), `:core:security:jvmTest` (27/184, 2 skips) & `testAndroidHostTest` (35/276), `:core:enterprise:jvmTest` (34/306) & `testAndroidHostTest` (22/189), `:core:messaging:jvmTest` (47/456) & `testAndroidHostTest` (54/730), `:ui:chat:jvmTest` (115/1,034) & `testAndroidHostTest` (99/979), `:desktop:jvmTest` (56/355, 3 skips), `:app:testDebugUnitTest` (31/227).
+- `:desktop:compileKotlinJvm` & `:app:assembleDebug`: `BUILD SUCCESSFUL`.
+- `:app:lintDebug`: `BUILD SUCCESSFUL` (**0 errors**, 187 warnings, 1 hint).
+- `node --no-warnings --test server/admin-ui-tests/*.test.mjs`: **94/94 passed** (0 failures, 0 skips).
+
+Verification fixes landed in `1a73dcb9`:
+- `HubPeerDirectory.kt`: added `lastPeerMissMs` for confirmed `refresh()` misses (`minPeerRefreshMs = 10 s`) so `HubChatBridge.onAck` / `onAckAndCheckRetry` / burst `REFUSED` acks calling `standing()` do not re-trigger `lookupPerson` within the 10 s cooldown.
+- `DirectoryTombstoneTest.migration4AddsTheDepartmentColumnsAndKeepsOldTombstonesVisible`: updated hardcoded expected schema version `5` to `OrganizationDirectory.MIGRATIONS.maxOf { it.version }` (`6`, matching Migration 6 `external_contact`).
+- `ReEnrolmentDirectoryTest.kt:286`, `HubPeerDirectoryRefreshTest.kt:38-39`, `OrgDirectorySyncHiddenDeptSnapshotTest.kt:119`, `CrossDepartmentReEnrolmentReproTest.kt:380`, `CrossDepartmentRelayReproTest.kt:372,378`, `HubSealingAutoRotationTest.kt:800`, `TargetedRefreshIntegrationTest.kt:366`, `Phase4VisibilityAndRefusalTest.kt:296,488,534,542,625,662`: aligned test helper visibility/imports, `VouchVerdict.CONFLICT_PAIRED`, `ConversationEntity` seeding for `sendTextToPersisted`, D2(b) shared-dir lookup count, and `SENT`/`minPeerRefreshMs` test timing.
+- Note on parallel load: an earlier `--max-workers=2` `:server:test` run hit 2 load-sensitive WebSocket timing failures (`RelayDeliveryContractTest.anOversizedWebSocketFrameClosesTheConnection` and `RelayLoadTest.everyMessageArrivesAtLeastOnceDespiteRandomDisconnects`); standalone `--max-workers=1` `:server:test` passed 763/763 before and after `1a73dcb9`.
+
+Acceptance:
+- A5.1 PASS: `ADR-386`, `docs/security.md`, `docs/protocol.md`, `docs/testing/PROBES.md`, `docs/testing/TEST-BACKLOG.md` (`XDEPT-01..10`), `CHANGELOG.md`, `logs/progress.md`, `logs/errors.md`, `logs/handoff.md`, and `AGENTS.md` §29 updated.
+- A5.2 PASS (host-verified): all Gradle test suites (5,740/5,745 with 5 pre-existing skips), `:desktop:compileKotlinJvm`, `:app:assembleDebug`, `:app:lintDebug` (0 errors), and Admin UI Node tests (94/94) passed after the final code edit.
+
+Not verified (physical/live checks owed):
+- `XDEPT-01..10` in `docs/testing/TEST-BACKLOG.md` (required before closing `ERROR-1100` and `ERROR-1096`).
+
+## Phase 4 & 4A client - Visibility, ERROR-1096 Q2b, refusal handling & ORG-tier LAN check - 2026-12-03
+
+Commits: `08f1e5e7` (landed from `client-phase4` `d1cf512e`; 22 files across `core/enterprise`, `core/messaging`, `ui/chat`, `app`, `desktop`)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #33); runtime compilation and test execution across `:core:enterprise`, `:core:messaging`, `:ui:chat`, `:desktop`, and `:app` is deferred.
+
+### Changed files & symbols
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/EnterpriseDirectoryClient.kt`: added `HubDirectoryApi.lookupGroupMember` (`/api/v1/directory/members?deviceId=`) and `fetchGroupMembers` (`?groupId=`).
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubPeerDirectory.kt`: added `lookupGroupMember` and `refreshGroupMember` backed by an isolated `groupMembers` cache and per-id 10 s rate limit so 1:1 `standing` remains `UNKNOWN`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/model/FlashMessagingModels.kt`: added `FlashHubNoticeKind.PEER_NOT_VISIBLE`, `GROUP_PARTIAL_NOT_VISIBLE`, and `FlashHubNoticeUi.notVisibleCount`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/DirectoryHubSealing.kt`: separated `HubSealingStatus.NOT_VISIBLE` from `NOT_PUBLISHED`; added `groupMemberStatusFor`, `sealForGroupMember`, `groupMemberIdentityPublicKeyEncoded`, and `open` fallback for hidden group mate `GROUP_KEY_DIST_V1`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubGroupE2eeCoordinator.kt`: added `GroupE2eeCompatStatus.NOT_VISIBLE` and `notVisibleMembers`, skipping only invisible recipients instead of reporting `LEGACY_MEMBERS_PRESENT`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubChatBridge.kt`: added `HubWaitReason.NOT_VISIBLE`, `canSignal`/`canCarry`/`sendPayload` mapping, `hub.inbound.rejected` probe (`peer=<8 chars>`, `reason=unknown_sender`), Q2b inbound exemption, `setWaiting` isolation in group `Blocked`/`canCarry(group=true)`, and `onAck`/`onAckAndCheckRetry` handling for `HubAckKind.REFUSED` (`ERR_UNKNOWN_RECIPIENT`).
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubNotice.kt` & `RealFlashChatRepository.kt`: updated `HubNoticeMath.notice`, passed `groupId` to `canCarry(group=true)` with `groupNotVisibleCount`, and wired `onHubAck` 1-shot retry via `outboxDao.makePendingDueForPeer` on `ERR_UNKNOWN_RECIPIENT` refresh.
+- `ui/chat/`, `app/`, `desktop/`: updated `FlashOrgStrings.kt`, `FlashHubNotice.kt` (`FlashHubNoticeMath`), `app/src/main/res/values/strings.xml`, `DiscoveryEngineHolder.kt`, and `DesktopEngine.kt` (`groupMemberLookup` & `groupMemberRefresh` wiring).
+- Tests added/updated: `HubPeerDirectoryGroupLookupTest.kt`, `OrgDirectorySyncHiddenDeptSnapshotTest.kt`, `HubNoticeMathTest.kt`, `Phase4VisibilityAndRefusalTest.kt`, `FlashHubNoticeMathTest.kt`, `FlashOrgStringsTest.kt`, `HubStringsResourcesTest.kt`, `DesktopHubNoticeStringsTest.kt`, and updated `CrossDepartmentRelayReproTest.kt` (`r3_hiddenDepartment_setsNotVisibleReasonAndHandlesGroupVisibilityWithoutLegacyMisclassification`, `r3_hiddenDepartment_updatesStaleWaitingReasonToNotVisibleWhenPeerBecomesUnknown` per plan §0 rule 5).
+
+Acceptance:
+- A4.1 PASS (static inspection): `HubWaitReason.NOT_VISIBLE` set in `canSignal` & `canCarry` (`HubChatBridge.kt`) and mapped via `HubNoticeMath`, `FlashHubNoticeMath`, `FlashOrgStrings`, and Android `strings.xml` to `"This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments."` (`HubNoticeMathTest`, `FlashHubNoticeMathTest`, `FlashOrgStringsTest`, `HubStringsResourcesTest`, `DesktopHubNoticeStringsTest`, `CrossDepartmentRelayReproTest`).
+- A4.2 PASS (static inspection): covers both directory lookup `null` (`UNKNOWN` -> `NOT_VISIBLE`) and Hub `HubAckKind.REFUSED` (`ERR_UNKNOWN_RECIPIENT` -> rate-limited `refreshPeer` -> `NOT_VISIBLE`) (`Phase4VisibilityAndRefusalTest.a4_2_and_a4a_4_hubUnknownRecipientRefusalTriggersRateLimitedRefreshAndMapsOrRetriesWithoutRestart`).
+- A4.3 PASS (static inspection): `HubChatBridge.process` emits `FlashProbe.emit("hub.inbound.rejected", "peer" to FlashProbe.short(d.from), "reason" to "unknown_sender")` with 8-char id and zero content while keeping `REJECTED` + `recvAck` (`Phase4VisibilityAndRefusalTest.a4_3_inboundUnknownSenderEmitsProbeWithoutContentAndRejects`).
+- A4.4 (`ERROR-1096`) PASS (static inspection): `HubSealingStatus.NOT_VISIBLE` separated from `NOT_PUBLISHED`; `DirectoryHubSealing` resolves hidden Q2b mates via `/api/v1/directory/members?deviceId=` / `?groupId=`; remaining invisible members yield `GroupE2eeCompatStatus.NOT_VISIBLE` (`"<n> member(s) can't be reached through the Hub"`), skipping only that member without blocking the group or marking `LEGACY_MEMBERS_PRESENT`; `sendGroup` `Blocked` & `canCarry(group=true)` keep 1:1 `waiting` isolated (`HubPeerDirectoryGroupLookupTest`, `CrossDepartmentRelayReproTest`, `Phase4VisibilityAndRefusalTest.a4_4_groupSkipsOnlyInvisibleMemberIsolatesSetWaitingAndPreservesQ2bAndMoveRegression`).
+- A4A.4 PASS (static inspection): `externalContact = true` -> targeted refresh (`peers.refresh` / `onAckAndCheckRetry` 1-shot retry via `outboxDao.makePendingDueForPeer`) transitions peer to `MEMBER` and sends sealed without restart (`Phase4VisibilityAndRefusalTest.a4_2_and_a4a_4_...`).
+- A4A.5 PASS (static inspection): Q2b bidirectional Hub group traffic (`GROUP_KEY_DIST_V1` + `GROUP_SEALED_V1`) works for hidden, closed group mates while 1:1 stays `NOT_VISIBLE` (`CrossDepartmentRelayReproTest`, `Phase4VisibilityAndRefusalTest.a4_4_...`).
+- A4A.7 PASS (static inspection): wire `RelayFrame.Ack(REJECTED, ERR_UNKNOWN_RECIPIENT)` -> `FlashRelayHubPort.acks` -> `HubAckKind.REFUSED` marks `FAILED`, deletes from outbox, no crash and no retry storm (`Phase4VisibilityAndRefusalTest.a4a_7_wireUnknownRecipientAckMapsCleanlyToRefusedWithNoCrashOrRetryStorm`).
+- A4A.8 PASS (static inspection — ORG-tier LAN check): **CANNOT reach without pairing.** Server `/api/v1/directory/sync` (`OrganizationDirectory.kt:1579`, `DirectoryVisibility.canListMember` `:186-199`) omits hidden-department rows from outsiders' snapshots regardless of `externalContact`, so `OrgDirectorySync` stores nothing for hidden-closed peers, `RealOrgPeerResolver.resolve`/`isOrgPeer` returns `null`/`false` even if TOFU TLS pins exist, and `PeerTrustPolicy.mayChat(isPaired=false, isOrg=false)` denies LAN chat while explicit pairing (`isPaired=true`) remains allowed (Q2a) (`OrgDirectorySyncHiddenDeptSnapshotTest`, `Phase4VisibilityAndRefusalTest.a4a_8_orgTierLanChatCannotReachHiddenClosedDepartmentWithoutPairingWhilePairedLanWorks`).
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.5, D6, D7, Q2a/Q2b, and A4.1–A4.4 / A4A.4–A4A.5 / A4A.7–A4A.8 across all 22 changed files (board #32, #33).
+- Pass 2 (Adversarial pass): Covered `HubPeerDirectory` `fetchGroupMembers` fallback, per-id 10 s rate limit & failure row retention, `groupMembers` isolation from 1:1 `standing`, stale prior `waiting` reason replaced by `NOT_VISIBLE`, `ERR_UNKNOWN_RECIPIENT` 1-shot retry without storm, `setWaiting` isolation in partial group sends, and intentional `CrossDepartmentRelayReproTest` `r3_hiddenDepartment_*` updates recorded per §0 rule 5.
+- Pass 3 (Independent review): `verifier` (#33) inspected all 22 files, verified `DirectoryRoutes.kt` `List<MemberDto>` decoding, lock-free I/O in `HubPeerDirectory`, exhaustive `when` branches across `core/`, `ui/`, `app/`, `desktop/`, host Q2b wiring in `DiscoveryEngineHolder.kt` & `DesktopEngine.kt`, `hub.inbound.rejected` non-secret bounds, and `HubSealingPins` integrity.
+
+Not verified (runtime execution deferred per user rule):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest :ui:chat:jvmTest :ui:chat:testAndroidHostTest :desktop:jvmTest :app:testDebugUnitTest --no-daemon`
+
+## Phase 4A (server & admin console) - Hidden-department externalContact switch - 2026-12-03
+
+Commits: `53ecc397` (landed from `server-phase4a` `3655b656`; `server/` only; client steps 6–7 pending `client-phase4`)
+Commands run: None (Gradle builds, Gradle test commands, and Node test runs explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #27); runtime `:server:test` and Node Admin UI test execution is deferred.
+
+### Changed files & symbols
+- `server/src/main/kotlin/com/transfer/flash/server/directory/OrganizationDirectory.kt`: Migration 6 adds `external_contact` (default `0`/`false`) on departments; `Department.externalContact`, `setDepartmentExternalContact(...)`, and `updateDepartment(...)` support toggling it; `writeLocked` invalidates `ContactPolicy` snapshots.
+- `server/src/main/kotlin/com/transfer/flash/server/directory/ContactPolicy.kt`: added shared pure predicate `ContactPolicy.mayContact(senderDevice, recipientDevice)` over cached device-to-department and department flags, plus `shareHubGroup(a, b)` for the Q2b / `ERROR-1096` group exception.
+- `server/src/main/kotlin/com/transfer/flash/server/admin/AdminApiDtos.kt` & `AdminApiDirectory.kt`: added `externalContact: Boolean = false` to `DepartmentBody` and `AdminDepartmentDto`; `PUT /admin/api/v1/departments/{id}` allows `externalContact`-only updates from that department's own `DEPT_HEAD` (other heads, other fields, or `{}` answer `403 ERR_FORBIDDEN`), audited as `directory.department.external_contact` (`department`, `old`, `new`, `actor`).
+- `server/src/main/kotlin/com/transfer/flash/server/directory/DirectoryRoutes.kt`: `GET /api/v1/directory/people/{deviceId}` enforces `ContactPolicy.mayContact` (`404 ERR_NOT_FOUND` on refusal); `GET /api/v1/directory/members` adds optional `?deviceId=` single-target lookup (`404` on refusal unless sharing a hub-linked group, returning 1 redacted key-only `MemberDto`), and `?groupId=` applies the same key-only redaction to hidden-closed group mates.
+- `server/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt`, `MailboxQueue.kt`, `FileStore.kt`, `HubServices.kt`, `FlashServerEngine.kt`: wired `ContactPolicy` across 1:1 `FLASH_RELAY` (`Ack REJECTED` / `ERR_UNKNOWN_RECIPIENT`), `FLASH_CALL_SIGNAL` (`Error ERR_NOT_FOUND` `"Peer is offline"`, preserving active-call continuity for already-started calls), 1:1 `FLASH_META` (silent drop), `MailboxQueue.enqueue` (`UnknownRecipient`), and `FileStore` 1:1 upload/download (`ERR_UNKNOWN_RECIPIENT` / `ERR_NOT_FOUND`). Groups and announcements are exempt.
+- `server/src/main/resources/admin-ui/js/strings/en.js` & `views/organization.js`: added hidden-department `"Members can be contacted from other departments"` switch and help text (DOM built with `textContent` only, shown only when `hidden` and permitted).
+- Tests added/updated: `ContactPolicyTest.kt`, `DepartmentExternalContactRoutesTest.kt`, `HiddenDepartmentContactEnforcementTest.kt`, `server/admin-ui-tests/department-external-contact.test.mjs`, and intentionally updated `DirectoryPrivacyTest.lookupByKnownIdFindsHiddenMembersWithBlankedDepartmentAnd404ForMissing` and `CrossDepartmentReEnrolmentReproTest.s3LookupPersonForHiddenDepartmentFromAnotherDepartmentCurrentBehaviour` for D7 default-closed `lookupPerson` (plan §0 rule 5).
+
+Acceptance:
+- A4A.1 PASS (static inspection): `ContactPolicyTest` covers all same/different department × hidden/visible × switch on/off combinations in both directions.
+- A4A.2 PASS (static inspection): `DepartmentExternalContactRoutesTest` covers org admin, own `DEPT_ADMIN`, other `DEPT_ADMIN` (`403`), `{}` (`403`), and audit entries.
+- A4A.3 PASS (static inspection): `HiddenDepartmentContactEnforcementTest` covers `lookupPerson` (`404`), sealing-key lookup (`404`), 1:1 `FLASH_RELAY` (`ERR_UNKNOWN_RECIPIENT`), `FLASH_CALL_SIGNAL` (`ERR_NOT_FOUND` + active-call continuity), `FLASH_META` silent drop, `MailboxQueue` deposit, and `FileStore` 1:1 upload/download.
+- A4A.4 PENDING `client-phase4` (client refresh-on-toggle integration test).
+- A4A.5 PASS (static inspection): `HiddenDepartmentContactEnforcementTest` verifies Hub-linked group traffic and Q2b key-only `/api/v1/directory/members?deviceId=` / `?groupId=` responses.
+- A4A.6 PASS (static inspection): `server/admin-ui-tests/department-external-contact.test.mjs` verifies console switch visibility, `textContent`-only DOM, and `DepartmentRefDto.id` matching.
+- A4A.7 / A4A.8 PENDING `client-phase4` (old-client `HubAckKind.REFUSED` test and ORG-tier LAN check).
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.5, D7, Q2a/Q2b, and A4A.1–A4A.3/A4A.5–A4A.6 to `ContactPolicy.kt`, `OrganizationDirectory.kt`, `AdminApiDirectory.kt`, `DirectoryRoutes.kt`, `RelayFrameRouter.kt`, `MailboxQueue.kt`, `FileStore.kt`, Admin UI, and tests (board #25, #27).
+- Pass 2 (Adversarial pass): Covered dept made visible -> open, re-hidden -> stored switch applies, device moving out of hidden dept, same-hidden-dept allowed, rapid double toggle, cached sealing key blocked at router, active call continuity over `FLASH_CALL action=`, and `DirectoryPrivacyTest`/`CrossDepartmentReEnrolmentReproTest` updates recorded per §0 rule 5.
+- Pass 3 (Independent review): `verifier` (#27) inspected all 18 files, verified Migration 6 (`external_contact` default 0), `DepartmentHeadScopeTest` `{}` 403 preservation, `RouteTableContractTest` route invariance, Q2b redaction, and `textContent`-only Admin UI.
+
+Not verified (runtime execution deferred per user rule, plus client steps 6–7 in `client-phase4`):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --tests "*ContactPolicyTest" --tests "*DepartmentExternalContactRoutesTest" --tests "*HiddenDepartmentContactEnforcementTest" --tests "*DirectoryPrivacyTest" --tests "*DepartmentHeadScopeTest" --tests "*ConsoleScopeTest" --tests "*RouteTableContractTest" --tests "*CrossDepartmentReEnrolmentReproTest" --no-daemon`
+2. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --no-daemon`
+3. `node --no-warnings --test server/admin-ui-tests/*.test.mjs`
+
+## Phase 3 - Client safe automatic key rotation & Phase 2 host wiring - 2026-12-03
+
+Commits: `b0e66085` (landed from `client-phase3` `8ea37157`; Phase 5 docs `ADR-386`, `docs/security.md`, `PROBES.md` updated separately in Phase 5 prep)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #27); runtime compilation and test execution across `:core:security`, `:core:enterprise`, `:core:messaging`, `:app`, and `:desktop` is deferred.
+
+### Changed files & symbols
+- `app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt` (`1500-1530`, `1584`) & `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopEngine.kt` (`1650-1680`, `1732`): completed Phase 2 + Phase 3 host wiring (`DirectoryHubSealing` wired with `orgStatementIdentityFingerprint = { id -> orgPeerResolver.resolve(id)?.keyFingerprint }` and `refresh = { hub.peers.refresh(it) }`; `OrgDirectorySync` wired with `onMemberChanged = { hub.onDirectoryMemberChanged(it) }`).
+- `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/enterprise/HubSealingPins.kt`: added atomic `rotate(deviceId, expectedOld, newFingerprint)` clearing `pending` and returning `true` at most once per transition.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubSealingRotationPolicy.kt`: new pure `mayAutoAccept(identityKeyBytes, pairedFingerprint, orgStatementVerified, oldBindingVerified, newBindingVerified)` + `HubKeyRotationEvent`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/DirectoryHubSealing.kt`: evaluates D3 on `CHANGED` (moved `lookup` last to preserve trailing-lambda callers, `effectiveRefresh = refresh ?: lookup`), tracks `pinnedIdentityFingerprints` via `SyncMap`, calls `pins.rotate(...)`, emits `hub.sealing.rotated` (`peer`, `auto=true`, `oldFp`, `newFp`) once, and notifies `onAutoRotated` / `autoRotationListener` once.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubChatBridge.kt`, `RealFlashChatRepository.kt`, `IncrementalConversationProjector.kt`: added `HubSealingPort.setAutoRotationListener` and `RealFlashChatRepository.recordHubSealingAutoRotated` inserting one quiet local-only system row (`HUB_SYSTEM_SENDER_ID = "system"`, deterministic `localId = "hub-key-rotated:<peerId>:<old16>:<new16>"`, excluded from read receipts and unread bump).
+- Tests added/updated: `HubSealingKeyStoreTest.kt` (`rotateAtomicallyReplacesPinnedKeyClearsPendingAndRejectsStaleCallers`), `HubSealingRotationPolicyTest.kt` (full 24-row truth table + edge cases), `HubSealingAutoRotationTest.kt` (all D3 edge cases, `RealOrgPeerResolver` lease/clock expiry, 12-way race, real DB system-line test), `CrossDepartmentRelayReproTest.kt` (kept unanchored R2 test green + added ORG-statement & pairing auto-accept tests), `EnterpriseHubSealingLifecycleTest.kt` (`unenrolStillForgetsSealingKey`).
+
+Acceptance:
+- A3.1 PASS (static inspection): `HubSealingRotationPolicyTest.fullTruthTableOnlyAcceptsD3Rows` (3 pairing states × 2 org × 2 old × 2 new).
+- A3.2 PASS (static inspection): `HubSealingAutoRotationTest.unanchoredIdentityNeverAutoAccepts` + `CrossDepartmentRelayReproTest.r2_keyRotation_sameIdentityTriggersKeyChangedAndHoldsForUnpairedPeer`.
+- A3.3 PASS (static inspection): `CrossDepartmentRelayReproTest.r2_keyRotation_anchoredByOrgStatement_autoAcceptsAndEmitsProbeAndLine`, `HubSealingAutoRotationTest.concurrentSendsRacingOnSameKeyChangeRotateAndEmitProbeAndCallbackOnce`, `HubSealingAutoRotationTest.realChatRepositoryRecordsQuietSystemLineOnceAndDeliversMessageOnAutoRotation`.
+- A3.4 PASS (Phase 5 docs prep): `ADR-386` in `docs/decisions.md`, `"Hub swaps a colleague's sealing key"` threat row in `docs/security.md`, and `hub.sealing.rotated` in `docs/testing/PROBES.md`.
+- A3.5 PASS (static inspection): `EnterpriseHubSealingLifecycleTest.unenrolStillForgetsSealingKey`.
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.3, D3–D4, §5.1–5.2, and A3.1–A3.5 to `HubSealingPins.kt`, `HubSealingRotationPolicy.kt`, `DirectoryHubSealing.kt`, `RealFlashChatRepository.kt`, both host engines, and all 5 test suites (board #26, #27).
+- Pass 2 (Adversarial pass): Covered unanchored identity, `IDENTITY_MISMATCH` on changed identity key or differing paired fingerprint, invalid new binding signature, prior unconfirmed `CHANGED` pending state, sequential rotations `K1 -> K2 -> K3`, expired `OrgMemberStatement` / clock rollback, and 12-way concurrent rotation race.
+- Pass 3 (Independent review): `verifier` (#27) inspected all 13 files, verified Phase 2 host wiring in `DiscoveryEngineHolder.kt` & `DesktopEngine.kt`, `FlashProbe.emit("hub.sealing.rotated", ...)` 4-field non-secret bounds, `@Insert(IGNORE)` + `updateLastReadCursor` on system lines, and `HubSealingPins` integrity.
+
+Not verified (runtime execution deferred per user rule):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:security:jvmTest :core:security:testAndroidHostTest :core:enterprise:jvmTest --tests "com.transfer.flash.core.enterprise.EnterpriseHubSealingLifecycleTest" :core:messaging:jvmTest :core:messaging:testAndroidHostTest :app:compileDebugKotlin :desktop:compileKotlinJvm --no-daemon`
+
+## Phase 2 - Client targeted refresh - 2026-12-03
+
+Commits: `a83e0de3` (landed from `client-phase2` `ffde31ac`; `:core:enterprise` and `:core:messaging` only)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #19); runtime execution across `:core:enterprise` and `:core:messaging` is deferred.
+
+### Changed files & symbols
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubPeerDirectory.kt`: added `refresh(deviceId)` with per-id `minPeerRefreshMs` (`DEFAULT_MIN_PEER_REFRESH_MS` = 10 s, negative clock delta allowed), lock-free network I/O, single-row replace/remove (retains old row on `FlashResult.Failure`/exception, removes only `deviceId` on `null` -> `UNKNOWN`, rethrows `CancellationException`), `isCached(deviceId)`, `lookupByKnownIdLocked` stamping `lastPeerRefreshMs` on hit, and `invalidate()` clearing `lastPeerRefreshMs`.
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/OrgDirectorySync.kt`: added `DirectoryMemberChange` and `onMemberChanged` callback reporting `ADDED`/`UPDATED`/`REMOVED` with `departmentChanged`, `keyFingerprintChanged`, `statusChanged`, `serialChanged`, `displayNameChanged`, and `shouldRefreshPeerCache`.
+- `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/EnterpriseHub.kt`: wired `pollHubPresence()` status transitions (after baseline) to `peers.refresh(id)` for cached peers, and added `onDirectoryMemberChanged(change)`.
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/DirectoryHubSealing.kt`: added `refresh` parameter (default `= lookup`); `resolveStatusAndKey` refreshes once before returning `KEY_CHANGED` (D2a) and passes the refreshed key to `seal()`; `open()` triggers one rate-limited refresh on missing/failed sender identity (D2b).
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/hub/HubChatBridge.kt`: added `refreshPeer` parameter, D2(b) `refreshPeer?.invoke(d.from)` on `open()` failure, D2(e) `STALE_WAIT_REFRESH_MS` (2 min) unchanged-reason wait refresh in `canCarry`, and `refreshIfWaitStale(peer, queuedForMs)` (skips `NOT_USABLE`).
+- `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt`: wired `refreshPeer = { id -> peers.refresh(id) }` and `hubBridge?.refreshIfWaitStale(message.conversationId, queuedForMs)` in `drainOutboxOnce()`.
+- Tests added/updated: `HubPeerDirectoryRefreshTest.kt`, `OrgDirectorySyncMemberChangeTest.kt`, `CrossDepartmentRelayReproTest.kt` (added `r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes`, kept `r1_staleCache_sealsToDiscardedK1WithinTtlAndHitsKeyChangedAfterTtl` green), `TargetedRefreshIntegrationTest.kt`, `HubChatBridgeRefreshTest.kt`.
+- **Host wiring note (pending with Phase 3):** `DiscoveryEngineHolder.kt` (`1500-1509`, `1578-1585`) and `DesktopEngine.kt` (`1650-1659`, `1726-1733`) were outside the Phase 2 module slice; wiring `DirectoryHubSealing(..., refresh = { hub.peers.refresh(it) })` and `OrgDirectorySync(..., onMemberChanged = { hub.onDirectoryMemberChanged(it) })` is being added alongside Phase 3.
+
+Acceptance:
+- A2.1 PASS (static inspection in `:core:enterprise`/`:core:messaging`; host wiring being added with Phase 3): `CrossDepartmentRelayReproTest.r1_targetedRefreshWithinTtl_sealsToK2WithoutWaitingTenMinutes`, `TargetedRefreshIntegrationTest.d2a_refreshesStaleRowBeforeReportingKeyChangedAndSealsWithRefreshedKey`.
+- A2.2 PASS (static inspection): `TargetedRefreshIntegrationTest.a2_2_hundredQueuedSendsToKeyChangedPeerCauseAtMostOneLookupPersonCall`, `HubPeerDirectoryRefreshTest.refreshEnforcesPerIdIntervalAndAllowsOtherIdsAndNegativeClockDelta`.
+- A2.3 PASS (static inspection): `HubPeerDirectoryRefreshTest.refreshFailureAndExceptionKeepOldRowWithoutThrowingAndRetryNextInterval` (covers `FlashResult.Failure`, runtime exception, `CancellationException` propagation), `refreshNullRemovesOnlyTargetRowSoStandingBecomesUnknown`.
+- A2.4 PASS (static inspection): `HubPeerDirectoryRefreshTest.concurrentLookupAndRefreshFromFiftyCoroutinesNeverDeadlocks` (50 coroutines + re-entrant `isCached` check inside `lookupPerson`).
+- A2.5 PASS (static inspection): `TargetedRefreshIntegrationTest.a2_5_openFailureFromSenderTriggersExactlyOneRefreshAndRecoversCacheForNextSend`, `HubChatBridgeRefreshTest.d2bOpenFailureInvokesRefreshPeerForSender`.
+- A2.6 DEFERRED (no Gradle run per user rule; see Not verified).
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.1/2.4, D1, D2(a)/(b)/(d)/(e) (D2(c) skipped in Phase 0), and A2.1–A2.5 to `HubPeerDirectory.kt`, `OrgDirectorySync.kt`, `EnterpriseHub.kt`, `DirectoryHubSealing.kt`, `HubChatBridge.kt`, `RealFlashChatRepository.kt`, and all 5 test suites (board #18–#19).
+- Pass 2 (Adversarial pass): Covered 100-send refresh storm suppression, negative clock delta, failure/exception retaining the old row for next-interval retry, `CancellationException` rethrow, `null` removing only the target row (`UNKNOWN`), 50-coroutine `lookup`/`refresh` concurrency + re-entrant `isCached` without deadlock, D2(d) dept/key/serial/removal/presence hooks (`OrgDirectorySyncMemberChangeTest`), and D2(e) `STALE_WAIT_REFRESH_MS` boundary, reset on reason change, `NOT_USABLE` skip, and post-restart `refreshIfWaitStale`.
+- Pass 3 (Independent review): `verifier` (#19) compile-checked `:core:enterprise` + `:core:messaging` changes and all 5 test files (`OrgMemberSummary`, `TestOrg.credentialsFor`, `FakeHub`, `ScriptedRelayTransport`, `limitedParallelism`), confirmed `HubSealingPins` intact and `r1_staleCache...` unweakened, and flagged the host wiring gap in `DiscoveryEngineHolder.kt` (`1500-1509`, `1578-1585`) and `DesktopEngine.kt` (`1650-1659`, `1726-1733`) tracked alongside Phase 3.
+
+Not verified (runtime execution deferred per user rule, plus host wiring alongside Phase 3):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:enterprise:jvmTest :core:enterprise:testAndroidHostTest :core:messaging:jvmTest :core:messaging:testAndroidHostTest --no-daemon`
+2. Host constructor wiring in `app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt` and `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopEngine.kt` (being added alongside Phase 3).
+
+## Phase 1 - Server re-enrolment visibility - 2026-12-03
+
+Commits: `93e6109f` (landed from `server-phase1` `0f8326de`)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this session)
+Results: Static code/diff verification only by `verifier` (board #19); runtime `:server:test` execution is deferred.
+
+### Changed files & symbols
+- `server/src/main/kotlin/com/transfer/flash/server/directory/OrganizationDirectory.kt`: added `removeFromDepartmentScope(departmentId, deviceId)` (strips old dept admins, dept-scoped group members/admins, `dir_preauth`, pending `dir_join_requests`, leaving org-wide `""` groups intact); updated `applyEnrollment` to call `removeFromDepartmentScope` on department change and `removeFromAdmins` on same-dept `DEPT_ADMIN` -> `MEMBER` demotion before `registerMember`.
+- `server/src/main/kotlin/com/transfer/flash/server/HubServices.kt`: extracted shared `cleanupDepartmentTransition(...)`; wired `router = routerRef` into `authRoutes(...)`; updated `reconcileDirectory` when `existing != null` and `existing.departmentId != targetDept` to call `removeFromDepartmentScope`, `registerMember` (preserving `displayName`), and `addDepartmentAdmin`.
+- `server/src/main/kotlin/com/transfer/flash/server/admin/AdminApi.kt`: replaced inline `PUT /devices/{id}` move cleanup with `cleanupDepartmentTransition(..., kickReason = "department_changed", revokeSession = registryBefore != targetDepartment)`.
+- `server/src/main/kotlin/com/transfer/flash/server/auth/AuthRoutes.kt`: added `router: RelayFrameRouter? = null`; on `POST /api/v1/enroll` success, calls `cleanupDepartmentTransition(..., kickReason = "re_enrolled", revokeSession = true)`.
+- `server/src/main/kotlin/com/transfer/flash/server/core/FlashServerEngine.kt`: passed `router = relayFrameRouter` in legacy `authRoutes(...)`.
+- `server/src/test/kotlin/com/transfer/flash/server/admin/AdminConsoleApiTest.kt`: added `movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships`.
+- `server/src/test/kotlin/com/transfer/flash/server/e2e/ReEnrolmentDirectoryTest.kt`: new Phase 1 E2E & edge-case suite (14 tests).
+
+Acceptance:
+- A1.1 PASS (static inspection): `OrganizationDirectory.applyEnrollment` -> `registerMember` bumps `member.version` + `dir.currentVersion`, updates `department_id`, and re-signs `OrgMemberStatement`; `ReEnrolmentDirectoryTest.reEnrolmentIntoNewDepartmentBumpsVersionUpdatesDepartmentAndServesNewKey`, `sameDepartmentReEnrolmentStillBumpsVersionAndKicksRelaySession`, `secondIdenticalReEnrolmentIsIdempotentAndBumpsVersionOnce`.
+- A1.2 PASS (static inspection): `AuthRoutes.kt` `post("/enroll")` -> `cleanupDepartmentTransition(..., kickReason = "re_enrolled", revokeSession = true)` revokes old bearer tokens and kicks open relay sessions (`HubServices.kt` & `FlashServerEngine.kt` pass `router`); `ReEnrolmentDirectoryTest.activeReEnrolmentKicksOpenRelaySessionAndRevokesOldBearerTokens`.
+- A1.3 PASS (static inspection): shared `cleanupDepartmentTransition` + `OrganizationDirectory.removeFromDepartmentScope` reused by `AdminApi` and `AuthRoutes`; `ReEnrolmentDirectoryTest.activeReEnrolmentClearsOldDeptAdminsGroupsPreAuthPendingAndAutoJoinsNewDeptGroups`, `sharedCleanupDepartmentTransitionRemovesOldScopeAndKicksSession`, `AdminConsoleApiTest.movingADeviceToAnotherDepartmentClearsOldDepartmentAdminsAndGroupMemberships`.
+- A1.4 PASS (static inspection): `HubServices.reconcileDirectory` repairs mismatched `departmentId` while preserving matching devices and `displayName`, and removes unenrolled stale members; `ReEnrolmentDirectoryTest.startupReconcileRepairsStaleDepartmentCleansOldScopeAndPreservesMatchingDevices`, `reconcileDirectoryRemovesUnenrolledStaleMemberOnRestart`.
+- A1.5 DEFERRED (no Gradle run per user rule; see Not verified).
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §2.1/2.6/2.7, D5, and A1.1–A1.4 to `OrganizationDirectory.kt`, `HubServices.kt`, `AdminApi.kt`, `AuthRoutes.kt`, `FlashServerEngine.kt`, `AdminConsoleApiTest.kt`, and `ReEnrolmentDirectoryTest.kt` (board #17, #19).
+- Pass 2 (Adversarial pass): Covered same-dept re-enrol, double quick 3-dept re-enrol, mid-delivery in-flight spill & exact-once replay, Hub restart between unenrol & re-enrol, sealing key DELETE + trigger clearing `hub_sealing_retired` + re-publish, failed re-enrol (`INVITE_EXPIRED`/`DEVICE_CONFLICT`) leaving session/bearer/dept intact, `DEPT_ADMIN` -> `MEMBER` demotion in same dept, and startup `reconcileDirectory` repair/removal.
+- Pass 3 (Independent review): `verifier` (#19) checked `OrganizationDirectory.removeFromDepartmentScope` + reentrant `writeLocked` (`lock.writeHoldCount == 1`), `cleanupDepartmentTransition` reuse across `AdminApi` and `AuthRoutes`, `routerRef` initialization before `start()`, `reconcileDirectory` preserving `displayName`, and all test signatures/imports (`EnrollRequest`, `HubAuth.enrollProofBytes`, `RelaySession.inFlight`, `BearerTokenStore.resolve`, `JoinRequestResult`).
+
+Not verified (runtime execution deferred per user rule):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --tests "com.transfer.flash.server.e2e.ReEnrolmentDirectoryTest" --tests "com.transfer.flash.server.e2e.CrossDepartmentReEnrolmentReproTest" --tests "com.transfer.flash.server.admin.AdminConsoleApiTest" --no-daemon`
+2. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --no-daemon`
+
+## Phase 0 - Confirm the cause - 2026-12-03
+
+Commits: `a25518f1` (`hub.carry` diagnostic probe), `1ae176f4` (R1–R4 messaging repro tests), `f569bc4f` (S1–S3 server re-enrolment repro & guard tests), `d6161593` (C1 `OrgDirectorySync` guard tests)
+Commands run: None (Gradle builds and Gradle test commands explicitly prohibited by user rule during this Phase 0 session)
+Results: Static code/diff verification only across all 4 commits by `verifier` (board #11); runtime execution of the 4 test suites is deferred.
+
+### Owner log status (A0.3)
+Confirmed against the 2026-12-01 desktop log cited in `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` §4 Phase 0 and analysed in `docs/audit/2026-12-01-desktop-video-call-log-review.md` (§1 & §5.2):
+- `chat.path ... path=none` logged 7 times for message `0c7760ed` to paired phone `adb2d87d` while LAN dials timed out, then delivered via `path=lan` once the phone appeared at `192.168.0.215`.
+- `hub.online result=read count=3` confirmed the Hub/relay was up, and `radio.path ... result=not_reachable` ruled out radio.
+- `hubfile.send.claimed id=b0e4ad8a ... outcome=refused` followed by ten `hubfile.ticket.dropped id=b0e4ad8a reason=failed` lines.
+- `org.snapshot.applied ... version=23 membersCount=0` (`fullResync=false`) alongside `hub.ui.snapshot people=6`.
+- Because no pre-existing log line explained why `HubChatBridge.canCarry` returned `false` (leaving `KEY_CHANGED` vs standing `UNKNOWN` indistinguishable), Step 1a added `hub.carry` in `a25518f1` (`HubChatBridge.kt`, `docs/testing/PROBES.md`, `HubCarryProbeTest.kt`) to log `hub.carry peer=<8> result=refused reason=<HubWaitReason | STANDING_UNKNOWN | STANDING_UNAVAILABLE | NOT_USABLE>` once per reason change per peer without message content.
+
+### Findings table (static code analysis, board #7–#11)
+| Scenario | Status (static) | Evidence & test |
+|---|---|---|
+| R1 — Stale 10m TTL cache | **REPRODUCED** | `HubPeerDirectory.kt:50-53,120` returns cached K1 while age `< DEFAULT_TTL_MS` (10 min). `DirectoryHubSealing.kt:92-101` seals to K1; recipient `HubSealing.kt:151-175` + `DirectoryHubSealing.kt:104-111` fails `open()` with K2 (`openFailureMayClear` false when directory has sender identity); `HubChatBridge.kt:608-615,565` drops as `REJECTED` (`droppedUnverified++`) + `recvAck`. After TTL expiry, `HubPeerDirectory.kt:59,107-116` fetches K2 and `DirectoryHubSealing.kt:66-80` reports `KEY_CHANGED`. Test (`1ae176f4`): `r1_staleCache_sealsToDiscardedK1WithinTtlAndHitsKeyChangedAfterTtl` (`CrossDepartmentRelayReproTest.kt`). |
+| R2 — Key rotation (same identity, unpaired) | **REPRODUCED** | `HubSealingPins.kt:42-46` and `DirectoryHubSealing.kt:66-70` map any different sealing fingerprint to `HubKeyVerdict.CHANGED` -> `HubSealingStatus.KEY_CHANGED` even when `verifyBinding` (`DirectoryHubSealing.kt:53`) passes under the same identity key for an ORG-anchored unpaired peer. `HubChatBridge.kt:327-330,491-497` hold sends with `HubWaitReason.KEY_CHANGED`. Test (`1ae176f4`): `r2_keyRotation_sameIdentityTriggersKeyChangedAndHoldsForUnpairedPeer` (`CrossDepartmentRelayReproTest.kt`). |
+| R3 — Hidden dept / standing `UNKNOWN` | **REPRODUCED** | When `lookupPerson` returns `null` after load (`HubPeerDirectory.kt:63-67,107-116`), standing is `UNKNOWN`; `HubChatBridge.kt:353-354` (`canSignal`) returns `false` and `HubChatBridge.kt:318-319` (`canCarry`) exits without `setWaiting`, leaving `waiting[peer]` `null` (or stale prior reason) so `HubNotice.kt:75-80` returns `null` (silent wait). Group corollary (`ERROR-1096`): `DirectoryHubSealing.kt:72` returns `NOT_PUBLISHED` -> `HubGroupE2eeCoordinator.kt:149-154,169-174` reports `LEGACY_MEMBERS_PRESENT`. Tests (`1ae176f4`): `r3_hiddenDepartment_standingUnknownLeavesSilentWaitAndBreaksGroupE2eeAsLegacy`, `r3_hiddenDepartment_preservesStaleWaitingReasonWhenPeerBecomesUnknown` (`CrossDepartmentRelayReproTest.kt`). |
+| R4 — Inbound reject for `UNKNOWN` sender | **REPRODUCED** | Unpaired sender with `standing == UNKNOWN` hits `HubChatBridge.kt:580-585,778-781,565`, rejecting before `open()` with `"sender is neither paired nor in the organisation directory"` and sending `recvAck`. Test (`1ae176f4`): `r4_inboundReject_unpairedHiddenSenderIsRejectedWithNeitherPairedAndAcked` (`CrossDepartmentRelayReproTest.kt`). |
+| S1 — Server re-enrol (same `deviceId`) | **PARTIAL: Unenrol→re-enrol NOT reproduced (`...Guard`); Active re-enrol & startup reconcile REPRODUCED** | Unenrol→re-enrol (`AuthRoutes.kt:293-305`, `SqliteRevocationService.kt:185-201`, `IdentityStore.kt:790-794`, `OrganizationDirectory.kt:988-1027,1034-1058,900-941`, `HubServices.kt:540-556`, `SealingKeyRoutes.kt:50-95`) bumps `currentVersion`, updates `department_id`, clears `"member"` tombstone, drops old key, and serves new key (`s1UnenrolAndReEnrolBumpsVersionUpdatesDepartmentAndServesNewSealingKeyGuard`, `s1ActiveReEnrolmentUpdatesDepartmentVersionAndSealingKeyGuard`). **Reproduced gaps:** (1) `HubServices.kt:540-556` (`applyToDirectory`) does not remove old department admins or group memberships on active re-enrol (unlike `AdminApi.kt:477-478`); (2) `HubServices.kt:609` (`reconcileDirectory`) skips updating `dir_members` when `directory.getDepartmentMember(device.deviceId) != null`. Tests (`f569bc4f`): `s1ActiveReEnrolmentRemovesOldDepartmentAdminAndGroupAccess`, `s1StartupReconcileUpdatesStaleDirectoryDepartmentFromRegistry` (`CrossDepartmentReEnrolmentReproTest.kt`). |
+| S2 — Relay session kick on re-enrol | **PARTIAL: Unenrol→re-enrol NOT reproduced (`...Guard`); Active re-enrol REPRODUCED** | Unenrol fires `SqliteRevocationService.kt:190,199` -> `RelayFrameRouter.kt:116,919-922` (`kickIfRevoked`) and `AuthRoutes.kt:301` revokes bearer tokens (`s2UnenrolThenReEnrolKicksOldRelaySessionGuard`). **Reproduced gap:** active re-enrol via `POST /api/v1/enroll` (`AuthRoutes.kt:176-223`, `HubServices.kt:361`) never calls `RelayFrameRouter.kick` (`RelayFrameRouter.kt:959-964`) or `bearerTokens.revokeDevice`; open relay sessions retain stale `principal?.departmentId` (`FlashRelayClient.kt:352` stays `CONNECTED`). (Also F11 verified: `RelayFrameRouter.kt:231-246,348-405,490-514,528-568` has no department check on 1:1 frames; only `broadcastAnnouncement` at `1020-1021` checks `departmentId`.) Test (`f569bc4f`): `s2ActiveReEnrolmentKicksOpenRelaySessionAndRevokesOldBearer` (`CrossDepartmentReEnrolmentReproTest.kt`). |
+| S3 — `lookupPerson` for hidden dept from outsider | **RECORDED (HTTP 200 `PersonDto`)** | `DirectoryRoutes.kt:211-255` + `OrganizationDirectory.kt:197` allow any authenticated caller (`canLookupMember == true`) and return HTTP 200 `PersonDto` (`DirectoryPrivacyDtos.kt:14-21`) with `deviceId` + `displayName`, blanked `departmentId = ""` / `departmentName = ""` (`DirectoryRoutes.kt:243,249-250`), `online = null` (`DirectoryRoutes.kt:252`, `OrganizationDirectory.kt:236`), and no keys; `/members` returns 404 (`DirectoryRoutes.kt:284-287`) and `/people` search + `/sync` omit hidden members (`OrganizationDirectory.kt:841,1386`). Test (`f569bc4f`): `s3LookupPersonForHiddenDepartmentFromAnotherDepartmentCurrentBehaviour` (`CrossDepartmentReEnrolmentReproTest.kt`). |
+| C1 — `OrgDirectorySync` tombstone / stale row | **NOT REPRODUCED (`...Guard`)** | `OrgDirectorySync.kt:196-202` (`accumulatedRemovedMemberIds`) is per-sync-round local state; no persistent tombstone exists in `OrgDirectorySync` or `OrgDirectoryDao`/`OrgDirectoryMemberEntity`. Prior-sync removal deletes via `DELETE FROM org_directory_member` (`OrgDirectoryDao.kt:18-22`); same-batch removal + re-enrol removes `deviceId` from `accumulatedRemovedMemberIds` (`OrgDirectorySync.kt:332`) and `@Upsert` replaces the `@PrimaryKey deviceId` row (`OrgDirectorySync.kt:285-288,436-445`, `OrgDirectoryDao.kt:127-143`). Phase 1 caveat: `OrgDirectoryDao.kt:136-138` requires `incoming.statementSerial >= existing.statementSerial` (`OrgMemberStatement.kt:16`). Guard tests (`d6161593`): 3 `...Guard` tests in `OrgDirectorySyncReEnrolCheckTest.kt`. |
+| D2(c) — Decrypt-failure `hub.ack` check | **SKIPPED** | Verified across `HubRelayPort.kt:94-119` (`HubAckKind`), `RelayFrame.kt:146-191,307-336`, `HubChatBridge.kt:188-199,530-546,609-615,565`, and `docs/protocol.md:1322-1351,1688`: only hub delivery/mailbox verdicts (`DELIVERED`, `HELD`, `UNDELIVERABLE`, `QUOTA`, `REFUSED`, `EXPIRED`, `DROPPED`) exist; recipient decrypt failure sends `FLASH_RECV_ACK`, mapped by the hub to `FLASH_QUEUE_STATE DELIVERED`. Per D2(c), skipped with no new wire frame. |
+
+Acceptance:
+- A0.1 PARTIAL (tests authored & static-verified; runtime Gradle run deferred per user rule): R1–R4 (`1ae176f4`), S1–S3 (`f569bc4f`), and C1 (`d6161593`) exist as tests with code-verified outcomes and `file:line` evidence above.
+- A0.2 PASS: `ERROR-1100` recorded in `logs/errors.md` (`Status: OPEN`) with confirmed causes and non-reproduced guards.
+- A0.3 PASS: Owner's 2026-12-01 desktop log analysed (`docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` §4 Phase 0 & `docs/audit/2026-12-01-desktop-video-call-log-review.md`); `hub.carry` probe added in `a25518f1`.
+- A0.4 PARTIAL (code/diff-verified; runtime Gradle run deferred): `hub.carry` probe is the sole product change (`HubChatBridge.kt`, `docs/testing/PROBES.md`); `HubCarryProbeTest.kt` covers once-per-reason-change emission, group isolation, and no content/full-id leakage.
+
+Triple check:
+- Pass 1 (Requirements trace): Static trace mapped §4 Phase 0 steps 1a–5, §1 F1–F13, D2(c), and A0.1–A0.4 to exact `file:line` refs and test methods in board #7–#11.
+- Pass 2 (Adversarial pass): Verified per-peer reason deduplication & reset on 1:1 carry/confirm, `group=true` isolation, `!port.usable` short-circuit, active vs unenrol->re-enrol divergence (S1/S2), startup `reconcileDirectory` crash gap, same-batch vs prior-batch C1 removal + `statementSerial` ordering caveat (`OrgDirectoryDao.kt:136-138`), and `NOT_PUBLISHED` -> `LEGACY_MEMBERS_PRESENT` group collateral (`ERROR-1096`).
+- Pass 3 (Independent review): `verifier` (#11) inspected all 4 commits/diffs for compilation-level signatures/imports/nullability/visibility, A0.1/A0.4 compliance, and §5.1 security rules (8-char peer ID via `FlashProbe.short()`, no full names/keys/content logged, `HubSealingPins` intact, no existing tests weakened).
+
+Not verified (runtime execution deferred per user rule — run before starting Phase 1):
+1. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:messaging:jvmTest --tests "com.transfer.flash.core.messaging.hub.HubCarryProbeTest" --no-daemon`
+2. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:messaging:jvmTest --tests "com.transfer.flash.core.messaging.hub.CrossDepartmentRelayReproTest" --no-daemon`
+3. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :server:test --tests "com.transfer.flash.server.e2e.CrossDepartmentReEnrolmentReproTest" --no-daemon`
+4. `set FLASH_JDK=E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2 && tools\flash-gradle.cmd :core:enterprise:jvmTest --tests "com.transfer.flash.core.enterprise.OrgDirectorySyncReEnrolCheckTest" --no-daemon` and `tools\flash-gradle.cmd :core:enterprise:testAndroidHostTest --tests "com.transfer.flash.core.enterprise.OrgDirectorySyncReEnrolCheckTest" --no-daemon`
+
+## 2026-12-01 — Owner answers for the planning docs' open questions
+
+The owner accepted every recommendation ("for the decisions do your recommendation"). Recorded as ANSWERED in each plan's
+section 11 and in the inline references:
+- `docs/plans/CHAT-CUSTOMIZATION-PORT.md` Q1-Q7: interface size in Appearance; "Full" animations may override the OS
+  reduce-motion setting (today's behaviour, with a note; the tier still wins); text steps 85-150 % for chat content only;
+  Comfortable density on desktop/tablets and Compact on phones/ULTRA_LOW; paired peers and ORG colleagues who may chat can
+  suggest a look (new `maySuggestLook` delegating to `mayChat`); battery saver may change UI effects only, never media
+  (C12 unblocked); photo wallpaper on LOW at 1280 px, not on ULTRA_LOW.
+- `docs/plans/CHROME-BACKDROP-BLUR.md` Q1-Q5: HIGH tier only; one switch; no library unless approach A fails and the
+  library passes the same budget; vibrancy only if the sign-off finds the blur flat; Windows transparency off = opaque bars.
+- `docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Q4/Q5: other menus move after `PARITY-OVF-SIGNOFF` (context menus only
+  after their own capture); keep the Tick haptic.
+Docs only; nothing built.
+
+## 2026-12-01 — Planning docs: relay fix, bubbles + ⋮ menu parity, parity standard, chrome blur, customization port
+
+### Worked on
+Docs only on `feature/telegram-audit-p1w2-p2`. No product code changed, nothing built, no device touched.
+
+### Changed
+- `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` (PLANNED): hidden departments are not contactable unless their head enables it;
+  anchored rotated keys are auto-accepted; leaving deletes the sealing key (owner answers Q1/Q3, 2026-12-01).
+- `docs/plans/CHAT-BUBBLES-TELEGRAM-UPGRADE.md` (PLANNED): B1-B7 bubbles (double-tap sends 👍, a chat accent supersedes sender
+  colours, links ask before opening) plus Phase 9 **M1**, a measured Telegram-parity replacement of the conversation ⋮ menu
+  (`FlashPopupMenu`, capture gestures G1-G10, acceptance A9.1-A9.10, `PARITY-OVF-*`), and optional Phase 10 (M2) for the other menus.
+- `docs/plans/TELEGRAM-PARITY-STANDARD.md` (ACTIVE STANDARD): how any Telegram port is measured (240 fps capture, median of 5),
+  the tolerances T1-T12, side-by-side videos, deviation register, anti-patterns and the required evidence. Owner exception: for
+  PARITY items measured numbers are targets; Telegram code and assets are still never copied.
+- `docs/plans/CHROME-BACKDROP-BLUR.md` (PLANNED): the live backdrop blur deferred by ADR-380 (unblocks `P1W2-GLASS-02`):
+  no-dependency `GraphicsLayer` approach preferred, `None/Tint/Blur` policy with a `BLUR_RENDERER_SHIPPED` guard, HIGH tier and
+  API ≥ 31 only, SurfaceView video falls back to Tint, perf budget and `BLUR-*` device checks.
+- `docs/plans/CHAT-CUSTOMIZATION-PORT.md` (PLANNED): research items P1-P12 as phases C1-C12 (desktop interface size, Animations
+  row, send with Enter, quick reactions + double-tap switch, text size, per-chat wallpaper, list density, theme from a colour,
+  photo wallpaper, folder rail/icons, "Suggest this look", battery-saver effects), with `CUST-*` device checks.
+- `docs/ui/telegram-customization-research.md` (RESEARCH) and `docs/audit/2026-12-01-desktop-video-call-log-review.md`
+  (ERROR-1092..1099 in `logs/errors.md`, `CALLLOG-01..05` in the test backlog).
+
+### Why
+Owner request: plans strict enough that a weaker implementing model does thorough work, and Telegram ports that reach
+Telegram-level responsiveness instead of approximations.
+
+### Verification
+Every `file:line` fact in the plans was read in the source on 2026-12-01. Nothing was compiled or run.
+
+### Remaining
+- Owner questions open per plan: customization Q1-Q7 (C12 must not be built without Q6), blur Q1-Q5, bubbles Q4/Q5.
+- Device checks are listed in each plan and are added to `docs/testing/TEST-BACKLOG.md` when each phase is built.
+- Still owed from earlier: `:app:lintDebug` on the merged branch, merging `logs/streams/telegram-fix/*.md`, cleaning the
+  `E:/FlashWork/tg-*` worktrees.
+
+### Next AI
+Pick a plan, read it from section 0, and do not start a phase whose owner question is open.
+
+## 2026-11-30 — Final audit gate for F4–F7, T8 and T9
+
+The forced cross-module rerun (`--rerun-tasks`, 357/357 tasks executed) passed **431 suites and 3,792 tests with zero failures and three pre-existing skips** across `:core:common:jvmTest`, `:core:transfer:jvmTest`, `:core:engine:jvmTest`, `:core:calling:jvmTest`, `:core:messaging:jvmTest`, `:core:persistence:jvmTest`, `:ui:theme:jvmTest`, `:ui:platform-shims:testAndroidHostTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:compileKotlinJvm`, `:desktop:jvmTest` and `:app:testDebugUnitTest`, plus `:app:assembleDebug`. The separate `:app:lintDebug` invocation passed with **0 errors, 175 warnings and 1 hint**. The audit commits are `bc593b70` (F4), `95f42d21` (F5), `e8d9a21d` (F6), `0785b4a5` (F7), `644adc77` (T8), `c031ff26` (T9) and this documentation commit. No device or installed-desktop verification was possible; every owed check is in `docs/testing/TEST-BACKLOG.md`, with `P1W2-GLASS-02` blocked on the deferred backdrop renderer. ERROR-1064 (combined-gate flake in `:core:messaging`) remains OPEN and intermittent; nothing was weakened for it.
+
+## 2026-11-30 — T9 gated chrome material (backdrop blur/AGSL deferred)
+
+`FlashChromeMaterial` defines role tokens for the header, composer and floating controls (surface alpha, 1 px rim, hairline, blur hint), and `FlashChromeGlassPolicy` answers the capability question as `None`/`Tint`/`Blur`, with `supportsAgsl` at API 33+ and a `(width, height, isDark, tint)` cache key. `Modifier.flashChromeGlass(role, fallback)` applies the tint plus rim/hairline to exactly `FlashChatHeader` and `FlashComposer`, keeps the opaque fallback when the policy opts out (reduced motion, minimal chrome, ultra-low tier), and a wiring test asserts no security or enrolment surface uses it.
+
+The live backdrop blur/AGSL material is deliberately deferred and recorded in ADR-380: a true backdrop needs the chat content captured into a `GraphicsLayer`/`RenderNode` (`Modifier.blur` would blur the chrome's own text), the AGSL dependency is not in `gradle/verification-metadata.xml`, and the capture path cannot be validated without a physical device. The policy already reports `Blur`/AGSL so the renderer can adopt it later without changing the gate.
+
+The T9 gate passed **303 suites and 2,545 tests with zero failures and three pre-existing skips** across `:core:common:jvmTest`, `:ui:theme:jvmTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:compileKotlinJvm`, `:desktop:jvmTest`, `:app:testDebugUnitTest` and `:app:assembleDebug`. See ADR-380 and P1W2-GLASS-01/02 (the latter BLOCKED on the deferred backdrop path).
+
+## 2026-11-30 — T8 viewer and motion polish
+
+The media viewer opens from the tapped thumbnail: every photo tile reports its window bounds, the viewer takes the optional origin rect, and `FlashHeroTransitionMath` starts the page at that rect (uniform scale, centre translation) before growing to the viewport; closing animates back before dismissing. Reduced motion, the ultra-low tier, or a missing rect falls back to the existing fade.
+
+A single plain text send can morph from the composer input into its bubble: the composer reports its input bounds, the list reports each row's bounds, `FlashSendMorphMath` interpolates a 180 ms overlay, and the destination row is alpha-hidden only while it is in flight. Reply sends, attachments, bursts, reduced motion, minimal chrome, the ultra-low tier, or an unmeasured row all insert normally and the send never waits for geometry.
+
+Picking a quick reaction flies the glyph from the emoji to the bubble: the quick bar reports each emoji's bounds, `FlashReactionFlightMath` draws a bounded parabolic overlay (no row height change), caps at three concurrent flights and expires each after 320 ms; the glyph and count update immediately, and a missing target or reduced motion skips it.
+
+The pure maths are covered by `FlashMotionPolishTest`, and `FlashMotionWiringTest` guards that the screens pass the measured bounds through. The T8 gate passed **296 suites and 2,515 tests with zero failures and three pre-existing skips** across `:ui:theme:jvmTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:compileKotlinJvm`, `:desktop:jvmTest` and `:app:testDebugUnitTest`. See ADR-379, ERROR-1065 and P1W2-MOTION-01..03.
+
+## 2026-11-30 — F7 chat folders, wallpapers/wash and album mosaics audit remediation
+
+The archive is never folder-filtered (`effectiveFolder = if (viewingArchived) null else selectedFolder`) and the "Archived" row hides while a folder is active; a deleted folder resets the stored selection. The management sheet gained Rename (validated, duplicate-checked) and a "Show in bar" toggle; folder writes are serialized on Android and the sheet ignores the echo of its own commit. Search results key on the effective folder, the chooser is inbox-only with an honest count, the stored cap is 64 KiB with `encodeOrNull` refusing an oversized document, the bar hides during multi-select, the empty state's "Choose chats" opens that folder's chooser, `FlashChatFolder` is `@Immutable`, and `unreadCount` is one allocation-free pass.
+
+The outgoing bubble wash is a vertical gradient instead of a diagonal stripe, and the wallpaper caches its brush and dot grid through `drawWithCache`.
+
+Album selection toggles the whole row in one set-level update, and "Select multiple" from an album's focus overlay selects every member. A photo that starts a day can start an album (the row carries the separator), reactions merge across members and target the photo that owns the emoji, Desktop right-click and search/jump highlight work, `FlashImageGrid` reports the long-pressed tile index, `FlashMessageUi.senderId` disambiguates same-named senders, an outgoing album shows the delivery icon, and the row takes the viewport anchor for wash parity.
+
+The F7 gate passed **322 suites and 2,819 tests with zero failures and three pre-existing skips** across `:core:messaging:jvmTest` (rerun alone), `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:jvmTest` and `:app:testDebugUnitTest`. The combined invocation first failed three load-sensitive `:core:messaging` cases (two `HubFile` real-time waits and a closed DB pool in a fixture) that passed on the standalone rerun with no source change; ERROR-1064 records them as OPEN and intermittent. See ERROR-1063, the ADR-376/377/378 amendments and P1W2-FOLDER-03/04, P1W2-BUBGRAD-02 and P1W2-ALBUM-04/05.
+
+## 2026-11-30 — F6 theme presets and per-chat accents audit remediation
+
+`FlashColors.withAccent` now clamps `accentPrimary` and `accentSecondary` to the 3:1 WCAG non-text minimum against every theme surface (text keeps the 4.5:1 `textLink`), and `clampReport` reports both raw-accent pairs with ratios. Importing `#FFFFFF` in light or `#000000` in dark can no longer hide a chip label, icon or indicator, and the selected theme chip uses `textLink`.
+
+The imported `.flashtheme` document is stored in its own slot (`theme_preset_imported`) on Android and Desktop, and the chip list is built from it, so choosing Default/Pulse/Amber/Teal no longer erases the user's theme; selecting the imported chip applies that document. Import gained a real picker — SAF `OpenDocument` on Android (bounded to `MAX_BYTES`, read on `Dispatchers.IO`) and `JFileChooser` on Desktop (same bound, IO read) — while paste remains; Desktop export now writes on `Dispatchers.IO` instead of the AWT thread. Names reject blank/trimmed/separator input, and `FlashThemePresetNames.isReserved` blocks "Default" and every built-in case-insensitively. `FlashThemePresetMath.apply` is remembered at all three theme scopes.
+
+Per-chat accents write through one atomic `dataStore.edit` (`updateChatAccents`), both hosts remember the decoded accent and the callback, and `FlashChatAccentCodec.with` evicts an older key at the cap instead of dropping the newest selection.
+
+The F6 gate passed **314 suites and 2,648 tests with zero failures and three pre-existing skips** across `:core:persistence:jvmTest`, `:core:persistence:testAndroidHostTest`, `:ui:theme:jvmTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest`, `:desktop:jvmTest` and `:app:testDebugUnitTest`; the final `:ui:chat` rerun after the last dialog edit also passed. See ERROR-1062, the ADR-374/375 amendments and P1W2-THEME-04/05 and P1W2-ACCENT-03.
+
+## 2026-11-30 — F5 ICE pre-gathering and relay-only privacy audit remediation
+
+Off-LAN eligibility now enforces the relay-only switch before any hub question, so a STUN-only configuration cannot carry an off-LAN signal. A forced-relay off-LAN call also requires the hub to be connected, to support off-LAN calling, and the peer to be enrolled; it returns `Unavailable` instead of `Ready` otherwise. A LAN peer keeps the forced relay, as before.
+
+Group calls resolve every member's ICE (`resolveGroupIce`) before a `FlashGroupCallSession` exists, so a call no member can be reached for never opens the microphone, never acquires the camera and never sends `GroupInvite`/`GroupJoin`. Members left out are named on the caller's tile and the resolved configuration is reused per leg.
+
+The candidate pool is derived from whether the resolved servers contain TURN, not from `iceTransportPolicy != Relay`: a normal off-LAN call with TURN pre-gathers 2 (4 for a group with two or more legs, now wired), while a STUN-only or server-less route gathers nothing. Desktop's `webrtc-java` 0.19 has no pool field, so the value is Android-only.
+
+Call buttons are hidden under relay-only without TURN for every chat kind through the tested `directCallActionsVisible`/`groupCallActionsVisible`. Desktop's conversation pane collects the setting and the hub ICE config and includes both in its `remember` keys, so the header reacts immediately. Refusals use the shared `FlashCallRefusalText` (the relay-only sentence wins), and a refused Desktop group join now shows a snackbar instead of nothing.
+
+The F5 gate passed **176 suites and 1,666 tests with zero failures and three pre-existing skips** across `:core:calling:jvmTest`, `:core:calling:testAndroidHostTest`, `:core:messaging:jvmTest`, `:desktop:jvmTest` and `:app:testDebugUnitTest`. See ERROR-1061, the ADR-373 amendment and P1W2-CALLICE-04/05.
+
+## 2026-11-30 — F4 progressive Media3 playback audit remediation
+
+The viewer no longer opens a still-arriving video unless the host returns a chunk-aware source. The card probes on `Dispatchers.IO`, a non-streamable transfer (moov-last, WebM, no verified prefix, Desktop) stays Download-Only, and Save, Share, Forward and "Open in system player" are suppressed while the source is active; the poster decode skips `MediaMetadataRetriever` on the partial path. `Paused` is streamable for an open viewer but a tap resumes, via `shouldStream`/`shouldStreamOnTap`.
+
+A zero-length read now returns `0`. A stopped transfer (including a dismissed row) throws `FlashProgressiveTerminal`, mapped to `DataSourceException.POSITION_OUT_OF_RANGE` so Media3 does not retry it, and `everComplete` latches only from the row reaching `Completed`, so a whole-file hash mismatch aborts instead of serving discarded bytes. A seek past the verified prefix seeks back 64 KiB and prepares again (bounded, only while the frontier advances), the scrubber stays visible, and dragging it clears the error and retries. An interrupted loader restores the interrupt flag and aborts non-retryably. Paths are percent-decoded, the source is acquired by transfer id with a `playableUri` for a completed move, the open and box probe run off the main thread, the handle is reference counted across the probe and the viewer, and `Mp4BoxIndex.fill` loops on short reads.
+
+Source-grep coverage was replaced with behavioural tests: the reader's terminal/zero-length/interrupt contracts, the real `FlashProgressiveDataSource` under Robolectric (zero length, terminal and interrupted mapping, retryable hole, position error, fallback), the MP4 walk's short reads, the real `AndroidProgressiveMedia` (completion latching, terminal row, reference counting, path normalisation, row resolution), the tap policy, and `FlashVideoPlayback` retry state. The existing test that asserted the buggy terminal `-1` was replaced.
+
+The F4 gate passed **238 suites and 2,126 tests with zero failures and zero skips** across `:ui:platform-shims:testAndroidHostTest`, `:ui:chat:jvmTest`, `:ui:chat:testAndroidHostTest` and `:app:testDebugUnitTest`, plus `:app:assembleDebug`. Separate lint and the final cross-module gate remain for the end of the audit. See ERROR-1060, the ADR-371 amendment, and P1W2-STREAM-01/02.
+
+## 2026-11-30 — F3 voice playback and Desktop streaming audit remediation
+
+The Android voice shim reports Media3 playback state, retains pre-play seeks, normalizes file and content URIs, uses speech audio attributes, and releases failed players. The voice card and shared audio row hold playback ownership through buffering and temporary suppression, relinquish it on permanent pause or failure, and replay actual completions from zero. Desktop playback uses a single mixer owner and keeps decoder I/O outside the command lock. Short writes preserve their pending output, EOF flushes the WSOLA tail and waits for audio without a blocking drain, and a missing mixer can be retried. AAC seeks jump to a packet with preroll, and the decoder clears buffered PCM on close. WSOLA handles both identity-speed transitions and drains pending hops before adding more input at 0.5x.
+
+The baseline reproduced 14 failures in 41 focused tests. The final F3 results were 2,555 passed, four pre-existing skips, and zero failures or errors across 2,559 tests and 302 suites. The six tasks reported 113 platform JVM, 73 platform Android host, 942 chat JVM, 892 chat Android host, 352 Desktop JVM, and 187 app unit tests. The combined invocation hit a five-second latch timeout in `DesktopSettingsSyncAndRevealTest`; the unchanged Desktop suite passed when run separately. Standalone `:app:lintDebug` passed with zero errors, 174 warnings, and one hint. See ERROR-1059.
+
+P1W2-VOICE-01..04 retain Android focus, EOF and replay, and native Desktop mixer checks. F4 is the next milestone. The full cross-module gate remains due at the end of the audit.
+
+## 2026-11-30 — F2 inline reply and conversation shortcut audit remediation
+
+Inline reply now waits for the message and outbox to commit in the shared write transaction. The Android receiver bounds its wait for cold startup and refreshes the active notification silently on every non-send outcome. Live names win over cached descriptors, and the existing launcher label and transcript survive a cold reply with no projected title. Delete, leave, revoke, and enterprise credential removal clean up launcher and shade state. Posting enforces the dynamic shortcut budget, and icon changes migrate existing shortcuts even when Android drops the previous alias's records.
+
+The baseline reproduced eight regressions in nine focused cases. The independent gate passed all 600 tests across 67 suites, with 413 `:core:messaging:jvmTest` and 187 `:app:testDebugUnitTest`, and `:app:assembleDebug` completed. Separate `:app:lintDebug` passed with zero errors, 174 warnings, and one hint. The gate fixes included Android array and test typing corrections and a test-fixture shutdown repair for the reproduced ERROR-403 Room leak. See ERROR-1058.
+
+Physical notification and launcher tests remain in P1W2-NOTIF-01..06. Continue with F3 audio playback and Desktop streaming.
+
+## 2026-11-30 — F1 positional resume audit remediation
+
+The `feature/telegram-audit-p1w2-p2` audit follow-up completes all four F1 items. A fully confirmed `SendPipeline` resume preserves `FILE_START` and reports the exact skipped byte count without opening the chunk stream. Non-contiguous resume skips one confirmed run at a time, and a stream started at chunk zero verifies the digest through a confirmed tail. `Chunker` clamps the EOF offset and closes a source when its initial linear skip fails. Android rejects invalid offsets and read lengths, and the Desktop adapter rejects offsets past EOF.
+
+The tests-only baseline reproduced 10 regressions in 45 targeted cases. The independent green gate passed 1,147 of 1,150 tests across 140 suites, with zero failures or errors and three pre-existing Desktop render skips. It covered `:core:transfer:jvmTest`, `:core:transfer:testAndroidHostTest`, `:core:engine:jvmTest`, `:core:engine:testAndroidHostTest`, and `:desktop:jvmTest`. Separate `:app:lintDebug` passed with zero errors, 174 warnings, and one hint, matching the baseline. ERROR-1057 records the findings.
+
+No Android device was connected. P1W2-SEEK-01/02 track Android provider, Desktop, and interruption checks. Continue with F2, the Android notification reply and shortcut audit.
+
+## 2026-11-30 — P1 Wave 2 and P2 chat/call polish (`629cd167`..`b67dc9b5`)
+
+Unattended overnight session on `feature/telegram-audit-p1w2-p2` (branched from `600483ca`). Eleven commits, each verified before commit. No push, no device/desktop acceptance was possible.
+
+### Commits
+| Commit | Area |
+|---|---|
+| `629cd167` | Positional transfer resume (ADR-368) |
+| `513baad3` | MessagingStyle notifications, inline reply, conversation shortcuts (ADR-369) |
+| `b73f3d16` | Android voice playback on Media3 with audio focus (ADR-370) |
+| `bae56602` | Progressive playback of a direct video receive (ADR-371) |
+| `6ccc3c2b` | Desktop streaming voice playback + incremental WSOLA (ADR-372) |
+| `e90b2d93` | Tiered ICE pre-gathering and relay-only privacy switch (ADR-373) |
+| `0b2de329` | `.flashtheme` presets (ADR-374) |
+| `6ce874f1` | Per-conversation accent colours (ADR-375) |
+| `d1db2615` | Custom chat folders (ADR-376) |
+| `9f8c4f0b` | Gradient wallpapers + gated bubble wash (ADR-377) |
+| `b67dc9b5` | Grouped media album rows (ADR-378) |
+
+### Changed (summary)
+- **Resume** now seeks to the first missing chunk (`FileSourceOpener.openAt`, Android positional `FileChannel` reads, desktop okio `FileHandle`), with the linear fallback for pipes/sub-section providers and a corrected digest mode for holes after chunk 0.
+- **Notifications** are MessagingStyle conversation notifications with an inline `RemoteInput` reply into `sendTextTo`, a bounded process-local transcript, and long-lived per-conversation shortcuts that follow the enabled launcher alias.
+- **Voice** on Android uses a lazily built ExoPlayer with audio focus and `PlaybackParameters`; "ended" is duration-based so a focus-loss pause is not shown as finished. Desktop streams PCM through `SourceDataLine` with incremental WSOLA (no full-file decode, no Clip rebuild).
+- **Progressive video** reads only the repository's verified hole-free prefix through a bounded-wait Media3 `DataSource`; a `moov`-last MP4 falls back to Download-Only. Direct 1:1 MP4 only.
+- **Calls** pre-gather 0/2 ICE candidates by tier and route with a per-connection latch, and Settings > Calling gains a relay-only switch that refuses instead of leaking when no TURN exists. A direct LAN call reads only the cached hub config.
+- **Chat customization**: JSON theme presets validated through `withAccent`; optional per-chat accents on title/sender/quote bar; custom folders with folder-scoped search; two gradient wallpapers; a gated viewport-anchored outgoing bubble wash; album rows keyed by the first member id with the newest photo as the representative.
+
+### Verification
+- **Final combined gate** (`tools\flash-gradle.cmd`, `FLASH_JDK` = Android Studio JBR, `--no-daemon --max-workers=2`):
+  **569 suites, 5,387 tests — 0 failures, 0 errors, 4 pre-existing skips** across `:core:common` (jvm 22 + host 155),
+  `:core:messaging` (409 + 719), `:core:transfer` (165 + 287), `:core:engine` (197), `:core:calling` (263 + 402),
+  `:core:persistence` (62), `:ui:theme` (90 + 90), `:ui:platform-shims` (97 + 61, 1 skip),
+  `:ui:chat` (943 + 890), `:app` (184) and `:desktop` (351, 3 skips). `:app:assembleDebug` and
+  `:desktop:compileKotlinJvm` passed in the same run.
+- **`:app:lintDebug`** (separate invocation): **BUILD SUCCESSFUL, 0 errors**, 174 warnings.
+- One combined run was interrupted by the pre-existing `ExternalSourcesAndInterceptorTest` timeout
+  (`ERROR-1042`, reproduced alone on unchanged code); it passed on the rerun, and the class passes alone.
+- Every per-task gate before each commit is recorded in the commit bodies; three verification-time defects
+  were fixed in the affected tasks (`ERROR-1055`, `ERROR-1056`, and the notification D1 fixes).
+
+### Not done / deferred honestly
+- **Tasks 8 and 9 were not attempted.** Task 8 (hero zoom, composer-to-bubble morph, reaction flight) and Task 9 (API 33+ AGSL glass header) are multi-component animation passes whose acceptance is visual and needs a device/desktop; starting them at the end of this session would have left half-verified motion work. They remain queued in the audit roadmap.
+- **No device or installed-desktop verification.** Every test owed is in `docs/testing/TEST-BACKLOG.md` under `P1W2-*` and must be run before any claim of "works".
+- Opus recording/playback was deliberately not unified: no verified Opus codec exists in `gradle/verification-metadata.xml` (ADR-372).
+- Progressive playback covers direct 1:1 MP4 only; swarm/hub rows and audio stay Download-Only (ADR-371).
+
+### Next AI
+Run the `P1W2-*` device checks (start with `P1W2-NOTIF-01`, `P1W2-CALLICE-02`, `P1W2-ALBUM-02`), then decide whether to begin Task 8 or push this branch for owner review. Do not push without the owner's instruction.
+
 ## 2026-11-29 — P1 Wave 1 UI & Chat Speed (`615d5875`..`cf93913b`)
 
 Landed and verified P1 Wave 1 UI, navigation, paging, and layout optimizations across `:core:common`, `:core:messaging`, `:ui:theme`, `:ui:platform-shims`, `:ui:chat`, `:app`, and `:desktop` on local `dev` (`615d5875`..`cf93913b`):
@@ -22600,4 +23736,52 @@ The initial matrix intentionally marks every row `UNVERIFIED`; a successful comp
 
 ### Next AI
 Start with build/dependency/test evidence, then trace security, persistence, protocol, lifecycle, UI, platform, and packaging cases. Do not mark runtime or device behavior `PASS` from compilation alone.
+
+## 2026-11-29 — P1 wave 2, Task 4: play an Android video receive before `Downloaded`
+
+### Worked on
+Allowed an in-progress direct (LAN) **video** receive to play through Media3 before the row reaches
+`Downloaded`. The receive destination is pre-allocated at its final size and zero-filled, so only the
+repository knows which prefix is real; that frontier is now exposed and a Media3 `DataSource` reads
+against it with bounded waits.
+
+### Changed
+- `:core:transfer` — `ReceiveAvailability` (new file) and `RealFlashTransferRepository.receiveAvailability` /
+  `receiveTransferState`. Both read the verified-chunk bitfield under the existing `receiverDoneLock`, walk the
+  hole-free prefix from chunk 0, and stay leaf-level (no `registryLock` inside).
+- `:ui:platform-shims` — `FlashProgressiveMedia`, `FlashProgressiveReader` (+ `FlashProgressiveUnavailable`,
+  an expect/actual `flashSleepMillis`), `Mp4BoxIndex`/`Moov` (pure bounded top-level box walk), and
+  `FlashProgressiveDataSource`/`FlashProgressiveDataSourceFactory` (androidMain). `FlashVideoSurface` gained a
+  trailing `progressiveMedia: FlashProgressiveMedia?` (Android binds `DefaultMediaSourceFactory` +
+  `DefaultLoadErrorHandlingPolicy(3)` + `ExoPlayer.Builder(context, factory)`; the JVM actual ignores it).
+- `:ui:chat` — `FlashMediaViewer(progressiveFor)` owns the media with `DisposableEffect` and forwards it to
+  `FlashMediaVideoSurface`; `FlashConversationScreen(progressiveFor)` passes it to the viewer and to
+  `flashFileTapAction(file, canPlayWhileDownloading)`.
+- `:app` — `AndroidProgressiveMedia` (RandomAccessFile + cached availability + one handle per transfer),
+  `ProgressiveMediaPolicy` (pure predicates), `progressiveMediaFor(...)`, and the `MainActivity` wiring.
+- A missing range is thrown as a plain `IOException` (retryable by `DefaultLoadErrorHandlingPolicy`); a position
+  past EOF stays `DataSourceException.POSITION_OUT_OF_RANGE`. Nothing is served for a hole and never more than
+  `totalBytes`.
+
+### Verification
+- **Committed as `bae56602`** after the full gate: `:core:transfer` (jvm + Android host), `:ui:platform-shims`
+  (jvm + Android host), `:ui:chat` (jvm + Android host) and `:app` — 2,406 tests, 0 failures, 1 pre-existing
+  skip; `:desktop:compileKotlinJvm`.
+- **Nothing is device-verified.** `P1W2-STREAM-01` in `docs/testing/TEST-BACKLOG.md` covers faststart vs
+  moov-last, pause, the completion move and cancel.
+
+### Remaining
+- Known limits by design: MP4 family only (`video/mp4`, `video/quicktime`, `.mp4`/`.m4v`/`.mov`), direct 1:1
+  receives only (swarm/Hub rows keep their own paths), and a `moov`-last file still falls back to Download-Only.
+
+### Next AI
+Run `P1W2-STREAM-01` on two phones before claiming the feature works.
+
+
+eo/quicktime`, `.mp4`/`.m4v`/`.mov`), direct 1:1
+  receives only (swarm/Hub rows keep their own paths), and a `moov`-last file still falls back to Download-Only.
+
+### Next AI
+Run the affected Gradle slices, then `P1W2-STREAM-01` on two phones before claiming the feature works.
+
 

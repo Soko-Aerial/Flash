@@ -16,6 +16,9 @@ import com.transfer.flash.core.persistence.db.entity.ReactionEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
+/** Local-only sender id used for quiet non-blocking Hub system lines (D3 key rotation). */
+internal const val HUB_SYSTEM_SENDER_ID: String = "system"
+
 /**
  * Lock-free per-open-conversation paging window state (OP-01, CH-09).
  *
@@ -130,7 +133,9 @@ internal class IncrementalConversationProjector(
 
     fun projectBase(entitiesNewestFirst: List<MessageEntity>, nowMs: Long): BaseSnapshot {
         val newestMessageId = entitiesNewestFirst.firstOrNull()?.localId
-        val newestInboundId = entitiesNewestFirst.firstOrNull { it.senderId != localDeviceId }?.localId
+        val newestInboundId = entitiesNewestFirst.firstOrNull {
+            it.senderId != localDeviceId && it.senderId != HUB_SYSTEM_SENDER_ID
+        }?.localId
         if (entitiesNewestFirst.isEmpty()) {
             prevBaseById = emptyMap()
             return BaseSnapshot(
@@ -244,6 +249,11 @@ internal class IncrementalConversationProjector(
                     groupPosition = groupPosition,
                     showSenderHeader = showSenderHeader,
                     daySeparator = daySeparator,
+                    // Task 7d (part two): the album window is decided from real send times, not the
+                    // formatted label. `entity` equality above already covers a changed `sentAt`.
+                    sentAtMs = entity.sentAt,
+                    // F7: the device id disambiguates two senders who share a display name.
+                    senderId = entity.senderId,
                 )
                 applyCallEvent(rawBase, entity)
             }

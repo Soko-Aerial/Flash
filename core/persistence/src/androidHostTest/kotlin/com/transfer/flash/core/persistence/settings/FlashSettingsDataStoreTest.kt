@@ -53,6 +53,7 @@ class FlashSettingsDataStoreTest {
         assertEquals(365, settings.retentionDays.first())
         assertEquals("", settings.displayName.first())
         assertEquals(FlashChatWallpaper.Default, settings.chatWallpaper.first())
+        assertEquals("", settings.chatAccents.first())
     }
 
     @Test
@@ -81,6 +82,44 @@ class FlashSettingsDataStoreTest {
         assertEquals(FlashChatWallpaper.Pulse, settings.chatWallpaper.first())
         // A value this build does not know must not throw or leave the chat without a wallpaper.
         assertEquals(FlashChatWallpaper.Default, FlashChatWallpaper.fromStorageKey("from-a-newer-build"))
+    }
+
+    /**
+     * Task 7b: per-conversation accents. `:core:persistence` does not depend on `:ui:chat`, so the
+     * stored form is exercised as the opaque string it is — the codec that produces it is tested in
+     * `:ui:chat`. Default must be "" (no chat has an accent), and the write/read pair must not
+     * rewrite the value.
+     */
+    @Test
+    fun `chat accents default to empty and round trip`() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.chatAccents.first())
+
+        val stored = "a=#112233;b=#445566"
+        settings.setChatAccents(stored)
+        assertEquals(stored, settings.chatAccents.first())
+
+        settings.setChatAccents("")
+        assertEquals("", settings.chatAccents.first())
+    }
+
+    /**
+     * Task 7c: the user's chat folders. `:core:persistence` does not depend on `:ui:chat`, so the
+     * stored form is exercised as the opaque string it is — the codec that produces it is tested in
+     * `:ui:chat`. Default must be "" (no custom folder), and the write/read pair must not rewrite the
+     * value.
+     */
+    @Test
+    fun `chat folders default to empty and round trip`() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.chatFolders.first())
+
+        val stored = "f1|Work|custom|1|peer-1,group-2;f2|Quiet|custom|0|"
+        settings.setChatFolders(stored)
+        assertEquals(stored, settings.chatFolders.first())
+
+        settings.setChatFolders("")
+        assertEquals("", settings.chatFolders.first())
     }
 
     @Test
@@ -123,6 +162,27 @@ class FlashSettingsDataStoreTest {
             settings.setReduceMotionOverride(value)
             assertEquals(value, settings.reduceMotionOverride.first())
         }
+    }
+
+    @Test
+    fun `reduceMotionOverride tokens are the desktop's and an unknown token follows the platform`() = runTest {
+        // C2: the desktop stores the same strings under the same key; renaming one resets users.
+        assertEquals("reduce_motion_override", FlashSettingsDataStore.Keys.reduceMotionOverride.name)
+        assertEquals("system", FlashSettingsDataStore.MOTION_OVERRIDE_SYSTEM)
+        assertEquals("on", FlashSettingsDataStore.MOTION_OVERRIDE_ON)
+        assertEquals("off", FlashSettingsDataStore.MOTION_OVERRIDE_OFF)
+        assertEquals(null, FlashSettingsDataStore.motionOverrideForcesReduce("garbage"))
+    }
+
+    @Test
+    fun `chromeGlass defaults to true, round-trips and uses the desktop token`() = runTest {
+        val settings = newSettings()
+        assertTrue(settings.chromeGlass.first())
+        settings.setChromeGlass(false)
+        assertFalse(settings.chromeGlass.first())
+        settings.setChromeGlass(true)
+        assertTrue(settings.chromeGlass.first())
+        assertEquals("chrome_glass", FlashSettingsDataStore.Keys.chromeGlass.name)
     }
 
     @Test
@@ -182,6 +242,19 @@ class FlashSettingsDataStoreTest {
         assertFalse(settings.backgroundTransfers.first())
     }
 
+    /** Settings → Calling → "Calls only through a relay": off unless the user turned it on. */
+    @Test
+    fun `callsRelayOnly defaults to FALSE and roundtrips`() = runTest {
+        val settings = newSettings()
+        assertFalse(settings.callsRelayOnly.first())
+
+        settings.setCallsRelayOnly(true)
+        assertTrue(settings.callsRelayOnly.first())
+
+        settings.setCallsRelayOnly(false)
+        assertFalse(settings.callsRelayOnly.first())
+    }
+
     /**
      * O-8 (owner decision 2026-10-19): group file sharing via the swarm is on for a fresh install, so the default
      * must be TRUE, and an explicit opt-out must be stored rather than falling back to the default.
@@ -196,6 +269,50 @@ class FlashSettingsDataStoreTest {
 
         settings.setGroupSwarmEnabled(true)
         assertTrue(settings.groupSwarmEnabled.first())
+    }
+
+    @Test
+    fun `theme preset defaults to empty and round trips`() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.themePreset.first())
+
+        val document =
+            """{"format":"flashtheme","version":1,"name":"Sunset",""" +
+                """"light":{"accent":"#E8950A","accentSecondary":"#0D9488"},""" +
+                """"dark":{"accent":"#FFB84D","accentSecondary":"#4ECCBE"}}"""
+        settings.setThemePreset(document)
+        assertEquals(document, settings.themePreset.first())
+
+        settings.setThemePreset("")
+        assertEquals("", settings.themePreset.first())
+    }
+
+    @Test
+    fun `the imported theme document is stored separately from the active selection`() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.themePresetImported.first())
+
+        val imported =
+            """{"format":"flashtheme","version":1,"name":"Sunset",""" +
+                """"light":{"accent":"#E8950A","accentSecondary":"#0D9488"},""" +
+                """"dark":{"accent":"#FFB84D","accentSecondary":"#4ECCBE"}}"""
+        settings.setThemePresetImported(imported)
+        settings.setThemePreset("""{"format":"flashtheme","version":1,"name":"Pulse",""" +
+            """"light":{"accent":"#0D9488","accentSecondary":"#E8950A"},""" +
+            """"dark":{"accent":"#4ECCBE","accentSecondary":"#FFB84D"}}""")
+
+        // Choosing a built-in must not erase the user's imported document.
+        assertEquals(imported, settings.themePresetImported.first())
+        assertTrue(settings.themePreset.first().contains("Pulse"))
+    }
+
+    @Test
+    fun `updateChatAccents applies the transform inside one edit`() = runTest {
+        val settings = newSettings()
+        settings.updateChatAccents { "a=#112233" }
+        settings.updateChatAccents { current -> "$current;b=#445566" }
+
+        assertEquals("a=#112233;b=#445566", settings.chatAccents.first())
     }
 
     @Test

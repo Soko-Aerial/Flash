@@ -2,6 +2,8 @@
 
 package com.transfer.flash.desktop
 
+import com.transfer.flash.ui.settings.FlashInterfaceScale
+import com.transfer.flash.ui.settings.FlashMotionPreference
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -30,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -50,8 +53,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.transfer.flash.core.calling.CallIceResolution
 import com.transfer.flash.core.calling.CallIceServerSpec
 import com.transfer.flash.core.calling.CallRouteCapabilities
+import com.transfer.flash.core.calling.FlashCallRefusalText
 import com.transfer.flash.core.calling.OffLanCallEligibility
 import com.transfer.flash.core.calling.parseCallMediaPathPolicy
 import com.transfer.flash.core.common.model.FlashDevice
@@ -61,6 +66,9 @@ import com.transfer.flash.core.common.model.FlashTransportType
 import com.transfer.flash.core.discovery.FlashDiscoveredEndpoint
 import com.transfer.flash.core.discovery.FlashDiscoveryState
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
+import com.transfer.flash.core.enterprise.DeviceNameSyncState
+import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.core.messaging.PeerNameDisambiguator
 import com.transfer.flash.ui.shims.rememberFlashFilePickerLauncher
 import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DnDConstants
@@ -91,6 +99,8 @@ import com.transfer.flash.ui.calling.FlashCallShareHost
 import com.transfer.flash.ui.calling.PttSessionOverlayContent
 import com.transfer.flash.ui.calling.pttPressOutcomeMessage
 import com.transfer.flash.ui.chat.FlashChatListScreen
+import com.transfer.flash.ui.chat.FlashChatAccentCodec
+import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.chat.FlashSearchScope
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
@@ -129,6 +139,8 @@ import com.transfer.flash.core.network.FlashSession
 import com.transfer.flash.core.network.sweep.SweepRefusal
 import com.transfer.flash.core.network.sweep.SweepState
 import com.transfer.flash.ui.settings.FlashHubStatusMath
+import com.transfer.flash.ui.settings.FlashDeviceNameSyncStatus
+import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.settings.FlashSettingsModel
 import com.transfer.flash.ui.settings.FlashSettingsScreen
 import com.transfer.flash.ui.shell.FlashBottomNav
@@ -141,6 +153,8 @@ import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.FlashThemeLibrary
+import com.transfer.flash.ui.theme.FlashThemePresetCodec
 import com.transfer.flash.ui.transfers.FlashTransferDirection
 import com.transfer.flash.ui.transfers.FlashTransferItemUi
 import com.transfer.flash.ui.transfers.FlashTransferState
@@ -196,6 +210,8 @@ public fun DesktopShell(
     /** Application-owned in DesktopMain: a tab or tray transition must not recreate a stored-ON radio. */
     notificationActionError: String? = null,
     onNotificationActionErrorShown: () -> Unit = {},
+    /** What the OS reduce-motion setting asks for, so Settings → Animations can explain "Full" (C2). */
+    osReduceMotion: Boolean = false,
     radioGatewayController: com.transfer.flash.ui.radio.RadioGatewayController = remember(engine) {
         com.transfer.flash.desktop.radio.DesktopRadioGatewayController(
             scope = engine.scope,
@@ -432,7 +448,13 @@ public fun DesktopShell(
             }
             if (!ok) {
                 snackbarHostState.showSnackbar(
-                    message = "Couldn't start the call. Make sure the peer is reachable, then try again.",
+                    message = FlashCallRefusalText.forRefusal(
+                        refusal = calls?.lastStartRefusal,
+                        relayOnly = engine.settings.value.callsRelayOnly,
+                        relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+                        video = false,
+                        group = isGroup,
+                    ),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -461,7 +483,13 @@ public fun DesktopShell(
             }
             if (!ok) {
                 snackbarHostState.showSnackbar(
-                    message = "Couldn't start the video call. Make sure the peer is reachable, then try again.",
+                    message = FlashCallRefusalText.forRefusal(
+                        refusal = calls?.lastStartRefusal,
+                        relayOnly = engine.settings.value.callsRelayOnly,
+                        relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+                        video = true,
+                        group = isGroup,
+                    ),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -923,16 +951,23 @@ public fun DesktopShell(
         if (ready && enterpriseCredentials == null) hubPrefs.clearDrafts()
     }
     val hubUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-    val hubCall: (String, String) -> Unit = { id, name ->
+    // Remembered on `calls` so the list pane's args stay equal between recompositions (ERROR-1131).
+    val hubCall: (String, String) -> Unit = remember(calls, scope, snackbarHostState, engine) { { id, name ->
         scope.launch {
             if (calls?.startCall(id, name, video = false) != true) {
                 snackbarHostState.showSnackbar(
-                    message = "Couldn't start the call. Make sure the peer is reachable, then try again.",
+                    message = FlashCallRefusalText.forRefusal(
+                        refusal = calls?.lastStartRefusal,
+                        relayOnly = engine.settings.value.callsRelayOnly,
+                        relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+                        video = false,
+                        group = false,
+                    ),
                     duration = SnackbarDuration.Short,
                 )
             }
         }
-    }
+    } }
 
     // UI-024 upgrade: a structured hit opens the conversation AT that message. Search closes first
     // so Escape/back from the chat returns to the list rather than a stale overlay.
@@ -1117,7 +1152,7 @@ public fun DesktopShell(
                         isActive = isActive,
                         startError = args.startError,
                         chatRepository = args.chatRepository,
-                        transfersSource = transfersSource,
+                        transfersSource = args.transfersSource,
                         hubEnrolled = args.hubEnrolled,
                         activeConversationId = if (args.twoPane) {
                             args.navCurrent.conversationId ?: args.selectedChatConversationId
@@ -1128,6 +1163,7 @@ public fun DesktopShell(
                         chatListScroll = chatListScroll,
                         tabBottomInset = args.tabBottomInset,
                         scope = scope,
+                        snackbarHostState = snackbarHostState,
                         onOpenConversation = { id ->
                             selectedChatConversationId = id
                             args.chatRepository.openConversation(id)
@@ -1151,10 +1187,10 @@ public fun DesktopShell(
                     // hubStatusFlow / pendingHubRoute emissions do not invalidate sibling tabs or root.
                     FlashDestination.Hub -> DesktopHubDestinationScope(
                         isActive = isActive,
-                        hubStatusFlow = hubStatusFlow,
+                        hubStatusFlow = args.hubStatusFlow,
                         pendingHubRoute = pendingHubRoute,
                     ) { hubStatus, hubRoute ->
-                        val hubHost = remember(args.chatRepository, hubStatus?.hubHost, calls, hubRoute) {
+                        val hubHost = remember(args.chatRepository, hubStatus?.hubHost, args.calls, hubRoute) {
                             com.transfer.flash.ui.hub.FlashHubHost(
                                 onOpenConversation = { id ->
                                     selectedChatConversationId = id
@@ -1177,7 +1213,7 @@ public fun DesktopShell(
                                         )
                                     }
                                 },
-                                onCall = hubCall.takeIf { calls != null },
+                                onCall = args.hubCall.takeIf { args.calls != null },
                                 onPairColleague = { id ->
                                     scope.launch {
                                         val result = args.chatRepository.pairColleagueFromDirectory(id)
@@ -1214,9 +1250,9 @@ public fun DesktopShell(
                     FlashDestination.Transfers -> DesktopTransfersTabPane(
                         engine = engine,
                         isActive = isActive,
-                        transfersSource = transfersSource,
-                        pacedTransfers = pacedTransfers,
-                        transfersReady = transfersReady,
+                        transfersSource = args.transfersSource,
+                        pacedTransfers = args.pacedTransfers,
+                        transfersReady = args.transfersReady,
                         startError = args.startError,
                         twoPane = args.twoPane,
                         hubEnrolled = args.hubEnrolled,
@@ -1235,7 +1271,7 @@ public fun DesktopShell(
                         engine = engine,
                         ready = args.ready,
                         isActive = isActive,
-                        pairing = pairing,
+                        pairing = args.pairing,
                         twoPane = args.twoPane,
                         lastPairingPeer = lastPairingPeer,
                         onLastPairingPeer = { lastPairingPeer = it },
@@ -1255,7 +1291,7 @@ public fun DesktopShell(
                         themeMode = args.themeMode,
                         onThemeModeSelected = onThemeModeSelected,
                         enterpriseCredentials = args.enterpriseCredentials,
-                        hubStatusFlow = hubStatusFlow,
+                        hubStatusFlow = args.hubStatusFlow,
                         onEditDisplayName = { showRenameDialog = true },
                         onOpenEncryption = { showEncryptionSheet = true },
                         onOpenTrustedPeers = { nav.selectTab(FlashDestination.NearbyDevices) },
@@ -1268,6 +1304,7 @@ public fun DesktopShell(
                         showRadioGateway = args.showRadioGateway,
                         onOpenRadioGateway = { showRadioGateway = true },
                         onCloseRadioGateway = { showRadioGateway = false },
+                        osReduceMotion = args.osReduceMotion,
                     )
                 }
             }
@@ -1289,6 +1326,14 @@ public fun DesktopShell(
         showRadioGateway = showRadioGateway,
         hubReselectTick = hubReselectTick,
         tabBottomInset = tabBottomInset,
+        pairing = pairing,
+        calls = calls,
+        hubCall = hubCall,
+        hubStatusFlow = hubStatusFlow,
+        transfersSource = transfersSource,
+        pacedTransfers = pacedTransfers,
+        transfersReady = transfersReady,
+        osReduceMotion = osReduceMotion,
     )
     val listPaneContent: @Composable () -> Unit = {
         movableListPane(listPaneArgs)
@@ -1518,6 +1563,18 @@ public fun DesktopShell(
                                 onPttToggle()
                                 true
                             }
+                            DesktopShortcutAction.InterfaceLarger -> {
+                                engine.storeUiScale(FlashInterfaceScale.larger(engine.settings.value.uiScale))
+                                true
+                            }
+                            DesktopShortcutAction.InterfaceSmaller -> {
+                                engine.storeUiScale(FlashInterfaceScale.smaller(engine.settings.value.uiScale))
+                                true
+                            }
+                            DesktopShortcutAction.InterfaceReset -> {
+                                engine.storeUiScale(FlashInterfaceScale.DEFAULT)
+                                true
+                            }
                             null -> false
                         }
                     } else {
@@ -1531,6 +1588,7 @@ public fun DesktopShell(
 
         if (showRenameDialog) {
             val currentDisplayName by engine.localFriendlyNameState.collectAsState()
+            val deviceNameSyncState by engine.deviceNameSyncState.collectAsState()
             FlashDisplayNameDialog(
                 initial = currentDisplayName,
                 onDismiss = { showRenameDialog = false },
@@ -1538,6 +1596,8 @@ public fun DesktopShell(
                     showRenameDialog = false
                     scope.launch { engine.renameLocalDevice(name) }
                 },
+                cleanName = HubNames::clean,
+                isAdminLocked = deviceNameSyncState == DeviceNameSyncState.ADMIN_LOCKED,
             )
         }
         if (showEncryptionSheet) {
@@ -2109,6 +2169,8 @@ internal fun nearbyUiStateOf(
     localAddresses: List<String> = emptyList(),
     failureReason: String? = null,
     activeSessionPeerIds: Set<String> = emptySet(),
+    peerFingerprint: (String) -> String? = { null },
+    peerNameResolver: (String) -> String? = { null },
 ): NearbyUiState {
     val trustedIds = trusted.mapTo(HashSet()) { it.id }
     // Every discovered peer as a row, BEFORE the trusted filter — the join in `withDeviceKinds`
@@ -2126,6 +2188,13 @@ internal fun nearbyUiStateOf(
             orgName = if (isColleague) orgName else null,
         )
     }
+    val untrustedPeers = PeerNameDisambiguator.disambiguate(
+        items = discoveredRows.filter { it.id !in trustedIds },
+        deviceIdOf = { it.id },
+        nameOf = { it.name },
+        fingerprintOf = { peerFingerprint(it.id) },
+        applyName = { row, disambiguated -> row.copy(name = disambiguated) },
+    )
     return NearbyUiState(
         identity = NearbyIdentityUi(
             displayName = localFriendlyName,
@@ -2138,9 +2207,21 @@ internal fun nearbyUiStateOf(
         radiosAvailable = !ready || localAddresses.isNotEmpty() || !localAddressLabel.isNullOrBlank() ||
             discovered.isNotEmpty() || liveSessions > 0,
         isLoading = !ready,
-        peers = discoveredRows.filter { it.id !in trustedIds },
+        peers = untrustedPeers,
         trustedPeers = FlashNearbyMath.withDeviceKinds(
-            trusted = trusted.map { NearbyTrustedPeerUi(id = it.id, name = it.name, verified = it.verified) },
+            trusted = PeerNameDisambiguator.disambiguate(
+                items = trusted.map {
+                    NearbyTrustedPeerUi(
+                        id = it.id,
+                        name = peerNameResolver(it.id) ?: it.name,
+                        verified = it.verified,
+                    )
+                },
+                deviceIdOf = { it.id },
+                nameOf = { it.name },
+                fingerprintOf = { peerFingerprint(it.id) },
+                applyName = { row, disambiguated -> row.copy(name = disambiguated) },
+            ),
             discovered = discoveredRows,
             activeSessionPeerIds = activeSessionPeerIds,
         ),
@@ -2369,6 +2450,10 @@ internal fun resolveDesktopEscapeAction(
 
 internal sealed interface DesktopShortcutAction {
     data object OpenSearch : DesktopShortcutAction
+    /** C1: Ctrl+Plus / Ctrl+Minus / Ctrl+0 step the interface size. */
+    data object InterfaceLarger : DesktopShortcutAction
+    data object InterfaceSmaller : DesktopShortcutAction
+    data object InterfaceReset : DesktopShortcutAction
     data class SelectTab(val destination: FlashDestination) : DesktopShortcutAction
     data object OpenTransfers : DesktopShortcutAction
     data object TogglePtt : DesktopShortcutAction
@@ -2381,6 +2466,14 @@ internal fun resolveDesktopShortcut(
     hasActiveCall: Boolean = false,
     hasPendingShare: Boolean = false,
 ): DesktopShortcutAction? {
+    // C1: zoom works even during a call or a pending share (it only changes the layout scale).
+    // Ctrl+Shift+= is Ctrl+Plus on US/UK layouts; none of these are text-editing commands.
+    when (key) {
+        Key.Equals, Key.Plus, Key.NumPadAdd -> return DesktopShortcutAction.InterfaceLarger
+        Key.Minus, Key.NumPadSubtract -> return DesktopShortcutAction.InterfaceSmaller
+        Key.Zero, Key.NumPad0 -> if (!shiftPressed) return DesktopShortcutAction.InterfaceReset
+        else -> Unit
+    }
     if (hasActiveCall || hasPendingShare) return null
     val tabs = FlashShellTabs.of(hubEnrolled)
     return when {
@@ -2445,6 +2538,18 @@ private data class DesktopListPaneArgs(
     val showRadioGateway: Boolean,
     val hubReselectTick: Int,
     val tabBottomInset: androidx.compose.ui.unit.Dp,
+    // Everything below is recomputed when the engine becomes ready. The retained list pane is a `remember`ed
+    // `movableContentOf` with no keys, so a value it closed over would stay at its first, pre-ready composition
+    // for the life of the window (ERROR-1131: Nearby read a null pairing coordinator, so no pairing request and
+    // no trusted peers ever reached it). Pass such values through these args, never by capture.
+    val pairing: com.transfer.flash.core.security.pairing.FlashPairingCoordinator?,
+    val calls: com.transfer.flash.core.calling.FlashCalling?,
+    val hubCall: (String, String) -> Unit,
+    val hubStatusFlow: kotlinx.coroutines.flow.StateFlow<com.transfer.flash.core.enterprise.HubStatus?>,
+    val transfersSource: kotlinx.coroutines.flow.StateFlow<List<FlashTransfer>>,
+    val pacedTransfers: Flow<List<FlashTransfer>>,
+    val transfersReady: Boolean,
+    val osReduceMotion: Boolean,
 )
 
 private data class DesktopConversationPaneArgs(
@@ -2719,6 +2824,7 @@ private fun DesktopChatListPane(
     chatListScroll: androidx.compose.foundation.lazy.LazyListState,
     tabBottomInset: androidx.compose.ui.unit.Dp,
     scope: kotlinx.coroutines.CoroutineScope,
+    snackbarHostState: androidx.compose.material3.SnackbarHostState,
     onOpenConversation: (String) -> Unit,
     onOpenSearchHit: (String, String) -> Unit,
     onSelectNearbyTab: () -> Unit,
@@ -2730,6 +2836,17 @@ private fun DesktopChatListPane(
     val chatListState by remember(chatRepository, isActive) {
         if (isActive) chatRepository.chatListState else flowOf(chatRepository.chatListState.value)
     }.collectAsState(initial = chatRepository.chatListState.value)
+    // Task 7c: the user's chat folders, decoded by the shared codec. Gated on `isActive` like the
+    // other list flows so an inactive retained tab keeps a single emission.
+    val chatFoldersText by remember(engine, isActive) {
+        if (isActive) {
+            engine.settings.map { it.chatFolders }.distinctUntilChanged()
+        } else {
+            flowOf(engine.settings.value.chatFolders)
+        }
+    }.collectAsState(initial = engine.settings.value.chatFolders)
+    val chatFolders = remember(chatFoldersText) { FlashChatFolderCodec.decode(chatFoldersText) }
+    var selectedChatFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     val recentSearchesFlow = remember(chatRepository, isActive) {
         if (isActive) chatRepository.observeRecentSearches(8) else flowOf(emptyList())
     }
@@ -2860,6 +2977,25 @@ private fun DesktopChatListPane(
         onTransfersClick = if (hubEnrolled) onOpenTransfers else null,
         transfersActiveCount = transfersActiveCount,
         pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
+        // Task 7c: folders are stored through the shared codec in the same properties file as the
+        // rest of the desktop settings.
+        folders = chatFolders,
+        selectedFolderId = selectedChatFolderId,
+        onSelectFolder = { folderId -> selectedChatFolderId = folderId },
+        onFoldersChanged = { next ->
+            // F7: never persist a silently truncated folder list.
+            val encoded = FlashChatFolderCodec.encodeOrNull(next)
+            if (encoded == null) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Too many chats in folders to save",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            } else {
+                engine.updateSettings { it.copy(chatFolders = encoded) }
+            }
+        },
         modifier = Modifier.fillMaxSize(),
         listState = chatListScroll,
         bottomInset = tabBottomInset,
@@ -2888,12 +3024,30 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     val ongoingGroupCalls by remember(calls) {
         calls?.ongoingGroupCalls ?: MutableStateFlow(emptyMap<String, com.transfer.flash.core.calling.model.OngoingGroupCallUi>())
     }.collectAsState()
-    val wallpaperPair by remember(engine) {
+    // Task 7b: one collector carries the whole chat appearance (wallpaper + per-conversation
+    // accents), so the pane keeps the same number of collectors as before.
+    val chatAppearance by remember(engine) {
         engine.settings
-            .map { it.chatWallpaper to it.chatWallpaperCustom }
+            .map { Triple(it.chatWallpaper, it.chatWallpaperCustom, it.chatAccents) }
             .distinctUntilChanged()
-    }.collectAsState(initial = engine.settings.value.chatWallpaper to engine.settings.value.chatWallpaperCustom)
+    }.collectAsState(
+        initial = Triple(
+            engine.settings.value.chatWallpaper,
+            engine.settings.value.chatWallpaperCustom,
+            engine.settings.value.chatAccents,
+        ),
+    )
     val hubGroupPolicy by engine.hubGroupPolicy.collectAsState()
+    // The relay-only switch and the hub's ICE config must be observed here: reading
+    // `engine.settings.value` inside the `remember` below made the call button stale until an
+    // unrelated key changed, so toggling Settings never hid or revealed it.
+    val paneCallsRelayOnly by remember(engine) {
+        engine.settings.map { it.callsRelayOnly }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.callsRelayOnly)
+    val emptyHubIceConfig = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?>(null)
+    }
+    val paneHubIceConfig by (engine.enterpriseHub?.callIceConfig ?: emptyHubIceConfig).collectAsState()
     val recentChatItems by remember(chatRepository) {
         chatRepository.chatListState
             .map { it.items.take(5) }
@@ -2911,6 +3065,8 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         discoveredEndpoints,
         ongoingGroupCalls,
         activeSessions,
+        paneCallsRelayOnly,
+        paneHubIceConfig,
     ) {
         val base = repositoryConversation
         if (convId == null) {
@@ -2972,7 +3128,8 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
             val isPeerRevoked = engine.trust.isRevoked(FlashDeviceId(convId))
             val offLanCallReady = engine.enterpriseHub?.let { hub ->
                 val cfg = hub.validCallIceConfig()
-                CallRouteCapabilities(
+                val relayOnly = paneCallsRelayOnly
+                val caps = CallRouteCapabilities(
                     isDirectLanReachable = isDirectPeerOnline,
                     isHubConnected = hub.relay.state.value.canSend,
                     hubSupportsOffLanCalling = cfg?.offLanCallingSupported == true,
@@ -2982,7 +3139,10 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
                     iceServers = cfg?.iceServers.orEmpty()
                         .filter { it.urls.isNotEmpty() }
                         .map { CallIceServerSpec(it.urls, it.username, it.credential) },
-                ).evaluateOffLanEligibility() is OffLanCallEligibility.Supported
+                    userRelayOnly = relayOnly,
+                )
+                if (relayOnly) caps.resolveCallIce() is CallIceResolution.Ready
+                else caps.evaluateOffLanEligibility() is OffLanCallEligibility.Supported
             } == true
             val canShowCallActions = !isPeerRevoked &&
                 base.header.showCallActions &&
@@ -3025,13 +3185,29 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
 
     FlashConversationScreen(
         state = conversationState,
-        chatWallpaper = wallpaperPair.first,
-        chatWallpaperCustom = wallpaperPair.second,
+        chatWallpaper = chatAppearance.first,
+        chatWallpaperCustom = chatAppearance.second,
         onSetChatWallpaper = { wallpaper ->
             engine.updateSettings { it.copy(chatWallpaper = wallpaper) }
         },
         onSetChatWallpaperCustom = { hex ->
             engine.updateSettings { it.copy(chatWallpaperCustom = hex) }
+        },
+        // Task 7b (F6): decode once per (document, chat) and remember the callback, so neither the
+        // full map decode nor the lambda identity changes on every recomposition.
+        conversationAccent = remember(chatAppearance.third, convId) {
+            convId?.let { id -> FlashChatAccentCodec.get(chatAppearance.third, id) }
+        },
+        onConversationAccentChanged = remember(convId, engine) {
+            convId?.let { cid ->
+                { accent: androidx.compose.ui.graphics.Color? ->
+                    engine.updateSettings {
+                        // Base the update on the store's current document, not the pane's captured
+                        // snapshot: another chat's accent saved from a different pane must not be lost.
+                        it.copy(chatAccents = FlashChatAccentCodec.with(it.chatAccents, cid, accent))
+                    }
+                }
+            }
         },
         onBack = args.onBack,
         onRetryConnection = { engine.reconnectNow() },
@@ -3344,12 +3520,25 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
                     } else {
                         chatRepository.groupMembers(peerId).map { it.id }
                     }
-                    calls?.joinGroupCall(
+                    val joined = calls?.joinGroupCall(
                         groupId = peerId,
                         callId = callId,
                         memberIds = memberIds,
                         video = video,
-                    )
+                    ) == true
+                    if (!joined) {
+                        // A refused join used to be silent on Desktop.
+                        args.snackbarHostState.showSnackbar(
+                            message = FlashCallRefusalText.forRefusal(
+                                refusal = calls?.lastStartRefusal,
+                                relayOnly = engine.settings.value.callsRelayOnly,
+                                relayAvailable = engine.enterpriseHub?.validCallIceConfig().hasTurnRelay(),
+                                video = video,
+                                group = true,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
                 }
             }
         },
@@ -3767,7 +3956,7 @@ private fun DesktopNearbyTabPane(
         if (isActive) engine.localFriendlyNameState else flowOf(engine.localFriendlyNameState.value)
     }.collectAsState(initial = engine.localFriendlyNameState.value)
 
-    val nearby by remember(engine, engine.discovery, isActive) {
+    val nearby by remember(engine, engine.discovery, pairing, isActive) {
         derivedStateOf {
             nearbyUiStateOf(
                 trusted = trustedPeersByCoordinator,
@@ -3784,6 +3973,12 @@ private fun DesktopNearbyTabPane(
                 orgName = engine.enterpriseTrustStore.getCredentials()?.hubName,
                 localAddresses = localLanAddresses,
                 failureReason = lastPairingFailureMessage,
+                peerFingerprint = { peerId ->
+                    engine.trustStore.getPin(FlashDeviceId(peerId))
+                        ?: engine.orgPeerResolver?.resolve(peerId)?.keyFingerprint
+                        ?: pairing?.getPeerFingerprint(peerId)
+                },
+                peerNameResolver = engine.peerNames::nameOf,
             )
         }
     }
@@ -3897,7 +4092,7 @@ private fun DesktopNearbyDetailHost(
 
     val nearby = remember(
         trustedPeers, discoveredEndpoints, discoveryState, pairingUi, ready,
-        localFriendlyName, activeSessions, sweepState, lastPairingFailureMessage,
+        localFriendlyName, activeSessions, sweepState, lastPairingFailureMessage, pairing,
     ) {
         nearbyUiStateOf(
             trusted = trustedPeers,
@@ -3913,6 +4108,12 @@ private fun DesktopNearbyDetailHost(
             isOrgPeer = { peerId -> engine.hasAuthenticatedOrgSession(peerId) },
             orgName = enterpriseCredentials?.hubName,
             failureReason = lastPairingFailureMessage,
+            peerFingerprint = { peerId ->
+                engine.trustStore.getPin(FlashDeviceId(peerId))
+                    ?: engine.orgPeerResolver?.resolve(peerId)?.keyFingerprint
+                    ?: pairing?.getPeerFingerprint(peerId)
+            },
+            peerNameResolver = engine.peerNames::nameOf,
         )
     }
     val selectedPeer = remember(selectedNearbyPeerId, nearby, discoveredEndpoints, activeSessions, enterpriseCredentials) {
@@ -4490,6 +4691,7 @@ private fun DesktopSettingsDestination(
     showRadioGateway: Boolean,
     onOpenRadioGateway: () -> Unit,
     onCloseRadioGateway: () -> Unit,
+    osReduceMotion: Boolean = false,
 ) {
     if (showRadioGateway) {
         com.transfer.flash.ui.radio.FlashRadioGatewayScreen(
@@ -4502,9 +4704,32 @@ private fun DesktopSettingsDestination(
     val localFriendlyName by remember(engine, isActive) {
         if (isActive) engine.localFriendlyNameState else flowOf(engine.localFriendlyNameState.value)
     }.collectAsState(initial = engine.localFriendlyNameState.value)
+    val deviceNameSyncState by remember(engine, isActive) {
+        if (isActive) engine.deviceNameSyncState else flowOf(engine.deviceNameSyncState.value)
+    }.collectAsState(initial = engine.deviceNameSyncState.value)
+    val deviceNameSyncStatus = remember(deviceNameSyncState) {
+        deviceNameSyncState.toFlashSettingsStatus()
+    }
     val desktopSettings by remember(engine, isActive) {
         if (isActive) engine.settings else flowOf(engine.settings.value)
     }.collectAsState(initial = engine.settings.value)
+    // Task 7a: the selected .flashtheme document drives the chips and the contrast notice here.
+    val themePreset = remember(desktopSettings.themePreset) {
+        FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
+    }
+    // F6 / 2026-12-01: the imported library (up to FlashThemeLibrary.MAX_IMPORTED documents) is kept
+    // separately from the active selection, so choosing a built-in never erases the user's themes.
+    val importedThemePresets = remember(desktopSettings.themePresetImported) {
+        FlashThemeLibrary.decodeImported(desktopSettings.themePresetImported)
+    }
+    val themePresetCatalog = remember(importedThemePresets) { FlashThemeLibrary.catalog(importedThemePresets) }
+    val themePresetDark = FlashSettingsMath.resolveDarkTheme(
+        mode = themeMode,
+        systemDark = androidx.compose.foundation.isSystemInDarkTheme(),
+    )
+    val themePresetNotice = remember(themePreset, themePresetDark) {
+        FlashThemeLibrary.clampNotice(themePreset, themePresetDark)
+    }
     val pairing = remember(engine, ready) { engine.readyPairing }
     val trustedPeersCount by remember(pairing, isActive) {
         val source = pairing?.trustedPeers
@@ -4557,19 +4782,43 @@ private fun DesktopSettingsDestination(
         if (ready) receivedBytes = withContext(Dispatchers.IO) { DesktopHelpers.receivedFilesBytes(engine) }
     }
     val radioUiState by radioGatewayController.state.collectAsState()
+    // "Calls only through a relay": whether the hub offers any TURN relay, read synchronously from the
+    // cached ICE config (the suspending refresh belongs to the call path, never to composition).
+    val hubIceConfigFallback = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?>(null)
+    }
+    val hubIceConfig by (hubObject?.callIceConfig ?: hubIceConfigFallback).collectAsState()
+    val relayAvailable = hubIceConfig?.let { cfg ->
+        cfg.offLanCallingSupported && cfg.iceServers.any { server ->
+            server.urls.any { url ->
+                url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+            }
+        }
+    } == true
     val settings = remember(
         engine, ready, receivedBytes, themeMode, trustedPeersCount, desktopSettings,
-        localFriendlyName, enterpriseCredentials, hubStatus, hubRelinkable,
-        hubSealingKeyState, hubSecurityCode, hubDropped, orgTrustState, radioUiState.enabled
+        localFriendlyName, deviceNameSyncStatus, enterpriseCredentials, hubStatus, hubRelinkable,
+        hubSealingKeyState, hubSecurityCode, hubDropped, orgTrustState, radioUiState.enabled, relayAvailable
     ) {
         FlashSettingsModel(
             displayName = localFriendlyName,
+            deviceNameSyncStatus = deviceNameSyncStatus,
             deviceIdShort = engine.localDeviceId.take(8).ifBlank { "00000000" },
             appVersion = engine.appVersionName,
             protocolVersion = engine.protocolVersionLabel,
             receivedFilesBytes = receivedBytes,
             trustedPeerCount = trustedPeersCount,
             themeMode = themeMode,
+            themePresets = themePresetCatalog.map { it.name },
+            selectedThemePreset = themePreset?.name,
+            themePresetCatalog = themePresetCatalog,
+            deletableThemePresets = importedThemePresets.mapTo(HashSet()) { it.name },
+            // Desktop has no wallpaper palette, but the switch must still not read ON under a preset.
+            dynamicAccentBlockedBy = themePreset?.name,
+            chromeGlass = desktopSettings.chromeGlass,
+            uiScale = desktopSettings.uiScale,
+            motionPreference = FlashMotionPreference.fromToken(desktopSettings.reduceMotionOverride),
+            systemReduceMotion = osReduceMotion,
             discoveryMode = desktopSettings.discoveryMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
             showWindowsContextMenu = WindowsContextMenuManager.isSupported,
@@ -4580,6 +4829,8 @@ private fun DesktopSettingsDestination(
             autoDownloadFile = desktopSettings.autoDownloadFile,
             prioritiseVoiceQuality = desktopSettings.prioritiseVoiceQuality,
             smallerVideoForMany = desktopSettings.smallerVideoForMany,
+            callsRelayOnly = desktopSettings.callsRelayOnly,
+            relayAvailable = relayAvailable,
             performanceMode = desktopSettings.performanceMode,
             backgroundTransfers = desktopSettings.closeToTray,
             saveLocationLabel = desktopSettings.saveLocation ?: engine.canonicalRoot.absolutePath,
@@ -4637,6 +4888,29 @@ private fun DesktopSettingsDestination(
         }
     }
 
+    // F6: one import path for the paste dialog and the file picker, so both validate identically.
+    // 2026-12-01: FlashThemeLibrary decides (BOM, built-in re-import, cap, same-name replace).
+    val importThemePresetText: (String) -> Unit = { text ->
+        val result = FlashThemeLibrary.import(text, importedThemePresets)
+        scope.launch {
+            when (result) {
+                is FlashThemeLibrary.ImportResult.Saved -> engine.updateSettings {
+                    it.copy(
+                        themePreset = FlashThemePresetCodec.encodeSelection(result.preset),
+                        themePresetImported = FlashThemeLibrary.encodeImported(result.imported),
+                    )
+                }
+                is FlashThemeLibrary.ImportResult.SelectBuiltIn -> engine.updateSettings {
+                    it.copy(themePreset = FlashThemePresetCodec.encodeSelection(result.preset))
+                }
+                else -> Unit
+            }
+            FlashThemeLibrary.importMessage(result)?.let { message ->
+                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+            }
+        }
+    }
+
     FlashSettingsScreen(
         model = settings,
         onEditDisplayName = onEditDisplayName,
@@ -4658,6 +4932,112 @@ private fun DesktopSettingsDestination(
         onDynamicAccentChanged = { next ->
             scope.launch { engine.updateSettings { it.copy(dynamicAccent = next) } }
         },
+        onSelectThemePreset = { name ->
+            val selectedPreset = FlashThemeLibrary.resolve(name, importedThemePresets)
+            scope.launch {
+                engine.updateSettings { it.copy(themePreset = FlashThemePresetCodec.encodeSelection(selectedPreset)) }
+            }
+        },
+        onImportThemePreset = importThemePresetText,
+        onDeleteThemePreset = { name ->
+            scope.launch {
+                engine.updateSettings {
+                    val remaining = FlashThemeLibrary.delete(name, FlashThemeLibrary.decodeImported(it.themePresetImported))
+                    val selectedName = FlashThemePresetCodec.decodeSelection(it.themePreset)?.name
+                    it.copy(
+                        themePresetImported = FlashThemeLibrary.encodeImported(remaining),
+                        // Deleting the theme in use falls back to Default rather than keeping a ghost.
+                        themePreset = if (selectedName == name) "" else it.themePreset,
+                    )
+                }
+                snackbarHostState.showSnackbar("Deleted $name", duration = SnackbarDuration.Short)
+            }
+        },
+        onChromeGlassChanged = { next ->
+            scope.launch { engine.updateSettings { it.copy(chromeGlass = next) } }
+        },
+        // C1: a picked step applies at once (plan D3); the window's minimum size follows it.
+        onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
+        onMotionPreferenceSelected = { preference ->
+            scope.launch { engine.updateSettings { it.copy(reduceMotionOverride = preference.token) } }
+        },
+        onPickThemeFile = {
+            val chooser = javax.swing.JFileChooser().apply {
+                dialogTitle = "Import a Flash theme"
+                fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
+                    "Flash theme (*.flashtheme)",
+                    "flashtheme",
+                    "json",
+                )
+            }
+            if (chooser.showOpenDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                val file = chooser.selectedFile
+                if (file != null) {
+                    scope.launch {
+                        val text = withContext(Dispatchers.IO) {
+                            // Fix 8 (2026-12-01): read at most MAX_BYTES + 1 bytes whatever
+                            // `file.length()` claims (a FIFO, a device or a growing file lies).
+                            runCatching {
+                                file.inputStream().use { input ->
+                                    val limit = FlashThemePresetCodec.MAX_BYTES + 1
+                                    val buffer = ByteArray(limit)
+                                    var read = 0
+                                    while (read < limit) {
+                                        val n = input.read(buffer, read, limit - read)
+                                        if (n < 0) break
+                                        read += n
+                                    }
+                                    if (read > FlashThemePresetCodec.MAX_BYTES) null else buffer.decodeToString(0, read)
+                                }
+                            }.getOrNull()
+                        }
+                        if (text == null) {
+                            snackbarHostState.showSnackbar(
+                                "That file is too large or unreadable",
+                                duration = SnackbarDuration.Short,
+                            )
+                        } else {
+                            importThemePresetText(text)
+                        }
+                    }
+                }
+            }
+        },
+        onExportThemePreset = {
+            val presetToExport = themePreset
+            if (presetToExport == null) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Choose a preset to export first", duration = SnackbarDuration.Short)
+                }
+            } else {
+                val safeName = presetToExport.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val chooser = javax.swing.JFileChooser().apply {
+                    dialogTitle = "Export Flash theme"
+                    selectedFile = File("flash-theme-$safeName.flashtheme")
+                    fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
+                        "Flash theme (*.flashtheme)",
+                        "flashtheme",
+                    )
+                }
+                if (chooser.showSaveDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                    val target = chooser.selectedFile
+                    if (target != null) {
+                        val text = FlashThemePresetCodec.encode(presetToExport)
+                        scope.launch {
+                            // File I/O never runs on the Compose/AWT UI thread.
+                            val written = withContext(Dispatchers.IO) {
+                                runCatching { target.writeText(text) }.isSuccess
+                            }
+                            snackbarHostState.showSnackbar(
+                                if (written) "Theme saved" else "Can't write that file",
+                                duration = SnackbarDuration.Short,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        themePresetNotice = themePresetNotice,
         onAutoDownloadVoiceChanged = { next ->
             scope.launch { engine.updateSettings { it.copy(autoDownloadVoice = next) } }
         },
@@ -4675,6 +5055,10 @@ private fun DesktopSettingsDestination(
         },
         onSmallerVideoForManyChanged = { next ->
             scope.launch { engine.updateSettings { it.copy(smallerVideoForMany = next) } }
+        },
+        onCallsRelayOnlyChanged = { next ->
+            // Applies to the NEXT call (a live connection latches its candidate pool, JSEP).
+            scope.launch { engine.updateSettings { it.copy(callsRelayOnly = next) } }
         },
         onPerformanceModeSelected = { next ->
             scope.launch { engine.updateSettings { it.copy(performanceMode = next) } }
@@ -4770,8 +5154,22 @@ private fun DesktopSettingsDestination(
     )
 }
 
+internal fun DeviceNameSyncState.toFlashSettingsStatus(): FlashDeviceNameSyncStatus = when (this) {
+    DeviceNameSyncState.IDLE -> FlashDeviceNameSyncStatus.IDLE
+    DeviceNameSyncState.QUEUED -> FlashDeviceNameSyncStatus.QUEUED
+    DeviceNameSyncState.ADMIN_LOCKED -> FlashDeviceNameSyncStatus.ADMIN_LOCKED
+}
+
 internal fun isDesktopGroupInviteLink(invite: String): Boolean =
     com.transfer.flash.core.common.protocol.InviteAppLink.isGroupInvite(invite) ||
         com.transfer.flash.core.common.protocol.InviteAppLink.unwrap(invite)?.let(
             com.transfer.flash.core.common.protocol.InviteAppLink::isGroupInvite,
         ) == true
+
+/** Whether a hub ICE configuration offers a TURN relay (`turn:`/`turns:`). */
+private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.hasTurnRelay(): Boolean =
+    this?.iceServers.orEmpty().any { server ->
+        server.urls.any { url ->
+            url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+        }
+    }

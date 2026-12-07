@@ -4,6 +4,11 @@ package com.transfer.flash.core.engine.store
 
 import java.io.File
 import java.nio.file.Files
+import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,5 +90,48 @@ class EncryptedDatabaseRecoveryTest {
         assertEquals("older", prior.readText())
         assertFalse(dbFile.exists())
         assertFalse(wal.exists())
+    }
+
+    /**
+     * ERROR-1130: the app start and the keepalive worker opened the database at the same time on a fresh install. Both minted a
+     * passphrase, and the second moved the first one's half-created file aside. This replays that order with the real
+     * [PassphraseKeeper] and [EncryptedDatabaseRecovery.quarantineIfUnreadable] under [EncryptedDatabaseRecovery.serialized]: the
+     * second opener starts only after the first created the file and before it committed its wrapper.
+     */
+    @Test
+    fun `a second open during a first-run create waits and reuses the first passphrase instead of quarantining`() {
+        val stored = AtomicReference<String?>(null)
+        fun keeper() = PassphraseKeeper(
+            readStored = { stored.get() },
+            writeStored = { stored.set(it) },
+            unwrap = { Base64.getDecoder().decode(it) },
+            wrap = { Base64.getEncoder().encodeToString(it) },
+            pause = {},
+        )
+        val dbFile = File(dir, "flash.db")
+        val created = CountDownLatch(1)
+
+        fun open(onCreated: () -> Unit): Pair<ByteArray, List<File>> = EncryptedDatabaseRecovery.serialized {
+            val k = keeper()
+            val passphrase = k.resolve(commit = false)
+            val moved = EncryptedDatabaseRecovery.quarantineIfUnreadable(dbFile, k.minted, stamp = 7L)
+            if (!dbFile.exists()) dbFile.writeText("created")
+            onCreated()
+            Thread.sleep(200) // the first open is still creating the schema; its wrapper is not stored yet
+            k.commitPending()
+            passphrase to moved
+        }
+
+        var first: Pair<ByteArray, List<File>>? = null
+        val starter = thread { first = open { created.countDown() } }
+        assertTrue(created.await(5, TimeUnit.SECONDS))
+        val second = open {}
+        starter.join(5_000)
+
+        assertTrue("the second open moved the first one's database aside: ${second.second}", second.second.isEmpty())
+        assertTrue(first!!.second.isEmpty())
+        assertTrue("both openers must use one passphrase", first!!.first.contentEquals(second.first))
+        assertTrue(dbFile.exists())
+        assertFalse(dir.listFiles().orEmpty().any { it.name.contains(".unrecoverable-") })
     }
 }

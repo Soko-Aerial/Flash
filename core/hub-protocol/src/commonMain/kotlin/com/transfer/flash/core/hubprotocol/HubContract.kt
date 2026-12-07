@@ -67,6 +67,13 @@ public object HubContract {
     public const val PATH_DEVICE_SEALING_KEY: String = "$PATH_API/device/sealing-key"
 
     /**
+     * `PUT`, Bearer: [com.transfer.flash.core.hubprotocol.rest.DeviceNameRequest] updates the authenticated device's
+     * display name on the hub and its directory projection; answers
+     * [com.transfer.flash.core.hubprotocol.rest.DeviceNameResponse] (or `409 ERR_CONFLICT` when admin-locked).
+     */
+    public const val PATH_DEVICE_NAME: String = "$PATH_API/device/name"
+
+    /**
      * `GET` lists the step-up approvals waiting for THIS device; `POST <path>/{challengeId}` submits its signature (ADR-131, FO-14).
      * Only an administrator's enrolled approver phone gets any: for every other device the list is empty and a submit is refused.
      */

@@ -95,6 +95,34 @@ public sealed interface OffLanCallEligibility {
 }
 
 /**
+ * Whether any of [specs] is a TURN relay (`turn:`/`turns:`), which is the only thing that can hide
+ * this device's address from the peer. A `stun:`-only configuration cannot.
+ */
+public fun hasRelayServer(specs: List<CallIceServerSpec>): Boolean = specs.any { spec ->
+    spec.urls.any { url ->
+        url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
+    }
+}
+
+/**
+ * The media policy a leg actually runs under.
+ *
+ * The user's "Calls only through a relay" choice wins **when a relay exists**; otherwise the hub's
+ * route policy stands. When no relay exists the user's choice is a refusal, which
+ * [CallRouteCapabilities.resolveCallIce] enforces — this helper only decides which policy wins, and
+ * it never invents a relay that is not configured.
+ */
+public fun effectiveMediaPolicy(
+    userRelayOnly: Boolean,
+    relayAvailable: Boolean,
+    routePolicy: CallMediaPathPolicy,
+): CallMediaPathPolicy = if (userRelayOnly && relayAvailable) {
+    CallMediaPathPolicy.RELAY_ONLY
+} else {
+    routePolicy
+}
+
+/**
  * Snapshot of Hub and peer state needed to decide whether off-LAN calling is usable and truthful to surface in UI.
  */
 public data class CallRouteCapabilities(
@@ -105,10 +133,25 @@ public data class CallRouteCapabilities(
     public val isPeerRevoked: Boolean,
     public val mediaPolicy: CallMediaPathPolicy = CallMediaPathPolicy.DIRECT_PREFERRED_RELAY_FALLBACK,
     public val iceServers: List<CallIceServerSpec> = emptyList(),
+    /**
+     * Settings → Calling → "Calls only through a relay": the user's own privacy choice.
+     *
+     * Deliberately separate from [mediaPolicy], which is the *hub route's* policy. The two are not
+     * interchangeable: a peer that is reachable on the LAN still calls direct under a hub
+     * `RELAY_ONLY` policy, because that policy describes the route the hub picked. Only this flag
+     * makes a direct path unacceptable.
+     */
+    public val userRelayOnly: Boolean = false,
 ) {
     public fun evaluateOffLanEligibility(): OffLanCallEligibility {
         if (isPeerRevoked) {
             return OffLanCallEligibility.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_REVOKED)
+        }
+        // The user's privacy switch is checked before any hub question: with no TURN server there is
+        // no path that hides this device's address, so an off-LAN signal must not leave the device at
+        // all (a STUN-only candidate exposes it).
+        if (userRelayOnly && !hasRelayServer(iceServers)) {
+            return OffLanCallEligibility.Unavailable(OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE)
         }
         if (!isHubConnected) {
             return OffLanCallEligibility.Unavailable(OffLanCallEligibility.Unavailable.Reason.HUB_DISCONNECTED)
@@ -119,9 +162,7 @@ public data class CallRouteCapabilities(
         if (!peerSupportsOffLanCalling) {
             return OffLanCallEligibility.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_NOT_ENROLLED_FOR_HUB)
         }
-        val hasRelay = iceServers.any { spec ->
-            spec.urls.any { it.startsWith("turn:", ignoreCase = true) || it.startsWith("turns:", ignoreCase = true) }
-        }
+        val hasRelay = hasRelayServer(iceServers)
         if (mediaPolicy == CallMediaPathPolicy.RELAY_ONLY && !hasRelay) {
             return OffLanCallEligibility.Unavailable(OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE)
         }
@@ -138,13 +179,18 @@ public data class CallRouteCapabilities(
     /**
      * Call buttons remain visible whenever direct LAN calling works OR off-LAN calling is genuinely supported
      * and neither party is revoked.
+     *
+     * A forced-relay call with no TURN server is the one case where neither holds: the call would be
+     * refused by [resolveCallIce], so offering the button would be a dead tap.
      */
     public fun shouldShowCallActions(): Boolean {
         if (isPeerRevoked) return false
+        if (userRelayOnly && !hasRelayServer(iceServers)) return false
         return isDirectLanReachable || evaluateOffLanEligibility() is OffLanCallEligibility.Supported
     }
 
-    public fun toRtcConfiguration(): RtcConfiguration {
+    public fun toRtcConfiguration(iceCandidatePoolSize: Int = 1): RtcConfiguration {
+        val poolSize = iceCandidatePoolSize.coerceIn(0, CallIcePolicy.MAX_POOL)
         val iceTransportPolicy = when (mediaPolicy) {
             CallMediaPathPolicy.RELAY_ONLY -> IceTransportPolicy.Relay
             CallMediaPathPolicy.DIRECT_ONLY,
@@ -155,29 +201,77 @@ public data class CallRouteCapabilities(
             rtcpMuxPolicy = RtcpMuxPolicy.Require,
             iceTransportPolicy = iceTransportPolicy,
             iceServers = iceServers.map(CallIceServerSpec::toWebRtcIceServer),
-            iceCandidatePoolSize = 1,
+            iceCandidatePoolSize = poolSize,
         )
     }
 
     /**
      * Resolves the WebRTC ICE configuration for a specific peer leg:
      * - Revoked peers are refused unconditionally.
+     * - A forced relay ([userRelayOnly]) refuses when no TURN server is configured, and otherwise
+     *   forces `IceTransportPolicy.Relay` regardless of how reachable the peer is on the LAN.
      * - Direct LAN peers use host/all-interface ICE without forcing Hub relay policy.
      * - Off-LAN peers require [evaluateOffLanEligibility] to pass so invalid/unconfigured
      *   configs (e.g. `RELAY_ONLY` without TURN) never fall back silently to broken ICE.
+     *
+     * The forced-relay case goes through [evaluateOffLanEligibility] only when the peer is **not**
+     * reachable on the LAN: a hub that cannot carry the route (disconnected, no off-LAN support, an
+     * unenrolled peer) means the relayed path cannot be signalled either, so the call is refused
+     * rather than attempted. A LAN peer keeps the user's forced relay (the media is relayed even
+     * though a direct path exists), because the hub's route policy says nothing about it.
      */
-    public fun resolveCallIce(ttlSeconds: Long? = null): CallIceResolution {
+    public fun resolveCallIce(
+        ttlSeconds: Long? = null,
+        iceCandidatePoolSize: Int = 1,
+    ): CallIceResolution {
+        // A public knob: never let a caller ask for an absurd pool (it only opens sockets).
+        val poolSize = iceCandidatePoolSize.coerceIn(0, CallIcePolicy.MAX_POOL)
         if (isPeerRevoked) {
             return CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.PEER_REVOKED)
         }
+        val relayAvailable = hasRelayServer(iceServers)
+        val policy = effectiveMediaPolicy(userRelayOnly, relayAvailable, mediaPolicy)
+        if (userRelayOnly) {
+            // Refuse, don't leak: without a TURN relay there is no path that hides this device's
+            // address, and falling back to a direct candidate is exactly what the switch forbids.
+            if (!relayAvailable) {
+                return CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE)
+            }
+            // A relayed off-LAN call still needs the hub to carry its signalling and the peer to be
+            // enrolled: without them the forced-relay path cannot be established, and returning
+            // Ready here would produce a call that never connects.
+            if (!isDirectLanReachable) {
+                when (val eligibility = evaluateOffLanEligibility()) {
+                    is OffLanCallEligibility.Unavailable ->
+                        return CallIceResolution.Unavailable(eligibility.reason)
+                    is OffLanCallEligibility.Supported -> Unit
+                }
+            }
+            return CallIceResolution.Ready(
+                rtcConfiguration = RtcConfiguration(
+                    bundlePolicy = BundlePolicy.MaxBundle,
+                    rtcpMuxPolicy = RtcpMuxPolicy.Require,
+                    iceTransportPolicy = IceTransportPolicy.Relay,
+                    iceServers = iceServers.map(CallIceServerSpec::toWebRtcIceServer),
+                    iceCandidatePoolSize = poolSize,
+                ),
+                // Still true when the peer happens to be on the LAN: the media is relayed, even
+                // though a direct path exists.
+                isOffLan = !isDirectLanReachable,
+                mediaPolicy = policy, // RELAY_ONLY — the user's choice wins over the route policy
+                ttlSeconds = ttlSeconds,
+            )
+        }
         if (isDirectLanReachable) {
+            // A hub policy of RELAY_ONLY says nothing about a peer we can reach directly, so a LAN
+            // peer keeps `All` with no servers (route policy ≠ user policy).
             return CallIceResolution.Ready(
                 rtcConfiguration = RtcConfiguration(
                     bundlePolicy = BundlePolicy.MaxBundle,
                     rtcpMuxPolicy = RtcpMuxPolicy.Require,
                     iceTransportPolicy = IceTransportPolicy.All,
                     iceServers = emptyList(),
-                    iceCandidatePoolSize = 1,
+                    iceCandidatePoolSize = poolSize,
                 ),
                 isOffLan = false,
                 mediaPolicy = CallMediaPathPolicy.DIRECT_ONLY,
@@ -186,7 +280,7 @@ public data class CallRouteCapabilities(
         }
         return when (val eligibility = evaluateOffLanEligibility()) {
             is OffLanCallEligibility.Supported -> CallIceResolution.Ready(
-                rtcConfiguration = toRtcConfiguration(),
+                rtcConfiguration = toRtcConfiguration(iceCandidatePoolSize),
                 isOffLan = true,
                 mediaPolicy = eligibility.mediaPolicy,
                 ttlSeconds = ttlSeconds,

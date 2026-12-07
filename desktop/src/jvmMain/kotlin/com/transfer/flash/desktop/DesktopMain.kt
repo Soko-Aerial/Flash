@@ -23,11 +23,15 @@ import androidx.compose.ui.window.rememberWindowState
 import com.transfer.flash.core.common.logging.FlashLog
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
+import com.transfer.flash.ui.settings.FlashInterfaceScale
 import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.theme.FlashLaunchSplashGate
 import com.transfer.flash.ui.theme.FlashLaunchSplashOverlay
 import com.transfer.flash.ui.theme.FlashMaterialTheme
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.FlashColors
+import com.transfer.flash.ui.theme.FlashThemePresetCodec
+import com.transfer.flash.ui.theme.FlashThemePresetMath
 import com.transfer.flash.ui.theme.rememberFlashMotion
 import com.shepeliev.webrtckmp.WebRtc
 import dev.onvoid.webrtc.logging.Logging
@@ -220,6 +224,8 @@ public fun main(args: Array<String> = emptyArray()) {
     // OPT-O24-08: Cross-platform OS reduce-motion probe (Windows SPI, Linux GNOME/KDE, macOS defaults)
     // collected off the UI thread.
     val osReduceMotion by DesktopOsReduceMotion.preferences.collectAsState(initial = false)
+    // Blur plan Q5: Windows "Transparency effects" off keeps the chat bars solid.
+    val osTransparency by DesktopOsTransparency.preferences.collectAsState(initial = true)
     var trayNavTick by remember { mutableStateOf(0) }
 
     LaunchedEffect(ready, enterpriseCredentials != null) {
@@ -281,11 +287,24 @@ public fun main(args: Array<String> = emptyArray()) {
             state = windowState,
         ) {
         val density = androidx.compose.ui.platform.LocalDensity.current
-        DisposableEffect(window, density) {
+        // C1: the 640 x 480 dp minimum follows the interface size, capped to the screen's usable
+        // area so 150 % on a small screen can still be resized to fit.
+        val minimumScale = FlashInterfaceScale.sanitize(desktopSettings.uiScale)
+        DisposableEffect(window, density, minimumScale) {
             currentComposeWindow = window
-            val minWidthPx = (640 * density.density).toInt()
-            val minHeightPx = (480 * density.density).toInt()
-            window.minimumSize = java.awt.Dimension(minWidthPx, minHeightPx)
+            val usable = runCatching {
+                val config = window.graphicsConfiguration
+                val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(config)
+                val bounds = config.bounds
+                java.awt.Dimension(
+                    bounds.width - insets.left - insets.right,
+                    bounds.height - insets.top - insets.bottom,
+                )
+            }.getOrNull()
+            // AWT units are already OS-scaled (1 unit = 1 dp in Compose Desktop): no density here.
+            val minWidth = FlashInterfaceScale.minimumWindowUnits(640, minimumScale, usable?.width ?: 0)
+            val minHeight = FlashInterfaceScale.minimumWindowUnits(480, minimumScale, usable?.height ?: 0)
+            window.minimumSize = java.awt.Dimension(minWidth, minHeight)
 
             // Supply multi-resolution high-DPI icons (16, 24, 32, 48, 64px) for OS title bar, Alt+Tab, and taskbar
             window.iconImages = DesktopTaskbarBadgeManager.getBaseIcons()
@@ -324,14 +343,24 @@ public fun main(args: Array<String> = emptyArray()) {
             mode = desktopSettings.themeMode,
             systemDark = isSystemInDarkTheme(),
         )
+        // Task 7a: a stored .flashtheme contributes only its accent pair; the base palette stays
+        // Flash-owned and withAccent re-derives readable fill/link from the accent.
+        val themePreset = remember(desktopSettings.themePreset) {
+            FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
+        }
+        val themedColors = remember(themePreset, darkTheme) {
+            themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
+                ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
+        }
         val effectivePerformanceMode = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
         // OPT-O24-08: Honor OS-level accessibility reduce-motion settings alongside app performance mode
-        val reduceMotionResolved = effectivePerformanceMode.reduceMotion || osReduceMotion
+        // C2: the tier is a floor, then the user's "Animations" choice, then the OS (FlashMotionPolicy).
+        val reduceMotionResolved = desktopReduceMotion(desktopSettings, osReduceMotion)
 
         val baseDensity = androidx.compose.ui.platform.LocalDensity.current
         val effectiveDensity = remember(baseDensity, desktopSettings.uiScale) {
             androidx.compose.ui.unit.Density(
-                density = baseDensity.density * desktopSettings.uiScale.coerceIn(0.75f, 1.5f),
+                density = baseDensity.density * FlashInterfaceScale.sanitize(desktopSettings.uiScale),
                 fontScale = baseDensity.fontScale,
             )
         }
@@ -350,6 +379,11 @@ public fun main(args: Array<String> = emptyArray()) {
                     minimalChrome = effectivePerformanceMode.minimalChrome,
                     ultraLowUi = effectivePerformanceMode.ultraLowUi,
                     motion = rememberFlashMotion(reduceMotionResolved),
+                    colors = themedColors,
+                    chromeGlass = desktopSettings.chromeGlass,
+                    systemTransparency = osTransparency,
+                    // 2026-12-01: a theme or light/dark change crossfades (HIGH tier only).
+                    animatePalette = true,
                 ) {
                     // Baseline text colour for the whole desktop window.
                     CompositionLocalProvider(LocalContentColor provides FlashTheme.colors.textPrimary) {
@@ -371,6 +405,7 @@ public fun main(args: Array<String> = emptyArray()) {
                                 radioGatewayController = radioGatewayController,
                                 notificationActionError = toastActionError,
                                 onNotificationActionErrorShown = { toastActionError = null },
+                                osReduceMotion = osReduceMotion,
                             )
                             FlashLaunchSplashOverlay(
                                 gate = launchSplash,
@@ -534,11 +569,19 @@ private fun DesktopToastWindowHost(
 ) {
     val toastCards by notificationManager.toastCards.collectAsState()
     val toastDark = FlashSettingsMath.resolveDarkTheme(mode = desktopSettings.themeMode, systemDark = isSystemInDarkTheme())
+    // Task 7a: the toast window is a separate composition, so it must decode the same preset too.
+    val toastPreset = remember(desktopSettings.themePreset) {
+        FlashThemePresetCodec.decodeSelection(desktopSettings.themePreset)
+    }
+    val toastColors = remember(toastPreset, toastDark) {
+        toastPreset?.let { FlashThemePresetMath.apply(it, toastDark) }
+            ?: if (toastDark) FlashColors.dark() else FlashColors.light()
+    }
     val toastPerformance = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
     val toastBaseDensity = androidx.compose.ui.platform.LocalDensity.current
     val toastEffectiveDensity = remember(toastBaseDensity, desktopSettings.uiScale) {
         androidx.compose.ui.unit.Density(
-            density = toastBaseDensity.density * desktopSettings.uiScale.coerceIn(0.75f, 1.5f),
+            density = toastBaseDensity.density * FlashInterfaceScale.sanitize(desktopSettings.uiScale),
             fontScale = toastBaseDensity.fontScale,
         )
     }
@@ -552,7 +595,8 @@ private fun DesktopToastWindowHost(
                 hapticsEnabled = false,
                 minimalChrome = toastPerformance.minimalChrome,
                 ultraLowUi = toastPerformance.ultraLowUi,
-                motion = rememberFlashMotion(toastPerformance.reduceMotion || osReduceMotion),
+                motion = rememberFlashMotion(desktopReduceMotion(desktopSettings, osReduceMotion)),
+                colors = toastColors,
             ) {
                 DesktopTransferToastWindow(
                     cards = if (desktopSettings.showNotifications) toastCards else emptyList(),
@@ -657,3 +701,16 @@ private fun installDesktopLogSink() {
     }, "FlashDesktopLogFlusher"))
     FlashLog.installSink(sink)
 }
+
+/**
+ * C2 (docs/plans/CHAT-CUSTOMIZATION-PORT.md): the desktop's one reduce-motion answer, shared by the
+ * main window and the toast window. LOW and ULTRA_LOW always reduce; then the user's "Animations"
+ * choice ("Full" overrides the OS, owner Q2); then the OS setting.
+ */
+internal fun desktopReduceMotion(settings: DesktopSettings, osReduceMotion: Boolean): Boolean =
+    com.transfer.flash.core.common.perf.FlashMotionPolicy.resolveReduceMotion(
+        mode = settings.performanceMode ?: FlashPerformanceMode.HIGH,
+        overrideForcesReduce = com.transfer.flash.ui.settings.FlashMotionPreference
+            .fromToken(settings.reduceMotionOverride).forcesReduce,
+        systemReduceMotion = osReduceMotion,
+    )

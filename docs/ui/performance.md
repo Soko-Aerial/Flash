@@ -262,5 +262,52 @@ thousands of locally-stored messages without a server paging things out. Telegra
 with receipts: every claim above stays unverified until a device signs it.
 
 ---
-**Last updated:** 2026-08-22 · UI-042/UI-043 agent · Statuses also tracked in
-[ui-research-index.md](ui-research-index.md) (index update owned by lead).
+### UI-005 Bubble Upgrade (`B1–B7`, 2026-12-04) — Host Compiler & Model Metrics
+
+Host measurements before (`565bb091`, `EXP-144`) and after Phases 1–7 (`914689a7`, `:ui:chat:compileAndroidMain -PflashComposeCompilerMetrics=true` + `FlashStressLogicTest`):
+
+| Metric | Phase 0 Baseline (`565bb091`) | Post-`B1–B7` (`914689a7`) | Delta / Notes |
+|---|---|---|---|
+| `:ui:chat` total / skippable / restartable composables | `2,884 / 1,471 / 2,840` | `2,993 / 1,529 / 2,946` | `+109` / `+58` / `+106` |
+| `:ui:chat` known-stable arguments (`chat-module.json`) | `29,350 / 29,668` (`98.93 %`) | `32,191 / 32,560` (`98.87 %`) | `FlashMessageBubble` uses pure cached shapes, spans & single-pass `Layout` |
+| `:ui:chat` effectively stable classes | `217 / 228` (`95.18 %`) | `255 / 277` (`92.06 %`) | Within `@Immutable` budget; `SubcomposeLayout` remains unused in message rows |
+| `FlashStressLogicTest` 2,000-msg generation | `77 ms` (JVM) | `140 ms` (JVM) / `135 ms` (Android host) | Single-run host variance under `1,000 ms` CI guard |
+| Phone & Desktop live scroll frame timings (`BUB-PERF-01`) | NOT MEASURED | NOT MEASURED | Owed on physical device (`V760` + fastest phone) & Desktop host |
+
+**Last updated:** 2026-12-04 · Bubble Upgrade Phase 8 (`B1–B7`, `ADR-388`, `EXP-144`) · Statuses also tracked in
+[ui-research-index.md](ui-research-index.md).
+
+## Compose performance pass — 2026-12-05
+
+Reviewed the Android host and shared Compose paths for chat, search, Nearby, Transfers, Hub, navigation, and startup on `6d8dea95`. The attached Compose guide informed the review. Flash already uses Kotlin 2.2.10 with default Strong Skipping, Android lifecycle-aware Flow collection, history paging, stable conversation keys, a single-pass message bubble layout, and a profileable R8-optimized benchmark variant. Keep the existing shell, saved state, predictive back, and motion settings for this comparison. [Compose optimization skill](https://developer.android.com/agents/skills/jetpack-compose/jetpack-compose-performance/skill) · [Strong Skipping](https://developer.android.com/develop/ui/compose/performance/stability/strongskipping)
+
+The graphics and threading review found that `FlashImageGrid` dispatches bitmap decoding off the UI thread, and the Android and JVM decoders use target-size sampling, bounded caches, and in-flight deduplication. `FlashViewportAnchor` already uses a draw modifier node with a shared shader. The media viewer’s file probes run on `Dispatchers.IO`. Those paths need real media in a trace before changing their limits or adding prefetch.
+
+| Area | Source evidence and change | Expected effect |
+|---|---|---|
+| Chats and folder search | `FlashChatListScreen` built the regular filtered list and the scoped search projection from the same active query. Build only the visible presentation. Cache folder/archive membership across search emissions and skip the selection scan when no chats are selected. | One chat filter pass per visible query instead of two. No hidden search projection in the inbox. |
+| Message rows | `FlashAlbumMath.buildRows` reserved an album buffer and flattened attachments for every ordinary message. Allocate the album buffer only for a real album and reuse a single message’s attachment list. | Fewer temporary lists and backing arrays on history snapshots. Album identity, day labels and member order still use the existing rules. |
+| Hub motion | `FlashHubLine` read its travelling light phase in composition and created a gradient per draw. The Line now reads animation values in `onDrawBehind` and translates a cached gradient. `FlashHubUnreadDot` animates its radius in draw. | Refresh frames bypass composition for the phase updates and reuse the gradient, dash effects and stroke. |
+| Nearby | `FlashNearbyScreen` read its exact width in composition. It now observes the derived column count and sets separate lazy content types for peer rows, paired tiles, and supporting rows. | Width changes within one column breakpoint avoid re-running the list composition for column calculation. Slot reuse stays within compatible row shapes. |
+| Transfers | `TransfersUiState.fromItems` walked the list four times on Android and Desktop. It now classifies rows in one pass and preserves order inside each section. | One full-list traversal per published snapshot. |
+| Startup and navigation | `FlashApp` reports fully drawn when the engine is ready and the launch overlay has settled. `StartupBenchmark` now isolates tab switching and a seeded conversation’s open, scroll, and Back journey. | TTFD is observable in addition to TTID. Navigation samples can be compared without mixing unrelated journeys. |
+
+On the host JVM, the isolated 2,000-message timeline probe allocated 50.0% fewer bytes for standalone rows and 48.7% fewer bytes for a fixture with 20 albums. The row, album and attachment identities matched across revisions. [EXP-146](../../logs/experiments.md#exp-146--allocation-cost-of-building-a-2000-message-timeline-on-jvm-2026-12-05)
+
+V760 Android 13 debug smoke confirmed an in-place update, a system `Fully drawn` event, selection of all four regular tabs, and opening, typing in, and closing chat search. The benchmark accepts selection on the tab label or its parent and waits for the launch overlay to disappear before tapping. UI Automator reads an accessibility resource ID from the Compose test tag. [ERROR-1133](../../logs/errors.md#error-1133--macrobenchmark-taps-through-the-android-launch-overlay-too-early) · [Compose interoperability](https://developer.android.com/develop/ui/compose/testing/interoperability#uiautomator)
+
+To compare runtime frames, jank, graphics memory or startup latency, run the same release-equivalent journeys and conversation fixture on the same physical device. Existing `startupColdNoCompilation` compares cold startup, while `tabTransitions` and `conversationOpenScrollAndBack` use five warm iterations with full compilation to hold ART compilation mode constant. Pass a seeded chat title for the conversation benchmark. On Android 13 or earlier, use a disposable device for automatic compilation resets or disable Benchmark’s compilation step with `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.compilation.enabled=false`. Record the actual compilation mode when using that override. [Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview) · [Metrics](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics)
+
+```powershell
+tools\flash-gradle.cmd :benchmark:connectedBenchmarkAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=com.transfer.flash.benchmark.StartupBenchmark#tabTransitions'
+tools\flash-gradle.cmd :benchmark:connectedBenchmarkAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=com.transfer.flash.benchmark.StartupBenchmark#conversationOpenScrollAndBack' '-Pandroid.testInstrumentationRunnerArguments.flash.benchmark.conversationTitle=Benchmark Group'
+tools\flash-gradle.cmd :benchmark:connectedBenchmarkAndroidTest '-Pandroid.testInstrumentationRunnerArguments.class=com.transfer.flash.benchmark.StartupBenchmark#startupColdNoCompilation'
+```
+
+For an equivalent pre-change run, apply the benchmark changes and launch-overlay test tag to `6d8dea95` before capturing the same journeys. The old app does not report TTFD, so compare TTID across revisions and establish TTFD from this build. Record device, OS, refresh rate, thermal state, dataset, build and compilation mode. Preserve benchmark JSON and Perfetto traces. Compare frame CPU and deadline overrun P50/P90/P95/P99, janky frame rate, and startup medians. Capture at 60, 90 and 120 Hz where hardware supports those modes. Use `P0-PROF-01` to generate and package app-specific Baseline and Startup Profiles before running the profile-required suites. The generator is present, but the profile text files are absent at the audit baseline.
+
+The V760 did not acknowledge the shader-cache reset broadcast sent by Macrobenchmark 1.3.3. For a process-cold measurement on that phone, include `-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.dropShaders.enable=false` and match that setting across builds. Retaining the shader cache changes the startup conditions, so record it in the results. [ERROR-1134](../../logs/errors.md#error-1134--v760-did-not-acknowledge-the-benchmark-shader-cache-reset)
+
+The updated profileable build on the V760 at 60 Hz recorded median time to initial display of **378.4 ms** and time to full display of **3,762.9 ms** over five process-cold launches. The separate tab test passed its navigation assertions, but the phone’s Perfetto trace had no usable RenderThread slices. Android graphics counters across 12 checked tab selections recorded P95 **36 ms** and **73 of 941 frames classified as janky (7.76%)**. These are one-build samples. Matching pre-change runs are still due. [EXP-147](../../logs/experiments.md#exp-147--v760-launch-and-tab-frame-baseline-2026-12-05)
+
+Use a device trace to decide whether to tune lazy prefetch, split additional state collection, reduce camera/media effects, or alter startup work. Those choices can change memory, retained UI state, or resource use on weaker devices. The stress harness’s procedural images cannot establish real bitmap decode, cache, or GPU costs. See `UIPERF-01`–`03` in the [test backlog](../testing/TEST-BACKLOG.md).

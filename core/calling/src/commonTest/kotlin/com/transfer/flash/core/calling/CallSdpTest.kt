@@ -562,4 +562,46 @@ class CallSdpTest {
         assertEquals(sdpWithVp8Only, CallSdp.enforceVp8Only(sdpWithVp8Only))
         assertEquals("", CallSdp.enforceVp8Only(""))
     }
+
+    // ------------------------------------------------------------------
+    // ADR-390: per-leg codec policy
+    // ------------------------------------------------------------------
+
+    @Test
+    fun codecPolicy_withoutHardwareIsExactlyVp8Only() {
+        assertEquals(CallSdp.enforceVp8Only(offer), CallSdp.applyCodecPolicy(offer, hardware = false))
+    }
+
+    @Test
+    fun codecPolicy_withHardwarePutsH264FirstAndRemovesNothing() {
+        val tuned = CallSdp.applyCodecPolicy(offer, hardware = true)
+        val video = section(tuned, "video")
+        assertEquals("m=video 9 UDP/TLS/RTP/SAVPF 98 96 97 99 100", video.first())
+        // VP8, its RTX and every fmtp line are still offered, so the answerer can fall back.
+        assertEquals(section(offer, "video").drop(1), video.drop(1))
+        assertEquals(section(offer, "audio"), section(tuned, "audio"))
+    }
+
+    @Test
+    fun preferH264_packetizationModeOneFirst_andIdempotent() {
+        val body = sdp(
+            "v=0",
+            "m=video 9 UDP/TLS/RTP/SAVPF 96 102 104",
+            "a=rtpmap:96 VP8/90000",
+            "a=rtpmap:102 H264/90000",
+            "a=fmtp:102 packetization-mode=0;profile-level-id=42e01f",
+            "a=rtpmap:104 H264/90000",
+            "a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+        )
+        val once = CallSdp.preferH264(body)
+        assertEquals("m=video 9 UDP/TLS/RTP/SAVPF 104 102 96", section(once, "video").first())
+        assertEquals(once, CallSdp.preferH264(once))
+    }
+
+    @Test
+    fun preferH264_withoutH264IsUnchanged() {
+        val vp8Only = CallSdp.enforceVp8Only(offer)
+        assertEquals(vp8Only, CallSdp.preferH264(vp8Only))
+        assertEquals("", CallSdp.preferH264(""))
+    }
 }

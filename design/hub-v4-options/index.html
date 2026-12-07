@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Flash Hub — four directions (design only)</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+.t-dark{--bg:#07080A;--surface:#181C26;--border:#2C3244;--border-subtle:#222836;--text:#F5F6F8;--text-2:#A8B0C0;--text-3:#929BAE;--link:#4ECCBE;--accent:#1FB8A6;--fill:#1FB8A6;--on-fill:#042F2B;--online:#4ADE80;--wash:rgba(31,184,166,.12);--a0:#085F58;--f0:#C8F0EA;--a1:#006970;--f1:#D4F5F8;--a2:#553BD8;--f2:#EDE8FF;--a3:#9A6200;--f3:#FFF0D6;--a4:#0F6B38;--f4:#D4F5E0;--shadow:0 8px 24px rgba(0,0,0,.45)}
+.t-dark{--bg:#07080A;--surface:#181C26;--border:#2C3244;--border-subtle:#222836;--text:#F5F6F8;--text-2:#A8B0C0;--text-3:#929BAE;--link:#4ECCBE;--accent:#1FB8A6;--fill:#1FB8A6;--on-fill:#042F2B;--online:#4ADE80;--wash:rgba(31,184,166,.12);--card:#085F58;--on-card:#F5F6F8;--on-card-2:rgba(245,246,248,.78);--a0:#085F58;--f0:#C8F0EA;--a1:#006970;--f1:#D4F5F8;--a3:#9A6200;--f3:#FFF0D6;--a4:#0F6B38;--f4:#D4F5E0;--shadow:0 8px 24px rgba(0,0,0,.45)}
+.t-dark{--bg:#07080A;--surface:#181C26;--border:#2C3244;--border-subtle:#222836;--text:#F5F6F8;--text-2:#A8B0C0;--text-3:#929BAE;--link:#4ECCBE;--accent:#1FB8A6;--fill:#1FB8A6;--on-fill:#042F2B;--online:#4ADE80;--wash:rgba(31,184,166,.12);--curve:rgba(31,184,166,.14);--a0:#085F58;--f0:#C8F0EA;--a3:#9A6200;--f3:#FFF0D6;--shadow:0 8px 24px rgba(0,0,0,.45)}
+.t-light{--bg:#F5F6F8;--surface:#FFFFFF;--border:#D8DCE4;--border-subtle:#EBEDF2;--text:#171A22;--text-2:#454C5C;--text-3:#586173;--link:#0A7A70;--accent:#0D9488;--fill:#0A7A70;--on-fill:#FFFFFF;--online:#1A9B52;--wash:rgba(13,148,136,.10);--a0:#9FE0D6;--f0:#042F2B;--a1:#A8E8EF;--f1:#002124;--a2:#D4CBFF;--f2:#1A114D;--a3:#FFE0A8;--f3:#4A3000;--a4:#A8E8C0;--f4:#002213;--shadow:0 6px 18px rgba(23,26,34,.16)}
+.t-light{--bg:#F5F6F8;--surface:#FFFFFF;--border:#D8DCE4;--border-subtle:#EBEDF2;--text:#171A22;--text-2:#454C5C;--text-3:#586173;--link:#0A7A70;--accent:#0D9488;--fill:#0A7A70;--on-fill:#FFFFFF;--online:#1A9B52;--wash:rgba(13,148,136,.10);--card:#0A7A70;--on-card:#FFFFFF;--on-card-2:rgba(255,255,255,.78);--a0:#9FE0D6;--f0:#042F2B;--a1:#A8E8EF;--f1:#002124;--a3:#FFE0A8;--f3:#4A3000;--a4:#A8E8C0;--f4:#002213;--shadow:0 6px 18px rgba(23,26,34,.16)}
+.t-light{--bg:#F5F6F8;--surface:#FFFFFF;--border:#D8DCE4;--border-subtle:#EBEDF2;--text:#171A22;--text-2:#454C5C;--text-3:#586173;--link:#0A7A70;--accent:#0D9488;--fill:#0A7A70;--on-fill:#FFFFFF;--online:#1A9B52;--wash:rgba(13,148,136,.10);--curve:rgba(13,148,136,.16);--a0:#9FE0D6;--f0:#042F2B;--a3:#FFE0A8;--f3:#4A3000;--shadow:0 6px 18px rgba(23,26,34,.16)}
+a{color:var(--link)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#E4E7EC;color:#171A22}
+body.dark{background:#000} body.dark header, body.dark figcaption{color:#F5F6F8}
+header{padding:28px 32px 8px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header h1{margin:0;font-size:24px;flex:1}
+header p{margin:4px 0 0;font-size:14px;opacity:.75;flex-basis:100%}
+.toggle{font:600 14px Inter,sans-serif;padding:10px 16px;border-radius:10px;border:1px solid #A8B0C0;background:#fff;color:#171A22;cursor:pointer}
+main{display:flex;flex-wrap:wrap;gap:40px;padding:24px 32px 48px}
+figure{margin:0;display:flex;flex-direction:column;gap:12px;width:390px}
+figcaption{display:flex;flex-direction:column;gap:4px;font-size:14px;line-height:20px;min-height:64px}
+figcaption b{font-size:17px}
+figure > div{border-radius:28px;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+</style></head>
+<body>
+<header><h1>Flash Hub — four directions</h1>
+<button class="toggle" onclick="var d=document.body.classList.toggle('dark');document.querySelectorAll('.phone').forEach(function(p){p.classList.toggle('t-dark',d);p.classList.toggle('t-light',!d)});this.textContent=d?'Show light':'Show dark'">Show dark</button>
+<p>Design only, not product code. Flash colours (FlashColors light/dark), the real avatar palette and the UI-046 bottom bar. Sample organisation from the Hub v3 mock.</p></header>
+<main>
+<figure><figcaption><b>A — Inbox</b><span>The Hub looks exactly like Chats: one pinned company-news row, then your groups and your department as ordinary rows.</span></figcaption><div class="phone t-light" style="width:390px;height:844px;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column">
+
+<div style="padding:20px 20px 12px;display:flex;align-items:center;gap:12px">
+<div style="flex:1;display:flex;flex-direction:column;gap:2px">
+<h1 style="margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.2px">Saltmarsh Engineering</h1>
+<div style="display:flex;align-items:center;gap:6px;font-size:13px;line-height:18px;color:var(--text-2)"><span style="width:8px;height:8px;border-radius:50%;background:var(--online)"></span>Connected · Engineering</div>
+</div>
+<button aria-label="New message to a colleague" style="width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:var(--text-2)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 20l1.2-4A8 8 0 1 1 8 18.8z"></path><path d="M12 9v6M9 12h6"></path></svg></button>
+</div>
+
+<div style="padding:0 20px 8px">
+<label style="height:44px;border-radius:12px;background:var(--surface);border:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;padding:0 14px;color:var(--text-3);font-size:15px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+<input aria-label="Search people, groups and news" placeholder="Search people, groups and news" style="border:0;outline:0;background:none;font:inherit;color:var(--text);flex:1;min-width:0">
+</label>
+</div>
+
+<div style="display:flex;gap:8px;padding:6px 20px 10px">
+<button style="height:32px;padding:0 14px;border-radius:8px;background:var(--text);color:var(--bg);font-size:13px;font-weight:600">All</button>
+<button style="height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;font-weight:500;color:var(--text-2)">News</button>
+<button style="height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;font-weight:500;color:var(--text-2)">Groups</button>
+<button style="height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;font-weight:500;color:var(--text-2)">People</button>
+</div>
+
+<div style="flex:1;display:flex;flex-direction:column">
+<button style="display:flex;gap:12px;align-items:center;padding:10px 20px;background:var(--wash)">
+<span style="width:52px;height:52px;border-radius:50%;background:var(--fill);color:var(--on-fill);display:flex;align-items:center;justify-content:center;flex:none"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10z"></path><path d="M17 9a4 4 0 0 1 0 6"></path></svg></span>
+<span style="flex:1;display:flex;flex-direction:column;gap:2px;min-width:0">
+<span style="display:flex;align-items:baseline;gap:8px"><span style="flex:1;font-size:16px;line-height:22px;font-weight:600">Company news</span><span style="font-size:12px;color:var(--link);font-weight:600">1 h</span></span>
+<span style="display:flex;align-items:center;gap:8px"><span style="flex:1;font-size:14px;line-height:20px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Pinned: The workshop closes early on Friday 19 December</span><span style="min-width:22px;height:22px;border-radius:11px;background:var(--fill);color:var(--on-fill);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 6px">2</span></span>
+</span>
+</button>
+
+<div style="padding:14px 20px 6px;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.7px;color:var(--text-3)">YOUR GROUPS</div>
+
+<button style="display:flex;gap:12px;align-items:center;padding:8px 20px">
+<span style="width:52px;height:52px;border-radius:16px;background:var(--a2);color:var(--f2);display:flex;align-items:center;justify-content:center;flex:none;font-size:17px;font-weight:600">EA</span>
+<span style="flex:1;display:flex;flex-direction:column;gap:2px;min-width:0">
+<span style="display:flex;align-items:baseline;gap:8px"><span style="flex:1;font-size:16px;line-height:22px;font-weight:600">Engineering all-hands</span><span style="font-size:12px;color:var(--text-3)">09:12</span></span>
+<span style="font-size:14px;line-height:20px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Kofi: Slides for Monday are in the drive</span>
+</span>
+</button>
+
+<button style="display:flex;gap:12px;align-items:center;padding:8px 20px">
+<span style="width:52px;height:52px;border-radius:16px;background:var(--a1);color:var(--f1);display:flex;align-items:center;justify-content:center;flex:none;font-size:17px;font-weight:600">TR</span>
+<span style="flex:1;display:flex;flex-direction:column;gap:2px;min-width:0">
+<span style="display:flex;align-items:baseline;gap:8px"><span style="flex:1;font-size:16px;line-height:22px;font-weight:600">Test rig crew</span><span style="font-size:12px;color:var(--text-3)">Yesterday</span></span>
+<span style="font-size:14px;line-height:20px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Yusuf: Rig B passed the pressure check</span>
+</span>
+</button>
+
+<button style="display:flex;gap:12px;align-items:center;padding:8px 20px">
+<span style="width:52px;height:52px;border-radius:16px;background:var(--a3);color:var(--f3);display:flex;align-items:center;justify-content:center;flex:none;font-size:17px;font-weight:600">SC</span>
+<span style="flex:1;display:flex;flex-direction:column;gap:2px;min-width:0">
+<span style="display:flex;align-items:baseline;gap:8px"><span style="flex:1;font-size:16px;line-height:22px;font-weight:600">Stock count</span><span style="font-size:12px;color:var(--text-3)">Mon</span></span>
+<span style="font-size:14px;line-height:20px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">You joined this group</span>
+</span>
+</button>
+
+
+<div style="padding:14px 20px 6px;display:flex;align-items:center"><span style="flex:1;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.7px;color:var(--text-3)">ENGINEERING · 42</span><a href="#" style="font-size:13px;font-weight:600;text-decoration:none">Everyone</a></div>
+
+<button style="display:flex;gap:12px;align-items:center;padding:7px 20px">
+<span style="position:relative;width:44px;height:44px;border-radius:50%;background:var(--a3);color:var(--f3);display:flex;align-items:center;justify-content:center;flex:none;font-size:15px;font-weight:600">PR<span style="position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:var(--online);border:2.5px solid var(--bg);opacity:1"></span></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:500">Priya Raman</span><span style="font-size:13px;line-height:18px;color:var(--text-3)">Head of Engineering</span></span>
+</button>
+
+<button style="display:flex;gap:12px;align-items:center;padding:7px 20px">
+<span style="position:relative;width:44px;height:44px;border-radius:50%;background:var(--a0);color:var(--f0);display:flex;align-items:center;justify-content:center;flex:none;font-size:15px;font-weight:600">KM<span style="position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:var(--online);border:2.5px solid var(--bg);opacity:1"></span></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:500">Kofi Mensah</span><span style="font-size:13px;line-height:18px;color:var(--text-3)">Engineering</span></span>
+</button>
+
+</div>
+
+<nav aria-label="Main" style="position:absolute;left:16px;right:16px;bottom:16px;height:64px;border-radius:24px;background:var(--surface);box-shadow:var(--shadow);display:flex;align-items:center;justify-content:space-around;padding:0 8px">
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.2-4A8 8 0 1 1 8 18.8z"></path></svg>Chats</a>
+<a href="#" aria-current="page" style="color:var(--link);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;font-weight:600;width:72px;padding:6px 0;border-radius:16px;background:var(--wash)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 21V4h9v17M14 9h5v12M8 8h3M8 12h3M8 16h3M3 21h18"></path></svg>Hub</a>
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15.5 8.5l-2 5-5 2 2-5z"></path></svg>Nearby</a>
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"></path></svg>Settings</a>
+</nav>
+</div>
+</figure><figure><figcaption><b>B — Channel</b><span>The company is a broadcast chat: pinned bar, posts as bubbles on the wallpaper curves, People and Groups behind header buttons.</span></figcaption><div class="phone t-light" style="width:390px;height:844px;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column">
+
+<svg width="390" height="844" viewBox="0 0 390 844" fill="none" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none">
+<path d="M-40 260 C 120 180, 260 340, 430 230" stroke="var(--curve)" stroke-width="1.5"></path>
+<path d="M-40 520 C 140 430, 250 610, 430 500" stroke="var(--curve)" stroke-width="1.5"></path>
+</svg>
+
+<div style="position:relative;padding:14px 16px 12px;display:flex;align-items:center;gap:12px;background:var(--surface);border-bottom:1px solid var(--border-subtle)">
+<span style="width:44px;height:44px;border-radius:14px;background:var(--fill);color:var(--on-fill);display:flex;align-items:center;justify-content:center;flex:none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 21V4h9v17M14 9h5v12M8 8h3M8 12h3M8 16h3M3 21h18"></path></svg></span>
+<div style="flex:1;display:flex;flex-direction:column;min-width:0">
+<h1 style="margin:0;font-size:17px;line-height:22px;font-weight:600">Saltmarsh Engineering</h1>
+<div style="display:flex;align-items:center;gap:6px;font-size:13px;line-height:18px;color:var(--text-2)"><span style="width:7px;height:7px;border-radius:50%;background:var(--online)"></span>Connected · 42 people</div>
+</div>
+<button aria-label="People" style="width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:var(--text-2)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"></path><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.8.7 3 2.5 3.5 5.2"></path></svg></button>
+<button aria-label="Groups" style="width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:var(--text-2)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"></rect><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"></rect><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"></rect><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"></rect></svg></button>
+</div>
+
+<button style="position:relative;display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border-subtle)">
+<span style="width:3px;align-self:stretch;border-radius:2px;background:var(--accent)"></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:12px;line-height:16px;font-weight:600;color:var(--link)">Pinned</span><span style="font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">The workshop closes early on Friday 19 December</span></span>
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+</button>
+
+<div style="position:relative;flex:1;display:flex;flex-direction:column;gap:12px;padding:14px 16px 100px;justify-content:flex-end">
+<div style="align-self:center;font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface);border:1px solid var(--border-subtle);border-radius:10px;padding:3px 10px">Yesterday</div>
+
+<article style="display:flex;gap:10px;align-items:flex-end">
+<span style="width:34px;height:34px;border-radius:50%;background:var(--a3);color:var(--f3);display:flex;align-items:center;justify-content:center;flex:none;font-size:13px;font-weight:600">PR</span>
+<div style="flex:1;background:var(--surface);border-radius:18px 18px 18px 6px;padding:10px 14px 8px;display:flex;flex-direction:column;gap:4px">
+<div style="font-size:13px;font-weight:600;color:var(--link)">Priya Raman <span style="font-weight:400;color:var(--text-3)">· Head of Engineering</span></div>
+<div style="font-size:15px;line-height:21px;font-weight:600">Test rig B is back in service</div>
+<div style="font-size:15px;line-height:21px;color:var(--text-2)">Book it through the shared calendar as before. Rig A stays closed until the valve arrives.</div>
+<div style="align-self:flex-end;font-size:11px;color:var(--text-3)">16:40 · Engineering</div>
+</div>
+</article>
+
+<div style="align-self:center;font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface);border:1px solid var(--border-subtle);border-radius:10px;padding:3px 10px">Today</div>
+
+<article style="display:flex;gap:10px;align-items:flex-end">
+<span style="width:34px;height:34px;border-radius:50%;background:var(--a0);color:var(--f0);display:flex;align-items:center;justify-content:center;flex:none;font-size:13px;font-weight:600">OP</span>
+<div style="flex:1;background:var(--surface);border-radius:18px 18px 18px 6px;padding:10px 14px 8px;display:flex;flex-direction:column;gap:4px">
+<div style="font-size:13px;font-weight:600;color:var(--link)">Owen Price <span style="font-weight:400;color:var(--text-3)">· Admin</span></div>
+<div style="font-size:15px;line-height:21px;font-weight:600">The workshop closes early on Friday 19 December</div>
+<div style="font-size:15px;line-height:21px;color:var(--text-2)">The workshop and the loading bay close at 14:00 for the year-end stock count. Please return borrowed tools by Thursday evening.</div>
+<div style="display:flex;align-items:center;gap:6px;justify-content:flex-end;font-size:11px;color:var(--text-3)"><span style="padding:2px 8px;border-radius:8px;background:var(--wash);color:var(--link);font-weight:600">Whole company</span>09:05</div>
+</div>
+</article>
+
+<div style="display:flex;align-items:center;gap:8px;justify-content:center;font-size:12px;color:var(--text-3)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>Only administrators post here. Stored as plain text on the hub.</div>
+</div>
+
+<nav aria-label="Main" style="position:absolute;left:16px;right:16px;bottom:16px;height:64px;border-radius:24px;background:var(--surface);box-shadow:var(--shadow);display:flex;align-items:center;justify-content:space-around;padding:0 8px">
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.2-4A8 8 0 1 1 8 18.8z"></path></svg>Chats</a>
+<a href="#" aria-current="page" style="color:var(--link);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;font-weight:600;width:72px;padding:6px 0;border-radius:16px;background:var(--wash)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 21V4h9v17M14 9h5v12M8 8h3M8 12h3M8 16h3M3 21h18"></path></svg>Hub</a>
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15.5 8.5l-2 5-5 2 2-5z"></path></svg>Nearby</a>
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"></path></svg>Settings</a>
+</nav>
+</div>
+</figure><figure><figcaption><b>C — Directory</b><span>People first: search, department chips, heads, then A–Z with presence. News shrinks to one strip.</span></figcaption><div class="phone t-light" style="width:390px;height:844px;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column">
+
+<div style="padding:22px 20px 4px;display:flex;align-items:flex-end;gap:12px">
+<div style="flex:1;display:flex;flex-direction:column;gap:2px">
+<div style="font-size:13px;line-height:18px;color:var(--text-3);display:flex;align-items:center;gap:6px"><span style="width:7px;height:7px;border-radius:50%;background:var(--online)"></span>Saltmarsh Engineering</div>
+<h1 style="margin:0;font-size:30px;line-height:36px;font-weight:700;letter-spacing:-.5px">People</h1>
+</div>
+<span style="font-size:13px;color:var(--text-3);padding-bottom:6px">42</span>
+</div>
+
+<div style="padding:10px 20px 8px">
+<label style="height:44px;border-radius:12px;background:var(--surface);border:1px solid var(--border-subtle);display:flex;align-items:center;gap:10px;padding:0 14px;color:var(--text-3);font-size:15px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+<input aria-label="Search by name or department" placeholder="Name or department" style="border:0;outline:0;background:none;font:inherit;color:var(--text);flex:1;min-width:0">
+</label>
+</div>
+
+<button style="margin:4px 20px 6px;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:var(--wash)">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--link)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10z"></path><path d="M17 9a4 4 0 0 1 0 6"></path></svg>
+<span style="flex:1;font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><b style="font-weight:600">Workshop closes early</b> <span style="color:var(--text-2)">· Owen Price</span></span>
+<span style="font-size:12px;font-weight:600;color:var(--link)">+1 news</span>
+</button>
+
+<div style="display:flex;gap:8px;padding:8px 20px 10px;overflow:hidden">
+<button style="flex:none;height:34px;padding:0 14px;border-radius:8px;background:var(--text);color:var(--bg);font-size:13px;font-weight:600">Engineering</button>
+<button style="flex:none;height:34px;padding:0 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;font-weight:500;color:var(--text-2)">Everyone</button>
+<button style="flex:none;height:34px;padding:0 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;font-weight:500;color:var(--text-2)">Finance</button>
+<button style="flex:none;height:34px;padding:0 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;font-weight:500;color:var(--text-2)">Field crews</button>
+<button style="flex:none;height:34px;padding:0 14px;border-radius:8px;border:1px solid var(--border);font-size:13px;font-weight:500;color:var(--text-2)">Groups</button>
+</div>
+
+<div style="padding:8px 20px 4px;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.7px;color:var(--text-3)">HEADS</div>
+<button style="display:flex;gap:12px;align-items:center;padding:8px 20px">
+<span style="position:relative;width:48px;height:48px;border-radius:50%;background:var(--a3);color:var(--f3);display:flex;align-items:center;justify-content:center;flex:none;font-size:16px;font-weight:600">PR<span style="position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:var(--online);border:2.5px solid var(--bg)"></span></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:600">Priya Raman</span><span style="font-size:13px;line-height:18px;color:var(--text-3)">Head of Engineering · on this Wi-Fi</span></span>
+<span aria-hidden="true" style="width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:var(--link)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.2-4A8 8 0 1 1 8 18.8z"></path></svg></span>
+</button>
+
+<div style="padding:12px 20px 4px;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.7px;color:var(--text-3)">ENGINEERING · A–Z</div>
+
+<button style="display:flex;gap:12px;align-items:center;padding:7px 20px">
+<span style="position:relative;width:48px;height:48px;border-radius:50%;background:var(--a3);color:var(--f3);display:flex;align-items:center;justify-content:center;flex:none;font-size:16px;font-weight:600">EH<span style="position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:var(--online);border:2.5px solid var(--bg);opacity:0"></span></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:500">Elin Hughes</span><span style="font-size:13px;line-height:18px;color:var(--text-3)">Engineering</span></span>
+</button>
+
+<button style="display:flex;gap:12px;align-items:center;padding:7px 20px">
+<span style="position:relative;width:48px;height:48px;border-radius:50%;background:var(--a0);color:var(--f0);display:flex;align-items:center;justify-content:center;flex:none;font-size:16px;font-weight:600">KM<span style="position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:var(--online);border:2.5px solid var(--bg);opacity:1"></span></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:500">Kofi Mensah</span><span style="font-size:13px;line-height:18px;color:var(--text-3)">Engineering · through the hub</span></span>
+</button>
+
+<button style="display:flex;gap:12px;align-items:center;padding:7px 20px">
+<span style="position:relative;width:48px;height:48px;border-radius:50%;background:var(--a1);color:var(--f1);display:flex;align-items:center;justify-content:center;flex:none;font-size:16px;font-weight:600">MR<span style="position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:var(--online);border:2.5px solid var(--bg);opacity:0"></span></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:500">Mateo Ruiz</span><span style="font-size:13px;line-height:18px;color:var(--text-3)">Engineering</span></span>
+</button>
+
+<button style="display:flex;gap:12px;align-items:center;padding:7px 20px">
+<span style="position:relative;width:48px;height:48px;border-radius:50%;background:var(--a4);color:var(--f4);display:flex;align-items:center;justify-content:center;flex:none;font-size:16px;font-weight:600">YD<span style="position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:var(--online);border:2.5px solid var(--bg);opacity:1"></span></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:500">Yusuf Demir</span><span style="font-size:13px;line-height:18px;color:var(--text-3)">Engineering · on this Wi-Fi</span></span>
+</button>
+
+
+<nav aria-label="Main" style="position:absolute;left:16px;right:16px;bottom:16px;height:64px;border-radius:24px;background:var(--surface);box-shadow:var(--shadow);display:flex;align-items:center;justify-content:space-around;padding:0 8px">
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.2-4A8 8 0 1 1 8 18.8z"></path></svg>Chats</a>
+<a href="#" aria-current="page" style="color:var(--link);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;font-weight:600;width:72px;padding:6px 0;border-radius:16px;background:var(--wash)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 21V4h9v17M14 9h5v12M8 8h3M8 12h3M8 16h3M3 21h18"></path></svg>Hub</a>
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15.5 8.5l-2 5-5 2 2-5z"></path></svg>Nearby</a>
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"></path></svg>Settings</a>
+</nav>
+</div>
+</figure><figure><figcaption><b>D — Badge</b><span>A membership card (organisation, your device, connection), then three doors with previews, then the latest item.</span></figcaption><div class="phone t-light" style="width:390px;height:844px;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:20px;padding:20px 16px 0;box-sizing:border-box">
+
+<section aria-label="Your membership" style="position:relative;overflow:hidden;border-radius:20px;background:var(--card);color:var(--on-card);padding:20px;display:flex;flex-direction:column;gap:16px">
+<svg width="358" height="200" viewBox="0 0 358 200" fill="none" aria-hidden="true" style="position:absolute;right:-40px;top:-20px;opacity:.22"><path d="M40 190 C 120 40, 220 160, 360 20" stroke="currentColor" stroke-width="1.5"></path><path d="M90 200 C 170 70, 250 180, 380 60" stroke="currentColor" stroke-width="1.5"></path></svg>
+<div style="display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.7px;color:var(--on-card-2)">MEMBER OF</div>
+<h1 style="margin:-10px 0 0;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-.4px">Saltmarsh Engineering</h1>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="width:44px;height:44px;border-radius:50%;background:var(--a3);color:var(--f3);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600">FA</span>
+<div style="flex:1;display:flex;flex-direction:column"><span style="font-size:16px;line-height:22px;font-weight:600">Flash Apricot</span><span style="font-size:13px;line-height:18px;color:var(--on-card-2)">Member · Engineering</span></div>
+</div>
+<button style="display:flex;align-items:center;gap:8px;padding-top:12px;border-top:1px solid rgba(255,255,255,.22);font-size:13px;line-height:18px;color:var(--on-card)">
+<span style="width:8px;height:8px;border-radius:50%;background:#7CF0A8"></span><span style="flex:1"><b style="font-weight:600">Connected</b> · updated 2 min ago</span><span style="color:var(--on-card-2)">Details</span>
+</button>
+</section>
+
+<div style="display:flex;flex-direction:column;border-radius:16px;background:var(--surface);overflow:hidden">
+<button style="display:flex;gap:14px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--border-subtle)">
+<span style="width:40px;height:40px;border-radius:12px;background:var(--wash);color:var(--link);display:flex;align-items:center;justify-content:center;flex:none"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h3l6 4V6L7 10z"></path><path d="M17 9a4 4 0 0 1 0 6"></path></svg></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="display:flex;align-items:center;gap:8px"><span style="flex:1;font-size:16px;line-height:22px;font-weight:600">News</span><span style="min-width:22px;height:22px;border-radius:11px;background:var(--fill);color:var(--on-fill);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 6px">2</span></span><span style="font-size:13px;line-height:18px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Pinned: The workshop closes early on Friday 19 December</span></span>
+</button>
+<button style="display:flex;gap:14px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--border-subtle)">
+<span style="width:40px;height:40px;border-radius:12px;background:var(--wash);color:var(--link);display:flex;align-items:center;justify-content:center;flex:none"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"></path><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.8.7 3 2.5 3.5 5.2"></path></svg></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:600">People</span><span style="font-size:13px;line-height:18px;color:var(--text-2)">42 colleagues · 5 reachable now</span></span>
+<span aria-hidden="true" style="display:flex">
+<span style="width:28px;height:28px;border-radius:50%;background:var(--a3);color:var(--f3);border:2px solid var(--surface);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center">PR</span>
+<span style="width:28px;height:28px;margin-left:-8px;border-radius:50%;background:var(--a0);color:var(--f0);border:2px solid var(--surface);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center">KM</span>
+<span style="width:28px;height:28px;margin-left:-8px;border-radius:50%;background:var(--a4);color:var(--f4);border:2px solid var(--surface);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center">YD</span>
+</span>
+</button>
+<button style="display:flex;gap:14px;align-items:center;padding:14px 16px">
+<span style="width:40px;height:40px;border-radius:12px;background:var(--wash);color:var(--link);display:flex;align-items:center;justify-content:center;flex:none"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"></rect><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"></rect><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"></rect><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"></rect></svg></span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:16px;line-height:22px;font-weight:600">Groups</span><span style="font-size:13px;line-height:18px;color:var(--text-2)">3 joined · 4 you can join</span></span>
+</button>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="padding:0 4px;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.7px;color:var(--text-3)">LATEST</div>
+<button style="display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:16px;background:var(--surface)">
+<span style="width:36px;height:36px;border-radius:50%;background:var(--a3);color:var(--f3);display:flex;align-items:center;justify-content:center;flex:none;font-size:13px;font-weight:600">PR</span>
+<span style="flex:1;display:flex;flex-direction:column;min-width:0"><span style="font-size:15px;line-height:21px;font-weight:600">Test rig B is back in service</span><span style="font-size:13px;line-height:18px;color:var(--text-3)">Priya Raman · Engineering · 3 h</span></span>
+</button>
+</div>
+
+<nav aria-label="Main" style="position:absolute;left:16px;right:16px;bottom:16px;height:64px;border-radius:24px;background:var(--surface);box-shadow:var(--shadow);display:flex;align-items:center;justify-content:space-around;padding:0 8px">
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l1.2-4A8 8 0 1 1 8 18.8z"></path></svg>Chats</a>
+<a href="#" aria-current="page" style="color:var(--link);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;font-weight:600;width:72px;padding:6px 0;border-radius:16px;background:var(--wash)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 21V4h9v17M14 9h5v12M8 8h3M8 12h3M8 16h3M3 21h18"></path></svg>Hub</a>
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M15.5 8.5l-2 5-5 2 2-5z"></path></svg>Nearby</a>
+<a href="#" style="color:var(--text-2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;width:72px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"></path></svg>Settings</a>
+</nav>
+</div>
+</figure>
+</main></body></html>

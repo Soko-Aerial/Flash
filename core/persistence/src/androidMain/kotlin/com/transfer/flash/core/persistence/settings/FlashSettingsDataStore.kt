@@ -71,6 +71,12 @@ public class FlashSettingsDataStore(
             booleanPreferencesKey("prioritise_voice_quality")
         public val smallerVideoForMany: Preferences.Key<Boolean> =
             booleanPreferencesKey("smaller_video_for_many")
+        /**
+         * Settings → Calling → "Calls only through a relay". Same token as the desktop store
+         * (`DesktopSettingsStore.KEY_CALLS_RELAY_ONLY`) so the two hosts agree on the vocabulary.
+         */
+        public val callsRelayOnly: Preferences.Key<Boolean> =
+            booleanPreferencesKey("calls_relay_only")
         public val performanceMode: Preferences.Key<String> = stringPreferencesKey("performance_mode")
         public val saveLocationUri: Preferences.Key<String> = stringPreferencesKey("save_location_uri")
         public val retentionDays: Preferences.Key<Int> = intPreferencesKey("retention_days")
@@ -79,10 +85,38 @@ public class FlashSettingsDataStore(
         public val swarmHelpShare: Preferences.Key<Boolean> = booleanPreferencesKey("swarm_help_share")
         public val swarmKeepFinishedFiles: Preferences.Key<Boolean> = booleanPreferencesKey("swarm_keep_finished_files")
         public val launchAnimation: Preferences.Key<Boolean> = booleanPreferencesKey("launch_animation")
+        /**
+         * "Translucent chat bars" (ADR-380 amendment; CHROME-BACKDROP-BLUR D9 / Q2). The same token
+         * the desktop has stored since 2026-12-01 (`DesktopSettingsStore.KEY_CHROME_GLASS`).
+         */
+        public val chromeGlass: Preferences.Key<Boolean> = booleanPreferencesKey("chrome_glass")
         /** ADR-355: one app-wide chat wallpaper, stored as [FlashChatWallpaper.storageKey]. */
         public val chatWallpaper: Preferences.Key<String> = stringPreferencesKey("chat_wallpaper")
         /** ADR-355: the "Yours" ground, `#RRGGBB`. Only read when the wallpaper is Custom. */
         public val chatWallpaperCustom: Preferences.Key<String> = stringPreferencesKey("chat_wallpaper_custom")
+        /**
+         * Task 7b: per-conversation accent colours as `conversationId=#RRGGBB;...`, owned by
+         * `FlashChatAccentCodec` in `:ui:chat`. Same token as the desktop store, so the two hosts
+         * agree on the vocabulary.
+         */
+        public val chatAccents: Preferences.Key<String> = stringPreferencesKey("chat_accents")
+        /**
+         * Task 7c: the user's chat folders as the `FlashChatFolderCodec` string, owned by `:ui:chat`.
+         * Same token as the desktop store, so the two hosts agree on the vocabulary.
+         */
+        public val chatFolders: Preferences.Key<String> = stringPreferencesKey("chat_folders")
+        /**
+         * Task 7a: the selected shareable `.flashtheme` preset (its encoded JSON), or "" for the
+         * default palette. Stored as the document itself so an imported preset survives restart
+         * with no separate file management.
+         */
+        public val themePreset: Preferences.Key<String> = stringPreferencesKey("theme_preset")
+
+        /**
+         * Task 7a (F6): the last imported `.flashtheme` document, kept separately from
+         * [themePreset] so choosing a built-in preset does not erase the user's own theme.
+         */
+        public val themePresetImported: Preferences.Key<String> = stringPreferencesKey("theme_preset_imported")
     }
 
     public companion object {
@@ -185,6 +219,16 @@ public class FlashSettingsDataStore(
         preferences.map { it[Keys.smallerVideoForMany] ?: false }
 
     /**
+     * "Calls only through a relay" (Settings → Calling). Default FALSE: a direct path is what a LAN
+     * install expects, and forcing the relay costs TURN quota and bandwidth.
+     *
+     * When on, the call resolver forces `IceTransportPolicy.Relay` if the hub offers a TURN server,
+     * and refuses the call when it does not — it never falls back to a direct path.
+     */
+    public val callsRelayOnly: Flow<Boolean> =
+        preferences.map { it[Keys.callsRelayOnly] ?: false }
+
+    /**
      * The pinned [FlashPerformanceMode], or **null meaning "detect from the hardware"**.
      *
      * Null is the shipped default and it is what makes the tiers detect themselves on first run
@@ -229,6 +273,10 @@ public class FlashSettingsDataStore(
     public val launchAnimation: Flow<Boolean> =
         preferences.map { it[Keys.launchAnimation] ?: true }
 
+    /** "Translucent chat bars". Default TRUE, the look Android has had without a setting. */
+    public val chromeGlass: Flow<Boolean> =
+        preferences.map { it[Keys.chromeGlass] ?: true }
+
     /**
      * ADR-355: the app-wide chat wallpaper. Unset, blank or unknown reads as
      * [FlashChatWallpaper.Default], so this can never fail a launch on an older file.
@@ -239,6 +287,32 @@ public class FlashSettingsDataStore(
     /** ADR-355: the "Yours" ground. A blank or unparseable value reads as the mock's default. */
     public val chatWallpaperCustom: Flow<String> =
         preferences.map { it[Keys.chatWallpaperCustom] ?: FlashChatWallpaper.DefaultCustomColour }
+
+    /**
+     * Task 7b: the stored `conversationId=#RRGGBB;...` accent map. "" (the default) means no chat
+     * has an accent; the codec drops anything malformed, so this flow never throws on a bad value.
+     */
+    public val chatAccents: Flow<String> =
+        preferences.map { it[Keys.chatAccents].orEmpty() }
+
+    /**
+     * Task 7c: the stored chat folders. "" (the default) means the user made none; the codec drops
+     * anything malformed, so this flow never throws on a bad value.
+     */
+    public val chatFolders: Flow<String> =
+        preferences.map { it[Keys.chatFolders].orEmpty() }
+
+    /** Task 7a: the selected `.flashtheme` document, or "" for the default palette. */
+    public val themePreset: Flow<String> =
+        preferences.map { it[Keys.themePreset].orEmpty() }
+
+    /** Task 7a (F6): the last imported `.flashtheme` document, or "" when nothing was imported. */
+    public val themePresetImported: Flow<String> =
+        preferences.map { it[Keys.themePresetImported].orEmpty() }
+
+    public suspend fun setThemePresetImported(value: String) {
+        dataStore.edit { it[Keys.themePresetImported] = value }
+    }
 
     public suspend fun setThemeMode(value: String) {
         dataStore.edit { it[Keys.themeMode] = value }
@@ -292,6 +366,10 @@ public class FlashSettingsDataStore(
         dataStore.edit { it[Keys.smallerVideoForMany] = value }
     }
 
+    public suspend fun setCallsRelayOnly(value: Boolean) {
+        dataStore.edit { it[Keys.callsRelayOnly] = value }
+    }
+
     /** Pins a tier, or restores hardware detection when [value] is null. */
     public suspend fun setPerformanceMode(value: FlashPerformanceMode?) {
         dataStore.edit { it[Keys.performanceMode] = FlashPerformanceMode.toKey(value) }
@@ -315,6 +393,10 @@ public class FlashSettingsDataStore(
         dataStore.edit { it[Keys.launchAnimation] = value }
     }
 
+    public suspend fun setChromeGlass(value: Boolean) {
+        dataStore.edit { it[Keys.chromeGlass] = value }
+    }
+
     /** ADR-355: stores the app-wide chat wallpaper by its stable [FlashChatWallpaper.storageKey]. */
     public suspend fun setChatWallpaper(value: FlashChatWallpaper) {
         dataStore.edit { it[Keys.chatWallpaper] = value.storageKey }
@@ -323,6 +405,34 @@ public class FlashSettingsDataStore(
     /** ADR-355: stores the "Yours" ground; the sheet only offers values it can parse. */
     public suspend fun setChatWallpaperCustom(value: String) {
         dataStore.edit { it[Keys.chatWallpaperCustom] = value }
+    }
+
+    /** Task 7b: stores the per-conversation accent map; "" clears every chat's accent. */
+    public suspend fun setChatAccents(value: String) {
+        dataStore.edit { it[Keys.chatAccents] = value }
+    }
+
+    /**
+     * Task 7b (F6): read-modify-write the accent document **inside one edit**.
+     *
+     * The host used to read `chatAccents.first()` and then call [setChatAccents] separately, so two
+     * conversations changed at the same moment could overwrite each other's accent. A transform is
+     * applied to the value the edit actually sees, which closes that window.
+     */
+    public suspend fun updateChatAccents(transform: (String) -> String) {
+        dataStore.edit { prefs ->
+            prefs[Keys.chatAccents] = transform(prefs[Keys.chatAccents].orEmpty())
+        }
+    }
+
+    /** Task 7c: stores the user's chat folders; "" removes every custom folder. */
+    public suspend fun setChatFolders(value: String) {
+        dataStore.edit { it[Keys.chatFolders] = value }
+    }
+
+    /** Task 7a: stores the selected `.flashtheme` document; "" restores the default palette. */
+    public suspend fun setThemePreset(value: String) {
+        dataStore.edit { it[Keys.themePreset] = value }
     }
 
     public suspend fun setSwarmHelpShare(value: Boolean) {

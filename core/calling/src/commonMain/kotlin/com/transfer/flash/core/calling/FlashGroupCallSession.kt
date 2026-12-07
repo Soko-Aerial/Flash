@@ -129,6 +129,12 @@ public class FlashGroupCallSession(
     private val iceTransportPolicy: IceTransportPolicy = IceTransportPolicy.All,
     /** HR9: Per-peer ICE resolver so LAN and off-LAN legs in the same group call use their own route policy. */
     private val iceConfigForPeer: (suspend (peerId: String) -> CallIceResolution)? = null,
+    /**
+     * ADR-390: whether the leg to [peerId] may prefer hardware H.264 (both ends advertised
+     * [FEATURE_HW_VIDEO]). Each leg is its own peer connection, so a group with the desktop in it
+     * keeps VP8 on the desktop's legs only.
+     */
+    private val hardwareVideoCodecs: (peerId: String) -> Boolean = { false },
 ) : FlashCallMedia {
 
     private fun resolveName(peerId: String, fallback: String? = null): String {
@@ -1217,7 +1223,7 @@ public class FlashGroupCallSession(
             if (localDeviceId > peerId) {
                 try {
                     val offer = pc.createOffer(OfferAnswerOptions(offerToReceiveAudio = true, offerToReceiveVideo = video))
-                    val applied = setLocalDescriptionTuned(pc, offer)
+                    val applied = setLocalDescriptionTuned(pc, offer, peerId)
                     sendFrame(
                         CallWireFrame.Offer(callId = callId, from = localDeviceId, sdp = applied.sdp),
                         peerId,
@@ -1406,10 +1412,16 @@ public class FlashGroupCallSession(
                     "Offer from $peerId on existing pc#${leg.pcGeneration} signaling=${existing.signalingState} " +
                         "connection=${existing.connectionState} remoteSet=${leg.remoteDescriptionSet}",
                 )
-                if (iceRes is CallIceResolution.Ready && iceRes.rtcConfiguration != leg.iceConfig) {
-                    runCatching { existing.setConfiguration(iceRes.rtcConfiguration) }
-                    leg.iceConfig = iceRes.rtcConfiguration
-                    leg.iceTtlSeconds = iceRes.ttlSeconds
+                if (iceRes is CallIceResolution.Ready) {
+                    // JSEP: the pool cannot change after setLocalDescription. A refreshed resolution
+                    // recomputes it from the current tier/settings, so the leg's own value wins and
+                    // only the credentials (and transport policy) are updated.
+                    val refreshed = latchedLegIceConfig(leg.iceConfig, iceRes.rtcConfiguration)
+                    if (refreshed != leg.iceConfig) {
+                        runCatching { existing.setConfiguration(refreshed) }
+                        leg.iceConfig = refreshed
+                        leg.iceTtlSeconds = iceRes.ttlSeconds
+                    }
                 }
             }
             val pc = existing ?: createPeerConnectionForLeg(leg, stream, iceRes as CallIceResolution.Ready).also {
@@ -1417,11 +1429,11 @@ public class FlashGroupCallSession(
             }
 
             try {
-                setRemoteDescriptionTuned(pc, SessionDescriptionType.Offer, sdp)
+                setRemoteDescriptionTuned(pc, SessionDescriptionType.Offer, sdp, peerId)
                 leg.remoteDescriptionSet = true
                 flushPendingIce(leg, pc)
                 val answer = pc.createAnswer(OfferAnswerOptions(offerToReceiveAudio = true, offerToReceiveVideo = video))
-                val applied = setLocalDescriptionTuned(pc, answer)
+                val applied = setLocalDescriptionTuned(pc, answer, peerId)
                 sendFrame(
                     CallWireFrame.Answer(callId = callId, from = localDeviceId, sdp = applied.sdp),
                     peerId,
@@ -1451,7 +1463,7 @@ public class FlashGroupCallSession(
                 return@onMediaThread
             }
             try {
-                setRemoteDescriptionTuned(pc, SessionDescriptionType.Answer, sdp)
+                setRemoteDescriptionTuned(pc, SessionDescriptionType.Answer, sdp, peerId)
                 leg.remoteDescriptionSet = true
                 flushPendingIce(leg, pc)
                 FlashLog.i("GROUP_CALL", "Applied answer from peer $peerId pc#${leg.pcGeneration} for group call $callId")
@@ -1687,10 +1699,13 @@ public class FlashGroupCallSession(
                 var offerToSend: String? = null
                 leg.legMutex.withLock {
                     if (isEnded || leg.pcGeneration != generation || leg.peerConnection !== pc) return@withLock
-                    if (next.rtcConfiguration != leg.iceConfig) {
+                    // The pool is latched per leg (JSEP): a renewed TURN credential may arrive with a
+                    // different computed pool and must never be handed to setConfiguration as-is.
+                    val refreshed = latchedLegIceConfig(leg.iceConfig, next.rtcConfiguration)
+                    if (refreshed != leg.iceConfig) {
                         onMediaThread {
-                            runCatching { pc.setConfiguration(next.rtcConfiguration) }
-                            leg.iceConfig = next.rtcConfiguration
+                            runCatching { pc.setConfiguration(refreshed) }
+                            leg.iceConfig = refreshed
                             leg.iceTtlSeconds = next.ttlSeconds
                             if (localDeviceId > leg.peerId && leg.state == FlashCallParticipantState.CONNECTED) {
                                 try {
@@ -1701,7 +1716,7 @@ public class FlashGroupCallSession(
                                             offerToReceiveVideo = video,
                                         ),
                                     )
-                                    offerToSend = setLocalDescriptionTuned(pc, offer).sdp
+                                    offerToSend = setLocalDescriptionTuned(pc, offer, leg.peerId).sdp
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (t: Throwable) {
@@ -2938,9 +2953,11 @@ public class FlashGroupCallSession(
     private suspend fun setLocalDescriptionTuned(
         pc: PeerConnection,
         desc: SessionDescription,
+        peerId: String,
     ): SessionDescription {
+        val hardware = hardwareVideoCodecs(peerId)
         val tunedSdp = runCatching { CallSdp.tuneLocal(desc.sdp, performanceMode()) }.getOrNull()
-        val sdpWithCodecs = CallSdp.enforceVp8Only(tunedSdp ?: desc.sdp)
+        val sdpWithCodecs = CallSdp.applyCodecPolicy(tunedSdp ?: desc.sdp, hardware)
         val finalDesc = if (sdpWithCodecs != desc.sdp) SessionDescription(desc.type, sdpWithCodecs) else desc
         try {
             timedNative("setLocalDescription(${desc.type})") { pc.setLocalDescription(finalDesc) }
@@ -2951,7 +2968,7 @@ public class FlashGroupCallSession(
         } catch (t: Throwable) {
             FlashLog.w("GROUP_CALL", "tuned local SDP rejected, using original: ${t.message}")
         }
-        val fallbackDesc = SessionDescription(desc.type, CallSdp.enforceVp8Only(desc.sdp))
+        val fallbackDesc = SessionDescription(desc.type, CallSdp.applyCodecPolicy(desc.sdp, hardware))
         FlashLog.i("GROUP_CALL", "local ${desc.type} sdp len=${fallbackDesc.sdp.length}")
         pc.setLocalDescription(fallbackDesc)
         return fallbackDesc
@@ -2961,9 +2978,11 @@ public class FlashGroupCallSession(
         pc: PeerConnection,
         type: SessionDescriptionType,
         sdp: String,
+        peerId: String,
     ) {
+        val hardware = hardwareVideoCodecs(peerId)
         val tuned = runCatching { CallSdp.tuneRemote(sdp, performanceMode()) }.getOrNull()
-        val sdpWithCodecs = CallSdp.enforceVp8Only(tuned ?: sdp)
+        val sdpWithCodecs = CallSdp.applyCodecPolicy(tuned ?: sdp, hardware)
         try {
             timedNative("setRemoteDescription($type)") { pc.setRemoteDescription(SessionDescription(type, sdpWithCodecs)) }
             FlashLog.i("GROUP_CALL", "remote $type (tuned) sdp len=${sdpWithCodecs.length}")
@@ -2973,7 +2992,7 @@ public class FlashGroupCallSession(
         } catch (t: Throwable) {
             FlashLog.w("GROUP_CALL", "tuned remote SDP rejected, using original: ${t.message}")
         }
-        val fallbackSdp = CallSdp.enforceVp8Only(sdp)
+        val fallbackSdp = CallSdp.applyCodecPolicy(sdp, hardware)
         FlashLog.i("GROUP_CALL", "remote $type sdp len=${fallbackSdp.length}")
         pc.setRemoteDescription(SessionDescription(type, fallbackSdp))
     }
@@ -3230,3 +3249,24 @@ public class FlashGroupCallSession(
 /** Whether this participant's video is arriving (granted, or an older client that always sends). */
 private fun FlashParticipantVideo.hasPicture(): Boolean =
     this == FlashParticipantVideo.RECEIVING || this == FlashParticipantVideo.UNMANAGED
+
+/**
+ * JSEP latch for one group-call leg's ICE configuration.
+ *
+ * `iceCandidatePoolSize` may not change once a local description has been set, and every mid-call
+ * `setConfiguration` here is wrapped in `runCatching` — a changed pool would therefore *throw* and
+ * silently drop the renewed TURN credentials. So the pool the leg's connection was created with
+ * wins, and a refreshed configuration only contributes its servers, credential and transport
+ * policy. Extracted as a plain function so the rule is testable without a native PeerConnection.
+ */
+internal fun latchedLegIceConfig(
+    legConfig: com.shepeliev.webrtckmp.RtcConfiguration?,
+    refreshed: com.shepeliev.webrtckmp.RtcConfiguration,
+): com.shepeliev.webrtckmp.RtcConfiguration {
+    val latchedPool = legConfig?.iceCandidatePoolSize ?: return refreshed
+    return if (refreshed.iceCandidatePoolSize == latchedPool) {
+        refreshed
+    } else {
+        refreshed.copy(iceCandidatePoolSize = latchedPool)
+    }
+}

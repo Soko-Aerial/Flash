@@ -126,4 +126,82 @@ class HubSealingKeyStoreTest {
         assertEquals(HubKeyVerdict.CHANGED, pins.check("bob", "k2"))
         assertTrue(pins.isBlocked("bob"))
     }
+
+    @Test
+    fun rotateAtomicallyReplacesPinnedKeyClearsPendingAndRejectsStaleCallers() = runTest {
+        val store = MemoryHubSealingPinStore()
+        val pins = HubSealingPins(store)
+        assertFalse(pins.rotate("bob", "k1", "k2"), "rotation requires an existing pin")
+        assertEquals(HubKeyVerdict.FIRST_USE, pins.check("bob", "k1"))
+        assertEquals(HubKeyVerdict.CHANGED, pins.check("bob", "k-old-pending"))
+        assertTrue(pins.isBlocked("bob"))
+
+        // Stale expectedOld does not rotate.
+        assertFalse(pins.rotate("bob", "wrong", "k2"))
+        assertTrue(pins.isBlocked("bob"))
+
+        // Matching expectedOld rotates k1 -> k2, clears pending block, and returns true once.
+        assertTrue(pins.rotate("bob", "k1", "k2"))
+        assertFalse(pins.rotate("bob", "k1", "k2"), "second concurrent caller sees false")
+        assertFalse(pins.rotate("bob", "k2", "k2"), "no-op same fingerprint returns false")
+        assertFalse(pins.isBlocked("bob"))
+        assertEquals(HubSealingPin(pinned = "k2", pending = null), pins.pinOf("bob"))
+
+        // Second rotation k2 -> k3 in a row succeeds and persists across reload.
+        assertTrue(pins.rotate("bob", "k2", "k3"))
+        val reloaded = HubSealingPins(store)
+        reloaded.load()
+        assertEquals(HubSealingPin(pinned = "k3", pending = null), reloaded.pinOf("bob"))
+        assertFalse(reloaded.isBlocked("bob"))
+    }
+
+    /** ERROR-1105: the identity a pinned key was bound to is stored with the pin and survives a restart. */
+    @Test
+    fun theRecordedIdentitySurvivesARestartAndMovesOnlyByRotateOrConfirm() = runTest {
+        val store = MemoryHubSealingPinStore()
+        val pins = HubSealingPins(store)
+        pins.bindIdentity("bob", "ID1") // no pin yet: nothing to bind to
+        assertNull(pins.pinOf("bob"))
+
+        assertEquals(HubKeyVerdict.FIRST_USE, pins.check("bob", "k1"))
+        pins.bindIdentity("bob", "ID1")
+        pins.bindIdentity("bob", "ID2") // a recorded identity is never overwritten by a bind
+        assertEquals(HubSealingPin(pinned = "k1", identity = "ID1"), pins.pinOf("bob"))
+        assertEquals(HubKeyVerdict.SAME, pins.check("bob", "k1"))
+        assertEquals("ID1", pins.pinOf("bob")?.identity, "a SAME check keeps the identity")
+
+        val restarted = HubSealingPins(store)
+        assertEquals(HubSealingPin(pinned = "k1", identity = "ID1"), restarted.pinOf("bob"))
+
+        // A change keeps the old identity while it waits; confirming drops it so the next check records it again.
+        assertEquals(HubKeyVerdict.CHANGED, restarted.check("bob", "k2"))
+        assertEquals(HubSealingPin(pinned = "k1", pending = "k2", identity = "ID1"), restarted.pinOf("bob"))
+        restarted.bindIdentity("bob", "ID9")
+        assertEquals("ID1", restarted.pinOf("bob")?.identity, "no bind while a change is pending")
+        assertTrue(restarted.confirm("bob", "k2"))
+        assertEquals(HubSealingPin(pinned = "k2"), restarted.pinOf("bob"))
+
+        // rotate carries the new identity, or keeps the recorded one when none is given.
+        restarted.bindIdentity("bob", "ID2")
+        assertTrue(restarted.rotate("bob", "k2", "k3"))
+        assertEquals(HubSealingPin(pinned = "k3", identity = "ID2"), restarted.pinOf("bob"))
+        assertTrue(restarted.rotate("bob", "k3", "k4", newIdentity = "ID3"))
+        assertEquals(HubSealingPin(pinned = "k4", identity = "ID3"), HubSealingPins(store).pinOf("bob"))
+    }
+
+    @Test
+    fun theCodecOfPinsCarriesTheIdentityAndStillReadsOldLines() {
+        val pins = mapOf(
+            "a" to HubSealingPin("p1"),
+            "b" to HubSealingPin("p2", pending = "q2"),
+            "c" to HubSealingPin("p3", identity = "ID3"),
+            "d" to HubSealingPin("p4", pending = "q4", identity = "ID4"),
+        )
+        assertEquals(pins, HubSealingPinCodec.decode(HubSealingPinCodec.encode(pins)))
+        // Lines written before ERROR-1105 have two or three fields and decode with no identity.
+        val old = HubSealingPinCodec.decode("x\tp1\ny\tp2\tq2")
+        assertEquals(mapOf("x" to HubSealingPin("p1"), "y" to HubSealingPin("p2", pending = "q2")), old)
+        // More than four fields is not a line this build wrote.
+        assertTrue(HubSealingPinCodec.decode("z\tp\tq\tid\textra").isEmpty())
+    }
 }

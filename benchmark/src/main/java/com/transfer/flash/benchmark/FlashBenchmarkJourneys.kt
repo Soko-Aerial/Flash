@@ -3,7 +3,9 @@ package com.transfer.flash.benchmark
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 
 /**
@@ -34,6 +36,9 @@ internal object FlashBenchmarkJourneys {
         check(device.wait(Until.hasObject(By.descStartsWith("Chats tab")), SHELL_READY_TIMEOUT_MS)) {
             "Flash shell navigation (Chats tab) did not appear within ${SHELL_READY_TIMEOUT_MS}ms"
         }
+        check(device.wait(Until.gone(By.res("flash_launch_overlay")), SHELL_READY_TIMEOUT_MS)) {
+            "Flash launch overlay still blocks the shell after ${SHELL_READY_TIMEOUT_MS}ms"
+        }
         device.waitForIdle()
     }
 
@@ -41,10 +46,10 @@ internal object FlashBenchmarkJourneys {
      * Resolves the current 2nd top-level shell tab (`"Hub"` when enrolled, `"Transfers"` otherwise)
      * and visits every shell tab in order, asserting each tab exists and becomes selected.
      *
-     * Scrolls down and back up on each scrollable tab so `rememberAutoNavVisible` restores the
+     * With [scroll] enabled, scrolls down and back up on each scrollable tab so `rememberAutoNavVisible` restores the
      * floating bottom bar before the next tab tap, and asserts `Settings` exposes a scrollable list.
      */
-    fun MacrobenchmarkScope.navigateAndScrollAllTabs() {
+    fun MacrobenchmarkScope.navigateAllTabs(scroll: Boolean = true) {
         val secondTab = when {
             device.hasObject(By.descStartsWith("Hub tab")) -> "Hub"
             device.hasObject(By.descStartsWith("Transfers tab")) -> "Transfers"
@@ -54,7 +59,7 @@ internal object FlashBenchmarkJourneys {
         val tabs = listOf(secondTab, "Nearby", "Settings", "Chats")
         for (tabLabel in tabs) {
             selectTabAndAssert(tabLabel)
-            scrollIfPresent(requireScrollable = tabLabel == "Settings", tabLabel = tabLabel)
+            if (scroll) scrollIfPresent(requireScrollable = tabLabel == "Settings", tabLabel = tabLabel)
         }
     }
 
@@ -66,13 +71,17 @@ internal object FlashBenchmarkJourneys {
      * returns to the Chats tab.
      */
     fun MacrobenchmarkScope.openAndScrollSeededConversationIfConfigured() {
-        val conversationTitle = InstrumentationRegistry.getArguments()
-            .getString(ARG_CONVERSATION_TITLE)
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: return
-
+        val conversationTitle = seededConversationTitle() ?: return
         selectTabAndAssert("Chats")
+        openAndScrollSeededConversation(conversationTitle)
+    }
+
+    fun seededConversationTitle(): String? = InstrumentationRegistry.getArguments()
+        .getString(ARG_CONVERSATION_TITLE)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+    fun MacrobenchmarkScope.openAndScrollSeededConversation(conversationTitle: String) {
         val row = device.wait(Until.findObject(By.text(conversationTitle)), CONVERSATION_OPEN_TIMEOUT_MS)
         checkNotNull(row) {
             "Seeded conversation '$conversationTitle' was not found on the Chats tab"
@@ -100,14 +109,60 @@ internal object FlashBenchmarkJourneys {
         device.waitForIdle()
     }
 
-    private fun MacrobenchmarkScope.selectTabAndAssert(tabLabel: String) {
-        val tabSelector = By.descStartsWith("$tabLabel tab")
+    /**
+     * Optional M1 overflow-menu open/close frame-timing journey (`PARITY-OVF-120HZ`): opens the
+     * seeded conversation matching `flash.benchmark.conversationTitle` and cycles opening and
+     * dismissing the top-right overflow menu (`Conversation menu`) [cycles] times.
+     */
+    fun MacrobenchmarkScope.cycleConversationOverflowMenuIfConfigured(cycles: Int = 20) {
+        val conversationTitle = InstrumentationRegistry.getArguments()
+            .getString(ARG_CONVERSATION_TITLE)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+
+        selectTabAndAssert("Chats")
+        val row = device.wait(Until.findObject(By.text(conversationTitle)), CONVERSATION_OPEN_TIMEOUT_MS)
+        checkNotNull(row) {
+            "Seeded conversation '$conversationTitle' was not found on the Chats tab"
+        }
+        row.click()
+        check(device.wait(Until.hasObject(By.desc("View conversation info")), CONVERSATION_OPEN_TIMEOUT_MS)) {
+            "Conversation '$conversationTitle' did not open"
+        }
+        device.waitForIdle()
+
+        repeat(cycles) {
+            val menuButton = device.wait(Until.findObject(By.desc("Conversation menu")), TAB_SWITCH_TIMEOUT_MS)
+            checkNotNull(menuButton) { "Overflow menu button ('Conversation menu') not found" }
+            menuButton.click()
+            check(device.wait(Until.hasObject(By.text("Search in conversation")), TAB_SWITCH_TIMEOUT_MS)) {
+                "Overflow menu did not open ('Search in conversation' missing)"
+            }
+            device.pressBack()
+            device.wait(Until.gone(By.text("Search in conversation")), TAB_SWITCH_TIMEOUT_MS)
+            device.waitForIdle()
+        }
+
+        device.pressBack()
+        device.waitForIdle()
+    }
+
+    fun MacrobenchmarkScope.selectTabAndAssert(tabLabel: String) {
+        val description = "$tabLabel tab"
+        val tabSelector = By.descStartsWith(description)
         val tab = device.wait(Until.findObject(tabSelector), TAB_SWITCH_TIMEOUT_MS)
         checkNotNull(tab) {
             "Shell navigation tab '$tabLabel' not found (selector descStartsWith='$tabLabel tab')"
         }
         tab.click()
-        check(device.wait(Until.hasObject(tabSelector.selected(true)), TAB_SWITCH_TIMEOUT_MS)) {
+        // Compose can expose the tab's description as a child of the selected accessibility node.
+        val selectedTab = By.descStartsWith(description).selected(true)
+        val selectedParent = By.selected(true).hasChild(By.descStartsWith(description))
+        val selectionVisible = Condition<UiDevice, Boolean> { target ->
+            target.hasObject(selectedTab) || target.hasObject(selectedParent)
+        }
+        check(device.wait(selectionVisible, TAB_SWITCH_TIMEOUT_MS) == true) {
             "Shell navigation tab '$tabLabel' did not become selected after click"
         }
         device.waitForIdle()

@@ -22,6 +22,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.font.FontWeight
 import com.transfer.flash.core.enterprise.HubLinkState
 import com.transfer.flash.core.messaging.model.HubSyncStatus
 import com.transfer.flash.ui.icons.FlashIcon
@@ -81,7 +84,10 @@ internal fun hubStatusRows(data: FlashHubScreenData): List<FlashHubStatusRow> {
     return listOf(server, directory, trust, clock)
 }
 
-/** The Hub status page, shown in a sheet: four honest rows, one Refresh button, and the plain explanation of offline trust. */
+/**
+ * The Hub status sheet (Hub v4 screen 8): the state in one large line with its dot and age, the four rows in one card (the
+ * tone is the icon tile and the words, never colour alone), the plain explanation of offline trust, and Refresh.
+ */
 @Composable
 internal fun FlashHubStatusContent(
     data: FlashHubScreenData,
@@ -89,48 +95,88 @@ internal fun FlashHubStatusContent(
     modifier: Modifier = Modifier,
 ) {
     val colors = FlashTheme.colors
+    val type = FlashTheme.typography
     val rows = hubStatusRows(data)
-    Column(
-        modifier = modifier.fillMaxWidth().padding(FlashSpacing.space16).padding(bottom = FlashSpacing.space24),
-        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-    ) {
+    val line = FlashHubLineMath.lineState(data.state, data.link, data.nowMs)
+    val status = FlashHubLineMath.status(data.state, data.link, data.nowMs)
+    Column(modifier = modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = HUB_LIST_MARGIN + 4.dp).padding(top = 4.dp)
+                .semantics(mergeDescendants = true) { contentDescription = "${FlashHubCopy.STATUS_TITLE}: ${status.text}" },
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FlashText(FlashHubCopy.STATUS_TITLE.uppercase(), modifier = Modifier.semantics { heading() }, style = type.eyebrow, color = colors.textTertiary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HubStatusDot(line)
+                FlashText(
+                    status.word,
+                    style = type.headingMedium.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            status.detail?.let { FlashText(it.replaceFirstChar { c -> c.uppercaseChar() }, style = type.bodyDefault, color = colors.textSecondary) }
+        }
+        Column(Modifier.padding(top = 16.dp)) {
+            rows.forEachIndexed { index, row -> HubStatusRowView(row, hubRowPos(index, rows.size), Modifier.hubStagger(index + 1, "hub-status")) }
+        }
         FlashText(
-            FlashHubCopy.STATUS_TITLE,
-            modifier = Modifier.semantics { heading() },
-            style = FlashTheme.typography.headingMedium,
-            color = colors.textPrimary,
+            FlashHubCopy.WHY_BODY,
+            modifier = Modifier.padding(horizontal = HUB_LIST_MARGIN + 4.dp).padding(top = 12.dp),
+            style = hubLineStyle(),
+            color = colors.textSecondary,
         )
-        rows.forEachIndexed { index, row -> HubStatusRowView(row, Modifier.hubStagger(index + 1, "hub-status")) }
-        FlashHubNoteCard(FlashIcons.Encryption, FlashHubCopy.WHY_BODY, horizontalPadding = FlashSpacing.space2)
-        FlashHubButton(
+        FlashHubWideButton(
             label = if (data.state.isRefreshing) FlashHubCopy.REFRESHING else FlashHubCopy.STATUS_REFRESH,
             onClick = onRefresh,
             enabled = !data.state.isRefreshing,
             icon = FlashIcons.Retry,
-            modifier = Modifier.fillMaxWidth(),
+            primary = false,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = HUB_LIST_MARGIN).padding(top = 16.dp),
         )
     }
 }
 
+/** 10dp dot before the state word: online green, attention amber, offline grey, never synced a ring. Decoration. */
 @Composable
-private fun HubStatusRowView(row: FlashHubStatusRow, modifier: Modifier = Modifier) {
+private fun HubStatusDot(line: FlashHubLineState) {
+    val colors = FlashTheme.colors
+    val fill = when (line) {
+        FlashHubLineState.CONNECTED, FlashHubLineState.UPDATING -> colors.statusOnline
+        FlashHubLineState.ATTENTION -> colors.accentSecondary
+        FlashHubLineState.OFFLINE, FlashHubLineState.REMOVED -> colors.textTertiary
+        FlashHubLineState.NEVER -> null
+    }
+    Box(
+        Modifier.size(10.dp).clip(CircleShape)
+            .then(if (fill != null) Modifier.background(fill) else Modifier.border(1.5.dp, colors.textTertiary, CircleShape)),
+    )
+}
+
+@Composable
+private fun HubStatusRowView(row: FlashHubStatusRow, pos: HubRowPos, modifier: Modifier = Modifier) {
     val colors = FlashTheme.colors
     val tint = row.tone.color()
     Row(
         modifier = modifier
-            .fillMaxWidth()
-            .clip(HubShapes.control)
-            .background(tint.copy(alpha = 0.08f))
-            .border(FlashDimensions.borderHairline, tint.copy(alpha = 0.30f), HubShapes.control)
-            .padding(FlashSpacing.space12)
-            .semantics(mergeDescendants = true) { contentDescription = "${row.title}: ${row.value}" },
+            .hubCardRow(pos, HUB_LIST_MARGIN, colors.backgroundSurfaceSubtle)
+            .heightIn(min = 56.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "${row.title}: ${row.value}" }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space12),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        FlashIcon(icon = row.icon, contentDescription = null, tint = tint, size = FlashDimensions.iconSm)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FlashSpacing.space2)) {
-            FlashText(row.title, style = FlashTheme.typography.metadataDefault, color = colors.textSecondary, maxLines = 1)
-            FlashText(row.value, style = FlashTheme.typography.bodyEmphasis, color = colors.textPrimary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        FlashHubIconTile(row.icon, size = 36.dp, tint = tint, wash = tint.copy(alpha = 0.12f))
+        Column(Modifier.weight(1f)) {
+            FlashText(row.title, style = hubLineStyle(), color = colors.textSecondary, maxLines = 1)
+            FlashText(
+                row.value,
+                style = FlashTheme.typography.bodyEmphasis.copy(fontSize = 15.sp, lineHeight = 21.sp),
+                color = colors.textPrimary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

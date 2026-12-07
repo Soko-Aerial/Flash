@@ -90,6 +90,7 @@ POST /admin/api/v1/delegation/reload
 POST /admin/api/v1/departments
 POST /admin/api/v1/devices/{id}/replace
 POST /admin/api/v1/devices/{id}/revoke
+POST /admin/api/v1/devices/{id}/unlock-name
 POST /admin/api/v1/devices/{id}/unrevoke
 POST /admin/api/v1/groups
 POST /admin/api/v1/groups/{id}/members
@@ -133,6 +134,7 @@ PUT /admin/api/v1/devices/{id}
 PUT /admin/api/v1/groups/{id}
 PUT /admin/api/v1/settings
 PUT /api/v1/announcements/{id}
+PUT /api/v1/device/name
 PUT /api/v1/device/sealing-key
 PUT /api/v1/files/{fileId}/chunks/{index}
 PUT /api/v1/groups/{id}

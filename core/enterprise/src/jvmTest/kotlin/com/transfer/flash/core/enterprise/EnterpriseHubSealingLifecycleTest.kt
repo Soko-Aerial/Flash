@@ -216,6 +216,28 @@ class EnterpriseHubSealingLifecycleTest {
     }
 
     @Test
+    fun unenrolStillForgetsSealingKey() = hubTest {
+        val r = rig()
+        r.enrolled(serial = 10L)
+        r.hub.start()
+        r.settle(this)
+        val firstKey = assertNotNull(r.keyStore.load())
+        assertNotNull(r.hub.sealingKeys?.key())
+
+        assertEquals(UnenrolResult.DONE, r.hub.unenrol())
+
+        assertNull(r.keyStore.load(), "D4: unenrol() must still delete the local sealing key")
+        assertNull(r.hub.sealingKeys?.key())
+        assertNull(r.hub.sealingKeys?.publishedFingerprint?.value)
+
+        // Re-enrolling into the same org must generate a fresh sealing key (never reuse K1).
+        r.enrolled(serial = 11L)
+        r.settle(this)
+        val secondKey = assertNotNull(r.keyStore.load())
+        assertTrue(!firstKey.publicKeyEncoded.contentEquals(secondKey.publicKeyEncoded), "D4: re-enrolment must publish a new sealing key")
+    }
+
+    @Test
     fun aConfirmedRevocationWipesTheKeyWithoutCallingTheHub() = hubTest {
         val r = rig()
         r.enrolled()

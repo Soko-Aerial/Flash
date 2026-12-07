@@ -166,7 +166,7 @@ internal fun FlashGroupVideoSurfaces(
         )
 
         FlashCallVideoSurface(
-            track = localTrack,
+            track = pipVideoTrack(swapped = false, localCameraOff = state.cameraOff, localTrack = localTrack, remoteTrack = null),
             fit = CallVideoFit.Fit,
             zOrderMediaOverlay = true,
             modifier = Modifier

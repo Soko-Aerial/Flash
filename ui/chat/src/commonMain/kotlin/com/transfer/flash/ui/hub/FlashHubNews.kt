@@ -58,6 +58,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.core.messaging.model.HubAnnouncementUi
 import com.transfer.flash.core.messaging.model.HubPostingRights
 import com.transfer.flash.ui.avatar.FlashAvatar
@@ -74,8 +77,8 @@ import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.snapshotFlow
 
 /**
- * The News segment: a composer entry for people who may post (or one calm sentence for everyone else), the pinned
- * announcements, the latest ones, an honesty footer, and a clear empty / unsupported state.
+ * The News list (Hub v4, `design/hub-v4-screens` screen 1): a "New announcement" row for people who may post, then the
+ * Pinned and Latest cards, then the plain-text notice. Unsupported and empty states keep their designed empty view.
  */
 internal fun LazyListScope.hubNewsItems(
     news: List<HubAnnouncementUi>,
@@ -111,46 +114,42 @@ internal fun LazyListScope.hubNewsItems(
     } else {
         val pinned = news.filter { it.pinned }
         val latest = news.filterNot { it.pinned }
-        if (pinned.isNotEmpty()) item(key = "news-h-pinned", contentType = "header") { FlashHubSectionTitle(FlashHubCopy.ANN_SECTION_PINNED) }
-        items(pinned.size, key = { "a:${pinned[it].id}" }, contentType = { "card" }) { index ->
-            val a = pinned[index]
-            FlashAnnouncementCard(
-                a, FlashHubMath.scopeLabel(a, departmentName), FlashHubMath.rights(a, posting).any, nowMs, { onOpen(a.id) }, { onMenu(a.id) },
-                modifier = flashAnimateItem(FlashTheme.motion).hubStagger(if (index < HUB_STAGGER_ITEMS) index else -1, "hub-news"),
-            )
-        }
-        if (pinned.isNotEmpty() && latest.isNotEmpty()) item(key = "news-h-latest", contentType = "header") { FlashHubSectionTitle(FlashHubCopy.ANN_SECTION_LATEST) }
-        items(latest.size, key = { "a:${latest[it].id}" }, contentType = { "card" }) { index ->
-            val a = latest[index]
-            FlashAnnouncementCard(
-                a, FlashHubMath.scopeLabel(a, departmentName), FlashHubMath.rights(a, posting).any, nowMs, { onOpen(a.id) }, { onMenu(a.id) },
-                modifier = flashAnimateItem(FlashTheme.motion).hubStagger((pinned.size + index).let { if (it < HUB_STAGGER_ITEMS) it else -1 }, "hub-news"),
-            )
+        var shown = 0
+        listOf(FlashHubCopy.ANN_SECTION_PINNED to pinned, FlashHubCopy.ANN_SECTION_LATEST to latest).forEach { (title, list) ->
+            if (list.isEmpty()) return@forEach
+            val first = shown == 0 && !canPost
+            item(key = "news-h-$title", contentType = "header") { FlashHubEyebrow(title, top = if (first) 8.dp else 20.dp) }
+            val start = shown
+            items(list.size, key = { "a:${list[it].id}" }, contentType = { "news" }) { index ->
+                val a = list[index]
+                val rights = FlashHubMath.rights(a, posting)
+                FlashHubNewsRow(
+                    a, FlashHubMath.scopeLabel(a, departmentName), nowMs, hubRowPos(index, list.size),
+                    onOpen = { onOpen(a.id) },
+                    onMenu = if (rights.any) { { onMenu(a.id) } } else null,
+                    modifier = flashAnimateItem(FlashTheme.motion).hubStagger((start + index).let { if (it < HUB_STAGGER_ITEMS) it else -1 }, "hub-news"),
+                )
+            }
+            shown += list.size
         }
     }
-    item(key = "news-honesty", contentType = "footer") {
-        FlashText(
-            FlashHubCopy.ANN_HONESTY,
-            modifier = Modifier.padding(horizontal = FlashSpacing.space16, vertical = FlashSpacing.space12),
-            style = FlashTheme.typography.metadataDefault,
-            color = FlashTheme.colors.textTertiary,
-        )
-    }
+    item(key = "news-honesty", contentType = "footer") { FlashHubFootnote(FlashHubCopy.ANN_HONESTY) }
 }
 
 /** Cards past this position appear at once; only the first screenful staggers in. */
 internal const val HUB_STAGGER_ITEMS: Int = 6
 
-/** The "Share an update" row at the top of News for people who may post. The whole row is the button. */
+/** The "New announcement" row at the top of News for people who may post: the doors' tile, title and line, one button. */
 @Composable
 internal fun FlashHubComposeEntry(subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier.padding(horizontal = FlashSpacing.space16).padding(bottom = FlashSpacing.space16),
-        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-    ) {
-        FlashHubButton(FlashHubCopy.ANN_COMPOSER_TITLE_NEW, onClick, icon = FlashIcons.Edit)
-        FlashText(subtitle, style = FlashTheme.typography.metadataDefault, color = FlashTheme.colors.textSecondary)
-    }
+    FlashHubNavRow(
+        title = FlashHubCopy.ANN_COMPOSER_TITLE_NEW,
+        line = subtitle,
+        pos = HubRowPos.SINGLE,
+        onClick = onClick,
+        modifier = modifier.padding(top = FlashSpacing.space8),
+        leading = { FlashHubIconTile(FlashIcons.Edit) },
+    )
 }
 
 /** Marks cards read after 60 % of them were visible for one second (design doc "Animation specification"). */
@@ -186,131 +185,77 @@ internal fun isAnnouncementBodyTruncated(hasVisualOverflow: Boolean, body: Strin
     hasVisualOverflow || body.trimEnd().lines().size > FlashHubMath.CARD_PREVIEW_LINES
 
 /**
- * One announcement: the author's avatar, name, role and time, the scope and pinned chips, the title and a three line preview.
- * A coloured edge marks what is unread or pinned (and the unread title is bold), so a glance shows what is new.
+ * One announcement as a card row: the author's face, the title (SemiBold and a dot while unread), two lines of the body and
+ * "author · scope · age". A long press opens the item's actions when [onMenu] is given (also a screen-reader action).
  */
 @Composable
-internal fun FlashAnnouncementCard(
+internal fun FlashHubNewsRow(
     announcement: HubAnnouncementUi,
     scopeLabel: String,
-    hasMenu: Boolean,
     nowMs: Long,
+    pos: HubRowPos,
     onOpen: () -> Unit,
-    onMenu: () -> Unit,
+    onMenu: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    margin: Dp = HUB_LIST_MARGIN,
 ) {
     val colors = FlashTheme.colors
     val a = announcement
     val roleChip = FlashHubMath.authorRoleChip(a.authorRole)
     val time = FlashHubMath.relativeTime(a.createdAtMs, nowMs)
-    var truncated by remember(a.id, a.body) { mutableStateOf(false) }
-    val bodyColor = remember(colors.textSecondary) { ColorProducer { colors.textSecondary } }
+    val meta = listOfNotNull(a.authorName, scopeLabel, time, FlashHubCopy.ANN_EDITED.takeIf { a.edited }).joinToString(" · ")
+    val preview = remember(a.body) { a.body.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ") }
     val spoken = buildString {
-        append(scopeLabel).append(", ").append(a.title).append(", ").append(a.authorName)
+        append(a.title).append(", ").append(a.authorName)
         if (roleChip != null) append(", ").append(roleChip)
-        append(", ").append(time)
+        append(", ").append(scopeLabel).append(", ").append(time)
         if (a.pinned) append(", ").append(FlashHubCopy.ANN_PINNED)
         if (!a.isRead) append(", ").append(FlashHubCopy.ANN_UNREAD)
     }
-    val edge by animateColorAsState(
-        targetValue = when {
-            !a.isRead -> colors.accentFill
-            a.pinned -> colors.accentFill.copy(alpha = 0.45f)
-            else -> colors.accentFill.copy(alpha = 0f)
-        },
-        animationSpec = FlashTheme.motion.tweenNormalSpec(),
-        label = "hubCardEdge",
-    )
-    Box(
-        modifier = modifier
-            .padding(horizontal = FlashSpacing.space16, vertical = FlashSpacing.space4)
-            .fillMaxWidth()
-            .clip(HubShapes.card)
-            .background(colors.backgroundSurface)
-            .border(FlashDimensions.borderHairline, if (a.pinned) colors.accentFill.copy(alpha = 0.55f) else colors.borderSubtle, HubShapes.card)
-            .hubClickable(onClick = onOpen)
-            .drawBehind {
-                val stripeWidth = 1.dp.toPx()
-                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - stripeWidth else 0f
-                drawRect(
-                    color = edge,
-                    topLeft = Offset(x, 0f),
-                    size = Size(stripeWidth, size.height),
-                )
-            }
+    Row(
+        modifier
+            .hubCardRow(pos, margin)
+            .hubInkClickable(onLongClick = onMenu, onClick = onOpen)
             .semantics(mergeDescendants = true) {
                 contentDescription = spoken
-                if (hasMenu) customActions = listOf(CustomAccessibilityAction("More actions") { onMenu(); true })
-            },
+                if (onMenu != null) customActions = listOf(CustomAccessibilityAction(FlashHubCopy.ANN_MORE_ACTIONS) { onMenu(); true })
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = 1.dp + FlashSpacing.space16,
-                    top = FlashSpacing.space16,
-                    end = FlashSpacing.space16,
-                    bottom = FlashSpacing.space16,
-                ),
-            verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space12)) {
-                HubMark(initials = FlashHubMath.initials(a.authorName), seed = a.authorName, size = 36.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FlashSpacing.space2)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
-                        FlashText(a.authorName, style = FlashTheme.typography.bodyEmphasis, color = colors.textPrimary, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (roleChip != null) FlashHubChip(roleChip)
-                    }
-                    FlashText(
-                        if (a.edited) "$time · ${FlashHubCopy.ANN_EDITED}" else time,
-                        style = FlashTheme.typography.metadataDefault, color = colors.textTertiary, maxLines = 1,
-                    )
+        FlashAvatar(FlashHubMath.initials(a.authorName), size = 36.dp, seed = a.authorName)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlashText(
+                    a.title,
+                    modifier = Modifier.weight(1f),
+                    style = FlashTheme.typography.bodyEmphasis.copy(
+                        fontSize = 15.sp, lineHeight = 21.sp, fontWeight = if (a.isRead) FontWeight.Medium else FontWeight.SemiBold,
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                AnimatedVisibility(visible = !a.isRead, enter = FlashTheme.motion.badgePopEnter(), exit = FlashTheme.motion.badgePopExit()) {
+                    FlashHubUnreadDot()
                 }
-                if (hasMenu) FlashHubIconButton(FlashIcons.More, "More actions", onMenu)
             }
-            FlashText(
-                a.title,
-                style = FlashTheme.typography.bodyEmphasis,
-                color = colors.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            BasicText(
-                text = a.body,
-                style = FlashTheme.typography.bodyDefault,
-                color = bodyColor,
-                maxLines = FlashHubMath.CARD_PREVIEW_LINES,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { result ->
-                    val overflowed = isAnnouncementBodyTruncated(result.hasVisualOverflow, a.body)
-                    if (truncated != overflowed) truncated = overflowed
-                },
-            )
-            if (isAnnouncementBodyTruncated(truncated, a.body)) {
-                FlashText(FlashHubCopy.ANN_READ_MORE, style = FlashTheme.typography.captionEmphasis, color = colors.textLink)
+            if (preview.isNotEmpty()) {
+                FlashText(preview, style = hubLineStyle(), color = colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
-                FlashHubChip(scopeLabel, emphasised = true, modifier = Modifier.weight(1f, fill = false))
-                if (a.pinned) FlashHubChip(FlashHubCopy.ANN_PINNED, icon = FlashIcons.Pin)
-                Box(Modifier.weight(1f))
-                AnimatedVisibility(
-                    visible = !a.isRead,
-                    enter = FlashTheme.motion.badgePopEnter(),
-                    exit = FlashTheme.motion.badgePopExit(),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space4)) {
-                        Box(Modifier.size(8.dp).clip(HubShapes.capsule).background(colors.accentFill))
-                        FlashText(FlashHubCopy.ANN_UNREAD, style = FlashTheme.typography.metadataEmphasis, color = colors.textLink, maxLines = 1)
-                    }
-                }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (a.pinned) FlashIcon(FlashIcons.Pin, contentDescription = null, tint = colors.textTertiary, size = 12.dp)
+                FlashText(meta, style = FlashTheme.typography.metadataDefault, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-
-/** Full text of one announcement. Used as a full-screen reader (compact) and in the detail pane (wide). */
+/**
+ * Full text of one announcement (Hub v4 screen 2): scope and Pinned in one accent line, the title, the author with role and age,
+ * the body at reading size and the allowed actions as one card. Used full screen (compact) and in the detail pane (wide).
+ */
 @Composable
 internal fun FlashAnnouncementReader(
     announcement: HubAnnouncementUi,
@@ -328,51 +273,71 @@ internal fun FlashAnnouncementReader(
     bottomInset: Dp = 0.dp,
 ) {
     val colors = FlashTheme.colors
+    val type = FlashTheme.typography
     val a = announcement
     val roleChip = FlashHubMath.authorRoleChip(a.authorRole)
+    val time = FlashHubMath.relativeTime(a.createdAtMs, nowMs)
+    val text = Modifier.padding(horizontal = HUB_LIST_MARGIN + 4.dp)
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = FlashSpacing.space16,
-                end = FlashSpacing.space16,
-                top = FlashSpacing.space16,
-                bottom = FlashSpacing.space16 + bottomInset,
-            ),
-        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space12),
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = FlashSpacing.space16 + bottomInset),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = FlashSpacing.space4), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) FlashHubIconButton(FlashIcons.Back, FlashHubCopy.ANN_READER_BACK, onBack)
-            FlashHubChip(scopeLabel, emphasised = true, modifier = Modifier.weight(1f, fill = false))
-            if (a.pinned) FlashHubChip(FlashHubCopy.ANN_PINNED)
         }
-        FlashText(a.title, style = FlashTheme.typography.headingMedium, color = colors.textPrimary, modifier = Modifier.semantics { heading() })
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
-            FlashText(a.authorName, style = FlashTheme.typography.metadataEmphasis, color = colors.textSecondary, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (roleChip != null) FlashHubChip(roleChip)
-            val time = FlashHubMath.relativeTime(a.createdAtMs, nowMs)
-            FlashText(if (a.edited) "$time · ${FlashHubCopy.ANN_EDITED}" else time, style = FlashTheme.typography.metadataDefault, color = colors.textTertiary)
-        }
-        FlashHubLinkedText(a.body, onLink = onLink)
-        Row(horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8), modifier = Modifier.fillMaxWidth()) {
-            FlashHubButton(FlashHubCopy.ANN_COPY, onCopy, icon = FlashIcons.Share, primary = false)
-            if (rights.canEdit) FlashHubButton(FlashHubCopy.ANN_EDIT, onEdit, icon = FlashIcons.Edit, primary = false)
-        }
-        if (rights.canPin || rights.canDelete) {
-            Row(horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8), modifier = Modifier.fillMaxWidth()) {
-                if (rights.canPin) FlashHubButton(if (pinned) FlashHubCopy.ANN_UNPIN else FlashHubCopy.ANN_PIN, onTogglePin, icon = FlashIcons.Pin, primary = false)
-                if (rights.canDelete) FlashHubButton(FlashHubCopy.ANN_DELETE, onDelete, icon = FlashIcons.Delete, primary = false)
+        FlashText(
+            listOfNotNull(scopeLabel, FlashHubCopy.ANN_PINNED.takeIf { pinned }).joinToString(" · ").uppercase(),
+            modifier = text.padding(top = 4.dp),
+            style = type.eyebrow,
+            color = colors.textLink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FlashText(
+            a.title,
+            modifier = text.padding(top = 8.dp).semantics { heading() },
+            style = type.headingLarge.copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
+            color = colors.textPrimary,
+        )
+        Row(
+            text.padding(top = 16.dp).semantics(mergeDescendants = true) { },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FlashAvatar(FlashHubMath.initials(a.authorName), size = 40.dp, seed = a.authorName)
+            Column(Modifier.weight(1f)) {
+                FlashText(a.authorName, style = type.bodyEmphasis.copy(fontSize = 15.sp, lineHeight = 21.sp), color = colors.textPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                FlashText(
+                    listOfNotNull(roleChip, time, FlashHubCopy.ANN_EDITED.takeIf { a.edited }).joinToString(" · "),
+                    style = hubLineStyle(), color = colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-        FlashText(FlashHubCopy.ANN_HONESTY, style = FlashTheme.typography.metadataDefault, color = colors.textTertiary)
+        Box(text.padding(vertical = 16.dp).fillMaxWidth().height(1.dp).background(colors.borderSubtle))
+        FlashHubLinkedText(a.body, onLink = onLink, modifier = text, style = type.bodyReading)
+        val actions = buildList<Triple<FlashIconSpec, String, Pair<() -> Unit, Boolean>>> {
+            add(Triple(FlashIcons.Copy, FlashHubCopy.ANN_COPY, onCopy to false))
+            if (rights.canPin) add(Triple(FlashIcons.Pin, if (pinned) FlashHubCopy.ANN_UNPIN else FlashHubCopy.ANN_PIN, onTogglePin to false))
+            if (rights.canEdit) add(Triple(FlashIcons.Edit, FlashHubCopy.ANN_EDIT, onEdit to false))
+            if (rights.canDelete) add(Triple(FlashIcons.Delete, FlashHubCopy.ANN_DELETE, onDelete to true))
+        }
+        Column(Modifier.padding(top = 20.dp)) {
+            actions.forEachIndexed { i, (icon, label, act) ->
+                FlashHubActionRow(icon, label, hubRowPos(i, actions.size), onClick = act.first, danger = act.second)
+            }
+        }
+        FlashHubFootnote(FlashHubCopy.ANN_HONESTY)
     }
 }
 
 /** Body text where only http/https links are tappable (and also offered as TalkBack actions). Everything else is plain. */
 @Composable
-internal fun FlashHubLinkedText(text: String, onLink: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun FlashHubLinkedText(
+    text: String,
+    onLink: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    style: androidx.compose.ui.text.TextStyle = FlashTheme.typography.bodyDefault,
+) {
     val colors = FlashTheme.colors
     val parts = remember(text) { FlashHubMath.parseLinks(text) }
     val links = remember(parts) { parts.filterIsInstance<FlashHubMath.TextPart.Link>() }
@@ -395,7 +360,7 @@ internal fun FlashHubLinkedText(text: String, onLink: (String) -> Unit, modifier
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     BasicText(
         text = annotated,
-        style = FlashTheme.typography.bodyDefault,
+        style = style,
         color = bodyColor,
         onTextLayout = { layout = it },
         modifier = modifier

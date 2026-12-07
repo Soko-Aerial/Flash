@@ -70,22 +70,36 @@ data class FlashColors(
      * [accentFill], [onAccentFill], and [textLink] are derived from [accent] and adjusted in
      * luminance if needed so button fills and link text maintain at least 4.5:1 WCAG AA contrast
      * against their foregrounds and theme surfaces.
+     *
+     * [accentPrimary] and [accentSecondary] are adjusted the same way, but only to the 3:1 WCAG
+     * non-text minimum: they are used for icons, indicators and fills over the theme surfaces, so an
+     * imported `#FFFFFF` in the light theme (or `#000000` in the dark one) can never disappear. Text
+     * call sites use [textLink] (4.5:1) rather than the raw accent.
      */
     fun withAccent(accent: Color, secondary: Color = accent): FlashColors {
         val opaqueAccent = accent.copy(alpha = 1f)
+        val opaqueSecondary = secondary.copy(alpha = 1f)
         val isDark = backgroundApp.luminance() < 0.5f
+        // The surfaces an accent can be drawn over. Hoisted so the raw-accent clamp below can use
+        // the same set the fill/link clamp does.
+        val darkSurfaces = listOf(
+            backgroundApp,
+            backgroundChat,
+            backgroundSurface,
+            backgroundSurfaceSubtle,
+            backgroundSurfaceStrong,
+        )
+        val lightSurfaces = listOf(
+            backgroundApp,
+            backgroundChat,
+            backgroundSurface,
+            backgroundSurfaceSubtle,
+        )
         val adaptedFill: Color
         val adaptedOnFill: Color
         val adaptedLink: Color
         if (isDark) {
             val darkInk = FlashPalette.graphite900
-            val darkSurfaces = listOf(
-                backgroundApp,
-                backgroundChat,
-                backgroundSurface,
-                backgroundSurfaceSubtle,
-                backgroundSurfaceStrong,
-            )
             adaptedFill = adjustColorToward(
                 base = opaqueAccent,
                 target = FlashPalette.white,
@@ -111,12 +125,6 @@ data class FlashColors(
             )
         } else {
             val lightInk = FlashPalette.white
-            val lightSurfaces = listOf(
-                backgroundApp,
-                backgroundChat,
-                backgroundSurface,
-                backgroundSurfaceSubtle,
-            )
             adaptedFill = adjustColorToward(
                 base = opaqueAccent,
                 target = FlashPalette.black,
@@ -139,9 +147,25 @@ data class FlashColors(
                 },
             )
         }
+        // The raw accent is what presets and per-chat accents hand back, so it must stay visible on
+        // the surfaces it is drawn over. 3:1 is the WCAG non-text minimum; text uses textLink above.
+        val accentSurfaces = if (isDark) darkSurfaces else lightSurfaces
+        val accentTarget = if (isDark) FlashPalette.white else FlashPalette.black
+        fun visibleAccent(base: Color): Color = adjustColorToward(
+            base = base,
+            target = accentTarget,
+            meetsMin = { candidate ->
+                accentSurfaces.all { bg -> flashContrastRatio(candidate, bg) >= MIN_NON_TEXT_CONTRAST }
+            },
+            meetsTarget = { candidate ->
+                accentSurfaces.all { bg -> flashContrastRatio(candidate, bg) >= TARGET_NON_TEXT_CONTRAST }
+            },
+        )
+        val adaptedAccent = visibleAccent(opaqueAccent)
+        val adaptedSecondary = visibleAccent(opaqueSecondary)
         return copy(
-            accentPrimary = opaqueAccent,
-            accentSecondary = secondary,
+            accentPrimary = adaptedAccent,
+            accentSecondary = adaptedSecondary,
             accentFill = adaptedFill,
             onAccentFill = adaptedOnFill,
             textOnAccent = adaptedOnFill,
@@ -149,7 +173,61 @@ data class FlashColors(
         )
     }
 
+    /**
+     * Resolves a per-sender hue for group message headers and quoted replies (B4, D5).
+     *
+     * Index selection shares [com.transfer.flash.ui.avatar.flashAvatarPaletteIndex] so the
+     * sender's avatar, header name, and quoted-reply bar/name never disagree, while adjusting
+     * luminance when necessary to guarantee WCAG AA (4.5:1) for text or non-text (3.0:1)
+     * contrast for the reply accent bar across incoming bubble surfaces.
+     */
+    public fun senderColor(seed: String, isDark: Boolean, forBar: Boolean = false): Color {
+        val basePalette = if (isDark) SENDER_DARK_SEEDS else SENDER_LIGHT_SEEDS
+        val index = com.transfer.flash.ui.avatar.flashAvatarPaletteIndex(seed, basePalette.size)
+        val base = basePalette[index]
+        val surfaces = if (forBar) {
+            listOf(chatBgIncoming, backgroundSurfaceSubtle)
+        } else {
+            listOf(chatBgIncoming, backgroundSurfaceSubtle, backgroundChat)
+        }
+        val minContrast = if (forBar) MIN_NON_TEXT_CONTRAST else MIN_AA_CONTRAST
+        val targetContrast = if (forBar) TARGET_NON_TEXT_CONTRAST else TARGET_AA_CONTRAST
+        val preferredTarget = if (isDark) FlashPalette.white else FlashPalette.black
+        val target = if (surfaces.all { bg -> flashContrastRatio(preferredTarget, bg) >= minContrast }) {
+            preferredTarget
+        } else {
+            val alt = if (isDark) FlashPalette.black else FlashPalette.white
+            if (surfaces.all { bg -> flashContrastRatio(alt, bg) >= minContrast }) alt else preferredTarget
+        }
+        return adjustColorToward(
+            base = base,
+            target = target,
+            meetsMin = { candidate ->
+                surfaces.all { bg -> flashContrastRatio(candidate, bg) >= minContrast }
+            },
+            meetsTarget = { candidate ->
+                surfaces.all { bg -> flashContrastRatio(candidate, bg) >= targetContrast }
+            },
+        )
+    }
+
     companion object {
+        private val SENDER_LIGHT_SEEDS = listOf(
+            FlashPalette.pulse700,
+            FlashPalette.cyan700,
+            FlashPalette.violet700,
+            FlashPalette.spark700,
+            FlashPalette.success700,
+        )
+
+        private val SENDER_DARK_SEEDS = listOf(
+            FlashPalette.pulse300,
+            FlashPalette.cyan150,
+            FlashPalette.violet150,
+            FlashPalette.spark400,
+            FlashPalette.success400,
+        )
+
         fun light(): FlashColors = FlashColors(
             accentPrimary = FlashPalette.pulse500,
             accentSecondary = FlashPalette.spark500,
@@ -342,6 +420,25 @@ internal object FlashPalette {
 private const val MIN_AA_CONTRAST = 4.5f
 // Slight margin above 4.5:1 prevents 8-bit colour rounding from dipping below WCAG AA.
 private const val TARGET_AA_CONTRAST = 4.55f
+
+/** WCAG non-text contrast (UI components and graphical objects), for the raw accent tokens. */
+private const val MIN_NON_TEXT_CONTRAST = 3f
+private const val TARGET_NON_TEXT_CONTRAST = 3.05f
+
+/**
+ * The public face of the WCAG contrast maths, for modules that derive colours from the palette
+ * (the outgoing-bubble wash in `:ui:chat`) and must prove they keep text readable.
+ */
+public object FlashContrast {
+    /** WCAG AA for body and small text. */
+    public const val TEXT_AA: Float = MIN_AA_CONTRAST
+
+    /** WCAG non-text minimum (icons, indicators) and large text. */
+    public const val NON_TEXT: Float = MIN_NON_TEXT_CONTRAST
+
+    /** WCAG contrast ratio of [foreground] over [background]; alpha is ignored. */
+    public fun ratio(foreground: Color, background: Color): Float = flashContrastRatio(foreground, background)
+}
 
 internal fun flashContrastRatio(foreground: Color, background: Color): Float {
     val lf = foreground.luminance()

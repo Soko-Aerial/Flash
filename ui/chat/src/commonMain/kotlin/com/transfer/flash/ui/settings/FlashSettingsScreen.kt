@@ -47,6 +47,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,8 +87,13 @@ import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.chat.FlashConfirmHost
+import com.transfer.flash.ui.chat.FlashOrgStrings
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.theme.FlashChromeGlassPolicy
+import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashDimensions
+import com.transfer.flash.ui.theme.FlashThemePreset
+import com.transfer.flash.ui.theme.FlashThemePresetMath
 import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
@@ -101,11 +108,43 @@ import com.transfer.flash.ui.theme.rememberFlashHaptics
  */
 enum class FlashThemeMode { System, Light, Dark }
 
+/**
+ * Sync status of this device's display name with the organisation Hub.
+ *
+ * Mirrors `DeviceNameSyncState` from `:core:enterprise` so UI layers can render queue/lock copy
+ * without depending on enterprise state-flow internals.
+ */
+public enum class FlashDeviceNameSyncStatus { IDLE, QUEUED, ADMIN_LOCKED }
+
 
 data class FlashSettingsModel(
     val displayName: String = "Flash device",
+    /** Hub sync status for [displayName]: idle, queued for next Hub contact, or admin-locked. */
+    val deviceNameSyncStatus: FlashDeviceNameSyncStatus = FlashDeviceNameSyncStatus.IDLE,
     val themeMode: FlashThemeMode = FlashThemeMode.System,
     val dynamicAccent: Boolean = false,
+    /**
+     * Task 7a: shareable `.flashtheme` presets offered as chips (built-ins plus the imported
+     * preset's own name). Empty on a host that does not offer presets.
+     */
+    val themePresets: List<String> = emptyList(),
+    /** The selected preset name, or null for the Default (authored Flash) palette. */
+    val selectedThemePreset: String? = null,
+    /**
+     * 2026-12-01: the presets behind [themePresets] (built-ins then imported), so each chip can draw a
+     * live mini chat preview. Empty keeps label-only chips.
+     */
+    val themePresetCatalog: List<FlashThemePreset> = emptyList(),
+    /** Imported preset names; selecting one offers Delete. Built-ins are never listed here. */
+    val deletableThemePresets: Set<String> = emptySet(),
+    /**
+     * The selected preset that overrides the wallpaper accent (Android picks the preset's colours
+     * over Dynamic accent). Non-null shows the Dynamic accent row disabled with the reason instead
+     * of a switch that reads ON while nothing happens.
+     */
+    val dynamicAccentBlockedBy: String? = null,
+    /** "Translucent chat bars" (ADR-380 amendment 2026-12-01). Default on. */
+    val chromeGlass: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val backgroundTransfers: Boolean = false,
     /** Discovery presence mode: STANDARD (Discoverable), GHOST (Hidden), ECO, BOOST. */
@@ -142,6 +181,16 @@ data class FlashSettingsModel(
      */
     val smallerVideoForMany: Boolean = false,
     /**
+     * Settings → Calling → "Calls only through a relay": the user's privacy choice. Forces
+     * `IceTransportPolicy.Relay`, and a call is refused when no relay is configured.
+     */
+    val callsRelayOnly: Boolean = false,
+    /**
+     * Whether the organisation hub currently offers a TURN relay. The relay row is disabled when it
+     * does not, because "calls only through a relay" with nothing to relay through can only refuse.
+     */
+    val relayAvailable: Boolean = false,
+    /**
      * The tier the user pinned, or null for "Auto" — follow [detectedPerformanceMode] (ERROR-033).
      *
      * Null is the default and the normal state: the pin exists for the case auto-detect cannot see,
@@ -175,6 +224,12 @@ data class FlashSettingsModel(
     val swarmEnabled: Boolean = true,
     /** UI-056 / ADR-080: the handwritten launch animation on a cold start. Default TRUE. */
     val launchAnimation: Boolean = true,
+    /** C1: desktop "Interface size" (`ui_scale`); the row shows its nearest [FlashInterfaceScale] step. */
+    val uiScale: Float = FlashInterfaceScale.DEFAULT,
+    /** C2: "Animations", persisted as `reduce_motion_override` on both hosts. */
+    val motionPreference: FlashMotionPreference = FlashMotionPreference.System,
+    /** What the OS reduce-motion setting asks for now, so the C2 row can say when Full overrides it. */
+    val systemReduceMotion: Boolean = false,
     val isEnterpriseEnrolled: Boolean = false,
     val enterpriseHubUrl: String? = null,
     val enterpriseDepartment: String? = null,
@@ -198,6 +253,46 @@ data class FlashSettingsModel(
 
 /** Pure helpers backing the settings page (JVM-testable). */
 object FlashSettingsMath {
+
+    /**
+     * One-line sync status shown beneath the device display name in Settings (A3.8), or null when
+     * no special status applies ([FlashDeviceNameSyncStatus.IDLE]).
+     */
+    fun deviceNameSyncStatusText(status: FlashDeviceNameSyncStatus): String? = when (status) {
+        FlashDeviceNameSyncStatus.IDLE -> null
+        FlashDeviceNameSyncStatus.QUEUED -> FlashOrgStrings.DEVICE_NAME_QUEUED
+        FlashDeviceNameSyncStatus.ADMIN_LOCKED -> FlashOrgStrings.DEVICE_NAME_ADMIN_LOCKED
+    }
+
+    /** True when the user can open the local display-name editor from Settings. */
+    fun isDeviceNameEditable(status: FlashDeviceNameSyncStatus): Boolean =
+        status != FlashDeviceNameSyncStatus.ADMIN_LOCKED
+
+    /** Search terms matched against the Settings identity row. */
+    fun identityRowTerms(
+        displayName: String,
+        syncStatus: FlashDeviceNameSyncStatus = FlashDeviceNameSyncStatus.IDLE,
+    ): List<String> = listOfNotNull(
+        FlashOrgStrings.DEVICE_NAME_TITLE,
+        displayName,
+        "Name",
+        FlashOrgStrings.DEVICE_NAME_SUBTITLE,
+        deviceNameSyncStatusText(syncStatus),
+    )
+
+    /** TalkBack content description for the Settings identity row. */
+    fun identityContentDescription(
+        name: String,
+        syncStatus: FlashDeviceNameSyncStatus = FlashDeviceNameSyncStatus.IDLE,
+    ): String {
+        val statusText = deviceNameSyncStatusText(syncStatus)
+        val suffix = when (syncStatus) {
+            FlashDeviceNameSyncStatus.IDLE -> "edit button"
+            FlashDeviceNameSyncStatus.QUEUED -> "$statusText, edit button"
+            FlashDeviceNameSyncStatus.ADMIN_LOCKED -> "$statusText, locked"
+        }
+        return "${FlashOrgStrings.DEVICE_NAME_TITLE} $name, $suffix"
+    }
 
     fun themeModeLabel(mode: FlashThemeMode): String = when (mode) {
         FlashThemeMode.System -> "System"
@@ -270,6 +365,25 @@ object FlashSettingsMath {
             "Your video goes at 540p (360p on lower-end devices) to everyone in a group call"
         }
 
+    /**
+     * Explains the "Calls only through a relay" row in the three states the user can actually be in.
+     *
+     * The unavailable state comes first because it is the one that must not read as a choice: with no
+     * TURN server the switch is disabled, and the sentence has to say why and who can fix it rather
+     * than leaving a dead control. The enabled state names the benefit (the address is hidden) and
+     * the cost (more data), because a user turning it on is trading bandwidth for privacy.
+     */
+    fun relayOnlySubtitle(enabled: Boolean, relayAvailable: Boolean): String = when {
+        // A stored "on" whose relay has gone: the resolver will refuse every call, so the sentence
+        // has to say that and tell the person how to get calls back.
+        enabled && !relayAvailable ->
+            "No relay is configured right now, so calls will be refused. Turn this off to allow direct calls."
+        !relayAvailable ->
+            "No relay is configured, so calls can only go direct. Ask your hub administrator for a TURN relay."
+        enabled -> "Calls go through the relay only - others cannot see your IP address. Video and voice may use more data."
+        else -> "Calls may connect directly, which reveals your IP address to the other device"
+    }
+
     /** Segment labels for the performance picker. Null is the Auto segment (ERROR-033). */
     fun performanceModeLabel(mode: FlashPerformanceMode?): String = when (mode) {
         null -> "Auto"
@@ -316,7 +430,10 @@ object FlashSettingsMath {
         APPEARANCE(
             "Appearance & Feedback",
             "Theme, accent, and launch animation",
-            listOf("Theme", "System", "Light", "Dark", "Dynamic accent", "Haptics", "Launch animation"),
+            listOf(
+                "Theme", "System", "Light", "Dark", "Dynamic accent", "Haptics", "Launch animation",
+                "Theme presets", "Import theme", "Export theme", ".flashtheme",
+            ),
         ),
         STORAGE(
             "Storage & Downloads",
@@ -336,8 +453,8 @@ object FlashSettingsMath {
         ),
         CALLING(
             "Calling & Video",
-            "Bandwidth prioritization and group video resolution",
-            listOf("Prioritise voice quality", "Send smaller video in groups"),
+            "Bandwidth prioritization, group video resolution, and call privacy",
+            listOf("Prioritise voice quality", "Send smaller video in groups", "Calls only through a relay", "Relay", "IP address", "privacy", "TURN"),
         ),
         SECURITY(
             "Security & Trusted Devices",
@@ -368,9 +485,55 @@ object FlashSettingsMath {
     }
 
     internal val themeRowTerms = listOf("Theme", "System", "Light", "Dark", "Appearance")
+    internal val themePresetRowTerms = listOf(
+        "Theme presets",
+        "Theme preset",
+        ".flashtheme",
+        "Import theme",
+        "Export theme",
+    )
     internal fun appIconRowTerms(iconLabels: List<String> = emptyList()): List<String> =
         listOf("App icon", "Launcher icon", "Home screen icon") + iconLabels
     internal val dynamicAccentRowTerms = listOf("Dynamic accent", "Tint Flash with your wallpaper colors where supported", "Wallpaper")
+    internal val chromeGlassRowTerms = listOf(
+        "Translucent chat bars",
+        "Glass",
+        "Header",
+        "Composer",
+        "Transparency",
+    )
+
+    /** The Dynamic accent subtitle: the usual line, or why the switch is paused. */
+    fun dynamicAccentSubtitle(blockedBy: String?): String =
+        if (blockedBy == null) {
+            "Tint Flash with your wallpaper colors where supported"
+        } else {
+            "Paused while the $blockedBy theme is selected. Choose Default to use wallpaper colors."
+        }
+
+    /** The Translucent chat bars subtitle, honest about the tier and motion gates. */
+    fun chromeGlassSubtitle(available: Boolean, systemTransparency: Boolean = true): String =
+        if (!systemTransparency) {
+            FlashCustomizationCopy.CHROME_GLASS_SYSTEM_TRANSPARENCY_OFF
+        } else if (available) {
+            "Let messages show softly behind the chat header and composer"
+        } else {
+            "Off while reduced motion or a power-saving performance mode is on"
+        }
+    internal val interfaceSizeRowTerms = listOf(
+        FlashCustomizationCopy.INTERFACE_SIZE_TITLE,
+        "Interface",
+        "Size",
+        "Scale",
+        "Zoom",
+    )
+    internal val animationsRowTerms = listOf(
+        FlashCustomizationCopy.ANIMATIONS_TITLE,
+        "Motion",
+        "Reduce motion",
+        "Reduced",
+        "Full",
+    )
     internal val hapticsRowTerms = listOf("Haptics", "Subtle vibration feedback on actions", "Vibration")
     internal val launchAnimationRowTerms = listOf(
         "Launch animation",
@@ -396,6 +559,7 @@ object FlashSettingsMath {
 
     internal val prioritiseVoiceRowTerms = listOf("Prioritise voice quality", "Prioritize voice quality", "Video quality drops first")
     internal val smallerVideoRowTerms = listOf("Send smaller video in groups", "360p", "540p", "Group call")
+    internal val relayOnlyRowTerms = listOf("Calls only through a relay", "Relay", "IP address", "privacy", "TURN")
 
     internal val encryptionRowTerms = listOf("Encryption", "How Flash protects your transfers")
     internal val trustedPeersRowTerms = listOf("Trusted peers", "Verified devices", "devices verified", "No verified devices yet")
@@ -466,8 +630,11 @@ object FlashSettingsMath {
         showRadioGateway: Boolean = true,
         showWindowsContextMenu: Boolean = true,
         showHaptics: Boolean = true,
+        showThemePreset: Boolean = true,
         showAppIcon: Boolean = false,
         appIconLabels: List<String> = emptyList(),
+        showInterfaceSize: Boolean = false,
+        showAnimations: Boolean = false,
         showBattery: Boolean = true,
         showSaveLocation: Boolean = true,
         showEncryption: Boolean = true,
@@ -479,6 +646,7 @@ object FlashSettingsMath {
         showContentViaHub: Boolean = isEnterpriseEnrolled,
         showAnnouncementNotifications: Boolean = isEnterpriseEnrolled,
         showApprovals: Boolean = isEnterpriseEnrolled,
+        showRelayOnly: Boolean = true,
         saveLocationLabel: String? = null,
         backgroundListenTitle: String = "Keep listening in the background",
         backgroundListenSubtitle: String = "Stay reachable with nobody connected; the system may still stop it",
@@ -492,8 +660,12 @@ object FlashSettingsMath {
         val rowTermGroups: List<List<String>> = when (section) {
             Section.APPEARANCE -> buildList {
                 add(themeRowTerms)
+                if (showThemePreset) add(themePresetRowTerms)
                 if (showAppIcon) add(appIconRowTerms(appIconLabels))
+                if (showInterfaceSize) add(interfaceSizeRowTerms)
                 add(dynamicAccentRowTerms)
+                if (showAnimations) add(animationsRowTerms)
+                add(chromeGlassRowTerms)
                 if (showHaptics) add(hapticsRowTerms)
                 add(launchAnimationRowTerms)
             }
@@ -510,7 +682,11 @@ object FlashSettingsMath {
                 if (showWindowsContextMenu) add(windowsMenuRowTerms)
                 if (showBattery) add(batteryRowTerms)
             }
-            Section.CALLING -> listOf(prioritiseVoiceRowTerms, smallerVideoRowTerms)
+            Section.CALLING -> buildList {
+                add(prioritiseVoiceRowTerms)
+                add(smallerVideoRowTerms)
+                if (showRelayOnly) add(relayOnlyRowTerms)
+            }
             Section.SECURITY -> buildList {
                 if (showEncryption) add(encryptionRowTerms)
                 if (showTrustedPeers) add(trustedPeersRowTerms)
@@ -563,8 +739,12 @@ object FlashSettingsMath {
     ): Boolean {
         val d = FlashSettingsModel()
         return model.themeMode == d.themeMode &&
+            model.selectedThemePreset == d.selectedThemePreset &&
             (!showAppIcon || selectedAppIconId.equals(FlashLauncherIconPresets.DEFAULT_ID, ignoreCase = true)) &&
             model.dynamicAccent == d.dynamicAccent &&
+            model.chromeGlass == d.chromeGlass &&
+            FlashInterfaceScale.nearestStep(model.uiScale) == d.uiScale &&
+            model.motionPreference == d.motionPreference &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
             model.backgroundTransfers == d.backgroundTransfers &&
@@ -576,6 +756,7 @@ object FlashSettingsMath {
             model.autoDownloadFile == d.autoDownloadFile &&
             model.prioritiseVoiceQuality == d.prioritiseVoiceQuality &&
             model.smallerVideoForMany == d.smallerVideoForMany &&
+            model.callsRelayOnly == d.callsRelayOnly &&
             model.performanceMode == d.performanceMode &&
             model.swarmHelpShare == d.swarmHelpShare &&
             model.swarmKeepFinishedFiles == d.swarmKeepFinishedFiles &&
@@ -612,6 +793,37 @@ fun FlashSettingsScreen(
     onAutoDownloadFileChanged: (Boolean) -> Unit = {},
     onPrioritiseVoiceQualityChanged: (Boolean) -> Unit = {},
     onSmallerVideoForManyChanged: (Boolean) -> Unit = {},
+    /**
+     * Settings → Calling → "Calls only through a relay". Null hides the row; a host that cannot reach
+     * a TURN relay passes null so the page never offers a privacy switch that can only refuse calls.
+     * [FlashSettingsModel.relayAvailable] carries whether a relay exists (it disables the switch).
+     */
+    onCallsRelayOnlyChanged: ((Boolean) -> Unit)? = null,
+    /**
+     * Task 7a: selects a `.flashtheme` preset by name, or null for the Default palette. Null hides
+     * the preset chips; a host without persistence leaves the section out entirely.
+     */
+    onSelectThemePreset: ((String?) -> Unit)? = null,
+    /** Receives the pasted or read `.flashtheme` JSON text for validation and storage. */
+    onImportThemePreset: ((String) -> Unit)? = null,
+    /**
+     * Task 7a (F6): opens a real file picker (SAF `OpenDocument` on Android, `JFileChooser` on
+     * Desktop) and feeds the chosen file through [onImportThemePreset]. Null keeps the dialog
+     * paste-only, which is what a host without a picker wants.
+     */
+    onPickThemeFile: (() -> Unit)? = null,
+    /** Writes/shares the current preset as `.flashtheme` JSON. Null hides the Export action. */
+    onExportThemePreset: (() -> Unit)? = null,
+    /** A quiet line under the chips, e.g. "Accent adjusted for contrast". */
+    themePresetNotice: String? = null,
+    /** Deletes an imported preset by name. Null hides Delete. */
+    onDeleteThemePreset: ((String) -> Unit)? = null,
+    /** Settings → Appearance → "Translucent chat bars". Null hides the row. */
+    onChromeGlassChanged: ((Boolean) -> Unit)? = null,
+    /** C1: Settings → Appearance → "Interface size" (desktop). Null hides the row. */
+    onUiScaleSelected: ((Float) -> Unit)? = null,
+    /** C2: Settings → Appearance → "Animations". Null hides the row. */
+    onMotionPreferenceSelected: ((FlashMotionPreference) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
     /** Sets the active discovery presence mode (STANDARD, GHOST, ECO, BOOST). */
@@ -712,10 +924,13 @@ fun FlashSettingsScreen(
     }
     var showResetConfirmation by remember { mutableStateOf(false) }
     val searching = query.isNotBlank()
+    // Non-null only on a host that can offer the privacy switch; one local so every use below smart-casts.
+    val relayOnlyCallback = onCallsRelayOnlyChanged
     var showClearStorageConfirmation by remember { mutableStateOf(false) }
     var showRestartPrompt by remember { mutableStateOf(false) }
     var showEnrollDialog by remember { mutableStateOf(false) }
     var initialEnrollmentLink by remember { mutableStateOf("") }
+    var showThemeImportDialog by remember { mutableStateOf(false) }
     LaunchedEffect(pendingEnrollmentLink) {
         val invite = pendingEnrollmentLink ?: return@LaunchedEffect
         initialEnrollmentLink = invite
@@ -761,6 +976,10 @@ fun FlashSettingsScreen(
                     onSelectAppIcon?.invoke(FlashLauncherIconPresets.DEFAULT_ID)
                 }
                 if (model.dynamicAccent != d.dynamicAccent) onDynamicAccentChanged(d.dynamicAccent)
+                if (model.chromeGlass != d.chromeGlass) onChromeGlassChanged?.invoke(d.chromeGlass)
+                if (FlashInterfaceScale.nearestStep(model.uiScale) != d.uiScale) onUiScaleSelected?.invoke(d.uiScale)
+                if (model.motionPreference != d.motionPreference) onMotionPreferenceSelected?.invoke(d.motionPreference)
+                if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
                     onHapticsChanged(d.hapticsEnabled)
                 }
@@ -776,6 +995,9 @@ fun FlashSettingsScreen(
                 if (model.autoDownloadFile != d.autoDownloadFile) onAutoDownloadFileChanged(d.autoDownloadFile)
                 if (model.prioritiseVoiceQuality != d.prioritiseVoiceQuality) onPrioritiseVoiceQualityChanged(d.prioritiseVoiceQuality)
                 if (model.smallerVideoForMany != d.smallerVideoForMany) onSmallerVideoForManyChanged(d.smallerVideoForMany)
+                if (relayOnlyCallback != null && model.callsRelayOnly != d.callsRelayOnly) {
+                    relayOnlyCallback(d.callsRelayOnly)
+                }
                 if (model.performanceMode != d.performanceMode) onPerformanceModeSelected(d.performanceMode)
                 if (model.swarmHelpShare != d.swarmHelpShare) onSwarmHelpShareChanged(d.swarmHelpShare)
                 if (model.swarmKeepFinishedFiles != d.swarmKeepFinishedFiles) onSwarmKeepFinishedFilesChanged(d.swarmKeepFinishedFiles)
@@ -811,6 +1033,17 @@ fun FlashSettingsScreen(
             },
             isEnrolling = isEnrollingDevice,
             enrollError = enrollDeviceError,
+        )
+    }
+
+    if (showThemeImportDialog && onImportThemePreset != null) {
+        ThemeImportDialog(
+            onDismiss = { showThemeImportDialog = false },
+            onImport = { text ->
+                showThemeImportDialog = false
+                onImportThemePreset?.invoke(text)
+            },
+            onPickFile = onPickThemeFile,
         )
     }
 
@@ -879,6 +1112,8 @@ fun FlashSettingsScreen(
         hasSelectHandler = onSelectAppIcon != null,
     )
     val appIconLabels = remember(appIcons) { appIcons.map { it.label } }
+    // Task 7a: the preset card exists only when the host can at least select a preset.
+    val showThemePresetRow = onSelectThemePreset != null
     val showBatteryRow = showBatteryOptimization && onOpenBatterySettings != null
     val showEncryptionRow = showEncryption && onOpenEncryption != null
     val showTrustedPeersRow = showTrustedPeers
@@ -886,8 +1121,11 @@ fun FlashSettingsScreen(
         query,
         FlashSettingsMath.Section.APPEARANCE,
         showHaptics = showHapticsRow,
+        showThemePreset = showThemePresetRow,
         showAppIcon = showAppIconRow,
         appIconLabels = appIconLabels,
+        showInterfaceSize = onUiScaleSelected != null,
+        showAnimations = onMotionPreferenceSelected != null,
     )
     val showStorageSection = FlashSettingsMath.sectionVisible(
         query,
@@ -903,7 +1141,11 @@ fun FlashSettingsScreen(
         backgroundListenTitle = backgroundListenTitle,
         backgroundListenSubtitle = backgroundListenSubtitle,
     )
-    val showCallingSection = FlashSettingsMath.sectionVisible(query, FlashSettingsMath.Section.CALLING)
+    val showCallingSection = FlashSettingsMath.sectionVisible(
+        query,
+        FlashSettingsMath.Section.CALLING,
+        showRelayOnly = relayOnlyCallback != null,
+    )
     val showSecuritySection = FlashSettingsMath.sectionVisible(
         query,
         FlashSettingsMath.Section.SECURITY,
@@ -933,7 +1175,10 @@ fun FlashSettingsScreen(
         enterpriseRole = model.enterpriseRole,
         bannerTerms = bannerTerms,
     )
-    val showIdentity = FlashSettingsMath.matches(query, "Display name", model.displayName, "Name")
+    val showIdentity = FlashSettingsMath.matches(
+        query,
+        *FlashSettingsMath.identityRowTerms(model.displayName, model.deviceNameSyncStatus).toTypedArray(),
+    )
     val showAbout = FlashSettingsMath.matches(
         query,
         "About",
@@ -970,7 +1215,13 @@ fun FlashSettingsScreen(
         }
         if (showIdentity) {
             item(key = "identity", contentType = "identity") {
-                StaggerIn(1) { IdentityRow(model.displayName, onEditDisplayName) }
+                StaggerIn(1) {
+                    IdentityRow(
+                        name = model.displayName,
+                        syncStatus = model.deviceNameSyncStatus,
+                        onEdit = onEditDisplayName,
+                    )
+                }
             }
         }
 
@@ -990,6 +1241,25 @@ fun FlashSettingsScreen(
                             onSelected = onThemeModeSelected,
                         )
                     }
+                    if (showThemePresetRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.themePresetRowTerms.toTypedArray())) SettingsCard {
+                        ThemePresetCard(
+                            presets = model.themePresets,
+                            catalog = model.themePresetCatalog,
+                            selected = model.selectedThemePreset,
+                            onSelect = { onSelectThemePreset?.invoke(it) },
+                            onDelete = onDeleteThemePreset?.takeIf {
+                                model.selectedThemePreset != null &&
+                                    model.selectedThemePreset in model.deletableThemePresets
+                            },
+                            onImport = if (onImportThemePreset != null) {
+                                { showThemeImportDialog = true }
+                            } else {
+                                null
+                            },
+                            onExport = onExportThemePreset,
+                            notice = themePresetNotice,
+                        )
+                    }
                     val appIconTerms = FlashSettingsMath.appIconRowTerms(appIconLabels)
                     if (showAppIconRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *appIconTerms.toTypedArray())) SettingsCard {
                         AppIconPicker(
@@ -998,12 +1268,53 @@ fun FlashSettingsScreen(
                             onSelected = onSelectAppIcon!!,
                         )
                     }
+                    if (onUiScaleSelected != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.interfaceSizeRowTerms.toTypedArray())) SettingsCard {
+                        InterfaceSizeOptions(
+                            current = model.uiScale,
+                            onSelected = onUiScaleSelected,
+                        )
+                    }
                     if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.dynamicAccentRowTerms.toTypedArray())) SwitchRow(
                         title = "Dynamic accent",
-                        subtitle = "Tint Flash with your wallpaper colors where supported",
-                        checked = model.dynamicAccent,
+                        subtitle = FlashSettingsMath.dynamicAccentSubtitle(model.dynamicAccentBlockedBy),
+                        // 2026-12-01: a selected preset wins over the wallpaper accent, so the switch
+                        // shows what is actually applied and is disabled with the reason.
+                        checked = model.dynamicAccent && model.dynamicAccentBlockedBy == null,
                         onCheckedChange = onDynamicAccentChanged,
+                        enabled = model.dynamicAccentBlockedBy == null,
                     )
+                    if (onMotionPreferenceSelected != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.animationsRowTerms.toTypedArray())) SettingsCard {
+                        val tier = model.performanceMode ?: model.detectedPerformanceMode
+                        SettingsModeOptions(
+                            title = FlashCustomizationCopy.ANIMATIONS_TITLE,
+                            options = FlashMotionPreference.entries,
+                            selected = model.motionPreference,
+                            labelFor = FlashCustomizationCopy::motionLabel,
+                            subtitle = FlashCustomizationCopy.motionSubtitle(
+                                preference = model.motionPreference,
+                                tier = tier,
+                                systemReduceMotion = model.systemReduceMotion,
+                            ),
+                            onSelected = onMotionPreferenceSelected,
+                            enabled = !FlashCustomizationCopy.motionLockedByTier(tier),
+                        )
+                    }
+                    if (onChromeGlassChanged != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.chromeGlassRowTerms.toTypedArray())) {
+                        val systemTransparency = FlashTheme.systemTransparency
+                        val glassAvailable = FlashChromeGlassPolicy.available(
+                            minimalChrome = FlashTheme.minimalChrome,
+                            ultraLowUi = FlashTheme.ultraLowUi,
+                            reduceMotion = FlashTheme.motion.reduceMotion,
+                            systemTransparency = systemTransparency,
+                        )
+                        SwitchRow(
+                            title = "Translucent chat bars",
+                            subtitle = FlashSettingsMath.chromeGlassSubtitle(glassAvailable, systemTransparency),
+                            checked = model.chromeGlass && glassAvailable,
+                            onCheckedChange = onChromeGlassChanged,
+                            enabled = glassAvailable,
+                        )
+                    }
                     if (showHapticsRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.hapticsRowTerms.toTypedArray())) SwitchRow(
                         title = "Haptics",
                         subtitle = "Subtle vibration feedback on actions",
@@ -1129,6 +1440,18 @@ fun FlashSettingsScreen(
                         subtitle = FlashSettingsMath.smallerVideoForManySubtitle(model.smallerVideoForMany),
                         checked = model.smallerVideoForMany,
                         onCheckedChange = onSmallerVideoForManyChanged,
+                    )
+                    if (relayOnlyCallback != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.CALLING, *FlashSettingsMath.relayOnlyRowTerms.toTypedArray())) SwitchRow(
+                        title = "Calls only through a relay",
+                        subtitle = FlashSettingsMath.relayOnlySubtitle(
+                            enabled = model.callsRelayOnly,
+                            relayAvailable = model.relayAvailable,
+                        ),
+                        // The stored value is shown as it is: a stale "true" whose relay has gone
+                        // must still be turnable OFF, or the only escape is Reset.
+                        checked = model.callsRelayOnly,
+                        enabled = model.relayAvailable || model.callsRelayOnly,
+                        onCheckedChange = relayOnlyCallback,
                     )
                 }
             }
@@ -1523,16 +1846,19 @@ private fun SettingsCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun IdentityRow(name: String, onEdit: () -> Unit) {
+private fun IdentityRow(
+    name: String,
+    syncStatus: FlashDeviceNameSyncStatus,
+    onEdit: () -> Unit,
+) {
     val colors = FlashTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
-    Row(
+    val editable = FlashSettingsMath.isDeviceNameEditable(syncStatus)
+    val statusText = FlashSettingsMath.deviceNameSyncStatusText(syncStatus)
+    val contentDesc = FlashSettingsMath.identityContentDescription(name, syncStatus)
+    val clickModifier = if (editable) {
         Modifier
-            .fillMaxWidth()
-            .heightIn(min = FlashDimensions.minTouchTarget)
             .flashPressScale(interactionSource)
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurface)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1540,9 +1866,19 @@ private fun IdentityRow(name: String, onEdit: () -> Unit) {
                 onClickLabel = "Edit display name",
                 onClick = onEdit,
             )
+    } else {
+        Modifier
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlashDimensions.minTouchTarget)
+            .clip(FlashShapes.button)
+            .background(colors.backgroundSurface)
+            .then(clickModifier)
             .padding(FlashSpacing.space12)
             .semantics(mergeDescendants = true) {
-                contentDescription = "Display name $name, edit button"
+                contentDescription = contentDesc
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1563,13 +1899,26 @@ private fun IdentityRow(name: String, onEdit: () -> Unit) {
         Column(Modifier.weight(1f)) {
             FlashText(text = name, style = FlashTheme.typography.bodyEmphasis, color = colors.textPrimary)
             FlashText(
-                text = "Visible to nearby devices",
+                text = FlashOrgStrings.DEVICE_NAME_SUBTITLE,
                 style = FlashTheme.typography.metadataDefault,
                 color = colors.textTertiary,
             )
+            if (statusText != null) {
+                FlashText(
+                    text = statusText,
+                    style = FlashTheme.typography.metadataDefault,
+                    color = if (syncStatus == FlashDeviceNameSyncStatus.QUEUED) {
+                        colors.textLink
+                    } else {
+                        colors.textSecondary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         FlashIcon(
-            icon = FlashIcons.Edit,
+            icon = if (editable) FlashIcons.Edit else FlashIcons.Encryption,
             tint = colors.textSecondary,
             size = FlashDimensions.iconSm,
             contentDescription = null,
@@ -1654,6 +2003,290 @@ private fun ThemeModeSegmented(
 }
 
 private val SegmentTrackHeight = FlashDimensions.minTouchTarget
+
+/**
+ * Task 7a: one accent-preset picker. "Default" means the authored Flash palette; every other chip
+ * is a built-in or imported `.flashtheme` name. Import/Export/Delete are optional so a host that
+ * cannot persist presets never shows a dead control.
+ *
+ * 2026-12-01 (docs/ui/chat-customization-pack.md, revision 2): each chip carries a live mini chat
+ * preview drawn from the preset's own resolved palette, and the selection ring grows with a spring
+ * (it snaps under reduced motion and the low tiers).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ThemePresetCard(
+    presets: List<String>,
+    catalog: List<FlashThemePreset>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    onDelete: ((String) -> Unit)?,
+    onImport: (() -> Unit)?,
+    onExport: (() -> Unit)?,
+    notice: String?,
+) {
+    val colors = FlashTheme.colors
+    val typography = FlashTheme.typography
+    val haptics = rememberFlashHaptics()
+    val dark = FlashTheme.isDark
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space2)) {
+            FlashText(text = "Theme presets", style = typography.bodyDefault, color = colors.textPrimary)
+            FlashText(
+                text = "Shareable accent presets. Surfaces and text stay Flash's own.",
+                style = typography.metadataDefault,
+                color = colors.textSecondary,
+            )
+        }
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+            verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+        ) {
+            val defaultPreview = remember(dark, catalog.isEmpty()) {
+                if (catalog.isEmpty()) null else if (dark) FlashColors.dark() else FlashColors.light()
+            }
+            ThemePresetChip(
+                label = "Default",
+                preview = defaultPreview,
+                isSelected = selected == null,
+                onClick = {
+                    haptics(FlashHaptic.Tick)
+                    onSelect(null)
+                },
+            )
+            presets.forEach { name ->
+                val isSelected = name == selected
+                val preset = catalog.firstOrNull { it.name == name }
+                val preview = remember(preset, dark) { preset?.let { FlashThemePresetMath.apply(it, dark) } }
+                ThemePresetChip(
+                    label = name,
+                    preview = preview,
+                    isSelected = isSelected,
+                    onClick = {
+                        haptics(FlashHaptic.Tick)
+                        onSelect(name)
+                    },
+                )
+            }
+        }
+        val deletable = if (onDelete != null) selected else null
+        if (onImport != null || onExport != null || deletable != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onImport != null) {
+                    FlashSettingsTextButton(label = "Import", color = colors.textLink, onClick = onImport)
+                }
+                if (onExport != null) {
+                    FlashSettingsTextButton(label = "Export", color = colors.textLink, onClick = onExport)
+                }
+                if (deletable != null && onDelete != null) {
+                    FlashSettingsTextButton(
+                        label = "Delete",
+                        color = colors.textLink,
+                        onClick = {
+                            haptics(FlashHaptic.Tick)
+                            onDelete(deletable)
+                        },
+                    )
+                }
+            }
+        }
+        if (notice != null) {
+            FlashText(text = notice, style = typography.metadataDefault, color = colors.textTertiary)
+        }
+    }
+}
+
+@Composable
+private fun ThemePresetChip(label: String, preview: FlashColors?, isSelected: Boolean, onClick: () -> Unit) {
+    val colors = FlashTheme.colors
+    val instant = FlashTheme.motion.reduceMotion || FlashTheme.minimalChrome || FlashTheme.ultraLowUi
+    // The ring is the one animated property: a gentle spring on select, a snap when motion is off.
+    val ringWidth by animateDpAsState(
+        targetValue = if (isSelected) 2.dp else FlashDimensions.borderHairline,
+        animationSpec = if (instant) {
+            androidx.compose.animation.core.snap()
+        } else {
+            androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 500f)
+        },
+        label = "themePresetRing",
+    )
+    Box(
+        modifier = Modifier
+            // Matches AppIconPicker: a chip is a selection control, so it gets the project's
+            // minimum touch target and the selectable semantics (radio, not a plain button).
+            .heightIn(min = FlashDimensions.minTouchTarget)
+            .clip(FlashShapes.chip)
+            .background(
+                color = if (isSelected) colors.accentPrimary.copy(alpha = 0.18f) else colors.backgroundSurfaceSubtle,
+            )
+            .border(
+                width = ringWidth,
+                color = if (isSelected) colors.accentPrimary else colors.borderSubtle,
+                shape = FlashShapes.chip,
+            )
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space4)
+            .semantics {
+                contentDescription = "$label theme preset"
+                stateDescription = if (isSelected) "Selected" else "Not selected"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (preview != null) ThemePresetMiniChat(preview)
+            FlashText(
+                text = label,
+                style = FlashTheme.typography.captionDefault,
+                // textLink is the 4.5:1 clamped accent; the raw accentPrimary is only guaranteed 3:1
+                // (it is an icon/indicator token), so a white or black imported accent could vanish.
+                color = if (isSelected) colors.textLink else colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * A 30x22 dp chat in miniature painted from [palette]: the chat ground, an incoming bubble, an
+ * outgoing bubble washed toward the accent, and the accent tick. Decorative: the chip's own
+ * description names the preset.
+ */
+@Composable
+private fun ThemePresetMiniChat(palette: FlashColors) {
+    Canvas(modifier = Modifier.size(width = 30.dp, height = 22.dp)) {
+        val radius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())
+        drawRoundRect(color = palette.backgroundChat, cornerRadius = radius)
+        val pad = 3.dp.toPx()
+        val rowHeight = (size.height - pad * 3) / 2f
+        drawRoundRect(
+            color = palette.chatBgIncoming,
+            topLeft = androidx.compose.ui.geometry.Offset(pad, pad),
+            size = androidx.compose.ui.geometry.Size(size.width * 0.55f, rowHeight),
+            cornerRadius = radius,
+        )
+        drawRoundRect(
+            color = androidx.compose.ui.graphics.lerp(palette.chatBgOutgoing, palette.accentFill, 0.35f),
+            topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.35f, pad * 2 + rowHeight),
+            size = androidx.compose.ui.geometry.Size(size.width * 0.65f - pad, rowHeight),
+            cornerRadius = radius,
+        )
+        drawCircle(
+            color = palette.accentPrimary,
+            radius = 1.6.dp.toPx(),
+            center = androidx.compose.ui.geometry.Offset(size.width - pad - 3.dp.toPx(), pad * 2 + rowHeight * 1.5f),
+        )
+    }
+}
+
+/**
+ * Task 7a: the paste half of import. An `OutlinedTextField` is deliberate here — it is a dialog
+ * field, not the chat composer, and it is where a user pastes a whole `.flashtheme` document.
+ */
+@Composable
+private fun ThemeImportDialog(
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit,
+    onPickFile: (() -> Unit)? = null,
+) {
+    val colors = FlashTheme.colors
+    var pasted by remember { mutableStateOf("") }
+    FlashConfirmHost(
+        onDismiss = onDismiss,
+        containerColor = colors.backgroundSurface,
+        title = {
+            FlashText(
+                text = "Import a theme",
+                style = FlashTheme.typography.headingMedium,
+                color = colors.textPrimary,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(FlashSpacing.space12),
+            ) {
+                FlashText(
+                    text = "Open a .flashtheme file, or paste one a friend sent you.",
+                    style = FlashTheme.typography.bodyDefault,
+                    color = colors.textSecondary,
+                )
+                if (onPickFile != null) {
+                    FlashSettingsTextButton(
+                        label = "Choose file",
+                        color = colors.textLink,
+                        onClick = {
+                            // Close first: the picker is a separate activity/dialog and a stale
+                            // import sheet behind it would double-dismiss on return.
+                            onDismiss()
+                            onPickFile()
+                        },
+                    )
+                }
+                OutlinedTextField(
+                    value = pasted,
+                    onValueChange = { pasted = it },
+                    textStyle = FlashTheme.typography.bodyDefault.copy(color = colors.textPrimary),
+                    shape = FlashShapes.attachment,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        cursorColor = colors.accentFill,
+                        focusedBorderColor = colors.accentFill,
+                        unfocusedBorderColor = colors.borderDefault,
+                        focusedPlaceholderColor = colors.textTertiary,
+                        unfocusedPlaceholderColor = colors.textTertiary,
+                        focusedContainerColor = colors.composerInputBackground,
+                        unfocusedContainerColor = colors.composerInputBackground,
+                    ),
+                    placeholder = {
+                        FlashText(
+                            text = "{\"format\":\"flashtheme\", …}",
+                            style = FlashTheme.typography.metadataDefault,
+                            color = colors.textTertiary,
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp),
+                    maxLines = 8,
+                )
+            }
+        },
+        confirmButton = {
+            FlashSettingsTextButton(
+                label = "Import",
+                color = if (pasted.isNotBlank()) colors.textLink else colors.textTertiary,
+                enabled = pasted.isNotBlank(),
+                onClick = { onImport(pasted.trim()) },
+            )
+        },
+        dismissButton = {
+            FlashSettingsTextButton(
+                label = "Cancel",
+                color = colors.textSecondary,
+                onClick = onDismiss,
+            )
+        },
+    )
+}
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -1789,6 +2422,29 @@ private fun AppIconPreviewBadge(icon: FlashLauncherIconOption) {
     )
 }
 
+/** C1: the six interface-size steps plus "Reset to 100 %"; a step applies when it is picked (plan D3). */
+@Composable
+private fun InterfaceSizeOptions(current: Float, onSelected: (Float) -> Unit) {
+    val shown = FlashInterfaceScale.nearestStep(current)
+    Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space4)) {
+        SettingsModeOptions(
+            title = FlashCustomizationCopy.INTERFACE_SIZE_TITLE,
+            options = FlashInterfaceScale.STEPS,
+            selected = shown,
+            labelFor = FlashInterfaceScale::label,
+            subtitle = FlashCustomizationCopy.INTERFACE_SIZE_SUBTITLE,
+            onSelected = onSelected,
+        )
+        if (shown != FlashInterfaceScale.DEFAULT) {
+            FlashSettingsTextButton(
+                label = FlashCustomizationCopy.INTERFACE_SIZE_RESET,
+                color = FlashTheme.colors.textLink,
+                onClick = { onSelected(FlashInterfaceScale.DEFAULT) },
+            )
+        }
+    }
+}
+
 @Composable
 private fun PerformanceModeSegmented(
     selected: FlashPerformanceMode?,
@@ -1827,12 +2483,13 @@ private fun <T> SettingsModeOptions(
     labelFor: (T) -> String,
     subtitle: String,
     onSelected: (T) -> Unit,
+    enabled: Boolean = true,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     val haptics = rememberFlashHaptics()
     Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
-        FlashText(title, style = typography.bodyDefault, color = colors.textPrimary)
+        FlashText(title, style = typography.bodyDefault, color = if (enabled) colors.textPrimary else colors.textTertiary)
         Layout(
             modifier = Modifier.fillMaxWidth().selectableGroup(),
             content = {
@@ -1842,8 +2499,14 @@ private fun <T> SettingsModeOptions(
                         modifier = Modifier
                             .heightIn(min = FlashDimensions.minTouchTarget)
                             .clip(FlashShapes.bubbleGrouped)
-                            .background(if (checked) colors.accentFill else colors.backgroundSurfaceSubtle)
-                            .selectable(selected = checked, role = Role.RadioButton) {
+                            .background(
+                                when {
+                                    checked && enabled -> colors.accentFill
+                                    checked -> colors.backgroundSurfaceStrong
+                                    else -> colors.backgroundSurfaceSubtle
+                                },
+                            )
+                            .selectable(selected = checked, enabled = enabled, role = Role.RadioButton) {
                                 if (!checked) {
                                     haptics(FlashHaptic.Tick)
                                     onSelected(option)
@@ -1855,7 +2518,11 @@ private fun <T> SettingsModeOptions(
                         FlashText(
                             text = labelFor(option),
                             style = typography.captionEmphasis,
-                            color = if (checked) colors.onAccentFill else colors.textPrimary,
+                            color = when {
+                                !enabled -> colors.textTertiary
+                                checked -> colors.onAccentFill
+                                else -> colors.textPrimary
+                            },
                             maxLines = 1,
                         )
                     }

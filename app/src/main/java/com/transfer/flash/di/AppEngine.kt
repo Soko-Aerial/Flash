@@ -256,9 +256,21 @@ class AppEngine @Inject constructor(
                 // ADR-232 / OPT-O13-02: this is the single writer of the opt-in, and it also leaves the
                 // cold-process copy the keepalive worker and a regenerated service read.
                 DiscoveryEngineHolder.setBackgroundTransfers(context, isBackgroundTransfers)
+                // TGFIX finding 1 / ADR-381: the relay-only switch is known BEFORE the engine boots, and
+                // a failed read leaves it unknown, which the call resolver treats as ON (fail closed).
+                runCatching { settingsStore.callsRelayOnly.first() }
+                    .onSuccess { DiscoveryEngineHolder.setRelayOnlyCalls(context, it) }
                 val result = runCatching { DiscoveryEngineHolder.ensureStarted(context) }
                 result
                     .onSuccess {
+                        DiscoveryEngineHolder.onLocalNameAdopted = { cleaned ->
+                            scope.launch { settingsStore.setDisplayName(cleaned) }
+                        }
+                        if (DiscoveryEngineHolder.currentEnterpriseTrustStore()?.isDeviceNameLocked() == true) {
+                            DiscoveryEngineHolder.currentFriendlyName()?.let { lockedName ->
+                                scope.launch { settingsStore.setDisplayName(lockedName) }
+                            }
+                        }
                         // Bug 3: mirror auto-download settings into the holder so the
                         // auto-accept policy in handleInboundBinary can read them without
                         // a reference to the DataStore.
@@ -284,6 +296,14 @@ class AppEngine @Inject constructor(
                         scope.launch {
                             settingsStore.smallerVideoForMany.collect {
                                 DiscoveryEngineHolder.smallerVideoForMany = it
+                            }
+                        }
+                        // "Calls only through a relay": read by the call ICE resolver at each call start, so a
+                        // change reaches the next call without a restart (a live call keeps its policy,
+                        // ADR-381). Each value also refreshes the cold-process copy a background boot reads.
+                        scope.launch {
+                            settingsStore.callsRelayOnly.collect {
+                                DiscoveryEngineHolder.setRelayOnlyCalls(context, it)
                             }
                         }
                         scope.launch {

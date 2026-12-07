@@ -8,6 +8,9 @@ import com.transfer.flash.core.enterprise.OrgPeer
 import com.transfer.flash.core.enterprise.OrgPeerResolver
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.persistence.db.FlashDatabase
+import com.transfer.flash.core.persistence.db.entity.ConversationEntity
+import com.transfer.flash.core.persistence.db.entity.GroupMemberEntity
+import com.transfer.flash.core.persistence.db.entity.MessageEntity
 import com.transfer.flash.core.persistence.db.entity.OrgDirectoryMemberEntity
 import com.transfer.flash.core.persistence.db.entity.OrgSyncStateEntity
 import com.transfer.flash.core.persistence.db.openEncryptedFlashDatabase
@@ -18,15 +21,23 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 /**
  * Verifier Defect 11 / ORGT-U28:
@@ -214,4 +225,200 @@ class RealFlashChatRepositoryRestartRealDbTest {
         repo2.close()
         db2.close()
     }
+
+    @Test
+    fun `direct text from a notification waits for the message and outbox transaction to commit`(): Unit = runBlocking {
+        assertNotificationTextWaitsForCommit(isGroup = false)
+    }
+
+    @Test
+    fun `group text from a notification waits for the message and outbox transaction to commit`(): Unit = runBlocking {
+        assertNotificationTextWaitsForCommit(isGroup = true)
+    }
+
+    private suspend fun CoroutineScope.assertNotificationTextWaitsForCommit(isGroup: Boolean) {
+        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val writesFinished = CompletableDeferred<Unit>()
+        val allowCommit = CompletableDeferred<Unit>()
+        val repo = notificationTestRepository(db, repoScope) { block ->
+            db.runInWriteTransaction {
+                block()
+                writesFinished.complete(Unit)
+                allowCommit.await()
+            }
+        }
+        val conversationId = if (isGroup) "group-notification" else "peer"
+        val text = "A reply sent from the notification"
+        try {
+            db.conversationDao().upsert(ConversationEntity(conversationId, "Conversation", isGroup))
+            if (isGroup) seedNotificationGroupMembers(db, conversationId)
+
+            val reply = async(start = CoroutineStart.UNDISPATCHED) {
+                repo.sendTextToPersisted(conversationId, text)
+            }
+            withTimeout(10_000) { writesFinished.await() }
+            assertFalse(reply.isCompleted, "The reply completed before the write transaction could commit")
+
+            allowCommit.complete(Unit)
+            assertTrue(withTimeout(10_000) { reply.await() })
+            val queued = db.outboxDao().dueForDelivery(Long.MAX_VALUE, 10).single()
+            val message = assertNotNull(db.messageDao().getByLocalId(queued.localId))
+            assertEquals(text, message.text)
+            assertEquals(conversationId, message.conversationId)
+            if (isGroup) {
+                val delivery = db.groupDeliveryDao().pendingForMessage(message.localId).single()
+                assertEquals("peer", delivery.memberId)
+            }
+        } finally {
+            allowCommit.complete(Unit)
+            repo.close()
+            repoScope.coroutineContext[Job]?.join()
+            db.close()
+        }
+    }
+
+    @Test
+    fun `deleting conversations notifies the host and prevents a stale notification reply`(): Unit = runBlocking {
+        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repo = notificationTestRepository(db, repoScope)
+        val removed = Channel<Set<String>>(Channel.UNLIMITED)
+        repo.onConversationsRemoved = { removed.trySend(it) }
+        try {
+            val ids = setOf("first-peer", "second-peer")
+            ids.forEach { db.conversationDao().upsert(ConversationEntity(it, "Peer", isGroup = false)) }
+            repo.deleteConversations(ids)
+
+            assertEquals(ids, withTimeout(5_000) { removed.receive() })
+            ids.forEach { assertNull(db.conversationDao().get(it)) }
+            assertFalse(repo.sendTextToPersisted(ids.first(), "Reply to a deleted conversation"))
+            assertNull(db.conversationDao().get(ids.first()))
+            assertTrue(db.outboxDao().dueForDelivery(Long.MAX_VALUE, 10).isEmpty())
+        } finally {
+            repo.close()
+            repoScope.coroutineContext[Job]?.join()
+            db.close()
+        }
+    }
+
+    @Test
+    fun `leaving a group notifies the host only after a successful leave`(): Unit = runBlocking {
+        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repo = notificationTestRepository(db, repoScope)
+        val removed = mutableListOf<Set<String>>()
+        repo.onConversationsRemoved = { removed.add(it) }
+        try {
+            assertTrue(repo.leaveGroup("missing-group").isFailure)
+            assertTrue(removed.isEmpty())
+
+            val groupId = "group-notification"
+            db.conversationDao().upsert(ConversationEntity(groupId, "Group", isGroup = true))
+            seedNotificationGroupMembers(db, groupId)
+            assertTrue(repo.leaveGroup(groupId).isSuccess)
+            assertEquals(listOf(setOf(groupId)), removed)
+            assertFalse(assertNotNull(db.groupMemberDao().member(groupId, "self-device")).isActive)
+            assertFalse(repo.sendTextToPersisted(groupId, "Reply after leaving the group"))
+            assertTrue(db.outboxDao().dueForDelivery(Long.MAX_VALUE, 10).isEmpty())
+        } finally {
+            repo.close()
+            repoScope.coroutineContext[Job]?.join()
+            db.close()
+        }
+    }
+
+    @Test
+    fun `a notification reply retried with the same client id is stored once`(): Unit = runBlocking {
+        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repo = notificationTestRepository(db, repoScope)
+        try {
+            db.conversationDao().upsert(ConversationEntity("peer", "Peer", isGroup = false))
+            val clientId = "9f4c1d1e-0000-4000-8000-000000000001"
+
+            assertTrue(repo.sendTextToPersisted("peer", "Only once", clientId))
+            assertTrue(repo.sendTextToPersisted("peer", "Only once", clientId))
+
+            val stored = db.messageDao().historyBefore("peer", Long.MAX_VALUE, "\uFFFF", 10)
+            assertEquals(listOf(clientId), stored.map { it.localId })
+            assertEquals(listOf(clientId), db.outboxDao().dueForDelivery(Long.MAX_VALUE, 10).map { it.localId })
+            // The id of another conversation's message is not "already sent" here.
+            db.conversationDao().upsert(ConversationEntity("other", "Other", isGroup = false))
+            assertFalse(repo.sendTextToPersisted("other", "Only once", clientId))
+        } finally {
+            repo.close()
+            repoScope.coroutineContext[Job]?.join()
+            db.close()
+        }
+    }
+
+    @Test
+    fun `replying from a notification marks the chat read and tells the author`(): Unit = runBlocking {
+        val db = openEncryptedFlashDatabase(dbFile, encryptionKey)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val receipts = Channel<MessageWireFrame.ReadReceipt>(Channel.UNLIMITED)
+        val repo = notificationTestRepository(db, repoScope, sink = MessageTransportSink { _, frame ->
+            if (frame is MessageWireFrame.ReadReceipt) receipts.trySend(frame)
+            true
+        })
+        try {
+            db.conversationDao().upsert(ConversationEntity("peer", "Peer", isGroup = false))
+            db.messageDao().insert(
+                MessageEntity(
+                    localId = "inbound-1",
+                    conversationId = "peer",
+                    senderId = "peer",
+                    senderName = "Peer",
+                    text = "Question",
+                    sentAt = 1_000L,
+                    status = "DELIVERED",
+                ),
+            )
+            assertTrue(repo.sendTextToPersisted("peer", "Answer", "9f4c1d1e-0000-4000-8000-000000000002"))
+
+            repo.markConversationReadFromNotification("peer")
+
+            val receipt = withTimeout(5_000) { receipts.receive() }
+            assertEquals("inbound-1", receipt.upToMessageId)
+            assertEquals("self-device", receipt.memberId)
+            assertEquals(
+                "9f4c1d1e-0000-4000-8000-000000000002",
+                assertNotNull(db.conversationDao().get("peer")).lastReadCursor,
+            )
+        } finally {
+            repo.close()
+            repoScope.coroutineContext[Job]?.join()
+            db.close()
+        }
+    }
+
+    private suspend fun seedNotificationGroupMembers(db: FlashDatabase, groupId: String) {
+        for (id in listOf("self-device", "peer")) {
+            db.groupMemberDao().upsert(GroupMemberEntity(groupId, id, id, joinedAt = 1, membershipVersion = 1, operationId = id))
+        }
+    }
+
+    private fun notificationTestRepository(
+        db: FlashDatabase,
+        scope: CoroutineScope,
+        sink: MessageTransportSink? = null,
+        transaction: suspend (block: suspend () -> Unit) -> Unit = { db.runInWriteTransaction(it) },
+    ): RealFlashChatRepository = RealFlashChatRepository(
+        localDeviceId = "self-device",
+        localDisplayName = "Self",
+        messageDao = db.messageDao(),
+        conversationDao = db.conversationDao(),
+        outboxDao = db.outboxDao(),
+        receiptDao = db.receiptDao(),
+        draftDao = db.draftDao(),
+        recentSearchDao = db.recentSearchDao(),
+        reactionDao = db.reactionDao(),
+        groupMemberDao = db.groupMemberDao(),
+        groupDeliveryDao = db.groupDeliveryDao(),
+        isTrustedPeer = { true },
+        scope = scope,
+        runInTransaction = transaction,
+        transportSink = sink,
+    )
 }

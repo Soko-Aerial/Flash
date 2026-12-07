@@ -12,7 +12,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -299,3 +303,48 @@ internal fun HubMark(initials: String, seed: String, size: Dp, modifier: Modifie
         )
     }
 }
+
+/**
+ * Hub v3 press response: a 6 % ink wash inside a 12 dp radius, visible only while pressed, focused or hovered. Rows do not shrink
+ * (the v2 press scale is gone, `docs/ui/hub-v3-redesign.md` "Animation"). Focus keeps a visible wash for keyboard users.
+ */
+@Composable
+internal fun Modifier.hubInkClickable(
+    enabled: Boolean = true,
+    role: Role = Role.Button,
+    /** A long press (the announcement menu); null keeps a plain click. */
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val hovered by source.collectIsHoveredAsState()
+    val motion = FlashTheme.motion
+    val target = when {
+        pressed || focused -> 1f
+        hovered -> 0.6f
+        else -> 0f
+    }
+    val wash by animateFloatAsState(
+        target,
+        tween(if (target > 0f) motion.pressMillis else motion.releaseMillis),
+        label = "hubInk",
+    )
+    val ink = FlashTheme.colors.textPrimary
+    return this
+        .clip(HubShapes.control)
+        .drawBehind { if (wash > 0f) drawRect(ink.copy(alpha = 0.06f * wash)) }
+        .then(
+            if (onLongClick != null) {
+                Modifier.combinedClickable(
+                    interactionSource = source, indication = null, enabled = enabled, role = role, onLongClick = onLongClick, onClick = onClick,
+                )
+            } else {
+                Modifier.clickable(interactionSource = source, indication = null, enabled = enabled, role = role, onClick = onClick)
+            },
+        )
+}
+
+/** A solid vertical rule filling the element: the start-edge mark of the attention note. */
+internal fun Modifier.hubStartRule(color: Color): Modifier = drawBehind { drawRect(color) }

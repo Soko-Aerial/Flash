@@ -305,6 +305,24 @@ public data class FlashMessageUi(
      * delivered, or the refusal sentence). Null for every message that did not go by radio.
      */
     val radioNote: com.transfer.flash.core.messaging.radio.RadioDeliveryNote? = null,
+    /**
+     * Task 7d (part two): the message's send time in epoch milliseconds, so the chat list can fold
+     * consecutive same-sender photos into one album bubble (see `FlashAlbumMath`). `0L` means
+     * "unknown" — any producer that does not set it — and such a row is never album-eligible, so a
+     * caller that fills only the display fields keeps today's one-row-per-message rendering.
+     *
+     * Additive and local: it is projected from `MessageEntity.sentAt` and is not part of the wire
+     * protocol or a Room column of its own.
+     */
+    val sentAtMs: Long = 0L,
+    /**
+     * Task 7d (part two, F7): the sender's device id, when known. `""` means "unknown" (a producer
+     * that only fills the display fields). Album folding compares it when both sides are non-blank,
+     * so two people who happen to share a display name never merge into one mosaic.
+     *
+     * Additive and local: projected from `MessageEntity.senderId`; not on the wire.
+     */
+    val senderId: String = "",
 )
 
 @Immutable
@@ -656,6 +674,12 @@ public enum class FlashHubNoticeKind {
 
     /** The hub's directory contradicts the key saved when this device paired with the colleague directly (ADR-164b). */
     IDENTITY_MISMATCH,
+
+    /** The colleague is not visible in the organisation directory (e.g. hidden or closed department, D6/D7). */
+    PEER_NOT_VISIBLE,
+
+    /** Some members of a hub-linked group cannot be reached through the Hub while others still receive (ERROR-1096). */
+    GROUP_PARTIAL_NOT_VISIBLE,
 }
 
 /**
@@ -671,6 +695,8 @@ public data class FlashHubNoticeUi(
     val oldCode: String? = null,
     /** Full fingerprint of the key displayed as [newCode], for exact confirmation. */
     val pendingFingerprint: String? = null,
+    /** Number of group members that cannot be reached through the Hub (only for [FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE]). */
+    val notVisibleCount: Int = 0,
 )
 
 /**

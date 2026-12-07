@@ -4,6 +4,7 @@ package com.transfer.flash.core.messaging.hub
 
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.logging.FlashLog
+import com.transfer.flash.core.common.logging.FlashProbe
 import com.transfer.flash.core.common.time.FlashTimeSource
 import com.transfer.flash.core.common.time.SystemTimeSource
 import com.transfer.flash.core.messaging.protocol.ChatTextFrameCodec
@@ -15,6 +16,7 @@ import com.transfer.flash.core.messaging.protocol.HubFileFrameCodec
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.enterprise.HubPeerStanding
 import com.transfer.flash.core.hubprotocol.HubContract
+import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import com.transfer.flash.core.security.enterprise.GroupRelaySealing
 import com.transfer.flash.core.security.enterprise.HubSealing
 import com.transfer.flash.core.security.enterprise.HubSealingPin
@@ -66,6 +68,9 @@ public enum class HubSealingStatus {
     /** The colleague has not published a usable sealing key (an older app, or the directory is not reachable). */
     NOT_PUBLISHED,
 
+    /** The colleague is not visible in the directory (for example, in a hidden or closed department, D6/D7, ERROR-1096). */
+    NOT_VISIBLE,
+
     /**
      * The directory serves a DIFFERENT key than the one remembered for this colleague, and the user has not confirmed
      * it. Nothing may be sent to them through the hub, sealed or readable, until the user decides.
@@ -92,6 +97,13 @@ public interface HubSealingPort {
     public suspend fun statusFor(recipientDeviceId: String): HubSealingStatus =
         if (canSealFor(recipientDeviceId)) HubSealingStatus.AVAILABLE else HubSealingStatus.NOT_PUBLISHED
 
+    /**
+     * Group-aware sealing key status for [recipientDeviceId] in hub-linked group [groupId] (Q2b, ERROR-1096).
+     * Hidden-department members who share a hub-linked group resolve via the group-aware directory route rather than 1:1 lookup.
+     */
+    public suspend fun groupMemberStatusFor(groupId: String, recipientDeviceId: String): HubSealingStatus =
+        statusFor(recipientDeviceId)
+
     /** The user chose to continue with the new key of [recipientDeviceId]. False when nothing was waiting. */
     public suspend fun confirmKeyChange(recipientDeviceId: String, expectedFingerprint: String): Boolean = false
 
@@ -106,6 +118,16 @@ public interface HubSealingPort {
     /** The sealed payload (relay type [HubSealing.ENVELOPE_TYPE]), or null when it cannot be sealed. */
     public suspend fun seal(recipientDeviceId: String, msgId: String, sentAt: Long, innerType: String, body: String): String?
 
+    /** Group-aware pairwise seal for [recipientDeviceId] in hub-linked group [groupId] (e.g. `GROUP_KEY_DIST_V1`). */
+    public suspend fun sealForGroupMember(
+        groupId: String,
+        recipientDeviceId: String,
+        msgId: String,
+        sentAt: Long,
+        innerType: String,
+        body: String,
+    ): String? = seal(recipientDeviceId, msgId, sentAt, innerType, body)
+
     /** The opened content, or null when anything about the envelope does not verify. */
     public suspend fun open(senderDeviceId: String, msgId: String, sentAt: Long, payload: String): com.transfer.flash.core.security.enterprise.UnsealedPayload?
 
@@ -118,6 +140,13 @@ public interface HubSealingPort {
 
     /** Verified X.509 SPKI identity public key of [deviceId], or null when unavailable or mismatched with a pairing pin. */
     public suspend fun identityPublicKeyEncoded(deviceId: String): ByteArray? = null
+
+    /** Group-aware identity key lookup for [deviceId] in hub-linked group [groupId] (Q2b, ERROR-1096). */
+    public suspend fun groupMemberIdentityPublicKeyEncoded(groupId: String, deviceId: String): ByteArray? =
+        identityPublicKeyEncoded(deviceId)
+
+    /** Registers a listener invoked once whenever a sealing-key rotation is auto-accepted (D3). */
+    public fun setAutoRotationListener(listener: (suspend (HubKeyRotationEvent) -> Unit)?) {}
 }
 
 /** What happened to one hub delivery, for tests and counters. */
@@ -150,6 +179,9 @@ public enum class HubWaitReason {
 
     /** The hub's directory contradicts the key saved when this device paired with the colleague directly (ADR-164b). */
     IDENTITY_MISMATCH,
+
+    /** The colleague is not visible in the directory (e.g. hidden or closed department, D6/D7). */
+    NOT_VISIBLE,
 }
 
 /** A sentence the UI shows under a message the hub is carrying. [failed] means it will not arrive through the hub. */
@@ -200,6 +232,9 @@ public object HubDeliveryText {
 
     public const val SEALING_UNAVAILABLE: String =
         "Waiting for a direct connection: sending through your organisation's server is switched off in Settings."
+
+    public const val NOT_VISIBLE: String =
+        "This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments."
 }
 
 /**
@@ -228,6 +263,7 @@ public class HubChatBridge(
         standing(deviceId) == HubPeerStanding.MEMBER || isPaired(deviceId)
     },
     private val groupE2eeMode: () -> String = { GROUP_E2EE_MODE_REQUIRED },
+    private val refreshPeer: (suspend (String) -> Unit)? = null,
 ) {
     private val seenLock = Mutex()
     // Keyed by (sender, id): ids are chosen by the sender, so two senders may use the same one (ERROR-396, REV-08 on the hub side).
@@ -239,6 +275,7 @@ public class HubChatBridge(
     public val notes: StateFlow<Map<String, HubDeliveryNote>> = _notes.asStateFlow()
 
     private val accepted = LinkedHashSet<String>()
+    private val retriedUnknownRecipientIds = LinkedHashSet<String>()
     private val acceptedLock = Mutex()
 
     private val _droppedPlain = MutableStateFlow(0)
@@ -266,6 +303,18 @@ public class HubChatBridge(
     /** Per colleague: why content for them is held back from the hub right now. Updated by [canCarry]. */
     public val waiting: StateFlow<Map<String, HubWaitReason>> = _waiting.asStateFlow()
 
+    // Last 1:1 carry refusal reason emitted per peer, so retry loops do not repeat identical hub.carry probes.
+    private val lastCarryRefusalReason = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    private data class PeerWaitState(
+        val reason: String,
+        val sinceMs: Long,
+        val refreshed: Boolean = false,
+    )
+
+    private val waitStateLock = Mutex()
+    private var peerWaitStates: Map<String, PeerWaitState> = emptyMap()
+
     private val _groupE2eeStates = MutableStateFlow<Map<String, GroupE2eeGroupState>>(emptyMap())
     /** Per groupId: live E2EE status and compatibility/blocking state for UI and fail-closed controls (HR10). */
     public val groupE2eeStates: StateFlow<Map<String, GroupE2eeGroupState>> = _groupE2eeStates.asStateFlow()
@@ -283,6 +332,7 @@ public class HubChatBridge(
     private fun waitReasonForStatus(status: HubSealingStatus): HubWaitReason = when (status) {
         HubSealingStatus.KEY_CHANGED -> HubWaitReason.KEY_CHANGED
         HubSealingStatus.IDENTITY_MISMATCH -> HubWaitReason.IDENTITY_MISMATCH
+        HubSealingStatus.NOT_VISIBLE -> HubWaitReason.NOT_VISIBLE
         HubSealingStatus.NOT_PUBLISHED, HubSealingStatus.AVAILABLE ->
             if (sealing != null) HubWaitReason.NEEDS_UPDATE else HubWaitReason.SWITCHED_OFF
     }
@@ -295,10 +345,109 @@ public class HubChatBridge(
         }
     }
 
+    private fun recordCarryRefusal(recipientDeviceId: String, reason: String) {
+        var shouldEmit = false
+        lastCarryRefusalReason.update { current ->
+            if (current[recipientDeviceId] == reason) {
+                shouldEmit = false
+                current
+            } else {
+                shouldEmit = true
+                current + (recipientDeviceId to reason)
+            }
+        }
+        if (shouldEmit) {
+            FlashProbe.emit(
+                "hub.carry",
+                "peer" to FlashProbe.short(recipientDeviceId),
+                "result" to "refused",
+                "reason" to reason,
+            )
+        }
+    }
+
+    private fun clearCarryRefusal(recipientDeviceId: String) {
+        lastCarryRefusalReason.update { current ->
+            if (recipientDeviceId in current) current - recipientDeviceId else current
+        }
+    }
+
+    private suspend fun carrySignalRefusalReason(recipientDeviceId: String): String? {
+        if (!port.usable) return NOT_USABLE_REASON
+        return when (standing(recipientDeviceId)) {
+            HubPeerStanding.MEMBER -> null
+            HubPeerStanding.UNKNOWN -> {
+                setWaiting(recipientDeviceId, HubWaitReason.NOT_VISIBLE)
+                "STANDING_UNKNOWN"
+            }
+            HubPeerStanding.UNAVAILABLE -> "STANDING_UNAVAILABLE"
+        }
+    }
+
+    private suspend fun noteWaitAndCheckStale(
+        recipientDeviceId: String,
+        reason: String,
+        queuedForMs: Long = 0L,
+    ): Boolean {
+        val now = timeSource.nowMs()
+        if (reason == NOT_USABLE_REASON) {
+            waitStateLock.withLock {
+                val prev = peerWaitStates[recipientDeviceId]
+                if (prev == null || prev.reason != reason || now < prev.sinceMs) {
+                    peerWaitStates = peerWaitStates + (recipientDeviceId to PeerWaitState(reason, now, refreshed = false))
+                }
+            }
+            return false
+        }
+        return waitStateLock.withLock {
+            val prev = peerWaitStates[recipientDeviceId]
+            if (prev == null || prev.reason != reason || now < prev.sinceMs) {
+                val refreshNow = queuedForMs > STALE_WAIT_REFRESH_MS
+                peerWaitStates = peerWaitStates + (recipientDeviceId to PeerWaitState(reason, now, refreshed = refreshNow))
+                refreshNow
+            } else if (!prev.refreshed && (now - prev.sinceMs > STALE_WAIT_REFRESH_MS || queuedForMs > STALE_WAIT_REFRESH_MS)) {
+                peerWaitStates = peerWaitStates + (recipientDeviceId to prev.copy(refreshed = true))
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private suspend fun clearStaleWait(recipientDeviceId: String) {
+        waitStateLock.withLock {
+            if (recipientDeviceId in peerWaitStates) {
+                peerWaitStates = peerWaitStates - recipientDeviceId
+            }
+        }
+    }
+
+    /**
+     * D2(e): triggers one targeted peer refresh when a queued 1:1 send to [recipientDeviceId] has waited longer than
+     * [STALE_WAIT_REFRESH_MS] (2 minutes) with an unchanged refusal reason (for example after process restart where
+     * [queuedForMs] exceeds 2 minutes before the first local [canCarry] tick). Respects D1's per-id interval.
+     */
+    public suspend fun refreshIfWaitStale(recipientDeviceId: String, queuedForMs: Long): Boolean {
+        if (queuedForMs <= STALE_WAIT_REFRESH_MS || !port.usable || refreshPeer == null) return false
+        val shouldRefresh = waitStateLock.withLock {
+            val prev = peerWaitStates[recipientDeviceId] ?: return@withLock false
+            if (prev.reason == NOT_USABLE_REASON || prev.refreshed) return@withLock false
+            peerWaitStates = peerWaitStates + (recipientDeviceId to prev.copy(refreshed = true))
+            true
+        }
+        if (!shouldRefresh) return false
+        refreshPeer.invoke(recipientDeviceId)
+        return true
+    }
+
     /** The user confirmed the new key of [recipientDeviceId]. True when a change was waiting; the hold is lifted at once. */
     public suspend fun confirmKeyChange(recipientDeviceId: String, expectedFingerprint: String): Boolean {
         val confirmed = sealing?.confirmKeyChange(recipientDeviceId, expectedFingerprint) == true
-        if (confirmed) setWaiting(recipientDeviceId, null)
+        if (confirmed) {
+            setWaiting(recipientDeviceId, null)
+            clearCarryRefusal(recipientDeviceId)
+            clearStaleWait(recipientDeviceId)
+        }
         return confirmed
     }
 
@@ -307,51 +456,100 @@ public class HubChatBridge(
     /** True once the hub has taken [messageId] (delivered or held): the sender then waits instead of resending quickly. */
     public suspend fun isHubAccepted(messageId: String): Boolean = acceptedLock.withLock { messageId in accepted }
 
-    /**
-     * True when the hub may carry content to [recipientDeviceId] right now: the relay is usable, the directory says the
-     * recipient is an organisation member (a hub send to anyone else could only fail), AND the content can be sealed
-     * for them or the user has opted in to readable content. A colleague whose sealing key CHANGED is held back even
-     * with the opt-in on (a changed key is not a reason to downgrade to readable text). [group] frames are never sealed
-     * (the group design is open, ADR-123), so for them only the opt-in counts. The reason a message is held is kept in
-     * [waiting] so the chat can say so.
-     */
-    public suspend fun canCarry(recipientDeviceId: String, group: Boolean = false): Boolean {
-        if (!canSignal(recipientDeviceId)) return false
-        if (group && groupE2eeMode() == GROUP_E2EE_MODE_HUB_INSPECTABLE) {
-            setWaiting(recipientDeviceId, null)
-            return true
-        }
-        val legacyGroupPlain = group && groupE2ee == null
-        val status = if (legacyGroupPlain || sealing == null) HubSealingStatus.NOT_PUBLISHED else sealing.statusFor(recipientDeviceId)
+    private suspend fun evaluateDirectCarry(recipientDeviceId: String): Pair<Boolean, String?> {
+        val signalRefusal = carrySignalRefusalReason(recipientDeviceId)
+        if (signalRefusal != null) return false to signalRefusal
+        val status = if (sealing == null) HubSealingStatus.NOT_PUBLISHED else sealing.statusFor(recipientDeviceId)
         return when {
             status == HubSealingStatus.KEY_CHANGED -> {
                 setWaiting(recipientDeviceId, HubWaitReason.KEY_CHANGED)
-                false
+                false to HubWaitReason.KEY_CHANGED.name
             }
             status == HubSealingStatus.IDENTITY_MISMATCH -> {
                 setWaiting(recipientDeviceId, HubWaitReason.IDENTITY_MISMATCH)
-                false
+                false to HubWaitReason.IDENTITY_MISMATCH.name
+            }
+            status == HubSealingStatus.NOT_VISIBLE -> {
+                setWaiting(recipientDeviceId, HubWaitReason.NOT_VISIBLE)
+                false to HubWaitReason.NOT_VISIBLE.name
             }
             status == HubSealingStatus.AVAILABLE -> {
                 setWaiting(recipientDeviceId, null)
-                true
+                true to null
             }
-            (!group || legacyGroupPlain) && contentViaHub() -> {
+            contentViaHub() -> {
                 setWaiting(recipientDeviceId, null)
-                true
+                true to null
             }
             else -> {
-                if (!legacyGroupPlain) {
-                    setWaiting(recipientDeviceId, if (sealing != null) HubWaitReason.NEEDS_UPDATE else HubWaitReason.SWITCHED_OFF)
-                }
-                false
+                val waitReason = if (sealing != null) HubWaitReason.NEEDS_UPDATE else HubWaitReason.SWITCHED_OFF
+                setWaiting(recipientDeviceId, waitReason)
+                false to waitReason.name
             }
         }
     }
 
+    /**
+     * True when the hub may carry content to [recipientDeviceId] right now: the relay is usable, the directory says the
+     * recipient is an organisation member (a hub send to anyone else could only fail), AND the content can be sealed
+     * for them or the user has opted in to readable content. A colleague whose sealing key CHANGED is held back even
+     * with the opt-in on (a changed key is not a reason to downgrade to readable text). When [group] is true and
+     * [groupId] names a hub-linked group whose active roster includes [recipientDeviceId], Q2b exempts group traffic
+     * from hidden-department blocks and never mutates 1:1 [waiting] state.
+     */
+    public suspend fun canCarry(recipientDeviceId: String, group: Boolean = false, groupId: String? = null): Boolean {
+        if (!group) {
+            val (initialAllowed, initialReason) = evaluateDirectCarry(recipientDeviceId)
+            if (initialAllowed) {
+                clearCarryRefusal(recipientDeviceId)
+                clearStaleWait(recipientDeviceId)
+                return true
+            }
+            val reason = initialReason!!
+            if (refreshPeer != null && noteWaitAndCheckStale(recipientDeviceId, reason)) {
+                refreshPeer.invoke(recipientDeviceId)
+                val (retriedAllowed, retriedReason) = evaluateDirectCarry(recipientDeviceId)
+                if (retriedAllowed) {
+                    clearCarryRefusal(recipientDeviceId)
+                    clearStaleWait(recipientDeviceId)
+                    return true
+                }
+                val finalReason = retriedReason!!
+                if (finalReason != reason) {
+                    noteWaitAndCheckStale(recipientDeviceId, finalReason)
+                }
+                recordCarryRefusal(recipientDeviceId, finalReason)
+                return false
+            }
+            recordCarryRefusal(recipientDeviceId, reason)
+            return false
+        }
+        if (!port.usable) return false
+        val groupExempt = groupId != null && groupLinked(groupId) && groupMemberAllowed(groupId, recipientDeviceId)
+        if (!groupExempt && standing(recipientDeviceId) != HubPeerStanding.MEMBER) return false
+        if (groupE2eeMode() == GROUP_E2EE_MODE_HUB_INSPECTABLE) return true
+        val legacyGroupPlain = groupE2ee == null
+        if (legacyGroupPlain) return contentViaHub()
+        val status = when {
+            sealing == null -> HubSealingStatus.NOT_PUBLISHED
+            groupId != null -> sealing.groupMemberStatusFor(groupId, recipientDeviceId)
+            else -> sealing.statusFor(recipientDeviceId)
+        }
+        return status == HubSealingStatus.AVAILABLE
+    }
+
     /** True when metadata-only signals (typing) may go to [recipientDeviceId] through the hub. */
-    public suspend fun canSignal(recipientDeviceId: String): Boolean =
-        port.usable && standing(recipientDeviceId) == HubPeerStanding.MEMBER
+    public suspend fun canSignal(recipientDeviceId: String): Boolean {
+        if (!port.usable) return false
+        return when (standing(recipientDeviceId)) {
+            HubPeerStanding.MEMBER -> true
+            HubPeerStanding.UNKNOWN -> {
+                setWaiting(recipientDeviceId, HubWaitReason.NOT_VISIBLE)
+                false
+            }
+            HubPeerStanding.UNAVAILABLE -> false
+        }
+    }
 
     /** True when the hub holds [messageId] already, or could hold it for [recipientDeviceId]: the sender may keep waiting. */
     public suspend fun wouldHold(messageId: String, recipientDeviceId: String, group: Boolean = false): Boolean {
@@ -438,22 +636,17 @@ public class HubChatBridge(
         )) {
             is GroupSealResult.Blocked -> {
                 _groupE2eeStates.update { it + (frame.groupId to result.state) }
-                sealing?.let { setWaiting(to, waitReasonForStatus(it.statusFor(to))) }
                 FlashLog.i("HUB", "group E2EE send blocked (fail-closed) group=${frame.groupId} reason=${result.reason}")
                 false
             }
             is GroupSealResult.Ready -> {
-                val state = GroupE2eeGroupState(
-                    status = GroupE2eeCompatStatus.ENCRYPTED,
-                    currentEpoch = result.epochKey.epoch,
-                    activeMembers = activeMembers,
-                )
-                _groupE2eeStates.update { it + (frame.groupId to state) }
+                _groupE2eeStates.update { it + (frame.groupId to result.state) }
                 val keyDist = result.keyDistForRecipient
                 if (keyDist != null) {
                     val sealPort = sealing ?: return false
                     val keyDistId = "gk-${frame.groupId}-${result.epochKey.epoch}-${result.epochKey.keyId.take(10)}-$to"
-                    val sealedKeyDist = sealPort.seal(
+                    val sealedKeyDist = sealPort.sealForGroupMember(
+                        groupId = frame.groupId,
                         recipientDeviceId = to,
                         msgId = keyDistId,
                         sentAt = stamp,
@@ -500,6 +693,11 @@ public class HubChatBridge(
             setWaiting(to, HubWaitReason.IDENTITY_MISMATCH)
             return false
         }
+        if (status == HubSealingStatus.NOT_VISIBLE) {
+            FlashLog.i("HUB", "peer not visible in directory, not sending id=${id.take(8)}")
+            setWaiting(to, HubWaitReason.NOT_VISIBLE)
+            return false
+        }
         if (status == HubSealingStatus.AVAILABLE) {
             // F65 of the 2026-10-22 review: the directory key verified its binding signature but could not produce an
             // envelope (unusable SPKI bytes, or signing failed). That is "cannot seal now", NOT "the peer has no
@@ -528,13 +726,24 @@ public class HubChatBridge(
 
     /** Records a hub verdict and returns the note to show. DELIVERED and HELD mark the message as accepted. */
     public suspend fun onAck(event: HubAckEvent, recipientName: String?): HubDeliveryNote {
+        var note = HubDeliveryText.note(event.kind, recipientName)
         if (event.kind == HubAckKind.DELIVERED || event.kind == HubAckKind.HELD) {
             acceptedLock.withLock {
                 accepted += event.id
                 while (accepted.size > MAX_TRACKED) accepted.remove(accepted.first())
             }
+        } else if (event.kind == HubAckKind.REFUSED &&
+            event.to.isNotBlank() &&
+            event.reason == HubErrorCodes.ERR_UNKNOWN_RECIPIENT
+        ) {
+            refreshPeer?.invoke(event.to)
+            if (standing(event.to) == HubPeerStanding.UNKNOWN) {
+                setWaiting(event.to, HubWaitReason.NOT_VISIBLE)
+                note = HubDeliveryNote(failed = true, text = HubDeliveryText.NOT_VISIBLE)
+            } else {
+                setWaiting(event.to, null)
+            }
         }
-        val note = HubDeliveryText.note(event.kind, recipientName)
         _notes.update { current ->
             val next = LinkedHashMap(current)
             next.remove(event.id)
@@ -543,6 +752,37 @@ public class HubChatBridge(
             next
         }
         return note
+    }
+
+    /**
+     * Handles [event] via [onAck] and returns true at most once per message id when an `ERR_UNKNOWN_RECIPIENT` refusal
+     * triggered a targeted refresh that found the peer visible again (for example, department external contact opened).
+     */
+    internal suspend fun onAckAndCheckRetry(event: HubAckEvent, recipientName: String?): Boolean {
+        onAck(event, recipientName)
+        if (event.kind != HubAckKind.REFUSED ||
+            event.to.isBlank() ||
+            event.reason != HubErrorCodes.ERR_UNKNOWN_RECIPIENT
+        ) {
+            return false
+        }
+        if (standing(event.to) != HubPeerStanding.MEMBER) return false
+        val firstRetry = acceptedLock.withLock {
+            if (event.id in retriedUnknownRecipientIds) {
+                false
+            } else {
+                retriedUnknownRecipientIds += event.id
+                while (retriedUnknownRecipientIds.size > MAX_TRACKED) {
+                    retriedUnknownRecipientIds.remove(retriedUnknownRecipientIds.first())
+                }
+                true
+            }
+        }
+        if (firstRetry) {
+            clearCarryRefusal(event.to)
+            clearStaleWait(event.to)
+        }
+        return firstRetry
     }
 
     // ----- inbound -----
@@ -576,12 +816,37 @@ public class HubChatBridge(
     private suspend fun process(d: HubInbound, sink: HubInboundSink): HubInboundOutcome {
         if (d.from.isBlank() || d.from == localDeviceId) return reject(d, "bad sender")
 
-        // 1. Sender trust (CLI-14): a paired device, or a member the hub's own directory vouches for.
-        if (!isPaired(d.from)) {
+        // Q2b: hub-linked groups exempt active group mates from hidden-department blocking.
+        val exemptGroupId: String? = when (d.type) {
+            GroupRelaySealing.ENVELOPE_TYPE -> GroupRelaySealing.peekMetadata(d.payload)?.groupId
+            GROUP_FRAME, LEGACY_GROUP -> d.group ?: GroupFrameCodec.decode(d.payload)?.groupId
+            else -> null
+        }
+        val isGroupMateExempt = exemptGroupId != null &&
+            groupLinked(exemptGroupId) &&
+            groupMemberAllowed(exemptGroupId, d.from)
+        val isPotentialGroupKeyDist = !isGroupMateExempt &&
+            d.type == HubSealing.ENVELOPE_TYPE &&
+            d.id.startsWith("gk-")
+        var requireGroupKeyDistOnly = false
+
+        // 1. Sender trust (CLI-14): a paired device, a member the hub's own directory vouches for, or an active mate of a hub-linked group.
+        if (!isPaired(d.from) && !isGroupMateExempt) {
             when (standing(d.from)) {
                 HubPeerStanding.MEMBER -> Unit
                 HubPeerStanding.UNAVAILABLE -> return HubInboundOutcome.RETRY_LATER
-                HubPeerStanding.UNKNOWN -> return reject(d, "sender is neither paired nor in the organisation directory")
+                HubPeerStanding.UNKNOWN -> {
+                    if (isPotentialGroupKeyDist) {
+                        requireGroupKeyDistOnly = true
+                    } else {
+                        FlashProbe.emit(
+                            "hub.inbound.rejected",
+                            "peer" to FlashProbe.short(d.from),
+                            "reason" to "unknown_sender",
+                        )
+                        return reject(d, "sender is neither paired nor in the organisation directory")
+                    }
+                }
             }
         }
 
@@ -607,12 +872,31 @@ public class HubChatBridge(
                 sealed = true
                 val opened = sealing?.open(d.from, d.id, d.sentAt, d.payload)
                 if (opened == null) {
+                    if (requireGroupKeyDistOnly) {
+                        FlashProbe.emit(
+                            "hub.inbound.rejected",
+                            "peer" to FlashProbe.short(d.from),
+                            "reason" to "unknown_sender",
+                        )
+                        return reject(d, "sender is neither paired nor in the organisation directory")
+                    }
+                    // D2(b): open failed (missing or stale sender identity/sealing state); trigger one targeted
+                    // refresh (rate-limited by D1's per-id interval) before deciding whether to retry or reject.
+                    refreshPeer?.invoke(d.from)
                     // A sender the directory cannot be asked about right now is not a forgery: keep it for the next delivery.
                     if (sealing != null && (standing(d.from) == HubPeerStanding.UNAVAILABLE || sealing.openFailureMayClear(d.from))) {
                         return HubInboundOutcome.RETRY_LATER
                     }
                     _droppedUnverified.update { it + 1 }
                     return reject(d, "sealed message did not verify")
+                }
+                if (requireGroupKeyDistOnly && opened.innerType != GroupRelaySealing.KEY_DIST_INNER_TYPE) {
+                    FlashProbe.emit(
+                        "hub.inbound.rejected",
+                        "peer" to FlashProbe.short(d.from),
+                        "reason" to "unknown_sender",
+                    )
+                    return reject(d, "sender is neither paired nor in the organisation directory")
                 }
                 innerType = opened.innerType
                 body = opened.body
@@ -801,6 +1085,11 @@ public class HubChatBridge(
 
         public const val GROUP_E2EE_MODE_REQUIRED: String = "E2EE_REQUIRED"
         public const val GROUP_E2EE_MODE_HUB_INSPECTABLE: String = "HUB_INSPECTABLE"
+
+        /** D2(e): minimum unchanged wait duration before triggering one targeted peer refresh on retry. */
+        public const val STALE_WAIT_REFRESH_MS: Long = 2L * 60L * 1000L
+
+        private const val NOT_USABLE_REASON: String = "NOT_USABLE"
     }
 }
 

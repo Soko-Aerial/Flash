@@ -2,6 +2,8 @@ package com.transfer.flash.ui.chat
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,7 +31,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +79,7 @@ import com.transfer.flash.core.messaging.model.FlashGroupHistoryUi
 import com.transfer.flash.core.messaging.model.FlashGroupMemberUi
 import com.transfer.flash.core.messaging.model.FlashGroupSyncUi
 import com.transfer.flash.core.messaging.model.FlashHubNoticeUi
+import com.transfer.flash.core.messaging.model.FlashFileAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashImageAttachmentUi
 import com.transfer.flash.core.messaging.model.FlashMemberRole
 import com.transfer.flash.core.messaging.model.FlashMessageInfoUi
@@ -75,6 +92,7 @@ import com.transfer.flash.core.messaging.model.FlashSelfMembership
 import com.transfer.flash.core.messaging.util.sampleFlashConversationState
 import com.transfer.flash.ui.shims.FlashBackHandler
 import com.transfer.flash.ui.shims.FlashPermission
+import com.transfer.flash.ui.shims.FlashProgressiveMedia
 import com.transfer.flash.ui.shims.rememberFlashCameraCaptureLauncher
 import com.transfer.flash.ui.shims.rememberFlashClipboard
 import com.transfer.flash.ui.shims.rememberFlashFilePickerLauncher
@@ -82,9 +100,11 @@ import com.transfer.flash.ui.shims.rememberFlashPermissionRequester
 import com.transfer.flash.ui.shims.rememberFlashVoiceRecorder
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
 private class FlashConversationDraftState(initialText: String = "") {
@@ -175,6 +195,11 @@ fun FlashConversationScreen(
      * no-op keeps previews inert.
      */
     onShareImage: (uri: String?, mimeType: String) -> Unit = { _, _ -> },
+    /**
+     * Copies a received file of any type (a document, an APK) to the device's Downloads. Null hides
+     * the menu item: a host whose received files are already in a folder the user can open passes null.
+     */
+    onSaveFile: ((localPath: String, mimeType: String, fileName: String) -> Unit)? = null,
     /**
      * B9: send a captured voice note. [localPath] is a `file://` URI to the recorded audio; the
      * host (:app) routes it through the transfer pipeline + writes a chat row (wired in MainActivity).
@@ -358,6 +383,16 @@ fun FlashConversationScreen(
     onSetChatWallpaper: ((FlashChatWallpaper) -> Unit)? = null,
     onSetChatWallpaperCustom: ((String) -> Unit)? = null,
     /**
+     * Task 7b: the optional per-conversation accent seed. The host reads it from the stored
+     * `conversationId=#RRGGBB` map ([FlashChatAccentCodec]) and passes the decoded colour here; this
+     * screen clamps it for the active theme ([FlashConversationAccentMath]) and tints the header
+     * title, the group sender names and the incoming quoted-reply bar/sender only. Null (the
+     * default) keeps today's rendering.
+     */
+    conversationAccent: Color? = null,
+    /** Task 7b: the appearance sheet's conversation-colour chips. Null hides that section. */
+    onConversationAccentChanged: ((Color?) -> Unit)? = null,
+    /**
      * UI-024 upgrade: a message to open at, set when a global search result (or a file hit) is
      * tapped. The screen scrolls to it and pulses its bubble once; null renders the thread at the
      * newest position as before.
@@ -371,8 +406,31 @@ fun FlashConversationScreen(
     localDeviceId: String? = null,
     /** OPT-O04-01 / P1-1: loads the next older page of local history near the top edge. */
     onLoadMoreHistory: (() -> Unit)? = null,
+    /**
+     * Task 4: a chunk-aware source for a video attachment whose file is still being received, keyed
+     * by the attachment's local path. A null answer (the default, and every non-Android host) keeps
+     * the existing behaviour: the card's tap asks for a finished file and cannot play a partial one.
+     */
+    progressiveFor: (String) -> FlashProgressiveMedia? = { null },
+    /**
+     * Task 4 (rotation-safe form): the same source keyed by the attachment/transfer id. A viewer
+     * restored from saved state after a rotation still holds the partial path the file had while it
+     * was arriving, while the transfer row already points at the published final file. The host
+     * resolves the current path by id, so playback finds the file either way. Defaults to null for
+     * every host that does not implement it.
+     */
+    progressiveForTransfer: (String) -> FlashProgressiveMedia? = { null },
 ) {
     val motion = FlashTheme.motion
+    val ultraLowUi = FlashTheme.ultraLowUi
+    val minimalChrome = FlashTheme.minimalChrome
+    // Task 7b: one clamp per theme for the whole screen. `FlashColors.withAccent` guarantees the
+    // sender name keeps >= 4.5:1 on the incoming bubble in light and dark, so no colour maths is
+    // repeated at the call sites below and null leaves the theme's own colours alone.
+    val accentThemeColors = FlashTheme.colors
+    val accentTokens = remember(conversationId, accentThemeColors, conversationAccent) {
+        FlashConversationAccentMath.tokens(conversationAccent, accentThemeColors)
+    }
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -534,6 +592,7 @@ fun FlashConversationScreen(
         }
     }
     var focusedMessage by remember { mutableStateOf<FlashMessageUi?>(null) }
+    var pendingLinkConfirm by remember { mutableStateOf<FlashLinkConfirmationUi?>(null) }
     var emojiPickerMessage by remember { mutableStateOf<FlashMessageUi?>(null) }
     var reactionDetailsTarget by remember { mutableStateOf<Pair<FlashMessageUi, String?>?>(null) }
     // UI-051: the message whose info sheet is open (its id, so the content follows the live list).
@@ -548,6 +607,61 @@ fun FlashConversationScreen(
         mutableStateOf(emptyList())
     }
     var mediaViewerStartIndex by rememberSaveable { mutableStateOf(0) }
+    // T8 / TGFIX-CHAT-05/-09: the measured rows and photo tiles of THIS conversation - keyed by
+    // (message id, tile index) and by image id, bounded, and forgotten when a row scrolls out. The
+    // viewer's current page resolves its thumbnail with `chatGeometry.boundsForImage(image.id)`.
+    val chatGeometry = remember(conversationId) { FlashChatGeometry() }
+    var pendingViewerOrigin by remember { mutableStateOf<Rect?>(null) }
+    // T8: send morph and reaction flight geometry, all measured rather than guessed.
+    var composerBounds by remember { mutableStateOf<Rect?>(null) }
+    var sendMorph by remember(conversationId) { mutableStateOf<SendMorphToken?>(null) }
+    var reactionFlights by remember(conversationId) { mutableStateOf<List<FlashReactionFlight>>(emptyList()) }
+    val emojiBounds = remember { mutableMapOf<String, Rect>() }
+    // The content Box's window origin: the overlays below position with window coordinates, but
+    // they draw inside this Box, which starts under the header.
+    var contentOrigin by remember { mutableStateOf(Offset.Zero) }
+
+    // T8: one reaction glyph flies from the tapped emoji to the bubble. Gated on the same
+    // reduced-motion / ultra-low rules as the rest of the motion language; missing geometry skips it.
+    fun launchReactionFlight(messageId: String, emoji: String, from: Rect?) {
+        if (motion.reduceMotion || ultraLowUi) return
+        // TGFIX-CHAT-09: a member of an album lands on its own tile; anything else on its row.
+        val target = FlashReactionFlightMath.landingPoint(chatGeometry, messageId) ?: return
+        val start = from?.center ?: return
+        reactionFlights = FlashReactionFlightMath.add(
+            reactionFlights,
+            FlashReactionFlight(
+                emoji = emoji,
+                from = start,
+                to = target,
+                startedAtMs = reactionFlightNowMs(),
+                targetMessageId = messageId,
+            ),
+        )
+    }
+    // Task 4: one place that opens the viewer on a video card, so the plain tap and the
+    // progressive-probe tap cannot build different items.
+    val openVideoViewer: (FlashFileAttachmentUi, Boolean) -> Unit = { file, isMine ->
+        // A file card has no measured tile, and an older image's origin must not leak into it.
+        pendingViewerOrigin = null
+        mediaViewerItems = listOf(
+            FlashMediaViewerItem(
+                image = FlashImageAttachmentUi(
+                    id = file.id,
+                    uri = file.localUri,
+                    thumbUri = file.localUri,
+                    mimeType = file.mimeType,
+                    isVideo = true,
+                ),
+                senderName = file.name,
+                timeLabel = "",
+                // ERROR-1072: a receive in progress is never handed to the plain player.
+                arriving = !isMine && file.transferStatus == FlashFileTransferStatus.Transferring,
+            ),
+        )
+        mediaViewerStartIndex = 0
+        mediaViewerVisible = true
+    }
 
     // UI-029: group member sheet. The roster is derived from the live header (member initials +
     // online count), not from sample data — the older "demo roster" comment here was stale.
@@ -690,7 +804,11 @@ fun FlashConversationScreen(
     } else null
 
     fun jumpToMessage(targetId: String) {
-        val targetIndex = localMessages.asReversed().indexOfFirst { it.id == targetId }
+        // The list renders ROWS, which may fold several photos into one item. Resolving the message
+        // index directly against the message list would land on the wrong row (or past the end) in
+        // any photo-heavy thread.
+        val rows = FlashAlbumMath.buildRows(displayedMessages).asReversed()
+        val targetIndex = FlashAlbumMath.rowIndexForMessage(rows, targetId)
         val scrollIndex = FlashChatScrollMath.targetScrollIndex(
             messageIndexInReversedList = targetIndex,
             hasTypingBubble = FlashChatScrollMath.hasTypingBubble(currentPeerTypingName),
@@ -846,6 +964,7 @@ fun FlashConversationScreen(
                                 isPeerTrusted = isPeerTrusted,
                                 onBack = leaveConversation,
                                 showVideoCallAction = showVideoCallAction,
+                                titleAccent = accentTokens?.senderName,
                                 onAvatarClick = {
                                     if (state.header.isGroup) {
                                         showGroupMembers = true
@@ -1127,6 +1246,20 @@ fun FlashConversationScreen(
                                 knownOutgoingIds = localMessages.asSequence().filter { it.isMine }.map { it.id }.toSet(),
                             )
 
+                            // T8: a single plain text send may morph from the composer into its
+                            // bubble. Geometry is measured; a missing rect or a restricted tier
+                            // simply skips the overlay, and the send below never waits for it.
+                            val morphFrom = composerBounds
+                            if (quoted == null && itemsToSend.isEmpty() && morphFrom != null &&
+                                !motion.reduceMotion && !ultraLowUi && !minimalChrome
+                            ) {
+                                sendMorph = SendMorphToken(
+                                    text = text,
+                                    targetId = optimisticId,
+                                    from = morphFrom,
+                                )
+                            }
+
                             if (quoted != null) {
                                 val fallbackText = quoted.text.ifBlank {
                                     when {
@@ -1207,17 +1340,29 @@ fun FlashConversationScreen(
                 voiceAmplitudeProvider = { voiceRecorder.maxAmplitude() },
                 onVoiceTapTooShort = {},
                 onVoiceRecordingTooShort = {},
+                onInputBounds = { composerBounds = it },
             )
             }
         },
     ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { contentOrigin = it.boundsInWindow().topLeft },
+        ) {
             FlashMessageList(
                 messages = displayedMessages,
                 onOpenMessageActions = { msg -> focusedMessage = msg },
                 selectedMessageIds = selectedMessageIds,
                 inSelectionMode = inSelectionMode,
                 onJoinInvite = onJoinInviteGroup,
+                onLinkClick = { span ->
+                    if (span.kind == FlashLinkify.Kind.INVITE && onJoinInviteGroup != null) {
+                        onJoinInviteGroup(span.normalizedUri)
+                    } else {
+                        pendingLinkConfirm = FlashLinkConfirmMath.build(span)
+                    }
+                },
                 onSelectToggle = { id ->
                     selectedMessageIds = if (id in selectedMessageIds) {
                         selectedMessageIds - id
@@ -1225,6 +1370,26 @@ fun FlashConversationScreen(
                         selectedMessageIds + id
                     }
                 },
+                onSetAlbumSelected = { ids, selected ->
+                    // One state update for the whole album: the old per-id loop emitted N updates and
+                    // could leave a half-selected mosaic if a recomposition landed mid-loop.
+                    selectedMessageIds = if (selected) {
+                        selectedMessageIds + ids
+                    } else {
+                        selectedMessageIds - ids.toSet()
+                    }
+                },
+                geometry = chatGeometry,
+                // TGFIX-CHAT layout: the list draws behind the header and composer; it pads its
+                // content (and its floating pill) by their heights instead of being shrunk by them.
+                chromePadding = innerPadding,
+                onRowBounds = { key, bounds ->
+                    val current = sendMorph
+                    if (current != null && current.targetId == key && current.to == null) {
+                        sendMorph = current.copy(to = bounds)
+                    }
+                },
+                morphTargetId = sendMorph?.takeIf { it.to != null }?.targetId,
                 onToggleReaction = { messageId, emoji ->
                     localMessages = toggleMessageReaction(localMessages, messageId, emoji)
                     onToggleReaction(messageId, emoji)
@@ -1248,34 +1413,69 @@ fun FlashConversationScreen(
                             )
                         }
                         mediaViewerStartIndex = index
+                        // T8 / TGFIX-CHAT-05: open from the tile that was actually tapped.
+                        pendingViewerOrigin = chatGeometry.tile(msg.id, index)
+                            ?: msg.images.getOrNull(index)?.let { chatGeometry.boundsForImage(it.id) }
                         mediaViewerVisible = true
                     }
                 },
-                onFileClick = { _, file ->
-                    // What a tap does is decided in flashFileTapAction (failed -> retry, offer -> download,
-                    // downloaded video -> in-app viewer, downloaded file -> external viewer).
-                    when (flashFileTapAction(file)) {
-                        FlashFileTapAction.Resume -> onResumeTransfer(file.id)
-                        FlashFileTapAction.Accept -> onAcceptOffer(file.id)
-                        FlashFileTapAction.PlayVideo -> {
-                            mediaViewerItems = listOf(
-                                FlashMediaViewerItem(
-                                    image = FlashImageAttachmentUi(
-                                        id = file.id,
-                                        uri = file.localUri,
-                                        thumbUri = file.localUri,
-                                        mimeType = file.mimeType,
-                                        isVideo = true,
-                                    ),
-                                    senderName = file.name,
-                                    timeLabel = "",
-                                ),
+                // Task 7d (part two): an album is N photo messages rendered as one mosaic. The viewer
+                // gets one item per member — eligibility guarantees each member carries exactly one
+                // image, so the tapped tile index is also the message index.
+                onAlbumImageClick = { members, index ->
+                    val items = members.mapNotNull { member ->
+                        member.images.firstOrNull()?.let { image ->
+                            FlashMediaViewerItem(
+                                image = image,
+                                senderName = member.senderName,
+                                timeLabel = member.timeLabel,
                             )
-                            mediaViewerStartIndex = 0
-                            mediaViewerVisible = true
                         }
-                        FlashFileTapAction.Open -> onOpenAttachment(file.localUri, file.mimeType, file.name)
-                        FlashFileTapAction.Nothing -> Unit
+                    }
+                    if (index in items.indices) {
+                        mediaViewerItems = items
+                        mediaViewerStartIndex = index
+                        // T8: the album member whose tile was tapped.
+                        pendingViewerOrigin = members.getOrNull(index)?.let { chatGeometry.tile(it.id, 0) }
+                        mediaViewerVisible = true
+                    }
+                },
+                onAlbumLongPress = { message -> focusedMessage = message },
+                onFileClick = { msg, file ->
+                    // What a tap does is decided in flashFileTapAction (failed -> retry, offer -> download,
+                    // downloaded video -> in-app viewer, downloaded file -> external viewer). An in-progress
+                    // receive is different: its destination is pre-allocated and zero-filled, so the host must
+                    // confirm a chunk-aware source first (on Dispatchers.IO — it opens a file and probes the
+                    // MP4 boxes) before the viewer may open. Without that confirmation the card stays
+                    // Download-Only and the plain player never touches the zeros.
+                    if (flashFileNeedsProgressiveProbe(file, isMine = msg.isMine)) {
+                        val probeUri = file.localUri
+                        coroutineScope.launch {
+                            val source = withContext(Dispatchers.IO) {
+                                runCatching { progressiveForTransfer(file.id) }.getOrNull()
+                                    ?: probeUri?.let { uri ->
+                                        runCatching { progressiveFor(uri) }.getOrNull()
+                                    }
+                            }
+                            val ready = source != null
+                            // The probe only answers "may this open"; the viewer acquires its own
+                            // reference when the page actually plays, so this one is released now.
+                            source?.close()
+                            if (flashFileTapAction(file, progressiveReady = ready) == FlashFileTapAction.PlayVideo) {
+                                openVideoViewer(file, msg.isMine)
+                            } else if (!ready) {
+                                showMessage(flashFileArrivingFeedback(file) ?: "Video is still downloading")
+                            }
+                        }
+                    } else {
+                        when (flashFileTapAction(file, isMine = msg.isMine)) {
+                            FlashFileTapAction.Resume -> onResumeTransfer(file.id)
+                            FlashFileTapAction.Accept -> onAcceptOffer(file.id)
+                            FlashFileTapAction.PlayVideo -> openVideoViewer(file, msg.isMine)
+                            FlashFileTapAction.Open -> onOpenAttachment(file.localUri, file.mimeType, file.name)
+                            FlashFileTapAction.Nothing ->
+                                flashFileArrivingFeedback(file, isMine = msg.isMine)?.let { showMessage(it) }
+                        }
                     }
                 },
                 onAcceptOffer = { _, file ->
@@ -1332,22 +1532,92 @@ fun FlashConversationScreen(
                 peerTypingName = currentPeerTypingName,
                 listState = listState,
                 showSenderHeaders = state.header.isGroup,
+                reactionsAllowed = state.selfMembership == FlashSelfMembership.Active,
+                senderAccent = accentTokens?.senderName,
+                quoteBarAccent = accentTokens?.bar,
+                quoteSenderAccent = accentTokens?.senderName,
                 searchQuery = if (isSearchActive) searchQuery else null,
                 conversationKey = conversationId,
                 onLoadMoreHistory = onLoadMoreHistory,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+                modifier = Modifier.fillMaxSize(),
                 // NOTE: no .imePadding() here — the composer bottomBar already grows with
-                // the IME via innerPadding; adding it again doubles the inset (ERROR-009).
+                // the IME, and innerPadding reaches the list as `chromePadding`; adding the IME
+                // again doubles the inset (ERROR-009).
             )
 
-            // UI-025 empty conversation state (the echo counts: a conversation showing an echo is not empty)
+            // T8: the send morph overlay. It is drawn above the list, never changes the list's
+            // layout, and the send itself has already been persisted by the time it starts.
+            sendMorph?.let { morph ->
+                val to = morph.to
+                if (to != null) {
+                    val progress = remember(morph.targetId) { Animatable(0f) }
+                    LaunchedEffect(morph.targetId, to) {
+                        progress.animateTo(
+                            1f,
+                            tween(
+                                durationMillis = FlashSendMorphMath.DURATION_MS,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                        if (sendMorph?.targetId == morph.targetId) sendMorph = null
+                    }
+                    // TGFIX-CHAT-08: the progress is read in the layout and draw phases only, so the
+                    // 180 ms morph recomposes nothing per frame (it used to recompose the whole
+                    // content Box, list call included, on every frame).
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                val rect = FlashSendMorphMath.overlayRect(morph.from, to, progress.value)
+                                IntOffset(
+                                    (rect.left - contentOrigin.x).roundToInt(),
+                                    (rect.top - contentOrigin.y).roundToInt(),
+                                )
+                            }
+                            .graphicsLayer { alpha = FlashSendMorphMath.overlayAlpha(progress.value) }
+                            .clip(FlashShapes.bubbleGrouped)
+                            .background(FlashTheme.colors.chatBgOutgoing)
+                            .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space8),
+                    ) {
+                        FlashText(
+                            text = morph.text,
+                            style = FlashTheme.typography.bodyDefault,
+                            color = FlashTheme.colors.chatTextOutgoing,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    // The echo row was replaced before it measured: expire quietly.
+                    LaunchedEffect(morph.targetId) {
+                        delay(FlashSendMorphMath.DURATION_MS * 2L)
+                        if (sendMorph?.targetId == morph.targetId && sendMorph?.to == null) {
+                            sendMorph = null
+                        }
+                    }
+                }
+            }
+
+            // T8: bounded reaction flights, drawn above the list. The glyph and count update
+            // immediately; this is only the flourish.
+            //
+            // TGFIX-CHAT-08/-09: the frame clock lives inside the overlay and is read only in the
+            // glyphs' layout/draw lambdas, so a flight no longer recomposes this whole content Box
+            // every frame. A flight whose target row scrolled out is dropped at once.
+            if (reactionFlights.isNotEmpty()) {
+                FlashReactionFlightOverlay(
+                    flights = reactionFlights,
+                    contentOrigin = { contentOrigin },
+                    targetVisible = chatGeometry::hasRowFor,
+                    onFlightsChanged = { live -> reactionFlights = live },
+                )
+            }
+
             if (displayedMessages.isEmpty() && !hasScrollableBanners) {
                 FlashEmptyState(
                     kind = FlashStateCopy.EmptyKind.ConversationEmpty,
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .padding(innerPadding)
                         .padding(bottom = FlashSpacing.space40),
                 )
             }
@@ -1374,12 +1644,23 @@ fun FlashConversationScreen(
 
     // UI-007 / UI-008 Immersive Message Focus Overlay & Context Menu (in-screen, not a Dialog)
     focusedMessage?.let { msg ->
+        // F7: selecting an album from its focus overlay selects every member, not just the photo
+        // that was long-pressed. Resolved from the live rows so a deleted head photo is handled.
+        val focusedAlbumMemberIds = remember(msg.id, localMessages) {
+            FlashAlbumMath.buildRows(localMessages)
+                .firstOrNull { row -> row.messages.any { it.id == msg.id } }
+                ?.takeIf { it.isAlbum }
+                ?.messages
+                ?.map { it.id }
+                .orEmpty()
+        }
         FlashMessageFocusOverlay(
             message = localMessages.firstOrNull { it.id == msg.id } ?: msg,
             onDismiss = { focusedMessage = null },
             onReactionSelect = { reaction ->
                 localMessages = toggleMessageReaction(localMessages, msg.id, reaction)
                 onToggleReaction(msg.id, reaction)
+                launchReactionFlight(msg.id, reaction, emojiBounds[reaction])
                 showMessage("Reacted $reaction")
             },
             onOpenEmojiPicker = {
@@ -1391,6 +1672,11 @@ fun FlashConversationScreen(
             },
             onCopy = {
                 copyText(msg.text)
+            },
+            onCopyLink = remember(msg.id, msg.text) {
+                FlashLinkify.find(msg.text).firstOrNull()?.let { link ->
+                    { copyText(link.rawUrl) }
+                }
             },
             onForward = {
                 val payload = FlashShareTargetMath.buildMultiForwardPayload(listOf(msg))
@@ -1416,7 +1702,7 @@ fun FlashConversationScreen(
                 focusedMessage = null
             },
             onSelectMultiple = {
-                selectedMessageIds = setOf(msg.id)
+                selectedMessageIds = (focusedAlbumMemberIds.ifEmpty { listOf(msg.id) }).toSet()
             },
             onPin = { setPinned(msg.id, !FlashPinnedMessageMath.isPinnedIn(msg.id, pinnedMessageIds)) },
             isPinned = FlashPinnedMessageMath.isPinnedIn(msg.id, pinnedMessageIds),
@@ -1443,6 +1729,12 @@ fun FlashConversationScreen(
                 { messageInfoId = msg.id }
             } else {
                 null
+            },
+            onEmojiBounds = { emoji, bounds -> emojiBounds[emoji] = bounds },
+            onSaveFile = onSaveFile?.let { save ->
+                flashSavableFile(localMessages.firstOrNull { it.id == msg.id } ?: msg)?.let { file ->
+                    { file.localUri?.let { path -> save(path, file.mimeType, file.name) } }
+                }
             },
         )
     }
@@ -1807,7 +2099,88 @@ fun FlashConversationScreen(
         )
     }
 
-    // ADR-355: the chat wallpaper picker.
+    // B6 (D7, Q3): ask before opening any tapped link outside Flash invite cards.
+    pendingLinkConfirm?.let { confirm ->
+        val colors = FlashTheme.colors
+        val typography = FlashTheme.typography
+        FlashConfirmHost(
+            onDismiss = { pendingLinkConfirm = null },
+            containerColor = colors.backgroundSurface,
+            title = {
+                FlashText(
+                    text = "Open this link?",
+                    style = typography.headingMedium,
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
+                    FlashText(
+                        text = confirm.normalizedUri,
+                        style = typography.bodyDefault,
+                        color = colors.textPrimary,
+                    )
+                    val hostLabel = buildString {
+                        append("Scheme: ")
+                        append(confirm.scheme.uppercase())
+                        if (confirm.displayHost.isNotBlank()) {
+                            append(" • Host: ")
+                            append(confirm.displayHost)
+                        }
+                    }
+                    FlashText(
+                        text = hostLabel,
+                        style = typography.captionDefault,
+                        color = colors.textSecondary,
+                    )
+                    if (confirm.isPunycodeDifferent) {
+                        FlashText(
+                            text = "Punycode host: ${confirm.punycodeHost}",
+                            style = typography.captionEmphasis,
+                            color = colors.textError,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = pendingLinkConfirm
+                    pendingLinkConfirm = null
+                    if (target != null) {
+                        if (!target.isOpenableScheme) {
+                            showMessage("No app can open this link")
+                        } else {
+                            try {
+                                uriHandler.openUri(target.normalizedUri)
+                            } catch (_: Exception) {
+                                showMessage("No app can open this link")
+                            }
+                        }
+                    }
+                }) {
+                    Text("Open", color = colors.accentPrimary)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
+                    TextButton(onClick = { pendingLinkConfirm = null }) {
+                        Text("Cancel", color = colors.textSecondary)
+                    }
+                    TextButton(onClick = {
+                        val raw = pendingLinkConfirm?.rawUrl
+                        pendingLinkConfirm = null
+                        if (raw != null) {
+                            copyText(raw)
+                        }
+                    }) {
+                        Text("Copy", color = colors.textPrimary)
+                    }
+                }
+            },
+        )
+    }
+
+    // ADR-355: the chat wallpaper picker. Task 7b adds the per-conversation accent section to it.
     if (showChatAppearance) {
         FlashChatAppearanceSheet(
             wallpaper = chatWallpaper,
@@ -1815,6 +2188,9 @@ fun FlashConversationScreen(
             onSelect = { onSetChatWallpaper?.invoke(it) },
             onCustom = { onSetChatWallpaperCustom?.invoke(it) },
             onDismiss = { showChatAppearance = false },
+            conversationId = conversationId,
+            accent = conversationAccent,
+            onAccent = onConversationAccentChanged,
         )
     }
 
@@ -1908,18 +2284,27 @@ fun FlashConversationScreen(
     // UI-018 Full-screen media viewer overlay.
     // Items intentionally persist after dismissal so the exit animation fades out real content;
     // they are replaced on next open and only composed while the overlay is visible/leaving.
+    // Hero v2: when the viewer may morph it animates itself (open from the tile, close back to it
+    // or fly away), so the host adds no scale of its own; reduced motion and the low tiers keep the
+    // quick fade (media-viewer.md "Hero v2").
+    val viewerSelfAnimates = !motion.reduceMotion && !ultraLowUi && !FlashTheme.minimalChrome
     AnimatedVisibility(
         visible = mediaViewerVisible,
-        enter = motion.mediaOpenEnter(),
-        exit = motion.mediaOpenExit(),
+        enter = if (viewerSelfAnimates && pendingViewerOrigin != null) EnterTransition.None else motion.mediaOpenEnter(),
+        exit = if (viewerSelfAnimates) ExitTransition.None else motion.mediaOpenExit(),
     ) {
         if (mediaViewerItems.isNotEmpty()) {
             FlashMediaViewer(
                 items = mediaViewerItems,
                 initialIndex = mediaViewerStartIndex,
                 initialPlayVideo = mediaViewerItems.getOrNull(mediaViewerStartIndex)?.image?.isVideo == true,
+                progressiveFor = progressiveFor,
+                progressiveForTransfer = progressiveForTransfer,
+                originBounds = pendingViewerOrigin,
+                originBoundsFor = { page -> mediaViewerItems.getOrNull(page)?.image?.id?.let { chatGeometry.boundsForImage(it) } },
                 onDismiss = {
                     mediaViewerVisible = false
+                    pendingViewerOrigin = null
                 },
                 onSave = { index ->
                     val image = mediaViewerItems.getOrNull(index)?.image
@@ -2148,3 +2533,64 @@ private fun FlashConversationScreenPreview() {
         )
     }
 }
+
+/** T8: one in-flight send morph; the destination rect arrives after the echo row is measured. */
+private data class SendMorphToken(
+    val text: String,
+    val targetId: String,
+    val from: Rect,
+    val to: Rect? = null,
+)
+
+/** T8: monotonic clock shared by the reaction-flight overlay and its tokens. */
+private val reactionFlightClock = kotlin.time.TimeSource.Monotonic.markNow()
+
+private fun reactionFlightNowMs(): Long = reactionFlightClock.elapsedNow().inWholeMilliseconds
+
+/**
+ * TGFIX-CHAT-08/-09: the reaction flights, drawn above the list. Owns its frame clock so that only
+ * the glyphs' offset and alpha lambdas read it; the caller recomposes only when a flight starts or
+ * ends. [targetVisible] drops a flight whose destination row has left the screen.
+ */
+@Composable
+private fun FlashReactionFlightOverlay(
+    flights: List<FlashReactionFlight>,
+    contentOrigin: () -> Offset,
+    targetVisible: (String) -> Boolean,
+    onFlightsChanged: (List<FlashReactionFlight>) -> Unit,
+) {
+    val clock = remember { androidx.compose.runtime.mutableLongStateOf(reactionFlightNowMs()) }
+    val currentFlights by rememberUpdatedState(flights)
+    val currentOnChanged by rememberUpdatedState(onFlightsChanged)
+    LaunchedEffect(Unit) {
+        while (true) {
+            withFrameNanos { clock.longValue = reactionFlightNowMs() }
+            val all = currentFlights
+            val live = FlashReactionFlightMath.live(all, clock.longValue, targetVisible)
+            if (live.size != all.size) currentOnChanged(live)
+            if (live.isEmpty()) break
+        }
+    }
+    flights.forEach { flight ->
+        val typography = FlashTheme.typography
+        FlashText(
+            text = flight.emoji,
+            style = typography.headingMedium,
+            color = FlashTheme.colors.textPrimary,
+            modifier = Modifier
+                .offset {
+                    val progress = flightProgress(flight, clock.longValue)
+                    val point = FlashReactionFlightMath.pointAt(flight.from, flight.to, progress)
+                    val origin = contentOrigin()
+                    IntOffset((point.x - origin.x).roundToInt(), (point.y - origin.y).roundToInt())
+                }
+                .graphicsLayer {
+                    val raw = (clock.longValue - flight.startedAtMs).toFloat() / FlashReactionFlightMath.DURATION_MS
+                    alpha = if (raw < 0f || raw > 1f) 0f else 1f - raw * 0.35f
+                },
+        )
+    }
+}
+
+private fun flightProgress(flight: FlashReactionFlight, nowMs: Long): Float =
+    ((nowMs - flight.startedAtMs).toFloat() / FlashReactionFlightMath.DURATION_MS).coerceIn(0f, 1f)

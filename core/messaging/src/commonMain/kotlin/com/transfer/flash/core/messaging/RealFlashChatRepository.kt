@@ -32,11 +32,13 @@ import com.transfer.flash.core.messaging.hub.HubInboundOutcome
 import com.transfer.flash.core.messaging.hub.HubInboundSink
 import com.transfer.flash.core.messaging.protocol.HubFileFrame
 import com.transfer.flash.core.messaging.hub.HubRelayPort
+import com.transfer.flash.core.messaging.hub.HubKeyRotationEvent
 import com.transfer.flash.core.messaging.hub.HubSealingPort
 import com.transfer.flash.core.enterprise.EnterpriseJoinResult
 import com.transfer.flash.core.enterprise.EnterpriseJoinRequest
 import com.transfer.flash.core.enterprise.EnterpriseJoinStatus
 import com.transfer.flash.core.enterprise.HubDirectoryApi
+import com.transfer.flash.core.enterprise.HubGroupRoster
 import com.transfer.flash.core.enterprise.HubGroupRosterView
 import com.transfer.flash.core.enterprise.HubRosterOfferPayload
 import com.transfer.flash.core.enterprise.RosterAdoption
@@ -132,6 +134,7 @@ import com.transfer.flash.core.persistence.db.entity.HubFileStates
 import com.transfer.flash.core.persistence.db.entity.HubAnnouncementStateEntity
 import com.transfer.flash.core.enterprise.announcements.HubAnnouncementsApi
 import com.transfer.flash.core.enterprise.announcements.HubAnnouncementError
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.rest.PostAnnouncementRequestDto
 import com.transfer.flash.core.hubprotocol.rest.UpdateAnnouncementRequestDto
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
@@ -461,6 +464,20 @@ public class RealFlashChatRepository(
     ) -> Unit = { _, _, _ -> },
     /** HR9: whether off-LAN Hub-relayed calling (ICE config + connected relay) is supported right now. */
     private val offLanCallSupported: () -> Boolean = { true },
+    /**
+     * The user's relay-only switch with no TURN server configured: every call path is forbidden,
+     * LAN included, because `resolveCallIce` refuses rather than revealing this device's address.
+     * Separate from [offLanCallSupported], which is about the *hub route* and must not hide a LAN
+     * call when the hub is simply unavailable.
+     */
+    private val callsForbiddenByRelayOnly: () -> Boolean = { false },
+    /**
+     * ADR-381: emits whenever an input of [offLanCallSupported] / [callsForbiddenByRelayOnly] changes
+     * (the relay-only setting, the hub's ICE config, the relay link). Those two are plain reads, so
+     * without this an open chat kept the call buttons of the moment it was opened: toggling Settings
+     * did not show or hide them until something else re-ran the header. The value is ignored.
+     */
+    private val callRouteInputs: Flow<Any?> = flowOf(Unit),
     /** Hub policy: whether personal/local groups may be linked to the Hub. Default true. */
     private val allowPersonalHubLink: () -> Boolean = { true },
     /** Hub policy: "E2EE_REQUIRED" (default, fail-closed) or "HUB_INSPECTABLE". */
@@ -674,6 +691,7 @@ public class RealFlashChatRepository(
                 }
             },
             groupE2eeMode = groupE2eeMode,
+            refreshPeer = hubPeers?.let { peers -> { id -> peers.refresh(id) } },
         )
     }
 
@@ -686,7 +704,7 @@ public class RealFlashChatRepository(
         timeSource = timeSource,
         hubUrl = { enterpriseTrustStore?.credentials?.value?.hubUrl },
         upsertConversation = ::upsertDirectConversation,
-        touchGroup = { id, at -> touchConversationInTransaction(id, at) },
+        touchGroup = { id, at -> touchGroupConversationInTransaction(id, at) },
         groupDeliveredCount = { groupDeliveryDao?.deliveredCount(it) ?: 0 },
         peerName = peerNameResolver,
         wakeOutbox = ::notifyOutboxDrain,
@@ -810,6 +828,54 @@ public class RealFlashChatRepository(
     }
 
     /**
+     * Records one quiet, non-blocking system line in the conversation when a colleague's sealing key
+     * rotation is auto-accepted under D3. Uses a deterministic [MessageEntity.localId] so concurrent
+     * callers or retries never duplicate the line.
+     */
+    private suspend fun recordHubSealingAutoRotated(event: HubKeyRotationEvent) {
+        val peerId = event.deviceId
+        if (peerId.isBlank()) return
+        val now = timeSource.nowMs()
+        val storedTitle = conversationDao.get(peerId)?.title?.trim()
+            ?.takeIf { it.isNotEmpty() && it != peerId && it != UNKNOWN_DEVICE_TITLE }
+        val resolvedName = peerNameResolver(peerId)?.trim()
+            ?.takeIf { it.isNotEmpty() && it != peerId && it != UNKNOWN_DEVICE_TITLE }
+            ?: directTitleCache[peerId]?.trim()?.takeIf { it.isNotEmpty() && it != peerId && it != UNKNOWN_DEVICE_TITLE }
+            ?: storedTitle
+            ?: event.peerName?.trim()?.takeIf { it.isNotEmpty() && it != peerId && it != UNKNOWN_DEVICE_TITLE }
+            ?: "Your colleague"
+        val line = "$resolvedName's security key was updated."
+        val localId = "hub-key-rotated:$peerId:${event.oldFingerprint.take(16)}:${event.newFingerprint.take(16)}"
+        runInTransaction {
+            val existingConv = conversationDao.get(peerId)
+            val prevNewest = if (existingConv != null) messageDao.newestLocalId(peerId) else null
+            if (existingConv == null) {
+                upsertDirectConversation(conversationId = peerId, title = resolvedName, sortOrder = now)
+            }
+            val hadNoUnread = existingConv == null ||
+                existingConv.lastReadCursor == prevNewest ||
+                (existingConv.lastReadCursor == null &&
+                    messageDao.historyBefore(peerId, Long.MAX_VALUE, "\uFFFF", 50).none {
+                        it.senderId != localDeviceId && it.senderId != HUB_SYSTEM_SENDER_ID
+                    })
+            val insertedRowId = messageDao.insert(
+                MessageEntity(
+                    localId = localId,
+                    conversationId = peerId,
+                    senderId = HUB_SYSTEM_SENDER_ID,
+                    senderName = "System",
+                    text = line,
+                    sentAt = now,
+                    status = "DELIVERED",
+                ),
+            )
+            if (insertedRowId != -1L && hadNoUnread) {
+                conversationDao.updateLastReadCursor(peerId, localId)
+            }
+        }
+    }
+
+    /**
      * Frames the outbox does not drive (receipts, reactions, deletes, reads) go LAN first and fall back to the hub when
      * there is no LAN session. The outbox itself uses [lanTransportSink] and decides per message (see [sendDirectViaPaths]).
      */
@@ -830,7 +896,7 @@ public class RealFlashChatRepository(
         if (lan) return@GroupTransportSink true
         val chatLevel = frame is GroupWireFrame.Message || frame is GroupWireFrame.Receipt ||
             frame is GroupWireFrame.Read || frame is GroupWireFrame.DeleteForEveryone
-        if (!chatLevel || !canRouteGroupViaHub(frame.groupId) || !hubBridge.canCarry(target, group = true)) {
+        if (!chatLevel || !canRouteGroupViaHub(frame.groupId) || !hubBridge.canCarry(target, group = true, groupId = frame.groupId)) {
             return@GroupTransportSink false
         }
         hubBridge.sendGroup(target, hubGroupFrameId(frame), timeSource.nowMs(), frame)
@@ -857,6 +923,13 @@ public class RealFlashChatRepository(
      * opened cold from the chat list is corrected by the combine's first Room emission.
      */
     private val groupTitleCache = SyncMap<String, String>()
+
+    /**
+     * ERROR-1103: the roster name [projectHubRosters] last saw for each hub group in this process. A hub-side rename is
+     * applied to the chat title only while the title still equals this previous name, so a title changed another way
+     * (a LAN rename of a hub-linked group) is never reverted to the roster's.
+     */
+    private val lastProjectedRosterNames = SyncMap<String, String>()
 
     /**
      * Last known direct-chat title (ADR-353). After a revoke the name resolver has no entry, but the conversation's
@@ -1060,6 +1133,10 @@ public class RealFlashChatRepository(
      */
     public var onGroupOfferRefused: ((groupId: String, groupName: String, message: String) -> Unit)? = null
     private val offerRefusedNoticeAt = SyncMap<String, Long>()
+
+    /** Lets a host remove notification and launcher state after local deletion or leaving a group. */
+    @Volatile
+    public var onConversationsRemoved: ((Set<String>) -> Unit)? = null
 
     /** GM-10: Refresh trigger for open conversation state (settings, join requests, etc.). */
     private val conversationRefreshTrigger = MutableStateFlow(0L)
@@ -1277,6 +1354,7 @@ public class RealFlashChatRepository(
             changedKey = inputs.changed[conversationId],
             groupE2eeEnabled = hubGroupE2ee != null,
             groupE2eeStatus = inputs.groupE2ee[conversationId]?.status,
+            groupNotVisibleCount = inputs.groupE2ee[conversationId]?.notVisibleMembers?.size ?: 0,
         )
     }
 
@@ -1456,6 +1534,11 @@ public class RealFlashChatRepository(
     }
 
     init {
+        if (hubBridge != null && hubSealing != null) {
+            hubSealing.setAutoRotationListener { event ->
+                recordHubSealingAutoRotated(event)
+            }
+        }
         // ADR-229: keep the synchronous copy of the hub's online list fresh for path selection. Hosts pass a
         // StateFlow, which [hubOnlineSnapshot] reads directly, so the collector only exists for any other Flow.
         if (hubOnlinePeerIds !is StateFlow<*>) {
@@ -1863,6 +1946,12 @@ public class RealFlashChatRepository(
                     broadcastRotation(conversationId, rot)
                 }
             }
+            if (conversationDao.get(conversationId)?.isGroup != true && isKnownGroupId(conversationId)) {
+                // ERROR-1103 (B): opened from the Hub tab after the chat was deleted (or damaged): rebuild it as a group
+                // so the header, composer and sends treat it as one.
+                val now = timeSource.nowMs()
+                runInTransaction { groupConversationRowInTransaction(conversationId, now) }
+            }
             val isGroupConversation = conversationDao.get(conversationId)?.isGroup == true
             readState.isGroup = isGroupConversation
             if (isGroupConversation) {
@@ -1979,7 +2068,9 @@ public class RealFlashChatRepository(
             } else {
                 flowOf(emptyList())
             }
-            val rosterFlow = combine(rawRosterFlow, conversationRefreshTrigger) { roster, _ -> roster }
+            // The call-route inputs ride the roster slot too (the outer combine is at its typed limit): a relay-only
+            // toggle or a new hub ICE config re-runs the header so its call buttons match what a tap would do.
+            val rosterFlow = combine(rawRosterFlow, conversationRefreshTrigger, callRouteInputs) { roster, _, _ -> roster }
             // UI-052: how many catch-up messages have arrived, for the banner; nothing for a direct chat.
             val rawSyncFlow = if (isGroupConversation) {
                 groupSyncActivity.map { all -> all[conversationId]?.let { SyncBanner(it.received, it.expected) } }.distinctUntilChanged()
@@ -2067,17 +2158,24 @@ public class RealFlashChatRepository(
                             onlineCount = onlineMembers,
                             typingMemberNames = activeTypingNames,
                             // Group voice & video calls supported via multi-leg full-mesh CallCoordinator; a device that
-                            // left or was removed is out of the calls too.
-                            showCallActions = selfMembership == FlashSelfMembership.Active,
+                            // left or was removed is out of the calls too. The relay-only switch with no TURN
+                            // server forbids every path, so the button would be a dead tap.
+                            showCallActions = groupCallActionsVisible(
+                                selfMembership = selfMembership,
+                                forbiddenByRelayOnly = callsForbiddenByRelayOnly(),
+                            ),
                         ),
                         messages = content.messages,
                         draftText = content.draftText,
                         pinnedMessageIds = content.pinnedMessageIds,
-                        members = members.map { member ->
-                            member.toMemberUi(
-                                isOnline = member.deviceId in peers.online || member.deviceId in peers.hubOnline,
-                                introducedBy = introducedByOf(member, ownerName),
-                            )
+                        members = disambiguatedMemberNames(members).let { disambiguated ->
+                            members.map { member ->
+                                member.toMemberUi(
+                                    isOnline = member.deviceId in peers.online || member.deviceId in peers.hubOnline,
+                                    introducedBy = introducedByOf(member, ownerName),
+                                    disambiguatedName = disambiguated[member.deviceId],
+                                )
+                            }
                         },
                         canRemoveMembers = isMemberActive && isV2 && (isOwner || isAdmin),
                         canAddMembers = canAdd,
@@ -2226,9 +2324,9 @@ public class RealFlashChatRepository(
         storedTitle: String?,
         resolvedName: String?,
     ): String {
-        val resolved = resolvedName?.trim()?.takeIf { it.isNotEmpty() && it != conversationId }
+        val resolved = resolvedName?.let(HubNames::clean)?.takeIf { it != conversationId }
         if (resolved != null) return resolved
-        val stored = storedTitle?.trim()?.takeIf { it.isNotEmpty() && it != conversationId }
+        val stored = storedTitle?.let(HubNames::clean)?.takeIf { it != conversationId }
         return stored ?: UNKNOWN_DEVICE_TITLE
     }
 
@@ -2263,11 +2361,12 @@ public class RealFlashChatRepository(
         // dedicated file route is unavailable too.
         val radioOnlyForAttachments = link.presence == FlashPeerPresence.RadioOnly &&
             hubFileRoute(conversationId) != HubFileRoute.READY
-        val canShowCallActions = when {
-            link.transport == FlashNetworkTransport.Lan -> true
-            link.transport == FlashNetworkTransport.Relay || isColleaguePeer -> offLanCallSupported()
-            else -> true
-        }
+        val canShowCallActions = directCallActionsVisible(
+            transport = link.transport,
+            isColleaguePeer = isColleaguePeer,
+            offLanCallSupported = offLanCallSupported(),
+            forbiddenByRelayOnly = callsForbiddenByRelayOnly(),
+        )
         return FlashConversationUiState(
             header = FlashChatHeaderUiState(
                 title = title,
@@ -3071,7 +3170,11 @@ public class RealFlashChatRepository(
         leaveGroup(groupId, null)
 
     override suspend fun leaveGroup(groupId: String, successorId: String?): FlashResult<Unit> =
-        withContext(ioDispatcher) { leaveGroupLocked(groupId, successorId) }
+        withContext(ioDispatcher) {
+            val result = leaveGroupLocked(groupId, successorId)
+            if (result.isSuccess) notifyConversationsRemoved(setOf(groupId))
+            result
+        }
 
     /**
      * ADR-063: Promotes an active member to admin in a v2 group. Owner-only (or active admin if owner left).
@@ -3319,9 +3422,14 @@ public class RealFlashChatRepository(
     override suspend fun groupMembers(groupId: String): List<FlashGroupMemberUi> =
         withContext(ioDispatcher) {
             val ownerName = ownerDisplayName(groupId, conversationDao.get(groupId))
-            groupMemberDao?.activeMembers(groupId)
-                ?.map { it.toMemberUi(introducedBy = introducedByOf(it, ownerName)) }
-                .orEmpty()
+            val active = groupMemberDao?.activeMembers(groupId).orEmpty()
+            val disambiguated = disambiguatedMemberNames(active)
+            active.map {
+                it.toMemberUi(
+                    introducedBy = introducedByOf(it, ownerName),
+                    disambiguatedName = disambiguated[it.deviceId],
+                )
+            }
         }
 
     override suspend fun getGroupSettings(groupId: String): GroupSettings =
@@ -3436,11 +3544,16 @@ public class RealFlashChatRepository(
         }
 
     /** Phase B: one shared mapping so the sheet and the state carry identical rows. */
-    private fun GroupMemberEntity.toMemberUi(isOnline: Boolean = false, introducedBy: String? = null): FlashGroupMemberUi =
-        FlashGroupMemberUi(
+    private fun GroupMemberEntity.toMemberUi(
+        isOnline: Boolean = false,
+        introducedBy: String? = null,
+        disambiguatedName: String? = null,
+    ): FlashGroupMemberUi {
+        val cleanBaseName = HubNames.clean(displayName) ?: displayName
+        return FlashGroupMemberUi(
             id = deviceId,
-            name = displayName,
-            initials = computeInitials(displayName),
+            name = disambiguatedName ?: cleanBaseName,
+            initials = computeInitials(cleanBaseName),
             isOnline = isOnline,
             role = when (role) {
                 "owner" -> FlashMemberRole.Owner
@@ -3451,28 +3564,68 @@ public class RealFlashChatRepository(
             transport = if (isOnline) FlashNetworkTransport.Lan else FlashNetworkTransport.Unknown,
             introducedBy = introducedBy,
         )
+    }
 
-    private suspend fun sendGroupText(
+    private fun disambiguatedMemberNames(members: List<GroupMemberEntity>): Map<String, String> =
+        PeerNameDisambiguator.disambiguateMap(
+            items = members,
+            deviceIdOf = { it.deviceId },
+            nameOf = { HubNames.clean(it.displayName) ?: it.displayName },
+            fingerprintOf = { memberFingerprint(it) },
+        )
+
+    private fun memberFingerprint(member: GroupMemberEntity): String? {
+        pinnedFingerprint(member.deviceId)?.takeIf { it.isNotBlank() }?.let { return it }
+        orgPeerResolver?.resolve(member.deviceId)?.keyFingerprint?.takeIf { it.isNotBlank() }?.let { return it }
+        val crypto = groupCrypto
+        val rawKey = member.subjectKey
+        if (crypto != null && !rawKey.isNullOrBlank()) {
+            val decoded = GroupCanonical.decode(rawKey)
+            if (decoded != null) {
+                return GroupCanonical.fingerprintHex(crypto, decoded)
+            }
+        }
+        return null
+    }
+
+    private fun cleanInboundSenderName(
+        raw: String?,
+        peerId: String,
+        fallback: String? = null,
+    ): String? =
+        raw?.let(HubNames::clean)
+            ?: fallback?.let(HubNames::clean)
+            ?: peerNameResolver(peerId)?.let(HubNames::clean)
+
+    private sealed interface QueuedText {
+        data object Direct : QueuedText
+        data class Group(val recipientCount: Int, val signed: Boolean) : QueuedText
+
+        /** An idempotent send whose client id was already committed by an earlier attempt: nothing new was written. */
+        data object AlreadyQueued : QueuedText
+    }
+
+    private suspend fun enqueueGroupTextInTransaction(
         conversation: ConversationEntity,
         text: String,
         now: Long,
         localId: String,
         replyToId: String?,
         replyToPreview: String?,
-    ) {
-        val members = groupMemberDao ?: return
-        val deliveries = groupDeliveryDao ?: return
+    ): QueuedText.Group? {
+        val members = groupMemberDao ?: return null
+        val deliveries = groupDeliveryDao ?: return null
         if (isRemovedHere(members, conversation.id)) {
             // The composer is replaced by a notice, so this is only a stale draft or a race. Storing the row would leave
             // a PENDING message that every receiver drops and that this device would retry for good.
             FlashLog.w("CHAT", "Group message not sent: this device is no longer a member of ${conversation.id}")
-            return
+            return null
         }
         val recipients = members.activeMembers(conversation.id)
             .filter { it.deviceId != localDeviceId }
         if (recipients.isEmpty()) {
             FlashProbe.emit("group.msg.not_sent", "group" to FlashProbe.short(conversation.id), "reason" to "no_other_active_member")
-            return
+            return null
         }
         // v2: the signature is made once, here, and stored on the row, because the row is later
         // relayed by offline sync and the receiver has to be able to verify it.
@@ -3480,51 +3633,111 @@ public class RealFlashChatRepository(
             val signed = signedGroups
             if (signed == null) {
                 FlashLog.w("CHAT", "Group message not sent: ${conversation.id} is a signed group but this device cannot sign")
-                return
+                return null
             }
             signed.signMessage(conversation.id, localId, now, replyToId, replyToPreview, text)
         } else {
             null
         }
-        // One transaction, like [enqueueDirectText]: a process kill between the message row and the outbox row used to
-        // leave a PENDING group message the drain could not see. The conversation is bumped to the top of the list too
-        // (audit 3.6): a group send used to leave the thread where it was, unlike every other send path.
-        runInTransaction {
-            messageDao.insert(
-                MessageEntity(
-                    localId = localId,
-                    conversationId = conversation.id,
-                    senderId = localDeviceId,
-                    senderName = localDisplayName,
-                    text = text,
-                    sentAt = now,
-                    status = "PENDING",
-                    replyToId = replyToId,
-                    replyToPreview = replyToPreview,
-                    groupSig = signature,
-                ),
-            )
-            deliveries.insertAll(
-                recipients.map { recipient ->
-                    GroupDeliveryEntity(
-                        messageId = localId,
-                        memberId = recipient.deviceId,
-                        nextAttemptAt = now,
-                    )
-                },
-            )
-            touchConversationInTransaction(conversation.id, now)
-            draftDao.clear(conversation.id)
-            outboxDao.enqueue(OutboxEntity(localId, nextAttemptAt = now, payloadJson = text, createdAt = now))
-        }
-        FlashProbe.emit(
-            "group.msg.out",
-            "group" to FlashProbe.short(conversation.id),
-            "recipients" to recipients.size,
-            "signed" to (signature != null),
+        messageDao.insert(
+            MessageEntity(
+                localId = localId,
+                conversationId = conversation.id,
+                senderId = localDeviceId,
+                senderName = localDisplayName,
+                text = text,
+                sentAt = now,
+                status = "PENDING",
+                replyToId = replyToId,
+                replyToPreview = replyToPreview,
+                groupSig = signature,
+            ),
         )
+        deliveries.insertAll(
+            recipients.map { recipient ->
+                GroupDeliveryEntity(
+                    messageId = localId,
+                    memberId = recipient.deviceId,
+                    nextAttemptAt = now,
+                )
+            },
+        )
+        touchConversationInTransaction(conversation.id, now)
+        draftDao.clear(conversation.id)
+        outboxDao.enqueue(OutboxEntity(localId, nextAttemptAt = now, payloadJson = text, createdAt = now))
+        return QueuedText.Group(recipients.size, signature != null)
+    }
+
+    private suspend fun enqueueText(
+        conversationId: String,
+        text: String,
+        now: Long,
+        localId: String,
+        replyToId: String? = null,
+        replyToPreview: String? = null,
+        requireExistingConversation: Boolean = false,
+        idempotent: Boolean = false,
+    ): QueuedText? {
+        var queued: QueuedText? = null
+        runInTransaction {
+            // A retried notification reply carries the id of its first attempt. Checked inside the
+            // transaction so two racing attempts cannot both commit a row and an outbox entry.
+            if (idempotent) {
+                val existing = messageDao.getByLocalId(localId)
+                if (existing != null) {
+                    if (existing.conversationId == conversationId && existing.senderId == localDeviceId &&
+                        existing.deletedAt == null
+                    ) {
+                        queued = QueuedText.AlreadyQueued
+                    }
+                    return@runInTransaction
+                }
+            }
+            // A reply from an old notification must not recreate a conversation deleted before
+            // this transaction. The same transaction commits the message and its delivery state.
+            var conversation = conversationDao.get(conversationId)
+            if (requireExistingConversation && conversation == null) return@runInTransaction
+            if (conversation?.isGroup != true && isKnownGroupId(conversationId)) {
+                // ERROR-1103 (B): a group whose row is missing (deleted locally) or was stored as a direct chat is
+                // rebuilt as a group. If this device may not have it, the text is not sent at all: queuing it as a
+                // direct message would address the outbox to a group id and create an "Unknown device" chat.
+                conversation = groupConversationRowInTransaction(conversationId, now)
+                if (conversation == null) {
+                    FlashLog.w("CHAT", "Text to group ${FlashProbe.short(conversationId)} not queued: this device is not a member")
+                    return@runInTransaction
+                }
+            }
+            queued = if (conversation?.isGroup == true) {
+                enqueueGroupTextInTransaction(conversation, text, now, localId, replyToId, replyToPreview)
+            } else {
+                enqueueDirectTextInTransaction(conversationId, text, now, localId, replyToId, replyToPreview)
+                QueuedText.Direct
+            }
+        }
+        val committed = queued ?: return null
+        if (committed is QueuedText.Group) {
+            FlashProbe.emit(
+                "group.msg.out",
+                "group" to FlashProbe.short(conversationId),
+                "recipients" to committed.recipientCount,
+                "signed" to committed.signed,
+            )
+        }
         notifyOutboxDrain()
+        return committed
+    }
+
+    private suspend fun drainQueuedText(conversationId: String, queued: QueuedText) {
         drainOutboxOnce()
+        if (queued == QueuedText.Direct) maybeAutoPairColleague(conversationId)
+    }
+
+    private fun boundedOutgoingText(text: String, operation: String): String? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.length <= GroupPolicy.MAX_MESSAGE_TEXT_LENGTH) return trimmed
+        FlashLog.w("CHAT", "$operation truncated from ${trimmed.length} to ${GroupPolicy.MAX_MESSAGE_TEXT_LENGTH}")
+        return trimmed.take(GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)
     }
 
     override fun sendText(text: String) {
@@ -3533,53 +3746,77 @@ public class RealFlashChatRepository(
     }
 
     override fun sendTextTo(conversationId: String, text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        val capped = if (trimmed.length > GroupPolicy.MAX_MESSAGE_TEXT_LENGTH) {
-            FlashLog.w("CHAT", "sendText truncated from ${trimmed.length} to ${GroupPolicy.MAX_MESSAGE_TEXT_LENGTH}")
-            trimmed.take(GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)
-        } else {
-            trimmed
-        }
+        val capped = boundedOutgoingText(text, "sendText") ?: return
         val now = timeSource.nowMs()
         val localId = UuidIdGenerator.newId()
 
         scope.launch(ioDispatcher) {
-            val conversation = conversationDao.get(conversationId)
-            if (conversation?.isGroup == true) {
-                sendGroupText(conversation, capped, now, localId, replyToId = null, replyToPreview = null)
-                return@launch
+            val queued = enqueueText(conversationId, capped, now, localId) ?: return@launch
+            drainQueuedText(conversationId, queued)
+        }
+    }
+
+    override suspend fun sendTextToPersisted(conversationId: String, text: String): Boolean {
+        val capped = boundedOutgoingText(text, "sendText") ?: return false
+        val now = timeSource.nowMs()
+        val localId = UuidIdGenerator.newId()
+
+        return withContext(ioDispatcher) {
+            val queued = enqueueText(conversationId, capped, now, localId, requireExistingConversation = true)
+                ?: return@withContext false
+            scope.launch(ioDispatcher) { drainQueuedText(conversationId, queued) }
+            true
+        }
+    }
+
+    override suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean {
+        if (clientMessageId.isBlank() || clientMessageId.length > MAX_CLIENT_MESSAGE_ID_LENGTH) {
+            return sendTextToPersisted(conversationId, text)
+        }
+        val capped = boundedOutgoingText(text, "sendText") ?: return false
+        val now = timeSource.nowMs()
+        return withContext(ioDispatcher) {
+            val queued = enqueueText(
+                conversationId, capped, now, clientMessageId,
+                requireExistingConversation = true,
+                idempotent = true,
+            ) ?: return@withContext false
+            if (queued != QueuedText.AlreadyQueued) {
+                scope.launch(ioDispatcher) { drainQueuedText(conversationId, queued) }
             }
-            enqueueDirectText(conversationId, capped, now, localId, replyToId = null, replyToPreview = null)
-            notifyOutboxDrain()
-            drainOutboxOnce()
-            maybeAutoPairColleague(conversationId)
+            true
+        }
+    }
+
+    override fun markConversationReadFromNotification(conversationId: String) {
+        scope.launch(ioDispatcher) {
+            val conversation = conversationDao.get(conversationId) ?: return@launch
+            val newest = messageDao.newestLocalId(conversationId) ?: return@launch
+            val newestInbound = messageDao.historyBefore(
+                conversationId = conversationId,
+                cursorSentAt = Long.MAX_VALUE,
+                cursorLocalId = "\uFFFF",
+                limit = NOTIFICATION_READ_SCAN_LIMIT,
+            ).firstOrNull { it.senderId != localDeviceId }?.localId
+            val read = OpenConversationReadState(conversationId).apply {
+                isGroup = conversation.isGroup
+                shownNewestMessageId = newest
+                shownNewestInboundId = newestInbound
+            }
+            acknowledgeShown(read)
         }
     }
 
     override fun sendReply(text: String, replyToId: String, replyToPreview: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        val capped = if (trimmed.length > GroupPolicy.MAX_MESSAGE_TEXT_LENGTH) {
-            FlashLog.w("CHAT", "sendReply truncated from ${trimmed.length} to ${GroupPolicy.MAX_MESSAGE_TEXT_LENGTH}")
-            trimmed.take(GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)
-        } else {
-            trimmed
-        }
+        val capped = boundedOutgoingText(text, "sendReply") ?: return
         val conversationId = activeConversationId ?: return
         val now = timeSource.nowMs()
         val localId = UuidIdGenerator.newId()
 
         scope.launch(ioDispatcher) {
-            val conversation = conversationDao.get(conversationId)
-            if (conversation?.isGroup == true) {
-                sendGroupText(conversation, capped, now, localId, replyToId, replyToPreview)
-                return@launch
-            }
-            enqueueDirectText(conversationId, capped, now, localId, replyToId, replyToPreview)
-            notifyOutboxDrain()
-            drainOutboxOnce()
-            maybeAutoPairColleague(conversationId)
+            val queued = enqueueText(conversationId, capped, now, localId, replyToId, replyToPreview)
+                ?: return@launch
+            drainQueuedText(conversationId, queued)
         }
     }
 
@@ -3631,7 +3868,7 @@ public class RealFlashChatRepository(
      * row in one transaction, so a process kill can never leave a PENDING row the drain cannot see.
      * Reply columns are stamped when present so the drain-rebuilt frame carries the quote (#8).
      */
-    private suspend fun enqueueDirectText(
+    private suspend fun enqueueDirectTextInTransaction(
         conversationId: String,
         text: String,
         now: Long,
@@ -3639,39 +3876,37 @@ public class RealFlashChatRepository(
         replyToId: String?,
         replyToPreview: String?,
     ) {
-        runInTransaction {
-            messageDao.insert(
-                MessageEntity(
-                    localId = localId,
-                    conversationId = conversationId,
-                    senderId = localDeviceId,
-                    senderName = localDisplayName,
-                    text = text,
-                    sentAt = now,
-                    status = "PENDING",
-                    replyToId = replyToId,
-                    replyToPreview = replyToPreview,
-                ),
-            )
-            // Title uses the friendly name when known — never the raw conversationId, which (via
-            // @Upsert full-row replace) would otherwise clobber a good inbound-set title with the
-            // peer's device UUID. The stored row's read cursor, pin and mute are kept (ERROR-087).
-            upsertDirectConversation(
+        messageDao.insert(
+            MessageEntity(
+                localId = localId,
                 conversationId = conversationId,
-                title = peerNameResolver(conversationId)?.ifBlank { null },
-                sortOrder = now,
-            )
-            draftDao.clear(conversationId)
-            outboxDao.enqueue(
-                OutboxEntity(
-                    localId = localId,
-                    attempts = 0,
-                    nextAttemptAt = now,
-                    payloadJson = text,
-                    createdAt = now,
-                ),
-            )
-        }
+                senderId = localDeviceId,
+                senderName = localDisplayName,
+                text = text,
+                sentAt = now,
+                status = "PENDING",
+                replyToId = replyToId,
+                replyToPreview = replyToPreview,
+            ),
+        )
+        // Title uses the friendly name when known — never the raw conversationId, which (via
+        // @Upsert full-row replace) would otherwise clobber a good inbound-set title with the
+        // peer's device UUID. The stored row's read cursor, pin and mute are kept (ERROR-087).
+        upsertDirectConversation(
+            conversationId = conversationId,
+            title = peerNameResolver(conversationId)?.ifBlank { null },
+            sortOrder = now,
+        )
+        draftDao.clear(conversationId)
+        outboxDao.enqueue(
+            OutboxEntity(
+                localId = localId,
+                attempts = 0,
+                nextAttemptAt = now,
+                payloadJson = text,
+                createdAt = now,
+            ),
+        )
     }
 
     override fun setMessagePinned(messageId: String, pinned: Boolean) {
@@ -3900,7 +4135,7 @@ public class RealFlashChatRepository(
                     },
                 )
             }
-            touchConversation(conversationId, now)
+            touchGroupConversation(conversationId, now)
             // The message and its delivery rows exist now, so the ticket can be queued as soon as the upload is done.
             if (hubTransferId != null) hubFiles?.attachMessage(hubTransferId, messageId)
         }
@@ -3962,7 +4197,7 @@ public class RealFlashChatRepository(
                             groupSig = media.signature,
                         ),
                     )
-                    touchConversation(media.groupId, now)
+                    touchGroupConversation(media.groupId, now)
                     if (insertedRowId != -1L) {
                         runCatching {
                             onInboundAttachmentWithGroupTitle(
@@ -3980,12 +4215,13 @@ public class RealFlashChatRepository(
             // The lookup above recognizes old rows that used random IDs. Concurrent callbacks
             // can both miss that lookup, so the primary key must arbitrate the insert. Scope it
             // to the authenticated sender so a second peer cannot claim the same message ID.
+            val resolvedDirectSender = peerNameResolver(peerDeviceId)?.let(HubNames::clean)
             val insertedRowId = messageDao.insert(
                 MessageEntity(
                     localId = "lan-attachment:${peerDeviceId.length}:$peerDeviceId:$transferId",
                     conversationId = peerDeviceId,
                     senderId = peerDeviceId,
-                    senderName = peerNameResolver(peerDeviceId),
+                    senderName = resolvedDirectSender,
                     text = "",
                     sentAt = now,
                     status = "DELIVERED",
@@ -4001,7 +4237,7 @@ public class RealFlashChatRepository(
                 runCatching {
                     onInboundAttachmentWithGroupTitle(
                         peerDeviceId,
-                        peerNameResolver(peerDeviceId),
+                        resolvedDirectSender,
                         fileName,
                         mimeType,
                         null,
@@ -4033,6 +4269,12 @@ public class RealFlashChatRepository(
         video: Boolean,
         durationMs: Long,
         endedAt: Long,
+        /**
+         * ADR-381: the group thread for a group call row (an incoming group invite this device had to
+         * decline). Null keeps the 1:1 behaviour: the row goes into [peerDeviceId]'s thread. A group
+         * row is written only into an existing group conversation, never into a new direct chat.
+         */
+        groupId: String? = null,
     ) {
         if (peerDeviceId.isBlank() || callId.isBlank()) return
         // durationMs is zero unless media actually flowed, which is what separates a real
@@ -4045,8 +4287,26 @@ public class RealFlashChatRepository(
             else -> FlashCallEventKind.Missed
         }
         val at = if (endedAt > 0L) endedAt else timeSource.nowMs()
-        val resolvedPeerName = peerNameResolver(peerDeviceId)?.ifBlank { null }
-            ?: peerName?.ifBlank { null }
+        val resolvedPeerName = peerNameResolver(peerDeviceId)?.let(HubNames::clean)
+            ?: peerName?.let(HubNames::clean)
+        if (groupId != null) {
+            scope.launch(ioDispatcher) {
+                if (conversationDao.get(groupId)?.isGroup != true) return@launch
+                messageDao.insert(
+                    MessageEntity(
+                        localId = callId,
+                        conversationId = groupId,
+                        senderId = if (outgoing) localDeviceId else peerDeviceId,
+                        senderName = if (outgoing) localDisplayName else resolvedPeerName,
+                        text = encodeCallMeta(kind, video, durationMs),
+                        sentAt = at,
+                        status = "DELIVERED",
+                    ),
+                )
+                touchGroupConversation(groupId, at)
+            }
+            return
+        }
         scope.launch(ioDispatcher) {
             messageDao.insert(
                 MessageEntity(
@@ -4240,12 +4500,17 @@ public class RealFlashChatRepository(
                     )
                 }
                 roster.forEach { entry ->
+                    val existingName = members.member(frame.groupId, entry.deviceId)?.displayName
                     applyMembership(
                         members,
                         GroupMemberEntity(
                             groupId = frame.groupId,
                             deviceId = entry.deviceId,
-                            displayName = if (entry.deviceId == localDeviceId) localDisplayName else entry.displayName,
+                            displayName = if (entry.deviceId == localDeviceId) {
+                                localDisplayName
+                            } else {
+                                cleanInboundSenderName(entry.displayName, entry.deviceId, existingName) ?: entry.deviceId
+                            },
                             role = if (entry.deviceId == creatorId) "owner" else "member",
                             joinedAt = entry.joinedAt,
                             membershipVersion = entry.membershipVersion,
@@ -4270,7 +4535,11 @@ public class RealFlashChatRepository(
                     return
                 }
                 // v2: the author must sign the message, and the name shown is the roster's signed label.
-                var senderName: String? = frame.senderName
+                var senderName: String? = cleanInboundSenderName(
+                    frame.senderName,
+                    frame.from,
+                    members.member(frame.groupId, frame.from)?.displayName,
+                )
                 var groupSig: String? = null
                 if (isV2Group(frame.groupId)) {
                     val label = signedGroups?.verifiedAuthorLabel(
@@ -4282,7 +4551,7 @@ public class RealFlashChatRepository(
                         FlashLog.w("CHAT", "SECURITY: group message dropped, no valid signature (group=${frame.groupId} msg=${frame.messageId} from=${frame.from})")
                         return
                     }
-                    senderName = label
+                    senderName = HubNames.clean(label) ?: label
                     groupSig = frame.signature
                 }
                 val now = timeSource.nowMs()
@@ -4467,7 +4736,11 @@ public class RealFlashChatRepository(
                     )
                     return
                 }
-                var senderName = frame.senderName
+                var senderName: String? = cleanInboundSenderName(
+                    frame.senderName,
+                    frame.from,
+                    members.member(frame.groupId, frame.from)?.displayName,
+                )
                 var groupSig: String? = null
                 if (isV2Group(frame.groupId)) {
                     val label = signedGroups?.verifiedAuthorLabel(
@@ -4479,7 +4752,7 @@ public class RealFlashChatRepository(
                         FlashLog.w("CHAT", "SECURITY: group media dropped, no valid signature (group=${frame.groupId} msg=${frame.messageId} from=${frame.from})")
                         return
                     }
-                    senderName = label
+                    senderName = HubNames.clean(label) ?: label
                     groupSig = frame.signature
                 }
                 val isSwarmOffer = frame.swarm == 1 &&
@@ -4536,7 +4809,7 @@ public class RealFlashChatRepository(
                                     swarmRootSig = frame.rootSig,
                                 ),
                             )
-                            touchConversation(frame.groupId, now)
+                            touchGroupConversation(frame.groupId, now)
                             if (insertedRowId != -1L) {
                                 runCatching {
                                     onInboundAttachmentWithGroupTitle(
@@ -4584,7 +4857,7 @@ public class RealFlashChatRepository(
                     FlashLog.w("CHAT", "Group media from unpaired ${frame.from} ignored: not a usable swarm offer (group=${frame.groupId} msg=${frame.messageId})")
                     return
                 }
-                pendingGroupMedia[frame.transferId] = frame.copy(senderName = senderName)
+                pendingGroupMedia[frame.transferId] = frame.copy(senderName = senderName ?: frame.from)
                 val now = timeSource.nowMs()
                 FlashProbe.emit(
                     "group.media.in",
@@ -4612,7 +4885,7 @@ public class RealFlashChatRepository(
                                 groupId = frame.groupId,
                                 messageId = frame.messageId,
                                 senderId = frame.from,
-                                senderName = senderName,
+                                senderName = senderName ?: frame.from,
                             )
                         } catch (ce: kotlinx.coroutines.CancellationException) {
                             throw ce
@@ -4624,7 +4897,7 @@ public class RealFlashChatRepository(
                         if (moved == 0) {
                             FlashLog.w("CHAT", "Group media for transfer ${frame.transferId} not re-attributed: the stored row is not ${frame.from}'s or the message id is taken (group=${frame.groupId})")
                         }
-                        touchConversation(frame.groupId, now)
+                        touchGroupConversation(frame.groupId, now)
                     } else if (claimedGroupMedia.add(frame.transferId)) {
                         // Mint the group attachment offer bubble now so it appears immediately!
                         // F7d: the atomic claim above makes this branch the single owner; a losing
@@ -4646,7 +4919,7 @@ public class RealFlashChatRepository(
                                 groupSig = groupSig,
                             ),
                         )
-                        touchConversation(frame.groupId, now)
+                        touchGroupConversation(frame.groupId, now)
                         if (insertedRowId != -1L) {
                             runCatching {
                                 onInboundAttachmentWithGroupTitle(
@@ -6150,7 +6423,11 @@ public class RealFlashChatRepository(
         // stored is that member's signed label (fixes F-9 for v2). The author may have left since — a catch-up
         // must still deliver the history they signed before that (F35 of the 2026-10-22 review); their live
         // frames are refused earlier, by the membership gate on the live lanes.
-        var senderName: String? = message.senderName
+        var senderName: String? = cleanInboundSenderName(
+            message.senderName,
+            message.from,
+            groupMemberDao?.member(frame.groupId, message.from)?.displayName,
+        )
         var groupSig: String? = null
         if (isV2Group(frame.groupId)) {
             val label = signedGroups?.verifiedAuthorLabel(
@@ -6165,7 +6442,7 @@ public class RealFlashChatRepository(
                 FlashLog.w("CHAT", "SECURITY: group SyncPush message dropped, no valid signature (group=${frame.groupId} msg=${message.messageId} author=${message.from} relay=${frame.from})")
                 return
             }
-            senderName = label
+            senderName = HubNames.clean(label) ?: label
             groupSig = message.signature
         }
         // ERROR-108: a file the member missed. The author's announcement signature is checked against the roster key
@@ -6546,6 +6823,7 @@ public class RealFlashChatRepository(
     public suspend fun clearHubGroupRosters() {
         hubFacade?.onCleared()
         hubGroupE2ee?.clear()
+        lastProjectedRosterNames.clear()
         val rosters = hubGroupRosters ?: return
         withContext(ioDispatcher) {
             val members = groupMemberDao
@@ -6572,7 +6850,11 @@ public class RealFlashChatRepository(
         for (groupId in rosters.groupIds()) {
             // An expired statement changes nothing here: the gate already refuses every colleague outside the window.
             val roster = rosters.current(groupId, now) ?: continue
-            if (conversationDao.get(groupId) == null) {
+            val previousRosterName = lastProjectedRosterNames[groupId]
+            lastProjectedRosterNames[groupId] = roster.groupName
+            if (conversationDao.get(groupId) != null) {
+                if (localDeviceId in roster.memberDeviceIds) repairHubGroupConversation(groupId, roster, previousRosterName)
+            } else {
                 // An administrator added this device to a hub group it never joined (Plan B small gap): the verified roster that
                 // names this device is the authority, so the chat appears and is linked. A removed device is not named, so no
                 // chat comes back for it. Deleting the chat locally while still a member brings it back on the next sync.
@@ -6608,7 +6890,9 @@ public class RealFlashChatRepository(
                     displayName = if (id == localDeviceId) {
                         localDisplayName
                     } else {
-                        orgPeerResolver?.displayName(id) ?: peerNameResolver(id)?.ifBlank { null } ?: id
+                        orgPeerResolver?.displayName(id)?.let(HubNames::clean)
+                            ?: peerNameResolver(id)?.let(HubNames::clean)
+                            ?: id
                     },
                     role = if (id in roster.adminDeviceIds) "admin" else "member",
                     joinedAt = row?.joinedAt ?: now,
@@ -6626,6 +6910,33 @@ public class RealFlashChatRepository(
             runInTransaction { writes.forEach { members.upsert(it) } }
             notifyGroupE2eeMembershipChanged(groupId, roster.version)
             FlashProbe.emit("org.roster.projected", "group" to FlashProbe.short(groupId), "version" to roster.version, "rows" to writes.size)
+        }
+    }
+
+    /**
+     * ERROR-1103: rewrites an existing hub group row that the roster names this device in, keeping its read cursor, pin,
+     * mute and position:
+     * - a row stored as a direct chat becomes a group again;
+     * - a blank title, the group id or "Unknown device" becomes the roster's name;
+     * - a hub-side rename is applied while the title still equals the name of the roster seen before ([previousName]).
+     */
+    private suspend fun repairHubGroupConversation(groupId: String, roster: HubGroupRoster, previousName: String?) {
+        runInTransaction {
+            val row = conversationDao.get(groupId) ?: return@runInTransaction
+            val rosterName = HubNames.clean(roster.groupName)
+            var title = repairedGroupTitle(row.title, groupId, rosterName)
+            var reason = if (!row.isGroup) "direct" else "placeholder"
+            val previous = previousName?.let(HubNames::clean)
+            if (title == row.title && rosterName != null && previous != null && previous != rosterName &&
+                HubNames.clean(row.title) == previous
+            ) {
+                title = rosterName
+                reason = "rename"
+            }
+            if (row.isGroup && title == row.title) return@runInTransaction
+            conversationDao.upsert(row.copy(isGroup = true, title = title))
+            groupTitleCache[groupId] = title
+            FlashProbe.emit("org.roster.title", "group" to FlashProbe.short(groupId), "reason" to reason)
         }
     }
 
@@ -6811,11 +7122,12 @@ public class RealFlashChatRepository(
                 val threadId = frame.senderId
                 val now = timeSource.nowMs()
                 val boundedSentAt = minOf(frame.sentAt, now)
+                val cleanedSenderName = cleanInboundSenderName(frame.senderName, frame.senderId)
                 val entity = MessageEntity(
                     localId = frame.localId,
                     conversationId = threadId,
                     senderId = frame.senderId,
-                    senderName = frame.senderName,
+                    senderName = cleanedSenderName,
                     text = frame.text,
                     sentAt = boundedSentAt,
                     status = "DELIVERED",
@@ -6832,15 +7144,15 @@ public class RealFlashChatRepository(
                     insertedRowId = messageDao.insert(entity)
                     upsertDirectConversation(
                         conversationId = threadId,
-                        title = peerNameResolver(threadId)?.ifBlank { null }
-                            ?: frame.senderName?.ifBlank { null }
+                        title = peerNameResolver(threadId)?.let(HubNames::clean)
+                            ?: cleanedSenderName
                             ?: frame.senderId,
                         sortOrder = boundedSentAt,
                     )
                 }
                 if (insertedRowId != -1L) {
                     runCatching {
-                        onInboundTextMessageWithGroupTitle(threadId, frame.senderName, frame.text, null)
+                        onInboundTextMessageWithGroupTitle(threadId, cleanedSenderName, frame.text, null)
                     }
                     maybeAutoPairColleague(threadId)
                 }
@@ -6925,7 +7237,7 @@ public class RealFlashChatRepository(
                 }
                 val convTyping = typingStates.getOrPut(typingConversationId) { SyncMap() }
                 if (frame.isTyping) {
-                    convTyping[frame.memberId] = frame.memberName
+                    convTyping[frame.memberId] = cleanInboundSenderName(frame.memberName, frame.memberId) ?: frame.memberId
                     scheduleTypingExpiry(typingConversationId, frame.memberId)
                 } else {
                     convTyping.remove(frame.memberId)
@@ -7141,6 +7453,8 @@ public class RealFlashChatRepository(
                 // [onInboundWireFrame]), which makes the reschedule below double as the resend
                 // timer for a frame that was written but never arrived.
                 messageDao.updateStatusIfUnacknowledged(item.localId, "SENT")
+            } else {
+                hubBridge?.refreshIfWaitStale(message.conversationId, queuedForMs)
             }
             // Both outcomes re-arm on the same ladder (#21): a refused send backs off instead of
             // hammering the peer on every pass, and an accepted-but-unacknowledged send resends on
@@ -7702,13 +8016,20 @@ public class RealFlashChatRepository(
         directFallbackTitle: String? = null,
     ) {
         val resolved = (directFallbackTitle ?: peerNameResolver(conversationId))
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() && it != conversationId }
+            ?.let(HubNames::clean)
+            ?.takeIf { it != conversationId }
         val existing = conversationDao.get(conversationId)
+        if (existing != null && existing.isGroup) {
+            // ERROR-1103 (A): a group keeps its title, as the KDoc above says. The direct-chat title derivation below
+            // threw away a hub group title equal to its id (a console group named "test" has id "test") and stored
+            // "Unknown device" on the first send, call or file.
+            conversationDao.upsert(existing.copy(sortOrder = now, archived = false))
+            return
+        }
         if (existing != null) {
             // ADR-353: keep a known name through a revoke; replace only a blank/raw/placeholder title. A resolver
             // answer is fresh and wins, so a rename is reflected.
-            val stored = existing.title.trim().takeIf { it.isNotEmpty() && it != conversationId }
+            val stored = existing.title.let(HubNames::clean)?.takeIf { it != conversationId }
             val title = resolved ?: stored ?: UNKNOWN_DEVICE_TITLE
             conversationDao.upsert(existing.copy(title = title, sortOrder = now, archived = false))
             return
@@ -7724,6 +8045,76 @@ public class RealFlashChatRepository(
         )
     }
 
+    /** [touchGroupConversationInTransaction] in its own write transaction (ERROR-087, as [touchConversation]). */
+    private suspend fun touchGroupConversation(groupId: String, now: Long) {
+        runInTransaction { touchGroupConversationInTransaction(groupId, now) }
+    }
+
+    /**
+     * ERROR-1103 (B): bumps a GROUP's recency. A missing or damaged row is rebuilt as a group row
+     * ([groupConversationRowInTransaction]); it never becomes a direct "Unknown device" chat, which is what
+     * [touchConversationInTransaction] created for a group file, media or call row that arrived after the chat was deleted.
+     */
+    private suspend fun touchGroupConversationInTransaction(groupId: String, now: Long) {
+        val row = groupConversationRowInTransaction(groupId, now) ?: return
+        conversationDao.upsert(row.copy(sortOrder = now, archived = false))
+    }
+
+    /**
+     * ERROR-1103 (B): true when [id] names a group this device knows, even with no conversation row or with a damaged
+     * direct row: a hub roster statement is stored for it, it is linked to the hub, or it has group member rows.
+     */
+    private suspend fun isKnownGroupId(id: String): Boolean =
+        hubGroupRosters?.isHubGroup(id) == true ||
+            enterpriseTrustStore?.isGroupLinkedToHub(id) == true ||
+            groupMemberDao?.allMembers(id)?.isNotEmpty() == true
+
+    /**
+     * ERROR-1103 (B): the group row for [groupId], rebuilt as a group when it is missing or was stored as a direct chat.
+     * Null when this device may not have the chat: a hub group whose current roster does not name it (or whose roster
+     * cannot be read), or a LAN group it left or was removed from. The caller must not fall back to a direct chat.
+     */
+    private suspend fun groupConversationRowInTransaction(groupId: String, now: Long): ConversationEntity? {
+        val existing = conversationDao.get(groupId)
+        if (existing != null && existing.isGroup) return existing
+        val rosters = hubGroupRosters
+        val roster = rosters?.current(groupId, now)
+        if (rosters?.isHubGroup(groupId) == true) {
+            if (roster == null || localDeviceId !in roster.memberDeviceIds) return null
+        } else {
+            val members = groupMemberDao ?: return null
+            val rows = members.allMembers(groupId)
+            if (rows.none { it.isActive } || isRemovedHere(members, groupId)) return null
+        }
+        val knownTitle = roster?.groupName?.let(HubNames::clean) ?: groupTitleCache[groupId]?.let(HubNames::clean)
+        val row = if (existing != null) {
+            existing.copy(isGroup = true, title = repairedGroupTitle(existing.title, groupId, knownTitle))
+        } else {
+            ConversationEntity(
+                id = groupId,
+                title = knownTitle ?: groupId,
+                isGroup = true,
+                sortOrder = now,
+                groupCreatedBy = roster?.adminDeviceIds?.firstOrNull().orEmpty(),
+                groupCreatedAt = now,
+            )
+        }
+        conversationDao.upsert(row)
+        FlashProbe.emit(
+            "conv.group.restored",
+            "group" to FlashProbe.short(groupId),
+            "from" to if (existing == null) "missing" else "direct",
+        )
+        return row
+    }
+
+    /** ERROR-1103: a group title that is blank, the group's id or the direct-chat placeholder is replaced by [knownTitle]. */
+    private fun repairedGroupTitle(stored: String, groupId: String, knownTitle: String?): String {
+        val clean = HubNames.clean(stored)
+        val damaged = clean == null || clean == groupId || clean == UNKNOWN_DEVICE_TITLE
+        return if (damaged) knownTitle ?: groupId else stored
+    }
+
     /**
      * ERROR-087: creates or refreshes a DIRECT chat's row WITHOUT replacing what only this device decides about it.
      * `@Upsert` is a full-row replace, so a freshly built [ConversationEntity] reset `lastReadCursor` on every inbound or
@@ -7735,11 +8126,17 @@ public class RealFlashChatRepository(
      */
     private suspend fun upsertDirectConversation(conversationId: String, title: String?, sortOrder: Long) {
         val existing = conversationDao.get(conversationId)
-        val resolved = title?.trim()?.takeIf { it.isNotEmpty() && it != conversationId }
+        if (existing != null && existing.isGroup) {
+            // ERROR-1103: a direct-chat write never turns a group row into a direct one or renames it.
+            FlashLog.w("CHAT", "Direct conversation write for group ${FlashProbe.short(conversationId)} kept as a group")
+            conversationDao.upsert(existing.copy(sortOrder = sortOrder, archived = false))
+            return
+        }
+        val resolved = title?.let(HubNames::clean)?.takeIf { it != conversationId }
         if (existing != null) {
             // ADR-353: a revoke clears the name resolver, not the stored name. A known title survives; a raw/blank
             // one is replaced by the new answer or by the neutral placeholder, never by the UUID.
-            val stored = existing.title.trim().takeIf { it.isNotEmpty() && it != conversationId }
+            val stored = existing.title.let(HubNames::clean)?.takeIf { it != conversationId }
             conversationDao.upsert(
                 existing.copy(
                     title = resolved ?: stored ?: UNKNOWN_DEVICE_TITLE,
@@ -7874,17 +8271,25 @@ public class RealFlashChatRepository(
         if (ids.isEmpty()) return
         val list = ids.toList()
         scope.launch(ioDispatcher) {
-            // Hard-delete both tables so no orphan messages survive the thread (bulk delete is a
-            // deliberate "the whole conversation is gone" action, unlike per-message tombstoning).
-            messageDao.deleteByConversations(list)
-            conversationDao.deleteConversations(list)
-            list.forEach { messagePinDao?.clearConversation(it) }
-            list.forEach {
-                groupHistoryDao?.deleteState(it)
-                groupHistoryDao?.deleteWatermarks(it)
+            runInTransaction {
+                // Hard-delete both tables atomically so a racing notification reply cannot insert
+                // a message between the message and conversation deletions.
+                messageDao.deleteByConversations(list)
+                conversationDao.deleteConversations(list)
+                list.forEach { messagePinDao?.clearConversation(it) }
+                list.forEach {
+                    groupHistoryDao?.deleteState(it)
+                    groupHistoryDao?.deleteWatermarks(it)
+                }
             }
+            notifyConversationsRemoved(list.toSet())
         }
         clearListSelection()
+    }
+
+    private fun notifyConversationsRemoved(ids: Set<String>) {
+        runCatching { onConversationsRemoved?.invoke(ids) }
+            .onFailure { FlashLog.w("CHAT", "Unable to notify the host of conversation removal", it) }
     }
 
     override fun setConversationsPinned(ids: Set<String>, pinned: Boolean) {
@@ -8326,6 +8731,12 @@ public class RealFlashChatRepository(
     }
 
     private companion object {
+        /** A notification client id is a UUID; anything longer is not one of ours and is not used as a row id. */
+        const val MAX_CLIENT_MESSAGE_ID_LENGTH: Int = 64
+
+        /** How far back a notification reply looks for the newest inbound message to acknowledge. */
+        const val NOTIFICATION_READ_SCAN_LIMIT: Int = 50
+
         /** OPT-O25-04: Cached regex for extracting quoted tokens from JSON string arrays. */
         private val JSON_QUOTED_REGEX = Regex("\"([^\"]*)\"")
 
@@ -8669,12 +9080,12 @@ public class RealFlashChatRepository(
         if (isRevokedForHubGroup(frame.groupId, memberId)) return false
         val lanOk = lan.send(memberId, frame)
         if (bridge == null || !linked || !canRouteGroupViaHub(frame.groupId)) return lanOk
-        if (!lanOk) return bridge.canCarry(memberId, group = true) && bridge.sendGroup(memberId, messageId, sentAt, frame)
+        if (!lanOk) return bridge.canCarry(memberId, group = true, groupId = frame.groupId) && bridge.sendGroup(memberId, messageId, sentAt, frame)
         scheduleHubFallback("$messageId|$memberId", pending = {
             groupDeliveryDao?.pendingForMessage(messageId)?.any { it.memberId == memberId } == true
         }) {
             if (!isRevokedForHubGroup(frame.groupId, memberId) && canRouteGroupViaHub(frame.groupId) &&
-                bridge.canCarry(memberId, group = true) && !bridge.isHubAccepted(messageId)
+                bridge.canCarry(memberId, group = true, groupId = frame.groupId) && !bridge.isHubAccepted(messageId)
             ) bridge.sendGroup(memberId, messageId, sentAt, frame)
         }
         return true
@@ -8707,9 +9118,14 @@ public class RealFlashChatRepository(
             "message" to FlashProbe.short(event.id),
             "kind" to event.kind.name,
         )
-        bridge.onAck(event, peerNameResolver(recipient))
+        val shouldRetryOnce = bridge.onAckAndCheckRetry(event, peerNameResolver(recipient))
         if (message == null || !event.kind.isFailure) return
         if (conversationDao.get(message.conversationId)?.isGroup == true) return
+        if (shouldRetryOnce && recipient.isNotBlank()) {
+            outboxDao.makePendingDueForPeer(recipient, localDeviceId, timeSource.nowMs())
+            notifyOutboxDrain()
+            return
+        }
         messageDao.updateStatusIfUnacknowledged(event.id, "FAILED")
         outboxDao.delete(event.id)
     }
@@ -8848,8 +9264,8 @@ public class RealFlashChatRepository(
                         GroupMemberEntity(
                             groupId = groupId,
                             deviceId = memberId,
-                            displayName = orgPeerResolver?.displayName(memberId)
-                                ?: peerNameResolver(memberId)?.ifBlank { null }
+                            displayName = orgPeerResolver?.displayName(memberId)?.let(HubNames::clean)
+                                ?: peerNameResolver(memberId)?.let(HubNames::clean)
                                 ?: memberId,
                             role = if (memberId in confirmed.adminDeviceIds) "admin" else "member",
                             joinedAt = now,

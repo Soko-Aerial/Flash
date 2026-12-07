@@ -12,8 +12,15 @@ import kotlin.test.assertTrue
 /** ADR-126: the hub notice copy is calm, names the colleague, and is honest that groups are not sealed yet. */
 class FlashHubNoticeMathTest {
 
-    private fun n(kind: FlashHubNoticeKind, name: String = "Bob") =
-        FlashHubNoticeUi(kind, "bob", name, newCode = "1111 2222 3333 4444", oldCode = "aaaa bbbb cccc dddd")
+    private fun n(kind: FlashHubNoticeKind, name: String = "Bob", notVisibleCount: Int = 0) =
+        FlashHubNoticeUi(
+            kind = kind,
+            peerId = "bob",
+            peerName = name,
+            newCode = "1111 2222 3333 4444",
+            oldCode = "aaaa bbbb cccc dddd",
+            notVisibleCount = notVisibleCount,
+        )
 
     @Test
     fun `a changed key names the colleague and shows both codes`() {
@@ -56,6 +63,14 @@ class FlashHubNoticeMathTest {
         assertTrue("cannot read them" in FlashHubNoticeMath.body(n(FlashHubNoticeKind.GROUP_ENCRYPTED)))
         assertTrue("paused" in FlashHubNoticeMath.title(n(FlashHubNoticeKind.GROUP_E2EE_BLOCKED)))
         assertTrue("paused instead of falling back" in FlashHubNoticeMath.body(n(FlashHubNoticeKind.GROUP_E2EE_BLOCKED)))
+        assertEquals(
+            "This colleague can't be reached through the Hub. Their department may be hidden or closed to other departments.",
+            FlashHubNoticeMath.body(n(FlashHubNoticeKind.PEER_NOT_VISIBLE)),
+        )
+        assertEquals("1 member can't be reached through the Hub", FlashHubNoticeMath.title(n(FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE, notVisibleCount = 1)))
+        assertEquals("2 members can't be reached through the Hub", FlashHubNoticeMath.title(n(FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE, notVisibleCount = 2)))
+        assertFalse("legacy" in FlashHubNoticeMath.contentDescription(n(FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE, notVisibleCount = 1)).lowercase())
+        assertFalse("older app" in FlashHubNoticeMath.contentDescription(n(FlashHubNoticeKind.GROUP_PARTIAL_NOT_VISIBLE, notVisibleCount = 1)).lowercase())
     }
 
     @Test

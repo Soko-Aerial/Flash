@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -544,19 +545,22 @@ private fun PopulatedContent(
     val showQuietHint = (state.discoveryQuiet && quietLongEnough) || scanFoundZero
     val sortedPeers = remember(state.peers) { FlashNearbyMath.sortedPeers(state.peers) }
     val density = LocalDensity.current
-    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+    val windowInfo = LocalWindowInfo.current
     var containerWidthPx by remember { mutableIntStateOf(0) }
-    val effectiveWidthDp = with(density) {
-        (if (containerWidthPx > 0) containerWidthPx else windowWidthPx).toDp()
+    val tileColumns by remember(density, windowInfo) {
+        derivedStateOf {
+            val widthPx = containerWidthPx.takeIf { it > 0 } ?: windowInfo.containerSize.width
+            val widthDp = with(density) { widthPx.toDp() }
+            ((widthDp - FlashSpacing.space32).value / (360f * density.fontScale.coerceAtLeast(1f)))
+                .toInt().coerceIn(1, 3)
+        }
     }
-    val tileColumns = ((effectiveWidthDp - FlashSpacing.space32).value /
-        (360f * density.fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 3)
     val pairedRows = remember(state.trustedPeers, tileColumns) { state.trustedPeers.chunked(tileColumns) }
     Box(
         Modifier
             .fillMaxSize()
             .onSizeChanged { size ->
-                if (size.width != containerWidthPx) containerWidthPx = size.width
+                containerWidthPx = size.width
             },
     ) {
         LazyColumn(
@@ -570,7 +574,7 @@ private fun PopulatedContent(
             ),
             verticalArrangement = Arrangement.spacedBy(FlashSpacing.space4),
         ) {
-            item(key = "header") {
+            item(key = "header", contentType = "header") {
                 HeaderBlock(
                     state = state,
                     scanDismissed = scanDismissed,
@@ -579,9 +583,9 @@ private fun PopulatedContent(
                     onScanNetworkClick = onScanNetworkClick,
                 )
             }
-            item(key = "identity") { IdentityCard(state.identity) }
+            item(key = "identity", contentType = "identity") { IdentityCard(state.identity) }
             if (showQuietHint) {
-                item(key = "quiet-hint") {
+                item(key = "quiet-hint", contentType = "quiet_hint") {
                     QuietNetworkHint(
                         scan = state.scan,
                         onScanNetworkClick = onScanNetworkClick,
@@ -591,8 +595,8 @@ private fun PopulatedContent(
                 }
             }
             if (sortedPeers.isNotEmpty()) {
-                item(key = "label-discovered") { SectionLabel("Discovered") }
-                items(sortedPeers, key = { "peer-${it.id}" }) { peer ->
+                item(key = "label-discovered", contentType = "section_label") { SectionLabel("Discovered") }
+                items(sortedPeers, key = { "peer-${it.id}" }, contentType = { "discovered_peer" }) { peer ->
                     // Peers appear and vanish as discovery runs, so the list item itself animates
                     // (an AnimatedVisibility pinned to `visible = true` could never play).
                     PeerRow(
@@ -611,7 +615,7 @@ private fun PopulatedContent(
                     )
                 }
             } else if (state.isScanning && state.trustedPeers.isEmpty()) {
-                item(key = "scan-hint") {
+                item(key = "scan-hint", contentType = "scan_hint") {
                     FlashText(
                         text = "Looking for devices…",
                         style = FlashTheme.typography.metadataDefault,
@@ -620,8 +624,8 @@ private fun PopulatedContent(
                 }
             }
             if (state.trustedPeers.isNotEmpty()) {
-                item(key = "label-trusted") { SectionLabel("Paired devices") }
-                items(pairedRows, key = { "trusted-row-${it.first().id}" }) { devices ->
+                item(key = "label-trusted", contentType = "section_label") { SectionLabel("Paired devices") }
+                items(pairedRows, key = { "trusted-row-${it.first().id}" }, contentType = { "paired_row" }) { devices ->
                     Row(flashAnimateItem(motion).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
                         verticalAlignment = Alignment.Top) {
