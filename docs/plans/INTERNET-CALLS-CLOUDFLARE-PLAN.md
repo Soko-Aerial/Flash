@@ -2,10 +2,19 @@
 
 **Status:** PLANNED, not built.
 **Order:** starts only after Stream E reaches E4 (D-7).
-**Decisions:** D-8 (Cloudflare is the internet media provider) and P-9 (provider interface, so coturn remains an option). Open: OD-1 (push), OD-2 (SFU encryption and online cap), OD-4 (budget).
+**Decisions:**
+- D-8: Cloudflare is the internet media provider.
+- P-9: a provider interface, so coturn remains an option.
+- D-15: push waits.
+- D-16: test-server gate.
+- D-17: a pool of Cloudflare accounts in the master dashboard, one assigned per organisation plus an optional backup, with monthly usage shown there.
+
+**Open:** OD-2 (SFU encryption and online cap; the cost facts are in §6.0) and OD-4 (budget).
+
+**Required reading:** [`IMPLEMENTER-EXPECTATIONS.md`](IMPLEMENTER-EXPECTATIONS.md).
 **ADR:** ADR-398.
 **Owner's source spec:** [`reference/video-call-optimization-cloudflare-spec.md`](reference/video-call-optimization-cloudflare-spec.md). Where the spec and this plan disagree, this plan wins, because it was checked against the code.
-**Test IDs:** `CFTURN-01..08`, `CFSFU-01..10`.
+**Test IDs:** `CFTURN-01..08`, `CFACC-01..08`, `CFSFU-01..10`.
 
 ---
 
@@ -94,7 +103,7 @@
 | `FLASH_STUN_URLS` | Unchanged. Suggested value for Cloudflare: `stun:stun.cloudflare.com:3478` |
 
 - **Startup refuses** `cloudflare` without both files, naming the missing variable.
-- **Master mode (if M3 exists):** the master reads these values once, builds **one** shared `CloudflareTurnProvider`, and passes it to every tenant runtime. Its cache key becomes `<orgId>:<deviceId>`.
+- **Master mode:** these env variables are **not** used. The master uses the account pool of §4.5 (one TURN key per organisation per account). If C1 is built before M3, build §4.1–§4.4 for standalone first; §4.5 is built as soon as M3 exists, in the same stream, before C1 counts as done in master mode.
 - **Deployment docs:** `docs/deploy/HUB-SERVER-DEPLOYMENT.md` gains a "Cloudflare TURN" section.
 
 ### 4.3 Tests (`server/src/test`)
@@ -129,21 +138,136 @@
 
 **Exit:** the server gate is green; ADR-398 is ACCEPTED with the verified endpoint URL and date; CFTURN-01..06 are written; progress and handoff are updated.
 
-## 5. Phase C2: usage estimate and budget warnings
+### 4.5 Master mode: a pool of Cloudflare accounts, one per organisation (D-17)
 
-Cloudflare bills TURN and the SFU together by egress: 1 000 GB a month included, then $0.05/GB. The owner must confirm current pricing in their dashboard; the spec's figures are *reported*, not *verified*. The hub cannot read Cloudflare's billing without extra API permissions, so C2 **estimates** usage.
+**The owner (2026-12-07):** *"the cloudflare monthly should show in the master dashboard and i should be able to add multiple cloudflare for each org in master dashboard"*. They chose: several accounts in a pool, one assigned to each organisation, plus an optional backup **used only when the primary fails**. A backup is never used to stretch a free allowance; that could break Cloudflare's terms.
 
-1. **Clients report usage.** At the end of every call leg whose selected candidate type was `relay`, the client sends the bytes it sent and received over the relay in a new hub REST call: `POST /api/v1/calls/usage`, with a `CallUsageDto` of `callId`, `legPeerId`, `relayBytesSent`, `relayBytesReceived`, `durationMs` and `endedAtMs`. Read these from WebRTC stats `candidate-pair` (`bytesSent`/`bytesReceived` of the selected pair) where `local-candidate.candidateType == "relay"`.
-   - The server clamps each value to 0..50 GB and stores it in a `call_usage` table: `month`, `device_id`, `bytes`, `count`.
-   - These are client-reported numbers, so they are **estimates for warnings only**, never for enforcement (spec §10).
-2. **Thresholds:** `FLASH_CF_MONTHLY_GB_WARN` (default 800) and `FLASH_CF_MONTHLY_GB_LIMIT` (default unset, which means warn only).
-   - The console Overview, or the master console in master mode, shows "Internet calls this month: about <n> GB of <limit>".
-   - At the warn level, it shows a banner and audit line `calls.usage.warn`.
-3. **At the limit:** what happens depends on **OD-4**. Until it is answered, only warn. Do not build refusal.
-4. **Documentation:** add the route to `docs/protocol-routes.txt` and `docs/protocol.md`.
-5. **Tests:** clamping; month rollover; warn-once-per-month; the route rejects other devices' call ids. Device tests: `CFTURN-07` (usage appears after a relay call) and `CFTURN-08` (a LAN call adds 0 bytes).
+**Facts** (checked 2026-12-07; *reported* from Cloudflare docs; **re-verify and record in ADR-398 when building**):
+- `POST /client/v4/accounts/{account_id}/calls/turn_keys` creates a TURN key: optional `name`; the response holds `uid` and `key`, a long-term secret. Up to 1 000 keys per account. Source: https://developers.cloudflare.com/api/resources/calls/subresources/turn/methods/create/
+- TURN usage is available only through the GraphQL Analytics API, dataset `callsTurnUsageAdaptiveGroups`. It has egress bytes, ingress bytes and concurrent connections, and can be grouped by key id and by time. Data appears about 30 s after use and **may be sampled**; for billing, Cloudflare advises one summed query per customer per period. Sources: https://developers.cloudflare.com/realtime/turn/analytics/ and https://developers.cloudflare.com/realtime/turn/replacing-existing/
+- So **one TURN key per organisation per account** gives exact per-organisation usage, even when organisations share an account.
+
+**Tables** (master DB, migration component `master_cf` v1):
+
+```sql
+CREATE TABLE IF NOT EXISTS master_cf_accounts (
+  cf_id               BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  label               TEXT   NOT NULL UNIQUE,      -- operator's name for it, 1..64 chars
+  account_id          TEXT   NOT NULL UNIQUE,      -- 32 lower-hex (Cloudflare account id)
+  api_token_sealed    BYTEA  NOT NULL,             -- AES-GCM(KEK), AAD "flash-master-cf-token-v1|" || cf_id
+  included_gb         BIGINT NOT NULL DEFAULT 1000,-- operator-editable; what this account's plan includes per month
+  warn_percent        BIGINT NOT NULL DEFAULT 80,  -- 1..100
+  status              TEXT   NOT NULL CHECK (status IN ('active','disabled')),
+  last_check_at_ms    BIGINT, last_check_error TEXT,
+  created_at_ms       BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS master_org_cloudflare (
+  org_id              BIGINT NOT NULL REFERENCES master_orgs(org_id),
+  cf_id               BIGINT NOT NULL REFERENCES master_cf_accounts(cf_id),
+  role                TEXT   NOT NULL CHECK (role IN ('primary','backup')),
+  turn_key_uid        TEXT   NOT NULL,             -- Cloudflare's uid of the TURN key made for this org
+  turn_key_sealed     BYTEA  NOT NULL,             -- AAD "flash-master-cf-turnkey-v1|" || org_id || "|" || cf_id
+  created_at_ms       BIGINT NOT NULL,
+  PRIMARY KEY (org_id, role)
+);
+CREATE TABLE IF NOT EXISTS master_cf_usage (       -- one row per account+org+month, refreshed hourly
+  cf_id BIGINT NOT NULL, org_id BIGINT NOT NULL, month TEXT NOT NULL,  -- 'YYYY-MM' (UTC)
+  egress_bytes BIGINT NOT NULL, ingress_bytes BIGINT NOT NULL, fetched_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (cf_id, org_id, month)
+);
+```
+
+**API token permissions.** The operator creates an **account API token**, never the Global API Key, with:
+- Realtime/Calls **write**, to create and delete TURN keys and to generate credentials;
+- Account Analytics **read**.
+
+Read the exact current permission names from the Cloudflare dashboard and write them into the master console's help text and `MASTER-SERVER-DEPLOYMENT.md`.
+
+**Master console → Cloudflare page:**
+- **Accounts list:**
+  - label and account id (first 8 characters);
+  - status and last check;
+  - **this month:** egress GB, ingress GB, `included_gb`, and the percentage of the allowance used (egress, as billed);
+  - estimated cost: `max(0, egressGB − included_gb) × 0.05` USD, labelled "estimate: Cloudflare's invoice is the truth";
+  - the organisations assigned to the account.
+- **Add account:** label, account id, API token (a password field, never shown again), included GB.
+  - On save, **verify**: create a throwaway TURN key named `flash-verify-<random>` and delete it again, then run one GraphQL usage query.
+  - On any failure the account is not saved, and the screen shows the Cloudflare error code (never the token): "This token can't create TURN keys" / "This token can't read analytics".
+- **Edit account:** label, included GB, warn percent, replace token (verified the same way), disable.
+  - Disabling an account that is some organisation's primary is refused with "Move {n} organisations to another account first."
+- **Organisation detail → Cloudflare:**
+  - **primary** and **backup** dropdowns of active accounts (the backup must differ);
+  - **this organisation's** usage this month and the last 6 months (from `master_cf_usage`).
+  - Saving creates, through the API, a TURN key named `flash-org-<slug>` in each newly chosen account. The key is sealed and stored. Then the key in the replaced account is deleted.
+  - Order: create new, store, switch, delete old. A crash between steps leaves at most one orphaned key. A reconcile job lists the account's keys (`GET .../turn_keys`) daily and deletes `flash-org-*` keys that no row references.
+- **Overview tile:** "Internet calls this month", the sum over accounts, plus a warning badge when any account passes its warn percent.
+
+**Credential issuing in master mode:** `CloudflareTurnProvider` is created per organisation per account from that organisation's TURN key.
+- **Cache key:** `<orgId>:<deviceId>`.
+- **Failover:** a primary failure (timeout, 5xx, 401/403, or a parse failure) makes the same request use the **backup**. The probe logs `cf.api op=turn failover=backup org=<slug>`.
+- **Return to primary:** the next request after 5 minutes tries the primary again.
+- **No usable account:** with no primary assigned, or with both accounts failing, the §4.1 fallback applies (STUN only or calls unavailable).
+
+**Standalone (self-hosted) hubs** keep the single-account env configuration of §4.2. They have no pool and no dashboard. Their console shows nothing about Cloudflare usage in this plan.
+
+## 5. Phase C2: monthly usage from Cloudflare, warnings in the master dashboard
+
+There are no client-reported numbers: Cloudflare's own analytics are the source (§4.5).
+
+1. **Usage job** on the master, hourly plus at start. For each active account, run **one** GraphQL query against `https://api.cloudflare.com/client/v4/graphql` for the current UTC month: `callsTurnUsageAdaptiveGroups` filtered to the account, summing egress and ingress bytes, grouped by key id.
+   - **Mapping:** map key id → org through `master_org_cloudflare.turn_key_uid`. Usage on a key no row references is shown as "Other keys in this account".
+   - **Writes:** upsert `master_cf_usage`.
+   - **Previous month:** on the 1st, also refresh the previous month once more, because sampled data settles late.
+   - **Query text:** write it from the current schema (GraphQL introspection or the docs' example queries) and paste it into this plan's implementation log. Do not guess field names.
+   - **Fixture:** the response parser is tested against a recorded response, with the token removed, saved as a fixture.
+2. **Errors:** a failed query keeps the last numbers and sets `last_check_error`. The page shows "Usage last updated {time}. Cloudflare didn't answer the last check ({code})."
+3. **Warnings:**
+   - When an account passes `warn_percent` of `included_gb` (egress), the master console shows a banner, the audit gets `cf.usage.warn` once per account per month, and the `cf_usage_warning` email goes to the master admins' addresses (if mail is configured; add the template to MASTER-MULTITENANT §10.6.2 text: "Cloudflare account {label} has used {percent}% of its {included} GB this month ({used} GB).").
+   - Each tenant console's Home shows nothing about Cloudflare. Costs are the operator's business.
+4. **At the limit:** what happens depends on **OD-4**. Until the owner answers, the system only warns. Do not build refusal.
+5. **SFU usage** (C3) gets the same treatment from its own dataset when C3 is built. Verify the dataset name then.
+6. **Tests:**
+   - the parser on the fixture: 0 keys, 1 key, many keys, an unknown key;
+   - month boundary (UTC, Dec→Jan);
+   - warn once per month;
+   - a failed query keeps the old numbers;
+   - token absent from every log line (log capture);
+   - key create/delete ordering with a crash between steps, then the reconcile job removing the orphan;
+   - disable refused while the account is someone's primary;
+   - failover to backup and return to primary after 5 minutes (fake clock).
+
+   Device and dashboard tests:
+
+   | ID | Test | Pass |
+   |---|---|---|
+   | CFTURN-07 | A 10-min relay call in an org, then wait 2 hours | The org's row and the account's row grow by about what the call stats show (± sampling); the timestamp updates |
+   | CFTURN-08 | A LAN call | No change in usage |
+   | CFACC-01 | Add an account with a valid token | Saved; the throwaway key was deleted again (check the Cloudflare dashboard) |
+   | CFACC-02 | Add an account with a token lacking analytics read | Refused with "This token can't read analytics"; nothing saved |
+   | CFACC-03 | Assign org A to account 1 and org B to account 2; calls in both | Usage appears under the right account and org; each org's calls use its own TURN key |
+   | CFACC-04 | Two orgs on one account | Separate per-org numbers |
+   | CFACC-05 | Move an org to another account | A new key is created, the old one deleted; calls keep working |
+   | CFACC-06 | Break the primary's token while a backup is set | Calls still connect; `failover=backup` in the log; the console shows the primary's error |
+   | CFACC-07 | Set `warn_percent` to 1 on a test account and make a call | Banner, audit entry and email, once |
+   | CFACC-08 | Restart the master | Accounts, assignments and usage history are intact |
 
 ## 6. Phase C3: Cloudflare SFU for internet group calls (blocked on OD-2)
+
+### 6.0 What end-to-end encryption would cost (answer to the owner's question, 2026-12-07)
+
+Every call is **already encrypted**: WebRTC always uses DTLS-SRTP. On the LAN and in today's mesh over TURN, that encryption runs device to device, so it is already end to end; TURN only forwards encrypted packets. The question only matters for the **SFU**: there, DTLS ends at Cloudflare, which could see the media unless each video frame is encrypted again with a key only the members hold.
+
+| Cost | How much | Why |
+|---|---|---|
+| **CPU** | Very small: well under 1 % of a phone core | It is AES-GCM over the encoded frame. A 1.5 Mbit/s video is about 190 KB per second, and phones encrypt hundreds of MB per second with the CPU's AES instructions. Video **encoding** costs far more, by orders of magnitude. With the SFU, a sender encrypts each frame once, because there is one sender connection, so it fits "encode once". |
+| **Network** | About 1–3 % more | Each frame carries a small trailer: about 16 bytes of auth tag, 12 bytes of IV and 2 bytes of key index (the WebRTC FrameCryptor format; *reported*, verify in the library source). At 30 fps that is about 7 kbit/s per video and about 12 kbit/s per audio stream, against roughly 500–1 500 kbit/s of video. |
+| **Engineering** | The real cost | The group key must be shared and rotated when someone joins or leaves. Hub groups already have this (`GROUP_SEALED_V1`, epochs), so it is reused, not invented. The desktop needs its own frame encryption code (below). Key-change moments need careful testing, because a receiver with the wrong key sees frozen or garbled video until the next key frame. |
+
+**Library support (checked 2026-12-07 with `javap`):**
+- **Android:** the `io.github.webrtc-sdk:android:125.6422.05` AAR contains `org.webrtc.FrameCryptor`, `FrameCryptorFactory` (`createFrameCryptorForRtpSender/Receiver`), `FrameCryptorKeyProvider` and `FrameCryptorAlgorithm.AES_GCM`. Ready to use.
+- **Desktop:** `dev.onvoid.webrtc:webrtc-java:0.19.0` has `RTCRtpSender.setTransform(RTCEncodedFrameTransformer)` and the same on `RTCRtpReceiver`. That is a hook where our own Java code sees each encoded frame. So the desktop can do it, but **we** must write the frame format so that it matches Android's FrameCryptor byte for byte, including which header bytes stay unencrypted for VP8 and H.264. That needs golden-vector tests between both hosts. Each frame also crosses from native code to Java and back, which costs the desktop a little more CPU than Android (measure it).
+
+**Recommendation for OD-2:** end-to-end, because the CPU and network cost is small. It adds one phase (C3-E2EE) before the SFU goes live. The owner still decides.
 
 **Do not start until the owner answers OD-2:**
 
@@ -207,13 +331,13 @@ The design below assumes answer (a) = "yes, normal SFU" and cap = 8. If the owne
   - the cap reached;
   - a lost SFU.
 
-## 7. Phase C4: push wake-up for calls (blocked on OD-1)
+## 7. Phase C4: push wake-up for calls (ON HOLD by the owner, D-15)
 
-When the app is killed, the relay socket is gone and an incoming hub call cannot ring. Fixing this needs Firebase Cloud Messaging on Android: a new dependency, a Google account, and a privacy change, because the push goes through Google. **Nothing is planned until the owner answers OD-1.** If the answer is yes, write `docs/plans/CALL-PUSH-PLAN.md` first, covering:
-- a high-priority data message carrying only an opaque wake id (no names, no call content);
-- the app reconnecting the relay and receiving the real invite;
-- `CallStyle` full-screen notification rules;
-- the Android 14+ `USE_FULL_SCREEN_INTENT` permission, verified against current docs.
+The owner (2026-12-07): *"the push notification should be on wait now"*. Nothing here is planned or built. Without push, an incoming hub call rings only while the relay socket is alive (today's behaviour). Do not add Firebase or any push dependency. If the owner reopens it, write `docs/plans/CALL-PUSH-PLAN.md` first.
+
+## 7a. Test-server gate (D-16)
+
+Every server part of C1–C3 is deployed to the test server (`myserver`, the `~/flash-master` project from MASTER-MULTITENANT §12 once it exists, otherwise the test Hub after a backup), and the CFTURN, CFACC and CFSFU tests run there **before** any formal deployment. The rules are the same as M8: no secret in the repo, a rollback written first, and the existing test Hub undisturbed.
 
 ## 8. Implementation log
 

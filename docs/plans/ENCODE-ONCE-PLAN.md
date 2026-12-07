@@ -2,6 +2,8 @@
 
 **Status:** PLANNED, not built. Owner decision D-7 (2026-12-07): "build a first then we add cloudflare after that".
 **ADR:** ADR-393. **Roadmap:** [`FLASH-MASTER-ROADMAP.md`](FLASH-MASTER-ROADMAP.md). **Quality contract:** [`HUB-QUALITY-CONTRACT.md`](HUB-QUALITY-CONTRACT.md) applies to every phase.
+**Required reading before code:** [`IMPLEMENTER-EXPECTATIONS.md`](IMPLEMENTER-EXPECTATIONS.md) (what "done" means) and [`HUB-QUALITY-CONTRACT.md`](HUB-QUALITY-CONTRACT.md).
+
 **Test IDs:** `SHENC-01..10` in `docs/testing/TEST-BACKLOG.md`.
 
 ---

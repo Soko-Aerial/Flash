@@ -9313,3 +9313,39 @@ C1 must record here the Cloudflare endpoint URL and the date it was checked. The
 
 ### Alternatives considered
 - coturn only: the owner wants a managed provider. RealtimeKit: per-minute pricing, and a second WebRTC stack in the app.
+
+### Amendments 2026-12-07 (second round of owner answers)
+- **ADR-397 amended (D-13):** SIMPLE removes the step-up phone proof (including when inviting an admin), the approver phone,
+  mandatory TOTP and recovery codes/key screens. Step-up is **not** replaced by a password prompt. Self-hosted hubs keep FULL unchanged,
+  and a standalone server refuses `SIMPLE`. Kept: lockout, CSRF, `SameSite=Strict`, session timeouts, audit chain, role scopes, rate
+  limits. Residual risk recorded in MASTER-MULTITENANT-PLAN §14.
+- **ADR-396 amended (D-18):** listing entries carry a signed `logoSha256`. The logo is a server-normalised 256×256 PNG uploaded by
+  the organisation admin during onboarding.
+- **ADR-398 amended (D-15, D-17):** push (C4) is on hold. The master keeps a pool of Cloudflare accounts, with one TURN key per
+  organisation per account, a primary plus an optional backup used only on failure, and monthly usage read from Cloudflare's GraphQL
+  analytics (`callsTurnUsageAdaptiveGroups`, *reported*, verify when building). There are no client-reported usage numbers.
+- **D-16:** every server change runs on the test server before any formal deployment (`IMPLEMENTER-EXPECTATIONS.md` §6).
+
+## ADR-399 — Master sends email for console password reset, admin invites and email change (Stream M, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-14: "send forgot password request to their email or even change their email too"). Nothing
+built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider is OD-6.
+
+### Decision
+1. Only the master sends mail, through **Eclipse Angus Mail** over SMTP with STARTTLS or TLS and certificate checking on. There is no
+   hand-written SMTP client. Tenants queue mail through `MasterHooks`.
+2. A database outbox (`master_mail_outbox`) holds sealed parameters, retries temporary failures (1/5/15/60/240 min), and wipes the
+   link after sending.
+3. Forgot password always answers the same, at constant cost, rate-limited per email and per IP. A reset link lasts 60 minutes, is
+   one-time, and **never removes TOTP**. Password and email changes notify the old address.
+4. The master operator can send a reset, change an admin's email (old and new addresses notified, sessions ended) and remove an
+   authenticator.
+5. Self-hosted FULL hubs send no mail.
+
+### Alternatives considered
+- Showing links to the operator only (the previous plan): rejected by D-14.
+- A provider HTTP API (Postmark, SES API): SMTP works with any provider and keeps the choice open (OD-6).
+
+### Consequences
+A mailbox compromise gives the console password for an account without TOTP. This is stated in `docs/security.md` when built.

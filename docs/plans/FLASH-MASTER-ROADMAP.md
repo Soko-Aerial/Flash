@@ -2,7 +2,7 @@
 
 **Status:** PLANNED. Nothing in this roadmap is built. Written 2026-12-07 from the owner's decisions in chat.
 
-**Read first:** `AGENTS.md`, `logs/handoff.md`, and `docs/plans/HUB-QUALITY-CONTRACT.md`. The quality contract applies to every phase below, and the bar it sets is the minimum.
+**Read first:** `AGENTS.md`, `logs/handoff.md`, [`IMPLEMENTER-EXPECTATIONS.md`](IMPLEMENTER-EXPECTATIONS.md) (what "done" means here) and `docs/plans/HUB-QUALITY-CONTRACT.md`. Both apply to every phase below. The bar they set is the minimum.
 
 **The three plans this roadmap orders:**
 
@@ -32,6 +32,12 @@
 | D-10 | All invite links for master-hosted organisations live under the **master's URL**. Organisations "piggyback" on one deep-link domain. | "bake one deeplink to our master url then the other orgs can piggyback that for their invite links" |
 | D-11 | A user who finds an organisation in the list sends a request. The organisation's admin sees the requests in their console and accepts them. Invite links keep working for master-hosted organisations too. | "the tenant should just send invite and see those who found it ... and accept them" |
 | D-12 | A **self-hosted** server is never listed. People join it **only with an invite link**, as today. | "if u host ur own server you join using invite link" |
+| D-13 | Master organisations get a **simplified console**. Removed: the phone proof (step-up) before big actions, including inviting an admin; the approver phone; mandatory TOTP; recovery codes and key screens. **Self-hosted servers keep today's strict console.** | "remove some feature like the extra verification when inviting an admin and some other security features"; answered by multiple choice on 2026-12-07 (all four removals; "Self-hosted keeps strict mode") |
+| D-14 | Forgotten passwords are reset **by email**. The master operator can send a reset email and **change an admin's email**. Organisation admins can also change their own email (confirmed by link). | "i should be able to send forgot password request to their email or even change their email too" |
+| D-15 | Push notifications **wait** (OD-1 closed: not now). | "the psuh notification should be on wait now" |
+| D-16 | Everything is deployed to the **test server** and tested there before any formal deployment. | "we have to deploy on our test server and test right before doing a formal deployment" |
+| D-17 | The master dashboard holds a **pool of Cloudflare accounts**. Each organisation gets a primary and an optional backup, used only on failure. Monthly usage shows per account and per organisation. | "the cloudflare monthly should show in the master dashboard and i should be able to add multiple cloudflare for each org"; option "Pool, one assigned per org" chosen 2026-12-07 |
+| D-18 | Organisation admins add their **logo** during onboarding (and later in Settings). It shows in the app's organisation list. | "org logo can be added by org admin in onboarding" |
 
 ## 2. Design choices this roadmap makes (recommended; the owner may veto any)
 
@@ -53,11 +59,12 @@ Each is recorded as an ADR in `docs/decisions.md` (ADR-393..398). If the owner v
 
 | ID | Question | Blocks | Default until answered |
 |---|---|---|---|
-| OD-1 | Push notifications (Firebase Cloud Messaging) so a phone rings when Flash was killed in the background? | Nothing in E or M; a possible phase C4 | No push. Incoming hub calls ring only while the relay socket is alive (today's behaviour) |
-| OD-2 | Internet **group** calls through the Cloudflare SFU: may Cloudflare decrypt media in transit (normal SFU), or must calls stay end-to-end encrypted (frame encryption, more work)? What is the participant cap online? | Phase C3 only | C3 is not started |
+| OD-1 | ~~Push notifications~~ **Answered 2026-12-07: wait (D-15).** | — | No push. Incoming hub calls ring only while the relay socket is alive (today's behaviour) |
+| OD-2 | Internet **group** calls through the Cloudflare SFU: may Cloudflare decrypt media in transit (normal SFU), or must calls stay end-to-end encrypted (frame encryption)? What is the participant cap online? The cost facts the owner asked for are in CLOUDFLARE §6.0: under 1 % CPU, about 1–3 % more network; the work is in key handling and the desktop frame format. Recommendation: end-to-end. | Phase C3 only | C3 is not started |
 | OD-3 | Domain and production server for the master | Phase M9 only | Test deployment only (M8) |
-| OD-4 | Monthly Cloudflare budget and what happens at the limit (refuse new internet calls, or audio-only) | C2 exit | Warn-only thresholds (C2) |
-| OD-5 | Organisation logos in the list | Nothing | Text-only list (first letter of the name in a coloured circle, as `FlashAvatar` does) |
+| OD-4 | What happens when a Cloudflare account reaches its monthly allowance: refuse new internet calls, go audio-only, or warn only? Usage is shown in the master dashboard either way (D-17). | Nothing; C2 ships warn-only | Warn-only (banner, audit, email) |
+| OD-5 | ~~Organisation logos~~ **Answered 2026-12-07 (D-18):** uploaded by the organisation admin during onboarding. | — | — |
+| OD-6 | Which SMTP provider (and sending address) for the master's emails? Any provider with SMTP works. | MAIL-* tests in M8 | Mail disabled; links shown to the operator instead |
 
 ## 4. Order and dependencies
 
@@ -68,9 +75,9 @@ M0 inventory ─► M1 Postgres ─► M2 base path ─► M3 master ─► M4 l
                                                      │                          │
                                                      └──► M6 simple console ◄───┘
                                                                     │
-                                              M7 app (list, request, first run) ─► M8 test deployment ─► M9 production (OD-3)
+                                              M7 app (list, request, first run) ─► M8 TEST-SERVER GATE (D-16) ─► M9 production (OD-3)
 
-C0 Cloudflare account (owner) ─► C1 Cloudflare TURN ─► C2 usage guard ─► C3 SFU (OD-2) ─► C4 push (OD-1)
+C0 Cloudflare account (owner) ─► C1 Cloudflare TURN + account pool ─► C2 usage in master dashboard ─► C3 SFU (OD-2) ─► test-server gate     C4 push: ON HOLD (D-15)
 ```
 
 - **Streams E and M are independent.** E touches `core/calling` (Android source set) and the settings UI. M touches `server/`, `core/hub-protocol`, `core/enterprise` and new UI. They may run in parallel in separate worktrees (`AGENTS.md` §36: one Gradle build at a time, through the lock script).
@@ -88,7 +95,8 @@ C0 Cloudflare account (owner) ─► C1 Cloudflare TURN ─► C2 usage guard �
 7. **Probes:** a new log namespace is registered in `docs/testing/PROBES.md` before it is emitted.
 8. **Records each phase:** `logs/progress.md`, `logs/handoff.md`, ADR amendments in `docs/decisions.md`, `logs/errors.md` for defects, `logs/experiments.md` for measurements (next free EXP id on 2026-12-07: **EXP-148**), and `docs/testing/TEST-BACKLOG.md` for every test not yet run (section "2026-12-07 — Master roadmap").
 9. **Commits:** one focused commit per phase step, Conventional Commits style: `feat(calling): ...`, `feat(server): ...`, `docs(plans): ...`. Never commit `keystore.properties`, signing keys, the master KEK, any `.pk8`, or Cloudflare tokens. Never push unless the owner asks.
-10. **Shared logs with someone else's uncommitted edits:** stage HEAD plus your own hunks only (`git hash-object -w --no-filters` + `git update-index --cacheinfo`). Never commit another session's hunks.
+10. **Test server before production (D-16):** no server change is formally deployed before it ran on the test server and its tests passed there (IMPLEMENTER-EXPECTATIONS §6).
+11. **Shared logs with someone else's uncommitted edits:** stage HEAD plus your own hunks only (`git hash-object -w --no-filters` + `git update-index --cacheinfo`). Never commit another session's hunks.
 
 ## 6. Phase index
 
@@ -105,15 +113,15 @@ C0 Cloudflare account (owner) ─► C1 Cloudflare TURN ─► C2 usage guard �
 | M3 | MASTER §7 | Master service, tenant runtimes, front door, master console, create organisation | MTEN-04..09 |
 | M4 | MASTER §8 | Signed organisation list, the two listing switches | MDIR-01..04 |
 | M5 | MASTER §9 | Request to join, accept or reject, bound enrolment token | OJR-01..08 |
-| M6 | MASTER §10 | Simple tenant console (email + password, optional TOTP) | CONS-01..07 |
+| M6 | MASTER §10 | Simple tenant console (D-13 removals), email reset and email change (D-14), logo upload (D-18) | CONS-01..10, MAIL-01..08, LOGO-01..04 |
 | M7 | MASTER §11 | App: first-run chooser, organisation list, request flow, one organisation at a time | OJR-09..16 |
-| M8 | MASTER §12 | Test deployment, 50-organisation load, backups, runbook | MTEN-10..14 |
+| M8 | MASTER §12 | **Gate:** deploy on the test server, run every Stream M test there, 50-organisation load, backups, runbook; the owner signs off | MTEN-10..14 + every M test |
 | M9 | MASTER §13 | Production domain and server (OD-3) | MTEN-15 |
 | C0 | CLOUDFLARE §3 | Owner creates the Cloudflare account and keys | none |
-| C1 | CLOUDFLARE §4 | Cloudflare TURN provider | CFTURN-01..06 |
-| C2 | CLOUDFLARE §5 | Usage estimate and budget warnings | CFTURN-07..08 |
+| C1 | CLOUDFLARE §4 | Cloudflare TURN provider; master account pool, one TURN key per organisation, backup failover | CFTURN-01..06, CFACC-01..06 |
+| C2 | CLOUDFLARE §5 | Monthly usage from Cloudflare analytics in the master dashboard; warnings | CFTURN-07..08, CFACC-07..08 |
 | C3 | CLOUDFLARE §6 | SFU for internet group calls (needs OD-2) | CFSFU-01..10 |
-| C4 | CLOUDFLARE §7 | Push wake-up for calls (needs OD-1) | defined when OD-1 is answered |
+| C4 | CLOUDFLARE §7 | Push wake-up for calls: **on hold** (D-15) | none |
 
 ## 7. Implementation log
 

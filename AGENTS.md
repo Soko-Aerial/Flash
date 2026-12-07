@@ -930,7 +930,9 @@ This section must be updated by the AI as implementation progresses.
 - M: a Postgres master server with an organisation list, join requests and a simple tenant console, `MASTER-MULTITENANT-PLAN.md`.
 - C: Cloudflare TURN, then the SFU, `INTERNET-CALLS-CLOUDFLARE-PLAN.md`.
 
-The owner's decisions are D-1..D-12. ADR-393..398 hold the design choices, and OD-1..OD-5 are still open. Build E first (D-7).
+The owner's decisions are D-1..D-18. The design choices are ADR-393..399. Open questions: OD-2, OD-3, OD-4, OD-6. Build E first (D-7).
+
+**Read `docs/plans/IMPLEMENTER-EXPECTATIONS.md` before implementing any phase.** Every server change must run on the test server before a formal deployment (D-16).
 
 **2026-12-06 — Hub v4 "Badge" home and rectangular bottom nav (ADR-392), host-verified, not device-verified.** The owner chose design D (`design/hub-v4-options/index.html`) over the cluttered v3 front page. The Hub home is a membership card (organisation, this device, the connection in words), three doors (News, People, Groups) and one latest item; the phone bottom nav is a 64dp bar with 24dp corners and a 72dp chip. The second pass redesigned and wired every screen behind the home in the same language (mock `design/hub-v4-screens/index.html`). Spec `docs/ui/hub-v4-badge.md`; device checks `HUBV4-01..13`.
 

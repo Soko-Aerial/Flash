@@ -1,5 +1,47 @@
 # Progress Log
 
+## 2026-12-07 — Master roadmap, second round: simplified console, email reset, Cloudflare pool, logos, expectations (docs only)
+
+### Worked on
+The owner's follow-up:
+- remove the extra verification and some security features;
+- password reset and email change by email;
+- push on hold;
+- the question "does encryption cost more CPU or network";
+- test on the test server before formal deployment;
+- Cloudflare usage in the master dashboard with several accounts;
+- organisation logos;
+- an expectations file so the work is not half-baked.
+
+Three choices were asked as multiple choice and answered: all four removals; self-hosted keeps the strict console; a pool of Cloudflare accounts with one assigned per organisation.
+
+### Changed
+- `docs/plans/IMPLEMENTER-EXPECTATIONS.md` (new): what "done" means per kind of work, the half-baked list, per-stream checklists, evidence, the test-server rule, stop-and-ask, and how to stop mid-phase honestly.
+- `MASTER-MULTITENANT-PLAN.md`:
+  - §10.1 rewritten for the D-13 removals (FULL unchanged);
+  - §10.6 email (Angus Mail, outbox, templates, forgot-password, email change);
+  - §10.7 logo (upload, safe decoding, signed hash);
+  - master console admin actions and mail page;
+  - §12 M8 as a mandatory test-server gate next to, not over, the test Hub.
+- `INTERNET-CALLS-CLOUDFLARE-PLAN.md`:
+  - §4.5 account pool (one TURN key per organisation per account, backup failover);
+  - §5 usage from Cloudflare GraphQL analytics shown in the master dashboard;
+  - §6.0 the encryption cost answer;
+  - §7 push on hold;
+  - §7a test-server gate.
+- `FLASH-MASTER-ROADMAP.md`: D-13..D-18, OD-1/OD-5 closed, OD-6 (SMTP provider) added. `docs/decisions.md`: amendments and ADR-399.
+- `TEST-BACKLOG.md`: CONS-08..10, MAIL-01..08, LOGO-01..04, CFACC-01..08.
+
+### Verification
+Documentation only. The library facts were checked with `javap`:
+- the Android webrtc-sdk AAR has `FrameCryptor` with AES-GCM;
+- desktop `webrtc-java 0.19.0` has `RTCRtpSender/Receiver.setTransform(RTCEncodedFrameTransformer)`.
+
+Cloudflare facts (the TURN key create API and the TURN analytics dataset) are *reported* from its docs and must be re-verified when building.
+
+### Remaining
+OD-2, OD-3, OD-4 and OD-6 are open. Next: E0 and M0.
+
 ## 2026-12-07 — Master roadmap planned: encode once, master server, Cloudflare (docs only)
 
 ### Worked on

@@ -10235,7 +10235,7 @@ Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.
 
 ## 2026-12-07 — Master roadmap: encode once, master server, Cloudflare (PLANNED — nothing built)
 
-Every test below is owed by a phase that does not exist yet. The phase writes the full setup and log lines into the test when it is
+Every test below is owed by a phase that does not exist yet. **Every server-side test runs on the test server before any formal deployment (D-16).** What "done" means: [`IMPLEMENTER-EXPECTATIONS.md`](../plans/IMPLEMENTER-EXPECTATIONS.md). The phase writes the full setup and log lines into the test when it is
 built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). **Status of every item: TODO (not runnable until its phase exists).**
 
 ### Stream E — shared video encoder ([ENCODE-ONCE-PLAN](../plans/ENCODE-ONCE-PLAN.md))
@@ -10290,12 +10290,29 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | OJR-15 | M7 | Desktop request and accept | Same as OJR-09 on Windows |
 | OJR-16 | M7 | TalkBack over the chooser, list and sheet | Every control read correctly; 48 dp targets |
 | CONS-01..07 | M6 | Simple console: setup link, optional TOTP, email login, `/console` entry, join requests, one-click invite, listing switch | Each page at 1440/768/390 px works; screenshots in `docs/testing/measurements/` |
+| CONS-08 | M6 | In a SIMPLE org: invite an admin, revoke a device, change a setting | No phone proof, approver or extra prompt is asked; each action is audited |
+| CONS-09 | M6 | The same actions on a self-hosted (FULL) hub | Phone proof is still demanded exactly as before (D-13 keeps FULL strict) |
+| CONS-10 | M6 | Settings → Admins: add an admin, remove one, try to remove the last organisation admin | Invite email arrives; the removed admin is signed out; the last one is refused with `admins_last_owner` |
+| MAIL-01 | M6/M8 | Master console → Mail → Send test email | Arrives in the owner's inbox; `mail.send template=master_test status=sent` |
+| MAIL-02 | M6/M8 | Create an org with SMTP set | `admin_welcome` arrives; its link sets the password once; a second use shows `setup_link_used` |
+| MAIL-03 | M6/M8 | Tenant login → Forgot password? with a real address and with an unknown address | Same on-screen answer for both; only the real one gets `password_reset`; the link works for 60 min and once |
+| MAIL-04 | M6/M8 | Reset the password of an admin who has TOTP on | Password changes, TOTP is still asked at login; `password_changed` arrives |
+| MAIL-05 | M6/M8 | Master changes an admin's email | Old address gets `email_changed_old`, new gets `email_changed_new`; login works only with the new one; old sessions ended |
+| MAIL-06 | M6/M8 | Admin changes their own email in Settings | Confirmation link to the new address; until it is opened the old email still logs in |
+| MAIL-07 | M6/M8 | Stop SMTP (wrong password) and request a reset; fix it within 15 min | Row retries, then sends after the fix; no link in any log |
+| MAIL-08 | M6/M8 | Forgot password 4 times in an hour for one email | The 4th is not sent; the screen looks the same |
+| LOGO-01 | M6 | Upload a PNG logo during first setup | Shown in the console, the app's org list, the join sheet and the Hub card after joining |
+| LOGO-02 | M6 | Upload a phone JPEG photo with location data | Stored 256×256, no location metadata in the downloaded PNG |
+| LOGO-03 | M6 | Upload a GIF, a 2 MB image and an 8000 px image | Each refused with its own sentence |
+| LOGO-04 | M6 | Remove the logo | The app falls back to the coloured initial after the next list refresh |
 
 ### Stream C — Cloudflare ([INTERNET-CALLS-CLOUDFLARE-PLAN](../plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md))
 
 | ID | Phase | Check | Pass |
 |---|---|---|---|
 | CFTURN-01..06 | C1 | See the plan §4.4 table (mobile data ↔ Wi-Fi, relay-only, TTL renewal, 3-network group, LAN call never uses Cloudflare, wrong token) | As in the plan |
-| CFTURN-07 | C2 | A relay call, then the console | Monthly estimate grows by about the bytes in the call stats |
-| CFTURN-08 | C2 | A LAN call | Estimate unchanged |
+| CFTURN-07 | C2 | A 10-min relay call, then wait 2 h and open the master Cloudflare page | The org's and the account's usage grow by about the call's bytes (Cloudflare analytics, sampled) |
+| CFTURN-08 | C2 | A LAN call | Usage unchanged |
+| CFACC-01..08 | C1/C2 | Account pool: add (valid token, token without analytics), two orgs on two accounts, two orgs on one account, move an org, backup failover, warning at a low threshold, master restart | As in the Cloudflare plan §5 table; run on the test server (D-16) |
+| CFTURN-09 | C4 | — | OBSOLETE before written: push is on hold (D-15) |
 | CFSFU-01..10 | C3 | Written when C3 starts (blocked on OD-2) | — |
