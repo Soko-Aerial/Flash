@@ -9180,3 +9180,136 @@ surface cards of hairline rows, 40dp faces and tiles, small 32dp row buttons and
 screens", mock `design/hub-v4-screens/index.html`). The News row loses its "More" button; its actions open on long press and through a
 screen-reader action. The department page previews five members instead of 25. No action, selection or repository call changed. Device
 checks `HUBV4-09..13`.
+
+## ADR-393 — Encode once per group call on Android with a shared hardware encoder (Stream E, 2026-12-07)
+
+### Status
+PROPOSED, then ACCEPTED in direction by the owner (D-7, 2026-12-07: "build a first then we add cloudflare after that"). Nothing built.
+Plan: `docs/plans/ENCODE-ONCE-PLAN.md`. It moves to ACCEPTED in code only after the E3 device gate (`SHENC-*`, EXP-149).
+
+### Context
+In a group video call, each `PeerConnection` leg has its own video encoder fed by the same camera track. Four people means three
+hardware encodes of the same picture on every phone (`FlashGroupCallSession.kt:1259-1270`, ENCODE-ONCE-PLAN §2). The owner asked
+for "one stream to multiple devices so we encode once".
+
+### Decision
+1. On Android, wrap `HardwareVideoEncoderFactory` (not `DefaultVideoEncoderFactory`, which returns a native fallback that cannot be
+   wrapped). Return `VideoEncoderFallback(software, SharedLegEncoder)` so the software fallback stays.
+2. Legs whose key (codec, codec parameters, width, height, fps) matches share one real encoder, run on a serial executor per group.
+   Encoded frames are copied into pooled ref-counted buffers for each leg.
+3. A late joiner or a lost packet requests a keyframe for the whole group. Bitrate is the minimum across the group. A weak leg,
+   simulcast, a key mismatch or an init failure detaches that leg to its own encoder.
+4. It is behind the flag `shared_video_encoding` (off until E4) with the probe `call.sharedenc`.
+5. The desktop is not changed (P-8): `webrtc-java 0.19.0` has no Java encoder-factory hook.
+
+### Alternatives considered
+- Simulcast per leg: still encodes several times. An SFU (Cloudflare, C3): needs the internet, so it does not help LAN calls.
+  A local SFU on a phone: one more relay hop and more CPU on the host phone. A native libwebrtc patch: too large to maintain.
+
+### Revisit when
+E3 measurements show less than a 25 % CPU saving, or a webrtc-sdk upgrade changes the encoder factory API.
+
+## ADR-394 — PostgreSQL is the only hub server database (Stream M, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-3). Nothing built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5 (M1).
+
+### Context
+The hub uses one SQLite file through raw JDBC and `BEGIN IMMEDIATE`. The master server needs a master database and one database per
+organisation, with backups, roles and concurrent writers.
+
+### Decision
+1. Master and self-hosted hubs both use Postgres (P-5). There is one engine and one test matrix.
+2. `immediate` becomes a transaction plus `pg_advisory_xact_lock(0x464C415348554231)`, which keeps SQLite's single-writer
+   semantics. Every `INTEGER` becomes `BIGINT`. FTS5 becomes a `tsvector` GIN index (`'simple'`). The full mapping table is
+   MASTER-MULTITENANT-PLAN §5.4.
+3. Migrations are squashed to one Postgres baseline per component. `migrate-from-sqlite` imports a 2.3.x hub read-only.
+4. Tests use embedded Postgres (zonky), with no Docker on the dev box.
+
+### Alternatives considered
+- Keep SQLite and use one file per organisation: no roles, weak concurrent writes, awkward backups across 50+ files.
+- Supporting both SQLite and Postgres: two test matrices.
+
+### Revisit when
+M1 shows the advisory lock is a throughput bottleneck (measure it in M8).
+
+## ADR-395 — Master server: tenant runtimes, custodial organisation roots, path-based URLs (Stream M, 2026-12-07)
+
+### Status
+PROPOSED (design choices P-1, P-2, P-3 in `docs/plans/FLASH-MASTER-ROADMAP.md` §2; the owner may veto). It serves owner
+decisions D-1, D-4 and D-10. Nothing built.
+
+### Decision
+1. Each organisation runs as a tenant runtime inside the master JVM: today's `HubServices`, unchanged, on loopback ports with its
+   own Postgres database and role, data directory and keys. A front door proxies `/o/<slug>/...` (HTTP and WebSocket) to it.
+2. The master generates each organisation's P-256 root, seals it under `master.kek` (AES-256-GCM, AAD
+   `flash-master-root-v1|<org_id>`), and renews the 90-day delegation when fewer than 30 days remain.
+3. Tenant URLs are `https://<master>/o/<slug>`. One domain, one certificate and one App Links file serve every organisation.
+4. `HubUrlPolicy.sameHub` becomes path-aware, and the console JS takes its base path from the page.
+
+### Consequences
+Anyone holding `master.kek` plus a database dump can act as any organisation. This is stated in `docs/security.md` when M3 is built.
+Self-hosted hubs keep the offline-root model.
+
+### Alternatives considered
+- One shared hub with a tenant column on every table: rewrites and re-reviews about 23 500 lines, and one missed `WHERE` leaks data
+  between organisations.
+- Subdomains: wildcard certificates and one App Links file per host.
+- A separate process or container per organisation: heavier, needs an orchestrator.
+
+### Revisit when
+M8's 50-tenant load test does not fit the chosen server. The fallback is lazy start and stop of idle tenants, as an amendment.
+
+## ADR-396 — Organisation list and request to join (Stream M, 2026-12-07)
+
+### Status
+PROPOSED for P-4 and P-7; it serves owner decisions D-6, D-11 and D-12. Nothing built. Plan: MASTER-MULTITENANT-PLAN §8, §9, §11.
+
+### Decision
+1. `GET /api/v1/orgs` returns entries signed by the master's listing key, under the domain tag `flash-org-listing-v1` and the
+   canonical encoder of `OrgMemberStatement`. The app has the listing key built in, and drops an entry that is unsigned, older than
+   24 h, or whose `hubUrl` is not `<master>/o/<slug>`.
+2. An organisation is listed only when the master switch, the organisation switch and `status = active` are all true. Self-hosted
+   hubs are never listed.
+3. A request is signed with the device identity key (`flash-org-join-v1`). The admin's Accept mints a one-time invite bound to that
+   key's SPKI hash. The app then runs the existing `/enroll` unchanged.
+4. One organisation per device (D-2): the app refuses a request while enrolled, and an invite link cancels a pending request after
+   asking.
+
+### Alternatives considered
+- Joining from the list without approval: rejected by D-11.
+- An unsigned list protected by TLS alone: a compromised proxy could swap the root.
+
+## ADR-397 — Simple tenant console: email login, optional TOTP (Stream M, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-5); P-6 (email as login id, master `/console` lookup) PROPOSED. Nothing built.
+Plan: MASTER-MULTITENANT-PLAN §10.
+
+### Decision
+1. `consoleProfile = SIMPLE` for master tenants: email plus password, and TOTP optional per admin (`totp_secret` becomes
+   nullable). Step-up is the password again. No approver phone, delegation panel or keytool text.
+2. The first admin and password resets use one-time setup links (72 h) made by the master operator. No email is sent.
+3. The master `/console` asks for the email and redirects to the organisation's console. This reveals whether an email has a
+   console account, accepted as a trade-off and rate-limited to 10 per minute per IP.
+4. The master console always requires TOTP. Standalone hubs keep `FULL` (today's console).
+
+### Consequences
+Tenant consoles are reachable from the internet. An admin with a weak password and no TOTP is the residual risk the owner accepted.
+
+## ADR-398 — Cloudflare TURN behind a provider interface; SFU later (Stream C, 2026-12-07)
+
+### Status
+ACCEPTED in direction by the owner (D-8; P-9 PROPOSED). Nothing built. Plan: `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md`.
+C1 must record here the Cloudflare endpoint URL and the date it was checked. The SFU (C3) waits for OD-2, push (C4) for OD-1.
+
+### Decision
+1. `CallIceService` takes a `TurnCredentialProvider`: `CoturnProvider` (today's HMAC output, byte-identical) or
+   `CloudflareTurnProvider` (`generate-ice-servers`). It is selected by `FLASH_TURN_PROVIDER`, and the secrets live only in server files.
+2. Credentials are cached per device and reused while more than half their TTL is left (default TTL 7 200 s). The client is unchanged:
+   it already renews at 75 % of the TTL.
+3. When the provider is down: STUN only, or `offLanCallingSupported = false` under `RELAY_ONLY`.
+4. Usage is estimated from client-reported relay bytes, for warnings only (C2). There is no enforcement until OD-4 is answered.
+
+### Alternatives considered
+- coturn only: the owner wants a managed provider. RealtimeKit: per-minute pricing, and a second WebRTC stack in the app.

@@ -1,5 +1,7 @@
 # Current Handoff
 
+> **2026-12-07 (latest) — Master roadmap planned, docs only, nothing built.** Start at `docs/plans/FLASH-MASTER-ROADMAP.md`. It covers Stream E (encode once on Android, `ENCODE-ONCE-PLAN.md`), Stream M (Postgres master server with an organisation list, join requests and a simple console, `MASTER-MULTITENANT-PLAN.md`) and Stream C (Cloudflare TURN, then the SFU, `INTERNET-CALLS-CLOUDFLARE-PLAN.md`). The decisions are ADR-393..398 and the tests are in the backlog section "2026-12-07 — Master roadmap". Open owner questions: OD-1..OD-5. Next: E0 (`SHENC-01`, device session) and M0 (inventories, no device).
+
 > **2026-12-07 (latest) — Save to Downloads for any received file, and APKs open in the installer. Host-verified, not device-verified.** Long-press a received file and choose "Save to Downloads" to copy it to `Download/Flash`. The manifest now declares `REQUEST_INSTALL_PACKAGES`, so tapping an APK reaches the installer (ERROR-1137). Next: `FILESAVE-01` on the V760.
 
 > **2026-12-06 (latest) — Chat-list folder bar made shorter, host-verified, not device-verified.** The chips are 32 dp pills in 48 dp touch targets. The bar is 48 dp tall instead of 64 dp, and the chips are packed tighter (`FlashChatFolderBar.kt`). Folder and chat-list tests passed (77), and a desktop render was checked. Next: `FOLDERBAR-01` on the V760.

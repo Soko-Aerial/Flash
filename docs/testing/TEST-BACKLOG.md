@@ -10232,3 +10232,70 @@ Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.
 - **Steps:** rename the group in the console.
 - **Pass:** both hosts show the new name after the next sync (`org.roster.title reason=rename`). A group renamed locally on the LAN keeps its local name.
 - **Status:** TODO.
+
+## 2026-12-07 — Master roadmap: encode once, master server, Cloudflare (PLANNED — nothing built)
+
+Every test below is owed by a phase that does not exist yet. The phase writes the full setup and log lines into the test when it is
+built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). **Status of every item: TODO (not runnable until its phase exists).**
+
+### Stream E — shared video encoder ([ENCODE-ONCE-PLAN](../plans/ENCODE-ONCE-PLAN.md))
+
+| ID | Phase | Check | Pass |
+|---|---|---|---|
+| SHENC-01 | E0 | Baseline S1 (3 phones + desktop, 10 min ×3) and S2 (1:1) with `tools/call-bench/sample.ps1` on the V760 and Infinix | EXP-148 written with encoder count, median/p95 CPU, thermal and battery per run |
+| SHENC-02 | E2 | Flag on, S1 once on the V760 | `call.sharedenc event=stats` with deliveries/encodes ≈ legs; video on every tile |
+| SHENC-03 | E2 | Flag on, S2 once | No regression in picture or CPU you can see; no `leg.detach` |
+| SHENC-04 | E2 | Flag on, one member joins late and one leaves | The late joiner gets video within 2 s (`event=key reason=join`); no green blocks |
+| SHENC-05 | E2 | Flag on, mixed H.264/VP8 peers (desktop in the call) | Desktop legs use their own encoder (`event=group.open` per key); everyone sees video |
+| SHENC-06 | E3 | S1 ×3 against EXP-148 | One camera encoder in `dumpsys media.codec`; median CPU ≥ 15 % lower; EXP-149 |
+| SHENC-07 | E3 | Visual and keyframe load | Receivers' `pliCount`/`firCount` ≤ baseline + 20 %; owner sees no smearing |
+| SHENC-08 | E3 | 20 join/leave cycles in one call | No leaked encoder after the call; no crash |
+| SHENC-09 | E4 | Screen share during a group call with sharing on | The share is a separate group with `size=` of the share; the camera group is unaffected |
+| SHENC-10 | E4 | Default on after a fresh install, then turn it off in Settings | On by default; an explicit off survives restart and the probe then shows no groups |
+
+### Stream M — master server ([MASTER-MULTITENANT-PLAN](../plans/MASTER-MULTITENANT-PLAN.md))
+
+| ID | Phase | Check | Pass |
+|---|---|---|---|
+| PGSQL-01 | M1 | Standalone hub on Postgres via Docker compose on the test server | Health OK; enrol, chat relay, announcements and files work |
+| PGSQL-02 | M1 | `migrate-from-sqlite` on a copy of the test Hub's `flash-hub.db` | Row counts match per table; enrolled devices reconnect without re-enrolling |
+| PGSQL-03 | M1 | Announcement search on Postgres | Prefix and multi-word search find the same items as before |
+| PGSQL-04 | M1 | `pg_dump -Fc` backup and restore onto a fresh database | The hub starts on the restored database with the same devices |
+| MTEN-01 | M2 | Standalone hub at `/` after M2 | Every existing invite and App Link still opens Flash |
+| MTEN-02 | M2 | Hub at `/o/acme` behind a test proxy | Enrol, relay and console work; the console's API calls use `/o/acme/console/api/v1` |
+| MTEN-03 | M2 | `https://<master>/o/acme/invite/enroll#...` on Android | Opens Flash, not the browser (after App Links verification) |
+| MTEN-04 | M3 | `master-init`, `master-admin-add` (TOTP), `serve-master` | Master console login needs the code; wrong code locks after 5 tries |
+| MTEN-05 | M3 | Create two organisations | Both `active`; setup links shown once; delegation files present |
+| MTEN-06 | M3 | Enrol one phone in each through the front door | Both chat within their org; neither sees the other's directory |
+| MTEN-07 | M3 | Suspend one org | Its devices get "This organisation is suspended."; the other org is unaffected |
+| MTEN-08 | M3 | Kill one tenant's database connection | That org answers 503; others keep working; Restart recovers it |
+| MTEN-09 | M3 | Tenant A's database role tries to connect to tenant B's database | Refused |
+| MTEN-10 | M8 | Test deployment end to end with the owner (V760, Infinix, Windows) | List, request, accept, message, call across two orgs |
+| MTEN-11 | M8 | Delegation renewal with `master-debug-renew` | New serial; devices stay connected |
+| MTEN-12 | M8 | Master restart | Every tenant comes back; devices reconnect without user action |
+| MTEN-13 | M8 | Restore drill from the backup runbook on a fresh machine | All orgs come back with the KEK file; without it, startup refuses |
+| MTEN-14 | M8 | 50-tenant load test (`-PincludeLoad`) | Numbers recorded as an EXP; the owner decides whether it fits |
+| MTEN-15 | M9 | Production domain: `adb shell pm get-app-links com.transfer.flash` | Master host `verified`; invite links open the app |
+| MDIR-01 | M4 | Org list with each combination of the two switches | Listed only when both are on |
+| MDIR-02 | M4 | App first run with the built-in master | Chooser shows; "Find my organisation" lists active, listed orgs |
+| MDIR-03 | M4 | Tamper an entry (test proxy changes `rootFingerprint`) | The app drops it (`master.list.reject reason=signature`) |
+| MDIR-04 | M4 | Search with `%`, `_` and accented names | Literal match; no SQL wildcard effect |
+| OJR-01..08 | M5 | Server behaviour: request, poll, cancel, accept, reject, expiry, limits, bound invite | As listed in MASTER-MULTITENANT-PLAN §9 exit |
+| OJR-09 | M7 | Request from the app, admin accepts | Phone enrols by itself within 20 s in the foreground; "You're in {org}" |
+| OJR-10 | M7 | Admin accepts while the app is killed (Android) | Enrolled within 15 min via WorkManager; notification shown |
+| OJR-11 | M7 | Admin rejects with a reason | The app shows the reason; a new request is possible |
+| OJR-12 | M7 | Request while already enrolled | Refused with "leave first" and a Leave button |
+| OJR-13 | M7 | Open an invite link while a request is pending | The app asks; "Use invite link" cancels the request |
+| OJR-14 | M7 | Request left for 14 days (fake clock on test server) | Expired; the app says so |
+| OJR-15 | M7 | Desktop request and accept | Same as OJR-09 on Windows |
+| OJR-16 | M7 | TalkBack over the chooser, list and sheet | Every control read correctly; 48 dp targets |
+| CONS-01..07 | M6 | Simple console: setup link, optional TOTP, email login, `/console` entry, join requests, one-click invite, listing switch | Each page at 1440/768/390 px works; screenshots in `docs/testing/measurements/` |
+
+### Stream C — Cloudflare ([INTERNET-CALLS-CLOUDFLARE-PLAN](../plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md))
+
+| ID | Phase | Check | Pass |
+|---|---|---|---|
+| CFTURN-01..06 | C1 | See the plan §4.4 table (mobile data ↔ Wi-Fi, relay-only, TTL renewal, 3-network group, LAN call never uses Cloudflare, wrong token) | As in the plan |
+| CFTURN-07 | C2 | A relay call, then the console | Monthly estimate grows by about the bytes in the call stats |
+| CFTURN-08 | C2 | A LAN call | Estimate unchanged |
+| CFSFU-01..10 | C3 | Written when C3 starts (blocked on OD-2) | — |

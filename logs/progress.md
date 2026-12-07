@@ -1,5 +1,30 @@
 # Progress Log
 
+## 2026-12-07 — Master roadmap planned: encode once, master server, Cloudflare (docs only)
+
+### Worked on
+The owner asked for an "extremely detailed" multi-phase plan "so the ai to implement will not guess", covering:
+- encoding a group call's video once instead of once per watcher;
+- a multi-tenant master server on Postgres, with an organisation list in the app, join requests, a simple tenant console and invite links under the master URL;
+- Cloudflare for internet calls.
+
+### Changed
+- `docs/plans/FLASH-MASTER-ROADMAP.md`: owner decisions D-1..D-12, design choices P-1..P-9, open decisions OD-1..OD-5, order, phase index and test IDs.
+- `docs/plans/ENCODE-ONCE-PLAN.md`: Stream E, phases E0–E4. Verified facts about the webrtc-sdk AAR and the group call legs; shared `HardwareVideoEncoderFactory` wrapper design; 19 policy tests and 11 host tests listed; device gate table.
+- `docs/plans/MASTER-MULTITENANT-PLAN.md`: Stream M, phases M0–M9. Postgres port rules, base paths, master database DDL, provisioning steps, front-door proxy, signed listing, join request routes and tables, simple console, app screens and exact strings.
+- `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md`: Stream C, phases C0–C4. TURN provider interface, caching, usage warnings, SFU outline gated on OD-2, push gated on OD-1.
+- `docs/plans/reference/video-call-optimization-cloudflare-spec.md`: the owner's spec, copied unchanged.
+- `docs/decisions.md`: ADR-393..398.
+- `docs/testing/TEST-BACKLOG.md`: section "2026-12-07 — Master roadmap" (SHENC, PGSQL, MTEN, MDIR, OJR, CONS, CFTURN, CFSFU).
+
+### Verification
+Documentation only. Every code reference in the plans was read in this session. The webrtc-sdk encoder classes were checked with
+`javap` against the AAR. No build was run, because no code changed.
+
+### Remaining
+- Owner answers OD-1 (push), OD-2 (SFU encryption and online cap), OD-3 (domain and server), OD-4 (Cloudflare budget), OD-5 (logos).
+- First implementation step: E0 baseline (`SHENC-01`) needs a device session. M0 (inventories) needs no device and can run in parallel.
+
 ## 2026-12-07 — Save any received file to Downloads; APKs open in the installer
 
 ### Worked on
