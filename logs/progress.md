@@ -1,5 +1,51 @@
 # Progress Log
 
+## 2026-12-08 — Phase M2b: the hub server split into Gradle modules (ADR-400), host-verified
+
+### Worked on
+MASTER-MULTITENANT-PLAN §6b on `feature/master-server`: one commit per step, M2b-0..M2b-9. The explain-back and the full report
+("M2b report": module table, test count per step, every `internal` → `public` change, deviations) are in the plan.
+
+### Changed
+- **M2b-0:** package moves inside `:server` cut the package cycle: new `http` and `security` packages, and the interfaces
+  `DeviceDirectory`, `SessionKicker` and `AnnouncementBroadcaster`.
+- **M2b-1..M2b-8:** `server/foundation`, `identity`, `directory`, `calls`, `messaging`, `announcements`, `files` and `admin` are
+  modules. Package names are unchanged and the tests moved with their code. `:server` stays the runtime in `server/`, so
+  `installDist`, the Dockerfile and `deploy.ps1` are unchanged.
+- **`calls`:** the active-call table moved out of `RelayFrameRouter` behind `CallSignalPolicy`, with the same rules.
+  `CallSignalPolicyTest` has 9 tests.
+- **Test fixtures:** `PostgresTestDatabase` is in foundation's test fixtures; `FakeWebSocketSession` and `testGroupEnvelope` are
+  in messaging's.
+- The admin-ui assets and their Node tests moved to `server/admin/` (`admin-ui-tests/` next to the assets, so relative paths hold).
+- **M2b-9:** `ServerModuleGraphTest` enforces the §6b.2 table: unknown modules, disallowed edges, any user of the runtime or of
+  `admin`, and cycles. The runtime build dropped unused dependencies (`ktor-server-auth`, plus libraries that come through
+  foundation). Module jars are `server-<module>-<version>.jar`. `server-import-graph.py` now reads every module.
+- **Docs:** `HUB-SERVER-DEPLOYMENT.md` (source layout, jar count), `INVITE-LINKS.md`, `AGENTS.md` §5 and §29, ADR-400
+  "Implementation", backlog `SRVMOD-01`.
+
+### Verification
+- `:server:test`: 835 tests, 0 failures. That is 820 before, plus 15 new tests: 1 in M2b-2, 9 in M2b-4 and 5 in M2b-9. The split is
+  runtime 295, foundation 27, identity 44, directory 82, calls 9, messaging 119, announcements 55, files 43 and admin 161.
+  - It ran as two foreground halves, because the memory reaper kills long background runs.
+  - From M2b-4 on, every module was compiled from scratch before its commit.
+- Console Node tests: 102/102 at `server/admin/admin-ui-tests/`.
+- Mutation check of `ServerModuleGraphTest`, restored afterwards: a forbidden `announcements -> messaging` edge failed, and so did
+  a stray `server/zzz` module.
+- `:server:installDist`: 62 jars in about 52 MB. `bin/server help` and `keytool init-root` (into a scratch directory, deleted
+  afterwards) ran from it.
+
+### Problems
+- M2b-2 and M2b-3 do not compile their tests from clean. Incremental compilation hid an `internal` use across modules
+  (`IN_PROGRESS_LEASE_MS`); M2b-4 fixed it.
+- M2b-7 broke `filelimits.test.mjs`, which reads `FileSettings.kt` by path; M2b-8 fixed it.
+- Both are recorded in the plan's report.
+
+### Remaining
+`SRVMOD-01` on the test server (backup first, D-16). ADR-400 becomes ACCEPTED when it passes.
+
+### Next AI
+Run `SRVMOD-01` with the owner. Then start M3 (the master), explain-back first. `MasterHooks` goes into foundation then.
+
 ## 2026-12-08 — Phase M2: a hub can run under a base path (`/o/<slug>`), and the app understands hub paths
 
 ### Worked on

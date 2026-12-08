@@ -1,5 +1,11 @@
 # Current Handoff
 
+> **2026-12-08 (latest) — Phase M2b built on `feature/master-server`: the hub server is split into Gradle modules (ADR-400). Host-verified, not yet on the test server.**
+> - The library modules are `server/{foundation,identity,directory,calls,messaging,announcements,files,admin}`. `:server` is still the runtime in `server/`, and the deploy paths and image are unchanged. `ServerModuleGraphTest` enforces plan §6b.2.
+> - Gate: `:server:test` 835/0 (820 + 15 new), console Node 102/0 (now `server/admin/admin-ui-tests/`), `installDist` builds and runs locally. Report: MASTER-MULTITENANT-PLAN "M2b report".
+> - Owed: `SRVMOD-01`. Back up first, deploy with `deploy.ps1`, then check `/health`, that an enrolled device reconnects, and that a new device enrols. ADR-400 becomes ACCEPTED when it passes.
+> - Next: M3 (the master), explain-back first.
+
 > **2026-12-08 (latest) — Phase M2 built on `feature/master-server`: a hub can run under `/o/<slug>`, and the app understands hub paths. Host-verified, not device-verified.**
 > - New settings: `FLASH_PUBLIC_BASE_PATH` and `FLASH_CONSOLE_BASE_PATH` (`docs/deploy/HUB-SERVER-DEPLOYMENT.md`). A standalone hub keeps its old URLs and cookie.
 > - Gate: `:server:test` 820/0, console Node 102/0, client modules and app/desktop tests green, both compiles green. Report: MASTER-MULTITENANT-PLAN §6.3.

@@ -402,7 +402,7 @@ taken, so the test guard passes, but writers no longer exclude each other. Then 
 - **Console HTML/JS.** The server injects `<html data-base="<consoleBasePath>">` when serving `admin-ui/index.html`. `api.js` reads `document.documentElement.dataset.base` and uses `${base}/api/v1` instead of the hard-coded `/admin/api/v1`. Every `href` and `fetch` in `admin-ui/js` that starts with `/admin` is changed to use the base (fix them from the M0 URL inventory). The Node tests (`server/src/test/resources/admin-ui-tests` or wherever `announcements.test.mjs` lives) gain one test that renders with `data-base="/o/acme/console"` and asserts the API calls go to `/o/acme/console/api/v1/...`.
 - **`AdminWeb.originAllowed`:** already compares against `externalUrl`. Add a test with a path-carrying `externalUrl`.
 - **Generated route list:** `docs/protocol-routes.txt` is generated and sorted (it has no sections). Every phase that adds a route **regenerates** it with the existing generator and commits the result; `RouteTableContractTest` checks it.
-- **Node tests** live in `server/admin-ui-tests/`; run `node --test server/admin-ui-tests/*.test.mjs`.
+- **Node tests** live in `server/admin/admin-ui-tests/` since M2b; run `node --test server/admin/admin-ui-tests/*.test.mjs`.
 
 ### 6.1a Console under a path prefix: cookies, links, assets (all tenants share one browser origin)
 
@@ -553,6 +553,10 @@ a pre-existing race in a test (ERROR-1138), which was fixed in the test.
 | `:server:runtime` | `HubServices`, `core` (`FlashServerEngine`), `Main`, `KeyTool`, `ServerVersion`: the wiring and the executable | all of the above |
 | `:server:master` (built in M3) | the master | `runtime` (it builds `HubServices`), `foundation` |
 | `:server:mail` (built in M6) | Angus Mail, outbox | `foundation` |
+
+**As built (M2b, 2026-12-08):** the runtime is `:server` itself in `server/` (not a `:server:runtime` project), so every deploy
+path is unchanged; `HubDataKey` stays in the runtime (it opens admin and mailbox rows); `MasterHooks` is added by M3. The
+"M2b report" in the implementation log lists the modules, every `internal` → `public` change and the deviations.
 
 **Rules** (checked by a test, §6b.4):
 1. Feature modules never depend on each other except as listed. `admin` and `runtime` are the only modules that see everything.
@@ -1718,6 +1722,94 @@ so that M3's master can use the hub modules through their public API, and each m
   (the `java-test-fixtures` plugin). `HubTestFixture` and `E2eHarness` use classes from every module, so they stay in the
   runtime tests. If `testFixtures` does not work with this Kotlin setup, a `:server:testing` module is used instead and written
   here.
+
+### M2b report (2026-12-08, branch `feature/master-server`, `e5a14c05`..M2b-9)
+
+**Result.** `:server` is split into eight library modules plus the runtime, as §6b.2 lists. No behaviour, wire, database or
+console change: no test was edited to pass, and the count only grew by the new tests. `SRVMOD-01` (the installed jar on the
+test server) is still owed, so ADR-400 stays "accepted in direction" until it passes.
+
+| Module | Directory | Packages | Depends on (`:server:*`) | Tests |
+|---|---|---|---|---|
+| `:server:foundation` | `server/foundation` | `config`, `observability`, `storage`, `http`, `security` | — | 27 |
+| `:server:identity` | `server/identity` | `auth`, `identity`, `invites` (+ `enroll-ui`, `invite-ui`) | foundation | 44 |
+| `:server:directory` | `server/directory` | `directory` | foundation, identity | 82 |
+| `:server:calls` | `server/calls` | `calls` | foundation, identity | 9 |
+| `:server:messaging` | `server/messaging` | `relay`, `mailbox` | foundation, identity, directory, calls | 119 |
+| `:server:announcements` | `server/announcements` | `announcements` | foundation, identity, directory | 55 |
+| `:server:files` | `server/files` | `files` | foundation (main); identity in tests | 43 |
+| `:server:admin` | `server/admin` | `admin` (+ `admin-ui`, `admin-ui-tests/`) | all of the above except calls (through messaging) | 161 |
+| `:server` (runtime) | `server/` | root (`HubServices`, `Main`, `KeyTool`, `HubDataKey`, `SqliteImport`), `core` | all eight | 295 |
+
+**Test count per step** (two filtered foreground runs that together cover every package; see "How the suite was run").
+
+| Step | Commit | Tests | Note |
+|---|---|---|---|
+| before | `24aff966` | 820 | M2 |
+| M2b-0 | `e5a14c05` | 820 | package moves and the three interfaces inside one module |
+| M2b-1 foundation | `dd42f140` | 820 | 793 runtime + 27 |
+| M2b-2 identity | `f90b0a2e` | 821 | + `noServerModuleMainCodeDependsOnTheHubClient` |
+| M2b-3 directory | `747ae79b` | 821 | |
+| M2b-4 calls | `4f62d8a0` | 830 | + `CallSignalPolicyTest` (9) |
+| M2b-5 messaging | `535b62b0` | 830 | |
+| M2b-6 announcements | `e6912d29` | 830 | |
+| M2b-7 files | `32123f22` | 830 | |
+| M2b-8 admin | `2fa6aa43` | 830 | Node admin-ui tests 102/102 |
+| M2b-9 boundary test | `b489a2a7` | 835 | + `ServerModuleGraphTest` (5) |
+
+**Every `internal` → `public` change, with its reason.** Each one is named in its KDoc ("Public since M2b").
+- `foundation`, its exported API (M2b-1): the SQL helpers (`query`, `queryOne`, `update`, `scalarLong`, `longOrNull`,
+  `encodeSet`/`decodeSet`, `encodeList`/`decodeList`, `lockedTransaction`), `respondJson`, `respondError`, `statusFor`,
+  `tooManyRequests`, `withinLimit`, `withinKeyLimit`, the `MESSAGE_*` sentences and `ServerVersion`. Every feature module uses them.
+- `identity`: `inviteWebRoutes` (the runtime installs it); `IdentityStore.IN_PROGRESS_LEASE_MS` (the runtime's
+  `DeviceReplacementTest` waits it out, see deviation 5).
+- `calls`: `callConfigRoutes` (the runtime installs it).
+- `messaging`: `RelayFrameRouter.notifyRetired` (the runtime wires it into `TtlSweeper`), `broadcastGroupPolicyChanged` (the admin
+  console calls it), `mailboxPayloadContext` (the runtime's `HubDataKey` check opens a sealed row), and
+  `MailboxSchema.groupAuthorizationSteps` (`migrate-from-sqlite`).
+- `admin`: `effectiveAllowPersonalHubLink` and `effectiveGroupE2eeMode` (the runtime wires them), `totpSecretContext` (the
+  `HubDataKey` check).
+- `directory`, `announcements` and `files`: none.
+
+**New interfaces** (M2b-0 and M2b-4): `DeviceDirectory` (identity, implemented by `OrganizationDirectory`), `SessionKicker`
+(identity, implemented by `RelayFrameRouter`), `AnnouncementBroadcaster` (announcements, adapted in the runtime) and
+`CallSignalPolicy` (calls, the active-call table that was inside `RelayFrameRouter`; default `CallSignalPolicy.inMemory()`).
+
+**Deviations from the explain-back.**
+1. `HubDataKey` stays in the runtime, not `security`: its startup check opens admin TOTP seeds and mailbox rows, so it needs
+   `admin` and `messaging`. `KeyFiles` stays in `auth` because it verifies signatures with `auth`'s verifier; `SecureFiles` was
+   cut out of it into `security`, with `KeyFileException`.
+2. `QrCodeGenerator` moved to `http`, because both `admin` and `invites` use it. `Render` needed no move.
+3. `FakeWebSocket` (and `testGroupEnvelope`) went to **`:server:messaging`'s** test fixtures, not foundation's: it builds a
+   `RelaySession`. `PostgresTestDatabase` is in foundation's fixtures as planned. `java-test-fixtures` works with this Kotlin
+   setup, so no `:server:testing` module was made.
+4. Tests that build `HubServices`, the engine, `KeyTool` or the e2e harness stayed in the runtime even where their package
+   moved: `RevocationAndEnrolmentTest`, `HiddenDepartmentContactEnforcementTest`, `DeviceNameServiceTest`,
+   `RelayDeliveryContractTest`, `RelayHandshakeContractTest`, `AdminConsoleWebTest`, `AdminDeviceRenameDirectoryTest` and
+   `ConsoleScopeTest`.
+5. **M2b-2 and M2b-3 do not compile their tests from a clean build.** `DeviceReplacementTest` (runtime) read the identity
+   module's `internal IN_PROGRESS_LEASE_MS`; Kotlin's incremental compilation reused the old class files and hid it. M2b-4 fixed
+   it, and from M2b-4 on every commit was compiled from scratch (the module `build/kotlin` and `build/classes` deleted first).
+6. **M2b-7 broke one Node test.** `filelimits.test.mjs` reads `FileSettings.kt` by path; M2b-8 fixed the path when the Node tests
+   moved to `server/admin/admin-ui-tests/` (they sit next to the `admin-ui` they read, so every other relative path stayed).
+7. M2b-9 tidies the runtime build: it drops `ktor-server-auth` (no code used it), `hikaricp`, BouncyCastle and `core:common`
+   (they come through foundation), the serialization compiler plugin (only `admin` has `@Serializable` DTOs) and the direct
+   embedded-Postgres test dependencies (foundation's fixtures bring them). The installed `lib/` loses
+   `ktor-server-auth-jvm-3.0.3.jar` and nothing else, and module jars are named `server-<module>-<version>.jar`.
+
+**Checks.**
+- `ServerModuleGraphTest` (runtime, `deploy`) reads every `server/*/build.gradle.kts` and fails on a module that is not in the
+  §6b.2 table, a table module missing from `settings.gradle.kts`, an edge the table does not allow, a dependency on the runtime,
+  any user of `admin` other than the runtime, or a cycle. Mutation check: adding `api(project(":server:messaging"))` to
+  `announcements` failed with `edges not allowed …: [announcements -> messaging]`, and an extra directory `server/zzz` with a
+  build file failed `everyServerModuleIsInTheTableAndIncludedInTheBuild`. Both were restored.
+- `python -I docs/plans/master/server-import-graph.py` now reads every module's sources: 95 files, no edge outside §6b.2, and
+  the only package cycle left, `auth` ↔ `identity`, is inside the identity module.
+- `:server:installDist` builds; the installed `bin/server help` and `keytool init-root` run from the new `lib/`.
+
+**How the suite was run.** The PC's memory reaper killed a full background `:server:test`, so every step ran it as two
+foreground halves: A = `--tests` `e2e.*`, `relay.*` and `directory.*`; B = every other package plus the root test classes. The
+module test tasks run in both halves (they are dependencies of `:server:test`), and the runtime counts of A and B are added.
 
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

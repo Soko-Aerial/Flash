@@ -135,6 +135,8 @@ logs/
 
 *(Note: `docs/testing.md`, `docs/performance.md`, `docs/known-issues.md`, and `docs/troubleshooting.md` do not exist as top-level files; device testing lives under `docs/testing/`, UI performance under `docs/ui/performance.md`, and known defects/errors in `logs/errors.md`.)*
 
+**Server source layout (M2b, ADR-400).** The hub server is `:server` (runtime: `Main`, `HubServices`, `KeyTool`, engine) in `server/`, plus library modules `server/<name>/` (`foundation`, `identity`, `directory`, `calls`, `messaging`, `announcements`, `files`, `admin`) with unchanged package names. Which module may depend on which is `docs/plans/MASTER-MULTITENANT-PLAN.md` §6b.2, enforced by `ServerModuleGraphTest`. `:server:test` runs every module's tests; the admin console's assets are in `server/admin/src/main/resources/admin-ui/` and its Node tests in `server/admin/admin-ui-tests/`.
+
 Create missing files when needed.
 
 Do not create unnecessary documentation for trivial changes, but **important work must be recorded**.
@@ -924,6 +926,8 @@ The next AI should be able to continue immediately.
 This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
+
+**2026-12-08 — Stream M Phase M2b built on `feature/master-server`: the hub server is split into Gradle modules (ADR-400), host-verified, not yet run on the test server.** `:server` (in `server/`) is still the runtime and the deploy paths are unchanged. The libraries are `server/{foundation,identity,directory,calls,messaging,announcements,files,admin}`. `ServerModuleGraphTest` enforces the §6b.2 dependency table and was mutation-checked. It is a pure refactor: `:server:test` 835/0 (820 before, plus 15 new tests), and console Node 102/0 at its new path `server/admin/admin-ui-tests/`. Report: `docs/plans/MASTER-MULTITENANT-PLAN.md` "M2b report". Owed: `SRVMOD-01` on the test server; ADR-400 becomes ACCEPTED when it passes. Next: M3 (the master).
 
 **2026-12-08 — Stream M Phase M2 built on `feature/master-server`: a hub can run under a base path (`/o/<slug>`), and the app understands hub paths. Host-verified, not device-verified.** New settings `FLASH_PUBLIC_BASE_PATH` / `FLASH_CONSOLE_BASE_PATH`; a prefixed console gets its own cookie (`__Secure-flash_admin_<slug>`, `Path=<consoleBase>/`); invite links stay at the master root. `:server:test` 820/0, console Node 102/0, client tests and both compiles green. Report: `docs/plans/MASTER-MULTITENANT-PLAN.md` §6.3; owed `MTEN-01..03`. Test hub on Postgres: PGSQL-02/04 PASS, PGSQL-01 PARTIAL, PGSQL-03 TODO. Next: M2b (server modules), when the owner says go.
 

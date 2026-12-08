@@ -9430,6 +9430,13 @@ The owner asked whether to port the server to Rust now instead.
 4. What keeps a later port possible is the **protocol**, not the language: `docs/protocol.md`, `docs/protocol-routes.txt` with
    `RouteTableContractTest`, and the golden vectors. Any future implementation, Rust included, must pass those.
 
+### Implementation (M2b, 2026-12-08)
+Built on `feature/master-server` in ten commits (M2b-0..M2b-9), host-verified (`:server:test` 835/0, Node 102/0). The runtime is
+`:server` itself in `server/`, not a renamed `:server:runtime`, so the jar, `installDist` and the Docker image keep their paths.
+The libraries are `server/<name>/` with unchanged package names. `ServerModuleGraphTest` enforces the dependency table and was
+mutation-checked. The list of every `internal` → `public` change, the deviations and the test count per step are in
+`MASTER-MULTITENANT-PLAN.md` ("M2b report"). This ADR becomes fully ACCEPTED when `SRVMOD-01` passes on the test server.
+
 ### Alternatives considered
 - Port everything to Rust now: months of rewrite and re-review, a duplicated protocol layer, and the M plan blocked.
 - Port only hot parts now: no measurement says any part is hot.

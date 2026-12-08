@@ -162,8 +162,8 @@ tools\flash-gradle.cmd :server:installDist      (Windows, from the repo root; Po
 ./gradlew :server:installDist                   (Linux/macOS; on a shared PC use the repo's lock script, §36 of AGENTS.md)
 ```
 
-Result: `server/build/install/server/` — a `bin/server` launcher plus `lib/*.jar` (~51 MB,
-57 jars). Copy that directory to the server and run:
+Result: `server/build/install/server/` — a `bin/server` launcher plus `lib/*.jar` (~52 MB,
+62 jars, measured 2026-12-08). Copy that directory to the server and run:
 
 ```bash
 java -Xmx512m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC -cp '/opt/flash-hub/app/lib/*' com.transfer.flash.server.MainKt serve
@@ -189,6 +189,13 @@ start a brand-new organisation until you pin the root fingerprint (that is the p
 > Both `server/build/install/server` and the image build require the **repository**, because
 > the hub depends on the shared `:core:hub-protocol` module. They are not published to
 > Maven Central.
+
+> **Source layout (M2b, ADR-400).** `:server` (in `server/`) is the runtime: `Main`, `HubServices`, `KeyTool` and the
+> engine. The rest of the hub is eight library modules in `server/<name>/`: `foundation`, `identity`, `directory`, `calls`,
+> `messaging`, `announcements`, `files` and `admin`. `:server:installDist` builds them all, and `lib/` holds one
+> `server-<module>-<version>.jar` each next to `server-<version>.jar`. The build command, the install directory, the
+> main class and the image are unchanged. `:server:test` runs every module's tests; the console's Node tests are in
+> `server/admin/admin-ui-tests/` (`node --test server/admin/admin-ui-tests/*.test.mjs`).
 
 ---
 
@@ -236,7 +243,7 @@ newer schema (downgrade protection).
 
 Command-line values take precedence over environment variables and defaults. Use the spelling
 shown for each setting. In particular, set the root-pin requirement to `true` and use `false`
-to disable personal group linking. See [`ServerConfig`](../../server/src/main/kotlin/com/transfer/flash/server/config/ServerConfig.kt)
+to disable personal group linking. See [`ServerConfig`](../../server/foundation/src/main/kotlin/com/transfer/flash/server/config/ServerConfig.kt)
 for supported values and validation.
 
 | Env var | CLI | Default | Meaning |
