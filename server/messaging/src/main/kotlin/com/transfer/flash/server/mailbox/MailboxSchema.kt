@@ -105,8 +105,8 @@ object MailboxSchema {
 
     const val GROUP_AUTHORIZATION_COMPONENT = "mailbox_group_authorization"
 
-    /** The `mailbox_group_authorization` steps (also applied by `migrate-from-sqlite`). */
-    internal fun groupAuthorizationSteps(): List<Migration> {
+    /** The `mailbox_group_authorization` steps (also applied by `migrate-from-sqlite`, so public since M2b, ADR-400). */
+    fun groupAuthorizationSteps(): List<Migration> {
         val retire = "UPDATE mailbox_envelopes SET expires_at = 0, undeliverable_reason = '$GROUP_MEMBER_REMOVED'"
         val migration = Migration(1, "mailbox_group_authorization: Postgres baseline (retire queued group messages when a membership is deleted)") { conn ->
             conn.createStatement().use { st ->

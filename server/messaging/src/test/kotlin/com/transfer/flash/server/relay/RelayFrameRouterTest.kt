@@ -980,12 +980,3 @@ class RelayFrameRouterTest {
         }
     }
 }
-
-/** A transport-shaped fixture. These router tests do not open the encrypted payload. */
-internal fun testGroupEnvelope(group: String, sender: String, cipherBytes: Int = 48): String {
-    val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
-    fun encode(text: String) = encoder.encodeToString(text.encodeToByteArray())
-    fun bytes(size: Int) = encoder.encodeToString(ByteArray(size))
-    return listOf("1", encode(group), "1", encode("key"), encode(sender), encode("GROUP"),
-        bytes(12), bytes(cipherBytes), bytes(64)).joinToString(".")
-}

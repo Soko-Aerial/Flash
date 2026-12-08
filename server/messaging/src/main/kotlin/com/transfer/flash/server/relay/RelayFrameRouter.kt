@@ -473,7 +473,11 @@ public class RelayFrameRouter(
         offerFrame(origin, RelayFrame.QueueState(id = msgId, to = recipientId, state = QueueEvent.EXPIRED, ts = clock()))
     }
 
-    internal fun notifyRetired(row: ExpiredRow) {
+    /**
+     * Tells the online sender of a row the TTL sweep retired why it went (expired, or the member left the group).
+     * Public since M2b: the runtime wires it into `TtlSweeper` (ADR-400).
+     */
+    public fun notifyRetired(row: ExpiredRow) {
         if (row.membershipRemoved) notifyDropped(row.origin, row.target, row.msgId)
         else notifyExpired(row.origin, row.target, row.msgId)
     }
@@ -1001,7 +1005,8 @@ public class RelayFrameRouter(
         return connectionPool.broadcastText(text) { true }
     }
 
-    internal fun broadcastGroupPolicyChanged() {
+    /** Tells every connected device to refresh the group policy. Public since M2b: the admin console calls it (ADR-400). */
+    public fun broadcastGroupPolicyChanged() {
         val text = RelayFrameCodec.encode(
             RelayFrame.Meta(action = RelayFrame.Meta.ACTION_GROUP_POLICY_CHANGED, ts = clock()),
         )

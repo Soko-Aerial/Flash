@@ -11,8 +11,11 @@ import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.util.concurrent.atomic.AtomicLong
 
-/** Length-prefix each component so a sealed payload cannot be moved to a different message. */
-internal fun mailboxPayloadContext(origin: String, target: String, msgId: String): String =
+/**
+ * Length-prefix each component so a sealed payload cannot be moved to a different message. Public since M2b: the runtime's
+ * `HubDataKey` check opens a stored payload with it (ADR-400).
+ */
+fun mailboxPayloadContext(origin: String, target: String, msgId: String): String =
     "mailbox_envelopes.payload|${origin.length}:$origin|${target.length}:$target|${msgId.length}:$msgId"
 
 /**

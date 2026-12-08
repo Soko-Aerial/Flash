@@ -54,6 +54,7 @@ dependencies {
     implementation(project(":server:identity"))
     implementation(project(":server:directory"))
     implementation(project(":server:calls"))
+    implementation(project(":server:messaging"))
 
     // 1. Shared core logic from monorepo (headless, zero-UI)
     implementation(project(":core:common"))
@@ -84,6 +85,7 @@ dependencies {
 
     // 5. Test suite
     testImplementation(testFixtures(project(":server:foundation")))
+    testImplementation(testFixtures(project(":server:messaging")))
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.server.test.host)
