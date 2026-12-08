@@ -3,7 +3,10 @@
 > **2026-12-08 (latest) — Phase M2b built on `feature/master-server`: the hub server is split into Gradle modules (ADR-400). Host-verified, not yet on the test server.**
 > - The library modules are `server/{foundation,identity,directory,calls,messaging,announcements,files,admin}`. `:server` is still the runtime in `server/`, and the deploy paths and image are unchanged. `ServerModuleGraphTest` enforces plan §6b.2.
 > - Gate: `:server:test` 835/0 (820 + 15 new), console Node 102/0 (now `server/admin/admin-ui-tests/`), `installDist` builds and runs locally. Report: MASTER-MULTITENANT-PLAN "M2b report".
-> - Owed: `SRVMOD-01`. Back up first, deploy with `deploy.ps1`, then check `/health`, that an enrolled device reconnects, and that a new device enrols. ADR-400 becomes ACCEPTED when it passes.
+> - **Deployed to the test hub on `myserver` (2026-12-08 13:41 UTC, build `69cd76ea`).** Backup: `~/flash-hub/deployments/pre-m2b-20261208T133952Z/` (compose, `up.sh`, `.env`, `app/`, `data/`, `flash.dump` = `pg_dump -Fc` of the live database, 18.8 MB). `deploy.ps1` also left `app.prev` (the M1 build) and `data.bak`. Only `hub` was recreated; the tunnel and Postgres were not touched.
+> - `SRVMOD-01` is PARTIAL. `/health` ok, same serverId, Postgres reachable; the nine `server*` jars are identical to the local build; an enrolled member reconnected 34 s after the start with no re-enrolment; the console and the enrol and invite assets answer 200. **Owed: enrol a NEW device with a fresh invite.** ADR-400 becomes ACCEPTED when it passes.
+> - Rollback (code only): `powershell -File tools\hub-test-server\deploy.ps1 -Rollback`. The database needs no rollback, because M2b changes no schema; the dump is there in case.
+> - Run `deploy.ps1` in its own terminal. Started through the agent shell with its output piped, it finished the deploy but never returned its output.
 > - Next: M3 (the master), explain-back first.
 
 > **2026-12-08 (latest) — Phase M2 built on `feature/master-server`: a hub can run under `/o/<slug>`, and the app understands hub paths. Host-verified, not device-verified.**

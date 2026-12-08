@@ -40,11 +40,17 @@ MASTER-MULTITENANT-PLAN §6b on `feature/master-server`: one commit per step, M2
 - M2b-7 broke `filelimits.test.mjs`, which reads `FileSettings.kt` by path; M2b-8 fixed it.
 - Both are recorded in the plan's report.
 
+### Test server (SRVMOD-01, PARTIAL)
+- Deployed build `69cd76ea` to `myserver` at 13:41 UTC.
+- Backup first: `~/flash-hub/deployments/pre-m2b-20261208T133952Z/`, including a `pg_dump -Fc`.
+- Health, serverId, database, jar hashes, reconnect of an enrolled member, console and landing assets: all good.
+- Details in the backlog row.
+
 ### Remaining
-`SRVMOD-01` on the test server (backup first, D-16). ADR-400 becomes ACCEPTED when it passes.
+The last check of `SRVMOD-01`: a NEW device enrols with a fresh invite. ADR-400 becomes ACCEPTED when it passes.
 
 ### Next AI
-Run `SRVMOD-01` with the owner. Then start M3 (the master), explain-back first. `MasterHooks` goes into foundation then.
+Finish `SRVMOD-01` with the owner (new enrolment). Then start M3 (the master), explain-back first. `MasterHooks` goes into foundation then.
 
 ## 2026-12-08 — Phase M2: a hub can run under a base path (`/o/<slug>`), and the app understands hub paths
 
