@@ -56,6 +56,7 @@ dependencies {
     implementation(project(":server:calls"))
     implementation(project(":server:messaging"))
     implementation(project(":server:announcements"))
+    implementation(project(":server:files"))
 
     // 1. Shared core logic from monorepo (headless, zero-UI)
     implementation(project(":core:common"))
