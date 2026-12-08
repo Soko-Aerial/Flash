@@ -5,7 +5,7 @@ package com.transfer.flash.server.tenancy
  * [MasterHooks]: master → hub, in process. `:server:admin` implements it over the hub's own admin store, and the master
  * reaches each organisation's instance through its tenant runtime.
  *
- * M3 can list the administrators and unlock one. Creating the first admin by email, setup and reset links, changing an
+ * M3 can list the administrators, unlock one, read the first-run setup code and count the enrolled devices. Creating the first admin by email, setup and reset links, changing an
  * email and removing an authenticator need the SIMPLE console identity (§10.1a) and arrive in M6 (§15, M3 explain-back
  * decision 3). Until then administrators are named by their console username.
  */
@@ -15,6 +15,15 @@ interface TenantAdminPort {
 
     /** Clears the sign-in lockout of [username]. Returns false when no such administrator exists. */
     suspend fun unlock(username: String): Boolean
+
+    /**
+     * The hub's one-time first-run setup code while it has no administrator, else null. The master shows it to its
+     * operator, because a hub under a master never prints it (§15 M3 decision 2; M6 replaces it with an emailed link).
+     */
+    suspend fun setupCode(): String?
+
+    /** Devices enrolled and not revoked: a device limit below this is refused (§7.5). */
+    suspend fun activeDevices(): Long
 }
 
 /**

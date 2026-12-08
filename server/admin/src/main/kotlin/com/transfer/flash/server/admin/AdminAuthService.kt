@@ -255,6 +255,9 @@ class AdminAuthService(
 
     fun getActiveSetupTokenForTesting(): String? = activeSetupToken
 
+    /** The setup token while setup is open, for the master that runs this hub (M3); null once an administrator exists. */
+    fun openSetupToken(): String? = activeSetupToken?.takeIf { !hasAdmins() }
+
     /**
      * Starts the first-run setup: the server picks the TOTP secret (the client never chooses key material).
      * REV-07: the one-time [token] is required HERE too (not only at completion), so nobody without it can fill the pending slots or

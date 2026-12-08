@@ -1,10 +1,12 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.identity.IdentityStore
 import com.transfer.flash.server.testing.PostgresTestDatabase
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The master's view of a hub's administrators (M3, MASTER-MULTITENANT-PLAN §7.8). */
@@ -13,7 +15,8 @@ class AdminTenantPortTest {
     private val db = PostgresTestDatabase.fresh()
     private val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, clock = { now }, passwordIterations = 1000)
     private val audit = AuditLogger(db, clock = { now })
-    private val port = AdminTenantPort(admins, audit)
+    private val identities = IdentityStore.open(db)
+    private val port = AdminTenantPort(admins, audit, identities)
 
     private fun firstAdmin(name: String) {
         val token = admins.getActiveSetupTokenForTesting()!!
@@ -25,6 +28,16 @@ class AdminTenantPortTest {
     fun aHubWithoutAdministratorsListsNone() = runBlocking<Unit> {
         assertEquals(emptyList(), port.listAdmins())
         assertFalse(port.unlock("nobody"))
+        assertEquals(0, port.activeDevices())
+    }
+
+    @Test
+    fun theSetupCodeIsGivenOnlyUntilTheFirstAdministratorExists() = runBlocking<Unit> {
+        val code = port.setupCode()
+        assertEquals(admins.getActiveSetupTokenForTesting(), code)
+        assertTrue(code!!.length >= 16)
+        firstAdmin("first.admin")
+        assertNull(port.setupCode())
     }
 
     @Test

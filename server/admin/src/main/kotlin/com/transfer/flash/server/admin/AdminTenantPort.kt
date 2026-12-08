@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.identity.IdentityStore
 import com.transfer.flash.server.tenancy.AdminSummary
 import com.transfer.flash.server.tenancy.TenantAdminPort
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import kotlinx.coroutines.withContext
 class AdminTenantPort(
     private val admins: AdminAuthService,
     private val audit: AuditLogger,
+    private val identities: IdentityStore,
 ) : TenantAdminPort {
 
     override suspend fun listAdmins(): List<AdminSummary> = withContext(Dispatchers.IO) {
@@ -36,4 +38,8 @@ class AdminTenantPort(
         audit.log("master", "admin.unlock", "username=${admin.username}")
         true
     }
+
+    override suspend fun setupCode(): String? = withContext(Dispatchers.IO) { admins.openSetupToken() }
+
+    override suspend fun activeDevices(): Long = withContext(Dispatchers.IO) { identities.activeDeviceCount() }
 }

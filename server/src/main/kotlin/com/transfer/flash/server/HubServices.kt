@@ -136,7 +136,7 @@ class HubServices private constructor(
     private val log = LoggerFactory.getLogger(HubServices::class.java)
 
     /** This hub's administrators as its master sees them (§7.8). A standalone hub has it too, but nobody calls it. */
-    val tenantAdmins: TenantAdminPort by lazy { AdminTenantPort(admins, audit) }
+    val tenantAdmins: TenantAdminPort by lazy { AdminTenantPort(admins, audit, identities) }
 
     /** True while no valid delegation is in force at startup: nothing can enrol or authenticate. */
     val awaitingDelegation: Boolean get() = enrollment == null
