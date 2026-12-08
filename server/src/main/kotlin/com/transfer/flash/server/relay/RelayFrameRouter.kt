@@ -15,6 +15,7 @@ import com.transfer.flash.core.hubprotocol.relay.RelayLimits
 import com.transfer.flash.core.security.enterprise.GroupRelaySealing
 import com.transfer.flash.server.auth.RevocationService
 import com.transfer.flash.server.auth.SessionKicker
+import com.transfer.flash.server.calls.CallSignalPolicy
 import com.transfer.flash.server.directory.ContactPolicy
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.mailbox.EnqueueResult
@@ -50,7 +51,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.security.SecureRandom
 import java.util.Base64
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -108,14 +108,13 @@ public class RelayFrameRouter(
     private val audit: com.transfer.flash.server.http.AuditSink = com.transfer.flash.server.http.AuditSink.None,
     private val groupE2eeMode: () -> String = { HubContract.GROUP_E2EE_REQUIRED },
     public val contactPolicy: ContactPolicy = directory?.contactPolicy ?: ContactPolicy.AllowAll,
+    /** Which calls are in progress, so a signal of a running call passes even when [contactPolicy] now refuses (M2b: `:server:calls`). */
+    private val callSignals: CallSignalPolicy = CallSignalPolicy.inMemory(),
 ) : SessionKicker {
-
-    private data class ActiveCallKey(val callId: String, val peerA: String, val peerB: String)
 
     private val logger = LoggerFactory.getLogger(RelayFrameRouter::class.java)
     private val accepting = AtomicBoolean(true)
     private val limiter = ConnectionLimiter(policy.maxConnections, policy.maxConnectionsPerIp)
-    private val activeCalls = ConcurrentHashMap<ActiveCallKey, Long>()
 
     /** Sockets currently open (handshaking or established). */
     public val openConnections: Int get() = limiter.openCount
@@ -558,9 +557,9 @@ public class RelayFrameRouter(
             noteRefusal(origin)
             return
         }
-        val action = callSignalAction(signal.payload)
+        val action = CallSignalPolicy.actionOf(signal.payload)
         val allowedByPolicy = contactPolicy.mayContact(origin.deviceId, signal.to) ||
-            (action != "invite" && isActiveCall(signal.callId, origin.deviceId, signal.to, now))
+            callSignals.mayForward(signal.callId, origin.deviceId, signal.to, action, now)
         if (!allowedByPolicy) {
             offerFrame(origin, RelayFrame.Error(HubErrorCodes.ERR_NOT_FOUND, "Peer is offline"))
             return
@@ -582,41 +581,11 @@ public class RelayFrameRouter(
         }
         val forwarded = RelayFrameCodec.encode(signal.copy(from = origin.deviceId))
         if (target.offer(forwarded) == OfferResult.OK) {
-            trackCallSignal(signal.callId, origin.deviceId, signal.to, action, now)
+            callSignals.onForwarded(signal.callId, origin.deviceId, signal.to, action, now)
             metrics.inc(RelayMetrics.FRAMES_OUT, 1, "kind" to "FLASH_CALL_SIGNAL")
         } else {
             offerFrame(origin, RelayFrame.Error(HubErrorCodes.ERR_RATE_LIMIT, "Recipient signaling queue full"))
         }
-    }
-
-    private fun activeCallKey(callId: String, a: String, b: String): ActiveCallKey =
-        if (a <= b) ActiveCallKey(callId, a, b) else ActiveCallKey(callId, b, a)
-
-    private fun callSignalAction(payload: String): String? =
-        payload.split(' ').firstOrNull { it.startsWith("action=") }?.removePrefix("action=")?.lowercase()
-
-    private fun isActiveCall(callId: String, sender: String, recipient: String, now: Long): Boolean {
-        val key = activeCallKey(callId, sender, recipient)
-        val lastAt = activeCalls[key] ?: return false
-        if (now - lastAt > ACTIVE_CALL_TTL_MS) {
-            activeCalls.remove(key, lastAt)
-            return false
-        }
-        return true
-    }
-
-    private fun trackCallSignal(callId: String, sender: String, recipient: String, action: String?, now: Long) {
-        val key = activeCallKey(callId, sender, recipient)
-        if (action == "hangup" || action == "reject" || action == "busy") {
-            activeCalls.remove(key)
-            return
-        }
-        if (activeCalls.size >= MAX_ACTIVE_CALLS) {
-            val cutoff = now - ACTIVE_CALL_TTL_MS
-            activeCalls.entries.removeIf { it.value < cutoff }
-            if (activeCalls.size >= MAX_ACTIVE_CALLS) activeCalls.clear()
-        }
-        activeCalls[key] = now
     }
 
     // =====================================================================================================
@@ -1179,8 +1148,6 @@ public class RelayFrameRouter(
         private const val DRAIN_RETRY_DELAY_MS: Long = 1_000L
         private const val CALL_SIGNAL_CLOCK_GRACE_MS: Long = 5_000L
         private const val CALL_SIGNAL_FUTURE_SKEW_MS: Long = 30_000L
-        private const val ACTIVE_CALL_TTL_MS: Long = 12L * 60L * 60L * 1000L
-        private const val MAX_ACTIVE_CALLS: Int = 10_000
     }
 }
 

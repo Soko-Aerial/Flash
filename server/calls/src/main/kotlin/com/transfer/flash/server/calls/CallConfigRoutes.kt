@@ -1,14 +1,14 @@
 @file:OptIn(com.transfer.flash.core.common.annotation.FlashInternalApi::class)
 
-package com.transfer.flash.server.relay
+package com.transfer.flash.server.calls
 
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto
 import com.transfer.flash.core.hubprotocol.rest.HubIceServerDto
+import com.transfer.flash.server.auth.RevocationService
 import com.transfer.flash.server.http.HubPrincipalResolver
 import com.transfer.flash.server.http.HubRateLimits
-import com.transfer.flash.server.auth.RevocationService
 import com.transfer.flash.server.http.requirePrincipal
 import com.transfer.flash.server.http.respondError
 import com.transfer.flash.server.http.respondJson
@@ -96,7 +96,7 @@ public class CallIceService(
     }
 }
 
-internal fun Route.callConfigRoutes(
+fun Route.callConfigRoutes(
     iceService: CallIceService,
     principalResolver: HubPrincipalResolver,
     revocations: RevocationService = RevocationService.None,

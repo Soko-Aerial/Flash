@@ -17,6 +17,8 @@ import com.transfer.flash.server.admin.adminConsoleRoutes
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.ChallengeResponseAuth
+import com.transfer.flash.server.calls.CallIceService
+import com.transfer.flash.server.calls.callConfigRoutes
 import com.transfer.flash.server.http.ClientAddressResolver
 import com.transfer.flash.server.auth.DelegationLoad
 import com.transfer.flash.server.auth.DelegationManager
@@ -26,8 +28,6 @@ import com.transfer.flash.server.auth.HubApiGate
 import com.transfer.flash.server.auth.HubKeyStore
 import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.RevocationSigner
-import com.transfer.flash.server.relay.CallIceService
-import com.transfer.flash.server.relay.callConfigRoutes
 import com.transfer.flash.server.auth.SqliteRevocationService
 import com.transfer.flash.server.http.TrustedProxies
 import com.transfer.flash.server.auth.authRoutes

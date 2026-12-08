@@ -16,6 +16,8 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.RevocationService
+import com.transfer.flash.server.calls.CallIceService
+import com.transfer.flash.server.calls.callConfigRoutes
 import com.transfer.flash.server.mailbox.DeviceRegistry
 import com.transfer.flash.server.mailbox.MailboxLimits
 import com.transfer.flash.server.mailbox.MailboxQueue

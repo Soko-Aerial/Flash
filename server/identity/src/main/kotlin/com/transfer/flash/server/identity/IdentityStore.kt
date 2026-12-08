@@ -757,7 +757,12 @@ class IdentityStore(private val db: ServerDatabase) {
         const val COMPONENT: String = "identity"
         const val MAX_NAME: Int = 128
         private const val FIRST_SERIAL: Long = 1000L
-        internal const val IN_PROGRESS_LEASE_MS: Long = 60_000L
+        /**
+         * How long a device replacement that was begun and never finished blocks another one for the same device. After
+         * it, `beginDeviceReplacement` reclaims the lease (a crashed admin request must not lock the device for ever). Part of
+         * the store's behaviour that callers and their tests rely on, so it is public (M2b).
+         */
+        const val IN_PROGRESS_LEASE_MS: Long = 60_000L
 
         /** SHA-256 hex of an invite token: what is stored and what the admin API calls the invite's secret fingerprint. */
         fun hashToken(token: String): String =

@@ -13,6 +13,8 @@ import com.transfer.flash.server.admin.adminConsoleRoutes
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.HubApiGate
 import com.transfer.flash.server.auth.installHubApiGate
+import com.transfer.flash.server.calls.CallIceService
+import com.transfer.flash.server.calls.callConfigRoutes
 import com.transfer.flash.server.config.TlsMaterial
 import com.transfer.flash.server.config.TlsSupport
 import com.transfer.flash.server.http.installRequestPathGuard
@@ -39,9 +41,7 @@ import com.transfer.flash.server.observability.OperationalAlert
 import com.transfer.flash.server.observability.OperationalMonitor
 import com.transfer.flash.server.observability.OperationalThresholds
 import com.transfer.flash.server.observability.RelayMetrics
-import com.transfer.flash.server.relay.CallIceService
 import com.transfer.flash.server.relay.CertChainRelayAuthenticator
-import com.transfer.flash.server.relay.callConfigRoutes
 import com.transfer.flash.server.relay.DirectoryGroupMembership
 import com.transfer.flash.server.relay.GroupMembershipView
 import com.transfer.flash.server.relay.RelayAuthenticator

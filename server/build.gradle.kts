@@ -53,6 +53,7 @@ dependencies {
     implementation(project(":server:foundation"))
     implementation(project(":server:identity"))
     implementation(project(":server:directory"))
+    implementation(project(":server:calls"))
 
     // 1. Shared core logic from monorepo (headless, zero-UI)
     implementation(project(":core:common"))
