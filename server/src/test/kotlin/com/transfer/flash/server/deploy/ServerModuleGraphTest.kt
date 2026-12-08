@@ -35,6 +35,8 @@ class ServerModuleGraphTest {
             "announcements" to setOf("foundation", "identity", "directory"),
             "files" to setOf("foundation", "identity", "directory"),
             "admin" to setOf("foundation", "identity", "directory", "calls", "messaging", "announcements", "files"),
+            // M3: the master builds hubs only through the TenantRuntimeFactory the runtime gives it (§15, M3 decision 1).
+            "master" to setOf("foundation", "identity"),
         ).let { it + (RUNTIME to it.keys) }
 
         /** `project(":server:<name>")`, or `project(":server")` itself (the runtime). */

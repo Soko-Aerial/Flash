@@ -17,7 +17,6 @@ class MasterHooksNoneTest {
         assertFalse(none.listingState().visible)
         val refused = assertFailsWith<NotATenantException> { none.setListedByOrg(true) }
         assertEquals("This hub does not run under a master.", refused.message)
-        assertFailsWith<NotATenantException> { none.setDescription("hello") }
     }
 
     @Test

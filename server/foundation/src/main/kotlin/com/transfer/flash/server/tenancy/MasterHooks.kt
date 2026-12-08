@@ -5,8 +5,9 @@ package com.transfer.flash.server.tenancy
  * its own JVM, so the two sides talk through this interface, never over HTTP. `:server:master` implements it per
  * organisation, and a standalone hub gets [None].
  *
- * M3 holds only what M3 implements and M4 calls next (the D-6 listing switches and the description). The logo, mail and
- * console-email calls are added in M6 together with their callers (§15, M3 explain-back decision 4).
+ * M3 holds only what M3 implements and M4 calls next (the D-6 listing switches). The description (with a cleaner it can
+ * share with the list), logo, mail and console-email calls are added in M4 and M6 with their callers (§15, M3
+ * explain-back decision 4).
  *
  * Every call is `suspend`, never holds a transaction of the hub's database open, and is audited by the master.
  */
@@ -20,18 +21,12 @@ interface MasterHooks {
     /** The organisation admin's switch (D-6 switch 2). Refused on a standalone hub. */
     suspend fun setListedByOrg(listed: Boolean)
 
-    /** The organisation's description in the list: 0 to [MAX_DESCRIPTION_CHARS] characters, cleaned by the master. */
-    suspend fun setDescription(text: String)
-
     companion object {
-        const val MAX_DESCRIPTION_CHARS: Int = 280
-
         /** A standalone hub: it is never listed, and every change is refused with [NotATenantException]. */
         val None: MasterHooks = object : MasterHooks {
             override val orgId: Long? = null
             override suspend fun listingState(): ListingState = ListingState(allowedByMaster = false, listedByOrg = false, active = false)
             override suspend fun setListedByOrg(listed: Boolean): Unit = throw NotATenantException()
-            override suspend fun setDescription(text: String): Unit = throw NotATenantException()
         }
     }
 }

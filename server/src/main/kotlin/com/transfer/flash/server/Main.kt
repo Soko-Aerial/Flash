@@ -52,6 +52,8 @@ internal fun runMainCommand(args: Array<String>): Int {
             "healthcheck" -> healthcheck(rest)
             "admin-recovery" -> adminRecovery(rest)
             "migrate-from-sqlite" -> migrateFromSqlite(rest)
+            "master-init" -> masterInit(rest)
+            "master-admin-add" -> masterAdminAdd(rest)
             "help", "--help", "-h" -> usage(0)
             else -> usage(2)
         }
@@ -79,6 +81,9 @@ private fun usage(code: Int): Int {
           admin-recovery --username NAME break-glass admin reset (console only)
           migrate-from-sqlite --sqlite FILE --db-url URL --db-user USER --db-password-file FILE
                                          copy a 2.3.x flash-hub.db into an empty PostgreSQL database
+          master-init --data DIR         create a master: its key and the organisation list signing key
+          master-admin-add --data DIR --username NAME [--reset-totp]
+                                         add a master console administrator (password + authenticator)
     """.trimIndent()
     (if (code == 0) System.out else System.err).println(text)
     return code

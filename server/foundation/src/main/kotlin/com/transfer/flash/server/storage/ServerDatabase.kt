@@ -72,6 +72,11 @@ class ServerDatabase(
     idleTimeoutMs: Long = 60_000L,
     maxLifetimeMs: Long = 30L * 60_000L,
     poolName: String = "FlashServerHikariPool",
+    /**
+     * Create the hub's `legacy` component (`device_registry`, `audit_log`). True for every hub; the master's own database
+     * (`flash_master`, M3) holds no hub tables and passes false.
+     */
+    legacySchema: Boolean = true,
 ) : AutoCloseable {
 
     companion object {
@@ -141,7 +146,7 @@ class ServerDatabase(
         }
         dataSource = HikariDataSource(config)
         try {
-            Migrator(this).apply { register("legacy", legacyMigrations()) }.migrate()
+            if (legacySchema) Migrator(this).apply { register("legacy", legacyMigrations()) }.migrate()
         } catch (t: Throwable) {
             dataSource.close()
             throw t

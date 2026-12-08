@@ -62,6 +62,7 @@ dependencies {
     implementation(project(":server:announcements"))
     implementation(project(":server:files"))
     implementation(project(":server:admin"))
+    implementation(project(":server:master"))
 
     // 1. Shared core logic from monorepo (headless, zero-UI). core:common comes in through foundation's API; core:security
     //    is used here only by KeyTool.

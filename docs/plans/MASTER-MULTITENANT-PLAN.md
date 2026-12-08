@@ -1214,6 +1214,62 @@ Tests: for every row, one FULL test (unchanged behaviour) and one SIMPLE test (t
 | `m_max_devices_low` | {org} already has {n} devices. |
 | `admins_email_taken` | That email already has a console account in Flash. |
 
+**Added in M3** (the M3 console and front door need them; `m_org_created_token` replaces `m_org_created` until M6 brings the
+72-hour email link, §15 M3 explain-back decision 2):
+
+| Id | Text |
+|---|---|
+| `m_login_username` | Username |
+| `m_login_password` | Password |
+| `m_login_submit` | Sign in |
+| `m_login_failed` | Wrong username, password or code. |
+| `m_login_locked` | Too many tries. Try again in {minutes} minutes. |
+| `m_session_ended` | Your session ended. Sign in again. |
+| `m_sign_out` | Sign out |
+| `m_orgs_empty` | No organisations yet. Create the first one. |
+| `m_org_name` | Name |
+| `m_org_slug` | Address |
+| `m_org_slug_help` | People reach it at {url}/o/{slug}. It can't be changed later. |
+| `m_org_max_devices` | Device limit |
+| `m_org_create` | Create organisation |
+| `m_slug_format` | Use 3 to 32 lowercase letters, digits or hyphens, starting and ending with a letter or digit. |
+| `m_slug_reserved` | That address is reserved. Choose another. |
+| `m_slug_taken` | Another organisation already uses that address. |
+| `m_name_required` | Enter the organisation's name. |
+| `m_name_too_long` | Use 64 characters or fewer. |
+| `m_max_devices_range` | Enter a number from 1 to 100000. |
+| `m_org_created_token` | {org} is ready. Its first admin opens this address and enters the setup code. The code works once: |
+| `m_org_setup_address` | Setup address |
+| `m_org_setup_code` | Setup code |
+| `m_copy` | Copy |
+| `m_copied` | Copied |
+| `m_org_retry_button` | Retry |
+| `m_org_discard_button` | Discard |
+| `m_org_discard_confirm` | Discard {org}? Its database, keys and files are deleted. |
+| `m_status_provisioning` | Setting up |
+| `m_status_active` | Active |
+| `m_status_suspended` | Suspended |
+| `m_status_degraded` | Not running |
+| `m_org_suspend_button` | Suspend |
+| `m_org_suspend_reason` | Reason (shown to the operators only) |
+| `m_org_resume_button` | Resume |
+| `m_org_restart_button` | Restart |
+| `m_org_restarted` | {org} restarted. |
+| `m_org_delegation` | Delegation valid until {date} (serial {serial}) |
+| `m_org_max_devices_saved` | {org} can now enrol up to {n} devices. |
+| `m_org_admins` | Administrators |
+| `m_admins_none` | No administrator yet. The setup code above creates the first one. |
+| `m_admins_locked` | Locked |
+| `m_admins_unlock` | Unlock |
+| `m_admins_unlocked` | {admin} can sign in again. |
+| `m_audit_title` | Audit log |
+| `m_audit_chain_ok` | The log is intact. |
+| `m_audit_chain_broken` | The log was changed after it was written (entry {n}). |
+| `m_error_retry` | That didn't work: {error}. Try again. |
+| `m_loading` | Loading… |
+| `org_unavailable` | This organisation is temporarily unavailable. |
+| `org_suspended` | This organisation is suspended. |
+
 ### 10.6 Email (password reset, admin invites, email change) — D-14
 
 The owner: *"when an organization forget password i should be able to send forgot password request to their email or even change their email too"*.
@@ -1839,9 +1895,11 @@ this (list, join requests, SIMPLE console, app) assumes this phase.
    Resume with reason, Restart, the listing switch, `max_devices`, delegation expiry, the Admins table read-only plus
    **Unlock**), and Audit. Reset email, Change email, Remove authenticator and the Mail page need email or the SIMPLE identity
    and arrive in M6. This is recorded in the backlog, not as placeholders: no button exists before it works.
-4. **`MasterHooks` in M3** has only what M3 implements and M4 calls next: `orgId`, `listingState`, `setListedByOrg`,
-   `setDescription`. The logo, mail and console-email methods are added with their callers in M6, so no method returns a
-   fake answer. `TenantAdminPort` in M3: `listAdmins`, `unlock`.
+4. **`MasterHooks` in M3** has only what M3 implements and M4 calls next: `orgId`, `listingState`, `setListedByOrg`.
+   `setDescription` moves to M4 with the list that shows it, because no existing cleaner fits a 280-character paragraph:
+   `HubNames.clean` cuts at 128 code points and `AnnouncementText` is for titles and bodies. The create form in M3 therefore
+   has no description. The logo, mail and console-email methods are added with their callers in M6, so no method returns
+   a fake answer. `TenantAdminPort` in M3: `listAdmins`, `unlock`.
 5. **Master schema `master` v1** creates `master_orgs`, `master_org_secrets`, `master_admins`, `master_sessions`,
    `master_console_logins`, `master_audit` and `master_meta`. `master_mail_outbox` and `master_org_logos` come as `master` v2
    in M6 with the code that uses them. No empty tables are created now.

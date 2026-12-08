@@ -95,6 +95,8 @@ include(":server:messaging")
 include(":server:announcements")
 include(":server:files")
 include(":server:admin")
+// M3: the master service (MASTER-MULTITENANT-PLAN §7); the runtime depends on it, never the reverse.
+include(":server:master")
 
 // Test-harness consumers that reproduce a downstream compile classpath (Phase 2 Task 2.3).
 // NOT published — they have no maven-publish plugin. See docs/publishing/PHASE-02-dependency-scope.md.
