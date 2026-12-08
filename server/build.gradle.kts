@@ -5,12 +5,14 @@ plugins {
     application
 }
 
-version = "2.3.0-beta.1"
-
-tasks.processResources {
-    val hubVersion = project.version.toString()
-    inputs.property("hubVersion", hubVersion)
-    filesMatching("flash-server-version.txt") { expand("version" to hubVersion) }
+// M2b (ADR-400, MASTER-MULTITENANT-PLAN §6b): `:server` is the runtime module (the wiring and the executable). The hub's
+// other modules are `:server:<name>` in `server/<name>/`. They are publishable under one group and this version, but not
+// published (OD-7). `:server:foundation` stamps this version into `flash-server-version.txt`.
+val hubVersion = "2.3.0-beta.1"
+version = hubVersion
+subprojects {
+    group = "com.transfer.flash.server"
+    version = hubVersion
 }
 
 application {
@@ -41,7 +43,15 @@ tasks.withType<Test>().configureEach {
     jvmArgs("-Xmx1024m", "-XX:+UseG1GC")
 }
 
+// `:server:test` stays the one command for the whole hub suite: it runs every module's tests too.
+tasks.named("test") {
+    dependsOn(subprojects.map { "${it.path}:test" })
+}
+
 dependencies {
+    // 0. The hub's own modules (M2b).
+    implementation(project(":server:foundation"))
+
     // 1. Shared core logic from monorepo (headless, zero-UI)
     implementation(project(":core:common"))
     implementation(project(":core:hub-protocol"))
@@ -68,9 +78,9 @@ dependencies {
     // tlsMode=self: generates the self-signed TLS certificate (X.509 builder). Server-side only; BSD-style MIT licence.
     implementation(libs.bouncycastle)
     implementation(libs.bouncycastle.pkix)
-    implementation("com.google.zxing:core:3.5.3")
 
     // 5. Test suite
+    testImplementation(testFixtures(project(":server:foundation")))
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.server.test.host)

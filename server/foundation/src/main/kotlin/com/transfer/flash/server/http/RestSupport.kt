@@ -25,7 +25,7 @@ internal fun newCorrelationId(): String {
 }
 
 /** Responds with a JSON-encoded DTO. */
-internal suspend inline fun <reified T> ApplicationCall.respondJson(value: T, status: HttpStatusCode = HttpStatusCode.OK) {
+suspend inline fun <reified T> ApplicationCall.respondJson(value: T, status: HttpStatusCode = HttpStatusCode.OK) {
     respondText(HubRestCodec.encode(value), ContentType.Application.Json, status)
 }
 
@@ -33,7 +33,7 @@ internal suspend inline fun <reified T> ApplicationCall.respondJson(value: T, st
  * Responds with the contract error body. The caller's `X-Correlation-Id` is echoed when it sent one, otherwise a new
  * id is generated; either way it is returned in the header and the body so a log line can be matched to a report.
  */
-internal suspend fun ApplicationCall.respondError(status: HttpStatusCode, code: String, message: String) {
+suspend fun ApplicationCall.respondError(status: HttpStatusCode, code: String, message: String) {
     val correlationId = request.headers[HubContract.HEADER_CORRELATION_ID]
         ?.takeIf { it.length in 1..64 && it.all { c -> c.isLetterOrDigit() || c == '-' || c == '_' } }
         ?: newCorrelationId()
@@ -46,7 +46,7 @@ internal suspend fun ApplicationCall.respondError(status: HttpStatusCode, code: 
 }
 
 /** The HTTP status that goes with a [HubErrorCodes] code. */
-internal fun statusFor(code: String): HttpStatusCode = when (code) {
+fun statusFor(code: String): HttpStatusCode = when (code) {
     HubErrorCodes.ERR_AUTH, HubErrorCodes.ERR_EXPIRED -> HttpStatusCode.Unauthorized
     HubErrorCodes.ERR_REVOKED, HubErrorCodes.ERR_FORBIDDEN, HubErrorCodes.ERR_NOT_MEMBER, HubErrorCodes.ERR_ROLE_NOT_ALLOWED -> HttpStatusCode.Forbidden
     HubErrorCodes.ERR_NOT_FOUND, HubErrorCodes.ERR_UNKNOWN_RECIPIENT -> HttpStatusCode.NotFound

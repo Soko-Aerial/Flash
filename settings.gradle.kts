@@ -86,6 +86,8 @@ include(":desktop")
 // Stage E4 / ENTERPRISE-HYBRID-PLAN: Standalone JVM server daemon and relay hub.
 // Zero client edges — never packaged with :app or :desktop.
 include(":server")
+// M2b (ADR-400): the hub split into modules; `:server` itself is the runtime (MASTER-MULTITENANT-PLAN §6b.2).
+include(":server:foundation")
 
 // Test-harness consumers that reproduce a downstream compile classpath (Phase 2 Task 2.3).
 // NOT published — they have no maven-publish plugin. See docs/publishing/PHASE-02-dependency-scope.md.

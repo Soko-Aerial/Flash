@@ -39,20 +39,20 @@ suspend fun ApplicationCall.requirePrincipal(resolver: HubPrincipalResolver?): H
 }
 
 /** 429 with `Retry-After`. */
-internal suspend fun ApplicationCall.tooManyRequests(retryAfterSeconds: Long) {
+suspend fun ApplicationCall.tooManyRequests(retryAfterSeconds: Long) {
     response.header("Retry-After", retryAfterSeconds.coerceAtLeast(1).toString())
     respondError(HttpStatusCode.TooManyRequests, HubErrorCodes.ERR_RATE_LIMIT, MESSAGE_RATE_LIMITED)
 }
 
 /** Rate limits the call against [limiter] by an explicit [key] (for example a device id); responds 429 and returns false when over budget. */
-internal suspend fun ApplicationCall.withinKeyLimit(limiter: TokenBucketLimiter, key: String): Boolean {
+suspend fun ApplicationCall.withinKeyLimit(limiter: TokenBucketLimiter, key: String): Boolean {
     if (limiter.tryAcquire(key)) return true
     tooManyRequests(limiter.retryAfterSeconds(key))
     return false
 }
 
 /** Rate limits [call] against [limiter] by client address; responds 429 and returns false when over budget. */
-internal suspend fun ApplicationCall.withinLimit(limiter: TokenBucketLimiter, addresses: ClientAddressResolver): Boolean {
+suspend fun ApplicationCall.withinLimit(limiter: TokenBucketLimiter, addresses: ClientAddressResolver): Boolean {
     val ip = addresses.clientKey(this)
     if (limiter.tryAcquire(ip)) return true
     tooManyRequests(limiter.retryAfterSeconds(ip))
@@ -97,6 +97,6 @@ suspend fun ApplicationCall.receiveBoundedBinary(maxBytes: Int): ByteArray? {
     return bytes
 }
 
-internal const val MESSAGE_AUTH_REQUIRED = "Authentication required."
-internal const val MESSAGE_RATE_LIMITED = "Too many requests. Try again later."
-internal const val MESSAGE_TOO_LARGE = "The request is too large."
+const val MESSAGE_AUTH_REQUIRED = "Authentication required."
+const val MESSAGE_RATE_LIMITED = "Too many requests. Try again later."
+const val MESSAGE_TOO_LARGE = "The request is too large."

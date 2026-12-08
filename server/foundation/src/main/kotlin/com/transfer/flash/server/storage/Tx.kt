@@ -21,7 +21,7 @@ const val WRITE_LOCK_KEY: Long = 0x464C_4153_4855_4231L
  * A second write on ANOTHER connection from inside [block] waits for this lock and fails after `lock_timeout` (5 s,
  * set on every pooled connection): pass [conn] along instead.
  */
-internal fun <T> lockedTransaction(conn: Connection, block: (Connection) -> T): T {
+fun <T> lockedTransaction(conn: Connection, block: (Connection) -> T): T {
     val wasAutoCommit = conn.autoCommit
     conn.autoCommit = false
     try {
