@@ -1,9 +1,13 @@
 import pathlib, re, collections, sys
 sys.stdout.reconfigure(encoding="utf-8")
-root = pathlib.Path("server/src/main/kotlin/com/transfer/flash/server")
+# Since M2b the hub is split into Gradle modules: the runtime in server/src/main and one module per server/<name>/src/main.
+SUB = "src/main/kotlin/com/transfer/flash/server"
+roots = [pathlib.Path("server") / SUB] + sorted(d / SUB for d in pathlib.Path("server").iterdir() if (d / SUB).is_dir())
+def root_of(f):
+    return next(r for r in roots if r in f.parents)
 P = "com.transfer.flash.server"
 def pkg_of(f):
-    rel = f.parent.relative_to(root).as_posix()
+    rel = f.parent.relative_to(root_of(f)).as_posix()
     return "(root)" if rel == "." else rel.replace("/", ".")
 def split(path):
     parts = path.split("."); pk=[]; cls=None
@@ -17,7 +21,7 @@ def strip_comments(s):
     return re.sub(r"//[^\n]*", "", s)
 edges = collections.defaultdict(lambda: collections.defaultdict(set))
 lines = collections.Counter(); files = collections.Counter(); ninline = 0; kdoc_only = 0
-for f in sorted(root.rglob("*.kt")):
+for f in sorted(f for r in roots for f in r.rglob("*.kt")):
     raw = f.read_text(encoding="utf-8"); src = strip_comments(raw)
     me = pkg_of(f); lines[me] += raw.count("\n"); files[me] += 1
     for m in re.finditer(r"^import\s+" + re.escape(P) + r"\.([\w.]+)", src, re.M):
@@ -61,12 +65,12 @@ for a in sorted(g):
 # ---- check against the §6b.2 target table, after the M2b-0 moves named in the plan ----
 module_of_pkg = {"config":"foundation","observability":"foundation","storage":"foundation","http":"foundation","security":"foundation",
   "identity":"identity","auth":"identity","invites":"identity","directory":"directory",
-  "relay":"messaging","mailbox":"messaging","announcements":"announcements","files":"files",
+  "calls":"calls","relay":"messaging","mailbox":"messaging","announcements":"announcements","files":"files",
   "admin":"admin","(root)":"runtime","core":"runtime"}
 # M2b-0 (2026-12-08) moved the shared contracts into the foundation packages `http` and `security` (and `config`), so no
-# class needs a per-name override any more; only the call classes still move, in M2b-4.
+# class needs a per-name override any more. M2b-4 moved the call classes into the package `calls`, so none is left there.
 m2b0 = set()
-calls_classes = {"CallIceService","callConfigRoutes()"}
+calls_classes = set()
 allowed = {"foundation":set(),"identity":{"foundation"},"directory":{"foundation","identity"},
   "calls":{"foundation","identity"},"messaging":{"foundation","identity","directory","calls"},
   "announcements":{"foundation","identity","directory"},"files":{"foundation","identity","directory"},

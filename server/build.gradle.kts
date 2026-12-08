@@ -1,7 +1,5 @@
 plugins {
     kotlin("jvm")
-    // SEC-15: the admin JSON API uses kotlinx.serialization DTOs (no regex / hand-built JSON).
-    alias(libs.plugins.kotlin.serialization)
     application
 }
 
@@ -13,6 +11,12 @@ version = hubVersion
 subprojects {
     group = "com.transfer.flash.server"
     version = hubVersion
+    // The jars in the installed lib/ name the hub module they hold (server-admin-<v>.jar, not admin-<v>.jar), so a
+    // library with a short name can never collide with one. Maven coordinates (artifactId = module name) are unchanged.
+    val module = this
+    module.plugins.withType<BasePlugin> {
+        module.extensions.getByType<BasePluginExtension>().archivesName.set("server-${module.name}")
+    }
 }
 
 application {
@@ -59,8 +63,8 @@ dependencies {
     implementation(project(":server:files"))
     implementation(project(":server:admin"))
 
-    // 1. Shared core logic from monorepo (headless, zero-UI)
-    implementation(project(":core:common"))
+    // 1. Shared core logic from monorepo (headless, zero-UI). core:common comes in through foundation's API; core:security
+    //    is used here only by KeyTool.
     implementation(project(":core:hub-protocol"))
     implementation(project(":core:security"))
 
@@ -68,12 +72,10 @@ dependencies {
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.websockets)
-    implementation(libs.ktor.server.auth)
     implementation(libs.ktor.server.status.pages)
 
-    // 3. Persistence & Connection Pool for store-and-forward mailbox
-    implementation(libs.hikaricp)
-    // M1 (ADR-394): PostgreSQL is the hub's only database.
+    // 3. Persistence. The pool (HikariCP) comes in through foundation's API.
+    // M1 (ADR-394): PostgreSQL is the hub's only database; the driver is named here too because the runtime loads it.
     implementation(libs.postgresql.jdbc)
     // Kept ONLY for `migrate-from-sqlite` (reads a 2.3.x hub file read-only); never on the data path.
     implementation(libs.sqlite.jdbc.crypt)
@@ -81,10 +83,9 @@ dependencies {
     // 4. Logging & Utilities
     implementation(libs.logback.classic)
     implementation(libs.kotlinx.coroutines.core)
+    // JsonPrimitive for the hand-built /health/detail body. The @Serializable admin DTOs and the self-signed TLS
+    // certificate (BouncyCastle) live in :server:admin and :server:foundation since M2b.
     implementation(libs.kotlinx.serialization.json)
-    // tlsMode=self: generates the self-signed TLS certificate (X.509 builder). Server-side only; BSD-style MIT licence.
-    implementation(libs.bouncycastle)
-    implementation(libs.bouncycastle.pkix)
 
     // 5. Test suite
     testImplementation(testFixtures(project(":server:foundation")))
@@ -92,9 +93,7 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.server.test.host)
-    // M1: real Postgres binaries in tests, no Docker (PostgresTestDatabase). The BOM pins the production major.
-    testImplementation(libs.embedded.postgres)
-    testImplementation(platform(libs.embedded.postgres.binaries.bom))
+    // Real Postgres binaries (PostgresTestDatabase) come with foundation's test fixtures.
 
     // Contract test (RelayHandshakeContractTest): the REAL client transport against the REAL server handshake.
     // testImplementation ONLY: the server never depends on a client module at runtime (ADR-107).
