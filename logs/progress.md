@@ -1,5 +1,52 @@
 # Progress Log
 
+## 2026-12-08 — Source-verified fixes for 2026-12-05 review defects (no build run per owner instruction)
+
+### Worked on
+Verified every finding from the four uncommitted 2026-12-05 review reports (`ERROR-1108..1129`, plus `ERROR-834` and `ERROR-1092`) against current `HEAD` (`98232e97`) and applied targeted fixes for all 19 confirmed code defects. Four field-observation items (`ERROR-1109`, `ERROR-1111`, `ERROR-1112`, `ERROR-1115`) were intentionally left without speculative code changes because the audit specifies capturing two-endpoint/system evidence first.
+
+### Changed
+- **Transfer notifications & swarm rows (`ERROR-1108`):**
+  - `app/src/main/java/com/transfer/flash/debug/FlashBackgroundService.kt`: strictly bound progress notification updates to ≥ 500 ms (removed `%`-change bypass), and treat idle swarm origin rows (`groupOrigin && speedBytesPerSec <= 0L`) as non-active for ongoing progress cards and `FOREGROUND_SERVICE_TYPE_DATA_SYNC`.
+  - `app/src/main/java/com/transfer/flash/notifications/FlashNotificationManager.kt`: explicitly `cancel()` the ongoing transfer tag before posting completion/failure cards so a rate-limited replacement cannot leave a 100% progress card stuck.
+  - `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/driver/SwarmDriver.kt`: track startup-restored keys so restored terminal swarm rows publish `restored = true` and are not re-announced as new on Android.
+  - `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt`: retention expiry on a swarm origin now ends cleanly (`COMPLETE`) rather than firing a late `FAILED (EXPIRED)` alert after members may already have received the file (receivers keep `FAILED (EXPIRED)`).
+  - `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/transfers/FlashTransfersScreen.kt`, `FlashDetailPanes.kt`, `TransfersUiMapper.kt`, `DesktopShell.kt`: show swarm origin delivery/availability state ("Available to the group" / "Sharing with group" / recipient counts) instead of a 100% local-byte bar, add an explicit `"Group"` transport label, and display per-member progress in the Transfers detail pane.
+  - `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopNotificationManager.kt` & `DesktopNotificationManagerTest.kt`: label swarm transfer toasts `"Group"` instead of `"LAN"`, and record terminal `Completed`/`Failed` state immediately while focused so losing focus or minimizing never replays an old finished result (`XFERNOTE-04`).
+- **Android sender source identity (`ERROR-1110`):**
+  - Added `core/engine/src/androidMain/kotlin/com/transfer/flash/core/engine/AndroidSourceIdentity.kt` (`readAndroidSourceIdentity`), reused by `Flash.kt` and wired into `DiscoveryEngineHolder.kt` (`RealFlashTransferRepository.sourceIdentityProvider`, skipping `TEST_PAYLOAD_URI`).
+- **Thermal policy arbitration (`ERROR-1113`):**
+  - `core/common/src/androidMain/kotlin/com/transfer/flash/core/common/perf/AndroidThermalGovernor.kt`: track `osStatus` and `batteryStatus` separately (`effective = maxOf(osStatus, batteryStatus)`), and allow elevated `batteryStatus` to step down through its 2.0°C / 15 s hysteresis even when the API 29+ listener is active.
+- **Call A/V drift units (`ERROR-1092`):**
+  - `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/CallDiagnostics.kt`: convert W3C millisecond `estimatedPlayoutTimestamp` to seconds before calling `CallQualityMath.avDriftMs`.
+- **Telemetry noise (`ERROR-1114`):**
+  - `core/persistence/src/androidMain/kotlin/com/transfer/flash/core/persistence/db/FlashDatabaseOpener.kt`: removed `SlowQueryTelemetry` callback-gap `WARN` flood and its dedicated callback thread.
+  - `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/EnterpriseHub.kt`: emit `hub.online` on state/count changes plus a 5-minute heartbeat (`PRESENCE_PROBE_HEARTBEAT_MS`) instead of every 15 s poll.
+- **Android Share & batch summaries (`ERROR-1116`, `ERROR-1117`):**
+  - `app/src/main/java/com/transfer/flash/MainActivity.kt`: switched both Android Share paths from `chatRepository.sendText(text)` to `chatRepository.sendTextTo(targetDeviceId, text)`; added post-resolution batch send toasts (`formatAndroidBatchSendToast`) for Share and Nearby picker that count queued vs early-failed rows.
+- **Persistent external transfer dismissals (`ERROR-1118`):**
+  - `core/persistence/.../TransferDao.kt`, `core/transfer/.../TransferStore.kt`, `core/engine/.../RoomTransferStore.kt`, `core/transfer/.../RealFlashTransferRepository.kt`: persist dismissal tombstones (`direction = ""`) for external swarm/Hub rows on clear/dismiss, restore dismissed IDs on startup, and undismiss if a row is revived/retried.
+- **Windows locked-file cleanup, missing-file open & Verified badge (`ERROR-1119`, `ERROR-1121`, `ERROR-834`):**
+  - `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopHelpers.kt` & `DesktopShell.kt`: keep undeleted/locked files in `ReceivedFilesManifest` and report remaining count in a snackbar; return actionable error text from `openAttachment` and surface it via snackbar in chat, transfer history, and detail pane.
+  - `app/src/main/java/com/transfer/flash/TransfersUiMapper.kt` & `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt`: do not set `verified = true` when `errorMessage == "completed without whole-file verification"`.
+- **Vendored WebRTC JVM test harness (`ERROR-1120`):**
+  - `third_party/webrtc-kmp/webrtc-kmp/src/jvmTest/kotlin/com/shepeliev/webrtckmp/TestUtils.kt` & `MODIFICATIONS.md`: supply `AudioDeviceModule(AudioLayer.kDummyAudio)` instead of `null`.
+- **Group & offline sync (`ERROR-1122..1129`):**
+  - `RealFlashChatRepository.kt`: only spend `syncFloorAttempts` after `sendHistoryRequest` succeeds (`ERROR-1122`); pass `expectPageMarker` to `CatchUpLane.checkStall` and count lane row progress only on stored inserts (`ERROR-1123`); persist failed group `DeleteForEveryone` deliveries in `outboxDao` (`gdel:` prefix, 7-day cap, author/member re-check on drain) (`ERROR-1124`); preserve join-card `createdAtMs` boundary in `GroupHistoryPolicy.RequestState` (`ERROR-1125`); deactivate `HUB_ROSTER_OP_PREFIX` rows for Hub-linked groups omitted from authoritative verified rosters (`ERROR-1126`); persist last projected Hub group title in `EnterpriseTrustStore` (`Memory`, `AndroidPreferences`, `JvmFile`) across restarts (`ERROR-1127`); filter `sendGroupSyncRequests` by `isActiveGroupMember` (`ERROR-1129`).
+  - `FlashConversationScreen.kt`, `MainActivity.kt`, `DesktopShell.kt`: unlock "Load older messages" for Hub-linked groups and show clear requesting/waiting feedback (`ERROR-1128`).
+
+### Verification
+- Source-audited all 27 modified files and 1 new file against callers, imports, `explicitApi()` visibility rules, and existing unit-test assertions.
+- **No Gradle build or test suite was run** per explicit owner instruction ("don't run a build just just verify and fix them"). All errors therefore remain OPEN until host tests and device checks (`XFERNOTE-01..04`, `FLOG-02/05/07`, `UXB-02/03/05/06/07/09`, `GSO-01..09`) are executed.
+
+### Remaining
+- Run Gradle host build and unit tests across `:app`, `:desktop`, `:ui:chat`, `:core:*`, and `:webrtc-kmp`.
+- Capture two-endpoint/device logs for the 4 field-observation items (`ERROR-1109`, `ERROR-1111`, `ERROR-1112`, `ERROR-1115`).
+- Commit the 2026-12-05 review docs and these fixes once verified.
+
+### Next AI
+Run the affected Gradle test suites to verify compilation and tests for the 2026-12-08 fixes, then update `logs/errors.md` statuses for verified fixes and commit.
+
 ## 2026-12-07 — Server modules after M2; no Rust port now (docs only, D-19, ADR-400)
 
 ### Worked on
@@ -271,6 +318,33 @@ The app's own log (`files/logs/flash-0.log`) shows `Database key was lost … Mo
 - Run `DBRACE-01` on a fresh install when the owner removes the app.
 - Check the Hub v3 front page, `HUBV3-09..16`. This needs an enrolled device, and the reinstall probably cleared enrolment.
 
+## Group and offline sync review — 2026-12-05
+
+- Reviewed the Android/Windows group history path, offline reconnect and delayed joins, durable state and deletes, roster projection, Hub mailbox replay and swarm offers on `feature/telegram-audit-p1w2-p2` at `bb12b9b5`. [Review and module coverage](../docs/audit/2026-12-05-group-and-offline-sync-review.md)
+- Recorded ERROR-1122–1129. The Android field export has 562 scheduled catch-up events and no matching group history response events. The existing ERROR-1103 startup roster-offer refusal is still present in that capture. Group history UI activity, recipient mail queued on the Hub and a saved group roster are separate outcomes.
+- The existing host gate passed 5,033 tests with three skips and zero failures across 582 suites. Android debug APK assembly passed. Seven temporary repository probes reproduced the failures on synthetic groups. The fixtures and XML were archived in the host temporary folder. Product code was unchanged.
+- Next implement safe offline cursor selection and paged-holder recovery, then durable deletes and Hub projection fixes. `GSO-01..09` cover physical LAN, idle/wake, mixed clients and deployed Hub cases still owed.
+
+## Ordinary-use bug and edge-case bounty by module — 2026-12-05
+
+- Reviewed the 27 modules in the repository inventory on `feature/telegram-audit-p1w2-p2` at `bb12b9b5`. Recorded per-module results and the acceptance conditions for first-time pairing, share recipient selection, interrupted and group transfers, file recovery and permission denial. Audit and test records only. [Module report](../docs/audit/2026-12-05-module-bug-bounty.md)
+- Logged `ERROR-1116..1121`. Real repository probes reproduced a late share note going to the wrong chat or dropping, a dismissed external transfer returning on restart, and an unverified completion appearing as Verified (`ERROR-834`). A Windows scratch-file probe reproduced deletion failure followed by removal from the received-files manifest. Also traced misleading Android batch summaries and silent Windows file-open failures.
+- The Gradle gate covered 887 suites and 7,549 cases. 7,523 passed, 11 skipped and 15 failed in the vendored WebRTC JVM fixture. Android debug assembly and benchmark compilation passed. Android lint reported zero errors, 190 warnings and one hint. Admin Console tests passed 97/97. SDK scratch publication succeeded. Strict desktop consumer verification hit `ERROR-1040` again and the sample compiled on an offline lenient diagnostic run.
+- Start fixes with `ERROR-1116` in both Android Share paths. `UXB-01..09` capture installed-app and physical acceptance and remain TODO.
+
+## FLOG-01–07 host follow-up — 2026-12-05
+
+- The owner selected host checks only. The branch at `bb12b9b5` passed a focused **267-test gate across 19 suites**, Android debug APK assembly, and **61** additional Hub acknowledgement and server mailbox tests. Totals are 328 tests, zero failures and zero skips.
+- Two standalone host probes confirmed open defects. `ERROR-1110`: the real transfer repository attempted to open a channel for a source with a confirmed checkpoint when the provider was missing or returned null. The changed-identity control refused before opening any channel. `ERROR-1113`: invoking simulated Android thermal callbacks on the unchanged governor reproduced the 466 ms return to SEVERE at a steady 45.1 °C.
+- Network stalls, multicast rebind, worker policy, Hub outage/recovery and mailbox outcomes, and log/notification behavior have supporting host evidence. The device cases remain TODO. No installation or product code change. [Per-check results](../docs/audit/2026-12-05-android-full-log-review.md#host-follow-up--2026-12-05)
+
+## Full Android 2.3.2 field log review — 2026-12-05
+
+- Checked all 46,296 lines in `flash-log-1796463726143.txt`, covering 1–5 Dec UTC on Android 14/Infinix X6882B. The 46,026 timestamped events reconcile into 137 event families, with 242 exception continuations, 24 export header lines and four separators accounted for separately. [Audit and inventory](../docs/audit/2026-12-05-android-full-log-review.md)
+- Recorded `ERROR-1109..1115`: three LAN attempts failed after WebSocket stalls or closes, two recovered on retry, and the Android app host omits the source identity provider. The log also shows repeated engine starts and connection churn, thermal state oscillation, noisy callback-gap telemetry, and a roughly 25-minute Hub directory outage. The installed Android app's source identity wiring is the clearest code defect. Prior `ERROR-1092` and `ERROR-1103` have supporting evidence in this capture.
+- Checked findings against the current branch and primary Android/WebRTC documentation. Verified line and event totals, exception ownership, and report links. The capture is Flash's app-only export, so it cannot settle `ERROR-1108` notification posting or show a Windows outcome. No live device session or product change was part of the review.
+- Follow-ups are `FLOG-01..07` and the existing `XFERNOTE-01/02`, `HGUNK-05`, and `CALLLOG-05` checks. For an implementation follow-up, start with the app sender's source identity wiring and independently reproduce the WebSocket failure with both peers captured.
+
 ## Hub v3 "Front Page" Compose port, phases 1-2 (host-verified, committed) - 2026-12-05
 
 - **Worked on:** the owner asked to "start the hub redesign". This ports `docs/ui/hub-v3-redesign.md` (UI-058 v3) to Compose. The five open design questions are unanswered, so the mock's defaults are used and listed in the doc and in `HUBV3-08`.
@@ -297,6 +371,14 @@ The app's own log (`files/logs/flash-0.log`) shows `Database key was lost … Mo
   - Note 8: the 440dp desktop Hub pane.
   - Device checks `HUBV3-09..16`.
 - **Next AI:** note 6, one part at a time, starting with the reader (`masthead` title, `bodyReading`, 62ch). Re-run the render fixture with `FLASH_HUB_RENDER_DIR` after each part.
+
+## Transfer notification review for Android and Windows — 2026-12-05
+
+- Reviewed Android transfer notifications, Windows custom toasts, and how the shared Transfers tab presents swarm state on `feature/telegram-audit-p1w2-p2` at `9e24ba4b`.
+- Recorded five findings and recommended behavior in [the review](../docs/audit/2026-12-05-transfer-notification-review.md). The primary fixes proposed are explicit Android terminal cleanup, silent swarm history restoration, and distinct presentation for a swarm origin and a receiver. Windows defers suppressed terminal toasts by design. The proposal to stop that replay would change its existing acceptance test.
+- Cross-checked the implementation against current Android notification and foreground-service documentation. The exact Android symptom still needs a device capture. `ERROR-1108` and `XFERNOTE-01..04` track it. Product code was outside this review's scope.
+- The focused host run passed 81 tests across the Android notification state and copy suites, `DesktopNotificationManagerTest` and `FlashTransfersLogicTest`. The lock wrapper's default JBR path was absent. Setting its `FLASH_JDK` override to the installed Android Studio JBR 25 let the run finish. `git diff --check` passed for the review changes.
+- Next session implementing the findings should start with reproducing the Android terminal card and recording the matching transfer state. Preserve the existing in-app confirmation for cancel-for-everyone.
 
 ## Review fixes ERROR-1103..1106, one at a time (host-verified, committed) - 2026-12-05
 

@@ -468,8 +468,16 @@ public class SwarmEngine(
                         content.state != SwarmLifecycleState.FAILED &&
                         event.nowMs >= content.expiresAtMs
                     ) {
-                        content.state = SwarmLifecycleState.FAILED
-                        content.failReason = SwarmFailReason.EXPIRED.reasonCode
+                        if (content.role == SwarmRole.ORIGIN) {
+                            // ERROR-1108: retention expiry on a swarm origin ends background
+                            // availability cleanly rather than firing a late failure alert after
+                            // members may already have received the file.
+                            content.state = SwarmLifecycleState.COMPLETE
+                            content.failReason = null
+                        } else {
+                            content.state = SwarmLifecycleState.FAILED
+                            content.failReason = SwarmFailReason.EXPIRED.reasonCode
+                        }
                         cancelInFlight(content)
                         commands.add(SwarmCommand.DeletePartial(content.groupId, content.root))
                         publishRow(content, commands)

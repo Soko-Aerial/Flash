@@ -142,9 +142,11 @@ internal class CallDiagnostics(private val periodMs: Long = PERIOD_MS) {
                 concealedSamples = delta("ain.concealed") ?: m.num("concealedSamples"),
                 totalSamplesReceived = delta("ain.samples") ?: m.num("totalSamplesReceived"),
             )
+            // ERROR-1092: W3C WebRTC `estimatedPlayoutTimestamp` is a DOMHighResTimeStamp in milliseconds,
+            // while CallQualityMath.avDriftMs accepts seconds; convert before subtracting.
             val avDriftMs = CallQualityMath.avDriftMs(
-                audioPlayoutSeconds = m.num("estimatedPlayoutTimestamp"),
-                videoPlayoutSeconds = vin?.members?.num("estimatedPlayoutTimestamp"),
+                audioPlayoutSeconds = m.num("estimatedPlayoutTimestamp")?.div(1000.0),
+                videoPlayoutSeconds = vin?.members?.num("estimatedPlayoutTimestamp")?.div(1000.0),
             )
             parts += listOfNotNull(
                 "ain",

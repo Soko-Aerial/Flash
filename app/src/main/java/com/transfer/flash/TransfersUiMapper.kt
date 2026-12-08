@@ -9,6 +9,7 @@ import com.transfer.flash.core.transfer.model.FlashTransferDirection as DomainDi
 import com.transfer.flash.core.transfer.model.FlashTransferState as DomainState
 import com.transfer.flash.ui.transfers.FlashTransferDirection as UiDirection
 import com.transfer.flash.ui.transfers.FlashTransferItemUi
+import com.transfer.flash.ui.transfers.FlashTransferRecipientUi
 import com.transfer.flash.ui.transfers.FlashTransferState as UiState
 import com.transfer.flash.ui.transfers.TransfersUiState
 
@@ -44,19 +45,38 @@ fun FlashTransfer.toUiItem(): FlashTransferItemUi = FlashTransferItemUi(
     etaSeconds = if (state == DomainState.Verifying) null else etaSeconds.takeIf { it > 0L },
     isVerifying = state == DomainState.Verifying,
     errorMessage = TransferFailureText.displayReason(errorMessage) ?: if (state == DomainState.Cancelled) "Cancelled" else null,
-    verified = state == DomainState.Completed,
+    // ERROR-834: compatibility rows completed without whole-file verification must not show a Verified badge.
+    verified = state == DomainState.Completed && errorMessage != "completed without whole-file verification",
     // Received file path when inbound; the source URI when outbound. Enables open & share.
     localPath = localPath ?: sourceUri,
     // A cancelled/declined transfer shares the Failed section but cannot be resumed: both sides
     // tore the session down, and resumeTransfer refuses a Cancelled row. The predicate lives on the
     // model ([FlashTransfer.canRetry]) so the notification reads the same answer.
     retryable = canRetry,
-    transportLabel = if (viaHub) HubFileText.VIA_HUB else null,
+    transportLabel = when {
+        viaHub -> HubFileText.VIA_HUB
+        groupOrigin || pieceBlocks.isNotEmpty() || recipients.isNotEmpty() -> "Group"
+        else -> null
+    },
     waitReason = waitReason,
     canGoOffline = canGoOffline,
     holdersOnline = holdersOnline,
     pieceBlocks = pieceBlocks,
     isGroupFile = groupOrigin,
+    recipients = recipients.map { r ->
+        FlashTransferRecipientUi(
+            id = r.peerId,
+            name = r.peerId.take(8),
+            progress = when {
+                r.hasAll -> 1f
+                r.bytesTotal > 0L -> (r.bytesHeld.toFloat() / r.bytesTotal.toFloat()).coerceIn(0f, 1f)
+                else -> 0f
+            },
+            hasAll = r.hasAll,
+            online = r.online,
+            speedMbps = r.rateBytesPerSec / 1_000_000f,
+        )
+    },
 )
 
 /**

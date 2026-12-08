@@ -1265,6 +1265,7 @@ public fun DesktopShell(
                         onSelectNearbyTab = { nav.selectTab(FlashDestination.NearbyDevices) },
                         transfersScroll = transfersScroll,
                         tabBottomInset = args.tabBottomInset,
+                        snackbarHostState = snackbarHostState,
                         scope = scope,
                     )
                     FlashDestination.NearbyDevices -> DesktopNearbyTabPane(
@@ -1366,6 +1367,7 @@ public fun DesktopShell(
             },
             onOpen = {
                 DesktopHelpers.openAttachment(item.localPath, DesktopHelpers.guessMimeType(item.fileName))
+                    ?.let { err -> scope.launch { snackbarHostState.showSnackbar(err, duration = SnackbarDuration.Short) } }
             },
             onReveal = {
                 DesktopHelpers.shareTransferredFile(item)
@@ -2007,17 +2009,36 @@ private fun FlashTransfer.toDesktopTransferItemUi(): FlashTransferItemUi = Flash
     etaSeconds = if (state == DomainState.Verifying) null else etaSeconds.takeIf { it > 0L },
     errorMessage = com.transfer.flash.core.transfer.TransferFailureText.displayReason(errorMessage)
         ?: if (state == DomainState.Cancelled) "Cancelled" else null,
-    verified = state == DomainState.Completed,
+    // ERROR-834: compatibility rows completed without whole-file verification must not show a Verified badge.
+    verified = state == DomainState.Completed && errorMessage != "completed without whole-file verification",
     localPath = localPath ?: sourceUri,
     // The one predicate lives on the model so the app, the desktop and the notifications agree.
     retryable = canRetry,
-    transportLabel = if (viaHub) com.transfer.flash.core.enterprise.files.HubFileText.VIA_HUB else null,
+    transportLabel = when {
+        viaHub -> com.transfer.flash.core.enterprise.files.HubFileText.VIA_HUB
+        groupOrigin || pieceBlocks.isNotEmpty() || recipients.isNotEmpty() -> "Group"
+        else -> null
+    },
     waitReason = waitReason,
     canGoOffline = canGoOffline,
     holdersOnline = holdersOnline,
     pieceBlocks = pieceBlocks,
     isGroupFile = groupOrigin,
     isVerifying = state == DomainState.Verifying,
+    recipients = recipients.map { r ->
+        com.transfer.flash.ui.transfers.FlashTransferRecipientUi(
+            id = r.peerId,
+            name = r.peerId.take(8),
+            progress = when {
+                r.hasAll -> 1f
+                r.bytesTotal > 0L -> (r.bytesHeld.toFloat() / r.bytesTotal.toFloat()).coerceIn(0f, 1f)
+                else -> 0f
+            },
+            hasAll = r.hasAll,
+            online = r.online,
+            speedMbps = r.rateBytesPerSec / 1_000_000f,
+        )
+    },
 )
 
 /** Desktop twin of `:app`'s `TransfersUiState.fromDomain` (mandatory boot flags, ERROR-034). */
@@ -3342,6 +3363,7 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         },
         onOpenAttachment = { path, mime, _ ->
             DesktopHelpers.openAttachment(path, mime)
+                ?.let { err -> scope.launch { args.snackbarHostState.showSnackbar(err, duration = SnackbarDuration.Short) } }
         },
         onAttachmentClick = args.onAttachmentClick,
         onSendFile = { uri, displayName, size ->
@@ -3600,6 +3622,16 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
                 val res = chatRepository.chooseGroupHistory(gid, windowMs, includeFiles)
                 if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
                     args.snackbarHostState.showSnackbar("Couldn't load earlier history", duration = SnackbarDuration.Short)
+                } else if (windowMs > 0L) {
+                    val hasNearbyMember = chatRepository.conversationState.value.members
+                        .any { it.id != engine.localDeviceId && it.isOnline }
+                    val notice = when {
+                        hasNearbyMember -> "Requesting earlier messages from nearby members…"
+                        chatRepository.isGroupLinkedToHub(gid) ->
+                            "Waiting for a nearby member on Wi-Fi to load earlier messages (Hub only replays recent messages)"
+                        else -> "Waiting for a group member to come online — earlier messages will load automatically"
+                    }
+                    args.snackbarHostState.showSnackbar(notice, duration = SnackbarDuration.Long)
                 }
             }
         },
@@ -3619,6 +3651,16 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
                 val res = chatRepository.loadOlderGroupHistory(gid, windowMs)
                 if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
                     args.snackbarHostState.showSnackbar("Couldn't load older messages", duration = SnackbarDuration.Short)
+                } else {
+                    val hasNearbyMember = chatRepository.conversationState.value.members
+                        .any { it.id != engine.localDeviceId && it.isOnline }
+                    val notice = when {
+                        hasNearbyMember -> "Requesting older messages from nearby members…"
+                        chatRepository.isGroupLinkedToHub(gid) ->
+                            "Waiting for a nearby member on Wi-Fi to load older messages (Hub only replays recent messages)"
+                        else -> "Waiting for a group member to come online — older messages will load automatically"
+                    }
+                    args.snackbarHostState.showSnackbar(notice, duration = SnackbarDuration.Long)
                 }
             }
         },
@@ -3679,6 +3721,7 @@ private fun DesktopTransfersTabPane(
     onSelectNearbyTab: () -> Unit,
     transfersScroll: androidx.compose.foundation.lazy.LazyListState,
     tabBottomInset: androidx.compose.ui.unit.Dp,
+    snackbarHostState: SnackbarHostState,
     scope: kotlinx.coroutines.CoroutineScope,
 ) {
     var selectedTransferId by selectedTransferIdState
@@ -3779,6 +3822,7 @@ private fun DesktopTransfersTabPane(
                     selectedTransferId = item.id
                 } else {
                     DesktopHelpers.openAttachment(item.localPath, DesktopHelpers.guessMimeType(item.fileName))
+                        ?.let { err -> scope.launch { snackbarHostState.showSnackbar(err, duration = SnackbarDuration.Short) } }
                 }
             },
             onHistoryShare = { item -> DesktopHelpers.shareTransferredFile(item) },
@@ -5107,9 +5151,13 @@ private fun DesktopSettingsDestination(
         },
         onClearReceivedFiles = {
             scope.launch {
-                withContext(Dispatchers.IO) { DesktopHelpers.clearReceivedFiles(engine) }
+                val result = withContext(Dispatchers.IO) { DesktopHelpers.clearReceivedFiles(engine) }
                 receivedBytes = withContext(Dispatchers.IO) {
                     DesktopHelpers.receivedFilesBytes(engine)
+                }
+                if (result.failedCount > 0) {
+                    val label = if (result.failedCount == 1) "1 file is still open in another app and couldn't be removed." else "${result.failedCount} files are still open in another app and couldn't be removed."
+                    snackbarHostState.showSnackbar(label, duration = SnackbarDuration.Long)
                 }
             }
         },

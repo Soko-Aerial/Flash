@@ -98,6 +98,16 @@ enum class FlashTransferState { Offered, Queued, Active, Paused, Completed, Fail
 
 enum class FlashTransferDirection { Send, Receive }
 
+/** Per-member progress on the sender side of a group swarm file (ERROR-1108). */
+data class FlashTransferRecipientUi(
+    val id: String,
+    val name: String,
+    val progress: Float,
+    val hasAll: Boolean,
+    val online: Boolean,
+    val speedMbps: Float = 0f,
+)
+
 data class FlashTransferItemUi(
     val id: String,
     val fileName: String,
@@ -129,6 +139,8 @@ data class FlashTransferItemUi(
     val isGroupFile: Boolean = false,
     /** True while post-transfer integrity hashing is running ([DomainState.Verifying]). */
     val isVerifying: Boolean = false,
+    /** Sender-side per-member delivery progress for group swarm transfers (ERROR-1108). */
+    val recipients: List<FlashTransferRecipientUi> = emptyList(),
 )
 
 private val FlashTransferItemUi.isAwaitingReceiverAcceptance: Boolean
@@ -229,13 +241,38 @@ object FlashTransfersMath {
         else -> oneDecimal(bytesPerSec, 1_000_000_000L) + " GB/s"
     }
 
+    /**
+     * Progress bar fraction for [item]. A swarm origin holds 100% of its local bytes immediately,
+     * so showing `bytesDone / bytesTotal` reports a misleading 100% delivery bar (ERROR-1108);
+     * reflect real recipient delivery progress instead.
+     */
+    fun displayProgressFraction(item: FlashTransferItemUi): Float =
+        if (item.isGroupFile && item.state == FlashTransferState.Active) {
+            when {
+                item.recipients.isNotEmpty() ->
+                    item.recipients.map { it.progress.coerceIn(0f, 1f) }.average().toFloat().coerceIn(0f, 1f)
+                item.canGoOffline -> 1f
+                else -> 0f
+            }
+        } else {
+            progressFraction(item.bytesDone, item.bytesTotal)
+        }
+
     /** Concise size + percentage summary for transfer rows. */
     fun progressSummary(item: FlashTransferItemUi): String? = when (item.state) {
         FlashTransferState.Offered,
         FlashTransferState.Completed -> formatSize(item.bytesTotal)
         FlashTransferState.Active,
         FlashTransferState.Paused,
-        FlashTransferState.Queued -> if (item.bytesTotal > 0L) {
+        FlashTransferState.Queued -> if (item.isGroupFile && item.state == FlashTransferState.Active) {
+            val size = if (item.bytesTotal > 0L) formatSize(item.bytesTotal) else null
+            if (item.recipients.isNotEmpty()) {
+                val done = item.recipients.count { it.hasAll }
+                listOfNotNull(size, "$done of ${item.recipients.size} received").joinToString(" · ")
+            } else {
+                size
+            }
+        } else if (item.bytesTotal > 0L) {
             val pct = (progressFraction(item.bytesDone, item.bytesTotal) * 100).toInt()
             "${formatSize(item.bytesDone)} / ${formatSize(item.bytesTotal)} · $pct%"
         } else {
@@ -313,6 +350,9 @@ object FlashTransfersMath {
                 "Verifying file…"
             } else if (item.direction == FlashTransferDirection.Send && item.canGoOffline) {
                 "You can go offline now"
+            } else if (item.isGroupFile) {
+                val speed = formatSpeed(item.speedBytesPerSec).takeIf { it.isNotEmpty() }
+                if (speed != null) "Sharing with group · $speed" else "Available to the group"
             } else if (item.direction == FlashTransferDirection.Receive && item.holdersOnline > 1) {
                 val speed = formatSpeed(item.speedBytesPerSec).takeIf { it.isNotEmpty() }
                 val eta = formatEta(item.etaSeconds).takeIf { it.isNotEmpty() }
@@ -929,8 +969,9 @@ private fun TransferRow(
     // `fillMaxWidth(fraction)` is a composition-time argument. The `layout` block below reproduces
     // exactly what `fillMaxWidth(fraction)` computes, but reads the value in the layout phase, so a
     // frame of the tween re-measures one 2dp bar and recomposes nothing.
+    val displayProgress = FlashTransfersMath.displayProgressFraction(item)
     val fraction = animateFloatAsState(
-        targetValue = FlashTransfersMath.progressFraction(item.bytesDone, item.bytesTotal),
+        targetValue = displayProgress,
         animationSpec = FlashTheme.motion.tweenNormalSpec(),
         label = "transferProgress",
     )
@@ -987,7 +1028,7 @@ private fun TransferRow(
                     // transfer actually is, and reading `item` here (a parameter, not a State) keeps
                     // the animation from re-running this whole `buildString` in the semantics phase
                     // on every frame (EXP-013).
-                    append(", ${(FlashTransfersMath.progressFraction(item.bytesDone, item.bytesTotal) * 100).toInt()} percent")
+                    append(", ${(displayProgress * 100).toInt()} percent")
                     progressSummary?.let { append(", $it") }
                     append(", ${FlashTransfersMath.statusLine(item)}")
                 }
@@ -1013,7 +1054,9 @@ private fun TransferRow(
                     TransferProgressBar(
                         fraction = fraction,
                         fillTint = fillTint,
-                        isActive = item.state == FlashTransferState.Active && !item.isVerifying,
+                        isActive = item.state == FlashTransferState.Active &&
+                            !item.isVerifying &&
+                            (!item.isGroupFile || item.speedBytesPerSec > 0L),
                         speedBytesPerSec = item.speedBytesPerSec,
                         reduceMotion = FlashTheme.motion.reduceMotion,
                         modifier = Modifier.padding(top = FlashSpacing.space4),

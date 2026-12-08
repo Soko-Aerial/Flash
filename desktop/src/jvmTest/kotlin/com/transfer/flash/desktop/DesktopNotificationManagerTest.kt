@@ -811,18 +811,13 @@ class DesktopNotificationManagerTest {
         val completed = running.copy(state = FlashTransferState.Completed, bytesDone = 5000L)
         manager.handleTransfersUpdate(listOf(completed))
 
-        // Suppressed while focused; terminal state must NOT be recorded in previousTransferStates
+        // Suppressed while focused; terminal state is recorded immediately (ERROR-1108 / XFERNOTE-04)
         assertEquals(0, manager.toastCards.value.size)
 
-        // Window loses focus
+        // Window loses focus — finished result must NOT replay
         windowFocused = false
         manager.onWindowFocusChanged(false)
-
-        // Now the completion notice should fire because suppression has lifted
-        val cards = manager.toastCards.value
-        assertEquals(1, cards.size)
-        assertEquals("Transfer Complete", cards[0].title)
-        assertTrue(cards[0].detail.contains("report.docx"))
+        assertEquals(0, manager.toastCards.value.size)
     }
 
     @Test
@@ -930,18 +925,13 @@ class DesktopNotificationManagerTest {
         manager.handleTransfersUpdate(listOf(completed))
         assertEquals(0, manager.toastCards.value.size)
 
-        // Advance 10 seconds (well within the 60s freshness window)
+        // Advance 10 seconds
         currentTime += 10_000L
 
-        // Window loses focus shortly after completion
+        // Window loses focus shortly after completion — finished result must NOT replay (ERROR-1108 / XFERNOTE-04)
         windowFocused = false
         manager.onWindowFocusChanged(false)
-
-        // Fresh completion replays cleanly
-        val cards = manager.toastCards.value
-        assertEquals(1, cards.size)
-        assertEquals("Transfer Complete", cards[0].title)
-        assertTrue(cards[0].detail.contains("fresh_file.zip"))
+        assertEquals(0, manager.toastCards.value.size)
     }
 
     @Test

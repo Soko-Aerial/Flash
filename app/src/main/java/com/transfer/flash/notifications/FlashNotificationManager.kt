@@ -571,7 +571,12 @@ object FlashNotificationManager {
         runCatching {
             val notification = builder.build()
             val tag = transferNotificationTag(transferId)
-            NotificationManagerCompat.from(appContext).notify(tag, TRANSFER_NOTIFICATION_BASE, notification)
+            val manager = NotificationManagerCompat.from(appContext)
+            // ERROR-1108: explicitly retire any ongoing progress card first. Android's enqueue
+            // rate-limiter can drop a terminal replacement notify(), but cancel() always clears
+            // the old ongoing card so a 100% progress card can never linger after completion.
+            manager.cancel(tag, TRANSFER_NOTIFICATION_BASE)
+            manager.notify(tag, TRANSFER_NOTIFICATION_BASE, notification)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 legacyExpiryHandler.postDelayed({
                     val manager = appContext.getSystemService(NotificationManager::class.java)
@@ -632,8 +637,11 @@ object FlashNotificationManager {
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(appContext)
-                .notify(transferNotificationTag(transferId), TRANSFER_NOTIFICATION_BASE, notification)
+            val tag = transferNotificationTag(transferId)
+            val manager = NotificationManagerCompat.from(appContext)
+            // ERROR-1108: explicitly retire any ongoing progress card before posting the failure card.
+            manager.cancel(tag, TRANSFER_NOTIFICATION_BASE)
+            manager.notify(tag, TRANSFER_NOTIFICATION_BASE, notification)
         }.onFailure { Log.w(TAG, "Failed to post transfer failed notification", it) }
     }
 

@@ -452,12 +452,18 @@ public class EnterpriseHub(
     private suspend fun pollHubPresence() {
         var consecutiveFailures = 0
         var lastReadOnlineIds: Set<String>? = null
+        var lastEmittedResult: String? = null
+        var lastEmittedCount = -1
+        var lastEmittedAtMs = Long.MIN_VALUE
         val failureLimit = maxConsecutivePresenceFailures.coerceAtLeast(1)
         while (currentCoroutineContext().isActive) {
             val credentials = trustStore.credentials.value
             if (credentials == null) {
                 consecutiveFailures = 0
                 lastReadOnlineIds = null
+                lastEmittedResult = null
+                lastEmittedCount = -1
+                lastEmittedAtMs = Long.MIN_VALUE
                 if (hubOnline.value.isNotEmpty()) hubOnline.value = emptySet()
             } else {
                 val ids = hubOnlineDeviceIds(directory, credentials.hubUrl)
@@ -478,13 +484,25 @@ public class EnterpriseHub(
                         hubOnline.value = emptySet()
                     }
                 }
-                // ADR-229: path selection now prefers the radio over a mailbox deposit, so a log has to show
-                // whether the hub named anybody online at all (it does not say so anywhere else).
-                FlashProbe.emit(
-                    "hub.online",
-                    "result" to if (ids == null) "unreadable" else "read",
-                    "count" to (ids?.size ?: hubOnline.value.size),
-                )
+                // ADR-229 / ERROR-1114: emit immediately on any state or count change, plus a
+                // 5-minute heartbeat, so routine 15-second polls do not crowd out actionable logs.
+                val result = if (ids == null) "unreadable" else "read"
+                val count = ids?.size ?: hubOnline.value.size
+                val nowMs = clock()
+                val shouldEmit = result != lastEmittedResult ||
+                    count != lastEmittedCount ||
+                    lastEmittedAtMs == Long.MIN_VALUE ||
+                    (nowMs - lastEmittedAtMs) >= PRESENCE_PROBE_HEARTBEAT_MS
+                if (shouldEmit) {
+                    lastEmittedResult = result
+                    lastEmittedCount = count
+                    lastEmittedAtMs = nowMs
+                    FlashProbe.emit(
+                        "hub.online",
+                        "result" to result,
+                        "count" to count,
+                    )
+                }
             }
             delay(hubPresencePollMs)
         }
@@ -1030,3 +1048,5 @@ private const val WITHDRAW_TIMEOUT_MS: Long = 5_000L
 private const val NAME_FIRST_RETRY_MS: Long = HubSealingKeyManager.FIRST_RETRY_MS
 private const val NAME_MAX_BACKOFF_MS: Long = HubSealingKeyManager.MAX_BACKOFF_MS
 private const val NAME_MAX_BACKOFF_STEPS: Int = 8
+/** Minimum interval between unchanged `hub.online` presence heartbeat probes (ERROR-1114). */
+private const val PRESENCE_PROBE_HEARTBEAT_MS: Long = 300_000L

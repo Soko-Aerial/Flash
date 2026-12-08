@@ -52,6 +52,7 @@ public class JvmFileEnterpriseTrustStore(
 
     private val _pendingDeviceName = MutableStateFlow<String?>(null)
     private val _deviceNameLocked = MutableStateFlow(false)
+    private val _projectedHubGroupNames = MutableStateFlow<Map<String, String>>(emptyMap())
 
     /** What a write would store; built from the CURRENT state plus the one change being made. */
     private data class Snapshot(
@@ -62,6 +63,7 @@ public class JvmFileEnterpriseTrustStore(
         val pendingJoins: Map<String, String> = emptyMap(),
         val pendingDeviceName: String? = null,
         val deviceNameLocked: Boolean = false,
+        val projectedHubGroupNames: Map<String, String> = emptyMap(),
     )
 
     init {
@@ -77,6 +79,7 @@ public class JvmFileEnterpriseTrustStore(
         _pendingJoins.value,
         _pendingDeviceName.value,
         _deviceNameLocked.value,
+        _projectedHubGroupNames.value,
     )
 
     private fun load() = synchronized(lock) {
@@ -100,6 +103,7 @@ public class JvmFileEnterpriseTrustStore(
             }
             _pendingDeviceName.value = props.getProperty(KEY_PENDING_DEVICE_NAME)?.takeIf { it.isNotEmpty() }
             _deviceNameLocked.value = props.getProperty(KEY_DEVICE_NAME_LOCKED)?.toBooleanStrictOrNull() ?: false
+            _projectedHubGroupNames.value = PendingJoinsCodec.decode(props.getProperty(KEY_PROJECTED_GROUP_NAMES))
         } catch (_: Throwable) {
             _storageError.value = UNREADABLE
         }
@@ -119,6 +123,9 @@ public class JvmFileEnterpriseTrustStore(
             snapshot.pending?.let { props.setProperty(KEY_PENDING_UNENROL, EnterpriseCredentialCodec.serialize(it)) }
             snapshot.pendingDeviceName?.let { props.setProperty(KEY_PENDING_DEVICE_NAME, it) }
             if (snapshot.deviceNameLocked) props.setProperty(KEY_DEVICE_NAME_LOCKED, "true")
+            if (snapshot.projectedHubGroupNames.isNotEmpty()) {
+                props.setProperty(KEY_PROJECTED_GROUP_NAMES, PendingJoinsCodec.encode(snapshot.projectedHubGroupNames))
+            }
 
             stateDir.mkdirs()
             FileOutputStream(tmpFile).use { out ->
@@ -155,6 +162,7 @@ public class JvmFileEnterpriseTrustStore(
                 previous = previous,
                 pendingDeviceName = null,
                 deviceNameLocked = false,
+                projectedHubGroupNames = emptyMap(),
             ),
         )
         _credentials.value = null
@@ -162,6 +170,7 @@ public class JvmFileEnterpriseTrustStore(
         _previousHubLinks.value = previous
         _pendingDeviceName.value = null
         _deviceNameLocked.value = false
+        _projectedHubGroupNames.value = emptyMap()
     }
 
     override suspend fun linkGroupToHub(groupId: String): Unit = synchronized(lock) {
@@ -210,6 +219,19 @@ public class JvmFileEnterpriseTrustStore(
         Unit
     }
 
+    override fun getProjectedHubGroupName(groupId: String): String? = synchronized(lock) {
+        _projectedHubGroupNames.value[groupId]
+    }
+
+    override fun setProjectedHubGroupName(groupId: String, name: String?): Unit = synchronized(lock) {
+        val currentMap = _projectedHubGroupNames.value
+        val updated = if (name == null) currentMap - groupId else currentMap + (groupId to name)
+        if (updated == currentMap) return@synchronized
+        _projectedHubGroupNames.value = updated
+        runCatching { write(current()) }
+        Unit
+    }
+
     public companion object {
         public const val FILE_NAME: String = "enterprise_trust.properties"
         private const val KEY_CREDENTIALS = "credentials"
@@ -220,6 +242,7 @@ public class JvmFileEnterpriseTrustStore(
         private const val KEY_PENDING_JOINS = "pending_joins"
         private const val KEY_PENDING_DEVICE_NAME = "pending_device_name"
         private const val KEY_DEVICE_NAME_LOCKED = "device_name_locked"
+        private const val KEY_PROJECTED_GROUP_NAMES = "projected_group_names"
         private const val UNREADABLE = "The saved organisation settings on this computer could not be read. You can enrol again."
         private const val WRITE_FAILED = "Flash could not save the organisation settings on this computer. Check the free disk space and try again."
     }

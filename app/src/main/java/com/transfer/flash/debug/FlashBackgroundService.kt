@@ -340,11 +340,21 @@ class FlashBackgroundService : Service() {
         state.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }.getOrDefault(false)
 
+    private fun isObservableActiveTransfer(transfer: FlashTransfer): Boolean {
+        if (transfer.state != FlashTransferState.Transferring && transfer.state != FlashTransferState.Verifying) {
+            return false
+        }
+        // ERROR-1108: a swarm origin holds 100% of its local bytes immediately and stays active while seeding.
+        // Only treat it as live foreground transfer work when bytes are actively flowing to peers.
+        if (transfer.groupOrigin && transfer.speedBytesPerSec <= 0L) {
+            return false
+        }
+        return true
+    }
+
     private fun resolveForegroundServiceType(transfers: List<FlashTransfer> = emptyList()): Int {
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-        val hasActiveTransfers = transfers.any {
-            it.state == FlashTransferState.Transferring || it.state == FlashTransferState.Verifying
-        }
+        val hasActiveTransfers = transfers.any(::isObservableActiveTransfer)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             if (hasActiveTransfers) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -365,16 +375,14 @@ class FlashBackgroundService : Service() {
             FlashNotificationManager.reconcileTransferNotifications(
                 this,
                 transfers.filter {
-                    it.state == FlashTransferState.Transferring ||
-                        it.state == FlashTransferState.Verifying ||
-                        it.state == FlashTransferState.Offered
+                    isObservableActiveTransfer(it) || it.state == FlashTransferState.Offered
                 }.mapTo(HashSet()) { it.id.value },
             )
             for (transfer in transfers) {
                 previousTransferStates[transfer.id.value] = transfer.state
                 if (FlashRestorationCleanupPolicy.shouldClearRestoredNotification(transfer)) {
                     FlashNotificationManager.clearTransfer(this, transfer.id.value)
-                } else if (transfer.state == FlashTransferState.Transferring || transfer.state == FlashTransferState.Verifying) {
+                } else if (isObservableActiveTransfer(transfer)) {
                     FlashNotificationManager.showTransferProgress(this, transfer)
                 } else if (transfer.state == FlashTransferState.Offered) {
                     FlashNotificationManager.showTransferOffered(this, transfer)
@@ -407,9 +415,11 @@ class FlashBackgroundService : Service() {
                         FlashNotificationManager.showTransferFailed(this, transfer)
                     }
                     FlashTransferState.Transferring, FlashTransferState.Verifying -> {
-                        lastProgressPostMs[id] = System.currentTimeMillis()
-                        lastProgressPercent[id] = percent
-                        FlashNotificationManager.showTransferProgress(this, transfer)
+                        if (isObservableActiveTransfer(transfer)) {
+                            lastProgressPostMs[id] = System.currentTimeMillis()
+                            lastProgressPercent[id] = percent
+                            FlashNotificationManager.showTransferProgress(this, transfer)
+                        }
                     }
                     FlashTransferState.Paused -> {
                         FlashNotificationManager.showTransferPaused(this, transfer)
@@ -447,9 +457,15 @@ class FlashBackgroundService : Service() {
                         FlashNotificationManager.showTransferOffered(this, transfer)
                     }
                     FlashTransferState.Transferring, FlashTransferState.Verifying -> {
-                        lastProgressPostMs[id] = System.currentTimeMillis()
-                        lastProgressPercent[id] = percent
-                        FlashNotificationManager.showTransferProgress(this, transfer)
+                        if (isObservableActiveTransfer(transfer)) {
+                            lastProgressPostMs[id] = System.currentTimeMillis()
+                            lastProgressPercent[id] = percent
+                            FlashNotificationManager.showTransferProgress(this, transfer)
+                        } else {
+                            lastProgressPostMs.remove(id)
+                            lastProgressPercent.remove(id)
+                            FlashNotificationManager.clearTransfer(this, id)
+                        }
                     }
                     FlashTransferState.Queued -> {
                         // Waiting (peer away, network, Android): an ongoing bar frozen at the last percentage, with a
@@ -461,15 +477,23 @@ class FlashBackgroundService : Service() {
                     else -> Unit
                 }
             } else if (transfer.state == FlashTransferState.Transferring || transfer.state == FlashTransferState.Verifying) {
-                // Throttle progress updates to at most once per 500ms or on percent change,
-                // avoiding Binder IPC flood and system notification drops
-                val now = System.currentTimeMillis()
-                val lastPost = lastProgressPostMs[id] ?: 0L
-                val lastPercent = lastProgressPercent[id] ?: -1
-                if (now - lastPost >= 500L || percent != lastPercent) {
-                    lastProgressPostMs[id] = now
-                    lastProgressPercent[id] = percent
-                    FlashNotificationManager.showTransferProgress(this, transfer)
+                if (!isObservableActiveTransfer(transfer)) {
+                    if (lastProgressPostMs.remove(id) != null) {
+                        lastProgressPercent.remove(id)
+                        FlashNotificationManager.clearTransfer(this, id)
+                    }
+                } else {
+                    // ERROR-1108: strictly bound progress updates to at most once per 500 ms so fast
+                    // transfers cannot exhaust Android's per-package NotificationManagerService enqueue
+                    // rate limit and cause the subsequent completion/failure card to be dropped.
+                    val now = System.currentTimeMillis()
+                    val lastPost = lastProgressPostMs[id] ?: 0L
+                    val lastPercent = lastProgressPercent[id] ?: -1
+                    if (now - lastPost >= 500L && (percent != lastPercent || now - lastPost >= 2_000L)) {
+                        lastProgressPostMs[id] = now
+                        lastProgressPercent[id] = percent
+                        FlashNotificationManager.showTransferProgress(this, transfer)
+                    }
                 }
             }
         }
@@ -487,9 +511,7 @@ class FlashBackgroundService : Service() {
     }
 
     private fun updateTransferNotification(transfers: List<FlashTransfer>) {
-        val active = transfers.filter {
-            it.state == FlashTransferState.Transferring || it.state == FlashTransferState.Verifying
-        }
+        val active = transfers.filter(::isObservableActiveTransfer)
         val currentMode = DiscoveryEngineHolder.currentDiscoveryMode()
         val neededTypes = resolveForegroundServiceType(transfers)
         if (active.size == lastActiveTransfersCount && currentMode == lastDiscoveryMode && isForeground && neededTypes == currentFgsTypes) {
