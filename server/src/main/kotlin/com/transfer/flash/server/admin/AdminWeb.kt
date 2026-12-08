@@ -1,6 +1,6 @@
 package com.transfer.flash.server.admin
 
-import com.transfer.flash.server.auth.ClientAddressResolver
+import com.transfer.flash.server.http.ClientAddressResolver
 import io.ktor.http.Cookie
 import io.ktor.http.HttpMethod
 import io.ktor.server.application.ApplicationCall

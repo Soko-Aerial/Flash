@@ -6,7 +6,7 @@ import com.transfer.flash.core.hubprotocol.rest.ErrorBody
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.server.auth.EnrollmentService
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.SqliteRevocationService
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.issue

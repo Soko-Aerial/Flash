@@ -35,7 +35,7 @@ class E2eRestartContractTest {
 
     @Test
     fun enrolmentDirectoryRevocationsSerialsAndTheMailboxSurviveARestartAndClientsComeBack() = runBlocking<Unit> {
-        val hub = E2eHub(limits = { com.transfer.flash.server.auth.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
+        val hub = E2eHub(limits = { com.transfer.flash.server.http.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
         val dir = hub.services.directory
         dir.createDepartment("eng", "Engineering", emptyList(), DirectoryActor.CONSOLE)
         dir.createGroup("g-open", "Open", "eng", GroupVisibility.LISTED, JoinMode.OPEN_IN_SCOPE, emptyList(), DirectoryActor.CONSOLE)

@@ -1,6 +1,6 @@
 package com.transfer.flash.server.core
 
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.e2e.E2eHub
 import java.io.File
 import kotlin.test.AfterTest

@@ -65,7 +65,7 @@ class E2eSealedMessageContractTest {
 
     @Test
     fun aSealedMessageIsOpenedByTheRecipientAndTheOfflineMailboxHoldsNoPlaintext() = runBlocking<Unit> {
-        val hub = E2eHub(limits = { com.transfer.flash.server.auth.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
+        val hub = E2eHub(limits = { com.transfer.flash.server.http.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
         val a = party(hub, "dev-a")
         val b = party(hub, "dev-b")
         val secret = "the-merger-closes-on-friday-0451"
@@ -105,7 +105,7 @@ class E2eSealedMessageContractTest {
 
     @Test
     fun aPayloadChangedInTransitOrReplayedUnderAnotherIdIsRejectedByTheRecipient() = runBlocking<Unit> {
-        val hub = E2eHub(limits = { com.transfer.flash.server.auth.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
+        val hub = E2eHub(limits = { com.transfer.flash.server.http.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
         val a = party(hub, "dev-a")
         val b = party(hub, "dev-b")
         val key = recipientSealingKey(a.device, hub, "dev-b")
@@ -127,7 +127,7 @@ class E2eSealedMessageContractTest {
 
     @Test
     fun aMaliciousEnrolledDeviceCannotMakeTheRecipientBelieveAnotherAuthoredAMessage() = runBlocking<Unit> {
-        val hub = E2eHub(limits = { com.transfer.flash.server.auth.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
+        val hub = E2eHub(limits = { com.transfer.flash.server.http.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
         val a = party(hub, "dev-a")
         val b = party(hub, "dev-b")
         val c = party(hub, "dev-c") // enrolled, hostile

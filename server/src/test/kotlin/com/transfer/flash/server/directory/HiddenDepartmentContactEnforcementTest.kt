@@ -15,11 +15,12 @@ import com.transfer.flash.core.hubprotocol.rest.ErrorBody
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.MemberDto
 import com.transfer.flash.core.hubprotocol.rest.PersonDto
+import com.transfer.flash.server.announcements.AnnouncementBroadcaster
 import com.transfer.flash.server.announcements.AnnouncementStore
 import com.transfer.flash.server.announcements.announcementRoutes
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.files.FileOutcome
 import com.transfer.flash.server.files.FileStore
 import com.transfer.flash.server.files.fileRoutes
@@ -513,7 +514,7 @@ class HiddenDepartmentContactEnforcementTest {
             announcementRoutes(
                 store = annStore,
                 principalResolver = BearerPrincipalResolver(tokens),
-                router = router,
+                router = AnnouncementBroadcaster(router::broadcastAnnouncement),
                 limits = HubRateLimits.unlimited(),
                 directory = dir,
             )

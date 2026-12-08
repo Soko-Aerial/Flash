@@ -10,7 +10,7 @@ import com.transfer.flash.core.hubprotocol.relay.AckStatus
 import com.transfer.flash.core.hubprotocol.relay.QueueEvent
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
 import com.transfer.flash.core.hubprotocol.relay.RelayFrameCodec
-import com.transfer.flash.server.auth.AuditSink
+import com.transfer.flash.server.http.AuditSink
 import com.transfer.flash.server.auth.RevocationService
 import com.transfer.flash.server.directory.DirectoryActor
 import com.transfer.flash.server.directory.GroupVisibility

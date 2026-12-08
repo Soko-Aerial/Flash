@@ -9,10 +9,10 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.EnrollmentService
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.RevocationSigner
 import com.transfer.flash.server.auth.SqliteRevocationService
-import com.transfer.flash.server.auth.TokenBucketLimiter
+import com.transfer.flash.server.http.TokenBucketLimiter
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.issue
 import com.transfer.flash.server.auth.sign
@@ -1019,7 +1019,7 @@ class AdminApiTest {
     fun groupUpdateCanRevokeJoinLinks() = testApplication {
         val r = Realm()
         val joinLinks = com.transfer.flash.server.directory.HubGroupJoinLinks(
-            com.transfer.flash.server.auth.SecretBox.ofKey(ByteArray(32) { 9 }),
+            com.transfer.flash.server.security.SecretBox.ofKey(ByteArray(32) { 9 }),
             clock = { r.now },
             database = r.db,
         )
@@ -1064,7 +1064,7 @@ class AdminApiTest {
     fun adminGroupUpdateBindsIndividualJoinLinkRevocationToAuthorisedGroup() = testApplication {
         val r = Realm()
         val joinLinks = com.transfer.flash.server.directory.HubGroupJoinLinks(
-            com.transfer.flash.server.auth.SecretBox.ofKey(ByteArray(32) { 12 }),
+            com.transfer.flash.server.security.SecretBox.ofKey(ByteArray(32) { 12 }),
             clock = { r.now },
             database = r.db,
         )

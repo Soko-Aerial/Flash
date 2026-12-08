@@ -17,19 +17,19 @@ import com.transfer.flash.server.admin.adminConsoleRoutes
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.ChallengeResponseAuth
-import com.transfer.flash.server.auth.ClientAddressResolver
+import com.transfer.flash.server.http.ClientAddressResolver
 import com.transfer.flash.server.auth.DelegationLoad
 import com.transfer.flash.server.auth.DelegationManager
 import com.transfer.flash.server.auth.EnrollmentEvent
 import com.transfer.flash.server.auth.EnrollmentService
 import com.transfer.flash.server.auth.HubApiGate
 import com.transfer.flash.server.auth.HubKeyStore
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.RevocationSigner
 import com.transfer.flash.server.relay.CallIceService
 import com.transfer.flash.server.relay.callConfigRoutes
 import com.transfer.flash.server.auth.SqliteRevocationService
-import com.transfer.flash.server.auth.TrustedProxies
+import com.transfer.flash.server.http.TrustedProxies
 import com.transfer.flash.server.auth.authRoutes
 import com.transfer.flash.server.auth.issue
 import com.transfer.flash.server.config.ServerConfig
@@ -45,6 +45,7 @@ import com.transfer.flash.server.directory.PublishedSealingKey
 import com.transfer.flash.server.directory.SealingKeyLookup
 import com.transfer.flash.server.directory.directoryRoutes
 import com.transfer.flash.server.announcements.AnnouncementStore
+import com.transfer.flash.server.announcements.AnnouncementBroadcaster
 import com.transfer.flash.server.announcements.announcementRoutes
 import com.transfer.flash.server.files.FileSettings
 import com.transfer.flash.server.files.FileStore
@@ -241,7 +242,7 @@ class HubServices private constructor(
                 throw e
             }
             val joinLinksSecrets = try {
-                com.transfer.flash.server.auth.SecretBox.loadOrCreate(File(dataDir, "join-links.key").toPath(), createIfMissing = true)
+                com.transfer.flash.server.security.SecretBox.loadOrCreate(File(dataDir, "join-links.key").toPath(), createIfMissing = true)
             } catch (e: Exception) {
                 if (database == null) db.close()
                 throw HubStartupException("Join-link key file could not be loaded or created.", e)
@@ -249,7 +250,7 @@ class HubServices private constructor(
             val prevJoinLinksFile = File(dataDir, "join-links.prev.key").toPath()
             val prevJoinLinksSecrets = if (Files.exists(prevJoinLinksFile)) {
                 runCatching {
-                    com.transfer.flash.server.auth.SecretBox.loadOrCreate(prevJoinLinksFile, createIfMissing = false)
+                    com.transfer.flash.server.security.SecretBox.loadOrCreate(prevJoinLinksFile, createIfMissing = false)
                 }.onFailure { err ->
                     log.warn("Ignoring unreadable join-links.prev.key: {}", err.message)
                 }.getOrNull()
@@ -465,7 +466,7 @@ class HubServices private constructor(
                     announcementRoutes(
                         store = announcements,
                         principalResolver = resolver,
-                        router = routerRef,
+                        router = routerRef?.let { r -> AnnouncementBroadcaster(r::broadcastAnnouncement) },
                         audit = audit,
                         limits = limits,
                         clock = clock,
@@ -683,33 +684,5 @@ class HubServices private constructor(
             }
             return healedNames
         }
-    }
-}
-
-/**
- * Shared department-move and re-enrolment cleanup:
- * - When [previousDepartment] is non-blank and differs from [newDepartment], strips [deviceId] from
- *   [previousDepartment]'s admin list and all groups scoped to [previousDepartment].
- * - When [revokeSession] is true, revokes cached bearer tokens for [deviceId] and kicks any open relay
- *   session with [kickReason] so the device re-authenticates under its updated principal.
- */
-internal suspend fun cleanupDepartmentTransition(
-    deviceId: String,
-    previousDepartment: String?,
-    newDepartment: String?,
-    directory: OrganizationDirectory?,
-    bearerTokens: BearerTokenStore?,
-    router: RelayFrameRouter?,
-    kickReason: String,
-    revokeSession: Boolean = previousDepartment?.trim().orEmpty() != newDepartment?.trim().orEmpty(),
-) {
-    val prev = previousDepartment?.trim().orEmpty()
-    val next = newDepartment?.trim().orEmpty()
-    if (prev.isNotEmpty() && prev != next) {
-        directory?.removeFromDepartmentScope(prev, deviceId)
-    }
-    if (revokeSession) {
-        bearerTokens?.revokeDevice(deviceId)
-        router?.kick(deviceId, kickReason)
     }
 }

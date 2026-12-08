@@ -15,6 +15,7 @@ import com.transfer.flash.server.auth.HubApiGate
 import com.transfer.flash.server.auth.installHubApiGate
 import com.transfer.flash.server.config.TlsMaterial
 import com.transfer.flash.server.config.TlsSupport
+import com.transfer.flash.server.http.installRequestPathGuard
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.routing.Route
 import com.transfer.flash.server.auth.BearerTokenStore
@@ -22,7 +23,7 @@ import com.transfer.flash.server.auth.ChallengeResponseAuth
 import com.transfer.flash.server.auth.EnrollmentService
 import com.transfer.flash.server.auth.RevocationService
 import com.transfer.flash.server.auth.authRoutes
-import com.transfer.flash.server.auth.respondError
+import com.transfer.flash.server.http.respondError
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.directory.directoryRoutes
@@ -48,6 +49,7 @@ import com.transfer.flash.server.relay.RelayConnectionPool
 import com.transfer.flash.server.relay.RelayFrameRouter
 import com.transfer.flash.server.relay.RelayPolicy
 import com.transfer.flash.server.announcements.AnnouncementStore
+import com.transfer.flash.server.announcements.AnnouncementBroadcaster
 import com.transfer.flash.server.announcements.announcementRoutes
 import com.transfer.flash.server.storage.ServerDatabase
 import io.ktor.http.ContentType
@@ -134,7 +136,7 @@ public class FlashServerEngine(
      */
     public val hubRoutes: (Route.() -> Unit)? = null,
     /** Resolves the client address behind the configured trusted proxies; the relay's per-IP cap counts against it (REV-01). */
-    public val clientAddresses: com.transfer.flash.server.auth.ClientAddressResolver = com.transfer.flash.server.auth.ClientAddressResolver(),
+    public val clientAddresses: com.transfer.flash.server.http.ClientAddressResolver = com.transfer.flash.server.http.ClientAddressResolver(),
     /** Days until the TLS server certificate expires, or null when managed by an upstream proxy / unconfigured. */
     public val tlsDaysRemaining: (() -> Long?)? = tls?.let { material ->
         { Math.floorDiv(material.notAfter - clock(), 24L * 60L * 60L * 1000L) }
@@ -318,7 +320,7 @@ public class FlashServerEngine(
                 announcementRoutes(
                     store = ann,
                     principalResolver = BearerPrincipalResolver(bearerTokens),
-                    router = relayFrameRouter,
+                    router = AnnouncementBroadcaster(relayFrameRouter::broadcastAnnouncement),
                     audit = auditLogger,
                     clock = clock,
                     directory = directory,
@@ -437,7 +439,7 @@ public class FlashServerEngine(
         val b = StringBuilder(768)
         b.append('{')
         b.append("\"status\":\"").append(level.wire).append('"')
-        b.append(",\"serverVersion\":").append(kotlinx.serialization.json.JsonPrimitive(com.transfer.flash.server.ServerVersion.value))
+        b.append(",\"serverVersion\":").append(kotlinx.serialization.json.JsonPrimitive(com.transfer.flash.server.config.ServerVersion.value))
         b.append(",\"uptimeSeconds\":").append((clock() - serverStartTime) / 1000)
         b.append(",\"sessions\":").append(connectionPool.activeCount)
         b.append(",\"openConnections\":").append(relayFrameRouter.openConnections)

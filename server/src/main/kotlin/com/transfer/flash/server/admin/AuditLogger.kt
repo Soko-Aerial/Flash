@@ -1,6 +1,6 @@
 package com.transfer.flash.server.admin
 
-import com.transfer.flash.server.auth.AuditSink
+import com.transfer.flash.server.http.AuditSink
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
 import com.transfer.flash.server.storage.ServerDatabase

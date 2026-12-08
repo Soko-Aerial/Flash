@@ -108,7 +108,7 @@ class E2eHostSealingLifecycleTest {
         }
     }
 
-    private fun newHub() = E2eHub(limits = { com.transfer.flash.server.auth.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
+    private fun newHub() = E2eHub(limits = { com.transfer.flash.server.http.HubRateLimits.unlimited() }).provision().start().also { hubs += it }
     private fun device(id: String, hub: E2eHub) = KeyedDevice(id, hub).also { devices += it }
 
     @Test

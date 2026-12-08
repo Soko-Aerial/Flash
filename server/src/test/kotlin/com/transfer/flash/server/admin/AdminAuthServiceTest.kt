@@ -206,7 +206,7 @@ class AdminAuthServiceTest {
         val a = service(PostgresTestDatabase.forKey(url), tokenFile = tokenFile)
         val b = service(PostgresTestDatabase.forKey(url), tokenFile = tokenFile)
         assertEquals(a.getActiveSetupTokenForTesting(), b.getActiveSetupTokenForTesting())
-        assertTrue(com.transfer.flash.server.auth.SecureFiles.isOwnerOnly(tokenFile))
+        assertTrue(com.transfer.flash.server.security.SecureFiles.isOwnerOnly(tokenFile))
     }
 
     // ------------------------------------------------------------------------------------------ login, lockout

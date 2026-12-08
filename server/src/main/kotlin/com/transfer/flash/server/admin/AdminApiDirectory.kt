@@ -2,9 +2,10 @@ package com.transfer.flash.server.admin
 
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import com.transfer.flash.core.hubprotocol.certs.HubRoles
-import com.transfer.flash.server.auth.receiveBoundedText
-import com.transfer.flash.server.auth.respondError
-import com.transfer.flash.server.auth.respondJson
+import com.transfer.flash.server.http.QrCodeGenerator
+import com.transfer.flash.server.http.receiveBoundedText
+import com.transfer.flash.server.http.respondError
+import com.transfer.flash.server.http.respondJson
 import com.transfer.flash.server.directory.Department
 import com.transfer.flash.server.directory.DirectoryActor
 import com.transfer.flash.server.directory.DirectoryConflictException

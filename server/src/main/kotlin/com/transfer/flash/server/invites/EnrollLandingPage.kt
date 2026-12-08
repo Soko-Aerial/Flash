@@ -1,4 +1,6 @@
-package com.transfer.flash.server.admin
+package com.transfer.flash.server.invites
+
+import com.transfer.flash.server.http.QrCodeGenerator
 
 /**
  * The public page behind an invite link (`GET /enroll?token=...`): shows a QR code and a button that opens the Flash app.

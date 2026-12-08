@@ -1,6 +1,6 @@
 package com.transfer.flash.server.config
 
-import com.transfer.flash.server.auth.SecureFiles
+import com.transfer.flash.server.security.SecureFiles
 import io.ktor.server.engine.EngineConnectorBuilder
 import io.ktor.server.engine.EngineConnectorConfig
 import io.ktor.server.engine.EngineSSLConnectorBuilder

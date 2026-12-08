@@ -1,6 +1,6 @@
 package com.transfer.flash.server
 
-import com.transfer.flash.server.auth.SecureFiles
+import com.transfer.flash.server.security.SecureFiles
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.storage.ServerDatabase
 import org.slf4j.LoggerFactory

@@ -12,7 +12,7 @@ import com.transfer.flash.core.hubprotocol.rest.MemberDto
 import com.transfer.flash.core.hubprotocol.rest.SealingKeyRequest
 import com.transfer.flash.core.enterprise.EnrollmentOutcome
 import com.transfer.flash.core.security.enterprise.HubSealingKeyPair
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.delete

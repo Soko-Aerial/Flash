@@ -1,4 +1,4 @@
-package com.transfer.flash.server.auth
+package com.transfer.flash.server.http
 
 import io.ktor.server.application.ApplicationCall
 import java.net.InetAddress

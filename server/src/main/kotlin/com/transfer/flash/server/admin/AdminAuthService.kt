@@ -1,8 +1,8 @@
 package com.transfer.flash.server.admin
 
 import com.transfer.flash.core.hubprotocol.HubNames
-import com.transfer.flash.server.auth.SecretBox
-import com.transfer.flash.server.auth.SecureFiles
+import com.transfer.flash.server.security.SecretBox
+import com.transfer.flash.server.security.SecureFiles
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
 import com.transfer.flash.server.storage.ServerDatabase

@@ -149,7 +149,7 @@ class ServerConfigTest {
             val first = ServerConfig.generateOrLoadSetupToken(dir.path)
             val file = dir.resolve(ServerConfig.SETUP_TOKEN_FILENAME)
             assertTrue(file.isFile)
-            assertTrue(com.transfer.flash.server.auth.SecureFiles.isOwnerOnly(file.toPath()), "owner-only")
+            assertTrue(com.transfer.flash.server.security.SecureFiles.isOwnerOnly(file.toPath()), "owner-only")
             assertEquals(first, ServerConfig.generateOrLoadSetupToken(dir.path), "the same token until it is used")
             assertTrue(first.length >= ServerConfig.MIN_SETUP_TOKEN_CHARS)
         } finally {

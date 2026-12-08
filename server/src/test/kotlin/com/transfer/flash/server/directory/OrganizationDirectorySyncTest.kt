@@ -13,8 +13,8 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
-import com.transfer.flash.server.auth.HubRateLimits
-import com.transfer.flash.server.auth.TokenBucketLimiter
+import com.transfer.flash.server.http.HubRateLimits
+import com.transfer.flash.server.http.TokenBucketLimiter
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.issue
 import com.transfer.flash.server.auth.toBase64Spki

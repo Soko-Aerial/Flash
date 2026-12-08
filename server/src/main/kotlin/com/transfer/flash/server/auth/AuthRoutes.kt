@@ -12,11 +12,20 @@ import com.transfer.flash.core.hubprotocol.rest.HubInfo
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.OkResponse
 import com.transfer.flash.core.hubprotocol.rest.RenewRequest
-import com.transfer.flash.server.directory.OrganizationDirectory
+import com.transfer.flash.server.http.receiveBoundedText
+import com.transfer.flash.server.http.requirePrincipal
+import com.transfer.flash.server.http.respondError
+import com.transfer.flash.server.http.respondJson
+import com.transfer.flash.server.http.withinKeyLimit
+import com.transfer.flash.server.http.withinLimit
+import com.transfer.flash.server.identity.DeviceDirectory
+import com.transfer.flash.server.http.AuditSink
+import com.transfer.flash.server.http.ClientAddressResolver
+import com.transfer.flash.server.http.HubRateLimits
+import com.transfer.flash.server.http.statusFor
 import com.transfer.flash.server.identity.DeviceNameService
 import com.transfer.flash.server.identity.NameChangeSource
-import com.transfer.flash.server.relay.HubPrincipalResolver
-import com.transfer.flash.server.relay.RelayFrameRouter
+import com.transfer.flash.server.http.HubPrincipalResolver
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
@@ -50,7 +59,7 @@ fun Route.authRoutes(
     bearerTokens: BearerTokenStore = BearerTokenStore(),
     revocations: RevocationService = RevocationService.None,
     selfRevocation: SelfRevocation? = revocations as? SelfRevocation,
-    directory: OrganizationDirectory? = null,
+    directory: DeviceDirectory? = null,
     audit: AuditSink = AuditSink.None,
     limits: HubRateLimits = HubRateLimits(),
     addresses: ClientAddressResolver = ClientAddressResolver(),
@@ -66,7 +75,7 @@ fun Route.authRoutes(
     /** Group E2EE policy: `E2EE_REQUIRED` (default) or `HUB_INSPECTABLE`. */
     groupE2eeMode: () -> String = { HubContract.GROUP_E2EE_REQUIRED },
     /** Live relay router used to kick stale sessions on re-enrolment. */
-    router: RelayFrameRouter? = null,
+    router: SessionKicker? = null,
     /** Authoritative device-name writer used for best-effort `friendlyName` sync during renewal (D2). */
     deviceNames: DeviceNameService? = null,
 ) {
@@ -74,7 +83,7 @@ fun Route.authRoutes(
     // it would let a link point a browser, and the app it opens, at an attacker's hub), and says the same thing for an
     // invalid, expired, used or revoked token so the page is not an oracle.
     // The landing page's stylesheet and script (static, same origin, CSP `script-src 'self'`).
-    val landingAssets = com.transfer.flash.server.admin.StaticAssets("enroll-ui")
+    val landingAssets = com.transfer.flash.server.http.StaticAssets("enroll-ui")
     get("/enroll-assets/{path...}") {
         landingAssets.respond(call, call.parameters.getAll("path").orEmpty())
     }
@@ -86,7 +95,7 @@ fun Route.authRoutes(
             val record = if (token.length in 1..MAX_TOKEN_CHARS) enrollmentService.getTokenRecord(token) else null
             val isValid = record != null && !record.revoked && record.usesLeft > 0 && clock() <= record.scope.expiry
             val deepLink = if (isValid) EnrollmentInvite.buildLink(serverExternalUrl, token, enrollmentService.serverId) else ""
-            val html = com.transfer.flash.server.admin.EnrollLandingPage.render(
+            val html = com.transfer.flash.server.invites.EnrollLandingPage.render(
                 deepLink = deepLink,
                 hubUrl = serverExternalUrl,
                 department = if (isValid) record?.scope?.department else null,
@@ -108,7 +117,7 @@ fun Route.authRoutes(
                     name = hubName,
                     serverTime = clock(),
                     maxFileBytes = maxFileBytes(),
-                    serverVersion = com.transfer.flash.server.ServerVersion.value,
+                    serverVersion = com.transfer.flash.server.config.ServerVersion.value,
                     offLanCallingSupported = offLanCallingSupported(),
                     allowPersonalHubLink = allowPersonalHubLink(),
                     groupE2eeMode = groupE2eeMode(),
@@ -193,7 +202,7 @@ fun Route.authRoutes(
                 return@post
             }
 
-            val previousDepartment = directory?.getDepartmentMember(request.deviceId)?.departmentId
+            val previousDepartment = directory?.departmentOf(request.deviceId)
             val result = enrollmentService.enrollDevice(
                 token = request.token,
                 deviceId = request.deviceId,
@@ -205,7 +214,7 @@ fun Route.authRoutes(
 
             result.fold(
                 onSuccess = { enrollment ->
-                    com.transfer.flash.server.cleanupDepartmentTransition(
+                    cleanupDepartmentTransition(
                         deviceId = request.deviceId,
                         previousDepartment = previousDepartment,
                         newDepartment = enrollment.deviceCert.department,

@@ -1,4 +1,4 @@
-package com.transfer.flash.server.core
+package com.transfer.flash.server.http
 
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import io.ktor.http.ContentType

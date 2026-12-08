@@ -6,10 +6,10 @@ import com.transfer.flash.core.hubprotocol.certs.RevocationList
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.server.auth.DelegationManager
-import com.transfer.flash.server.auth.KeyFileException
+import com.transfer.flash.server.security.KeyFileException
 import com.transfer.flash.server.auth.KeyFiles
 import com.transfer.flash.server.auth.RootKeyFile
-import com.transfer.flash.server.auth.SecureFiles
+import com.transfer.flash.server.security.SecureFiles
 import com.transfer.flash.server.auth.Spki
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.issue

@@ -1,4 +1,4 @@
-package com.transfer.flash.server.auth
+package com.transfer.flash.server.http
 
 import java.util.concurrent.ConcurrentHashMap
 

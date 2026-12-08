@@ -1,9 +1,9 @@
 package com.transfer.flash.server
 
 import com.transfer.flash.server.admin.totpSecretContext
-import com.transfer.flash.server.auth.KeyFileException
-import com.transfer.flash.server.auth.SecretBox
 import com.transfer.flash.server.mailbox.mailboxPayloadContext
+import com.transfer.flash.server.security.KeyFileException
+import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.storage.ServerDatabase
 import com.transfer.flash.server.storage.immediate
 import com.transfer.flash.server.storage.query

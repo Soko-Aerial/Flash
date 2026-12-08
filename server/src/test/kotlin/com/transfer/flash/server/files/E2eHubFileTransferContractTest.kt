@@ -23,10 +23,10 @@ import com.transfer.flash.core.hubprotocol.rest.FileStatusDto
 import com.transfer.flash.core.hubprotocol.rest.FileTicketDto
 import com.transfer.flash.core.security.enterprise.HubFileHasher
 import com.transfer.flash.core.security.enterprise.HubFileSealing
-import com.transfer.flash.server.auth.AuditSink
+import com.transfer.flash.server.http.AuditSink
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.storage.ServerDatabase
 import io.ktor.client.HttpClient
 import io.ktor.server.testing.ApplicationTestBuilder

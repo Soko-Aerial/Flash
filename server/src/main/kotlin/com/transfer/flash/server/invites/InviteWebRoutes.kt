@@ -1,7 +1,7 @@
 package com.transfer.flash.server.invites
 
 import com.transfer.flash.core.common.protocol.InviteAppLink
-import com.transfer.flash.server.admin.StaticAssets
+import com.transfer.flash.server.http.StaticAssets
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.server.response.header

@@ -6,6 +6,8 @@ import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.server.KeyTool
 import com.transfer.flash.server.KeyToolException
 import com.transfer.flash.server.PassphraseSource
+import com.transfer.flash.server.security.KeyFileException
+import com.transfer.flash.server.security.SecureFiles
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files

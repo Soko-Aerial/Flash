@@ -1,7 +1,7 @@
 package com.transfer.flash.server.config
 
-import com.transfer.flash.server.auth.SecureFiles
-import com.transfer.flash.server.auth.TrustedProxies
+import com.transfer.flash.server.security.SecureFiles
+import com.transfer.flash.server.http.TrustedProxies
 import java.io.File
 import java.net.URI
 import java.security.SecureRandom

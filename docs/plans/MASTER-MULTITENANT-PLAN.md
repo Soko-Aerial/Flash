@@ -1629,5 +1629,95 @@ hub URLs. That comparison decides where stored credentials may go, so it is a se
   `/o/<slug>/console/…` to `/admin/…` and `/o/<slug>/…` to `/…`. It does not rewrite `Set-Cookie` or `Location`, so the tenant
   must generate correct values itself.
 
+### M2b explain-back (2026-12-08, branch `feature/master-server`, base `24aff966`)
+
+**Goal.** Turn the one `:server` Gradle module into the modules of §6b.2 with no behaviour, wire, database or console change,
+so that M3's master can use the hub modules through their public API, and each module's dependencies are checked by a test.
+
+**Measured first (2026-12-08, after M1 and M2).**
+- `server-import-graph.py`: 85 files and 23,725 lines. Every package except `observability` and `storage` is in one cycle.
+  `storage` no longer imports `mailbox`, because M1 already moved the migration registry, so there is nothing left to extract for it.
+- 10 edges are still not allowed after the moves the plan names. They are the same as M0 Part F's 11, minus `storage → mailbox`.
+- A scratch scan of `internal` declarations: 108 in main code, and about 25 of them are really used from another module. The
+  main ones are the SQL helpers (`query`, `update`, `scalarLong`, …), `respondJson`/`respondError`, the `MESSAGE_*`
+  sentences, `ServerVersion`, `cleanupDepartmentTransition`, and the admin and messaging wiring entry points that
+  `HubServices` calls.
+- Tests: 120 files. 18 of them build `HubServices` or the engine, or use classes from several modules. Those go to the runtime
+  module's tests.
+
+**Files and order (one commit per step, `:server:test` green at each):**
+- **M2b-0.** Still inside `:server`, package moves only:
+  - New package `server.http`:
+    - from `auth`: `RestSupport.kt`, `ClientAddress.kt` and `RateLimiter.kt`;
+    - the helper half of `ApiGate.kt`: `AuditSink`, `HubPrincipalAttribute`, `requirePrincipal`, `tooManyRequests`,
+      `withinLimit`, `withinKeyLimit`, `receiveBounded*` and `MESSAGE_*` (the `HubApiGate` class stays in `auth`);
+    - `core/RequestPathGuard.kt`;
+    - `StaticAssets` and `Render`, cut out of `admin/AdminConsoleWeb.kt`;
+    - `HubPrincipalResolver`, cut out of `relay/RelayAuth.kt`.
+  - New package `server.security`: `SecretBox.kt` and `KeyFiles.kt` from `auth`, and `HubDataKey.kt` from the root.
+  - `ServerVersion` moves to `config`.
+  - `EnrollLandingPage` moves to `invites`.
+  - `cleanupDepartmentTransition` moves to `auth` and works through two interfaces owned by `identity`:
+    - `DeviceDirectory` (`departmentOf`, `renameMember`, `removeDevice`, `removeFromDepartmentScope`), implemented by
+      `OrganizationDirectory` and used by `AuthRoutes` and `DeviceNameService`;
+    - `SessionKicker` (`kick`), implemented by `RelayFrameRouter`.
+  - `AnnouncementBroadcaster` (`announcements`) is adapted from `RelayFrameRouter` in the runtime.
+  - The script then prints an empty "NOT allowed" table.
+- **M2b-1 to M2b-8.** One module per commit, bottom-up: `foundation`, `identity`, `directory`, `calls`, then `messaging`,
+  `announcements` and `files`, then `admin`. Code moves from `server/src/main/kotlin` to `server/<module>/src/main/kotlin`
+  with the same package names, and tests move with their code.
+  - `calls` takes `relay/CallConfigRoutes.kt`, plus the active-call bookkeeping now in `RelayFrameRouter`, behind
+    `CallSignalPolicy`. `CallSignalPolicyTest` is new; the router's call-signal tests stay unchanged.
+- **The boundary test, and the docs** (`HUB-SERVER-DEPLOYMENT.md`, `AGENTS.md` §5, ADR-400).
+
+**Similar existing code read first.**
+- `server/build.gradle.kts`.
+- `build-logic`: it has no JVM convention plugin, only the notices and SQLite tasks. The `:core:*` modules declare their
+  plugins directly, so the new modules copy `server/build.gradle.kts`.
+- The existing `deploy/ModuleBoundaryTest` (it reads `build.gradle.kts` files); the new boundary test extends it.
+- `server/Dockerfile` and `tools/hub-test-server/deploy.ps1` (both use `:server:installDist` and
+  `server/build/install/server/`).
+
+**Most likely ways M2b goes wrong.**
+1. **A class is widened to `public` only so that it compiles.** The rule:
+   - a lower module's *exported* API is public (foundation's SQL and HTTP helpers, a feature module's routes and services
+     that `runtime`/`admin` wire);
+   - anything else that crosses modules gets a narrow interface in the owning module;
+   - the report lists every `internal` → `public` change with its reason.
+2. **A behaviour change hides in an "interface extraction".**
+   - `renameMember` must do exactly what `DeviceNameService` did: read the member, then register a copy with the new name,
+     and do nothing when there is no member.
+   - `departmentOf` must return what `getDepartmentMember(id)?.departmentId` returned.
+   - The kick and the token revocation keep their order.
+   - The existing tests of these paths (`DeviceNameServiceTest`, `ReEnrolmentDirectoryTest`,
+     `CrossDepartmentReEnrolmentReproTest`, `AdminDeviceRenameDirectoryTest`) must pass unchanged.
+3. **Tests are lost in the move.** The total test count before the split (820) and after each step is pasted. A drop means a
+   test was not moved or no longer runs.
+4. **The jar or the Docker image changes.** `:server` stays the runtime project in `server/` (decision below), so
+   `:server:installDist`, `server/build/install/server/`, the Dockerfile and `deploy.ps1` do not change.
+   `SRVMOD-01` checks this on the test server.
+5. **Resource lookup breaks.** `admin-ui/` and `enroll-ui/` are classpath resources read by `StaticAssets`. They move with
+   their module and are still found through the class loader of the same fat classpath. The existing `AdminConsoleWebTest`
+   and the landing-page tests prove it.
+6. **A cycle the plan did not foresee.** Stop, write it here, and amend §6b.2 in the same commit (§6b.2).
+
+**Decisions taken now (recorded).**
+- **`:server` itself is the runtime module.** It stays in `server/` and keeps `HubServices`, `core`, `Main`, `KeyTool` and
+  `SqliteImport`. The feature modules are `:server:<name>` in `server/<name>/`. This keeps every deploy path unchanged (rule 5)
+  instead of renaming the jar. `:server:test` is made the aggregate by depending on every `:server:*:test`, so the suite stays
+  one command.
+- **Package names stay.** A module is a folder of whole packages. The import graph and the module table stay readable, and
+  tests move with no edits.
+- **No `DepartmentTransition` interface.** `cleanupDepartmentTransition` only needs `DeviceDirectory` and `SessionKicker`, so it
+  moves into `identity` (package `auth`) unchanged. That needs two interfaces instead of three.
+- **`MasterHooks` is not created in M2b.** It has no caller until M3, so creating it now would be unused code (expectations
+  §3.13). M3 adds it to `foundation`.
+- **`RevocationService` stays in `identity`** (package `auth`). Every module that uses it may depend on `identity`, so moving it
+  to `foundation` gains nothing.
+- **Shared test helpers:** `PostgresTestDatabase` and `FakeWebSocket` go into `:server:foundation`'s `testFixtures` source set
+  (the `java-test-fixtures` plugin). `HubTestFixture` and `E2eHarness` use classes from every module, so they stay in the
+  runtime tests. If `testFixtures` does not work with this Kotlin setup, a `:server:testing` module is used instead and written
+  here.
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

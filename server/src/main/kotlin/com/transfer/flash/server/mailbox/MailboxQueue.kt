@@ -1,7 +1,7 @@
 package com.transfer.flash.server.mailbox
 
 import com.transfer.flash.core.hubprotocol.HubContract
-import com.transfer.flash.server.auth.SecretBox
+import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.observability.MailboxStats
 import com.transfer.flash.server.observability.RelayMetrics
 import com.transfer.flash.server.storage.ServerDatabase

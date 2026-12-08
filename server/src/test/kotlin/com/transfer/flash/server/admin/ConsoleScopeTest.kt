@@ -1,6 +1,6 @@
 package com.transfer.flash.server.admin
 
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.SqliteRevocationService
 import com.transfer.flash.server.e2e.E2eHub
 import com.transfer.flash.server.storage.ServerDatabase

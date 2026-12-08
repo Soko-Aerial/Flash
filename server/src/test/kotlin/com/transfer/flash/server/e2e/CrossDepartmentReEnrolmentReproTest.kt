@@ -19,7 +19,7 @@ import com.transfer.flash.core.hubprotocol.rest.PersonDto
 import com.transfer.flash.core.security.enterprise.HubSealingKeyPair
 import com.transfer.flash.core.security.enterprise.MemoryEnterpriseTrustStore
 import com.transfer.flash.core.security.enterprise.MemoryHubSealingKeyStore
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.directory.DirectoryActor
 import com.transfer.flash.server.directory.GroupVisibility
 import com.transfer.flash.server.directory.JoinMode

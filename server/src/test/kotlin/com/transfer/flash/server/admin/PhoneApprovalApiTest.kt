@@ -10,7 +10,7 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.EnrollmentService
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.RevocationSigner
 import com.transfer.flash.server.auth.SqliteRevocationService
 import com.transfer.flash.server.auth.generateEcKeyPair
@@ -20,7 +20,7 @@ import com.transfer.flash.server.auth.toBase64Spki
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.identity.IdentityStore
-import com.transfer.flash.server.relay.HubPrincipalResolver
+import com.transfer.flash.server.http.HubPrincipalResolver
 import com.transfer.flash.server.storage.ServerDatabase
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder

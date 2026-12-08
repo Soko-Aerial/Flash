@@ -45,7 +45,7 @@ class E2eLifecycleContractTest {
         hubs.forEach { it.close() }
     }
 
-    private fun newHub(): E2eHub = E2eHub(limits = { com.transfer.flash.server.auth.HubRateLimits.unlimited() }).provision(validDays = 120).start().also { hubs += it }
+    private fun newHub(): E2eHub = E2eHub(limits = { com.transfer.flash.server.http.HubRateLimits.unlimited() }).provision(validDays = 120).start().also { hubs += it }
     private fun newDevice(hub: E2eHub, id: String): E2eDevice = E2eDevice(id, hub).also { devices += it }
     private fun envelope(id: String, sender: String) =
         FlashEnvelope(id = id, type = "MSG_TEXT", payloadJson = "opaque-$id", senderId = sender, sentAt = System.currentTimeMillis())

@@ -2,7 +2,7 @@ package com.transfer.flash.server.auth
 
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.relay.HubPrincipal
-import com.transfer.flash.server.relay.HubPrincipalResolver
+import com.transfer.flash.server.http.HubPrincipalResolver
 import io.ktor.server.application.ApplicationCall
 import java.security.SecureRandom
 import java.util.Base64

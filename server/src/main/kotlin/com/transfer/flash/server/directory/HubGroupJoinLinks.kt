@@ -1,6 +1,6 @@
 package com.transfer.flash.server.directory
 
-import com.transfer.flash.server.auth.SecretBox
+import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
 import com.transfer.flash.server.storage.ServerDatabase

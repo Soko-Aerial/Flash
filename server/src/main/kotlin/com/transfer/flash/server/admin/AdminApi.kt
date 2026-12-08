@@ -10,12 +10,13 @@ import com.transfer.flash.server.auth.DelegationLoad
 import com.transfer.flash.server.auth.DelegationManager
 import com.transfer.flash.server.auth.DelegationStatus
 import com.transfer.flash.server.auth.EnrollmentService
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.InviteScope
 import com.transfer.flash.server.auth.SqliteRevocationService
-import com.transfer.flash.server.auth.receiveBoundedText
-import com.transfer.flash.server.auth.respondError
-import com.transfer.flash.server.auth.respondJson
+import com.transfer.flash.server.http.QrCodeGenerator
+import com.transfer.flash.server.http.receiveBoundedText
+import com.transfer.flash.server.http.respondError
+import com.transfer.flash.server.http.respondJson
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.directory.DirectoryActor
 import com.transfer.flash.server.directory.DirectoryConflictException
@@ -402,7 +403,7 @@ private fun Route.overviewRoutes(d: AdminApiDeps) {
                 revocations = if (scope is ConsoleScope.Org) rev?.let { RevocationStatusDto(it.listVersion, it.revokedSerials, it.revokedDeviceIds, it.unpublishedChanges, it.canSign, it.revokedDelegations.sorted()) } else null,
                 audit = if (scope is ConsoleScope.Org) AuditHeadDto(head?.first, head?.second, d.audit.size()) else AuditHeadDto(),
                 deviceQuota = if (scope is ConsoleScope.Org) d.config.deviceQuota else 0,
-                serverVersion = com.transfer.flash.server.ServerVersion.value,
+                serverVersion = com.transfer.flash.server.config.ServerVersion.value,
             ),
         )
     }
@@ -490,7 +491,7 @@ private fun Route.deviceRoutes(d: AdminApiDeps) {
                     changes += "department=$targetDepartment"
                     // The principal now comes from the registry (DEV-01): drop old department scope and, when
                     // the registry department changed, revoke cached bearers and kick the live relay session.
-                    com.transfer.flash.server.cleanupDepartmentTransition(
+                    com.transfer.flash.server.auth.cleanupDepartmentTransition(
                         deviceId = id,
                         previousDepartment = previous,
                         newDepartment = targetDepartment,

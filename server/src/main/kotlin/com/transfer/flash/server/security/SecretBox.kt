@@ -1,4 +1,4 @@
-package com.transfer.flash.server.auth
+package com.transfer.flash.server.security
 
 import java.io.IOException
 import java.nio.file.Files

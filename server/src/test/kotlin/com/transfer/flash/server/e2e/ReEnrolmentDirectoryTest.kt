@@ -22,8 +22,8 @@ import com.transfer.flash.core.hubprotocol.rest.SealingKeyRequest
 import com.transfer.flash.core.security.enterprise.HubSealingKeyPair
 import com.transfer.flash.core.security.enterprise.MemoryEnterpriseTrustStore
 import com.transfer.flash.core.security.enterprise.MemoryHubSealingKeyStore
-import com.transfer.flash.server.auth.HubRateLimits
-import com.transfer.flash.server.cleanupDepartmentTransition
+import com.transfer.flash.server.http.HubRateLimits
+import com.transfer.flash.server.auth.cleanupDepartmentTransition
 import com.transfer.flash.server.directory.DepartmentMember
 import com.transfer.flash.server.directory.DirectoryActor
 import com.transfer.flash.server.directory.GroupVisibility

@@ -8,7 +8,7 @@ import com.transfer.flash.core.hubprotocol.rest.CreateGroupWithMembersBody
 import com.transfer.flash.core.hubprotocol.rest.CreateGroupJoinLinkBody
 import com.transfer.flash.core.hubprotocol.rest.GroupJoinLinkTarget
 import com.transfer.flash.core.hubprotocol.rest.GroupJoinLinkToken
-import com.transfer.flash.server.auth.SecretBox
+import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.core.hubprotocol.rest.DepartmentDto
 import com.transfer.flash.core.hubprotocol.rest.ErrorBody
 import com.transfer.flash.core.hubprotocol.rest.GroupDto
@@ -21,7 +21,7 @@ import com.transfer.flash.core.hubprotocol.rest.JoinResponse
 import com.transfer.flash.core.hubprotocol.rest.MeDto
 import com.transfer.flash.core.hubprotocol.rest.MemberDto
 import com.transfer.flash.core.hubprotocol.rest.UpdateGroupBody
-import com.transfer.flash.server.auth.AuditSink
+import com.transfer.flash.server.http.AuditSink
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.storage.ServerDatabase
@@ -359,8 +359,8 @@ class DirectoryRoutesTest {
     fun joinLinkSurvivesDataKeyRotationAndSupportsPerLinkRevocationAndMaxUses() = testApplication {
         val w = World()
         val now = 1_000L
-        val oldDataKey = com.transfer.flash.server.auth.SecretBox.ofKey(ByteArray(32) { 1 })
-        val independentLinkKey = com.transfer.flash.server.auth.SecretBox.ofKey(ByteArray(32) { 7 })
+        val oldDataKey = com.transfer.flash.server.security.SecretBox.ofKey(ByteArray(32) { 1 })
+        val independentLinkKey = com.transfer.flash.server.security.SecretBox.ofKey(ByteArray(32) { 7 })
         val links = HubGroupJoinLinks(
             secrets = independentLinkKey,
             clock = { now },

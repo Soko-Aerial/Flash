@@ -20,7 +20,7 @@ import com.transfer.flash.server.auth.issue
 import com.transfer.flash.server.auth.sign
 import com.transfer.flash.server.auth.toBase64Spki
 import com.transfer.flash.server.relay.AuthResult
-import com.transfer.flash.server.relay.HubPrincipalResolver
+import com.transfer.flash.server.http.HubPrincipalResolver
 import com.transfer.flash.server.relay.RelayAuthenticator
 import io.ktor.server.application.ApplicationCall
 import java.security.KeyPair

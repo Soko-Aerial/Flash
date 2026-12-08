@@ -24,7 +24,7 @@ import com.transfer.flash.server.PassphraseSource
 import com.transfer.flash.server.announcements.AnnouncementStore
 import com.transfer.flash.server.auth.HubKeyStore
 import com.transfer.flash.server.auth.InviteScope
-import com.transfer.flash.server.auth.SecretBox
+import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.sign
 import com.transfer.flash.server.auth.toBase64Spki

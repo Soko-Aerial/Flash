@@ -6,11 +6,12 @@ import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto
 import com.transfer.flash.core.hubprotocol.rest.HubIceServerDto
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubPrincipalResolver
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.RevocationService
-import com.transfer.flash.server.auth.requirePrincipal
-import com.transfer.flash.server.auth.respondError
-import com.transfer.flash.server.auth.respondJson
+import com.transfer.flash.server.http.requirePrincipal
+import com.transfer.flash.server.http.respondError
+import com.transfer.flash.server.http.respondJson
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.header

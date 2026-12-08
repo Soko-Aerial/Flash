@@ -1,6 +1,7 @@
 package com.transfer.flash.server.core
 
-import com.transfer.flash.server.auth.RateKeys
+import com.transfer.flash.server.http.CanonicalPath
+import com.transfer.flash.server.http.RateKeys
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

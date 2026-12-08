@@ -7,10 +7,10 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.MemberDto
 import com.transfer.flash.core.hubprotocol.rest.PeoplePageDto
 import com.transfer.flash.core.hubprotocol.rest.PersonDto
-import com.transfer.flash.server.auth.AuditSink
+import com.transfer.flash.server.http.AuditSink
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.storage.Migrator
 import com.transfer.flash.server.storage.ServerDatabase
 import io.ktor.client.HttpClient

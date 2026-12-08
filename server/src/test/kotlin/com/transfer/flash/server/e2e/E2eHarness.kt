@@ -98,7 +98,7 @@ class E2eCrypto : FlashCrypto {
 class E2eHub(
     val clock: E2eClock = E2eClock(),
     private val configure: (ServerConfig) -> ServerConfig = { it },
-    private val limits: () -> com.transfer.flash.server.auth.HubRateLimits = { com.transfer.flash.server.auth.HubRateLimits() },
+    private val limits: () -> com.transfer.flash.server.http.HubRateLimits = { com.transfer.flash.server.http.HubRateLimits() },
 ) {
     private val root: File = Files.createTempDirectory("flash-e2e").toFile()
     val dataDir: File = File(root, "data").also { it.mkdirs() }

@@ -2,7 +2,7 @@ package com.transfer.flash.server.mailbox
 
 import com.transfer.flash.core.hubprotocol.relay.QueueEvent
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
-import com.transfer.flash.server.auth.SecretBox
+import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.relay.RelayConnectionPool
 import com.transfer.flash.server.relay.RelayFrameRouter
 import com.transfer.flash.server.storage.ServerDatabase

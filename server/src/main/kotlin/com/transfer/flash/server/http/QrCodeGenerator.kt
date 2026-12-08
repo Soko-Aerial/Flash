@@ -1,4 +1,4 @@
-package com.transfer.flash.server.admin
+package com.transfer.flash.server.http
 
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType

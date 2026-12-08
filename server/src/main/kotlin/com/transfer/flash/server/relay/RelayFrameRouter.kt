@@ -14,6 +14,7 @@ import com.transfer.flash.core.hubprotocol.relay.RelayFrameCodec
 import com.transfer.flash.core.hubprotocol.relay.RelayLimits
 import com.transfer.flash.core.security.enterprise.GroupRelaySealing
 import com.transfer.flash.server.auth.RevocationService
+import com.transfer.flash.server.auth.SessionKicker
 import com.transfer.flash.server.directory.ContactPolicy
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.mailbox.EnqueueResult
@@ -94,7 +95,7 @@ public class RelayFrameRouter(
     private val nonceSource: () -> String = SecureNonce::next,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     /**
-     * The address the per-IP connection cap counts against. Production passes the [com.transfer.flash.server.auth.ClientAddressResolver]
+     * The address the per-IP connection cap counts against. Production passes the [com.transfer.flash.server.http.ClientAddressResolver]
      * (right-most untrusted `X-Forwarded-For` entry behind a trusted proxy, the TCP peer otherwise); the default is the TCP
      * peer, which is only right without a proxy.
      */
@@ -104,10 +105,10 @@ public class RelayFrameRouter(
      * deliveries (SEC-D15-02). Defaults to the shipped retention for a router built without a mailbox.
      */
     private val mailboxTtlMs: () -> Long = { HubContract.DEFAULT_MAILBOX_TTL_MS },
-    private val audit: com.transfer.flash.server.auth.AuditSink = com.transfer.flash.server.auth.AuditSink.None,
+    private val audit: com.transfer.flash.server.http.AuditSink = com.transfer.flash.server.http.AuditSink.None,
     private val groupE2eeMode: () -> String = { HubContract.GROUP_E2EE_REQUIRED },
     public val contactPolicy: ContactPolicy = directory?.contactPolicy ?: ContactPolicy.AllowAll,
-) {
+) : SessionKicker {
 
     private data class ActiveCallKey(val callId: String, val peerA: String, val peerB: String)
 
@@ -1009,7 +1010,7 @@ public class RelayFrameRouter(
     /**
      * Sends the device's live connection `FLASH_KICK` ([reason]) and closes it. Returns false when it is not connected.
      */
-    public suspend fun kick(deviceId: String, reason: String): Boolean {
+    public override suspend fun kick(deviceId: String, reason: String): Boolean {
         val session = connectionPool.get(deviceId) ?: return false
         offerFrame(session, RelayFrame.Kick(reason = reason))
         session.closeGracefully(reason, CloseReason.Codes.NORMAL)
@@ -1117,7 +1118,7 @@ public class RelayFrameRouter(
     }
 
     private fun clientKey(call: ApplicationCall): String =
-        com.transfer.flash.server.auth.RateKeys.normalise(clientAddressOf(call))
+        com.transfer.flash.server.http.RateKeys.normalise(clientAddressOf(call))
 
     private fun kindOf(frame: RelayFrame): String = when (frame) {
         is RelayFrame.Challenge -> "FLASH_HUB_CHALLENGE"

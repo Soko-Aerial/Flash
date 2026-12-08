@@ -16,7 +16,7 @@ import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.EnrollmentService
 import com.transfer.flash.server.auth.HubApiGate
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.InviteScope
 import com.transfer.flash.server.auth.SqliteRevocationService
 import com.transfer.flash.server.auth.generateEcKeyPair

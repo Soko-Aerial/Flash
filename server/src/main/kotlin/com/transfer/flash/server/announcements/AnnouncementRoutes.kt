@@ -8,14 +8,13 @@ import com.transfer.flash.core.hubprotocol.rest.AnnouncementItemDto
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.PostAnnouncementRequestDto
 import com.transfer.flash.core.hubprotocol.rest.UpdateAnnouncementRequestDto
-import com.transfer.flash.server.auth.AuditSink
-import com.transfer.flash.server.auth.HubRateLimits
-import com.transfer.flash.server.auth.receiveBoundedText
-import com.transfer.flash.server.auth.requirePrincipal
-import com.transfer.flash.server.auth.respondError
-import com.transfer.flash.server.auth.respondJson
-import com.transfer.flash.server.relay.HubPrincipalResolver
-import com.transfer.flash.server.relay.RelayFrameRouter
+import com.transfer.flash.server.http.AuditSink
+import com.transfer.flash.server.http.HubRateLimits
+import com.transfer.flash.server.http.receiveBoundedText
+import com.transfer.flash.server.http.requirePrincipal
+import com.transfer.flash.server.http.respondError
+import com.transfer.flash.server.http.respondJson
+import com.transfer.flash.server.http.HubPrincipalResolver
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
@@ -44,7 +43,7 @@ import java.util.UUID
 fun Route.announcementRoutes(
     store: AnnouncementStore,
     principalResolver: HubPrincipalResolver,
-    router: RelayFrameRouter? = null,
+    router: AnnouncementBroadcaster? = null,
     audit: AuditSink = AuditSink.None,
     limits: HubRateLimits = HubRateLimits.unlimited(),
     clock: () -> Long = System::currentTimeMillis,

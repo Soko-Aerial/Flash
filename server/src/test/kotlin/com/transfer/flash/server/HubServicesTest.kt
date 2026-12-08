@@ -15,8 +15,8 @@ import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.server.auth.DelegationStatus
 import com.transfer.flash.server.auth.HubKeyStore
 import com.transfer.flash.server.auth.InviteScope
-import com.transfer.flash.server.auth.SecretBox
-import com.transfer.flash.server.auth.SecureFiles
+import com.transfer.flash.server.security.SecretBox
+import com.transfer.flash.server.security.SecureFiles
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.sign
 import com.transfer.flash.server.auth.toBase64Spki
@@ -406,6 +406,6 @@ class HubServicesTest {
         val token = tokenFile.readText().trim()
         assertTrue(token.length >= 16)
         assertFalse(out.toString().contains(token), "the production console never shows the setup token")
-        assertTrue(com.transfer.flash.server.auth.SecureFiles.isOwnerOnly(tokenFile.toPath()))
+        assertTrue(com.transfer.flash.server.security.SecureFiles.isOwnerOnly(tokenFile.toPath()))
     }
 }

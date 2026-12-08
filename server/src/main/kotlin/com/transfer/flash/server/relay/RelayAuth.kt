@@ -8,7 +8,6 @@ import com.transfer.flash.core.hubprotocol.relay.HubPrincipal
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
 import com.transfer.flash.server.auth.AuthRejected
 import com.transfer.flash.server.auth.ChallengeResponseAuth
-import io.ktor.server.application.ApplicationCall
 
 /** Outcome of a relay handshake attempt. */
 sealed interface AuthResult {
@@ -83,15 +82,4 @@ class CertChainRelayAuthenticator(private val auth: ChallengeResponseAuth) : Rel
         /** Root -> delegate -> leaf is the only shape this version issues; a longer chain is never valid. */
         const val MAX_CHAIN_LENGTH = 1
     }
-}
-
-/**
- * Seam: resolves the authenticated principal of a REST call from its bearer token (ADR-109: `/auth/verify` issues a
- * 15 minute opaque token). Null means "no valid credential".
- *
- * PHASE-2: SEC-03 installs the real bearer store behind this and makes every directory/admin route require it. Until
- * then the directory routes accept an optional resolver and otherwise fall back to the legacy `X-Device-Id` header.
- */
-fun interface HubPrincipalResolver {
-    suspend fun resolve(call: ApplicationCall): HubPrincipal?
 }

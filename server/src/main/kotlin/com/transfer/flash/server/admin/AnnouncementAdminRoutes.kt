@@ -15,9 +15,9 @@ import com.transfer.flash.server.announcements.AnnouncementNotFoundException
 import com.transfer.flash.server.announcements.AnnouncementPinLimitException
 import com.transfer.flash.server.announcements.AnnouncementStore
 import com.transfer.flash.server.announcements.AnnouncementText
-import com.transfer.flash.server.auth.receiveBoundedText
-import com.transfer.flash.server.auth.respondError
-import com.transfer.flash.server.auth.respondJson
+import com.transfer.flash.server.http.receiveBoundedText
+import com.transfer.flash.server.http.respondError
+import com.transfer.flash.server.http.respondJson
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.routing.Route

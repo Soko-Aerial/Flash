@@ -4,6 +4,7 @@ import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.server.HubServices
 import com.transfer.flash.server.auth.InviteScope
 import com.transfer.flash.server.config.ServerConfig
+import com.transfer.flash.server.invites.EnrollLandingPage
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header

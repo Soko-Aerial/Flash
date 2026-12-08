@@ -1,8 +1,7 @@
 package com.transfer.flash.server.identity
 
 import com.transfer.flash.core.hubprotocol.HubNames
-import com.transfer.flash.server.auth.AuditSink
-import com.transfer.flash.server.directory.OrganizationDirectory
+import com.transfer.flash.server.http.AuditSink
 
 /** Who requested a device display-name update. */
 enum class NameChangeSource {
@@ -35,7 +34,7 @@ sealed interface NameChangeOutcome {
  * Single authoritative writer for device display-name changes on the Hub (D4, D5).
  *
  * `hub_devices.name` is the single source of truth; `dir_members.display_name` is its directory
- * projection. Because [OrganizationDirectory.registerMember] owns its own read/write lock and JDBC
+ * projection. Because the directory's write (`OrganizationDirectory.registerMember`) owns its own read/write lock and JDBC
  * transaction (and `IdentityStore` must never call another store inside its own DB transaction to
  * avoid pool deadlock), this service serializes updates per device with a striped lock and writes
  * the directory projection first (`registerMember`, which bumps the directory version and triggers
@@ -46,13 +45,13 @@ sealed interface NameChangeOutcome {
  * write, startup `reconcileDirectory` repairs any drift between `dir_members.display_name` and
  * `hub_devices.name` using `hub_devices.name` as the source of truth.
  *
- * When a device has no row in `dir_members` (`directory.getDepartmentMember(deviceId) == null`,
+ * When a device has no row in `dir_members` (`directory.departmentOf(deviceId) == null`,
  * e.g., departmentless/unregistered in directory), the directory step is skipped and `hub_devices`
  * still updates cleanly.
  */
 class DeviceNameService(
     private val identities: IdentityStore,
-    private val directory: OrganizationDirectory,
+    private val directory: DeviceDirectory,
     private val audit: AuditSink = AuditSink.None,
 ) {
     private val deviceLocks = Array(64) { Any() }
@@ -86,10 +85,7 @@ class DeviceNameService(
 
             // Write directory projection first so any failure before registry write does not advance
             // hub_devices alone; startup reconcileDirectory repairs any mid-crash drift.
-            val member = directory.getDepartmentMember(deviceId)
-            if (member != null) {
-                directory.registerMember(member.copy(displayName = cleaned))
-            }
+            directory.renameMember(deviceId, cleaned)
 
             if (source == NameChangeSource.ADMIN) {
                 identities.setNameLocked(deviceId, true)

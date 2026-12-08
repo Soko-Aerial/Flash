@@ -3,6 +3,7 @@ package com.transfer.flash.server.auth
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.security.crypto.FlashCrypto
+import com.transfer.flash.server.security.SecureFiles
 import java.nio.file.Files
 import java.nio.file.Path
 import org.slf4j.LoggerFactory

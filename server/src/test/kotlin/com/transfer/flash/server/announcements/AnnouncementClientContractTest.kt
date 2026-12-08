@@ -8,7 +8,7 @@ import com.transfer.flash.core.enterprise.announcements.RealHubAnnouncementsApi
 import com.transfer.flash.core.hubprotocol.relay.HubPrincipal
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.storage.ServerDatabase
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test

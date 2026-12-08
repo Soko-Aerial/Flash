@@ -94,7 +94,7 @@ class RelayDeliveryContractTest {
             groupMembership = groups ?: GroupMembershipView.None,
             sweepIntervalMs = sweepIntervalMs,
             clock = { now.get() },
-            clientAddresses = com.transfer.flash.server.auth.ClientAddressResolver(com.transfer.flash.server.auth.TrustedProxies(trustedProxies)) { "127.0.0.1" },
+            clientAddresses = com.transfer.flash.server.http.ClientAddressResolver(com.transfer.flash.server.http.TrustedProxies(trustedProxies)) { "127.0.0.1" },
             auditLogger = AuditLogger(PostgresTestDatabase.fresh()),
         )
         application { engine.configureApplication(this) }

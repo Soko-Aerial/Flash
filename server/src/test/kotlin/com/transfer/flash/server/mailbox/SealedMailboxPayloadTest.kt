@@ -1,6 +1,6 @@
 package com.transfer.flash.server.mailbox
 
-import com.transfer.flash.server.auth.SecretBox
+import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.storage.ServerDatabase
 import kotlinx.coroutines.test.runTest
 import org.junit.After

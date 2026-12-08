@@ -1,6 +1,6 @@
 package com.transfer.flash.server.admin
 
-import com.transfer.flash.server.auth.respondError
+import com.transfer.flash.server.http.respondError
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall

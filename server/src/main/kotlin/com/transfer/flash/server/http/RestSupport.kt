@@ -1,4 +1,4 @@
-package com.transfer.flash.server.auth
+package com.transfer.flash.server.http
 
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes

@@ -12,6 +12,7 @@ import com.transfer.flash.core.hubprotocol.rest.DirectorySyncDto
 import com.transfer.flash.core.hubprotocol.rest.GroupRosterDto
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.HubDirectoryValues
+import com.transfer.flash.server.identity.DeviceDirectory
 import com.transfer.flash.server.observability.PresenceView
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
@@ -319,7 +320,7 @@ class OrganizationDirectory(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Live connection state for `online` flags; the relay's pool satisfies it. */
     @Volatile var presence: PresenceView = NoPresence,
-) {
+) : DeviceDirectory {
 
     private val lock = ReentrantReadWriteLock()
     private val departments = LinkedHashMap<String, Department>()
@@ -709,7 +710,7 @@ class OrganizationDirectory(
      * (member/admin lists, pre-authorisations, and pending join requests). Org-wide groups (`departmentId == ""`)
      * are untouched. Idempotent; bumps [currentVersion] at most once when anything changed.
      */
-    fun removeFromDepartmentScope(departmentId: String, deviceId: String) {
+    override fun removeFromDepartmentScope(departmentId: String, deviceId: String) {
         val deptId = departmentId.trim()
         val devId = deviceId.trim()
         if (deptId.isEmpty() || devId.isEmpty()) return
@@ -1140,6 +1141,13 @@ class OrganizationDirectory(
 
     fun getDepartmentMember(deviceId: String): DepartmentMember? = lock.read { members[deviceId] }
 
+    override fun departmentOf(deviceId: String): String? = getDepartmentMember(deviceId)?.departmentId
+
+    override fun renameMember(deviceId: String, displayName: String) {
+        val member = getDepartmentMember(deviceId) ?: return
+        registerMember(member.copy(displayName = displayName))
+    }
+
     fun listDepartmentMembers(departmentId: String): List<DepartmentMember> =
         lock.read { members.values.filter { it.departmentId == departmentId } }
 
@@ -1167,7 +1175,7 @@ class OrganizationDirectory(
      * Removes every trace of [deviceId] (it was revoked or left): its member record, its group memberships and admin
      * roles, its pending requests and pre-authorisations. Idempotent.
      */
-    fun removeDevice(deviceId: String) {
+    override fun removeDevice(deviceId: String) {
         writeLocked {
             val affectedGroups = groups.values.filter { deviceId in it.memberDeviceIds || deviceId in it.adminDeviceIds }
             val affectedDepartments = departments.values.filter { deviceId in it.adminDeviceIds }

@@ -59,12 +59,13 @@ for a in sorted(g):
             print(f"- `{a}` → `{b}`: {', '.join(sorted(edges[a][b]))}")
 
 # ---- check against the §6b.2 target table, after the M2b-0 moves named in the plan ----
-module_of_pkg = {"config":"foundation","observability":"foundation","storage":"foundation",
+module_of_pkg = {"config":"foundation","observability":"foundation","storage":"foundation","http":"foundation","security":"foundation",
   "identity":"identity","auth":"identity","invites":"identity","directory":"directory",
   "relay":"messaging","mailbox":"messaging","announcements":"announcements","files":"files",
   "admin":"admin","(root)":"runtime","core":"runtime"}
-m2b0 = {"HubPrincipalResolver","RevocationService","HubRateLimits","respondError()","respondJson()","SecretBox",
-        "StaticAssets","MailboxSchema","Migration","Migrator","ServerDatabase"}
+# M2b-0 (2026-12-08) moved the shared contracts into the foundation packages `http` and `security` (and `config`), so no
+# class needs a per-name override any more; only the call classes still move, in M2b-4.
+m2b0 = set()
 calls_classes = {"CallIceService","callConfigRoutes()"}
 allowed = {"foundation":set(),"identity":{"foundation"},"directory":{"foundation","identity"},
   "calls":{"foundation","identity"},"messaging":{"foundation","identity","directory","calls"},

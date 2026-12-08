@@ -23,7 +23,7 @@ import com.transfer.flash.server.admin.AdminUser
 import com.transfer.flash.server.admin.DeviceDto
 import com.transfer.flash.server.admin.LoginBody
 import com.transfer.flash.server.admin.LoginDto
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.sign
 import com.transfer.flash.server.auth.toBase64Spki
