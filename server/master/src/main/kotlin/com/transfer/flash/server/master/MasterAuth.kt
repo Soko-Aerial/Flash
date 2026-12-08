@@ -168,6 +168,16 @@ class MasterAuth(
         return MessageDigest.isEqual(stored.toByteArray(), sha256Hex(csrf).toByteArray())
     }
 
+    /**
+     * A new CSRF token for the session [token], replacing the old one. The stored token is a hash, so a reloaded console
+     * cannot be given the old one back. Null when the session does not exist.
+     */
+    fun rotateCsrf(token: String): String? {
+        val csrf = ByteArray(24).also(random::nextBytes).toHex()
+        val changed = db.immediate { it.update("UPDATE master_sessions SET csrf_hash = ? WHERE session_hash = ?", sha256Hex(csrf), sha256Hex(token)) }
+        return csrf.takeIf { changed == 1 }
+    }
+
     fun logout(token: String) {
         db.immediate { it.update("DELETE FROM master_sessions WHERE session_hash = ?", sha256Hex(token)) }
     }

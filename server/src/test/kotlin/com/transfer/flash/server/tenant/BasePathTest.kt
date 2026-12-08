@@ -5,7 +5,7 @@ import com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.server.HubServices
 import com.transfer.flash.server.admin.AdminUser
-import com.transfer.flash.server.admin.CsrfGuard
+import com.transfer.flash.server.http.CsrfGuard
 import com.transfer.flash.server.admin.LoginBody
 import com.transfer.flash.server.admin.LoginDto
 import com.transfer.flash.server.auth.InviteScope

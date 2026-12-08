@@ -1267,6 +1267,30 @@ Tests: for every row, one FULL test (unchanged behaviour) and one SIMPLE test (t
 | `m_audit_chain_broken` | The log was changed after it was written (entry {n}). |
 | `m_error_retry` | That didn't work: {error}. Try again. |
 | `m_loading` | Loading… |
+| `m_col_status` | Status |
+| `m_col_devices` | Devices |
+| `m_col_listed` | Listed |
+| `m_col_created` | Created |
+| `m_org_devices` | {n} of {max} |
+| `m_yes` | Yes |
+| `m_no` | No |
+| `m_save` | Save |
+| `m_cancel` | Cancel |
+| `m_org_suspended_reason` | Suspended: {reason} |
+| `m_org_listed_by_org_on` | The organisation's own listing switch is on. |
+| `m_org_listed_by_org_off` | The organisation's own listing switch is off. |
+| `m_org_not_found` | That organisation doesn't exist. |
+| `m_admins_username` | Username |
+| `m_admins_role` | Role |
+| `m_admins_state` | State |
+| `m_admins_can_sign_in` | Can sign in |
+| `m_admins_disabled` | Disabled |
+| `m_audit_time` | Time |
+| `m_audit_actor` | Who |
+| `m_audit_action` | Action |
+| `m_audit_target` | What |
+| `m_audit_newer` | Newer |
+| `m_audit_older` | Older |
 | `org_unavailable` | This organisation is temporarily unavailable. |
 | `org_suspended` | This organisation is suspended. |
 

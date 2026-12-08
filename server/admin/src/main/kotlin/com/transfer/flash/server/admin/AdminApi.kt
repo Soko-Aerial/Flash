@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.http.CsrfGuard
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.HubRoles
@@ -85,9 +86,9 @@ class AdminApiDeps(
 )
 
 internal const val ERR_STEP_UP = "ERR_STEP_UP"
-internal const val ERR_CSRF = "ERR_CSRF"
+internal const val ERR_CSRF = CsrfGuard.ERR_CODE
 internal const val MSG_STEP_UP = "Confirm this action on your admin device first."
-internal const val MSG_CSRF = "The request did not come from the console."
+internal const val MSG_CSRF = CsrfGuard.MESSAGE
 internal const val MSG_NOT_AVAILABLE = "This is not available until the hub has its delegation."
 internal const val MSG_BAD_REQUEST = "The request is not valid."
 internal const val MSG_NOT_FOUND = "Not found."

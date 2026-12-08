@@ -1,7 +1,7 @@
 package com.transfer.flash.server.auth
 
 import com.transfer.flash.server.admin.AdminListenerPolicy
-import com.transfer.flash.server.admin.CsrfGuard
+import com.transfer.flash.server.http.CsrfGuard
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.config.TlsSupport
 import com.transfer.flash.server.http.TokenBucketLimiter

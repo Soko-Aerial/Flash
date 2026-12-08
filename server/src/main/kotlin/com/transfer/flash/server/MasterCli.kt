@@ -1,6 +1,7 @@
 package com.transfer.flash.server
 
 import com.transfer.flash.server.config.ServerConfig
+import com.transfer.flash.server.http.StaticAssets
 import com.transfer.flash.server.master.MasterAudit
 import com.transfer.flash.server.master.MasterConfig
 import com.transfer.flash.server.master.MasterServer
@@ -113,7 +114,10 @@ internal fun serveMaster(args: Array<String>, env: Map<String, String> = System.
         val db = openMasterDatabase(env, MasterServer.MASTER_POOL)
         val password = readDbPassword(env["FLASH_DB_PASSWORD_FILE"], env)
         val databases = TenantDatabases(config.dbAdminUrl ?: db.jdbcUrl, env.getValue("FLASH_DB_USER"), password, config.tenantDbHost)
-        MasterServer(config, db, kek, databases, HubTenantRuntimeFactory(shared), shared.trustedProxies, shared.inviteSigningFingerprints)
+        MasterServer(
+            config, db, kek, databases, HubTenantRuntimeFactory(shared), shared.trustedProxies, shared.inviteSigningFingerprints,
+            consoleShared = StaticAssets("admin-ui"),
+        )
     } catch (e: MasterSetupException) {
         System.err.println("FLASH MASTER: ${e.message}")
         return 1

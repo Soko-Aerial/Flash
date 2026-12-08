@@ -1,6 +1,6 @@
 package com.transfer.flash.server.config
 
-import com.transfer.flash.server.admin.CsrfGuard
+import com.transfer.flash.server.http.CsrfGuard
 import com.transfer.flash.server.setupUrlFor
 import io.ktor.http.HttpMethod
 import kotlin.test.Test

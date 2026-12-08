@@ -1,6 +1,7 @@
 package com.transfer.flash.server.master
 
 import com.transfer.flash.server.http.ClientAddressResolver
+import com.transfer.flash.server.http.StaticAssets
 import com.transfer.flash.server.http.TrustedProxies
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.storage.ServerDatabase
@@ -26,6 +27,8 @@ class MasterServer(
     factory: TenantRuntimeFactory,
     trustedProxies: List<String>,
     inviteSigningFingerprints: List<String>,
+    /** The hub console's assets (`admin-ui`), which the master console reuses; null serves the master console without them. */
+    consoleShared: StaticAssets?,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val log = LoggerFactory.getLogger(MasterServer::class.java)
@@ -42,12 +45,20 @@ class MasterServer(
         store, runtimes, TenantProxy(), ClientAddressResolver(TrustedProxies(trustedProxies)), config.publicUrl, inviteSigningFingerprints,
     )
 
+    val console = MasterConsoleWeb(auth, store, audit, provisioner, operations, runtimes, delegations, config.publicUrl, consoleShared)
+
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "flash-master-daily").apply { isDaemon = true } }
 
     private val publicEngine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration> = embeddedServer(
         factory = Netty,
         configure = { connector { host = config.bindHost; port = config.bindPort } },
         module = { frontDoor.install(this) },
+    )
+
+    private val adminEngine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration> = embeddedServer(
+        factory = Netty,
+        configure = { connector { host = config.adminBindHost; port = config.adminBindPort } },
+        module = { console.install(this) },
     )
 
     /** Refuses a database role that cannot create tenants, warns about `max_connections`, starts the hubs and the front door. */
@@ -59,13 +70,18 @@ class MasterServer(
         runBlocking { runtimes.startAll() }
         runCatching { renewer.renewDue() }.onFailure { log.warn("master.delegation.renew result=failed error={}", it.javaClass.simpleName) }
         scheduler.scheduleWithFixedDelay({ runCatching { renewer.renewDue() } }, 1, 1, TimeUnit.DAYS)
-        log.info("Flash master: {} organisation(s), front door {}:{}", store.orgs().size, config.bindHost, config.bindPort)
+        log.info(
+            "Flash master: {} organisation(s), front door {}:{}, console {}:{}",
+            store.orgs().size, config.bindHost, config.bindPort, config.adminBindHost, config.adminBindPort,
+        )
+        adminEngine.start(wait = false)
         publicEngine.start(wait)
     }
 
     fun stop() {
         scheduler.shutdownNow()
         runCatching { publicEngine.stop(1000, 5000) }
+        runCatching { adminEngine.stop(1000, 5000) }
         runBlocking { runtimes.stopAll() }
     }
 

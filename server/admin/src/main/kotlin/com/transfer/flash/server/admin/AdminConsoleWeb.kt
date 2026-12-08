@@ -1,6 +1,7 @@
 package com.transfer.flash.server.admin
 
 import com.transfer.flash.server.http.BaselineHeaders
+import com.transfer.flash.server.http.ConsoleSecurityHeaders
 import com.transfer.flash.server.http.StaticAssets
 import com.transfer.flash.server.http.canonicalPath
 import io.ktor.http.ContentType
@@ -26,24 +27,12 @@ import io.ktor.server.routing.route
 /** The security headers of the console (and of the public enrolment landing page). One definition, asserted by tests. */
 object AdminSecurityHeaders {
     /** The exact Content-Security-Policy: scripts, styles, images, fonts and connections only from the hub's own origin. */
-    const val CSP: String =
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; " +
-            "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    const val CSP: String = ConsoleSecurityHeaders.CSP
 
-    const val PERMISSIONS_POLICY: String =
-        "accelerometer=(), autoplay=(), bluetooth=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), " +
-            "magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=(), xr-spatial-tracking=()"
+    const val PERMISSIONS_POLICY: String = ConsoleSecurityHeaders.PERMISSIONS_POLICY
 
     /** Header name to value, applied to every response whose path is [covers]. `Cache-Control` is separate: see [CACHE_NO_STORE]. */
-    val ALL: List<Pair<String, String>> = listOf(
-        "Content-Security-Policy" to CSP,
-        "X-Content-Type-Options" to "nosniff",
-        "Referrer-Policy" to "no-referrer",
-        "Cross-Origin-Opener-Policy" to "same-origin",
-        "Cross-Origin-Resource-Policy" to "same-origin",
-        "Permissions-Policy" to PERMISSIONS_POLICY,
-        "X-Frame-Options" to "DENY",
-    )
+    val ALL: List<Pair<String, String>> = ConsoleSecurityHeaders.ALL
 
     const val CACHE_NO_STORE: String = StaticAssets.CACHE_NO_STORE
 

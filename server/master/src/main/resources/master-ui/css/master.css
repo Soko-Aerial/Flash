@@ -1,0 +1,44 @@
+/* The master console's own layout. Colours, type and spacing are the hub console's tokens (shared/css/tokens.css); the
+   components (buttons, cards, tables, badges, dialogs, toasts) are its components.css. */
+
+body { margin: 0; background: var(--c-bg); color: var(--c-text); font-family: var(--font-ui); }
+
+.m-top {
+  display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--gutter);
+  border-bottom: 1px solid var(--c-line); background: var(--c-surface); position: sticky; top: 0; z-index: 2;
+}
+.m-brand { font-size: var(--fs-md); white-space: nowrap; }
+.m-nav { display: flex; gap: var(--s-2); flex: 1; }
+.m-nav-link { padding: var(--s-1) var(--s-3); border-radius: var(--r-pill); color: var(--c-muted); text-decoration: none; }
+.m-nav-link:hover { background: var(--c-hover); color: var(--c-text); }
+.m-nav-link.active { background: var(--c-accent-soft); color: var(--c-accent-text); }
+.m-nav-link:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+.m-user { color: var(--c-muted); font-size: var(--fs-sm); }
+
+.m-main { max-width: var(--content-max); margin: 0 auto; padding: var(--s-6) var(--gutter); display: grid; gap: var(--s-5); }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-4); flex-wrap: wrap; }
+.page-title { margin: 0; font-size: var(--fs-2xl); line-height: var(--lh-head); }
+.page-title:focus { outline: none; }
+.page-sub { margin: var(--s-1) 0 0; color: var(--c-muted); }
+.page-actions { display: flex; gap: var(--s-2); }
+
+.m-login { min-height: 100vh; display: grid; place-items: center; padding: var(--gutter); }
+.m-login-card { width: min(380px, 100%); padding: var(--s-6); }
+.m-login-title { margin: 0 0 var(--s-5); font-size: var(--fs-xl); }
+.m-login-form { display: grid; gap: var(--s-4); }
+
+.m-form { display: grid; gap: var(--s-4); padding: var(--s-5); max-width: 560px; }
+.m-created { display: grid; gap: var(--s-4); padding: var(--s-5); }
+.m-setup dd { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin: 0 0 var(--s-3); }
+.m-code { font-size: var(--fs-lg); letter-spacing: 0.08em; }
+.m-listing { display: grid; gap: var(--s-1); margin-top: var(--s-4); }
+.num { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 640px) {
+  .m-top { flex-wrap: wrap; }
+  .m-nav { order: 3; flex-basis: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
