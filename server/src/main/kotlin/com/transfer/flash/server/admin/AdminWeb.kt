@@ -90,6 +90,10 @@ object CsrfGuard {
  * Cookie, session and CSRF plumbing shared by the console's HTML routes and its JSON API. The session cookie is
  * `__Host-flash_admin_session` (Secure, Path=/, no Domain) whenever the request arrived over TLS and
  * `flash_admin_session` otherwise (development over plain http).
+ *
+ * A console published under another path ([consoleBasePath] other than `/admin`, a tenant of a master, M2 §6.1a) shares its
+ * browser origin with every other tenant. Its cookie is therefore `__Secure-flash_admin_<consoleSlug>` (plain http:
+ * `flash_admin_<consoleSlug>`), with `Path=<consoleBasePath>/`, and the console reads only that name.
  */
 class AdminWeb(
     val admins: AdminAuthService,
@@ -97,10 +101,34 @@ class AdminWeb(
     val directTls: Boolean = false,
     val externalUrl: String? = null,
     val policy: AdminListenerPolicy = AdminListenerPolicy.Open,
+    /** The path a browser opens the console under; `/admin` unless the hub is a tenant behind a master's proxy. */
+    val consoleBasePath: String = DEFAULT_CONSOLE_BASE_PATH,
+    /** The tenant part of the cookie name; used only when [consoleBasePath] is not `/admin`. */
+    val consoleSlug: String = "",
 ) {
+    private val prefixed: Boolean = consoleBasePath != DEFAULT_CONSOLE_BASE_PATH
+
+    init {
+        require(!prefixed || COOKIE_SLUG.matches(consoleSlug)) { "a prefixed console needs a cookie-safe slug, was: '$consoleSlug'" }
+    }
+
     fun isHttps(call: ApplicationCall): Boolean = addresses.isHttps(call, directTls)
 
-    fun cookieName(call: ApplicationCall): String = if (isHttps(call)) SECURE_COOKIE else PLAIN_COOKIE
+    fun cookieName(call: ApplicationCall): String = cookieName(isHttps(call))
+
+    internal fun cookieName(https: Boolean): String = when {
+        prefixed && https -> "__Secure-flash_admin_$consoleSlug"
+        prefixed -> "flash_admin_$consoleSlug"
+        https -> SECURE_COOKIE
+        else -> PLAIN_COOKIE
+    }
+
+    /** `Path=/` is what `__Host-` demands; plain http keeps `/admin`; a prefixed console scopes the cookie to its own path. */
+    internal fun cookiePath(https: Boolean): String = when {
+        prefixed -> "$consoleBasePath/"
+        https -> "/"
+        else -> DEFAULT_CONSOLE_BASE_PATH
+    }
 
     fun clientIp(call: ApplicationCall): String = addresses.clientIp(call)
 
@@ -117,10 +145,10 @@ class AdminWeb(
         val https = isHttps(call)
         call.response.cookies.append(
             Cookie(
-                name = cookieName(call),
+                name = cookieName(https),
                 value = session.token,
                 maxAge = (AdminAuthService.SESSION_TTL_MS / 1000L).toInt(),
-                path = if (https) "/" else "/admin",
+                path = cookiePath(https),
                 httpOnly = true,
                 secure = https,
                 extensions = mapOf("SameSite" to "Strict"),
@@ -132,10 +160,10 @@ class AdminWeb(
         val https = isHttps(call)
         call.response.cookies.append(
             Cookie(
-                name = cookieName(call),
+                name = cookieName(https),
                 value = "",
                 maxAge = 0,
-                path = if (https) "/" else "/admin",
+                path = cookiePath(https),
                 httpOnly = true,
                 secure = https,
                 extensions = mapOf("SameSite" to "Strict"),
@@ -160,5 +188,7 @@ class AdminWeb(
     companion object {
         const val SECURE_COOKIE = "__Host-flash_admin_session"
         const val PLAIN_COOKIE = "flash_admin_session"
+        const val DEFAULT_CONSOLE_BASE_PATH = "/admin"
+        private val COOKIE_SLUG = Regex("^[a-z0-9_-]{1,64}$")
     }
 }

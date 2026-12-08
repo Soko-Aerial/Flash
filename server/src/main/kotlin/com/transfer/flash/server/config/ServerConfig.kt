@@ -89,9 +89,44 @@ public data class ServerConfig(
     val dbPasswordFile: String? = null,
     /** Hikari maximum pool size (`FLASH_DB_POOL_SIZE`, default 10). */
     val dbPoolSize: Int = DEFAULT_DB_POOL_SIZE,
+    /**
+     * The path this hub is published under, for example `/o/acme` behind a master's proxy (`FLASH_PUBLIC_BASE_PATH`, M2).
+     * Empty for a standalone hub at `/`. The proxy strips it, so routes stay at the root. It is used only for what the hub
+     * generates: [externalUrl] must end with it.
+     */
+    val publicBasePath: String = "",
+    /**
+     * The path a browser opens the console under (`FLASH_CONSOLE_BASE_PATH`, M2). The default is `/admin`. A master proxy maps
+     * `/o/<slug>/console/...` to the hub's `/admin/...`, so the hub must be told the outside path for its links, cookies and
+     * redirects.
+     */
+    val consoleBasePath: String = DEFAULT_CONSOLE_BASE_PATH,
 ) {
 
+    /** True when the console is published somewhere other than `/admin`, so that its cookie and browser storage need tenant-specific names. */
+    val consolePrefixed: Boolean get() = consoleBasePath != DEFAULT_CONSOLE_BASE_PATH
+
+    /**
+     * The tenant part of the console cookie and browser storage names when [consolePrefixed]: the last segment of
+     * [publicBasePath] (the slug), or the console path's segments joined with `_` when there is no public path.
+     */
+    val consoleSlug: String
+        get() = publicBasePath.substringAfterLast('/').ifEmpty { consoleBasePath.trim('/').replace('/', '_') }
+
     init {
+        require(BASE_PATH.matches(publicBasePath)) {
+            "publicBasePath must be empty or like /o/acme (lowercase letters, digits and '-', no trailing '/'), was: '$publicBasePath'"
+        }
+        require(consoleBasePath.isNotEmpty() && BASE_PATH.matches(consoleBasePath)) {
+            "consoleBasePath must be like /admin or /o/acme/console (lowercase letters, digits and '-', no trailing '/'), was: '$consoleBasePath'"
+        }
+        require(publicBasePath.split('/').none { it == RELAY_SEGMENT }) {
+            "publicBasePath may not contain a '$RELAY_SEGMENT' segment: clients would take the hub address for its relay address"
+        }
+        val externalPath = runCatching { URI(externalUrl).rawPath.orEmpty().trimEnd('/') }.getOrDefault("")
+        require(externalPath.endsWith(publicBasePath)) {
+            "externalUrl must end with publicBasePath '$publicBasePath' (the address devices are given), was: '$externalUrl'"
+        }
         require(inviteSigningFingerprints.all { it.matches(Regex("(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}")) }) {
             "FLASH_INVITE_ANDROID_FINGERPRINTS must contain comma-separated SHA-256 certificate fingerprints"
         }
@@ -185,6 +220,11 @@ public data class ServerConfig(
         public const val DEFAULT_CALL_MEDIA_POLICY: String = "DIRECT_PREFERRED_RELAY_FALLBACK"
         public const val DEFAULT_GROUP_E2EE_MODE: String = com.transfer.flash.core.hubprotocol.HubContract.GROUP_E2EE_REQUIRED
         public const val DEFAULT_DB_POOL_SIZE: Int = 10
+        public const val DEFAULT_CONSOLE_BASE_PATH: String = "/admin"
+
+        /** A base path: empty, or `/segment` repeated, each segment lowercase letters, digits and `-` (M2). */
+        private val BASE_PATH = Regex("^(/[a-z0-9-]+)*$")
+        private const val RELAY_SEGMENT = "flash-relay"
         public const val MAX_DB_POOL_SIZE: Int = 200
         public val GROUP_E2EE_MODES: List<String> = listOf(
             com.transfer.flash.core.hubprotocol.HubContract.GROUP_E2EE_REQUIRED,
@@ -236,8 +276,9 @@ public data class ServerConfig(
             val host = text("host", envName = "FLASH_HOST") ?: DEFAULT_HOST
             val tlsMode = (text("tls-mode", "tlsMode", envName = "FLASH_TLS_MODE") ?: DEFAULT_TLS_MODE).lowercase()
             val allowInsecure = bool("allow-insecure", "allowInsecure", envName = "FLASH_ALLOW_INSECURE")
+            val publicBasePath = text("public-base-path", "publicBasePath", envName = "FLASH_PUBLIC_BASE_PATH")?.trim().orEmpty()
             val externalUrl = text("external-url", "externalUrl", envName = "FLASH_EXTERNAL_URL")
-                ?: resolveDefaultExternalUrl(host, port, if (tlsMode == TLS_NONE) "http" else "https")
+                ?: (resolveDefaultExternalUrl(host, port, if (tlsMode == TLS_NONE) "http" else "https") + publicBasePath)
 
             return ServerConfig(
                 port = port,
@@ -288,6 +329,9 @@ public data class ServerConfig(
                 dbUser = text("db-user", "dbUser", envName = "FLASH_DB_USER")?.trim(),
                 dbPasswordFile = text("db-password-file", "dbPasswordFile", envName = "FLASH_DB_PASSWORD_FILE")?.trim(),
                 dbPoolSize = int("db-pool-size", "dbPoolSize", envName = "FLASH_DB_POOL_SIZE", default = DEFAULT_DB_POOL_SIZE),
+                publicBasePath = publicBasePath,
+                consoleBasePath = text("console-base-path", "consoleBasePath", envName = "FLASH_CONSOLE_BASE_PATH")?.trim()
+                    ?.takeIf { it.isNotEmpty() } ?: DEFAULT_CONSOLE_BASE_PATH,
             )
         }
 

@@ -4,8 +4,10 @@
 // accepts that and DER (ADR-125). This needs a secure context (HTTPS or localhost) and IndexedDB.
 
 import { bytesToBase64, base64ToBytes, proofMessage, consoleKeyId } from './codec.js';
+import { storageName } from './tenant.js';
 
-const DB = 'flash-hub-console';
+// Per organisation on a master (one origin): the same admin user name in two organisations must not share a key record.
+const DB = storageName('flash-hub-console');
 const STORE = 'stepup-keys';
 const ALGO = { name: 'ECDSA', namedCurve: 'P-256' };
 const SIGN = { name: 'ECDSA', hash: 'SHA-256' };

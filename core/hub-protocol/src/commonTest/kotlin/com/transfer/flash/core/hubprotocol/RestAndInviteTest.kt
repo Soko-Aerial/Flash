@@ -156,4 +156,25 @@ class RestAndInviteTest {
         val original = EnrollmentInvite("https://hub.example:8443", "t&k=%é ", "AB12")
         assertEquals(original, EnrollmentInvite.parseOrNull(original.toLink()))
     }
+
+    /** Plan M2 §6.2: a tenant's slug travels inside `server=`; the HTTPS wrapper stays at the master's root. */
+    @Test
+    fun aTenantServerUrlWithAPathSurvivesTheLinkAndItsHttpsWrapper() {
+        val direct = "flash://enroll?server=https%3A%2F%2Fm.example%2Fo%2Facme&token=tok-1&root=ab12"
+        assertEquals(direct, EnrollmentInvite.buildLink("https://m.example/o/acme", "tok-1", "ab12"))
+        val parsed = EnrollmentInvite.parseOrNull(direct)!!
+        assertEquals("https://m.example/o/acme", parsed.serverUrl)
+        assertEquals("tok-1", parsed.token)
+        assertEquals("AB12", parsed.rootFingerprint)
+
+        val wrapped = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("m.example", direct)!!
+        assertTrue(wrapped.startsWith("https://m.example/invite/enroll#"), wrapped)
+        assertEquals(parsed, EnrollmentInvite.parseOrNull(wrapped))
+
+        // A trailing slash after the slug is dropped like at the root.
+        assertEquals(
+            "https://m.example/o/acme",
+            EnrollmentInvite.parseOrNull("flash://enroll?server=https%3A%2F%2Fm.example%2Fo%2Facme%2F&token=t")!!.serverUrl,
+        )
+    }
 }

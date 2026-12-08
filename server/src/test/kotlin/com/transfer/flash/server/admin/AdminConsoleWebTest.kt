@@ -205,11 +205,15 @@ class AdminConsoleWebTest {
         application { hub.engine.configureApplication(this) }
         val html = client.get("/admin/").bodyAsText()
         assertNoInlineCode(html, "index.html")
+        // M2: every asset is relative to the shell's own address (`/admin/` here, `/o/<slug>/console/` behind a master), so a
+        // tenant's console never loads anything from the master's root. `base-uri 'none'` stays: there is no <base> element.
+        assertTrue(html.contains("<html data-base=\"/admin\" "), "the shell names its base for the scripts")
+        assertFalse(Regex("<base\\b", RegexOption.IGNORE_CASE).containsMatchIn(html), "no <base> element (the CSP forbids it)")
         for (tag in Regex("<script\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html)) {
-            assertTrue(Regex("src=\"/admin/ui/[^\"]+\"").containsMatchIn(tag.value), "a script tag loads from this hub only: ${tag.value}")
+            assertTrue(Regex("src=\"ui/[^\"/][^\"]*\"").containsMatchIn(tag.value), "a script tag loads from this hub only: ${tag.value}")
         }
         for (tag in Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html)) {
-            assertTrue(Regex("href=\"/admin/ui/[^\"]+\"").containsMatchIn(tag.value), "a link tag loads from this hub only: ${tag.value}")
+            assertTrue(Regex("href=\"ui/[^\"/][^\"]*\"").containsMatchIn(tag.value), "a link tag loads from this hub only: ${tag.value}")
         }
         assertFalse(Regex("<script\\b[^>]*>\\s*[^<\\s]", RegexOption.IGNORE_CASE).containsMatchIn(html), "no script tag has a body")
     }
@@ -262,7 +266,7 @@ class AdminConsoleWebTest {
                 }
                 if (file.extension == "html") {
                     for (tag in Regex("<script\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(text)) {
-                        if (!Regex("src=\"/(admin/ui|enroll-assets)/[^\"]+\"").containsMatchIn(tag.value)) offences += "$rel: script tag ${tag.value}"
+                        if (!Regex("src=\"(ui|enroll-assets)/[^\"]+\"").containsMatchIn(tag.value)) offences += "$rel: script tag ${tag.value}"
                     }
                     for (m in Regex("\\s(on[a-z]+|style)\\s*=", RegexOption.IGNORE_CASE).findAll(text)) offences += "$rel: attribute ${m.value.trim()}"
                 }
@@ -423,7 +427,8 @@ class AdminConsoleWebTest {
         assertEquals("no-store", ok.headers["Cache-Control"])
         val html = ok.bodyAsText()
         assertNoInlineCode(html, "landing page")
-        assertTrue("/enroll-assets/landing.css" in html && "/enroll-assets/landing.js" in html)
+        // Relative to `/enroll`, so a tenant's landing page at `/o/<slug>/enroll` loads `/o/<slug>/enroll-assets/...` (M2).
+        assertTrue("href=\"enroll-assets/landing.css\"" in html && "src=\"enroll-assets/landing.js\"" in html)
         assertFalse(html.contains("evil.example"), "a caller-chosen hub is never echoed")
         assertTrue(html.contains("id=\"copy-link\"") && html.contains("data-link=\""), "the copy button is wired by the script through a data attribute")
         assertTrue(html.contains("<svg"), "the QR is drawn by the server")

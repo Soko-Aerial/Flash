@@ -136,6 +136,19 @@ class RealHubFilesApiTest {
     }
 
     @Test
+    fun anotherOrganisationOnTheSameMasterIsRefusedBeforeAnyRequest() = runTest {
+        // M2 §6.2: credentials for org acme must never reach org beta on the same host (HubRestExecutor's pin).
+        val engine = Engine { json(HttpStatusCode.OK, HubRestCodec.encode(status())) }
+        val acme = api(engine, pinned = "https://m.example/o/acme")
+        val result = acme.status("https://m.example/o/beta", id)
+        assertEquals(HubFileError.NotThisHub, (result as HubFileResult.Err).error)
+        assertTrue(engine.seen.isEmpty(), "no request, so no bearer, may leave for another organisation")
+
+        assertIs<HubFileResult.Ok<FileStatusDto>>(acme.status("https://m.example/o/acme", id))
+        assertEquals("/o/acme${HubContract.PATH_FILES}/$id", engine.seen.single().path)
+    }
+
+    @Test
     fun cleartextIsRefusedOutsideTheDebugOptIn() = runTest {
         val engine = Engine { json(HttpStatusCode.OK, HubRestCodec.encode(status())) }
         val result = api(engine, pinned = "http://hub.example").status("http://hub.example", id)

@@ -1,5 +1,47 @@
 # Progress Log
 
+## 2026-12-08 — Phase M2: a hub can run under a base path (`/o/<slug>`), and the app understands hub paths
+
+### Worked on
+MASTER-MULTITENANT-PLAN §6, §6.1, §6.1a and §6.2, on `feature/master-server`. The explain-back is in the plan's §15, and
+the report with gate numbers is in §6.3.
+
+### Changed
+- **Server configuration.**
+  - `FLASH_PUBLIC_BASE_PATH` (default empty) and `FLASH_CONSOLE_BASE_PATH` (default `/admin`).
+  - Startup refuses a malformed base, an empty console base, a `flash-relay` segment, and an `externalUrl` whose path does not end with the public base.
+  - The proxy strips the prefix, so the tenant's routes stay at the root. The tenant only generates URLs with the configured bases and never reads `X-Forwarded-Prefix`.
+- **Console.**
+  - The shell is served with `<html data-base="…">` and relative asset links; `<base>` is not allowed by the CSP. The ETag covers the rendered bytes.
+  - Redirects and the setup URL use the base. The legacy `/admin/*.html` redirects now go to `#/` fragments.
+  - The session cookie is per tenant when the console is prefixed: `__Secure-flash_admin_<slug>` (`flash_admin_<slug>` on http), `Path=<consoleBase>/`. Standalone keeps `__Host-flash_admin_session`.
+  - The JS reads the base through the new `js/tenant.js`. The theme key and the step-up IndexedDB name get a base suffix, so two tenants in one browser do not share them.
+  - The enrol landing page uses relative asset links.
+- **Client.**
+  - `HubUrlPolicy` keeps the path. `sameHub` compares host, port and path.
+  - `baseUrl` and `normalizeRelayUrl` strip only a whole trailing `/flash-relay` segment.
+  - Group invite links are wrapped with the authority only. Enrol and group invite links stay at the master root, and the slug travels inside `server=`.
+- **Docs.** `docs/security.md` (one browser origin for every tenant console; the XSS row is an accepted risk), `docs/protocol.md`, `docs/deploy/HUB-SERVER-DEPLOYMENT.md`.
+- **ERROR-1138.** A race in `E2eDeviceNameContractTest`: `connect()` can return before the pool holds the session. Fixed in the test with `eventually`.
+
+### Verification
+- `:server:test`: 820 tests in 94 suites, 0 failures, 9 min 41 s. New: `BasePathTest` (two tenants behind an in-process front door, cookies, CSRF across tenants), `BasePathConfigTest`, `AdminCookieScopeTest`.
+- Console Node tests: 102, 0 failures (5 new in `tenant.test.mjs`).
+- `:core:enterprise` jvm 334 and androidHost 203; `:core:hub-protocol` jvm 139; `:core:messaging` jvm 474; `FlashEnrollMathTest`, `SingleInstanceControllerTest` 13, `AndroidEntryShellWiringTest` 10. All passed.
+- `:app:compileDebugKotlin` and `:desktop:compileKotlinJvm` succeeded.
+- Mutation checks, restored afterwards: changing the cookie path and redirect base failed 3 tests; reverting `sameHub` to host and port failed 6 of 59.
+- Not device-verified, and not run behind a real proxy.
+
+### Also recorded
+The test hub on Postgres: PGSQL-02 and PGSQL-04 PASS, PGSQL-01 PARTIAL (no new enrolment or hub file yet), PGSQL-03 TODO.
+
+### Remaining
+- MTEN-01..03 need a device and a real proxy.
+- For M3/M7: `HubStatus.hubHost` drops the path, `linkNeedsConfirmation` compares hosts only, the `acceptHubGroupInvite` host check, and the dead constant `PATH_ADMIN_ANNOUNCEMENTS`. M3 reserves slugs.
+
+### Next AI
+M2b (split the server into modules, plan §6b) only after the owner says go. PGSQL-01/03 are still owed with the owner.
+
 ## 2026-12-07 — Test hub on `myserver` moved to PostgreSQL (M1, D-16 test-server gate)
 
 ### Worked on

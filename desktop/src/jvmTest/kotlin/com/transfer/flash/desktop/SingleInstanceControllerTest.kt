@@ -183,6 +183,20 @@ class SingleInstanceControllerTest {
         assertEquals(enroll, SingleInstanceController.parseInviteArg(arrayOf(wrappedEnroll)))
     }
 
+    /** Plan M2 §6.2: an enrol invite for a hub under `/o/<slug>` keeps its path through the single-instance handoff. */
+    @OptIn(com.transfer.flash.core.common.annotation.FlashInternalApi::class)
+    @Test
+    fun anEnrolInviteForATenantPathKeepsThePathThroughTheHandoff() {
+        val invites = com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite
+        val direct = invites.buildLink("https://m.example/o/acme", "tok-1", "AABB")
+        val wrapped = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("m.example", direct)!!
+        for (args in listOf(arrayOf("--open-invite", direct), arrayOf(wrapped), arrayOf("--open-invite=$wrapped"))) {
+            val handedOff = SingleInstanceController.parseInviteArg(args)
+            assertEquals(direct, handedOff)
+            assertEquals("https://m.example/o/acme", invites.parseOrNull(handedOff!!)?.serverUrl)
+        }
+    }
+
     @Test
     fun consecutiveDistinctInvitesQueueWithoutDropping() {
         val state = tempFolder.newFolder("single_inst_queue")

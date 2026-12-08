@@ -77,6 +77,9 @@ class HubStartupException(message: String, cause: Throwable? = null) : RuntimeEx
  * banner must not reuse [ServerConfig.externalUrl] (it opened a 404 on the public port, or an https URL nothing answered).
  */
 internal fun setupUrlFor(config: ServerConfig): String {
+    // A tenant's console is published by the master's proxy at the external origin under consoleBasePath (M2). The token
+    // stays out of the URL, and the hash route keeps even the page name out of server logs.
+    if (config.consolePrefixed) return "${externalOrigin(config.externalUrl)}${config.consoleBasePath}/#/setup"
     if (config.adminOnPublicPort) return "${config.externalUrl.trimEnd('/')}/admin/setup"
     val scheme = if (config.directTls) "https" else "http"
     val bind = config.adminHost.removePrefix("[").removeSuffix("]")
@@ -86,6 +89,12 @@ internal fun setupUrlFor(config: ServerConfig): String {
         else -> bind
     }
     return "$scheme://$host:${config.adminPort}/admin/setup"
+}
+
+/** `scheme://host[:port]` of [url], without its path. */
+private fun externalOrigin(url: String): String {
+    val uri = java.net.URI(url)
+    return "${uri.scheme}://${uri.rawAuthority}"
 }
 
 /**
@@ -313,6 +322,8 @@ class HubServices private constructor(
                 directTls = config.directTls,
                 externalUrl = config.externalUrl,
                 policy = AdminListenerPolicy(config.port, config.adminPort, config.adminOnPublicPort),
+                consoleBasePath = config.consoleBasePath,
+                consoleSlug = config.consoleSlug,
             )
             val mailbox = MailboxQueue(
                 database = db,

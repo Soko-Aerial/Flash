@@ -282,7 +282,14 @@ public class FlashServerEngine(
             // Legacy defaults (tests): admin dashboard, directory and auth routes with default limits.
             // There is no fabricated fingerprint any more: an invite carries the enrolment service's real server id.
 
-            adminConsoleRoutes(AdminWeb(adminAuthService, externalUrl = config.externalUrl))
+            adminConsoleRoutes(
+                AdminWeb(
+                    adminAuthService,
+                    externalUrl = config.externalUrl,
+                    consoleBasePath = config.consoleBasePath,
+                    consoleSlug = config.consoleSlug,
+                ),
+            )
 
             // Organization Directory REST routes (/api/v1/directory/*)
             val resolver = BearerPrincipalResolver(bearerTokens)

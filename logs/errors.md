@@ -19085,3 +19085,41 @@ The owner reported: "on mobile there is no way to save an unknown file which is 
 
 ### Status
 OPEN (fixed in code, awaiting `FILESAVE-01`)
+
+## ERROR-1138 — `E2eDeviceNameContractTest` failed under load: connect() returned before the hub registered the session
+
+### Date
+2026-12-08
+
+### Area
+Hub server tests / relay handshake timing
+
+### Symptoms
+In a full `:server:test` run made while the PC was low on memory (the run was later stopped by Claude Code), the log showed
+`E2eDeviceNameContractTest > oldClientsEnrollRenewWithoutFriendlyNameAndRelayHelloStaysPresenceOnly FAILED` with
+`AssertionError: Expected value to be true` at line 251, `assertTrue(connectionPool.isConnected("legacy-dev"))`, straight
+after `transport1.connect(...)` had returned true.
+
+### Root cause
+A race in the test, not in the product. `RelayFrameRouter.handleSession` queues `FLASH_HUB_WELCOME` **before** it calls
+`register(relaySession)`, on purpose: no other frame may be sent before WELCOME. The client's `connect()` returns once WELCOME
+arrives, which can be a moment before the hub's `register` runs. The same test had a second, related race at the second
+connect: until the hub sees the first socket close, the pool can still hold the first session with the old name.
+
+### Failed attempts
+None.
+
+### Working fix
+The test waits for the pool to hold the expected session, `eventually { pool.get("legacy-dev")?.friendlyName == "<expected>" }`,
+before asserting, at both connects. The product's WELCOME-then-register order is unchanged.
+
+### Verification
+The next full `:server:test` (2026-12-08, M2 gate) passed: 820 tests, 0 failures. The failure was seen only once, under memory
+pressure, so the fix is reasoned from the code order above, not reproduced.
+
+### Related files
+- `server/src/test/kotlin/com/transfer/flash/server/e2e/E2eDeviceNameContractTest.kt`
+- `server/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt` (WELCOME, then register)
+
+### Status
+RESOLVED (test-side). Reopen if it fails again.

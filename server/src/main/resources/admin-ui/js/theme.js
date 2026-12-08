@@ -1,6 +1,8 @@
 // Light / dark / system theme. Only the choice is stored (localStorage, guarded): never anything else.
 
-const KEY = 'flash.hub.theme';
+import { storageName } from './tenant.js';
+
+const KEY = storageName('flash.hub.theme');
 
 export function getTheme() {
   try {

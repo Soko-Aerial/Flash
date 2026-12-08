@@ -10,7 +10,8 @@ import io.ktor.http.HttpStatusCode
  * The one place a device REST call is admitted and authorised (CLI-01), shared by the announcements and the files
  * clients so the rule cannot drift between them:
  *
- * 1. [hubUrl][call] must be the pinned hub (same host and port), or the call is refused before any bearer exists;
+ * 1. [hubUrl][call] must be the pinned hub (same host, port and path, [HubUrlPolicy.sameHub]), or the call is refused
+ *    before any bearer exists;
  * 2. it must not be cleartext unless the debug-only opt-in allows it ([HubUrlPolicy]);
  * 3. a `401` is answered once with a forced bearer refresh, then reported as it is.
  *

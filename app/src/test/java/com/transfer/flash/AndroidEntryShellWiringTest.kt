@@ -270,6 +270,21 @@ class AndroidEntryShellWiringTest {
         )
     }
 
+    /** Plan M2 §6.2: the master-root enrol wrapper carries a tenant's `/o/<slug>` inside `server=`, and it survives. */
+    @OptIn(com.transfer.flash.core.common.annotation.FlashInternalApi::class)
+    @Test
+    fun `web enrol invite for a tenant path keeps the hub path`() {
+        val invites = com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite
+        val direct = invites.buildLink("https://m.example/o/acme", "tok-1", "AABB")
+        val wrapped = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("m.example", direct)!!
+        val unwrapped = parseWebInviteUri(wrapped, groupHost = "join.example.org", enrollHost = "m.example")
+        assertEquals(direct, unwrapped)
+        assertEquals("https://m.example/o/acme", invites.parseOrNull(unwrapped!!)?.serverUrl)
+        assertEquals("https://m.example/o/acme", invites.parseOrNull(direct)?.serverUrl)
+        // The configured link host is still enforced: the wrapper names the master host, not a tenant path.
+        assertEquals(null, parseWebInviteUri(wrapped, groupHost = "join.example.org", enrollHost = "other.example"))
+    }
+
     @Test
     fun `widget send routing and broadcast receivers enforce ANR and scope safety`() {
         assertEquals(

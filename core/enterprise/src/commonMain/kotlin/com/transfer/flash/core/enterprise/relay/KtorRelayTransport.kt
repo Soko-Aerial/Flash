@@ -370,7 +370,12 @@ public class KtorRelayTransport(
             }
         }
 
-        /** Normalises a hub URL to `ws(s)://host:port/flash-relay`. No query string: identity is proven by the handshake. */
+        /**
+         * Normalises a hub URL to `ws(s)://host[:port][/base-path]/flash-relay`. The hub's base path is kept
+         * (`https://m.example/o/acme` gives `wss://m.example/o/acme/flash-relay`); the URL counts as already being a
+         * relay URL only when its LAST path segment is `flash-relay`. No query string or fragment: identity is proven
+         * by the handshake.
+         */
         public fun normalizeRelayUrl(input: String): String {
             var base = input.trim()
             if (base.startsWith("https://")) {
@@ -381,13 +386,13 @@ public class KtorRelayTransport(
                 base = "ws://$base"
             }
 
-            val urlWithoutQuery = if (base.contains("?")) base.substringBefore("?") else base
-            return if (!urlWithoutQuery.endsWith(HubContract.PATH_RELAY)) {
-                if (urlWithoutQuery.endsWith("/")) "${urlWithoutQuery.removeSuffix("/")}${HubContract.PATH_RELAY}"
-                else "$urlWithoutQuery${HubContract.PATH_RELAY}"
-            } else {
-                urlWithoutQuery
-            }
+            val urlWithoutQuery = base.substringBefore('?').substringBefore('#')
+            val authorityStart = urlWithoutQuery.indexOf("://") + 3
+            val authority = urlWithoutQuery.substring(authorityStart).takeWhile { it != '/' }
+            val origin = urlWithoutQuery.substring(0, authorityStart + authority.length)
+            val path = urlWithoutQuery.substring(origin.length).trimEnd('/')
+            val hubPath = if (path.endsWith(HubContract.PATH_RELAY)) path.removeSuffix(HubContract.PATH_RELAY).trimEnd('/') else path
+            return "$origin$hubPath${HubContract.PATH_RELAY}"
         }
     }
 }

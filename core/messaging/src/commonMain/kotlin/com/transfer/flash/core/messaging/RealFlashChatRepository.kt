@@ -2599,9 +2599,13 @@ public class RealFlashChatRepository(
             is FlashResult.Success -> {
                 val invite = InviteAppLink.hubGroupInvite(result.value.token)
                     ?: return FlashResult.Failure(FlashError.Unknown("The Hub returned an invalid group invite."))
+                // The HTTPS wrapper lives at the authority's root (`https://host[:port]/invite/group#…`), also for a hub
+                // under a base path such as `/o/acme` (plan M2 §6.2): `wrap` takes `host[:port]` only, so pass the
+                // authority, never the base URL with its path (which `wrap` refuses, leaving a bare `flash://g/2/` link).
                 val origin = HubUrlPolicy.baseUrl(enrolled.hubUrl)
                 val sharedLink = origin.takeIf { it.startsWith("https://") }
-                    ?.let { InviteAppLink.wrap(it.removePrefix("https://"), invite) }
+                    ?.let(::extractAuthorityHost)
+                    ?.let { InviteAppLink.wrap(it, invite) }
                 FlashResult.Success(sharedLink ?: invite)
             }
         }

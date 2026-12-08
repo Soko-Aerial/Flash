@@ -248,6 +248,9 @@ class E2eDeviceNameContractTest {
 
         val transport1 = KtorRelayTransport(client = http, handshakeTimeoutMs = 3_000L, connectTimeoutMs = 5_000L)
         assertTrue(transport1.connect(hub.url, legacyIdentity("\u0000\u202E")), "blank Hello must still connect: ${transport1.lastFailure}")
+        // The hub queues WELCOME before it registers the session (RelayFrameRouter: nothing may precede WELCOME), so connect()
+        // can return a moment before the pool holds the session. Wait for it instead of racing it (ERROR-1138).
+        eventually { hub.services.engine.connectionPool.get("legacy-dev")?.friendlyName == "Authoritative Name" }
         assertTrue(hub.services.engine.connectionPool.isConnected("legacy-dev"))
         assertEquals(
             "Authoritative Name",
@@ -258,6 +261,8 @@ class E2eDeviceNameContractTest {
 
         val transport2 = KtorRelayTransport(client = http, handshakeTimeoutMs = 3_000L, connectTimeoutMs = 5_000L)
         assertTrue(transport2.connect(hub.url, legacyIdentity("  Spoofed\u202E  Name  ")), "different Hello must still connect: ${transport2.lastFailure}")
+        // Same race, plus the first session may still be in the pool until the hub sees it close (ERROR-1138).
+        eventually { hub.services.engine.connectionPool.get("legacy-dev")?.friendlyName == "Spoofed Name" }
         assertTrue(hub.services.engine.connectionPool.isConnected("legacy-dev"))
         assertEquals("Spoofed Name", hub.services.engine.connectionPool.get("legacy-dev")!!.friendlyName)
         assertEquals("Authoritative Name", hub.services.identities.device("legacy-dev")!!.name)

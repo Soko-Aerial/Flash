@@ -1701,6 +1701,19 @@ What a phone or desktop does with the relay wire above. Unit-tested, not device-
 - **Hub group links.** An authenticated manager can issue a 24-hour join link for a visible, self-service Hub group. New tokens are sealed with the Hub's dedicated `join-links.key` and bound to the group's join-link revision. Changing visibility or join mode or revoking all links invalidates that revision. Current tokens can also expire, be individually revoked or exhaust their optional use limit. The receiving app resolves the token against its enrolled Hub and runs that group's ordinary join or approval flow. The server can still read legacy tokens through its configured fallback keys.
 - **Group join.** `POST /api/v1/groups/join-request` answers `JOINED`, `PENDING` or `REJECTED`; a repeated request answers `PENDING` until decided; after an admin REJECTED the request, the NEXT request from that device answers `REJECTED` once (status `REJECTED_SEEN` in the hub) and a request after that starts a new `PENDING` row (ADR-124, ERROR-332). Admins list with `GET /api/v1/groups/join-requests` and decide with `POST /api/v1/groups/join-requests/decision`. The client polls pending joins every 60 s.
 - **Unenrol.** `POST /api/v1/device/unenroll` with the bearer (`404` counts as already done); when the hub cannot be reached the intention is stored and retried.
+- **A hub under a base path (M2, 2026-12-08).** A hub may be published at `https://<master>/o/<slug>` behind a proxy that strips
+  `/o/<slug>`. Its routes stay at the root inside the hub, and nothing changes on the wire.
+  - The path is part of the hub's identity. `HubUrlPolicy.sameHub` requires the same host, effective port **and** path, compared
+    case-sensitively after a trailing `/` and a trailing `/flash-relay` segment are removed. A credential for `/o/acme` is refused
+    for `/o/beta` before any request: REST, announcements, files and the reuse of a half-done file transfer.
+  - The REST base is the hub URL with its path (`https://m/o/acme` + `/api/v1/...`). The relay URL is `wss://m/o/acme/flash-relay`.
+    Only a whole last `flash-relay` segment counts as already being a relay URL, so the server refuses a `flash-relay` segment in
+    `FLASH_PUBLIC_BASE_PATH`.
+  - Invite links stay at the master root: `https://<master>/invite/enroll#…` and `https://<master>/invite/group#…`. An enrol
+    invite carries the full hub URL, slug included, inside the fragment's `server=`. A hub group link names no hub: the app
+    resolves it against its own enrolled hub. A link from another organisation on the same master therefore fails as "not found".
+  - The server side (console under `/o/<slug>/console`, cookies and redirects) is in `docs/deploy/HUB-SERVER-DEPLOYMENT.md`
+    (`FLASH_PUBLIC_BASE_PATH`, `FLASH_CONSOLE_BASE_PATH`) and `docs/security.md` "One browser origin for every tenant console".
 
 ## Hub group rosters on the LAN (Plan B Phase B4, ADR-135 section 10)
 

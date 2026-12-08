@@ -100,15 +100,18 @@ class StaticAssets(private val root: String) {
 
     private val cache = ConcurrentHashMap<String, Asset>()
 
-    private fun find(segments: List<String>): Asset? {
+    private fun find(segments: List<String>, render: Render? = null): Asset? {
         if (segments.isEmpty() || segments.size > 6) return null
         if (!segments.all { SEGMENT.matches(it) && !it.contains("..") }) return null
         val name = segments.last()
         val type = typeOf(name) ?: return null
         val key = segments.joinToString("/")
-        cache[key]?.let { return it }
-        val bytes = StaticAssets::class.java.classLoader.getResourceAsStream("$root/$key")?.use { it.readNBytes(MAX_ASSET_BYTES + 1) } ?: return null
-        if (bytes.size > MAX_ASSET_BYTES) return null
+        val cacheKey = if (render == null) key else "$key\u0000${render.key}"
+        cache[cacheKey]?.let { return it }
+        val raw = StaticAssets::class.java.classLoader.getResourceAsStream("$root/$key")?.use { it.readNBytes(MAX_ASSET_BYTES + 1) } ?: return null
+        if (raw.size > MAX_ASSET_BYTES) return null
+        // A rendered file is cached, compressed and tagged from its RENDERED bytes, so two renderings never share an ETag.
+        val bytes = render?.transform?.invoke(raw) ?: raw
         val etag = "\"" + Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes)).take(27) + "\""
 
         val isCompressible = type.match(ContentType.Text.Any) ||
@@ -130,12 +133,23 @@ class StaticAssets(private val root: String) {
             if (compressed.size < bytes.size) compressed else null
         } else null
 
-        return Asset(bytes, etag, type, gzipBytes, deflateBytes).also { cache[key] = it }
+        return Asset(bytes, etag, type, gzipBytes, deflateBytes).also { cache[cacheKey] = it }
     }
 
-    /** Responds with the asset or 404 / 304. [cacheControl] is `no-store` for the HTML shell and `no-cache` (revalidate) for assets. */
-    suspend fun respond(call: ApplicationCall, segments: List<String>, cacheControl: String = AdminSecurityHeaders.CACHE_REVALIDATE) {
-        val asset = find(segments)
+    /** A change applied to a file's bytes before it is served; [key] names the result (the same key must give the same bytes). */
+    class Render(val key: String, val transform: (ByteArray) -> ByteArray)
+
+    /**
+     * Responds with the asset or 404 / 304. [cacheControl] is `no-store` for the HTML shell and `no-cache` (revalidate) for assets.
+     * [render], when given, changes the bytes first (the console shell gets its `data-base`).
+     */
+    suspend fun respond(
+        call: ApplicationCall,
+        segments: List<String>,
+        cacheControl: String = AdminSecurityHeaders.CACHE_REVALIDATE,
+        render: Render? = null,
+    ) {
+        val asset = find(segments, render)
         if (asset == null) {
             call.response.headers.append(HttpHeaders.CacheControl, AdminSecurityHeaders.CACHE_NO_STORE)
             call.respondText("Not found.", ContentType.Text.Plain, HttpStatusCode.NotFound)
@@ -188,38 +202,58 @@ class StaticAssets(private val root: String) {
  * The console routes: `GET /admin` redirects to `/admin/` (the shell, `no-store`), `GET /admin/ui/{path...}` serves the assets, and the old
  * server-rendered URLs (`/admin/login`, `/admin/dashboard`, ...) redirect into the new shell. Everything else under `/admin/` that no
  * other route handles is a 404. The listener policy applies: on a listener that may not serve the console every one of these answers 404.
+ *
+ * The routes are always `/admin`: a master's proxy maps its `/o/<slug>/console/...` onto them (M2). What the browser is told,
+ * though, uses [AdminWeb.consoleBasePath]: the shell carries it as `<html data-base="...">`, its asset links are relative to the
+ * shell's own address, and every redirect `Location` starts with it.
  */
 fun Route.adminConsoleRoutes(web: AdminWeb, assets: StaticAssets = StaticAssets("admin-ui")) {
+    val base = web.consoleBasePath
+    val shell = StaticAssets.Render("data-base=$base") { bytes -> withDataBase(bytes, base) }
     route("/admin") {
         get {
             if (!web.listenerAllowed(call)) return@get call.notFoundText()
-            call.respondRedirect("/admin/", permanent = false)
+            call.respondRedirect("$base/", permanent = false)
         }
         get("/") {
             if (!web.listenerAllowed(call)) return@get call.notFoundText()
-            assets.respond(call, listOf("index.html"), AdminSecurityHeaders.CACHE_NO_STORE)
+            assets.respond(call, listOf("index.html"), AdminSecurityHeaders.CACHE_NO_STORE, shell)
         }
         get("/ui/{path...}") {
             if (!web.listenerAllowed(call)) return@get call.notFoundText()
             assets.respond(call, call.parameters.getAll("path").orEmpty())
         }
-        for ((old, target) in LEGACY_REDIRECTS) {
+        for ((old, fragment) in LEGACY_REDIRECTS) {
             get(old) {
                 if (!web.listenerAllowed(call)) return@get call.notFoundText()
-                call.respondRedirect(target, permanent = false)
+                call.respondRedirect("$base/$fragment", permanent = false)
             }
         }
     }
 }
 
+/** Old server-rendered console URLs and the shell fragment each now opens (appended to `<consoleBasePath>/`). */
 private val LEGACY_REDIRECTS = mapOf(
-    "/login" to "/admin/",
-    "/setup" to "/admin/#/setup",
-    "/dashboard" to "/admin/#/overview",
-    "/departments" to "/admin/#/organization",
-    "/groups" to "/admin/#/organization",
-    "/invites" to "/admin/#/invites",
-    "/audit" to "/admin/#/audit",
+    "/login" to "",
+    "/setup" to "#/setup",
+    "/dashboard" to "#/overview",
+    "/departments" to "#/organization",
+    "/groups" to "#/organization",
+    "/invites" to "#/invites",
+    "/audit" to "#/audit",
 )
+
+/**
+ * Adds `data-base="<base>"` to the shell's `<html>` element, which the console scripts read for their API and storage names.
+ * [base] matches the base-path pattern checked by `ServerConfig` (lowercase letters, digits, `-` and `/`), so it needs no escaping.
+ */
+internal fun withDataBase(html: ByteArray, base: String): ByteArray {
+    require(Regex("^(/[a-z0-9-]+)+$").matches(base)) { "not a console base path: '$base'" }
+    val text = String(html, Charsets.UTF_8)
+    val tag = "<html "
+    val at = text.indexOf(tag)
+    check(at >= 0 && text.indexOf(tag, at + 1) < 0) { "the console shell must have exactly one '<html ' element" }
+    return (text.substring(0, at + tag.length) + "data-base=\"$base\" " + text.substring(at + tag.length)).toByteArray(Charsets.UTF_8)
+}
 
 private suspend fun ApplicationCall.notFoundText() = respondText("Not found.", ContentType.Text.Plain, HttpStatusCode.NotFound)

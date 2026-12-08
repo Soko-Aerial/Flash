@@ -443,6 +443,75 @@ All tenant consoles on a master are served from **one origin** (`https://<master
 
 **Exit:** a standalone hub at `/` passes every test; a hub configured with `publicBasePath=/o/acme` behind a test proxy passes the M2 tests (including §6.1a); `MTEN-01..03` are written.
 
+### 6.3 M2 report (2026-12-08, branch `feature/master-server`; explain-back in §15)
+
+**Built.**
+- **Server.**
+  - `ServerConfig.publicBasePath` / `consoleBasePath` (`FLASH_PUBLIC_BASE_PATH`, `FLASH_CONSOLE_BASE_PATH`). Startup checks:
+    - both paths must match the pattern;
+    - `consoleBasePath` must not be empty;
+    - `publicBasePath` may not contain a `flash-relay` segment;
+    - `externalUrl` must end with `publicBasePath`, segment-aware.
+
+    The default `externalUrl` appends `publicBasePath`.
+  - `AdminWeb`: a per-tenant cookie, `__Secure-flash_admin_<slug>` (plain http: `flash_admin_<slug>`), with
+    `Path=<consoleBasePath>/`. The standalone cookie names and paths are unchanged.
+  - `adminConsoleRoutes` renders `index.html` with `<html data-base="…">`. `StaticAssets.Render` caches, compresses and tags the
+    rendered bytes. The `/admin` redirect and the 7 legacy redirects are built from the base.
+  - `setupUrlFor`: a tenant gets `<external origin><consoleBasePath>/#/setup`.
+  - The enrolment landing page's two asset links are now relative.
+- **Console.**
+  - The 42 links in `index.html` are relative (`ui/...`), and `base-uri 'none'` stays.
+  - New `js/tenant.js`: `consoleBase`, `apiBase`, `storageName`. `api.js` takes its default base from it, and `theme.js`,
+    `theme-boot.js` (an inline copy of the rule) and `stepup-key.js` name their storage with it.
+- **Client (§6.2).** All §6.2 items are done. `HubUrlPolicy` has `Parsed.path`, and `sameHub` compares the path. `baseUrl` and
+  `KtorRelayTransport.normalizeRelayUrl` strip only a whole trailing `/flash-relay` segment. That also fixed two bugs the M0
+  inventory missed: `…/flash-relay/` used to become `/flash-relay/flash-relay`, and a host named `flash-relay` was cut. The
+  hub group invite is wrapped with the authority only.
+
+**Tests.**
+- **Server:**
+  - `BasePathTest` (7): two real hubs behind an in-process front door that strips `/o/<slug>`. It covers the bearer gate through
+    the door, the landing page's assets, an invite at the master root, the console shell and every asset through the prefix,
+    every redirect, two console sessions in one cookie jar, and a cross-tenant CSRF refusal. It also asserts that no tenant ever
+    receives a path starting with `/o/`.
+  - `BasePathConfigTest` (10) and `AdminCookieScopeTest` (3).
+  - `AdminConsoleWebTest`'s assertions on absolute links were changed to relative ones.
+- **Node:** `tenant.test.mjs` (5), including a guard that fails on any `"/admin/` literal.
+- **Client:**
+  - `HubUrlPolicyTest`, `RelayUrlNormalizationTest`, and `HubBasePathTest`, which runs on both the JVM and the Android host.
+  - A refusal test per `sameHub` call site: `HubRestExecutor` (through both announcements and files),
+    `EnterpriseDirectoryClient`, and `HubFileTransfers` (upload resume and download reuse).
+  - The group-invite link test, and the parse tests on hub-protocol, ui/chat, desktop and app.
+- **Mutation checks:**
+  - With the cookie path set to `/` and the redirect base set to `/admin`, 3 `BasePathTest` tests failed. Restored.
+  - With `sameHub` back to host and port only, 6 of 59 tests failed, covering all four call sites. Restored.
+
+**Gate (`--no-daemon --max-workers=2`):**
+- `:server:test`: 820 tests in 94 suites, 0 failures, 0 skipped, 9 min 41 s.
+- Node: 102 tests, 0 failures.
+- Client modules:
+  - `:core:enterprise:jvmTest`: 334 tests.
+  - `:core:enterprise:testAndroidHostTest`: 203 tests.
+  - `:core:hub-protocol:jvmTest`: 139 tests.
+  - `:core:messaging:jvmTest`: 474 tests.
+- Targeted:
+  - `FlashEnrollMathTest`: 4.
+  - `SingleInstanceControllerTest`: 13.
+  - `AndroidEntryShellWiringTest`: 10.
+- `:app:compileDebugKotlin` and `:desktop:compileKotlinJvm`.
+
+All 0 failures. The first full server run was stopped by Claude Code because the PC ran low on memory. Its log showed one failure,
+a pre-existing race in a test (ERROR-1138), which was fixed in the test.
+
+**Not done, noted for M3 or M7:**
+- `HubStatus.hubHost` drops the path, so every organisation on a master shows the same "Hub address".
+- `FlashHubMath.linkNeedsConfirmation` compares hosts only.
+- `acceptHubGroupInvite`'s "belongs to a different Hub" check compares hosts only. The plan accepts this.
+- The dead constant `HubContract.PATH_ADMIN_ANNOUNCEMENTS` was left in place.
+- Reserving slugs (`console`, `invite`, `api`) is M3's job.
+- `MTEN-01..03` need a device and a real proxy, so they stay TODO.
+
 ---
 
 ## 6b. Phase M2b: split the server into Gradle modules (owner, D-19)
@@ -1490,6 +1559,75 @@ The file-quota race and a new announcement-seq race must fail when the lock is r
 - **Postgres 18 for production and tests** (embedded binaries 18.7.0, image `postgres:18-alpine`), not 19. Postgres 19.0 was released weeks ago and has no minor release yet; 18 is the current mature major with support into 2030. Revisit at 19.2.
 - **Drivers:** pgjdbc 42.7.15 and zonky embedded-postgres 2.2.3, checked on Maven Central on 2026-12-07.
 - **The SQLite fixture** `server/src/test/resources/sqlite-2.3.x-schema.sql` was produced from the pre-M1 code by a temporary test that built a hub and dumped `sqlite_master`; the test was deleted. It has 41 tables, 8 triggers and the 9 component versions.
+
+### M2 explain-back (2026-12-08, branch `feature/master-server`, base `4490e466`)
+
+**Goal.** One hub must work at `https://master/o/<slug>` behind a proxy that strips `/o/<slug>`, so that M3 can run many tenants
+on one origin. A standalone hub at `/` must behave exactly as before. Inside the tenant nothing moves: the proxy strips the prefix.
+What changes is everything the tenant **generates** for a browser or a client: console asset links, the API base in the console
+JS, redirects, cookies, browser storage names, the setup URL, the enrolment landing page's assets, and the client's comparison of
+hub URLs. That comparison decides where stored credentials may go, so it is a security property.
+
+**Files.**
+- Server:
+  - `config/ServerConfig.kt`: `publicBasePath`, `consoleBasePath`, and the startup checks.
+  - `admin/AdminWeb.kt`: the cookie name and path per console base.
+  - `admin/AdminConsoleWeb.kt`: rendering `index.html` with `data-base` and an ETag over the rendered bytes, plus redirects built
+    from the base.
+  - `admin/EnrollLandingPage.kt`: relative asset links.
+  - `HubServices.kt`: `setupUrlFor`, and the base passed into `AdminWeb`.
+  - `core/FlashServerEngine.kt`: the legacy `AdminWeb` construction.
+- Console:
+  - `admin-ui/index.html`: 42 links made relative.
+  - `js/api.js`: the API base comes from `data-base`.
+  - `js/theme.js`, `js/theme-boot.js`, `js/stepup-key.js`: storage names prefixed per tenant.
+  - New `js/tenant.js`.
+- Tests:
+  - `SetupUrlTest`, `AdminConsoleWebTest` (its absolute-link assertions become relative), `ServerConfigTest`, `CsrfGuard` origin
+    tests.
+  - A new `tenant/BasePathTest` with an in-process prefix-stripping test proxy.
+  - A Node test for `data-base`.
+- Client (§6.2): `HubUrlPolicy` (path, `sameHub`, `baseUrl`), `KtorRelayTransport.normalizeRelayUrl`, the group-invite wrap in
+  `RealFlashChatRepository`, and their tests. A second agent does this half in parallel, outside `server/`. I review its diff
+  before the commit.
+
+**Similar existing code read first.**
+- `StaticAssets` (the ETag and compression the rendered shell must keep).
+- `AdminConsoleWebTest` (the header and inline-code assertions every console response must still pass).
+- `AdminConsoleApiTest`'s sign-in helpers (the TOTP login used by the two-tenant cookie test).
+- `E2eHarness` (why the proxy is in process and not on sockets: the test only needs what the tenant receives and returns).
+
+**Most likely ways M2 goes wrong.**
+1. **A tenant receives an unstripped path, and `ApiGate` skips the bearer check.** The test proxy asserts that no request
+   reaching the tenant starts with `/o/`. `/o/acme/api/v1/directory` without a bearer, sent through the proxy, must answer 401.
+2. **One tenant's cookie overwrites another's on the shared origin.** Today's `__Host-` cookie forces `Path=/`. The test signs in
+   to two tenants with one cookie jar that honours `Path`, and both sessions must stay valid.
+3. **A root-absolute URL escapes the prefix:**
+   - an asset link;
+   - a `Location` header;
+   - the API base;
+   - a CSS `url()`;
+   - the landing page's assets.
+
+   Tests: no response under `/o/acme/console/` mentions `/admin/`, and every `Location` there starts with `/o/acme/`.
+4. **Standalone regresses.**
+   - Default bases keep the cookie, the storage names, the redirects and the setup URL byte-identical.
+   - The only standalone difference is relative links plus `data-base="/admin"` in the shell. The shell is served only at `/admin/`
+     (`/admin` redirects there), so the relative links resolve to the same URLs as before.
+5. **`sameHub` still compares host and port only.** Then credentials for `/o/acme` could be sent to `/o/beta`. Each of its four
+   call sites gets a refusal test, and a mutation check removes the path comparison and expects those tests to fail.
+
+**Decisions taken now (recorded).**
+- **The `externalUrl` check is segment-aware "ends with", not equality.** A standalone hub whose `externalUrl` already has a path
+  (behind its own proxy) keeps starting.
+- **The cookie slug is the last segment of `publicBasePath`.** If `publicBasePath` is empty but the console base is not
+  `/admin`, the console base's segments are joined with `_`. Plain http uses `flash_admin_<slug>` with the same path, because a
+  `__Secure-` cookie is not accepted without TLS (M0 finding A7).
+- **A `publicBasePath` segment named `flash-relay` is refused at startup** (M0 finding A5). Reserving slugs (`console`,
+  `invite`, `api`) is M3's job, when slugs are created.
+- **The test proxy runs in process:** one Ktor `TestApplication` per tenant, and a front-door test application forwarding
+  `/o/<slug>/console/…` to `/admin/…` and `/o/<slug>/…` to `/…`. It does not rewrite `Set-Cookie` or `Location`, so the tenant
+  must generate correct values itself.
 
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

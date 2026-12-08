@@ -46,7 +46,7 @@ public class RealHubFilesApi(
     private val httpClient: HttpClient,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
     bearerSource: HubBearerSource? = null,
-    /** The hub address stored in the credentials, or null when not enrolled. When non-null, every call must match its host. */
+    /** The hub address stored in the credentials, or null when not enrolled. When non-null, every call must be that hub (host, port and path). */
     pinnedHubUrl: () -> String? = { null },
     allowCleartext: () -> Boolean = { false },
 ) : HubFilesApi {

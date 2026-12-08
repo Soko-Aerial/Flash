@@ -43,11 +43,11 @@ object EnrollLandingPage {
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>Join with Flash</title>
-<link rel="stylesheet" href="/enroll-assets/landing.css">
+<link rel="stylesheet" href="enroll-assets/landing.css">
 </head>
 <body>
 $body
-<script type="module" src="/enroll-assets/landing.js"></script>
+<script type="module" src="enroll-assets/landing.js"></script>
 </body>
 </html>
 """

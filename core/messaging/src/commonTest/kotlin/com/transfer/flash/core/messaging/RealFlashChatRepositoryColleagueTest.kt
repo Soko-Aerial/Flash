@@ -36,6 +36,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -1799,6 +1800,70 @@ class RealFlashChatRepositoryColleagueTest {
         assertTrue(trust.isGroupLinkedToHub("g-data"))
         assertEquals(listOf("group_joined" to true), syncReasons)
         assertTrue(members.activeMembers("g-data").any { it.deviceId == localDeviceId })
+    }
+
+    /** Plan M2 §6.2 (M0 Finding A3): a hub under `/o/<slug>` still shares its group links at the master's root. */
+    private suspend fun hubGroupInviteFrom(hubUrl: String): Pair<FlashResult<String>, List<String>> {
+        val trust = com.transfer.flash.core.security.enterprise.MemoryEnterpriseTrustStore()
+        trust.saveCredentials(testCredentials().copy(hubUrl = hubUrl))
+        trust.linkGroupToHub(hubGroup)
+        val linkCalls = mutableListOf<String>()
+        val fakeDir = object : com.transfer.flash.core.enterprise.HubDirectoryApi {
+            override suspend fun fetchVisibleGroups(hubUrl: String, deviceId: String, department: String?) =
+                FlashResult.Success(emptyList<com.transfer.flash.core.enterprise.EnterpriseDirectoryGroup>())
+            override suspend fun fetchDepartmentMembers(hubUrl: String, departmentId: String) =
+                FlashResult.Success(emptyList<com.transfer.flash.core.enterprise.EnterpriseDirectoryMember>())
+            override suspend fun fetchDepartments(hubUrl: String) =
+                FlashResult.Success(emptyList<com.transfer.flash.core.enterprise.EnterpriseDepartment>())
+            override suspend fun requestJoin(hubUrl: String, groupId: String, message: String?) =
+                FlashResult.Failure(FlashError.Unknown("unused"))
+            override suspend fun fetchJoinRequests(hubUrl: String, groupId: String?) =
+                FlashResult.Success(emptyList<com.transfer.flash.core.enterprise.EnterpriseJoinRequest>())
+            override suspend fun decideJoinRequest(hubUrl: String, requestId: String, approve: Boolean, reason: String?) =
+                FlashResult.Failure(FlashError.Unknown("unused"))
+            override suspend fun createGroupJoinLink(hubUrl: String, groupId: String) =
+                FlashResult.Success(com.transfer.flash.core.hubprotocol.rest.GroupJoinLinkToken("tok_Acme-1")).also { linkCalls += hubUrl }
+        }
+        val repo = RealFlashChatRepository(
+            localDeviceId = localDeviceId,
+            localDisplayName = "My Device",
+            messageDao = FakeMessageDao(),
+            conversationDao = FakeConversationDao(),
+            outboxDao = FakeOutboxDao(),
+            receiptDao = FakeReceiptDao(),
+            draftDao = FakeDraftDao(),
+            recentSearchDao = FakeRecentSearchDao(),
+            reactionDao = FakeReactionDao(),
+            groupMemberDao = FakeGroupMemberDao(),
+            enterpriseTrustStore = trust,
+            enterpriseDirectoryClient = fakeDir,
+            hubGroupRosters = FakeRosterView(roster(1L, setOf(localDeviceId, colleagueAlice))),
+            ioDispatcher = Dispatchers.Unconfined,
+            timeSource = MutableTimeSource(1_000L),
+        )
+        reposToClose.add(repo)
+        return repo.inviteFor(hubGroup) to linkCalls
+    }
+
+    @Test
+    fun M2_hubGroupInviteFromATenantPathIsWrappedAtTheMasterRoot() = runTest {
+        val (result, linkCalls) = hubGroupInviteFrom("https://m.example/o/acme")
+        val link = assertIs<FlashResult.Success<String>>(result).value
+        val expected = com.transfer.flash.core.common.protocol.InviteAppLink.wrap(
+            "m.example", com.transfer.flash.core.common.protocol.InviteAppLink.hubGroupInvite("tok_Acme-1")!!,
+        )
+        assertEquals(expected, link)
+        assertTrue(link.startsWith("https://m.example/invite/group#"), link)
+        assertEquals("flash://g/2/tok_Acme-1", com.transfer.flash.core.common.protocol.InviteAppLink.unwrap(link))
+        assertEquals(listOf("https://m.example/o/acme"), linkCalls, "the join link is created at the device's own hub, path included")
+    }
+
+    @Test
+    fun M2_hubGroupInviteKeepsANonDefaultPortAndStillWorksForARootHub() = runTest {
+        val (withPort, _) = hubGroupInviteFrom("https://m.example:8443/o/acme")
+        assertTrue(assertIs<FlashResult.Success<String>>(withPort).value.startsWith("https://m.example:8443/invite/group#"))
+        val (root, _) = hubGroupInviteFrom("https://hub.example")
+        assertTrue(assertIs<FlashResult.Success<String>>(root).value.startsWith("https://hub.example/invite/group#"))
     }
 
     @Test

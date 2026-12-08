@@ -1,6 +1,8 @@
 // The one fetch wrapper. Same origin only, CSRF header on every state-changing call, a timeout on every call, and one place that decides
 // what a 401, 403, 419, 429 or a lost network means. It never logs request or response bodies and never puts a secret in a URL.
 
+import { apiBase } from './tenant.js';
+
 export class ApiError extends Error {
   constructor({ status = 0, code = 'ERR_NETWORK', message = '', correlationId = '', retryAfter = null, kind = 'http' }) {
     super(message || code);
@@ -44,7 +46,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD']);
  * @param {(e: ApiError) => void} [o.onRateLimited]
  * @param {number} [o.timeoutMs]
  */
-export function createApi({ fetchImpl, base = '/admin/api/v1', getCsrf = () => '', refreshCsrf, onSessionExpired, onRateLimited, timeoutMs = 15000 } = {}) {
+export function createApi({ fetchImpl, base = apiBase(), getCsrf = () => '', refreshCsrf, onSessionExpired, onRateLimited, timeoutMs = 15000 } = {}) {
   const doFetch = (...args) => (fetchImpl || globalThis.fetch)(...args);
 
   async function once(method, path, opts) {

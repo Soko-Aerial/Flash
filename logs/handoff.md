@@ -1,5 +1,13 @@
 # Current Handoff
 
+> **2026-12-08 (latest) — Phase M2 built on `feature/master-server`: a hub can run under `/o/<slug>`, and the app understands hub paths. Host-verified, not device-verified.**
+> - New settings: `FLASH_PUBLIC_BASE_PATH` and `FLASH_CONSOLE_BASE_PATH` (`docs/deploy/HUB-SERVER-DEPLOYMENT.md`). A standalone hub keeps its old URLs and cookie.
+> - Gate: `:server:test` 820/0, console Node 102/0, client modules and app/desktop tests green, both compiles green. Report: MASTER-MULTITENANT-PLAN §6.3.
+> - ERROR-1138 (test race in `E2eDeviceNameContractTest`) fixed in the test.
+> - Test hub on Postgres: PGSQL-02 and PGSQL-04 PASS, PGSQL-01 PARTIAL, PGSQL-03 TODO. The rollback copies in the entry below stay until PGSQL-01 passes.
+> - Owed: MTEN-01..03 (device and a real proxy). Left for M3/M7: `HubStatus.hubHost` drops the path, `linkNeedsConfirmation` compares hosts only.
+> - Next: M2b (server modules, plan §6b), only when the owner says go.
+
 > **2026-12-07 (latest) — The test hub on `myserver` now runs the M1 build on PostgreSQL. No device has reconnected yet.**
 > - Backup: `~/flash-hub/deployments/pre-m1-20261207T203325Z/` holds the old `docker-compose.yml`, `up.sh`, `.env`, `app/`, and `data/` copied after the hub stopped. The `flash-hub.db` SHA-256 `9d5b5172…bd84` matches the live file.
 > - The old distribution is also at `~/flash-hub/app.pre-m1`.

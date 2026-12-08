@@ -925,6 +925,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-08 — Stream M Phase M2 built on `feature/master-server`: a hub can run under a base path (`/o/<slug>`), and the app understands hub paths. Host-verified, not device-verified.** New settings `FLASH_PUBLIC_BASE_PATH` / `FLASH_CONSOLE_BASE_PATH`; a prefixed console gets its own cookie (`__Secure-flash_admin_<slug>`, `Path=<consoleBase>/`); invite links stay at the master root. `:server:test` 820/0, console Node 102/0, client tests and both compiles green. Report: `docs/plans/MASTER-MULTITENANT-PLAN.md` §6.3; owed `MTEN-01..03`. Test hub on Postgres: PGSQL-02/04 PASS, PGSQL-01 PARTIAL, PGSQL-03 TODO. Next: M2b (server modules), when the owner says go.
+
 **2026-12-07 — Stream M Phase M1 built on `feature/master-server`: the hub server runs on PostgreSQL (ADR-394), host-verified, and running on the test hub since 2026-12-07.** `:server:test`: 800 tests, 0 failures, 0 skipped (6 min 56 s). The one-time move of `myserver` imported 141,966 rows in 9 s. The backup is in `~/flash-hub/deployments/pre-m1-20261207T203325Z`; see `logs/handoff.md`. No device has reconnected yet. Report: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5.9; owed: `PGSQL-01..04`.
 
 **2026-12-07 — Master roadmap planned (docs only, nothing built).** Start at `docs/plans/FLASH-MASTER-ROADMAP.md`. It orders three streams:
