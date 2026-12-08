@@ -51,6 +51,7 @@ tasks.named("test") {
 dependencies {
     // 0. The hub's own modules (M2b).
     implementation(project(":server:foundation"))
+    implementation(project(":server:identity"))
 
     // 1. Shared core logic from monorepo (headless, zero-UI)
     implementation(project(":core:common"))

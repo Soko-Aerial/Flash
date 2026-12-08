@@ -88,6 +88,7 @@ include(":desktop")
 include(":server")
 // M2b (ADR-400): the hub split into modules; `:server` itself is the runtime (MASTER-MULTITENANT-PLAN §6b.2).
 include(":server:foundation")
+include(":server:identity")
 
 // Test-harness consumers that reproduce a downstream compile classpath (Phase 2 Task 2.3).
 // NOT published — they have no maven-publish plugin. See docs/publishing/PHASE-02-dependency-scope.md.

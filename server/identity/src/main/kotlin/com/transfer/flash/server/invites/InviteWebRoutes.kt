@@ -9,7 +9,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 
-internal fun inviteWebRoutes(route: Route, signingFingerprints: List<String>) = with(route) {
+fun inviteWebRoutes(route: Route, signingFingerprints: List<String>) = with(route) {
     val assets = StaticAssets("invite-ui")
     for (path in listOf(InviteAppLink.GROUP_PATH, InviteAppLink.ENROLL_PATH)) {
         get(path) {

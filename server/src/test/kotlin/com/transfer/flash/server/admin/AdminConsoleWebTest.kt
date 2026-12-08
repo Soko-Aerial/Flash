@@ -15,7 +15,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.io.File
 import java.net.URLDecoder
+import java.nio.file.FileSystemAlreadyExistsException
+import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,15 +52,31 @@ class AdminConsoleWebTest {
 
     private fun build(): HubServices = HubServices.build(PostgresTestDatabase.withDatabase(devConfig())).also { built += it }
 
-    /** The classpath directory of a resource root, as files (the Gradle test runtime has resources as plain directories). */
-    private fun resourceRoot(name: String): File {
+    /**
+     * The classpath root of a resource directory. It is a plain directory when its module is this one, and a directory
+     * inside a jar when another server module ships it (M2b: `enroll-ui` is in `:server:identity`), so it is read through
+     * NIO paths, which cover both.
+     */
+    private fun resourceRoot(name: String): Path {
         val url = AdminConsoleWebTest::class.java.classLoader.getResource(name)
         assertNotNull(url, "$name is on the classpath")
-        return File(url.toURI())
+        val uri = url.toURI()
+        if (uri.scheme != "jar") return Paths.get(uri)
+        val jar = try {
+            FileSystems.newFileSystem(uri, emptyMap<String, Any>())
+        } catch (_: FileSystemAlreadyExistsException) {
+            FileSystems.getFileSystem(uri)
+        }
+        return jar.getPath("/$name")
     }
 
-    private fun filesUnder(root: File): List<String> =
-        root.walkTopDown().filter { it.isFile }.map { it.relativeTo(root).invariantSeparatorsPath }.sorted().toList()
+    private fun filesIn(root: Path): List<Path> = Files.walk(root).use { paths -> paths.filter { Files.isRegularFile(it) }.toList() }
+
+    private fun relative(base: Path, file: Path): String = base.relativize(file).toString().replace('\\', '/')
+
+    private fun extensionOf(file: Path): String = file.fileName.toString().substringAfterLast('.', "")
+
+    private fun filesUnder(root: Path): List<String> = filesIn(root).map { relative(root, it) }.sorted()
 
     private fun assertConsoleHeaders(response: HttpResponse, what: String) {
         for ((name, value) in AdminSecurityHeaders.ALL) {
@@ -253,10 +273,11 @@ class AdminConsoleWebTest {
         val offences = ArrayList<String>()
         var scanned = 0
         for (root in roots) {
-            for (file in root.walkTopDown().filter { it.isFile }) {
-                val rel = file.relativeTo(root.parentFile).invariantSeparatorsPath
-                if (file.extension !in setOf("js", "mjs", "html", "css", "svg", "json", "txt")) continue
-                val text = file.readText()
+            for (file in filesIn(root)) {
+                val rel = relative(root.parent, file)
+                val extension = extensionOf(file)
+                if (extension !in setOf("js", "mjs", "html", "css", "svg", "json", "txt")) continue
+                val text = Files.readString(file)
                 scanned++
                 for ((label, pattern) in forbidden) {
                     // The words of a comment that explain the rule are not code, but strings in comments are cheap to avoid: the sources do.
@@ -265,13 +286,13 @@ class AdminConsoleWebTest {
                 for (m in externalUrl.findAll(text)) {
                     if (m.value !in allowedUrls) offences += "$rel: external URL ${m.value}"
                 }
-                if (file.extension == "html") {
+                if (extension == "html") {
                     for (tag in Regex("<script\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(text)) {
                         if (!Regex("src=\"(ui|enroll-assets)/[^\"]+\"").containsMatchIn(tag.value)) offences += "$rel: script tag ${tag.value}"
                     }
                     for (m in Regex("\\s(on[a-z]+|style)\\s*=", RegexOption.IGNORE_CASE).findAll(text)) offences += "$rel: attribute ${m.value.trim()}"
                 }
-                if (file.extension == "css") {
+                if (extension == "css") {
                     for (m in Regex("url\\(\\s*['\"]?(?!data:|/admin/ui/|/enroll-assets/|#)([^)'\"]+)").findAll(text)) offences += "$rel: css url ${m.groupValues[1]}"
                     if (Regex("@import").containsMatchIn(text)) offences += "$rel: @import"
                 }
@@ -285,10 +306,11 @@ class AdminConsoleWebTest {
     fun theConsoleIsOnlyTextFilesAndStaysSmall() {
         val root = resourceRoot("admin-ui")
         var total = 0L
-        for (file in root.walkTopDown().filter { it.isFile }) {
-            assertTrue(file.extension in setOf("js", "css", "html", "svg"), "${file.name} is a type the handler serves")
-            assertTrue(file.length() < 400_000, "${file.name} is ${file.length()} bytes")
-            total += file.length()
+        for (file in filesIn(root)) {
+            val size = Files.size(file)
+            assertTrue(extensionOf(file) in setOf("js", "css", "html", "svg"), "${file.fileName} is a type the handler serves")
+            assertTrue(size < 400_000, "${file.fileName} is $size bytes")
+            total += size
         }
         assertTrue(total < 2_500_000, "the whole console is $total bytes")
     }
