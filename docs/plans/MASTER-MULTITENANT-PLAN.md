@@ -1811,5 +1811,113 @@ test server) is still owed, so ADR-400 stays "accepted in direction" until it pa
 foreground halves: A = `--tests` `e2e.*`, `relay.*` and `directory.*`; B = every other package plus the root test classes. The
 module test tasks run in both halves (they are dependencies of `:server:test`), and the runtime counts of A and B are added.
 
+### M3 explain-back (2026-12-08, branch `feature/master-server`, base `a5be863f`)
+
+**Goal.** One JVM, the master, that holds many organisations. The operator creates an organisation in a master console. The
+master then gives it its own Postgres database and role, its own root key (sealed under `master.kek`, never on disk), its own
+hub key, and a delegation it signs and renews itself. It runs that organisation as a `HubServices` runtime on two loopback
+ports and publishes it to the world as `/o/<slug>` through one front door, which proxies HTTP and the relay WebSocket. One
+broken or suspended organisation must not affect another. A standalone hub must behave exactly as today. Everything after
+this (list, join requests, SIMPLE console, app) assumes this phase.
+
+**Scope decisions, written before any code (each one also goes into the M3 report):**
+1. **Module cycle.** `:server:master` builds `HubServices`, which lives in the runtime, and the runtime's `Main` must dispatch
+   `serve-master`. That is a cycle §6b.2 does not allow. Fix: a new library module `:server:hub` holds the wiring
+   (`HubServices`, `core/FlashServerEngine`, `HubDatabase`, `HubDataKey`, `setupUrlFor`). `:server` stays the executable
+   (`Main`, `KeyTool`, `SqliteImport`) and depends on `hub` and `master`. `master` depends on `foundation`, `identity`, `admin`
+   (the `TenantAdminPort` adapter) and `hub`. The §6b.2 table and `ServerModuleGraphTest` are amended in the same commit, and
+   the runtime's tests move with their classes.
+2. **First admin (step `ADMIN`).** The email-based first admin with a 72 h link, `master_console_logins` and the welcome email
+   need the SIMPLE identity (§10.1a) and `:server:mail`, which are M6. In M3 the step uses the hub's existing first-run setup
+   token: the tenant does not print it (`printSetupTokenToConsole = false`). The master reads it from the tenant's data
+   directory (0600) and shows the operator the setup address `<public>/o/<slug>/console/#/setup` and the token once. M6
+   replaces this step.
+3. **Master console in M3:** login (password + TOTP, lockout), Organisations, Create (with Retry / Discard), Detail (Suspend /
+   Resume with reason, Restart, the listing switch, `max_devices`, delegation expiry, the Admins table read-only plus
+   **Unlock**), and Audit. Reset email, Change email, Remove authenticator and the Mail page need email or the SIMPLE identity
+   and arrive in M6. This is recorded in the backlog, not as placeholders: no button exists before it works.
+4. **`MasterHooks` in M3** has only what M3 implements and M4 calls next: `orgId`, `listingState`, `setListedByOrg`,
+   `setDescription`. The logo, mail and console-email methods are added with their callers in M6, so no method returns a
+   fake answer. `TenantAdminPort` in M3: `listAdmins`, `unlock`.
+5. **Master schema `master` v1** creates `master_orgs`, `master_org_secrets`, `master_admins`, `master_sessions`,
+   `master_console_logins`, `master_audit` and `master_meta`. `master_mail_outbox` and `master_org_logos` come as `master` v2
+   in M6 with the code that uses them. No empty tables are created now.
+
+**Files, and for each new class the most similar existing classes read:**
+- `foundation`: `master/MasterHooks.kt` (new; `RevocationService`, `AuditSink` and `DeviceDirectory` show the shape: an
+  interface in the lower module plus a no-op). Also `ServerConfig.requireHttpsInvites`, `masterOrgId` and
+  `printSetupTokenToConsole`, and the Netty thread sizes. `security/Totp.kt` and `security/PasswordHash.kt` are moved out of
+  `AdminAuthService` (RFC 6238 and PBKDF2, which are instance methods today) so the master reuses them. `AdminAuthService`
+  keeps its methods and delegates, with no behaviour change.
+- `identity`: `auth/DelegationIssuer.kt`, cut out of `KeyTool.issueDelegation` (also read `DelegationCert.issue` and
+  `HubKeyStore.devEmbeddedRootDelegation`). `KeyTool` calls it, and its behaviour and messages are unchanged.
+- `directory`: `lookupMissLimiters` becomes a `LookupMissLimiters` instance made in `HubServices.build`. Read
+  `DirectoryPrivacy.LookupMissLimiter` and `HubRateLimits` (an instance per hub, swept by housekeeping).
+- `admin`: `AuditLogger` exposes its chain hash (`computeHash`) as a public function so the master's audit reuses it and
+  does not copy it. `TenantAdminPort` adapter over `AdminAuthService` (`listAdmins` reads `admin_users` and
+  `admin_lockouts`; `unlock` clears the lockout row).
+- `master` (new module):
+  - `MasterKek`, like `SecretBox.loadOrCreate`, `HubDataKey` and `KeyFiles`. Exactly 32 bytes, owner-only check by
+    `SecureFiles`, and it is never created at serve time.
+  - `MasterStore` (DDL and queries), like `AdminAuthService` (migrations), `IdentityStore` and `FileStore` (transactions
+    through `Tx` and the write lock).
+  - `MasterAuth` (admins, sessions, CSRF, lockout), like `AdminAuthService`, `AdminWeb` (cookies) and `StepUpAuth`.
+  - `MasterAudit`, using `AuditLogger`'s hash.
+  - `OrgProvisioner`, like `KeyTool.initRoot`, `HubKeyStore` and the `Migrator` steps, with crash-safe steps.
+  - `DelegationRenewer` and `TenantRuntimeManager`, like `HubServices.start/stop/housekeeping`, `Main.serve` and the test
+    `E2eHub`.
+  - `MasterFrontDoor` and `TenantProxy` (HTTP and WebSocket), like `FlashServerEngine` routing and plugins, the M2 test proxy
+    in `BasePathTest.frontDoor`, and `ClientAddressResolver`.
+  - `MasterConsoleWeb` and `master-ui/`, like `AdminConsoleWeb`, `StaticAssets` and `admin-ui` (`shell.js`, `redesign.css`,
+    `strings/en.js`; CSP-safe DOM, no `innerHTML`).
+  - `MasterCommands` (`master-init`, `master-admin-add [--reset-totp]`, `serve-master`), like `Main.adminRecovery` and
+    `KeyTool.run`.
+
+**Five ways this goes wrong, and the guard for each:**
+1. **A secret leaks.** The DB password in `CREATE ROLE` (DDL cannot bind it, so it is quoted with the driver's literal escaping
+   and never logged or echoed in an exception), the root private key (in memory only, then sealed), `master.kek`, and the
+   setup token. Guard: a log-capture test over a whole provisioning run greps for the password, the token and the key bytes.
+2. **The proxy skips a gate.** An unstripped `/o/` prefix, `/admin` or management paths reached through the public port, a
+   forged `X-Forwarded-For` chain, or a hop-by-hop header passed on. Guard: one test per rule in §7.6, including
+   `/o/x/metrics` and `/o/x/health/detail` → 404, `/admin/...` on a tenant's public port → 404, and a client XFF that is
+   replaced.
+3. **Tenants share state or reach each other.** Ports, the miss limiter, the DB role's `CONNECT` on another tenant's database,
+   one tenant's failure taking down the front door. Guard: the two-runtime test (separate enrolment and relay), the
+   cross-database connect test (MTEN-09 on the host), and a tenant whose DB is gone answering 503 while the other works.
+4. **A crash mid-provisioning leaves an orphan** (a role with no row, a database with no secret, a delegation for a key that
+   was replaced). Guard: every step is idempotent and checks what exists (`pg_roles`, `pg_database`, files) before acting.
+   The test injects a failure after each step, then Retry reaches `active`, and Discard leaves nothing (no role, database,
+   directory or rows).
+5. **WebSocket proxy correctness and scale:** frame order, close codes both ways, a client that disappears, Netty threads ×
+   50 tenants, and `max_connections`. Guard: the §7.6 WebSocket tests (10 000 frames in order, close propagation, an upstream
+   crash, a client abort), small explicit thread groups per tenant, and the startup `max_connections` warning with the
+   formula. The 50-organisation load is M8.
+Also: PostgreSQL 16+ needs `GRANT role TO master WITH SET TRUE` before `CREATE DATABASE … OWNER`. The code picks the form from
+`server_version_num`. The test server and embedded tests run PostgreSQL 18, and the older-major branch is unit-tested on the
+SQL it builds.
+
+**Tests first:**
+- KEK sealing golden vector and AAD, nonce and tag tamper tests.
+- `DelegationIssuer`: KeyTool and the master produce identical to-be-signed bytes under an injected clock, and each signature
+  verifies with the root.
+- Slug, name, email and `max_devices` validation (0, 1, boundary and hostile).
+- Provisioning failure injection after every step, plus Retry and Discard.
+- Renewal with a fake clock: 31 days left → nothing; 29 days left → serial + 1; the serial never goes down; a failed write
+  keeps the old file.
+- Master login: TOTP mandatory, 5 failures → 15 min lock, CSRF, cookie flags.
+- Proxy rules, the WebSocket suite, suspend → 403 with the plan's sentence, and degraded → 503.
+- The exit test: two organisations on one master, each enrolling an `E2eDevice` through the front door and relaying a
+  message, neither seeing the other's directory, then one suspended while the other keeps working.
+
+**Order (one commit each, suite green at each):**
+- **M3-1** foundation and hub prerequisites (the `:server:hub` split, config fields, miss limiter, Totp/PasswordHash
+  extraction, `DelegationIssuer`, `MasterHooks`, `TenantAdminPort`, audit hash).
+- **M3-2** master store, KEK, audit, auth and the CLI commands.
+- **M3-3** provisioner and renewer.
+- **M3-4** runtime manager, front door and proxy.
+- **M3-5** master console UI and its Node tests.
+- **M3-6** the two-organisation exit test, docs, routes, security notes, backlog, ADR.
+- **M3-7** deploy the master on the test server next to the existing test hub (D-16), without touching the hub's stack.
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.
