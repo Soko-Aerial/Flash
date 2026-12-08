@@ -1,8 +1,12 @@
 package com.transfer.flash.server.admin
 
 import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.server.security.PasswordHash
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.security.SecureFiles
+import com.transfer.flash.server.security.Totp
+import com.transfer.flash.server.security.isStrictBase32
+import com.transfer.flash.server.security.toHex
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
 import com.transfer.flash.server.storage.ServerDatabase
@@ -17,10 +21,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.SecureRandom
-import javax.crypto.Mac
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
-import javax.crypto.spec.SecretKeySpec
 
 /** Sealing context of an administrator's TOTP seed. Public since M2b: the runtime's `HubDataKey` check opens one (ADR-400). */
 fun totpSecretContext(username: String): String = "admin_users.totp_secret:$username"
@@ -131,12 +131,12 @@ class AdminAuthService(
     private val allowUnbackedSessions: Boolean = false,
 ) {
     companion object {
-        const val PBKDF2_ITERATIONS: Int = 600_000
-        const val LEGACY_PBKDF2_ITERATIONS: Int = 100_000
-        const val SALT_LENGTH_BYTES: Int = 16
-        const val KEY_LENGTH_BITS: Int = 256
-        const val TOTP_STEP_SECONDS: Long = 30L
-        const val TOTP_DIGITS: Int = 6
+        const val PBKDF2_ITERATIONS: Int = PasswordHash.ITERATIONS
+        const val LEGACY_PBKDF2_ITERATIONS: Int = PasswordHash.LEGACY_ITERATIONS
+        const val SALT_LENGTH_BYTES: Int = PasswordHash.SALT_LENGTH_BYTES
+        const val KEY_LENGTH_BITS: Int = PasswordHash.KEY_LENGTH_BITS
+        const val TOTP_STEP_SECONDS: Long = Totp.STEP_SECONDS
+        const val TOTP_DIGITS: Int = Totp.DIGITS
         const val SESSION_TTL_MS: Long = 2 * 60 * 60 * 1000L // 2 hours
         const val SESSION_IDLE_MS: Long = 30 * 60 * 1000L
         const val MAX_SESSIONS_PER_ADMIN: Int = 5
@@ -148,7 +148,7 @@ class AdminAuthService(
 
         /** Prefix of the key id of a browser console key; a registry device id never starts with it (see [StepUpAuth]). */
         const val CONSOLE_KEY_PREFIX: String = "console-"
-        const val PASSWORD_SCHEME: String = "pbkdf2-sha256"
+        const val PASSWORD_SCHEME: String = PasswordHash.SCHEME
         private const val FAILURE_DECAY_MS: Long = 60 * 60 * 1000L
         private const val MAX_PENDING_SETUPS: Int = 16
         private const val SETUP_TTL_MS: Long = 30 * 60 * 1000L
@@ -761,56 +761,20 @@ class AdminAuthService(
 
     // ------------------------------------------------------------------------------------------------ password hashing
 
-    fun hashPassword(password: String, salt: ByteArray = generateSalt()): String =
-        hashPassword(password, salt, passwordIterations)
-
-    private fun hashPassword(password: String, salt: ByteArray, iterations: Int): String {
-        val hash = pbkdf2(password, salt, iterations)
-        return "$PASSWORD_SCHEME\$$iterations\$${salt.toHex()}\$${hash.toHex()}"
-    }
+    fun hashPassword(password: String, salt: ByteArray = PasswordHash.newSalt()): String =
+        PasswordHash.hash(password, salt, passwordIterations)
 
     /** Verifies [password] against the versioned form or the legacy `saltHex:hashHex` (100 000 iterations). */
-    fun verifyPassword(password: String, stored: String): Boolean {
-        return try {
-            if (stored.startsWith("$PASSWORD_SCHEME\$")) {
-                val parts = stored.split('$')
-                if (parts.size != 4) return false
-                val iterations = parts[1].toIntOrNull() ?: return false
-                if (iterations < 1 || iterations > 10_000_000) return false
-                MessageDigest.isEqual(parts[3].hexToBytes(), pbkdf2(password, parts[2].hexToBytes(), iterations))
-            } else {
-                val parts = stored.split(":")
-                if (parts.size != 2) return false
-                MessageDigest.isEqual(parts[1].hexToBytes(), pbkdf2(password, parts[0].hexToBytes(), LEGACY_PBKDF2_ITERATIONS))
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun verifyPassword(password: String, stored: String): Boolean = PasswordHash.verify(password, stored)
 
     /** True for a legacy hash or one made with fewer iterations than this service uses now. */
-    fun passwordNeedsUpgrade(stored: String): Boolean {
-        if (!stored.startsWith("$PASSWORD_SCHEME\$")) return true
-        val iterations = stored.split('$').getOrNull(1)?.toIntOrNull() ?: return true
-        return iterations < passwordIterations
-    }
-
-    private fun pbkdf2(password: String, salt: ByteArray, iterations: Int): ByteArray {
-        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH_BITS)
-        return try {
-            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        } finally {
-            spec.clearPassword()
-        }
-    }
-
-    private fun generateSalt(): ByteArray = ByteArray(SALT_LENGTH_BYTES).also(secureRandom::nextBytes)
+    fun passwordNeedsUpgrade(stored: String): Boolean = PasswordHash.needsUpgrade(stored, passwordIterations)
 
     // ------------------------------------------------------------------------------------------------ RFC 6238 TOTP
 
     /** A new TOTP secret; remembered as issued so the setup and admin creation can only use server-made secrets. */
     fun generateTotpSecret(): String {
-        val secret = encodeBase32(ByteArray(20).also(secureRandom::nextBytes))
+        val secret = Totp.newSecret(secureRandom)
         synchronized(issuedSecrets) {
             val now = clock()
             issuedSecrets.entries.removeIf { now - it.value > SETUP_TTL_MS }
@@ -825,44 +789,11 @@ class AdminAuthService(
         timeSeconds: Long = System.currentTimeMillis() / 1000L,
         stepSeconds: Long = TOTP_STEP_SECONDS,
         digits: Int = TOTP_DIGITS
-    ): String {
-        val keyBytes = decodeBase32(secretBase32)
-        val counter = timeSeconds / stepSeconds
-        val counterBytes = ByteArray(8)
-        var v = counter
-        for (i in 7 downTo 0) {
-            counterBytes[i] = (v and 0xff).toByte()
-            v = v ushr 8
-        }
-
-        val mac = Mac.getInstance("HmacSHA1")
-        mac.init(SecretKeySpec(keyBytes, "HmacSHA1"))
-        val hash = mac.doFinal(counterBytes)
-
-        val offset = hash[hash.size - 1].toInt() and 0x0f
-        val binary = ((hash[offset].toInt() and 0x7f) shl 24) or
-            ((hash[offset + 1].toInt() and 0xff) shl 16) or
-            ((hash[offset + 2].toInt() and 0xff) shl 8) or
-            (hash[offset + 3].toInt() and 0xff)
-
-        var modulo = 1
-        repeat(digits) { modulo *= 10 }
-        return (binary % modulo).toString().padStart(digits, '0')
-    }
+    ): String = Totp.code(secretBase32, timeSeconds, stepSeconds, digits)
 
     /** The 30 s step number whose code equals [code] within +-[window] steps of [timeSeconds], or null. */
-    fun matchTotpStep(secretBase32: String, code: String, timeSeconds: Long, window: Int = 1): Long? {
-        val sanitized = code.trim()
-        if (sanitized.length != TOTP_DIGITS || !sanitized.all { it.isDigit() }) return null
-        var found: Long? = null
-        for (offset in -window..window) {
-            val stepTime = timeSeconds + (offset * TOTP_STEP_SECONDS)
-            val expected = generateTotp(secretBase32, stepTime)
-            // No early exit: every window position is compared in constant time.
-            if (constantTimeEquals(sanitized.toByteArray(), expected.toByteArray())) found = stepTime / TOTP_STEP_SECONDS
-        }
-        return found
-    }
+    fun matchTotpStep(secretBase32: String, code: String, timeSeconds: Long, window: Int = 1): Long? =
+        Totp.matchStep(secretBase32, code, timeSeconds, window)
 
     fun validateTotp(
         secretBase32: String,
@@ -871,10 +802,8 @@ class AdminAuthService(
         window: Int = 1
     ): Boolean = matchTotpStep(secretBase32, code, timeSeconds, window) != null
 
-    fun getOtpAuthUri(username: String, secretBase32: String, issuer: String = "Flash"): String {
-        val label = java.net.URLEncoder.encode("$issuer:$username", Charsets.UTF_8).replace("+", "%20")
-        return "otpauth://totp/$label?secret=$secretBase32&issuer=${java.net.URLEncoder.encode(issuer, Charsets.UTF_8)}"
-    }
+    fun getOtpAuthUri(username: String, secretBase32: String, issuer: String = "Flash"): String =
+        Totp.otpAuthUri(username, secretBase32, issuer)
 
     // ------------------------------------------------------------------------------------------------ storage helpers
 
@@ -989,78 +918,6 @@ class AdminAuthService(
         setHeadDepartments(admin.username, departments, createdBy)
         return AdminCredentials(admin.username, null, secret, getOtpAuthUri(admin.username, secret), generateRecoveryCodes(admin.username))
     }
-}
-
-// --- Cryptographic & Encoding Utilities ---
-
-private const val BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-
-fun encodeBase32(data: ByteArray): String {
-    if (data.isEmpty()) return ""
-    val out = StringBuilder((data.size * 8 + 4) / 5)
-    var buffer = 0
-    var bitsLeft = 0
-    for (b in data) {
-        buffer = (buffer shl 8) or (b.toInt() and 0xff)
-        bitsLeft += 8
-        while (bitsLeft >= 5) {
-            bitsLeft -= 5
-            val index = (buffer shr bitsLeft) and 0x1f
-            out.append(BASE32_ALPHABET[index])
-        }
-    }
-    if (bitsLeft > 0) {
-        val index = (buffer shl (5 - bitsLeft)) and 0x1f
-        out.append(BASE32_ALPHABET[index])
-    }
-    return out.toString()
-}
-
-/** Strict RFC 4648 base32: only A-Z and 2-7 (padding and case tolerated by the caller), no skipped characters. */
-fun isStrictBase32(text: String): Boolean = text.isNotEmpty() && text.all { it in BASE32_ALPHABET }
-
-fun decodeBase32(base32: String): ByteArray {
-    val clean = base32.trim().uppercase().replace("=", "")
-    require(isStrictBase32(clean)) { "Invalid base32 text" }
-    val out = ArrayList<Byte>()
-    var buffer = 0
-    var bitsLeft = 0
-    for (char in clean) {
-        val index = BASE32_ALPHABET.indexOf(char)
-        buffer = (buffer shl 5) or index
-        bitsLeft += 5
-        if (bitsLeft >= 8) {
-            bitsLeft -= 8
-            out.add(((buffer shr bitsLeft) and 0xff).toByte())
-        }
-    }
-    return out.toByteArray()
-}
-
-fun ByteArray.toHex(): String {
-    val hexChars = "0123456789abcdef"
-    val result = StringBuilder(size * 2)
-    for (b in this) {
-        val i = b.toInt() and 0xff
-        result.append(hexChars[i shr 4])
-        result.append(hexChars[i and 0x0f])
-    }
-    return result.toString()
-}
-
-fun String.hexToBytes(): ByteArray {
-    val len = length
-    require(len % 2 == 0) { "Hex string must have an even length" }
-    val data = ByteArray(len / 2)
-    var i = 0
-    while (i < len) {
-        val high = Character.digit(this[i], 16)
-        val low = Character.digit(this[i + 1], 16)
-        require(high != -1 && low != -1) { "Invalid hex character in string" }
-        data[i / 2] = ((high shl 4) + low).toByte()
-        i += 2
-    }
-    return data
 }
 
 internal fun sha256(text: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))

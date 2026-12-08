@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.security.toHex
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.toBase64Spki

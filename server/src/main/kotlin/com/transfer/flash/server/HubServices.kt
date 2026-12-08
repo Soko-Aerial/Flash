@@ -1,5 +1,8 @@
 package com.transfer.flash.server
 
+import com.transfer.flash.server.admin.AdminTenantPort
+import com.transfer.flash.server.tenancy.MasterHooks
+import com.transfer.flash.server.tenancy.TenantAdminPort
 import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.HubRoles
 import com.transfer.flash.core.hubprotocol.certs.GroupRosterStatement
@@ -127,8 +130,13 @@ class HubServices private constructor(
     val deviceNames: DeviceNameService,
     private val scheduler: ScheduledExecutorService,
     private val delegationFile: File,
+    /** The master that runs this hub, or [MasterHooks.None] for a standalone hub (M3, MASTER-MULTITENANT-PLAN §7.8). */
+    val masterHooks: MasterHooks,
 ) {
     private val log = LoggerFactory.getLogger(HubServices::class.java)
+
+    /** This hub's administrators as its master sees them (§7.8). A standalone hub has it too, but nobody calls it. */
+    val tenantAdmins: TenantAdminPort by lazy { AdminTenantPort(admins, audit) }
 
     /** True while no valid delegation is in force at startup: nothing can enrol or authenticate. */
     val awaitingDelegation: Boolean get() = enrollment == null
@@ -210,6 +218,8 @@ class HubServices private constructor(
             scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
                 Thread(r, "flash-hub-housekeeping").apply { isDaemon = true }
             },
+            /** The master that runs this hub (M3 §7.6); standalone callers leave the default. */
+            masterHooks: MasterHooks = MasterHooks.None,
         ): HubServices {
             val dataDir = File(config.dataDir)
             Files.createDirectories(dataDir.toPath())
@@ -284,12 +294,14 @@ class HubServices private constructor(
             val pool = RelayConnectionPool()
             val metrics = RelayMetrics()
             val addresses = ClientAddressResolver(TrustedProxies(config.trustedProxies))
+            // One per hub (M3 §7.6): hubs that share a JVM under a master never share lookup limits.
+            val lookupMissLimiters = com.transfer.flash.server.directory.LookupMissLimiters()
             val directory = OrganizationDirectory.open(db, pool, clock)
             val announcements = AnnouncementStore.open(db, clock)
             var routerRef: RelayFrameRouter? = null
             val audit = AuditLogger(db, AuditSigner(delegate.pair.private, delegate.publicKey), clock)
             val admins = AdminAuthService(
-                printSetupTokenToConsole = true,
+                printSetupTokenToConsole = config.printSetupTokenToConsole,
                 setupUrl = setupUrlFor(config),
                 db = db,
                 clock = clock,
@@ -372,7 +384,7 @@ class HubServices private constructor(
                     store = identities,
                     delegations = delegations,
                     revocations = revocationService,
-                    requireHttpsInvites = !config.allowInsecure,
+                    requireHttpsInvites = config.requireHttpsInvites,
                     certValidityMs = config.deviceCertValidityDays * DAY_MS,
                     renewEarlyWindowMs = config.renewEarlyDays?.let { it * DAY_MS },
                     renewGraceMs = config.renewGraceDays?.let { it * DAY_MS },
@@ -492,6 +504,7 @@ class HubServices private constructor(
                         groupJoinLinks = joinLinks,
                         contactPolicy = directory.contactPolicy,
                         isNameLocked = identities::isNameLocked,
+                        lookupMissLimiters = lookupMissLimiters,
                     )
                     sealingKeyRoutes(
                         identities = identities,
@@ -548,7 +561,7 @@ class HubServices private constructor(
 
             return HubServices(
                 config, engine, db, delegations, identities, directory, announcements, fileStore, admins, audit, revocations, enrollment,
-                challengeAuth, bearerTokens, limits, tls, deviceNames, scheduler, delegationFile,
+                challengeAuth, bearerTokens, limits, tls, deviceNames, scheduler, delegationFile, masterHooks,
             )
         }
 

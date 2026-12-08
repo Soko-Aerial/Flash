@@ -192,6 +192,11 @@ public class FlashServerEngine(
         factory = Netty,
         configure = {
             connectors.addAll(TlsSupport.connectors(config, tls))
+            config.nettyThreads?.let { threads ->
+                connectionGroupSize = threads.connectionGroup
+                workerGroupSize = threads.workerGroup
+                callGroupSize = threads.callGroup
+            }
         },
         module = {
             configureApplication(this)

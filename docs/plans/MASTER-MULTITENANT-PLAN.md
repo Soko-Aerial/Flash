@@ -1822,11 +1822,14 @@ this (list, join requests, SIMPLE console, app) assumes this phase.
 
 **Scope decisions, written before any code (each one also goes into the M3 report):**
 1. **Module cycle.** `:server:master` builds `HubServices`, which lives in the runtime, and the runtime's `Main` must dispatch
-   `serve-master`. That is a cycle §6b.2 does not allow. Fix: a new library module `:server:hub` holds the wiring
-   (`HubServices`, `core/FlashServerEngine`, `HubDatabase`, `HubDataKey`, `setupUrlFor`). `:server` stays the executable
-   (`Main`, `KeyTool`, `SqliteImport`) and depends on `hub` and `master`. `master` depends on `foundation`, `identity`, `admin`
-   (the `TenantAdminPort` adapter) and `hub`. The §6b.2 table and `ServerModuleGraphTest` are amended in the same commit, and
-   the runtime's tests move with their classes.
+   `serve-master`. That is a cycle §6b.2 does not allow. Fix (revised before any code; the first idea was to move
+   `HubServices` into a new `:server:hub` library, which would have moved about 300 runtime tests and widened four
+   `internal` helpers): **dependency inversion**. `:server:master` declares a narrow `TenantRuntimeFactory`, which builds a
+   `TenantRuntime` (start, stop, probe, its `TenantAdminPort`) from a `ServerConfig`, a `ServerDatabase` and `MasterHooks`.
+   The runtime implements it over `HubServices.build` and hands it to the master when `serve-master` runs. So `master`
+   depends on `foundation` and `identity` only, and the runtime depends on `master`. The §6b.2 table and
+   `ServerModuleGraphTest` are amended in the same commit. The master's own tests use a fake factory. The exit test (real
+   hubs, real `E2eDevice`s) lives in the runtime's tests next to `E2eHarness`.
 2. **First admin (step `ADMIN`).** The email-based first admin with a 72 h link, `master_console_logins` and the welcome email
    need the SIMPLE identity (§10.1a) and `:server:mail`, which are M6. In M3 the step uses the hub's existing first-run setup
    token: the tenant does not print it (`printSetupTokenToConsole = false`). The master reads it from the tenant's data
@@ -1853,8 +1856,9 @@ this (list, join requests, SIMPLE console, app) assumes this phase.
   `HubKeyStore.devEmbeddedRootDelegation`). `KeyTool` calls it, and its behaviour and messages are unchanged.
 - `directory`: `lookupMissLimiters` becomes a `LookupMissLimiters` instance made in `HubServices.build`. Read
   `DirectoryPrivacy.LookupMissLimiter` and `HubRateLimits` (an instance per hub, swept by housekeeping).
-- `admin`: `AuditLogger` exposes its chain hash (`computeHash`) as a public function so the master's audit reuses it and
-  does not copy it. `TenantAdminPort` adapter over `AdminAuthService` (`listAdmins` reads `admin_users` and
+- `foundation`: the chain hash of `AuditLogger` (`computeHash`) moves to `security/AuditChain.kt` so the master's audit reuses
+  it and does not copy it, and `TenantAdminPort` (interface) sits next to `MasterHooks`.
+- `admin`: the `TenantAdminPort` implementation over `AdminAuthService` (`listAdmins` reads `admin_users` and
   `admin_lockouts`; `unlock` clears the lockout row).
 - `master` (new module):
   - `MasterKek`, like `SecretBox.loadOrCreate`, `HubDataKey` and `KeyFiles`. Exactly 32 bytes, owner-only check by
@@ -1872,6 +1876,7 @@ this (list, join requests, SIMPLE console, app) assumes this phase.
     `strings/en.js`; CSP-safe DOM, no `innerHTML`).
   - `MasterCommands` (`master-init`, `master-admin-add [--reset-totp]`, `serve-master`), like `Main.adminRecovery` and
     `KeyTool.run`.
+  - `TenantRuntimeFactory` and `TenantRuntime` (interfaces), with the runtime's `HubTenantRuntimeFactory`.
 
 **Five ways this goes wrong, and the guard for each:**
 1. **A secret leaks.** The DB password in `CREATE ROLE` (DDL cannot bind it, so it is quoted with the driver's literal escaping
@@ -1910,8 +1915,8 @@ SQL it builds.
   message, neither seeing the other's directory, then one suspended while the other keeps working.
 
 **Order (one commit each, suite green at each):**
-- **M3-1** foundation and hub prerequisites (the `:server:hub` split, config fields, miss limiter, Totp/PasswordHash
-  extraction, `DelegationIssuer`, `MasterHooks`, `TenantAdminPort`, audit hash).
+- **M3-1** foundation and hub prerequisites (config fields, miss limiter, Totp/PasswordHash/AuditChain extraction,
+  `DelegationIssuer`, `MasterHooks`, `TenantAdminPort`).
 - **M3-2** master store, KEK, audit, auth and the CLI commands.
 - **M3-3** provisioner and renewer.
 - **M3-4** runtime manager, front door and proxy.

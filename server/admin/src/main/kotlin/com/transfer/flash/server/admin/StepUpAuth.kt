@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.security.toHex
 import com.transfer.flash.core.hubprotocol.certs.DeviceCert
 import com.transfer.flash.core.hubprotocol.certs.EcdsaVerifier
 import com.transfer.flash.core.hubprotocol.certs.HubStepUp

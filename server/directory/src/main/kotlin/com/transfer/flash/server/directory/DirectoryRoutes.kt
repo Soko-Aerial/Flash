@@ -64,6 +64,7 @@ import io.ktor.server.routing.route
  * Error text is a fixed sentence per status: a stranger probing ids can not tell a hidden group from a missing one.
  *
  * @param isOnline whether a device currently holds a relay connection (feeds `online` / `onlineCount`).
+ * @param lookupMissLimiters this hub's per-device lookup limits; one instance per hub ([LookupMissLimiters]).
  */
 fun Route.directoryRoutes(
     directory: OrganizationDirectory,
@@ -77,6 +78,7 @@ fun Route.directoryRoutes(
     groupJoinLinks: HubGroupJoinLinks? = null,
     contactPolicy: ContactPolicy = directory.contactPolicy,
     isNameLocked: (String) -> Boolean = { false },
+    lookupMissLimiters: LookupMissLimiters = LookupMissLimiters(),
 ) {
     route(HubContract.PATH_API) {
         route("/directory") {
@@ -219,7 +221,7 @@ fun Route.directoryRoutes(
                     call.respondNotFound()
                     return@get
                 }
-                val missLimiter = lookupMissLimiterFor(principal.deviceId)
+                val missLimiter = lookupMissLimiters.forDevice(principal.deviceId)
                 val member = directory.getDepartmentMember(target)
                 val policyAllows = member == null || contactPolicy.mayContact(actor.deviceId, target)
                 val visibleMember = if (member != null && policyAllows &&
@@ -628,15 +630,34 @@ private fun hideFromStrangers(directory: OrganizationDirectory, groupId: String,
     if (group == null || !directory.canSee(group, actor)) throw DirectoryNotFoundException("group")
 }
 
-/** One miss limiter per device for the single lookup (A2 §3.3.2: 60/min total, 10/min misses). */
-private val lookupMissLimiters = java.util.concurrent.ConcurrentHashMap<String, DirectoryPrivacy.LookupMissLimiter>()
-private fun lookupMissLimiterFor(deviceId: String): DirectoryPrivacy.LookupMissLimiter {
-    // SEC-D16-02: one entry per device that ever looked someone up; bounded so the map can not grow without limit.
-    if (lookupMissLimiters.size >= MAX_LOOKUP_LIMITERS) lookupMissLimiters.clear()
-    return lookupMissLimiters.computeIfAbsent(deviceId) { DirectoryPrivacy.LookupMissLimiter() }
-}
+/**
+ * One miss limiter per device for the single lookup (A2 §3.3.2: 60/min total, 10/min misses). One instance per hub (M3,
+ * MASTER-MULTITENANT-PLAN §7.6): a master runs many hubs in one JVM, and one hub's devices must not use up or reset
+ * another hub's limits. The runtime builds it in `HubServices.build`.
+ */
+class LookupMissLimiters(
+    private val maxEntries: Int = MAX_LOOKUP_LIMITERS,
+    private val newLimiter: () -> DirectoryPrivacy.LookupMissLimiter = { DirectoryPrivacy.LookupMissLimiter() },
+) {
+    private val limiters = java.util.concurrent.ConcurrentHashMap<String, DirectoryPrivacy.LookupMissLimiter>()
 
-private const val MAX_LOOKUP_LIMITERS = 20_000
+    init {
+        require(maxEntries >= 1) { "maxEntries must be at least 1" }
+    }
+
+    /** Devices with a limiter now (tests and diagnostics). */
+    val size: Int get() = limiters.size
+
+    fun forDevice(deviceId: String): DirectoryPrivacy.LookupMissLimiter {
+        // SEC-D16-02: one entry per device that ever looked someone up; bounded so the map can not grow without limit.
+        if (limiters.size >= maxEntries) limiters.clear()
+        return limiters.computeIfAbsent(deviceId) { newLimiter() }
+    }
+
+    companion object {
+        const val MAX_LOOKUP_LIMITERS: Int = 20_000
+    }
+}
 
 private fun DepartmentMember.toPersonDto(actor: DirectoryActor, directory: OrganizationDirectory, isOnline: (String) -> Boolean): PersonDto {
     val dept = directory.getDepartment(departmentId)

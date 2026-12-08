@@ -1,10 +1,10 @@
 package com.transfer.flash.server
 
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
-import com.transfer.flash.core.hubprotocol.certs.HubScopes
 import com.transfer.flash.core.hubprotocol.certs.RevocationList
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.security.crypto.FlashCrypto
+import com.transfer.flash.server.auth.DelegationIssuer
 import com.transfer.flash.server.auth.DelegationManager
 import com.transfer.flash.server.security.KeyFileException
 import com.transfer.flash.server.auth.KeyFiles
@@ -105,11 +105,14 @@ class KeyTool(
         serial: Long? = null,
         outFile: Path = Paths.get("delegation.cert"),
     ): IssueResult {
-        require(scopes.isNotEmpty()) { "--scopes must name at least one scope" }
-        val unknown = scopes - ALLOWED_SCOPES
-        if (unknown.isNotEmpty()) throw KeyToolException("Unknown scope(s) ${unknown.sorted()}; allowed: ${ALLOWED_SCOPES.sorted()}")
-        if (maxDevices !in 1..MAX_DEVICES) throw KeyToolException("--max-devices must be between 1 and $MAX_DEVICES")
-        if (validDays !in 1..MAX_VALID_DAYS) throw KeyToolException("--valid-days must be between 1 and $MAX_VALID_DAYS")
+        when (val problem = DelegationIssuer.check(scopes, maxDevices, validDays)) {
+            null -> Unit
+            DelegationIssuer.Problem.NoScopes -> throw IllegalArgumentException("--scopes must name at least one scope")
+            is DelegationIssuer.Problem.UnknownScopes ->
+                throw KeyToolException("Unknown scope(s) ${problem.scopes.sorted()}; allowed: ${ALLOWED_SCOPES.sorted()}")
+            DelegationIssuer.Problem.MaxDevicesOutOfRange -> throw KeyToolException("--max-devices must be between 1 and $MAX_DEVICES")
+            else -> throw KeyToolException("--valid-days must be between 1 and $MAX_VALID_DAYS")
+        }
         val delegate = resolveServerKey(serverPub)
 
         val root = loadRoot(rootKeyFile)
@@ -131,16 +134,15 @@ class KeyTool(
         val next = serial ?: (last + 1)
         if (next <= last) throw KeyToolException("Serial $next is not higher than the last issued serial $last.")
 
-        val now = clock()
-        val cert = DelegationCert.issue(
+        val cert = DelegationIssuer.issue(
             rootPrivateKey = root.private,
-            rootPublicKey = rootPub,
-            delegatePublicKey = delegate,
+            rootPublicSpki = rootPub,
+            delegatePublicSpki = delegate,
             scopes = scopes,
-            validFrom = now - 60_000,
-            validTo = now + validDays * DelegationManager.DAY_MS,
             maxDevices = maxDevices,
+            validDays = validDays,
             serial = next,
+            nowMs = clock(),
         )
         // Record the serial BEFORE the certificate leaves this machine: a crash in between wastes a number, never reuses one.
         try {
@@ -316,9 +318,9 @@ class KeyTool(
         const val ROOT_PRIV = "root-identity.pk8"
         const val ROOT_PUB = "root-identity.pub"
         const val SERIAL_FILE = "delegation-serial.txt"
-        const val MAX_DEVICES = 100_000
-        const val MAX_VALID_DAYS = 366L
-        val ALLOWED_SCOPES: Set<String> = setOf(HubScopes.ENROL_MEMBER, HubScopes.ENROL_DEPT_ADMIN, HubScopes.ENROL_ADMIN, HubScopes.REVOKE_MEMBER)
+        const val MAX_DEVICES = DelegationIssuer.MAX_DEVICES
+        const val MAX_VALID_DAYS = DelegationIssuer.MAX_VALID_DAYS
+        val ALLOWED_SCOPES: Set<String> = DelegationIssuer.ALLOWED_SCOPES
 
         /** Parses the `keytool` argument vector (after the word `keytool`). Returns the process exit code. */
         fun run(args: List<String>, tool: KeyTool, err: PrintStream = System.err): Int {

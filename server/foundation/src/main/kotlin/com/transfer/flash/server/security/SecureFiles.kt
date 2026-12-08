@@ -124,7 +124,7 @@ object SecureFiles {
 
     /**
      * Writes [bytes] to [path] atomically: a sibling temp file is created owner-only BEFORE any content is written,
-     * flushed, then moved over [path]. A reader never sees a half-written key, and the content is never world-readable.
+     * forced to disk, then moved over [path]. A reader never sees a half-written key, and the content is never world-readable.
      */
     fun writeOwnerOnly(path: Path, bytes: ByteArray) {
         val dir = path.toAbsolutePath().parent ?: throw IOException("no parent directory for $path")
@@ -132,9 +132,11 @@ object SecureFiles {
         val tmp = Files.createTempFile(dir, path.fileName.toString(), ".tmp")
         try {
             restrictToOwner(tmp)
-            Files.newOutputStream(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { out ->
-                out.write(bytes)
-                out.flush()
+            java.nio.channels.FileChannel.open(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { channel ->
+                val buffer = java.nio.ByteBuffer.wrap(bytes)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                // On disk before the rename (M3 §7.5): after a crash the file is the old one or the whole new one.
+                channel.force(true)
             }
             try {
                 Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

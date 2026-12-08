@@ -1,0 +1,32 @@
+package com.transfer.flash.server.tenancy
+
+/**
+ * What the master may do to an organisation's console administrators (MASTER-MULTITENANT-PLAN §7.8). It is the reverse of
+ * [MasterHooks]: master → hub, in process. `:server:admin` implements it over the hub's own admin store, and the master
+ * reaches each organisation's instance through its tenant runtime.
+ *
+ * M3 can list the administrators and unlock one. Creating the first admin by email, setup and reset links, changing an
+ * email and removing an authenticator need the SIMPLE console identity (§10.1a) and arrive in M6 (§15, M3 explain-back
+ * decision 3). Until then administrators are named by their console username.
+ */
+interface TenantAdminPort {
+    /** Every console administrator of the organisation, oldest first. */
+    suspend fun listAdmins(): List<AdminSummary>
+
+    /** Clears the sign-in lockout of [username]. Returns false when no such administrator exists. */
+    suspend fun unlock(username: String): Boolean
+}
+
+/**
+ * One administrator as the master console shows it. Every FULL console administrator has an authenticator (TOTP is
+ * mandatory there), so [totpEnabled] is always true until M6's SIMPLE profile.
+ */
+data class AdminSummary(
+    val username: String,
+    val displayName: String,
+    val role: String,
+    val totpEnabled: Boolean,
+    val disabled: Boolean,
+    val locked: Boolean,
+    val createdAtMs: Long,
+)

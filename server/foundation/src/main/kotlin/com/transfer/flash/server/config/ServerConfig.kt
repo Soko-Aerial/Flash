@@ -101,7 +101,27 @@ public data class ServerConfig(
      * redirects.
      */
     val consoleBasePath: String = DEFAULT_CONSOLE_BASE_PATH,
+    /**
+     * Refuse `http://` invite links. The default is the opposite of [allowInsecure], which is the standalone behaviour
+     * unchanged. A master's tenant runs plain HTTP on loopback behind the front door's TLS, so it sets `allowInsecure` and
+     * still requires HTTPS invites (MASTER-MULTITENANT-PLAN §7.6).
+     */
+    val requireHttpsInvites: Boolean = !allowInsecure,
+    /** Announce first-run setup on stdout. A master's tenant sets false: its setup goes through the master (§7.6). */
+    val printSetupTokenToConsole: Boolean = true,
+    /** The master's id of this organisation when the hub runs as a master's tenant; null for a standalone hub (M3). */
+    val masterOrgId: Long? = null,
+    /** Netty event loop sizes; null keeps Ktor's defaults (standalone). A master gives each tenant small fixed sizes (§7.6). */
+    val nettyThreads: NettyThreads? = null,
 ) {
+    /** Netty event loop group sizes of one hub ([ServerConfig.nettyThreads]). */
+    data class NettyThreads(val connectionGroup: Int, val workerGroup: Int, val callGroup: Int) {
+        init {
+            require(connectionGroup in 1..64 && workerGroup in 1..64 && callGroup in 1..64) {
+                "Netty thread group sizes must be between 1 and 64, were $connectionGroup/$workerGroup/$callGroup"
+            }
+        }
+    }
 
     /** True when the console is published somewhere other than `/admin`, so that its cookie and browser storage need tenant-specific names. */
     val consolePrefixed: Boolean get() = consoleBasePath != DEFAULT_CONSOLE_BASE_PATH

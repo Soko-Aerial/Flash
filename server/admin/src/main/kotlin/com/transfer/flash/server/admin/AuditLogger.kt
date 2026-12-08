@@ -1,6 +1,7 @@
 package com.transfer.flash.server.admin
 
 import com.transfer.flash.server.http.AuditSink
+import com.transfer.flash.server.security.AuditChain
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
 import com.transfer.flash.server.storage.ServerDatabase
@@ -11,7 +12,6 @@ import com.transfer.flash.server.storage.queryOne
 import com.transfer.flash.server.storage.scalarLong
 import com.transfer.flash.server.storage.update
 import java.security.KeyFactory
-import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
@@ -87,7 +87,7 @@ class AuditLogger(
 ) : AuditSink {
 
     companion object {
-        const val GENESIS_HASH: String = "0000000000000000000000000000000000000000000000000000000000000000"
+        const val GENESIS_HASH: String = AuditChain.GENESIS_HASH
         const val DEFAULT_ANCHOR_EVERY: Int = 100
         const val DEFAULT_UNAUTH_BUDGET: Int = 20 // REV-15: about 29k rows a day from anonymous callers at most (was 60 a minute = 86k)
         const val MAX_DETAILS_CHARS: Int = 2000
@@ -116,7 +116,7 @@ class AuditLogger(
         )
 
         /** Hash form of records written by this build. Version 1 is the original `a|b|c` text form, still verified for old rows. */
-        const val CHAIN_VERSION: Int = 2
+        const val CHAIN_VERSION: Int = AuditChain.VERSION
 
         private val CSV_DANGEROUS = setOf('=', '+', '-', '@', '\t', '\r')
 
@@ -347,26 +347,8 @@ class AuditLogger(
     private fun clean(text: String, max: Int): String =
         text.map { if (it.code < 0x20 || it.code == 0x7F) ' ' else it }.joinToString("").take(max)
 
-    private fun computeHash(version: Int, prevHash: String, timestampMs: Long, actor: String, action: String, details: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        if (version <= 1) {
-            digest.update("$prevHash|$timestampMs|$actor|$action|$details".toByteArray(Charsets.UTF_8))
-        } else {
-            // Version 2: a tag, then every field as a 4-byte big-endian length and its UTF-8 bytes. No separator to forge.
-            fun field(text: String) {
-                val bytes = text.toByteArray(Charsets.UTF_8)
-                digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
-                digest.update(bytes)
-            }
-            field("flash-audit-chain-v2")
-            field(prevHash)
-            field(timestampMs.toString())
-            field(actor)
-            field(action)
-            field(details)
-        }
-        return digest.digest().toHex()
-    }
+    private fun computeHash(version: Int, prevHash: String, timestampMs: Long, actor: String, action: String, details: String): String =
+        AuditChain.hash(version, prevHash, timestampMs, actor, action, details)
 
     private fun signedBytes(index: Long, hash: String): ByteArray = "flash-audit-v1|$index|$hash".toByteArray(Charsets.UTF_8)
 
