@@ -1,6 +1,11 @@
 package com.transfer.flash.server
 
+import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.master.MasterAudit
+import com.transfer.flash.server.master.MasterConfig
+import com.transfer.flash.server.master.MasterServer
+import com.transfer.flash.server.master.TenantDatabases
+import com.transfer.flash.server.tenant.HubTenantRuntimeFactory
 import com.transfer.flash.server.master.MasterAuth
 import com.transfer.flash.server.master.MasterCommands
 import com.transfer.flash.server.master.MasterKek
@@ -89,6 +94,34 @@ internal fun masterAdminAdd(
             }
             if (done) 0 else 1
         }
+    } catch (e: MasterSetupException) {
+        System.err.println("FLASH MASTER: ${e.message}")
+        1
+    }
+}
+
+/**
+ * `server serve-master` (MASTER-MULTITENANT-PLAN §7.1, §7.2): the master and every active organisation's hub in this JVM.
+ * The master's own settings are the `FLASH_MASTER_*` variables ([MasterConfig]); the trusted proxies, App Link fingerprints
+ * and STUN/TURN keep the hub's names and apply to every organisation. Exit 1 when it refuses to start.
+ */
+internal fun serveMaster(args: Array<String>, env: Map<String, String> = System.getenv()): Int {
+    val master = try {
+        val config = MasterConfig.fromEnvironment(env)
+        val kek = MasterKek.load(config.dataDir)
+        val shared = ServerConfig.fromEnvironment(args)
+        val db = openMasterDatabase(env, MasterServer.MASTER_POOL)
+        val password = readDbPassword(env["FLASH_DB_PASSWORD_FILE"], env)
+        val databases = TenantDatabases(config.dbAdminUrl ?: db.jdbcUrl, env.getValue("FLASH_DB_USER"), password, config.tenantDbHost)
+        MasterServer(config, db, kek, databases, HubTenantRuntimeFactory(shared), shared.trustedProxies, shared.inviteSigningFingerprints)
+    } catch (e: MasterSetupException) {
+        System.err.println("FLASH MASTER: ${e.message}")
+        return 1
+    }
+    Runtime.getRuntime().addShutdownHook(Thread({ master.stop(); master.db.close() }, "flash-master-shutdown"))
+    return try {
+        master.start(wait = true)
+        0
     } catch (e: MasterSetupException) {
         System.err.println("FLASH MASTER: ${e.message}")
         1

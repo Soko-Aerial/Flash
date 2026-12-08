@@ -54,5 +54,6 @@ fun statusFor(code: String): HttpStatusCode = when (code) {
     HubErrorCodes.ERR_RATE_LIMIT, HubErrorCodes.ERR_QUOTA_EXCEEDED -> HttpStatusCode.TooManyRequests
     HubErrorCodes.ERR_TOO_LARGE -> HttpStatusCode.PayloadTooLarge
     HubErrorCodes.ERR_INTERNAL -> HttpStatusCode.InternalServerError
+    HubErrorCodes.ERR_UNAVAILABLE -> HttpStatusCode.ServiceUnavailable
     else -> HttpStatusCode.BadRequest
 }

@@ -124,6 +124,7 @@ class TenantDatabasesTest {
             TenantDatabases.tenantUrl("jdbc:postgresql://db:5432/flash_master?currentSchema=x&sslmode=require&user=m&password=p", "flash_org_7"),
         )
         assertEquals("jdbc:postgresql://db/flash_org_7", TenantDatabases.tenantUrl("jdbc:postgresql://db/flash_master", "flash_org_7"))
+        assertEquals("jdbc:postgresql://replica:5433/flash_org_7", TenantDatabases.tenantUrl("jdbc:postgresql://db/flash_master", "flash_org_7", "replica:5433"))
         assertFailsWith<IllegalArgumentException> { TenantDatabases.tenantUrl("jdbc:sqlite:x.db", "flash_org_7") }
     }
 }

@@ -26,7 +26,7 @@ class DelegationRenewerTest {
     private val delegations = OrgDelegations(store, audit, kek) { now }
     private val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, root, "https://flash.example", clock = { now })
     private val renewer = DelegationRenewer(store, audit, delegations) { now }
-    private val operations = OrgOperations(store, delegations, runtimes) { now }
+    private val operations = OrgOperations(store, audit, delegations, runtimes) { now }
     private val day = DelegationManager.DAY_MS
 
     @AfterTest

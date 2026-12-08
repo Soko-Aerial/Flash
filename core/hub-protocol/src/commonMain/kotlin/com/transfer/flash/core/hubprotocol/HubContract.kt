@@ -316,6 +316,12 @@ public object HubErrorCodes {
 
     public const val ERR_INTERNAL: String = "ERR_INTERNAL"
 
+    /**
+     * A master's organisation is temporarily unreachable: its hub is not running (503) or did not answer the front door
+     * (502). Retry later (MASTER-MULTITENANT-PLAN §7.6).
+     */
+    public const val ERR_UNAVAILABLE: String = "ERR_UNAVAILABLE"
+
     /** Codes after which a client must NOT reconnect on its own. */
     public val TERMINAL: Set<String> = setOf(ERR_REVOKED, ERR_UNSUPPORTED_VERSION)
 }

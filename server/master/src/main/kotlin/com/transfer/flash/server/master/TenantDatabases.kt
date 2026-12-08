@@ -20,9 +20,11 @@ class TenantDatabases(
     private val masterUrl: String,
     private val user: String,
     private val password: String,
+    /** The host (and port) tenants connect to, when it is not the master's (`FLASH_TENANT_DB_HOST`). */
+    private val tenantHost: String? = null,
 ) {
     /** The JDBC URL of [dbName] on the master's server, with the master's connection options (no `currentSchema`). */
-    fun url(dbName: String): String = tenantUrl(masterUrl, checkName(dbName))
+    fun url(dbName: String): String = tenantUrl(masterUrl, checkName(dbName), tenantHost)
 
     /** The master role's privileges, checked at `serve-master` start. Null when it may create roles and databases. */
     fun missingPrivileges(): String? = connect { c ->
@@ -127,10 +129,10 @@ class TenantDatabases(
         private val DROPPED_OPTIONS = listOf("currentSchema", "user", "password")
 
         /** [masterUrl] with its database replaced by [dbName] and its `currentSchema`, `user` and `password` options removed. */
-        internal fun tenantUrl(masterUrl: String, dbName: String): String {
+        internal fun tenantUrl(masterUrl: String, dbName: String, host: String? = null): String {
             require(masterUrl.startsWith("jdbc:postgresql://")) { "not a jdbc:postgresql:// URL" }
             val rest = masterUrl.removePrefix("jdbc:postgresql://")
-            val hostPort = rest.substringBefore('/')
+            val hostPort = host ?: rest.substringBefore('/')
             val query = rest.substringAfter('?', "").split('&')
                 .filter { option -> option.isNotEmpty() && DROPPED_OPTIONS.none { option.startsWith("$it=", ignoreCase = true) } }
             return "jdbc:postgresql://$hostPort/$dbName" + if (query.isEmpty()) "" else "?" + query.joinToString("&")
