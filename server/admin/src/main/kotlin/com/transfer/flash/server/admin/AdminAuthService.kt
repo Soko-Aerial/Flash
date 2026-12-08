@@ -22,7 +22,8 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-internal fun totpSecretContext(username: String): String = "admin_users.totp_secret:$username"
+/** Sealing context of an administrator's TOTP seed. Public since M2b: the runtime's `HubDataKey` check opens one (ADR-400). */
+fun totpSecretContext(username: String): String = "admin_users.totp_secret:$username"
 
 data class AdminUser(
     val username: String,

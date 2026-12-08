@@ -1027,7 +1027,8 @@ internal fun fileLimits(d: AdminApiDeps): com.transfer.flash.server.files.FileLi
 internal const val SETTING_ALLOW_PERSONAL_HUB_LINK: String = "allowPersonalHubLink"
 internal const val SETTING_GROUP_E2EE_MODE: String = "groupE2eeMode"
 
-internal fun effectiveAllowPersonalHubLink(
+/** The console setting if an administrator set one, else the config value. Public since M2b: the runtime wires it (ADR-400). */
+fun effectiveAllowPersonalHubLink(
     admins: AdminAuthService,
     config: com.transfer.flash.server.config.ServerConfig,
 ): Boolean = when (admins.getSetting(SETTING_ALLOW_PERSONAL_HUB_LINK)) {
@@ -1036,7 +1037,8 @@ internal fun effectiveAllowPersonalHubLink(
     else -> config.allowPersonalHubLink
 }
 
-internal fun effectiveGroupE2eeMode(
+/** The console setting if an administrator set one, else the config value. Public since M2b: the runtime wires it (ADR-400). */
+fun effectiveGroupE2eeMode(
     admins: AdminAuthService,
     config: com.transfer.flash.server.config.ServerConfig,
 ): String = admins.getSetting(SETTING_GROUP_E2EE_MODE)

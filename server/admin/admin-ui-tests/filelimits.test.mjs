@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { FILE_LIMITS, MB, limitFor, toDisplay, parseInput, parseForm, combinationWarnings, changedKeys, topUsage } from '../src/main/resources/admin-ui/js/filelimits.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const kotlin = readFileSync(resolve(here, '../src/main/kotlin/com/transfer/flash/server/files/FileSettings.kt'), 'utf8');
-const contract = readFileSync(resolve(here, '../../core/hub-protocol/src/commonMain/kotlin/com/transfer/flash/core/hubprotocol/HubContract.kt'), 'utf8');
+const kotlin = readFileSync(resolve(here, '../../files/src/main/kotlin/com/transfer/flash/server/files/FileSettings.kt'), 'utf8');
+const contract = readFileSync(resolve(here, '../../../core/hub-protocol/src/commonMain/kotlin/com/transfer/flash/core/hubprotocol/HubContract.kt'), 'utf8');
 
 /** A Kotlin `const val NAME: Type = <expr>` evaluated for the three shapes the sources use (plain, `N * 1024 ...`, `X.toLong()`). */
 function constant(src, name) {
