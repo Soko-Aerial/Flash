@@ -2249,5 +2249,117 @@ M5-3 and M5-4 are one commit: they were verified as one tree, and the protocol a
 **Owed:** OJR-01 and OJR-08 are PARTIAL (live through the tunnel; the rest needs a tenant administrator, MTEN-06, and the
 app, M7). OJR-02..07 are host-tested only. OJR-09 needs the app (M7).
 
+### M6 explain-back (2026-12-09, branch `feature/master-server`, after M5 `725bd9be`)
+
+**Goal.** A hub that a master runs gets the SIMPLE console the owner asked for (D-5, D-13). Its administrators sign in with
+an email and a password, and authenticator codes are optional. A lost password is fixed by an email link. A lost
+authenticator is fixed by the master operator. Step-up, the approver phone, recovery codes and the key screens are gone,
+and the routes enforce it, not only the menu. The organisation's first admin gets a setup link by email. Administrators
+can add other admins, and can change their own email and password. The console gains Home, Join requests (the M5 API),
+one-click Invite and a logo. The master sends all mail, through Angus Mail and a sealed outbox. A self-hosted FULL hub
+does not change in any way.
+
+**Scope decisions, written before any code:**
+1. **The profile.** `ServerConfig.consoleProfile` (`FULL` | `SIMPLE`, env `FLASH_CONSOLE_PROFILE`, default `FULL`). A
+   standalone configuration that asks for `SIMPLE` is refused when it is parsed ("SIMPLE needs a master"), and
+   `HubTenantRuntimeFactory.configFor` always sets `SIMPLE`. Every branch is on this one value, at the route or the
+   service, never only in the page.
+2. **Routes in both profiles.** As with the M4 listing routes, the new SIMPLE routes are registered on every hub. On a
+   FULL hub they answer 404, so `docs/protocol-routes.txt` stays the single table. The FULL-only routes in §10.1a answer
+   404 in SIMPLE: step-up, approvals, recovery, delegation, revocation install and serial, console keys, signer and
+   approver, the token setup, and `/admins/{u}/password|totp-reset|disable|enable`. `POST` and `GET /admins` exist in both
+   profiles with a different body per profile. A FULL body sent to a SIMPLE hub is refused, and so is a SIMPLE body sent
+   to a FULL hub. `stepUpOk` returns true in SIMPLE.
+3. **Admin schema `admin` v2.** v2 adds the §10.1a DDL and two more things:
+   - `last_login_at BIGINT`: §10.4 and §7.7 show "last login", and nothing records it today.
+   - `admin_setup_links`, created with the §10.2 columns plus `username`. A link acts on the immutable username, and
+     its email is used only to cancel older links.
+
+   `AdminUser.totpSecret` becomes nullable; a FULL hub refuses to start if a row has none. SIMPLE passwords are 12–128
+   characters; FULL keeps its 10.
+4. **Links live in the hash, under one shell.** A link has the form `<public>/o/<slug>/console/#/setup/<token>`, or
+   `#/reset/<token>` or `#/confirm-email/<token>`. The `/console` entry page redirects to
+   `<public>/o/<slug>/console/#/login?email=<…>`. This keeps the token, and the address, out of every access log and
+   Referer. That is what §10.2 wants from the fragment, without adding three shell paths with different asset depths
+   (§6.1a). This deviates from the paths written in §10.2 and §10.3.
+5. **The master ↔ tenant calls are keyed by the immutable username**, and by email only where the email is the input:
+   - `createFirstAdmin(email)`;
+   - `createLink(username, RESET)`;
+   - `changeEmail(username, newEmail)`;
+   - `removeTotp(username)`;
+   - `unlock(username)`.
+
+   The master reads usernames from `listAdmins`, so a concurrent email change cannot redirect an action. `AdminSummary`
+   gains `email` and `lastLoginMs`. `MasterHooks` gains the §7.8 methods `queueMail`, `mailEnabled`,
+   `reserveConsoleEmail`, `releaseConsoleEmail`, `setLogo`, `removeLogo` and `logo`; `None` refuses each of them.
+6. **`:server:mail`** depends on `foundation` only, and uses Angus Mail **2.0.5** (Maven Central, 2025-09-23; the newest
+   stable release, 2.1.0 is a milestone). It holds:
+   - `MailConfig` (env, with the password file permission-checked);
+   - `MailTemplates` (resources `mail/<id>.txt|.html`, HTML-escaped parameters);
+   - `MailOutbox` with its own migration component `mail` v1 creating `master_mail_outbox`, so `mail` never depends on
+     `master`. Only `master_org_logos` is `master` v2. This deviates from M3's "both as `master` v2";
+   - a `MailTransport` seam with one real implementation over Angus. STARTTLS is required, the server identity is always
+     checked, and the timeouts are 10 s and 20 s;
+   - the worker (every 10 s, at most 5 sends a second, retries after 1/5/15/60/240 minutes, a 5xx fails at once, the
+     parameters are wiped after sending, 30-day purge) and the `mail.send` probe.
+
+   With no `FLASH_SMTP_HOST`, mail is off. Every flow that would email then shows `mail_unavailable` and the link,
+   except a self-service email change, which needs the inbox and is refused.
+7. **First admin.** The master's create form gains the first admin's email. Step `ADMIN` does the following, in order:
+   - reserves the email in `master_console_logins`;
+   - calls `createFirstAdmin`;
+   - queues `admin_welcome`;
+   - shows the link once (`m_org_created`).
+
+   An active organisation that has no admin yet (both test organisations) gets the same action on its detail page.
+   The M3 setup-code view is removed with the token flow in SIMPLE.
+8. **Logos** are processed in `:server:admin` (`LogoImage`, the §10.7 order, two decodes at once, a 1 MiB cap applied
+   while reading the multipart part). They are stored through `MasterHooks.setLogo` into `master_org_logos`. The listing
+   entry's `logoSha256` is filled in and signed. `GET /api/v1/orgs/{slug}/logo` goes on the front door. `HubInfo` gains
+   `logoSha256` and `GET /api/v1/hub/logo` (bearer), both in master mode only.
+9. **New strings** that §10.5 and §10.5a lack are added to those tables in the same commit, never invented in code:
+   - the create form's email field;
+   - the "add the first admin" action;
+   - the Mail page labels;
+   - the nav labels;
+   - the account and authenticator labels.
+
+**Seven ways this goes wrong, and the guard for each:**
+1. **SIMPLE leaks into FULL** (a FULL hub loses step-up). Guard: every row of §10.1 and every `StepUpActions` route is
+   tested in both profiles, mutation-checked both ways. The FULL tests that exist today run unmodified.
+2. **A removed FULL route stays reachable in SIMPLE.** Guard: one test calls every FULL-only route on a SIMPLE hub and
+   expects 404.
+3. **Forgot password reveals which addresses have accounts.** Guard: one code path does the same hashing for a known and
+   an unknown address, and a test checks that both give the same status and body. The limits still answer 202.
+4. **A reset link takes over an account.** Guard: one use only, 60 minutes, a constant-time hash comparison, TOTP
+   untouched, every session ended, and `password_changed` sent. Each of these is a test.
+5. **Mail loses or leaks a link.** Guard: the parameters are sealed (a context per `mail_uuid`) and wiped after sending.
+   A log-capture test greps for the token. Retry and fail behaviour runs against a fake transport, and STARTTLS against a
+   real Angus session to a test SMTP socket: one test sends, one refuses a server that offers no STARTTLS, one refuses a
+   certificate for the wrong name.
+6. **A logo is a decompression bomb or carries location data.** Guard: the dimensions are read before decoding (a
+   20000×20000 PNG is refused), the 1 MiB cap is applied while reading, at most two decodes run at once, and the image is
+   redrawn onto a fresh ARGB image. A JPEG with EXIF GPS is tested.
+7. **The master's email index drifts from the tenants.** Guard: reserve, then commit, then release in a `finally`. The
+   reconcile job runs at start and hourly, and its test kills the flow between the two steps.
+
+**Steps:**
+- **M6-1:** profile and `admin` v2. The SIMPLE identity, email login, optional TOTP, removal of the FULL-only routes, and
+  the two-profile tests.
+- **M6-2:** `:server:mail` (Angus, templates, outbox, worker, probe), with the `queueMail` and `mailEnabled` hooks.
+- **M6-3:**
+  - the links and their public routes (`forgot`, `reset`, `email/confirm`, `setup/complete-link`);
+  - the admins and account routes;
+  - the console-email hooks and `TenantAdminPort`;
+  - step `ADMIN`;
+  - the master admin actions and the Mail API;
+  - the reconcile job;
+  - the `/console` entry page.
+- **M6-4:** logos, end to end on the server.
+- **M6-5:** the SIMPLE console pages and the master console additions, with Node tests per profile and screenshots at
+  1440, 768 and 390 px.
+- **M6-6:** docs (protocol, routes, security, ADR-399 version, probes, `CONS`/`MAIL`/`LOGO` rows), the M6 report, and
+  the test-server deployment.
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.
