@@ -2116,5 +2116,43 @@ description in the tenant console; a standalone hub never shows that row (D-12).
 - **M4-3** tenant console: hook methods, admin routes, Settings card, Node tests.
 - **M4-4** docs (protocol "Master organisation list v1", security, MDIR-01..04), M4 report, redeploy on the test server.
 
+### M4 report (2026-12-09, branch `feature/master-server`, `5add48cd`..M4-4)
+
+**Result.** The master publishes a signed organisation list on its front door. An organisation is listed only while it is
+active, has its root key, the operator allows it and the organisation lists itself. Every other slug answers exactly like
+an unknown one. Each entry is signed with the master's listing key at response time over `flash-org-listing-v1`, whose
+golden vectors are pinned against an independent Python encoder and an openssl signature. An organisation administrator
+turns the organisation's own switch on and writes its description in the tenant console's Settings, through the hub's
+`MasterHooks`. A standalone hub has none of it. Deployed to the test server (build `f95abf3d`), where a live entry fetched
+through the tunnel verified under `master-listing.pub`.
+
+| Step | Commit | What | Tests |
+|---|---|---|---|
+| M4-1 | `5add48cd` | wire `OrgListingEntryDto` / `OrgListingPageDto` with canonical bytes, limits and verify; `KeysetCursor` and `OrgDescription` in foundation | golden vectors, every field mutated; people cursor bytes unchanged |
+| M4-2 | `d2b96224` | `ListingKey`, `OrgListing` (escaped search, keyset paging, signing), `GET /api/v1/orgs[/{slug}]` with 60/min per address, `# [front-door]` routes | master 120/0, runtime master e2e 5/0 |
+| M4-3 | `f95abf3d` | `MasterHooks.setDescription`, tenant admin routes, Settings card, ERROR-1140 fix, exit-test check of each console's card | half A 804/0, half B 201/0 + admin 168/0, master 123/0, master e2e 2/0, Node 110/0 |
+| M4-4 | (this commit) | docs, MDIR results, test-server redeploy | `smoke.py` 0 failures; live both-switch check |
+
+**Mutations** (each run, caught, restored):
+- M4-1: the description dropped from the signed bytes.
+- M4-2: the organisation's own switch dropped from the query; LIKE escaping removed; the slug tie-break removed.
+- M4-3: the switch read through `.el` again; the disabled switch sent; the hooks wiring from `HubServices` to the admin API
+  removed (the exit test's console read answers 404).
+
+**Deviations from the explain-back.**
+1. The canonical bytes and `verify` live on `OrgListingEntryDto` itself in `rest/MasterDtos.kt`, not in a separate
+   `certs/OrgListingEntry`. One type carries the fields, so a field cannot be added to the JSON and forgotten in the
+   signature.
+2. The front door has two list routes, not three. The logo route waits for M6 (decision 1).
+3. The tenant's three admin routes are registered on every hub and answer 404 when standalone, so
+   `docs/protocol-routes.txt` lists them. The console hides the card on that 404 (D-12).
+4. ERROR-1140 was found next to the new card: the console's Group policy switch never rendered and its Save threw. It is
+   fixed here and guarded by a Node test that scans every view.
+5. On the test server the organisation's own switch was set in the database for one check, because no tenant
+   administrator exists there yet (MTEN-06). This is recorded in the deployment record, and the switch was put back.
+
+**Owed:** MDIR-01 and MDIR-04 are PARTIAL (the app side is M7). MDIR-05 (the console card in a real browser, and the Group
+policy fix) and MDIR-02/03 (the app, M7).
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

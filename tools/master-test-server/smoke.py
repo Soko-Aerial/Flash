@@ -5,7 +5,7 @@ Signs in to the master console on loopback as <admin> (password and authenticato
 admin_add.py), creates each named organisation that does not exist yet, then checks through the PUBLIC tunnel URL:
 each organisation's hub answers at /o/<slug>; the console and the management paths answer 404 there; a suspended
 organisation answers 403 with the plan's sentence and comes back after Resume. M4: the organisation list answers through
-the tunnel, every entry it returns verifies under ./data/master-listing.pub (openssl) and points at its own /o/<slug>, an
+the tunnel, every entry it returns verifies under the master's data/master-listing.pub (openssl) and points at its own /o/<slug>, an
 organisation shows up only while both switches are on, and a bad parameter answers 400. The operator's switch is put
 back as it was. Prints PASS/FAIL lines, never a secret.
 A new organisation's setup address and code go owner-only to secrets/org-<slug>.setup.
@@ -63,7 +63,9 @@ def verifies(e, pub_b64):
         return r.returncode == 0
 
 def check_listing(auth, orgs, slug):
-    pub = open(os.path.join(HERE, "data", "master-listing.pub")).read().strip()
+    # Public material, but the file is owner-only for the container's account: read it the way the master does.
+    pub = subprocess.run(["docker", "compose", "exec", "-T", "master", "cat", "/data/master-listing.pub"],
+                         cwd=HERE, capture_output=True, text=True, check=True).stdout.strip()
     status, body, _ = call("GET", PUBLIC + "/api/v1/orgs?limit=50")
     check("organisation list answers through the tunnel", status == 200, "%s %s" % (status, body))
     entries = json.loads(body)["entries"] if status == 200 else []

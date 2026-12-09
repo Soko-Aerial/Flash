@@ -1,5 +1,43 @@
 # Progress Log
 
+## 2026-12-09 — Phase M4: the signed organisation list, built and on the test server
+
+### Worked on
+MASTER-MULTITENANT-PLAN §8 (M4), steps M4-1..M4-4, after the M4 explain-back (`64fdfab2`).
+
+### Changed
+- `core/hub-protocol`: `OrgListingEntryDto` (canonical bytes `flash-org-listing-v1`, field limits, verify) and
+  `OrgListingPageDto`.
+- `foundation`: `KeysetCursor` (the people list now delegates to it, bytes unchanged) and `OrgDescription`.
+- `master`:
+  - `ListingKey` refuses a missing, damaged or world-readable key;
+  - `OrgListing` (escaped search, keyset paging, signing at response time);
+  - `GET /api/v1/orgs` and `/api/v1/orgs/{slug}` on the front door, 60 a minute per address;
+  - `OrgHooks.setDescription`.
+- `admin`: `GET/PUT /admin/api/v1/org/listing` and `PUT /admin/api/v1/org/description`, and the Settings "Organisation
+  list" card, hidden on a standalone hub.
+- ERROR-1140 fixed: the Group policy switch never rendered and its Save threw (`f68e29bc`).
+- `smoke.py` checks the list and verifies its signatures with openssl.
+- Docs: protocol "Master organisation list v1" plus the tenant routes, security threat rows, `docs/master-routes.txt`
+  `# [front-door]`, MDIR-05, M4 report.
+
+### Why
+D-6: people find their organisation in the app and ask to join (M5) without an invite. The signature lets the app trust an
+entry whatever path delivered it.
+
+### Verification
+- Halves A 804/0 and B 201/0, admin 168/0, master 123/0, master e2e 2/0, Node 110/0.
+- Six mutations caught (listed in the M4 report).
+- Test server (`myserver`, build `f95abf3d`): `smoke.py` 0 failures. All four switch combinations were checked live; the
+  organisation's own switch was set in the database for that one check and put back. A live entry verified with openssl.
+  Backups: `deployments/flash_master-before-m4-20261209T025225Z.dump` and `app.prev`.
+
+### Remaining
+MDIR-01/04 PARTIAL, MDIR-05 (browser), MDIR-02/03 (app, M7). MTEN-06/08/16 still owed from M3.
+
+### Next AI
+M5 (join requests, plan §9). Its explain-back is the next commit; then M5-1..M5-5.
+
 ## 2026-12-09 — M3-7: the master deployed to the test server beside the test hub (D-16)
 
 ### Worked on

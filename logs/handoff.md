@@ -1,5 +1,19 @@
 # Current Handoff
 
+> **2026-12-09 (latest) — Phase M4 built and deployed to the test master: the signed organisation list.**
+> - Commits `5add48cd`, `d2b96224`, `f95abf3d` and the M4-4 docs commit on `feature/master-server`.
+> - The front door answers `GET /api/v1/orgs` and `/api/v1/orgs/{slug}`. Each entry is signed by `master-listing.pk8`. An
+>   organisation is listed only when both switches are on and it is active.
+> - The tenant console's Settings has an "Organisation list" card (switch 2 and the description), hidden on a standalone hub.
+> - ERROR-1140 (the Group policy switch was invisible and its Save threw) is fixed.
+> - `myserver` `~/flash-master` runs `f95abf3d`. `smoke.py` 0 failures, and a live entry verified with openssl. Backups:
+>   `deployments/flash_master-before-m4-20261209T025225Z.dump` and `app.prev`. Rollback: `rm -rf app && mv app.prev app`,
+>   then recreate `master`.
+> - Both test organisations are unlisted, with both switches off.
+> - Owed: MDIR-05 (console card in a browser), MDIR-01/04 app halves, MTEN-06/08/16.
+> - Next: M5, join requests (plan §9). The explain-back is drafted; one plan inconsistency is resolved there (unlisted → POST
+>   404 only).
+
 > **2026-12-09 (latest) — M3-7: the master runs on the test server `myserver` beside the test hub (`~/flash-master`, compose project `flash-master`).**
 > - Build `89f1f1ac` plus the ERROR-1139 fix in this commit. The tenant hubs bind `127.0.0.1:20002..20005`.
 > - Ports: front door `127.0.0.1:28443`, console `127.0.0.1:28444`, PostgreSQL `127.0.0.1:25432`.

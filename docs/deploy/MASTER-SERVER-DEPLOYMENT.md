@@ -90,6 +90,26 @@ REVOKE CONNECT, TEMPORARY ON DATABASE flash_master FROM PUBLIC;
 - Recreating the master brought both organisations back. The test hub stayed `healthy` throughout.
 - Memory after start: master 151 MiB, PostgreSQL 92 MiB.
 
+## Test deployment record (M4, 2026-12-09)
+
+- Build `f95abf3d` (the signed organisation list and the tenant console's listing card). No schema change in the master
+  or tenant databases.
+- Before: the state of every stack is in `~/flash-master/deployments/preflight-m4-20261209T025225Z.txt`.
+  `pg_dump -Fc flash_master` is in `deployments/flash_master-before-m4-20261209T025225Z.dump`, and the previous build is
+  in `app.prev`. Tarball SHA-256 `1ada9773…df9e`, the same on the PC and on the server.
+- Upgrade as above, `master` only. Healthy within seconds; both organisations `running`. No ERROR-1139 warning: the
+  `REVOKE` on `flash_master` that was applied by hand in M3-7 is in place.
+- `smoke.py operator alpha-test beta-test` (with the M4 checks): 0 failures. The organisation list answers through the
+  tunnel. Each bad parameter answers 400. A `%` query is literal. `beta-test` answers 404 with the operator's switch on
+  and with it off, while its own switch is off. The operator's switch was put back off.
+- **Both switches on, checked live:** no tenant administrator exists on the test server yet (MTEN-06). For this one check,
+  `beta-test`'s own switch was set directly with `UPDATE master_orgs SET listed_by_org = 1`, test-only and outside the
+  tenant console and its audit. With the operator's switch on, `GET /api/v1/orgs/beta-test` answered 200 through the tunnel,
+  and its signature verified with `openssl` under `master-listing.pub`. With the operator's switch off it answered 404.
+  The column was set back to 0 at once, and both organisations are unlisted again.
+- Rollback for this step: `rm -rf app && mv app.prev app`, recreate `master`. The dump is only needed if a later step
+  changes the master schema.
+
 ## Upgrading the master
 
 ```text
