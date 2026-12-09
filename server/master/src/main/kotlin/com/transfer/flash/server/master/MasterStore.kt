@@ -117,6 +117,11 @@ class MasterStore(val db: ServerDatabase, private val clock: () -> Long = System
         conn.update("UPDATE master_orgs SET listing_allowed_by_master = ?, updated_at_ms = ? WHERE org_id = ?", if (allowed) 1L else 0L, clock(), orgId)
     }
 
+    /** [text] must already be cleaned by `OrgDescription`. */
+    fun setDescription(conn: Connection, orgId: Long, text: String) {
+        conn.update("UPDATE master_orgs SET description = ?, updated_at_ms = ? WHERE org_id = ?", text, clock(), orgId)
+    }
+
     fun setListedByOrg(conn: Connection, orgId: Long, listed: Boolean) {
         conn.update("UPDATE master_orgs SET listed_by_org = ?, updated_at_ms = ? WHERE org_id = ?", if (listed) 1L else 0L, clock(), orgId)
     }

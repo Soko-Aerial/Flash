@@ -1,7 +1,13 @@
-# The REST surface of the master console (MASTER-MULTITENANT-PLAN §7, ADR-401), one "METHOD /path" per line, generated from
-# the console by server/master/src/test/.../MasterConsoleWebTest.kt. The front door is not listed: it forwards /o/<slug>/...
-# to the organisations' hubs (docs/protocol-routes.txt). Describe every route in docs/protocol.md.
-# To update: run :server:master:test --tests *MasterConsoleWebTest, then copy server/master/build/master-route-table.txt below this header.
+# The REST surface of the master's two listeners (MASTER-MULTITENANT-PLAN §7, §8; ADR-401), one "METHOD /path" per line,
+# each under its "# [name]" line. Tests compare each section with the routes that listener answers:
+#   [console]     the master console on its loopback port: MasterConsoleWebTest
+#   [front-door]  the public listener: FrontDoorTest. Any method on /o/{slug} and /o/{slug}/... (not listed: a catch-all,
+#                 not a route) is forwarded to that organisation's hub, whose own routes
+#                 are in docs/protocol-routes.txt.
+# To update a section: run :server:master:test, then copy server/master/build/master-routes-<name>.txt under its line.
+# Describe every route in docs/protocol.md.
+
+# [console]
 DELETE /master/api/v1/session
 GET /
 GET /master
@@ -21,3 +27,14 @@ POST /master/api/v1/orgs/{id}/suspend
 POST /master/api/v1/session
 PUT /master/api/v1/orgs/{id}/listing
 PUT /master/api/v1/orgs/{id}/max-devices
+
+# [front-door]
+GET /.well-known/assetlinks.json
+GET /api/v1/orgs
+GET /api/v1/orgs/{slug}
+GET /health
+GET /invite/assets/invite.css
+GET /invite/assets/invite.js
+GET /invite/enroll
+GET /invite/group
+GET /o/{slug}/flash-relay

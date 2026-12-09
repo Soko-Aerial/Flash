@@ -1745,6 +1745,57 @@ contract and relay wire v2 unchanged. Built in M3 and host-tested; not deployed.
   - `GET /audit?limit&offset` (50 by default, at most 200), with the hash chain's state.
   - Every write needs the session cookie, `X-CSRF-Token` and a same-origin request; a refused one answers `403 ERR_CSRF`.
 
+## Master organisation list v1 (M4, MASTER-MULTITENANT-PLAN §8, 2026-12-09)
+
+The master's front door answers two public routes; a standalone hub has neither. Both share one budget of 60 requests a
+minute per client address (`429` with `Retry-After` and the usual error body).
+
+| Route | Answer |
+|---|---|
+| `GET /api/v1/orgs?q=&cursor=&limit=` | `OrgListingPageDto { entries, nextCursor }` |
+| `GET /api/v1/orgs/{slug}` | one `OrgListingEntryDto`, or `404` |
+
+**What is listed.** An organisation is listed only when all of these hold (D-6):
+- it is `active`;
+- it has its root key;
+- the operator allows it (`listing_allowed_by_master`);
+- the organisation itself lists it (`listed_by_org`).
+
+Every other organisation, including a suspended one and one still being set up, answers exactly like an unknown slug:
+`404 ERR_NOT_FOUND "Not found."`. The list skips it.
+
+**Query parameters.**
+- `q`: 0..64 characters after trimming, no control characters. It matches `display_name`, `slug` or `description`, ignoring
+  case. The match is a literal substring: `%`, `_` and `\` are not wildcards.
+- `limit`: 1..50, default 20.
+- `cursor`: the previous page's `nextCursor`. `nextCursor` is null on the last page.
+- Any bad parameter answers `400 ERR_BAD_REQUEST "The <name> parameter is not valid."`.
+
+**Order and cursor.** The order is `lower(display_name), slug`. The cursor is the opaque keyset cursor the people list uses:
+Base64url of `v1|<length>:<key>|<slug>`.
+
+**Entry** (`core/hub-protocol` `rest/MasterDtos.kt`). The fields are:
+- `slug` and `name`;
+- `description`: one line, 0..280 code points;
+- `hubUrl`: `<master public url>/o/<slug>`, `https` only;
+- `rootFingerprint`: 64 upper-case hex, the organisation hub's `serverId`;
+- `logoSha256`: 64 lower-case hex, or absent;
+- `issuedAtMs` and `signature`.
+
+The JSON leaves out a null `logoSha256`; read a missing field as null. Until M6 adds logos, no entry has one.
+
+**Signature.** `signature` is Base64 DER ECDSA P-256 / SHA-256, made with the master's listing key (`master-listing.pk8`) at
+response time, so `issuedAtMs` is the moment of the answer. The signed bytes are `AuthCanonicalWriter("flash-org-listing-v1")`,
+then these fields in order:
+1. `slug`, `name`, `description`, `hubUrl`, `rootFingerprint`;
+2. `bool(logoSha256 != null)`;
+3. `logoSha256`, only when present;
+4. `issuedAtMs` as a long.
+
+Every field is a 4-byte big-endian length, then its bytes. A client checks the field limits (`invalidField()`) before
+verifying, and trusts an entry only under the listing key built into it (§11.1, M7). The golden vectors are in
+`OrgListingEntryTest` and `OrgListingSignatureJvmTest`.
+
 ## Hub group rosters on the LAN (Plan B Phase B4, ADR-135 section 10)
 
 **Signed roster statement** (`GroupRosterStatement`, domain tag `flash-hub-roster-v1`): fields `groupId`, `groupName`, `departmentId`,

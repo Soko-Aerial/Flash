@@ -9,6 +9,7 @@ import com.transfer.flash.server.master.TenantDatabases
 import com.transfer.flash.server.tenant.HubTenantRuntimeFactory
 import com.transfer.flash.server.master.MasterAuth
 import com.transfer.flash.server.master.MasterCommands
+import com.transfer.flash.server.master.ListingKey
 import com.transfer.flash.server.master.MasterKek
 import com.transfer.flash.server.master.MasterPrompt
 import com.transfer.flash.server.master.MasterSetupException
@@ -110,13 +111,14 @@ internal fun serveMaster(args: Array<String>, env: Map<String, String> = System.
     val master = try {
         val config = MasterConfig.fromEnvironment(env)
         val kek = MasterKek.load(config.dataDir)
+        val listingKey = ListingKey.load(config.dataDir)
         val shared = ServerConfig.fromEnvironment(args)
         val db = openMasterDatabase(env, MasterServer.MASTER_POOL)
         val password = readDbPassword(env["FLASH_DB_PASSWORD_FILE"], env)
         val databases = TenantDatabases(config.dbAdminUrl ?: db.jdbcUrl, env.getValue("FLASH_DB_USER"), password, config.tenantDbHost)
         MasterServer(
             config, db, kek, databases, HubTenantRuntimeFactory(shared), shared.trustedProxies, shared.inviteSigningFingerprints,
-            consoleShared = StaticAssets("admin-ui"),
+            consoleShared = StaticAssets("admin-ui"), listingKey = listingKey,
         )
     } catch (e: MasterSetupException) {
         System.err.println("FLASH MASTER: ${e.message}")

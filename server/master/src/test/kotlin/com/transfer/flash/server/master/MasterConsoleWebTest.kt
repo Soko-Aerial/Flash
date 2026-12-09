@@ -88,12 +88,6 @@ class MasterConsoleWebTest {
         MasterConsoleWeb(auth, store, audit, provisioner, operations, runtimes, delegations, PUBLIC, StaticAssets("master-shared-fixture")).install(this)
     }
 
-    private fun repoRoot(): File {
-        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
-        while (dir != null && !File(dir, "settings.gradle.kts").exists()) dir = dir.parentFile
-        return requireNotNull(dir) { "repository root not found" }
-    }
-
     private fun code(): String {
         now += 30_000
         return Totp.code(secret, now / 1000)
@@ -360,18 +354,7 @@ class MasterConsoleWebTest {
     fun theCheckedInRouteListEqualsTheRoutesTheConsoleAnswers() = testApplication {
         console()
         startApplication()
-        val actual = assertNotNull(app).routeTable()
-        assertTrue(actual.isNotEmpty(), "the routing tree could not be read")
-        val actualText = actual.joinToString("\n", postfix = "\n")
-        File(System.getProperty("user.dir"), "build/master-route-table.txt").also { it.parentFile.mkdirs() }.writeText(actualText)
-        val file = File(repoRoot(), "docs/master-routes.txt")
-        val expected = if (file.exists()) file.readText().replace("\r\n", "\n") else ""
-        assertEquals(
-            expected.lines().filter { it.isNotBlank() && !it.startsWith("#") },
-            actual,
-            "docs/master-routes.txt is out of date. Copy server/master/build/master-route-table.txt over it (keep the header comment) " +
-                "and document the route in docs/protocol.md.\nCurrent table:\n$actualText",
-        )
+        MasterRouteList.assertMatches("console", assertNotNull(app).routeTable())
     }
 
     @Test

@@ -2,6 +2,8 @@
 
 package com.transfer.flash.server.e2e
 
+import com.transfer.flash.server.auth.generateEcKeyPair
+import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.core.enterprise.relay.RelaySessionState
@@ -73,6 +75,7 @@ class MasterTwoOrganisationsE2eTest {
         trustedProxies = emptyList(),
         inviteSigningFingerprints = emptyList(),
         consoleShared = null,
+        listingKey = FlashCrypto.generateEcKeyPair().private,
     ).also { TestMasterRole.reserveOrgIdsWithFreePorts(db) } // after MasterStore created the schema
     private val devices = ArrayList<E2eDevice>()
     private val http = HttpClient.newHttpClient()

@@ -1,5 +1,6 @@
 package com.transfer.flash.server.master
 
+import java.security.PrivateKey
 import com.transfer.flash.server.http.ClientAddressResolver
 import com.transfer.flash.server.http.StaticAssets
 import com.transfer.flash.server.http.TrustedProxies
@@ -29,6 +30,8 @@ class MasterServer(
     inviteSigningFingerprints: List<String>,
     /** The hub console's assets (`admin-ui`), which the master console reuses; null serves the master console without them. */
     consoleShared: StaticAssets?,
+    /** The listing signing key (`ListingKey.load`), which signs every organisation list entry (§8.1). */
+    listingKey: PrivateKey,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val log = LoggerFactory.getLogger(MasterServer::class.java)
@@ -43,6 +46,7 @@ class MasterServer(
     val renewer = DelegationRenewer(store, audit, delegations, clock)
     val frontDoor = MasterFrontDoor(
         store, runtimes, TenantProxy(), ClientAddressResolver(TrustedProxies(trustedProxies)), config.publicUrl, inviteSigningFingerprints,
+        OrgListing(db, listingKey, config.publicUrl, clock),
     )
 
     val console = MasterConsoleWeb(auth, store, audit, provisioner, operations, runtimes, delegations, config.publicUrl, consoleShared)

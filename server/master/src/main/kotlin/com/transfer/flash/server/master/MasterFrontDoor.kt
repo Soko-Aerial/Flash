@@ -6,6 +6,9 @@ import com.transfer.flash.server.http.ClientAddressResolver
 import com.transfer.flash.server.http.canonicalPath
 import com.transfer.flash.server.http.installRequestPathGuard
 import com.transfer.flash.server.http.respondError
+import com.transfer.flash.server.http.respondJson
+import com.transfer.flash.server.http.TokenBucketLimiter
+import com.transfer.flash.server.http.withinLimit
 import com.transfer.flash.server.invites.inviteWebRoutes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -31,7 +34,7 @@ import org.slf4j.LoggerFactory
 
 /**
  * The master's public listener (MASTER-MULTITENANT-PLAN §7.6): `/health`, the invite and app-link routes at the root
- * (§6.2), and `/o/<slug>/...` forwarded to that organisation's hub. Everything else is 404. The master console is on
+ * (§6.2), the signed organisation list (§8.2) and `/o/<slug>/...` forwarded to that organisation's hub. Everything else is 404. The master console is on
  * its own listener and is never reachable here.
  *
  * Under `/o/<slug>`: `/console/...` goes to the hub's admin port at `/admin/...`; the relay WebSocket is joined to the
@@ -45,6 +48,9 @@ class MasterFrontDoor(
     private val addresses: ClientAddressResolver,
     private val publicUrl: String,
     private val inviteSigningFingerprints: List<String>,
+    private val listing: OrgListing,
+    /** §8.2: 60 list requests a minute per client address. */
+    private val listLimiter: TokenBucketLimiter = TokenBucketLimiter(capacity = 60, refillPerSecond = 1.0),
 ) {
     private val log = LoggerFactory.getLogger(MasterFrontDoor::class.java)
     private val publicHost: String = URI.create(publicUrl).let { u -> u.host + if (u.port > 0) ":${u.port}" else "" }
@@ -63,6 +69,27 @@ class MasterFrontDoor(
                 call.respondText("{\"status\":\"$status\"}", ContentType.Application.Json)
             }
             inviteWebRoutes(this, inviteSigningFingerprints)
+            get(HubContract.PATH_ORGS) {
+                if (!call.withinLimit(listLimiter, addresses)) return@get
+                val params = call.request.queryParameters
+                val limit = params["limit"]?.let { it.toIntOrNull() ?: -1 }
+                val page = try {
+                    withContext(Dispatchers.IO) { listing.search(params["q"], params["cursor"], limit) }
+                } catch (e: OrgListing.BadQuery) {
+                    call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, "The ${e.field} parameter is not valid.")
+                    return@get
+                }
+                call.respondJson(page)
+            }
+            get("${HubContract.PATH_ORGS}/{slug}") {
+                if (!call.withinLimit(listLimiter, addresses)) return@get
+                val entry = withContext(Dispatchers.IO) { listing.entry(call.parameters["slug"].orEmpty()) }
+                if (entry == null) {
+                    call.respondError(HttpStatusCode.NotFound, HubErrorCodes.ERR_NOT_FOUND, NOT_FOUND)
+                } else {
+                    call.respondJson(entry)
+                }
+            }
             route("/o/{slug}") {
                 webSocket(HubContract.PATH_RELAY) {
                     val slug = call.parameters["slug"].orEmpty()

@@ -158,6 +158,13 @@ public object HubContract {
      */
     public const val PATH_FILES: String = "$PATH_API/files"
 
+    /**
+     * The master's signed organisation list (MASTER-MULTITENANT-PLAN §8.2): `GET` with `q`, `cursor` and `limit` answers
+     * [com.transfer.flash.core.hubprotocol.rest.OrgListingPageDto]; `GET /{slug}` one entry. Served by the master's front
+     * door only, never by a hub.
+     */
+    public const val PATH_ORGS: String = "$PATH_API/orgs"
+
     /** Largest body a client may send to `PUT .../chunks/{index}`, and the largest chunk size it may declare. */
     public const val MAX_CHUNK_BYTES: Int = 1024 * 1024
 

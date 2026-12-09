@@ -1,6 +1,16 @@
 package com.transfer.flash.server.master
 
+import kotlin.test.assertNotNull
+import com.transfer.flash.server.http.routeTable
+import io.ktor.server.application.Application
+import com.transfer.flash.core.hubprotocol.certs.EcdsaVerifier
+import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
+import com.transfer.flash.core.hubprotocol.rest.OrgListingEntryDto
+import com.transfer.flash.core.hubprotocol.rest.OrgListingPageDto
+import com.transfer.flash.core.security.crypto.FlashCrypto
+import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.http.ClientAddressResolver
+import com.transfer.flash.server.http.TokenBucketLimiter
 import com.transfer.flash.server.http.TrustedProxies
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.storage.immediate
@@ -44,6 +54,7 @@ class FrontDoorTest {
     }
     private val runtimes = TenantRuntimeManager(store, kek, TestMasterRole.databases(), factory, PUBLIC, 3) { OrgHooks(store, audit, it) }
     private val upstreams = ArrayList<FakeUpstream>()
+    private val listingKey = FlashCrypto.generateEcKeyPair()
 
     @AfterTest
     fun cleanUp() {
@@ -67,11 +78,16 @@ class FrontDoorTest {
         return public to admin
     }
 
-    private fun ApplicationTestBuilder.door(trusted: List<String> = emptyList()) {
+    private fun ApplicationTestBuilder.door(
+        trusted: List<String> = emptyList(),
+        listLimiter: TokenBucketLimiter = TokenBucketLimiter(capacity = 60, refillPerSecond = 1.0),
+        appLinkFingerprints: List<String> = emptyList(),
+    ) {
         application {
             // The in-memory test host has no TCP peer; the client is 10.0.0.5, a TLS terminator when [trusted] names it.
             val addresses = ClientAddressResolver(TrustedProxies(trusted)) { "10.0.0.5" }
-            MasterFrontDoor(store, runtimes, TenantProxy(), addresses, PUBLIC, emptyList()).install(this)
+            MasterFrontDoor(store, runtimes, TenantProxy(), addresses, PUBLIC, appLinkFingerprints, OrgListing(db, listingKey.private, PUBLIC), listLimiter)
+                .install(this)
         }
     }
 
@@ -289,6 +305,80 @@ class FrontDoorTest {
         wsClient().webSocket("/o/halted/flash-relay") {
             assertEquals(CloseReason.Codes.TRY_AGAIN_LATER.code, closeReason.await()?.code)
         }
+    }
+
+    /** An organisation for the list only (no hub): active and keyed, with the two D-6 switches as given. */
+    private fun listed(slug: String, allowed: Boolean = true, byOrg: Boolean = true) = db.immediate { conn ->
+        val id = store.nextOrgId(conn)
+        store.insertProvisioning(conn, id, slug, slug.uppercase(), 10, "/tmp/$slug")
+        store.setRootFingerprint(conn, id, "%064X".format(id))
+        store.setListingAllowed(conn, id, allowed)
+        store.setListedByOrg(conn, id, byOrg)
+        store.setStatus(conn, id, OrgStatus.ACTIVE)
+    }
+
+    @Test
+    fun theListAndOneEntryAreServedSignedAndAnUnlistedSlugLooksUnknown() = testApplication {
+        listed("acme")
+        listed("hidden", byOrg = false)
+        door()
+        val page = HubRestCodec.decode<OrgListingPageDto>(client.get("/api/v1/orgs?q=AC&limit=5").also { assertEquals(HttpStatusCode.OK, it.status) }.bodyAsText())
+        assertEquals(listOf("acme"), page.entries.map { it.slug })
+        assertNull(page.nextCursor)
+        assertTrue(page.entries.single().verify(JdkVerifier, listingKey.public.encoded))
+        val one = HubRestCodec.decode<OrgListingEntryDto>(client.get("/api/v1/orgs/acme").bodyAsText())
+        assertEquals("$PUBLIC/o/acme", one.hubUrl)
+        assertTrue(one.verify(JdkVerifier, listingKey.public.encoded))
+        val hidden = client.get("/api/v1/orgs/hidden")
+        val unknown = client.get("/api/v1/orgs/nobody")
+        assertEquals(HttpStatusCode.NotFound, hidden.status)
+        assertEquals(unknown.status, hidden.status)
+        // Every error carries its own correlation id; apart from it the two answers are identical.
+        val noId = Regex(""",?"correlationId":"[^"]*"""")
+        assertEquals(noId.replace(unknown.bodyAsText(), ""), noId.replace(hidden.bodyAsText(), ""))
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/orgs/acme/extra").status)
+    }
+
+    @Test
+    fun theCheckedInRouteListEqualsTheRoutesTheFrontDoorAnswers() = testApplication {
+        var app: Application? = null
+        application { app = this }
+        // With an App Link fingerprint, so the conditional `/.well-known/assetlinks.json` is part of the table too.
+        door(appLinkFingerprints = listOf(List(32) { "AB" }.joinToString(":")))
+        startApplication()
+        MasterRouteList.assertMatches("front-door", assertNotNull(app).routeTable())
+    }
+
+    @Test
+    fun badListParametersAreRefusedByName() = testApplication {
+        door()
+        for ((query, field) in listOf("q=" + "x".repeat(65) to "q", "limit=abc" to "limit", "limit=0" to "limit", "limit=51" to "limit", "cursor=%21%21" to "cursor")) {
+            val resp = client.get("/api/v1/orgs?$query")
+            assertEquals(HttpStatusCode.BadRequest, resp.status, query)
+            assertTrue(resp.bodyAsText().contains("The $field parameter is not valid."), query)
+        }
+    }
+
+    @Test
+    fun theListIsRateLimitedPerClientAddressWithRetryAfter() = testApplication {
+        listed("acme")
+        door(listLimiter = TokenBucketLimiter(capacity = 2, refillPerSecond = 0.01))
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/orgs").status)
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/orgs/acme").status)
+        val limited = client.get("/api/v1/orgs")
+        assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+        assertTrue((limited.headers["Retry-After"]?.toLong() ?: 0) >= 1)
+        assertEquals(HttpStatusCode.TooManyRequests, client.get("/api/v1/orgs/acme").status, "one budget for both routes")
+    }
+
+    private object JdkVerifier : EcdsaVerifier {
+        override fun verify(publicKeySpki: ByteArray, data: ByteArray, signature: ByteArray): Boolean = runCatching {
+            java.security.Signature.getInstance("SHA256withECDSA").run {
+                initVerify(java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(publicKeySpki)))
+                update(data)
+                verify(signature)
+            }
+        }.getOrDefault(false)
     }
 
     private fun waitForClose(upstream: FakeUpstream): CloseReason {
