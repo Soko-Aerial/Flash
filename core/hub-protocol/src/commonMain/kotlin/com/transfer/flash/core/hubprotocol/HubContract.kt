@@ -165,6 +165,14 @@ public object HubContract {
      */
     public const val PATH_ORGS: String = "$PATH_API/orgs"
 
+    /**
+     * A device that is not a member asks an organisation to let it in (MASTER-MULTITENANT-PLAN §9.2): `POST` creates,
+     * `GET /{id}` and `DELETE /{id}` read or cancel with the poll token in
+     * [com.transfer.flash.core.hubprotocol.rest.OrgJoinStatus.POLL_TOKEN_HEADER]. Answered only by a hub a master runs;
+     * creation only while the organisation is listed.
+     */
+    public const val PATH_ORG_JOIN_REQUESTS: String = "$PATH_API/org-join-requests"
+
     /** Largest body a client may send to `PUT .../chunks/{index}`, and the largest chunk size it may declare. */
     public const val MAX_CHUNK_BYTES: Int = 1024 * 1024
 

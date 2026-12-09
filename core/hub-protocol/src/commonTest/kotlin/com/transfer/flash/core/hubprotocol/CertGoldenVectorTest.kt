@@ -117,16 +117,45 @@ class CertGoldenVectorTest {
     }
 
     @Test
+    fun orgJoinProofGoldenVector() {
+        // MASTER-MULTITENANT-PLAN §9.2: the bytes a device signs to ask to join. The literal came from an independent
+        // encoder (4-byte big-endian length, then the bytes; the long as 8 bytes). Never regenerate: add a new tag.
+        assertEquals(
+            ORG_JOIN_HEX,
+            HubAuth.orgJoinProofBytes("dev-alpha", "pk", "S", "Ada Lovelace", "Caf\u00e9 team", 1_700_000_000_000L).toHubHex(),
+        )
+    }
+
+    @Test
+    fun orgJoinProofBindsEveryField() {
+        val base = HubAuth.orgJoinProofBytes("d", "pk", "S", "Ada", "hi", 1L)
+        listOf(
+            HubAuth.orgJoinProofBytes("e", "pk", "S", "Ada", "hi", 1L),
+            HubAuth.orgJoinProofBytes("d", "pk2", "S", "Ada", "hi", 1L),
+            HubAuth.orgJoinProofBytes("d", "pk", "T", "Ada", "hi", 1L),
+            HubAuth.orgJoinProofBytes("d", "pk", "S", "Bob", "hi", 1L),
+            HubAuth.orgJoinProofBytes("d", "pk", "S", "Ada", "ho", 1L),
+            HubAuth.orgJoinProofBytes("d", "pk", "S", "Ada", "hi", 2L),
+            // A field boundary moved: the length prefixes keep these apart.
+            HubAuth.orgJoinProofBytes("d", "pk", "S", "Adah", "i", 1L),
+        ).forEach { assertEquals(false, base.contentEquals(it)) }
+    }
+
+    @Test
     fun differentPurposesNeverShareBytes() {
         val auth = HubAuth.authSigningBytes("S", "n1", "n2", "d", 1)
         val renew = HubAuth.renewProofBytes("S", "n1", "n2", "d", 1, "pk")
         val enroll = HubAuth.enrollProofBytes("t", "d", "pk", "S")
+        val join = HubAuth.orgJoinProofBytes("d", "pk", "S", "t", "", 1)
         assertEquals(false, auth.contentEquals(renew))
         assertEquals(false, auth.contentEquals(enroll))
         assertEquals(false, renew.contentEquals(enroll))
+        listOf(auth, renew, enroll).forEach { assertEquals(false, join.contentEquals(it)) }
     }
 
     companion object {
+        const val ORG_JOIN_HEX =
+            "00000011666c6173682d6f72672d6a6f696e2d7631000000096465762d616c70686100000002706b00000001530000000c416461204c6f76656c6163650000000a436166c3a9207465616d000000080000018bcfe56800"
         const val SEALING_BINDING_HEX =
             "00000014666c6173682d6875622d7365616c6b65792d7631000000096465762d616c70686100000010000102030405060708090a0b0c0d0e0f"
         const val DEVICE_HEX =
