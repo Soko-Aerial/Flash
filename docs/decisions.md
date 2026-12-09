@@ -9405,6 +9405,20 @@ built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider i
 ### Consequences
 A mailbox compromise gives the console password for an account without TOTP. This is stated in `docs/security.md` when built.
 
+### Built (M6-2, 2026-12-09)
+- **Library:** `org.eclipse.angus:angus-mail` **2.0.5**, the newest stable release (Maven Central, 2025-09-23; 2.1.0 was a
+  milestone on that date). It and its Jakarta Mail/Activation dependencies are in `gradle/verification-metadata.xml`.
+- **Module:** `:server:mail` (`MailConfig`, `MailTemplates`, `MailOutbox`, `MailTransport`/`AngusMailTransport`, `MailWorker`),
+  used only by `:server:master`. Tenants queue through `MasterHooks.queueMail`; the master fills in `org` from its own record and
+  a hub may not send `master_test`. With no `FLASH_SMTP_HOST` the hooks report `mailEnabled = false` and refuse to queue.
+- **Deviations from the plan text, each deliberate:**
+  1. `master_mail_outbox.org_id` has **no foreign key** to `master_orgs`, and the table is migration component `mail` v1, so
+     `:server:mail` never depends on the master's schema (M6 explain-back decision 6).
+  2. The templates live in `server/mail/src/main/resources/mail/`, the module that renders them, not `server/src/main/resources`.
+  3. A refused SMTP login (535) is **temporary**, not permanent: it is the master's configuration, not the message, so the five
+     retries over about five hours give the operator time to fix the password before mail is lost.
+  4. A row that fails for good has its parameters wiped too, as nobody will send it again.
+
 ## ADR-400 — Split the hub server into Gradle modules after M2; no Rust port now (Stream M, 2026-12-07)
 
 ### Status

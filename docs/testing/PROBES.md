@@ -213,6 +213,15 @@ A device test passes PRIV-03 when the sender side logs `directory.lookup.hit`
 and the message is accepted; PRIV-04 when a listing after refresh no longer
 contains the hidden rows.
 
+## Master server probes (M6, MASTER-MULTITENANT-PLAN §10.6)
+
+Server log lines (slf4j, logger `com.transfer.flash.server.mail.MailWorker`), one per send attempt. They name no address,
+parameter, link or token; `MailOutboxTest` captures the log and checks that.
+
+| Probe | Emitted by | When | Fields |
+|---|---|---|---|
+| `mail.send` | `MailWorker` | an outbox email was tried | `template` (§10.6.2 id), `status` (`sent`, `retry` or `failed`), `code` (the SMTP reply code; 250 when sent, 0 for a network, TLS or parameter failure) |
+
 ## Proposed namespaces (not registered, not emitted)
 
 - **`call.quality`** — proposed by stream C for `OPT-O28-03`, **not registered and not emitted**. The `call.*` namespace

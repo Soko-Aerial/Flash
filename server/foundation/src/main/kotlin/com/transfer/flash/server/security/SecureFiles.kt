@@ -14,6 +14,9 @@ import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 
+/** A secret file ([SecureFiles.readSecretFile]) is missing, empty or open to others. */
+class SecretFileException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
 /** Owner-only file helpers (POSIX mode 600, or an owner-only ACL on Windows/NTFS). */
 object SecureFiles {
 
@@ -107,6 +110,25 @@ object SecureFiles {
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(it).setFlags(*flags.toTypedArray())
                 .setPermissions(AclEntryPermission.entries.toSet()).build()
         }
+    }
+
+    /**
+     * The trimmed text of the secret file [path] that [envName] names (a password file). A file others can read is restricted to
+     * its owner first; a file that is missing, empty or cannot be restricted throws [SecretFileException] with a sentence for the
+     * operator. The text itself is never in an exception or a log.
+     */
+    fun readSecretFile(path: Path, envName: String): String {
+        if (!Files.isRegularFile(path)) throw SecretFileException("$envName $path does not exist.")
+        if (!isOwnerOnly(path)) {
+            try {
+                restrictToOwner(path)
+            } catch (e: IOException) {
+                throw SecretFileException("$envName $path is readable by others and could not be restricted.", e)
+            }
+        }
+        val text = String(Files.readAllBytes(path), Charsets.UTF_8).trim()
+        if (text.isEmpty()) throw SecretFileException("$envName $path is empty.")
+        return text
     }
 
     /** True when only the owner can read [path]. */

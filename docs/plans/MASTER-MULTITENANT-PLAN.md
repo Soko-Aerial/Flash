@@ -1337,7 +1337,8 @@ The owner: *"when an organization forget password i should be able to send forgo
 
 - **Format:** each email is a short plain-text part plus a simple HTML part, with no images and no tracking. All parameters are escaped in the HTML.
 - **Subjects:** each subject contains the organisation's display name.
-- **Templates:** they live in `server/src/main/resources/mail/<id>.txt` and `.html`. The exact text is below; `{…}` are parameters.
+- **Templates:** they live in `server/mail/src/main/resources/mail/<id>.txt` and `.html` (the `:server:mail` module, M6-2). A
+  `.txt` file is a `Subject:` line, a blank line and the body. The exact text is below; `{…}` are parameters.
 
 | Id | Subject | Body (plain text; HTML says the same) |
 |---|---|---|

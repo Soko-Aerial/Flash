@@ -36,8 +36,13 @@ class ServerModuleGraphTest {
             "files" to setOf("foundation", "identity", "directory"),
             "admin" to setOf("foundation", "identity", "directory", "calls", "messaging", "announcements", "files"),
             // M3: the master builds hubs only through the TenantRuntimeFactory the runtime gives it (§15, M3 decision 1).
-            "master" to setOf("foundation", "identity"),
+            "master" to setOf("foundation", "identity", "mail"),
+            // M6: the master's email; it never sees the master's schema (M6 explain-back decision 6).
+            "mail" to setOf("foundation"),
         ).let { it + (RUNTIME to it.keys) }
+
+        /** Modules only `master` uses: the runtime reaches them through the master, never directly (M6: the mail outbox). */
+        val MASTER_ONLY: Set<String> = setOf("mail")
 
         /** `project(":server:<name>")`, or `project(":server")` itself (the runtime). */
         val SERVER_PROJECT = Regex("""project\(\s*":server(?::([A-Za-z0-9_-]+))?"\s*\)""")
@@ -115,7 +120,8 @@ class ServerModuleGraphTest {
     fun theFeatureModulesReallyAreSplit() {
         // Guards the guard: an edge parser that found nothing would pass every rule above.
         val graph = declaredGraph()
-        assertEquals(ALLOWED.keys - RUNTIME, graph.getValue(RUNTIME), "the runtime wires every module")
+        assertEquals(ALLOWED.keys - RUNTIME - MASTER_ONLY, graph.getValue(RUNTIME), "the runtime wires every module but the master's own")
+        for (module in MASTER_ONLY) assertTrue(module in graph.getValue("master"), "the master uses $module")
         assertEquals(setOf("foundation"), graph.getValue("identity"))
         assertTrue("calls" in graph.getValue("messaging"), "messaging uses CallSignalPolicy from calls")
     }

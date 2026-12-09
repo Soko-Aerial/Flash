@@ -60,7 +60,7 @@ import com.transfer.flash.server.testing.PostgresTestDatabase
  * The master's side of one organisation for a hub test: organisation 7, listed while [visible]. The real one is `OrgHooks`
  * (`:server:master`), exercised end to end by `MasterTwoOrganisationsE2eTest`.
  */
-class ListedHooks(@Volatile var visible: Boolean = true) : MasterHooks {
+class ListedHooks(@Volatile var visible: Boolean = true) : MasterHooks by MasterHooks.None {
     override val orgId: Long = 7
     override suspend fun listingState(): ListingState = ListingState(allowedByMaster = true, listedByOrg = visible, active = true)
     override suspend fun setListedByOrg(listed: Boolean) {

@@ -36,6 +36,8 @@ dependencies {
     api(project(":server:foundation"))
     // DelegationIssuer, HubKeyStore and the EC key helpers: the master creates exactly the keys a hub expects.
     api(project(":server:identity"))
+    // M6: the outbox and its worker (§10.6); tenants reach it only through OrgHooks.queueMail.
+    implementation(project(":server:mail"))
     implementation(project(":core:security"))
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.websockets)

@@ -836,7 +836,7 @@ class AdminApiTest {
     // ------------------------------------------------------------------------------------------------ organisation list (M4)
 
     /** The master's side of one organisation, recorded (the real one is `OrgHooks`, tested in `:server:master`). */
-    private class RecordingHooks(allowedByMaster: Boolean = true) : MasterHooks {
+    private class RecordingHooks(allowedByMaster: Boolean = true) : MasterHooks by MasterHooks.None {
         override val orgId: Long = 7
         var state = ListingState(allowedByMaster = allowedByMaster, listedByOrg = false, active = true, description = "")
         override suspend fun listingState() = state

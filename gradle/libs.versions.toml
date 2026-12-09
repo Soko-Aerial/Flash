@@ -108,6 +108,8 @@ okio = "3.4.0"
 # Stage E4 / ENTERPRISE-HYBRID-PLAN: Ktor Netty server engine, WebSockets, HikariCP and logback for :server JVM module.
 ktor = "3.0.3"
 logback = "1.5.16"
+# M6 (D-14, ADR-399): the master's SMTP client. 2.0.5 is the newest stable release (Maven Central, 2025-09-23).
+angusMail = "2.0.5"
 hikaricp = "5.1.0"
 # Stream M / M1 (ADR-394): the hub runs on PostgreSQL. pgjdbc (BSD-2) is the runtime driver. zonky embedded-postgres
 # (Apache-2.0) starts real Postgres binaries in tests without Docker; its binaries BOM pins the Postgres major used in
@@ -217,6 +219,7 @@ postgresql-jdbc = { group = "org.postgresql", name = "postgresql", version.ref =
 embedded-postgres = { group = "io.zonky.test", name = "embedded-postgres", version.ref = "embeddedPostgres" }
 embedded-postgres-binaries-bom = { group = "io.zonky.test.postgres", name = "embedded-postgres-binaries-bom", version.ref = "embeddedPostgresBinaries" }
 logback-classic = { group = "ch.qos.logback", name = "logback-classic", version.ref = "logback" }
+angus-mail = { group = "org.eclipse.angus", name = "angus-mail", version.ref = "angusMail" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

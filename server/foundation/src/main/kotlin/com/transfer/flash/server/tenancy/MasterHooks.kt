@@ -5,8 +5,8 @@ package com.transfer.flash.server.tenancy
  * its own JVM, so the two sides talk through this interface, never over HTTP. `:server:master` implements it per
  * organisation, and a standalone hub gets [None].
  *
- * M3 added the D-6 listing switches and M4 the description; the logo, mail and console-email calls are added in M6 with
- * their callers (§15, M3 explain-back decision 4).
+ * M3 added the D-6 listing switches, M4 the description and M6 the mail calls; the logo and console-email calls follow in M6
+ * with their callers (§15, M3 explain-back decision 4).
  *
  * Every call is `suspend`, never holds a transaction of the hub's database open, and is audited by the master.
  */
@@ -26,6 +26,16 @@ interface MasterHooks {
      */
     suspend fun setDescription(text: String)
 
+    /** Whether the master can send email (§10.6.1). When false, every flow that would email shows its link instead. */
+    val mailEnabled: Boolean
+
+    /**
+     * Queues [template] to [to] with [params]; the master adds `org` itself. Throws [MailUnavailableException] when
+     * [mailEnabled] is false, [IllegalArgumentException] for a bad address or parameters, and [NotATenantException] on a
+     * standalone hub.
+     */
+    suspend fun queueMail(to: String, template: MailTemplateId, params: Map<String, String>)
+
     companion object {
         /** A standalone hub: it is never listed, and every change is refused with [NotATenantException]. */
         val None: MasterHooks = object : MasterHooks {
@@ -33,6 +43,8 @@ interface MasterHooks {
             override suspend fun listingState(): ListingState = ListingState(allowedByMaster = false, listedByOrg = false, active = false)
             override suspend fun setListedByOrg(listed: Boolean): Unit = throw NotATenantException()
             override suspend fun setDescription(text: String): Unit = throw NotATenantException()
+            override val mailEnabled: Boolean = false
+            override suspend fun queueMail(to: String, template: MailTemplateId, params: Map<String, String>): Unit = throw NotATenantException()
         }
     }
 }

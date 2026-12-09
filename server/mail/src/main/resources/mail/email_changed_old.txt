@@ -1,0 +1,3 @@
+Subject: Your {org} console email was changed
+
+The sign-in email for your {org} console account was changed from this address to {new_email_masked} on {time} (UTC). If this wasn't you, contact your Flash contact now.

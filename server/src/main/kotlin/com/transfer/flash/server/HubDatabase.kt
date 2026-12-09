@@ -1,12 +1,10 @@
 package com.transfer.flash.server
 
+import com.transfer.flash.server.security.SecretFileException
 import com.transfer.flash.server.security.SecureFiles
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.storage.ServerDatabase
 import org.slf4j.LoggerFactory
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.Paths
 
 private val log = LoggerFactory.getLogger("com.transfer.flash.server.HubDatabase")
@@ -45,18 +43,11 @@ internal fun openHubDatabase(config: ServerConfig, env: Map<String, String> = Sy
 
 internal fun readDbPassword(passwordFile: String?, env: Map<String, String>): String {
     if (!passwordFile.isNullOrBlank()) {
-        val path: Path = Paths.get(passwordFile)
-        if (!Files.isRegularFile(path)) throw HubStartupException("Refusing to start: FLASH_DB_PASSWORD_FILE $path does not exist.")
-        if (!SecureFiles.isOwnerOnly(path)) {
-            try {
-                SecureFiles.restrictToOwner(path)
-            } catch (e: IOException) {
-                throw HubStartupException("Refusing to start: FLASH_DB_PASSWORD_FILE $path is readable by others and could not be restricted.", e)
-            }
+        return try {
+            SecureFiles.readSecretFile(Paths.get(passwordFile), "FLASH_DB_PASSWORD_FILE")
+        } catch (e: SecretFileException) {
+            throw HubStartupException("Refusing to start: ${e.message}", e)
         }
-        val text = String(Files.readAllBytes(path), Charsets.UTF_8).trim()
-        if (text.isEmpty()) throw HubStartupException("Refusing to start: FLASH_DB_PASSWORD_FILE $path is empty.")
-        return text
     }
     val direct = env[DB_PASSWORD_ENV]?.takeIf { it.isNotEmpty() }
         ?: throw HubStartupException("Refusing to start: set FLASH_DB_PASSWORD_FILE (or FLASH_DB_PASSWORD) for the database role.")

@@ -138,7 +138,7 @@ class TenantPrerequisitesTest {
 
     @Test
     fun theMastersHooksReachTheHubAndItsAdministratorsReachTheMaster() = runBlocking<Unit> {
-        val hooks = object : MasterHooks {
+        val hooks = object : MasterHooks by MasterHooks.None {
             override val orgId: Long = 1
             override suspend fun listingState() = ListingState(allowedByMaster = true, listedByOrg = false, active = true)
             override suspend fun setListedByOrg(listed: Boolean) = Unit

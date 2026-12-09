@@ -1,5 +1,7 @@
 package com.transfer.flash.server.master
 
+import com.transfer.flash.server.mail.MailConfig
+import com.transfer.flash.server.security.SecretFileException
 import java.net.URI
 import java.nio.file.Path
 
@@ -23,6 +25,8 @@ data class MasterConfig(
     val dbAdminUrl: String? = null,
     /** The host (and port) tenants connect to; null uses the master's. */
     val tenantDbHost: String? = null,
+    /** The SMTP server (`FLASH_SMTP_*`, §10.6.1); null when `FLASH_SMTP_HOST` is unset, and mail is then off. */
+    val mail: MailConfig? = null,
 ) {
     /** Where the organisations' data directories live. */
     val orgsDir: Path get() = dataDir.resolve("orgs")
@@ -51,7 +55,14 @@ data class MasterConfig(
             val tenantHost = value("FLASH_TENANT_DB_HOST")?.also {
                 if (!Regex("""^[A-Za-z0-9.:\[\]-]{1,255}$""").matches(it)) throw MasterSetupException("FLASH_TENANT_DB_HOST must be a host name or host:port.")
             }
-            return MasterConfig(Path.of(dataDir), publicUrl.trimEnd('/'), bindHost, bindPort, adminHost, adminPort, pool, adminUrl, tenantHost)
+            val mail = try {
+                MailConfig.fromEnvironment(env)
+            } catch (e: IllegalArgumentException) {
+                throw MasterSetupException("${e.message}.")
+            } catch (e: SecretFileException) {
+                throw MasterSetupException(e.message ?: "FLASH_SMTP_PASSWORD_FILE cannot be read.")
+            }
+            return MasterConfig(Path.of(dataDir), publicUrl.trimEnd('/'), bindHost, bindPort, adminHost, adminPort, pool, adminUrl, tenantHost, mail)
         }
 
         private fun checkPublicUrl(url: String) {

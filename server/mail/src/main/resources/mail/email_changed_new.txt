@@ -1,0 +1,3 @@
+Subject: Your {org} console email is now {new_email}
+
+You now sign in to the {org} console with this address.

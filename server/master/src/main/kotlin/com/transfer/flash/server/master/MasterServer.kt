@@ -13,6 +13,14 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import com.transfer.flash.server.mail.AngusMailTransport
+import com.transfer.flash.server.mail.MailOutbox
+import com.transfer.flash.server.mail.MailTemplates
+import com.transfer.flash.server.mail.MailWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 
@@ -40,7 +48,13 @@ class MasterServer(
     val audit = MasterAudit(db, clock)
     val auth = MasterAuth(db, kek, clock)
     val delegations = OrgDelegations(store, audit, kek, clock)
-    val runtimes = TenantRuntimeManager(store, kek, databases, factory, config.publicUrl, config.tenantPoolSize) { OrgHooks(store, audit, it) }
+    private val mailTemplates = MailTemplates.load()
+    private val mailOutbox = MailOutbox(db, kek, mailTemplates, clock)
+    private val mailWorker = config.mail?.let { MailWorker(mailOutbox, mailTemplates, AngusMailTransport(it), clock) }
+    private val mailScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val runtimes = TenantRuntimeManager(store, kek, databases, factory, config.publicUrl, config.tenantPoolSize) {
+        OrgHooks(store, audit, it, mailOutbox.takeIf { config.mail != null })
+    }
     val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, config.orgsDir, config.publicUrl, clock)
     val operations = OrgOperations(store, audit, delegations, runtimes, clock)
     val renewer = DelegationRenewer(store, audit, delegations, clock)
@@ -81,6 +95,13 @@ class MasterServer(
         runBlocking { runtimes.startAll() }
         runCatching { renewer.renewDue() }.onFailure { log.warn("master.delegation.renew result=failed error={}", it.javaClass.simpleName) }
         scheduler.scheduleWithFixedDelay({ runCatching { renewer.renewDue() } }, 1, 1, TimeUnit.DAYS)
+        val mail = config.mail
+        if (mail != null && mailWorker != null) {
+            mailWorker.start(mailScope)
+            log.info("Mail: on through {}:{} ({})", mail.host, mail.port, mail.security.name.lowercase())
+        } else {
+            log.warn("Mail: off (FLASH_SMTP_HOST is not set). Console flows show their links instead of emailing them.")
+        }
         log.info(
             "Flash master: {} organisation(s), front door {}:{}, console {}:{}",
             store.orgs().size, config.bindHost, config.bindPort, config.adminBindHost, config.adminBindPort,
@@ -91,6 +112,7 @@ class MasterServer(
 
     fun stop() {
         scheduler.shutdownNow()
+        mailScope.cancel()
         runCatching { publicEngine.stop(1000, 5000) }
         runCatching { adminEngine.stop(1000, 5000) }
         runBlocking { runtimes.stopAll() }

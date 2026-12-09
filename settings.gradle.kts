@@ -95,6 +95,8 @@ include(":server:messaging")
 include(":server:announcements")
 include(":server:files")
 include(":server:admin")
+// M6: the master's email (MASTER-MULTITENANT-PLAN §10.6); only `:server:master` uses it.
+include(":server:mail")
 // M3: the master service (MASTER-MULTITENANT-PLAN §7); the runtime depends on it, never the reverse.
 include(":server:master")
 
