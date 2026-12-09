@@ -14,11 +14,11 @@ import { createTable } from '../ui/table.js';
 import { openDialog, confirmDialog } from '../ui/dialog.js';
 import { toast, toastError } from '../ui/toast.js';
 import { setActiveTable } from '../shortcuts.js';
-import { downloadText } from './setup.js';
+import { downloadText } from '../download.js';
 import { icon } from '../icons.js';
 import { isOrgAdmin, session } from '../state.js';
 
-const PRESETS = [
+export const PRESETS = [
   { minutes: 60, key: 'invites.ttl.1h' },
   { minutes: 1440, key: 'invites.ttl.1d' },
   { minutes: 4320, key: 'invites.ttl.3d' },
@@ -60,6 +60,23 @@ export function printCards(items, hubName) {
   };
   globalThis.addEventListener('afterprint', done);
   globalThis.print();
+}
+
+/**
+ * Turns [dlg] into the invite result: the link and QR shown once, copy and print, and "Create another" calling [onAnother]. The FULL
+ * Invites page and the SIMPLE Invite page (§10.4) share it.
+ */
+export function showInviteResult(dlg, created, name, hubName, onAnother) {
+  const qr = renderQr(created.qrSvg, { label: t('invites.result.qr'), className: 'qr qr-lg' });
+  const item = { name, link: created.link, qrSvg: created.qrSvg, expiresAt: created.invite.expiresAt, maxUses: created.invite.maxUses };
+  dlg.setBody(
+    banner({ tone: 'warn', title: t('invites.result.once'), text: t('invites.result.once.text') }),
+    h('div', { class: 'result-grid' }, h('div', { class: 'qr-block' }, qr), h('div', { class: 'stack' }, h('label', { class: 'label', for: 'invite-link', text: t('invites.result.link') }), h('textarea', { class: 'input textarea mono', id: 'invite-link', rows: '4', readonly: true, spellcheck: 'false', text: created.link }), h('div', { class: 'form-actions start' }, copyButton({ text: created.link, label: t('invites.result.copy'), small: false }), button({ label: t('invites.result.print'), icon: 'print', on: { click: () => printCards([item], hubName) } })))),
+  );
+  dlg.setActions(
+    button({ label: t('invites.result.another'), variant: 'secondary', on: { click: () => { dlg.close(); onAnother(); } } }),
+    button({ label: t('common.done'), variant: 'primary', on: { click: () => dlg.close() } }),
+  );
 }
 
 export function mountInvites(container, ctx) {
@@ -291,16 +308,7 @@ export function mountInvites(container, ctx) {
   }
 
   function showCreated(dlg, created, name) {
-    const qr = renderQr(created.qrSvg, { label: t('invites.result.qr'), className: 'qr qr-lg' });
-    const item = { name, link: created.link, qrSvg: created.qrSvg, expiresAt: created.invite.expiresAt, maxUses: created.invite.maxUses };
-    dlg.setBody(
-      banner({ tone: 'warn', title: t('invites.result.once'), text: t('invites.result.once.text') }),
-      h('div', { class: 'result-grid' }, h('div', { class: 'qr-block' }, qr), h('div', { class: 'stack' }, h('label', { class: 'label', for: 'invite-link', text: t('invites.result.link') }), h('textarea', { class: 'input textarea mono', id: 'invite-link', rows: '4', readonly: true, spellcheck: 'false', text: created.link }), h('div', { class: 'form-actions start' }, copyButton({ text: created.link, label: t('invites.result.copy'), small: false }), button({ label: t('invites.result.print'), icon: 'print', on: { click: () => printCards([item], ctx.hubName()) } })))),
-    );
-    dlg.setActions(
-      button({ label: t('invites.result.another'), variant: 'secondary', on: { click: () => { dlg.close(); openCreate(); } } }),
-      button({ label: t('common.done'), variant: 'primary', on: { click: () => dlg.close() } }),
-    );
+    showInviteResult(dlg, created, name, ctx.hubName(), openCreate);
   }
 
   // ------------------------------------------------------------------ bulk

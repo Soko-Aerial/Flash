@@ -226,6 +226,11 @@ class OrgJoinRequests(
         return OrgJoinRequestPage(page, next)
     }
 
+    /** How many requests wait for an answer now (the console's "Waiting to join"), read like [list] reads `pending`. */
+    fun pendingCount(nowMs: Long): Int = db.withConnection { conn ->
+        conn.queryOne("SELECT count(*) FROM org_join_requests WHERE status = ? AND expires_at_ms > ?", OrgJoinStatus.PENDING, nowMs) { it.getInt(1) }
+    } ?: 0
+
     fun get(requestId: String, nowMs: Long): OrgJoinRequestView? = db.withConnection { conn -> view(conn, requestId, nowMs) }
 
     /**

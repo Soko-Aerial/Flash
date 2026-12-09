@@ -50,9 +50,12 @@ export function createApi({ fetchImpl, base = apiBase(), getCsrf = () => '', ref
   const doFetch = (...args) => (fetchImpl || globalThis.fetch)(...args);
 
   async function once(method, path, opts) {
-    const { body, query, stepUp, signal, anonymous = false, raw = false, timeout = timeoutMs } = opts;
-    const headers = { Accept: raw ? 'text/csv, application/json' : 'application/json' };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const { body, query, stepUp, signal, anonymous = false, raw = false, blob = false, timeout = timeoutMs } = opts;
+    // [blob]: an image the hub serves itself (the organisation logo, §10.7), read as a Blob for an object URL.
+    const headers = { Accept: blob ? 'image/png, application/json' : raw ? 'text/csv, application/json' : 'application/json' };
+    // A FormData body (the logo upload) gets its multipart Content-Type, with the boundary, from fetch itself.
+    const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+    if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
     if (!SAFE_METHODS.has(method)) headers['X-CSRF-Token'] = getCsrf() || '';
     if (stepUp) headers['X-Step-Up'] = stepUp;
 
@@ -72,7 +75,7 @@ export function createApi({ fetchImpl, base = apiBase(), getCsrf = () => '', ref
       res = await doFetch(base + path + buildQuery(query), {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
@@ -91,6 +94,7 @@ export function createApi({ fetchImpl, base = apiBase(), getCsrf = () => '', ref
     const correlationHeader = res.headers.get('X-Correlation-Id') || '';
     if (res.ok) {
       if (res.status === 204) return null;
+      if (blob) return res.blob();
       if (raw) return res.text();
       const text = await res.text();
       return text ? JSON.parse(text) : null;

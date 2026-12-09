@@ -8,25 +8,14 @@ import { getTheme, cycleTheme } from '../theme.js';
 import { formatClock } from '../format.js';
 import { openDrawer } from './dialog.js';
 import { canOpenConsoleRoute } from '../state.js';
+import { consoleProfile, navLayout, navLabelKey } from '../profile.js';
 
-export const NAV = [
-  { id: 'overview', glyph: 'overview', key: 'o' },
-  { id: 'devices', glyph: 'devices', key: 'd' },
-  { id: 'invites', glyph: 'invites', key: 'i' },
-  { id: 'requests', glyph: 'requests', key: 'r' },
-  { id: 'organization', glyph: 'org', key: 'g' },
-  { id: 'announcements', glyph: 'announcements', key: 'n' },
-  { id: 'audit', glyph: 'audit', key: 'a' },
-  { id: 'security', glyph: 'security', key: 's' },
-  { id: 'settings', glyph: 'settings', key: 't' },
-];
-
-const GROUPS = [
-  { label: 'nav.group.hub', ids: ['overview', 'devices', 'invites'] },
-  { label: 'nav.group.people', ids: ['requests', 'organization', 'announcements'] },
-  { label: 'nav.group.trust', ids: ['audit', 'security'] },
-];
-const BOTTOM = ['overview', 'devices', 'invites', 'requests'];
+const PROFILE = consoleProfile();
+const LAYOUT = navLayout(PROFILE);
+const label = (id, short = false) => t(navLabelKey(PROFILE, id, short));
+export const NAV = LAYOUT.nav;
+const GROUPS = LAYOUT.groups;
+const BOTTOM = LAYOUT.bottom;
 
 function themeGlyph() {
   return { light: 'sun', dark: 'moon', system: 'monitor' }[getTheme()];
@@ -42,7 +31,7 @@ const byId = (id) => NAV.find((item) => item.id === id);
 export function createShell({ onLogout, onHelp }) {
   const links = new Map(); // id -> [anchors]
   const badges = new Map(); // id -> [badge elements]
-  let active = 'overview';
+  let active = LAYOUT.home;
 
   function navLink(item, { bottom = false } = {}) {
     const badge = h('span', { class: bottom ? 'fx-bottom-badge' : 'fx-nav-badge', hidden: true, 'aria-hidden': 'true' });
@@ -52,10 +41,10 @@ export function createShell({ onLogout, onHelp }) {
         class: bottom ? 'fx-bottom-item' : 'fx-nav-item',
         href: '#/' + item.id,
         'data-nav': item.id,
-        title: t('nav.' + item.id),
+        title: label(item.id),
       },
       icon(item.glyph, { size: bottom ? 20 : 18, className: 'fx-nav-glyph' }),
-      h('span', { text: bottom ? t('nav.short.' + item.id) : t('nav.' + item.id) }),
+      h('span', { text: label(item.id, bottom) }),
       badge,
     );
     if (!links.has(item.id)) links.set(item.id, []);
@@ -173,8 +162,8 @@ export function createShell({ onLogout, onHelp }) {
       'a',
       { class: 'fx-nav-item', href: '#/' + item.id, 'aria-current': active === item.id ? 'page' : null },
       icon(item.glyph, { size: 20, className: 'fx-nav-glyph' }),
-      h('span', { text: t('nav.' + item.id) }),
-      item.id === 'requests' && badgeCount('requests') ? h('span', { class: 'fx-nav-badge', text: String(badgeCount('requests')) }) : null,
+      h('span', { text: label(item.id) }),
+      item.id === LAYOUT.badge && badgeCount(LAYOUT.badge) ? h('span', { class: 'fx-nav-badge', text: String(badgeCount(LAYOUT.badge)) }) : null,
     );
   }
 
@@ -233,13 +222,13 @@ export function createShell({ onLogout, onHelp }) {
       }
       if (id && !BOTTOM.includes(id)) moreBtn.setAttribute('aria-current', 'page');
       else moreBtn.removeAttribute('aria-current');
-      crumb.replaceChildren(h('span', { text: id ? t('nav.' + id) : t('app.name') }));
+      crumb.replaceChildren(h('span', { text: id ? label(id) : t('app.name') }));
     },
     setBadge(id, n) {
       for (const { el: b, anchor } of badges.get(id) || []) {
         b.hidden = !n;
         b.textContent = n ? (n > 99 ? '99+' : String(n)) : '';
-        anchor.setAttribute('aria-label', n ? t('nav.withBadge', { name: t('nav.' + id), n }) : '');
+        anchor.setAttribute('aria-label', n ? t('nav.withBadge', { name: label(id), n }) : '');
         if (!n) anchor.removeAttribute('aria-label');
       }
     },

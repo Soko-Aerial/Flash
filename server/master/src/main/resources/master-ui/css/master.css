@@ -42,3 +42,6 @@ body { margin: 0; background: var(--c-bg); color: var(--c-text); font-family: va
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* The empty header cell above a row's actions carries the header band too, so the band runs the table's full width. */
+.table thead td { background: var(--c-sunken); border-bottom: 1px solid var(--c-line); }

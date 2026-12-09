@@ -1152,6 +1152,42 @@ class AdminApiTest {
     }
 
     @Test
+    fun homeCountsTheRequestsStillWaitingForAnOrganisationAdminOnly() = testApplication {
+        val r = Realm(hooks = RecordingHooks())
+        mount(r)
+        r.directory.createDepartment("dept-gh", "Ghana", emptyList(), isOrgAdmin = true)
+        val s = client.signIn(r)
+        suspend fun waiting(session: Sess) = HubRestCodec.decode<OverviewDto>(client.getA("/overview", session).bodyAsText()).waitingToJoin
+        assertEquals(0, waiting(s))
+        val ids = (1..3).map { i -> r.ask("dev-$i").created.requestId }
+        assertEquals(3, waiting(s))
+        assertEquals(HttpStatusCode.OK, client.postJson("/org-join-requests/${ids[0]}/reject", s, OrgJoinRejectBody()).status)
+        assertEquals(HttpStatusCode.OK, client.postJson("/org-join-requests/${ids[1]}/accept", s, OrgJoinAcceptBody()).status)
+        assertEquals(1, waiting(s), "an answered request no longer waits")
+
+        val head = r.admins.createHead("head-gh", "HeadPassword123!", "boss", "Ghana Head", listOf("dept-gh"), null)
+        r.now += 31_000
+        val login = client.post("/admin/api/v1/login") {
+            header("Origin", "http://localhost")
+            contentType(ContentType.Application.Json)
+            setBody(HubRestCodec.encode(LoginBody("head-gh", "HeadPassword123!", r.admins.generateTotp(head.totpSecret, r.now / 1000))))
+        }
+        assertEquals(HttpStatusCode.OK, login.status, login.bodyAsText())
+        val headSession = Sess(login.setCookie().first { it.name == "flash_admin_session" }.value, HubRestCodec.decode<LoginDto>(login.bodyAsText()).csrfToken)
+        assertEquals(0, waiting(headSession), "join requests are organisation-wide: a department head is not shown them")
+
+        r.now += OrgJoinRequests.PENDING_TTL_MS
+        assertEquals(0, waiting(client.signIn(r)), "a request past its expiry no longer waits, before the sweep runs")
+    }
+
+    @Test
+    fun aStandaloneHubCountsNoOneWaitingToJoin() = testApplication {
+        val r = Realm()
+        mount(r)
+        assertEquals(0, HubRestCodec.decode<OverviewDto>(client.getA("/overview", client.signIn(r)).bodyAsText()).waitingToJoin)
+    }
+
+    @Test
     fun theListFiltersByStatusAndPages() = testApplication {
         val r = Realm(hooks = RecordingHooks())
         mount(r)

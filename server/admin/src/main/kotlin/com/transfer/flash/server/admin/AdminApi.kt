@@ -451,6 +451,7 @@ private fun Route.overviewRoutes(d: AdminApiDeps) {
                 audit = if (scope is ConsoleScope.Org) AuditHeadDto(head?.first, head?.second, d.audit.size()) else AuditHeadDto(),
                 deviceQuota = if (scope is ConsoleScope.Org) d.config.deviceQuota else 0,
                 serverVersion = com.transfer.flash.server.config.ServerVersion.value,
+                waitingToJoin = if (scope is ConsoleScope.Org && d.masterHooks.orgId != null) d.orgJoin?.pendingCount(d.clock()) ?: 0 else 0,
             ),
         )
     }

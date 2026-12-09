@@ -1237,4 +1237,134 @@ export default {
   'announcements.conflict.title': 'Concurrent edit conflict',
   'announcements.conflict.text': 'Another administrator updated this announcement while you were editing it.',
   'announcements.conflict.reload': 'Reload announcement',
+
+  // ---- SIMPLE console (MASTER-MULTITENANT-PLAN §10.5; plan ids in the comments, sentences added in M6-5 in its "Added in M6-5" table)
+  'nav.home': 'Home',
+  'nav.joins': 'Join requests',
+  'nav.people': 'People',
+  'nav.invite': 'Invite',
+  'nav.groups': 'Departments & groups',
+  'nav.groupRequests': 'Group join requests',
+  'nav.short.home': 'Home',
+  'nav.short.joins': 'Requests',
+  'nav.short.people': 'People',
+  'nav.short.invite': 'Invite',
+  'nav.short.groups': 'Groups',
+  'nav.short.groupRequests': 'Group requests',
+  'nav.group.organisation': 'Organisation',
+  'nav.group.advanced': 'Advanced', // advanced_menu
+  'console.entry.title': 'Sign in to your organisation console', // console_entry_title
+  'console.entry.email': 'Work email', // console_entry_email
+  'console.login.password': 'Password', // console_login_password
+  'console.login.code': 'Authenticator code', // console_login_code
+  'console.login.codeNeeded': 'Enter the code from your authenticator app.', // console_login_code_needed
+  'simple.login.submit': 'Sign in',
+  'simple.login.forgot': 'Forgot password?', // login_forgot
+  'simple.login.emailRequired': 'Enter your work email.',
+  'simple.login.passwordRequired': 'Enter your password.',
+  'simple.backToLogin': 'Back to sign in',
+  'simple.email.invalid': 'Enter an email address like name@example.com.', // email_invalid
+  'simple.forgot.title': 'Reset your password', // forgot_title
+  'simple.forgot.body': "Enter your work email. If it has a console account, we'll send a link to reset your password.", // forgot_body
+  'simple.forgot.send': 'Send link', // forgot_send
+  'simple.password.new': 'New password',
+  'simple.password.repeat': 'New password again',
+  'simple.password.rule': 'At least 12 characters.', // setup_password_rule
+  'simple.password.tooLong': 'At most 128 characters.',
+  'simple.password.mismatch': 'The two passwords are not the same.',
+  'simple.reset.title': 'Choose a new password', // reset_title
+  'simple.reset.linkBad': 'This reset link was already used or has expired. Ask for a new one.', // reset_link_bad
+  'simple.confirm.title': 'Confirm your new email',
+  'simple.confirm.body': 'Confirm only if you asked to change your sign-in email. Afterwards you sign in with the new address.',
+  'simple.confirm.submit': 'Confirm',
+  'simple.confirm.linkBad': 'This link was already used or has expired. Change your email again in Settings.', // email_link_bad
+  'simple.setup.title': 'Set your password', // setup_title
+  'simple.setup.linkBad': 'This link was already used or has expired. Ask your Flash contact for a new one.', // setup_link_used
+  'simple.setup.step': 'Step {n} of {total}',
+  'simple.setup.totp': 'Turn on authenticator codes (recommended)', // setup_totp_offer
+  'simple.setup.skip': 'Skip',
+  'simple.setup.done': "You're set up",
+  'simple.setup.doneText': 'You can change the logo, your password and authenticator codes later in Settings.',
+  'simple.setup.open': 'Open the console',
+  'logo.label': 'Organisation logo', // logo_label
+  'logo.help': "PNG or JPEG, up to 1 MB. It's shown as a square in the Flash organisation list.", // logo_help
+  'logo.upload': 'Upload logo', // logo_upload
+  'logo.remove': 'Remove logo', // logo_remove
+  'logo.badType': 'Use a PNG or JPEG image.', // logo_bad_type
+  'logo.tooBig': 'This image is larger than 1 MB.', // logo_too_big
+  'logo.tooLargePixels': 'This image is larger than 4096 × 4096 pixels.', // logo_too_large_pixels
+  'logo.unreadable': "We couldn't read this image. Try saving it again as PNG.", // logo_unreadable
+  'logo.state.set': 'A logo is set.',
+  'logo.state.none': 'No logo yet.',
+  'logo.saved': 'The logo was saved.',
+  'logo.removed': 'The logo was removed.',
+  'logo.preview': 'The organisation logo',
+  'simple.totp.turnOn': 'Turn on authenticator codes',
+  'simple.totp.turnOff': 'Turn off',
+  'simple.totp.state.on': 'Authenticator codes are on.',
+  'simple.totp.state.off': 'Authenticator codes are off.',
+  'simple.totp.scan': 'Scan this code with your authenticator app, then enter the code it shows.',
+  'simple.totp.qr': 'QR code for your authenticator app',
+  'simple.totp.secret': 'Or type this key into the app',
+  'simple.totp.copy': 'Copy key',
+  'simple.totp.confirm': 'Turn on',
+  'simple.totp.offHint': 'Enter a code from your authenticator app to turn codes off.',
+  'simple.account.title': 'Your account',
+  'simple.account.passwordTitle': 'Password',
+  'simple.account.emailTitle': 'Sign-in email',
+  'simple.account.totpTitle': 'Authenticator codes',
+  'simple.account.currentPassword': 'Current password',
+  'simple.account.currentPassword.required': 'Enter your current password.',
+  'simple.account.changePassword': 'Change password',
+  'simple.account.email': 'You sign in with',
+  'simple.account.newEmail': 'New email',
+  'simple.account.changeEmail': 'Change email',
+  'simple.admins.title': 'Admins', // admins_title
+  'simple.admins.add': 'Add admin', // admins_add
+  'simple.admins.role': 'Role',
+  'simple.admins.roleNeeded': 'Choose a role.',
+  'simple.admins.department': 'Department',
+  'simple.admins.chooseDepartment': 'Choose a department',
+  'simple.admins.departmentNeeded': 'Choose a department for a department head.', // admins_department_needed
+  'simple.admins.col.email': 'Email',
+  'simple.admins.col.role': 'Role',
+  'simple.admins.col.department': 'Department',
+  'simple.admins.col.totp': 'Authenticator',
+  'simple.admins.col.lastLogin': 'Last sign-in',
+  'simple.admins.col.actions': 'Actions',
+  'simple.admins.totp.on': 'On',
+  'simple.admins.totp.off': 'Off',
+  'simple.admins.never': 'Never',
+  'simple.admins.you': 'You',
+  'simple.admins.remove': 'Remove',
+  'simple.admins.removeConfirm': 'Remove {email}? They will be signed out and can no longer open this console.', // admins_remove_confirm
+  'simple.admins.removed': '{email} was removed.',
+  'simple.admins.linkNote': "Email isn't set up on this server, so no email was sent. Give this link to {email} yourself. It works for 72 hours.",
+  'simple.admins.link': 'Setup link',
+  'simple.admins.copyLink': 'Copy link',
+  'simple.home.waiting': 'Waiting to join', // home_waiting
+  'simple.home.people': 'People', // home_people
+  'simple.home.invites': 'Active invites', // home_invites
+  'simple.home.review': 'Review requests',
+  'simple.home.groupRequests': { one: '{n} request to join a group is waiting.', other: '{n} requests to join groups are waiting.' },
+  'simple.invite.button': 'Invite someone', // invite_button
+  'simple.invite.options': 'Options', // invite_options
+  'simple.invite.sub': 'Makes a link for one person to join as a member. It works once, for 7 days.',
+  'simple.invite.uses.hint': 'From 1 to 1000.',
+  'simple.invite.expiry.hint': 'From 1 hour to 30 days.',
+  'simple.invite.result': 'Invite link',
+  'simple.joins.title': 'Join requests', // requests_title
+  'simple.joins.empty': 'No one is waiting.', // requests_empty
+  'simple.joins.time': 'Requested {time}', // requests_row_time
+  'simple.joins.accept': 'Accept', // requests_accept
+  'simple.joins.reject': 'Reject', // requests_reject
+  'simple.joins.acceptTitle': 'Add {name} to {org}', // requests_accept_title
+  'simple.joins.department': 'Department', // requests_accept_department
+  'simple.joins.noDepartment': 'No department', // requests_no_department
+  'simple.joins.role': 'They join as a member.',
+  'simple.joins.rejectTitle': 'Reject {name}?', // requests_reject_title
+  'simple.joins.reason': 'Reason (optional — they will see it)', // requests_reject_reason
+  'simple.joins.accepted': '{name} can now join.',
+  'simple.joins.rejected': '{name} was rejected.',
+  'simple.joins.more': 'Show more',
 };

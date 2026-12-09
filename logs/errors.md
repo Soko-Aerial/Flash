@@ -19249,3 +19249,62 @@ Node admin-UI tests: 110/110. No browser check yet; it is covered by the M4 cons
 
 ### Status
 RESOLVED in code (host-tested). The browser check is owed under MDIR-05.
+
+## ERROR-1141 — Four console defects that unit tests passed and a browser render showed
+
+### Date
+2026-12-09
+
+### Area
+Hub admin console (SIMPLE profile, M6-5, not yet committed) and master console (organisation page since M3)
+
+### Symptoms
+Found by rendering the consoles in headless Chrome against a stub API before committing M6-5:
+1. Settings → Organisation logo showed an error whether or not a logo was set.
+2. The logo preview could never appear, even right after an upload, which then reported a failure.
+3. The SIMPLE sidebar and menu had no People item.
+4. On the master's organisation page the Unlock (and now every action) button stood outside the table's columns and was taller
+   than its row; the header band stopped before the last column.
+
+### Environment
+Chrome 158 headless (DevTools protocol, exact viewports 1440, 768 and 390 px); Node 24 for the unit tests.
+
+### Error
+```text
+Attribute not on the allow-list: src          (dom.js h(), from logoPanel's preview <img>)
+SyntaxError: Unexpected token ... is not valid JSON   (api.js, GET /org/logo answered image/png)
+```
+
+### Root cause
+1. `GET /admin/api/v1/org/logo` serves the stored PNG (or 404 when there is none), but `logoPanel` read it as JSON `{sha256}`.
+2. `dom.js` refuses every attribute outside its allow-list, and `src` is not on it, so `h('img', { src })` threw.
+3. `profile.js` listed `people` in the SIMPLE group while the item's id is `devices` (People is its label). The shell keeps only
+   ids it may open, so the item was dropped. The layout test looked labels up by id, and `nav.people` exists, so it passed.
+4. The master views put `class: 'row-actions'` (`display: inline-flex`) on the `<td>` itself, which takes the cell out of table
+   layout. The thead's empty last cell is a `<td>` and only `th` carried the header band.
+
+### Failed attempts
+Headless `--window-size=390,...` gives a 504 px viewport (Chrome's minimum window width), so the first "390" shots were crops that
+looked like overflow. The DevTools protocol's `Emulation.setDeviceMetricsOverride` gives the exact width.
+
+### Working fix
+1. `api.get(path, { blob: true })` returns the body as a Blob; `logoPanel.loadStored()` previews it and treats 404 as no logo. After an
+   upload the card shows the PNG the hub stored (it redraws every upload), not the chosen file.
+2. `dom.js` accepts `src` on an `<img>` only, with a `blob:` URL only; any other `src` still fails as before.
+3. The group lists `devices`. A new test checks that every id a layout places (groups, bottom bar, home, badge) is a navigation item.
+4. The buttons sit in a `<div class="row-actions">` inside the cell; `master.css` gives the thead's empty cell the header band.
+
+### Verification
+- Admin UI Node 141/141 and master UI Node 23/23.
+- Mutations caught: 404 treated as an error; `src` allowed on any tag; no blob read; `people` put back; Remove authenticator
+  offered always; Retry now offered on failed rows.
+- Re-rendered at all three widths: no script errors, no horizontal overflow (`scrollWidth == innerWidth`). Screenshots are in
+  `docs/testing/measurements/2026-12-09-cons/`.
+
+### Related files
+- `server/admin/src/main/resources/admin-ui/js/{api.js,dom.js,profile.js,views/simpleaccount.js}`
+- `server/master/src/main/resources/master-ui/js/views/{org.js,mail.js}`, `server/master/src/main/resources/master-ui/css/master.css`
+- `tools/console-shots/` (the stub API and the capture script)
+
+### Status
+RESOLVED in code (host-rendered against a stub API). A real hub and master check is owed under CONS-13.

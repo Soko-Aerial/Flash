@@ -164,6 +164,8 @@ data class OverviewDto(
     val audit: AuditHeadDto,
     val deviceQuota: Int,
     val serverVersion: String = "",
+    /** Organisation join requests waiting for an answer (§9.3), for organisation scope on a hub a master runs; 0 otherwise. */
+    val waitingToJoin: Int = 0,
 )
 
 @Serializable

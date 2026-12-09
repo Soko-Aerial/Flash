@@ -6,6 +6,7 @@ import { createStepUp, StepUpError } from './stepup.js';
 import { session, setSession } from './state.js';
 import { toast, toastError } from './ui/toast.js';
 import { t } from './i18n.js';
+import { consoleProfile, SIMPLE } from './profile.js';
 
 const handlers = new Map();
 
@@ -56,12 +57,14 @@ export function setEnrolHook(fn) {
 }
 
 /**
- * Runs a dangerous action: step-up first, then `perform(stepUpId)`. Failures become plain toasts; the promise resolves to the result or
+ * Runs a dangerous action: step-up first, then `perform(stepUpId)`. A SIMPLE console has no step-up (§10.1: the session and CSRF are
+ * enough and `/stepup/*` answers 404), so there it performs at once with no id. Failures become plain toasts; the promise resolves to the result or
  * to `undefined` when the action did not happen (the caller can check). Errors that the caller wants to handle itself are rethrown when
  * [rethrow] is true.
  */
 export async function guarded(action, target, perform, { rethrow = false } = {}) {
   try {
+    if (consoleProfile() === SIMPLE) return await perform(undefined);
     return await stepUp.run({ action, target, needKey: (reason) => enrolHook(reason) }, perform);
   } catch (e) {
     if (e instanceof StepUpError) {

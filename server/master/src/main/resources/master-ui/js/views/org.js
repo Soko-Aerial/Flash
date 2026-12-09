@@ -1,6 +1,6 @@
 // One organisation (§7.7): status with Suspend / Resume, Restart, the operator's listing switch, the device limit, the
-// delegation, and the administrators with Unlock, or "Add the first admin" while it has none (M6). A provisioning
-// organisation shows where setting up stopped, with Retry and Discard.
+// delegation, and the administrators with Send password reset email, Change email, Remove authenticator and Unlock, or "Add the
+// first admin" while it has none (M6). A provisioning organisation shows where setting up stopped, with Retry and Discard.
 
 import { h, mount } from '../../shared/js/dom.js';
 import { t } from '../../shared/js/i18n.js';
@@ -10,6 +10,7 @@ import { confirmDialog, openDialog } from '../../shared/js/ui/dialog.js';
 import { toast, toastError } from '../../shared/js/ui/toast.js';
 import { api, go } from '../app.js';
 import { statusBadge, devicesText, linkBlock } from './orgs.js';
+import { adminActions } from '../model.js';
 
 export async function orgView(main, id) {
   mount(main, skeleton('lines', 6));
@@ -188,26 +189,104 @@ function adminsCard(org, detail, reload) {
   const th = (key) => h('th', { scope: 'col', text: t(key) });
   const row = (a) => {
     const state = a.locked ? badge(t('m_admins_locked'), 'bad') : a.disabled ? badge(t('m_admins_disabled'), 'neutral') : badge(t('m_admins_can_sign_in'), 'ok');
-    const unlock = a.locked ? button({ label: t('m_admins_unlock'), variant: 'secondary', size: 'sm' }) : null;
-    if (unlock) {
-      unlock.addEventListener('click', () =>
-        withBusy(unlock, async () => {
-          try {
-            await api.post('/orgs/' + org.orgId + '/admins/' + encodeURIComponent(a.username) + '/unlock');
-            toast(t('m_admins_unlocked', { admin: a.username }), { kind: 'success' });
-            reload(await api.get('/orgs/' + org.orgId));
-          } catch (e) {
-            toastError(e, t('m_error_retry', { error: e.code }));
-          }
-        }),
-      );
-    }
-    return h('tr', null, h('td', null, mono(a.username)), h('td', { text: a.email || '' }), h('td', { text: a.role }), h('td', null, state), h('td', { class: 'row-actions' }, unlock));
+    const lastLogin = a.lastLoginMs ? formatDateTime(a.lastLoginMs) : t('m_admins_never');
+    const buttons = adminActions(a).map((kind) => adminButton(org, a, kind, reload));
+    return h(
+      'tr',
+      null,
+      h('td', null, mono(a.username)),
+      h('td', { text: a.email || '' }),
+      h('td', { text: a.role }),
+      h('td', { text: t(a.totpEnabled ? 'm_on' : 'm_off') }),
+      h('td', { text: lastLogin }),
+      h('td', null, state),
+      h('td', null, h('div', { class: 'row-actions' }, buttons)),
+    );
   };
   return card(
     { title: t('m_org_admins') },
-    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', null, h('tr', null, th('m_admins_username'), th('m_admins_email'), th('m_admins_role'), th('m_admins_state'), h('td'))), h('tbody', null, detail.admins.map(row)))),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', null, h('tr', null, th('m_admins_username'), th('m_admins_email'), th('m_admins_role'), th('m_admins_totp'), th('m_admins_last_login'), th('m_admins_state'), h('td'))), h('tbody', null, detail.admins.map(row)))),
   );
+}
+
+const ADMIN_BUTTON = {
+  reset: 'm_admins_reset',
+  email: 'm_admins_change_email',
+  totp: 'm_admins_remove_totp',
+  unlock: 'm_admins_unlock',
+};
+
+/** One action of an administrator row; each one reloads the organisation afterwards, so the table shows the hub's state. */
+function adminButton(org, a, kind, reload) {
+  const btn = button({ label: t(ADMIN_BUTTON[kind]), variant: kind === 'totp' ? 'danger' : 'secondary', size: 'sm' });
+  const path = '/orgs/' + org.orgId + '/admins/' + encodeURIComponent(a.username);
+  const who = a.email || a.username;
+  const refresh = async () => reload(await api.get('/orgs/' + org.orgId));
+  const run = (fn) =>
+    withBusy(btn, async () => {
+      try {
+        await fn();
+      } catch (e) {
+        toastError(e, t('m_error_retry', { error: e.code }));
+      }
+    });
+  btn.addEventListener('click', async () => {
+    if (kind === 'unlock') {
+      return run(async () => {
+        await api.post(path + '/unlock');
+        toast(t('m_admins_unlocked', { admin: a.username }), { kind: 'success' });
+        await refresh();
+      });
+    }
+    if (kind === 'reset') {
+      return run(async () => {
+        const done = await api.post(path + '/reset');
+        // §7.7: the reset link is shown to the operator once, whether or not it was also emailed.
+        if (done.link) {
+          const dlg = openDialog({ title: t('m_admins_reset'), size: 'md', body: [h('p', { text: t('m_admins_reset_link', { email: who }) }), linkBlock(done.link)], actions: [button({ label: t('m_close'), variant: 'primary', on: { click: () => dlg.close() } })] });
+        }
+        await refresh();
+      });
+    }
+    if (kind === 'totp') {
+      const ok = await confirmDialog({ title: t('m_admins_remove_totp'), message: t('m_admins_remove_totp_confirm', { admin: who }), confirmLabel: t('m_admins_remove_totp'), danger: true });
+      if (!ok) return undefined;
+      return run(async () => {
+        await api.post(path + '/remove-totp');
+        toast(t('m_admins_totp_removed', { admin: who }), { kind: 'success' });
+        await refresh();
+      });
+    }
+    return changeEmailDialog(path, who, refresh);
+  });
+  return btn;
+}
+
+/** Change email (§7.7): one field; the hub refuses a malformed or taken address with the plan's sentence, shown on the field. */
+function changeEmailDialog(path, who, refresh) {
+  const email = field({ label: t('m_admins_new_email'), control: textInput({ type: 'email', maxlength: 254, name: 'email', autocomplete: 'off' }), required: true });
+  const save = button({ label: t('m_admins_change_email'), variant: 'primary' });
+  const dlg = openDialog({
+    title: t('m_admins_change_email'),
+    size: 'sm',
+    body: [h('p', { class: 'dialog-message', text: t('m_admins_change_email_text', { admin: who }) }), email.el],
+    actions: [button({ label: t('m_cancel'), variant: 'ghost', on: { click: () => dlg.close() } }), save],
+  });
+  save.addEventListener('click', () =>
+    withBusy(save, async () => {
+      email.clearError();
+      try {
+        await api.post(path + '/email', { email: email.input.value });
+        dlg.close();
+        toast(t('m_admins_email_changed', { admin: who, email: email.input.value.trim().toLowerCase() }), { kind: 'success' });
+        await refresh();
+      } catch (e) {
+        if (e.status === 400 || e.status === 409) email.setError(e.message || t('m_error_retry', { error: e.code }));
+        else toastError(e, t('m_error_retry', { error: e.code }));
+      }
+    }),
+  );
+  email.input.focus();
 }
 
 /** "Add the first admin" (§15 M6 decision 7): one email; the setup link is shown once, and emailed when mail is on. */

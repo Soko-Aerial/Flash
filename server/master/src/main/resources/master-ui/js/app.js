@@ -13,6 +13,7 @@ import { loginView } from './views/login.js';
 import { orgsView, createView } from './views/orgs.js';
 import { orgView } from './views/org.js';
 import { auditView } from './views/audit.js';
+import { mailView } from './views/mail.js';
 
 export const API_BASE = '/master/api/v1';
 
@@ -48,7 +49,7 @@ function nav(current) {
     'header',
     { class: 'm-top' },
     h('strong', { class: 'm-brand', text: t('m_login_title') }),
-    h('nav', { class: 'm-nav', 'aria-label': t('m_login_title') }, link('#/orgs', 'm_orgs_title', current !== 'audit'), link('#/audit', 'm_audit_title', current === 'audit')),
+    h('nav', { class: 'm-nav', 'aria-label': t('m_login_title') }, link('#/orgs', 'm_orgs_title', current !== 'audit' && current !== 'mail'), link('#/mail', 'm_mail_title', current === 'mail'), link('#/audit', 'm_audit_title', current === 'audit')),
     h('span', { class: 'm-user', text: state.session.username }),
     button({ label: t('m_sign_out'), variant: 'ghost', size: 'sm', on: { click: signOut } }),
   );
@@ -78,6 +79,7 @@ function render() {
   if (where.view === 'new') createView(main);
   else if (where.view === 'org') orgView(main, where.id);
   else if (where.view === 'audit') auditView(main, where.page);
+  else if (where.view === 'mail') mailView(main);
   else orgsView(main);
 }
 

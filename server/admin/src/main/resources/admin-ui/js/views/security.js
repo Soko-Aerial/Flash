@@ -17,7 +17,7 @@ import { loadInto } from '../ui/boundary.js';
 import { askToEnrol } from '../ui/keydialog.js';
 import { stepUp } from '../app.js';
 import { delegationBody } from './delegation.js';
-import { downloadText } from './setup.js';
+import { downloadText } from '../download.js';
 import { devicePicker, loadDeviceNames, deviceLabel } from './devicepicker.js';
 import { setActiveTable } from '../shortcuts.js';
 

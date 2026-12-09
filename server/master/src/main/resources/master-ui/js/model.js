@@ -3,9 +3,10 @@
 
 import strings from './strings.js';
 
-/** `#/orgs`, `#/orgs/new`, `#/orgs/<id>`, `#/audit?page=2`; anything else is the organisation list. */
+/** `#/orgs`, `#/orgs/new`, `#/orgs/<id>`, `#/mail`, `#/audit?page=2`; anything else is the organisation list. */
 export function route(parsed) {
   const [first, second] = parsed.segments;
+  if (first === 'mail') return { view: 'mail' };
   if (first === 'audit') {
     const page = Number.parseInt(parsed.query.page || '1', 10);
     return { view: 'audit', page: Number.isFinite(page) && page >= 1 ? page : 1 };
@@ -55,4 +56,29 @@ export function slugPreview(input) {
 export function auditPaging(page, size, total) {
   const offset = (page - 1) * size;
   return { offset, hasNewer: page > 1, hasOlder: offset + size < total };
+}
+
+/**
+ * The status chip of an outbox row (§7.7 Mail). A `queued` row that has failed an attempt waits for its next one ("Will retry") and
+ * is the only kind Retry now can bring forward; a `failed` row gave up and had its parameters wiped, so only repeating the action that
+ * made it sends it again.
+ */
+export function mailStatusOf(row) {
+  if (row.status === 'sent') return { key: 'm_mail_status_sent', tone: 'ok' };
+  if (row.status === 'failed') return { key: 'm_mail_status_failed', tone: 'bad' };
+  if (row.attempts > 0) return { key: 'm_mail_status_retrying', tone: 'warn' };
+  return { key: 'm_mail_status_queued', tone: 'neutral' };
+}
+
+/** Whether the Mail page offers Retry now on [row]: a queued row whose last attempt failed (`MailOutbox.retryNow`). */
+export function canRetryMail(row) {
+  return row.status === 'queued' && row.attempts > 0;
+}
+
+/** The actions an administrator row offers (§7.7): reset and change email always, Remove authenticator only while codes are on. */
+export function adminActions(admin) {
+  const out = ['reset', 'email'];
+  if (admin.totpEnabled) out.push('totp');
+  if (admin.locked) out.push('unlock');
+  return out;
 }

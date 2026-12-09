@@ -18,7 +18,7 @@
 
 **Quality contract:** [`HUB-QUALITY-CONTRACT.md`](HUB-QUALITY-CONTRACT.md) applies to every phase.
 
-**Test IDs:** `PGSQL-01..04`, `MTEN-01..15`, `MDIR-01..05`, `OJR-01..16`, `CONS-01..10`, `MAIL-01..08`, `LOGO-01..04`, `SRVMOD-01` in `docs/testing/TEST-BACKLOG.md`.
+**Test IDs:** `PGSQL-01..04`, `MTEN-01..15`, `MDIR-01..05`, `OJR-01..16`, `CONS-01..13`, `MAIL-01..08`, `LOGO-01..04`, `SRVMOD-01` in `docs/testing/TEST-BACKLOG.md`.
 
 ---
 
@@ -1207,6 +1207,98 @@ Tests: for every row, one FULL test (unchanged behaviour) and one SIMPLE test (t
 | `admins_remove_self` | You can't remove yourself. Ask another organisation admin to do it. |
 | `admins_department_needed` | Choose a department for a department head. |
 
+#### Added in M6-5
+
+The hub console's own keys (`admin-ui/js/strings/en.js`) for sentences §10.5 does not name. A key carrying a §10.5 id in its `en.js`
+comment is that row's text; every other SIMPLE key is listed here word for word. `admin-ui-tests/simple.test.mjs` checks both. A
+plural is written `one / other`.
+
+| Key | Text |
+|---|---|
+| `nav.home` | Home |
+| `nav.joins` | Join requests |
+| `nav.people` | People |
+| `nav.invite` | Invite |
+| `nav.groups` | Departments & groups |
+| `nav.groupRequests` | Group join requests |
+| `nav.short.home` | Home |
+| `nav.short.joins` | Requests |
+| `nav.short.people` | People |
+| `nav.short.invite` | Invite |
+| `nav.short.groups` | Groups |
+| `nav.short.groupRequests` | Group requests |
+| `nav.group.organisation` | Organisation |
+| `simple.login.submit` | Sign in |
+| `simple.login.emailRequired` | Enter your work email. |
+| `simple.login.passwordRequired` | Enter your password. |
+| `simple.backToLogin` | Back to sign in |
+| `simple.password.new` | New password |
+| `simple.password.repeat` | New password again |
+| `simple.password.tooLong` | At most 128 characters. |
+| `simple.password.mismatch` | The two passwords are not the same. |
+| `simple.confirm.title` | Confirm your new email |
+| `simple.confirm.body` | Confirm only if you asked to change your sign-in email. Afterwards you sign in with the new address. |
+| `simple.confirm.submit` | Confirm |
+| `simple.setup.step` | Step {n} of {total} |
+| `simple.setup.skip` | Skip |
+| `simple.setup.done` | You're set up |
+| `simple.setup.doneText` | You can change the logo, your password and authenticator codes later in Settings. |
+| `simple.setup.open` | Open the console |
+| `logo.state.set` | A logo is set. |
+| `logo.state.none` | No logo yet. |
+| `logo.saved` | The logo was saved. |
+| `logo.removed` | The logo was removed. |
+| `logo.preview` | The organisation logo |
+| `simple.totp.turnOn` | Turn on authenticator codes |
+| `simple.totp.turnOff` | Turn off |
+| `simple.totp.state.on` | Authenticator codes are on. |
+| `simple.totp.state.off` | Authenticator codes are off. |
+| `simple.totp.scan` | Scan this code with your authenticator app, then enter the code it shows. |
+| `simple.totp.qr` | QR code for your authenticator app |
+| `simple.totp.secret` | Or type this key into the app |
+| `simple.totp.copy` | Copy key |
+| `simple.totp.confirm` | Turn on |
+| `simple.totp.offHint` | Enter a code from your authenticator app to turn codes off. |
+| `simple.account.title` | Your account |
+| `simple.account.passwordTitle` | Password |
+| `simple.account.emailTitle` | Sign-in email |
+| `simple.account.totpTitle` | Authenticator codes |
+| `simple.account.currentPassword` | Current password |
+| `simple.account.currentPassword.required` | Enter your current password. |
+| `simple.account.changePassword` | Change password |
+| `simple.account.email` | You sign in with |
+| `simple.account.newEmail` | New email |
+| `simple.account.changeEmail` | Change email |
+| `simple.admins.role` | Role |
+| `simple.admins.roleNeeded` | Choose a role. |
+| `simple.admins.department` | Department |
+| `simple.admins.chooseDepartment` | Choose a department |
+| `simple.admins.col.email` | Email |
+| `simple.admins.col.role` | Role |
+| `simple.admins.col.department` | Department |
+| `simple.admins.col.totp` | Authenticator |
+| `simple.admins.col.lastLogin` | Last sign-in |
+| `simple.admins.col.actions` | Actions |
+| `simple.admins.totp.on` | On |
+| `simple.admins.totp.off` | Off |
+| `simple.admins.never` | Never |
+| `simple.admins.you` | You |
+| `simple.admins.remove` | Remove |
+| `simple.admins.removed` | {email} was removed. |
+| `simple.admins.linkNote` | Email isn't set up on this server, so no email was sent. Give this link to {email} yourself. It works for 72 hours. |
+| `simple.admins.link` | Setup link |
+| `simple.admins.copyLink` | Copy link |
+| `simple.home.review` | Review requests |
+| `simple.home.groupRequests` | {n} request to join a group is waiting. / {n} requests to join groups are waiting. |
+| `simple.invite.sub` | Makes a link for one person to join as a member. It works once, for 7 days. |
+| `simple.invite.uses.hint` | From 1 to 1000. |
+| `simple.invite.expiry.hint` | From 1 hour to 30 days. |
+| `simple.invite.result` | Invite link |
+| `simple.joins.role` | They join as a member. |
+| `simple.joins.accepted` | {name} can now join. |
+| `simple.joins.rejected` | {name} was rejected. |
+| `simple.joins.more` | Show more |
+
 ### 10.5a Master console strings (exact)
 
 | Id | Text |
@@ -1320,6 +1412,41 @@ is used again, and `m_org_created_token`, `m_org_setup_address` and `m_org_setup
 | `m_admins_first_link` | Send this link to {email}. It works once, for 72 hours: |
 | `m_admins_email` | Email |
 | `email_invalid` | Enter an email address like name@example.com. |
+
+**Added in M6-5** (the administrator actions and the Mail page of §7.7; `m_admins_reset`, `m_admins_change_email`,
+`m_admins_remove_totp` and `m_mail_test_sent` above are used as they stand):
+
+| Id | Text |
+|---|---|
+| `m_admins_totp` | Authenticator |
+| `m_admins_last_login` | Last sign-in |
+| `m_admins_never` | Never |
+| `m_on` | On |
+| `m_off` | Off |
+| `m_close` | Close |
+| `m_admins_reset_link` | Password reset link for {email}. It works once, for 60 minutes: |
+| `m_admins_new_email` | New email |
+| `m_admins_change_email_text` | {admin} signs in with the new email from now on. Both addresses get a notice, and {admin}'s open sessions end. |
+| `m_admins_email_changed` | {admin} now signs in with {email}. |
+| `m_admins_remove_totp_confirm` | Remove {admin}'s authenticator? They sign in with their password only until they turn codes on again. |
+| `m_admins_totp_removed` | {admin} now signs in with a password only. |
+| `m_mail_title` | Mail |
+| `m_mail_configured` | Email is sent through {host}, port {port}. |
+| `m_mail_test_to` | Send a test email to |
+| `m_mail_test_button` | Send test email |
+| `m_mail_outbox` | Outbox |
+| `m_mail_empty` | No email in the last 30 days. |
+| `m_mail_col_created` | Created |
+| `m_mail_col_to` | To |
+| `m_mail_col_template` | Email |
+| `m_mail_col_attempts` | Attempts |
+| `m_mail_col_error` | Last error |
+| `m_mail_status_queued` | Waiting |
+| `m_mail_status_retrying` | Will retry |
+| `m_mail_status_sent` | Sent |
+| `m_mail_status_failed` | Failed |
+| `m_mail_retry` | Retry now |
+| `m_mail_retried` | It will be sent again in a moment. |
 
 ### 10.6 Email (password reset, admin invites, email change) — D-14
 
@@ -2382,6 +2509,41 @@ does not change in any way.
   1440, 768 and 390 px.
 - **M6-6:** docs (protocol, routes, security, ADR-399 version, probes, `CONS`/`MAIL`/`LOGO` rows), the M6 report, and
   the test-server deployment.
+
+### M6 report (2026-12-09, branch `feature/master-server`, `11a7672e`..M6-6)
+
+**Result.** A hub that a master runs serves the SIMPLE console. Its administrators sign in with an email and a password,
+and authenticator codes are optional. Setup, reset and email-change links are one-time and arrive by email from the
+master's sealed outbox, or are shown once while mail is off. Step-up, the approver phone, recovery codes and the key screens
+are gone, and the routes enforce it (404), not only the menu. The console has Home, Join requests (M5), one-click Invite, and
+Settings with the listing, the logo, the admins and the person's own account. The master operator can add an
+organisation's first admin, send a password reset, change an admin's email, remove an authenticator and unlock, and has a
+Mail page. A self-hosted FULL hub is unchanged: the same navigation, pages and step-up, which the Node tests check.
+
+| Step | Commit | What | Tests |
+|---|---|---|---|
+| M6-1 | `11a7672e` | profile FULL/SIMPLE, SIMPLE admin identity (`admin` v2), FULL-only routes 404 | two-profile `AdminApiTest` |
+| M6-2 | `9e27f3ec` | `:server:mail`: Angus Mail, templates, sealed outbox, worker, `mail.send` | `MailOutboxTest`, `MailTemplatesTest`, `AngusMailTransportTest` |
+| M6-3a | `4f7de3b2` | links, forgot password, SIMPLE admins and account routes, console-email hooks | `SimpleConsoleLinksTest`, `AdminApiTest` |
+| M6-3b + M6-4 | `c477d74e` | master admin actions and Mail API, reconcile job, `/console` entry; logos end to end | `MasterConsoleWebTest`, `ConsoleEntryTest`, `LogoImageTest`; half A 1,085/0, half B 203/0 |
+| M6-5 + M6-6 | (this commit) | SIMPLE console pages, master admin actions and Mail page, `waitingToJoin`; docs, backlog, redeploy | admin UI Node 141/141, master UI Node 23/23; half A 1,087/0, half B 203/0 |
+
+**Mutations** (each run, caught, restored): M6-1..M6-4 are listed in `logs/progress.md`. M6-5: `guarded` bypass in FULL;
+a department head opening Join requests; a static import of `security.js`; the password minimum; the invite default; a
+plan sentence changed in `en.js`; the logo size limit; the department-head scope and the expiry filter of `waitingToJoin`;
+Remove authenticator always offered; Retry now on failed rows; the logo 404 treated as an error; `src` allowed on any tag;
+no blob read; `people` put back as a navigation id.
+
+**Deviations:** ADR-399 "Built (M6-2)" to "Built (M6-5)". The ones a reader of §10 would trip over: `waitingToJoin` is new in
+the overview; group join requests have no SIMPLE menu item (Home links to them); confirm-email waits for a click; the test
+email goes to a typed address; `dom.js` takes `src` on an `<img>` with a `blob:` URL only.
+
+**Found by rendering, before commit (ERROR-1141):** four defects that the unit tests passed. The consoles were rendered
+in headless Chrome against a stub API at 1440, 768 and 390 px, light and dark
+(`docs/testing/measurements/2026-12-09-cons/`, `tools/console-shots/`). That is a layout check, not a server check.
+
+**Owed:** a real email for every §10.6.2 template (M8, needs OD-6's SMTP), `CONS-01..13`, `MAIL-01..08` and `LOGO-01..04`
+in a browser on the test server and with the app (M7).
 
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

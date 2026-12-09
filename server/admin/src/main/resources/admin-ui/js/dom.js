@@ -19,6 +19,14 @@ export function isSafeHref(value) {
   return v.startsWith('blob:');
 }
 
+/**
+ * `src` is not on the allow-list: an `<img>` may carry only a `blob:` URL the console made itself from bytes the hub served
+ * (the organisation logo, §10.7; CSP `img-src 'self' data: blob:`). Anything else is refused like any unlisted attribute.
+ */
+function isBlobImage(el, value) {
+  return String(el.tagName).toLowerCase() === 'img' && String(value).startsWith('blob:');
+}
+
 function doc() {
   return globalThis.document;
 }
@@ -44,6 +52,8 @@ function applyProps(el, props, isSvg) {
       value(el);
     } else if (key === 'style' || /^on/i.test(key)) {
       throw new Error('Attribute not allowed: ' + key);
+    } else if (key === 'src' && isBlobImage(el, value)) {
+      el.setAttribute('src', String(value));
     } else if (!ATTR_ALLOW.test(key)) {
       throw new Error('Attribute not on the allow-list: ' + key);
     } else {

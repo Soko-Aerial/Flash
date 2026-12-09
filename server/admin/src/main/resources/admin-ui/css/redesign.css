@@ -711,3 +711,25 @@ dialog.drawer { border-left-color: var(--c-line); }
 @media (prefers-reduced-motion: reduce) {
   .fx-live .dot { animation: none; }
 }
+
+/* ------------------------------------------------------------------ SIMPLE console (MASTER-MULTITENANT-PLAN §10.4) */
+.card-subhead { font-size: var(--fs-md); font-weight: 600; margin: var(--s-4) 0 var(--s-2); }
+.card-subhead:first-child { margin-top: 0; }
+.disclosure { border-top: 1px solid var(--c-line); padding-top: var(--s-3); }
+.disclosure > summary { cursor: pointer; font-weight: 600; color: var(--c-accent-text); min-height: var(--control-h); display: flex; align-items: center; }
+.disclosure > summary:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; border-radius: var(--r-control); }
+.disclosure[open] > summary { margin-bottom: var(--s-3); }
+.logo-row { display: flex; align-items: center; gap: var(--s-3); }
+.logo-preview:empty { display: none; }
+.logo-img { display: block; width: 96px; height: 96px; object-fit: cover; border-radius: var(--r-card); border: 1px solid var(--c-line); background: var(--c-sunken); }
+.join-list { list-style: none; display: flex; flex-direction: column; gap: var(--s-3); padding: 0; margin: 0; }
+.join-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-4); padding: var(--s-4); }
+.join-text { min-width: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.join-name { font-weight: 600; overflow-wrap: anywhere; }
+.join-note { margin: 0; color: var(--c-text); overflow-wrap: anywhere; }
+.join-actions { display: flex; gap: var(--s-2); flex-shrink: 0; }
+@media (max-width: 599px) {
+  .join-row { flex-direction: column; }
+  .join-actions { width: 100%; }
+  .join-actions > .btn { flex: 1 1 0; }
+}

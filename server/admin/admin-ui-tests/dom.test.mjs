@@ -33,6 +33,15 @@ test('an attribute outside the allow-list is refused', () => {
   assert.throws(() => h('a', { target: '_blank' }), /allow-list/);
 });
 
+test('an image takes only a blob URL the console made; any other src is refused', () => {
+  assert.equal(h('img', { src: 'blob:https://flash.example/1', alt: 'logo' }).attributes.get('src'), 'blob:https://flash.example/1');
+  assert.throws(() => h('img', { src: 'https://evil.example/x.png' }), /allow-list/);
+  assert.throws(() => h('img', { src: 'data:image/svg+xml,<svg onload=alert(1)>' }), /allow-list/);
+  assert.throws(() => h('img', { src: '/o/acme/console/api/v1/org/logo' }), /allow-list/);
+  assert.throws(() => h('script', { src: 'blob:https://flash.example/1' }), /allow-list/);
+  assert.throws(() => h('iframe', { src: 'blob:https://flash.example/1' }), /allow-list/);
+});
+
 test('event handlers must be functions', () => {
   assert.throws(() => h('button', { on: { click: 'alert(1)' } }), /function/);
   let clicks = 0;

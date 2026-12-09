@@ -1,5 +1,72 @@
 # Progress Log
 
+## 2026-12-09 — Phase M6-5/M6-6: the SIMPLE console pages and the master's admin actions and Mail page, host-verified
+
+### Worked on
+MASTER-MULTITENANT-PLAN §10 (M6), steps M6-5 and M6-6, after M6-1..M6-4 (`c477d74e`).
+
+### Changed
+- Hub console:
+  - `profile.js` holds the navigation per profile, `routes.js` loads pages on demand per profile, and `simple.js` holds
+    the pure rules.
+  - New pages: Home, Join requests, Invite someone, Settings (listing, logo, admins, your account), and the signed-out
+    pages (sign in by email, forgot password, and the setup, reset and confirm-email links).
+  - `guarded` performs an action at once in SIMPLE.
+  - `downloadText` moved to `download.js` and `listingCard` to `views/listingcard.js`, so the SIMPLE pages never load
+    FULL's setup or step-up modules.
+  - `api.get(..., { blob: true })` reads the stored logo as an image.
+  - `dom.js` accepts `src` on an `<img>`, with a `blob:` URL only.
+- Server: `OverviewDto.waitingToJoin` and `OrgJoinRequests.pendingCount` (organisation admins of a hub a master runs; 0
+  otherwise).
+- Master console:
+  - Send password reset email, Change email, Remove authenticator and Unlock on each administrator row.
+  - A Mail page: SMTP host and port, Send test email, and the outbox with Retry now.
+  - Row buttons now sit inside their table cell.
+- `tools/console-shots/` (a stub API and a DevTools-protocol capture script) and 54 screenshots in
+  `docs/testing/measurements/2026-12-09-cons/` (`.gitignore` now keeps that path).
+- `smoke.py` M6 checks for the redeploy.
+- Docs:
+  - plan §10.5 "Added in M6-5" (83 rows) and §10.5a "Added in M6-5" (29 rows);
+  - the M6 report;
+  - ADR-399 status BUILT and "Built (M6-5)" with eight deviations;
+  - `docs/security.md` (the `src` exception);
+  - ERROR-1141;
+  - backlog statuses for CONS/MAIL/LOGO, plus CONS-11..13.
+
+### Why
+D-5, D-13, D-14 and D-18: an organisation's people run their console with an email and a password, and the operator can
+help them without touching their hub.
+
+### Verification
+- Admin UI Node 141/141, master UI Node 23/23.
+- `AdminApiTest` 59/0 (two new tests: the waiting count, and a standalone hub's 0), `AdminConsoleWebTest` 16/0.
+- Gate half A: 1,087 tests, 0 failures. Gate half B: 203 tests, 0 failures.
+- Mutations, each caught and restored:
+  - JS: `guarded` bypass; a department head opening Join requests; a static `security.js` import; the password minimum;
+    the invite default; a plan sentence; the logo limit; Remove authenticator always offered; Retry now on failed rows;
+    a logo 404 treated as an error; `src` on any tag; no blob read; the `people` id.
+  - Kotlin: the department-head scope and the expiry filter of `waitingToJoin`.
+- Rendered in headless Chrome 158 against a stub API: 9 pages at 1440, 768 and 390 px, dark and light. No script errors
+  and no horizontal overflow. This is a layout check, not a server check.
+
+### Problems
+- ERROR-1141, four defects the unit tests passed and the render showed:
+  - the logo read as JSON;
+  - `src` refused, so no preview;
+  - People missing from the SIMPLE navigation;
+  - master row buttons outside the table.
+- Headless `--window-size` cannot go below about 500 px, so the first "390" shots were crops. The DevTools protocol sets
+  the exact width.
+- The approval dialog cannot be loaded lazily in FULL, because the step-up flow needs its handle synchronously. FULL
+  preloads it; SIMPLE never loads it.
+
+### Remaining
+The test-server redeploy with backups (all of M6 is new there: tenant `admin` v2 and the master's mail and logo tables);
+`CONS-*`, `MAIL-*` and `LOGO-*` in a real browser and with real mail (M8); then M7, the app.
+
+### Next AI
+Read the M6 report in plan §15, then M7 (§11). Write `docs/ui/org-onboarding.md` to DESIGNED before any Compose code.
+
 ## 2026-12-09 — Phase M6-1..M6-4: SIMPLE console accounts, mail and logos on the server, host-verified, not deployed
 
 ### Worked on

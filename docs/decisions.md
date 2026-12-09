@@ -9386,8 +9386,8 @@ by the owner (D-15); OD-1 is not asked until the owner lifts the hold.
 ## ADR-399 — Master sends email for console password reset, admin invites and email change (Stream M, 2026-12-07)
 
 ### Status
-ACCEPTED in direction by the owner (D-14: "send forgot password request to their email or even change their email too"). Nothing
-built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider is OD-6.
+ACCEPTED in direction by the owner (D-14: "send forgot password request to their email or even change their email too"). BUILT
+in M6 (2026-12-09, `feature/master-server`; see "Built (M6-2)" to "Built (M6-5)" below); no real mailbox has received it yet (M8). Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider is OD-6.
 
 ### Decision
 1. Only the master sends mail, through **Eclipse Angus Mail** over SMTP with STARTTLS or TLS and certificate checking on. There is no
@@ -9474,6 +9474,31 @@ A mailbox compromise gives the console password for an account without TOTP. Thi
      cannot sign a hash the bytes do not have.
   5. `/api/v1/hub/logo` answers `Cache-Control: private` (it needs a bearer); the front-door route answers `public`.
   6. An EXIF orientation is not applied: the decoder ignores metadata on purpose, so a sideways JPEG photo stays sideways.
+
+### Built (M6-5, 2026-12-09)
+- **Hub console, SIMPLE profile (§10.1-§10.5):** `profile.js` (navigation per profile), `routes.js` (pages loaded on demand per
+  profile), `simple.js` (pure rules), and the pages Home, Join requests, Invite and Settings plus the signed-out pages (sign in,
+  forgot password, and the setup, reset and confirm-email links). FULL is unchanged: same navigation, same pages, same step-up.
+  A SIMPLE console never loads the step-up, approver, key or setup-wizard screens (`profile.test.mjs` walks the import graph).
+- **Master console:** Send password reset email, Change email, Remove authenticator and Unlock on every administrator row, and the
+  Mail page (SMTP host and port, Send test email, the outbox with Retry now).
+- **Deviations from the plan text, each deliberate:**
+  1. `app.js` still imports the step-up flow engine (`stepup.js`, `stepup-key.js`) statically; in SIMPLE it only defines
+     constants, because `guarded` returns before using it. The step-up screens and dialogs are never loaded.
+  2. A confirm-email link confirms only when the person presses the button, so a mail scanner that opens links does not confirm.
+  3. Group join requests (FULL's Requests page) have no place in the SIMPLE navigation; Home links to them while any wait.
+  4. `OverviewDto.waitingToJoin` is added for the Home count and the navigation badge: organisation join requests still waiting,
+     for an organisation administrator of a hub a master runs; 0 for a department head and for a standalone hub.
+  5. The SIMPLE invite has no note field: Options hold department, number of uses and expiry only.
+  6. Remove authenticator is offered only while the administrator has codes on, and Retry now only on a queued mail that has
+     failed an attempt: a failed mail has its parameters wiped (`MailOutbox.retryNow`), so it is sent again by repeating the action.
+  7. The test email goes to an address the operator types: master logins have no stored email (§7.7 says "the operator's own
+     address").
+  8. `dom.js` accepts `src` on an `<img>` only, and only with a `blob:` URL the console made from bytes the hub served (the logo
+     preview; CSP `img-src blob:`). Every other `src` is still refused.
+- **Verified on the host:** admin UI Node 141/141, master UI Node 23/23, `AdminApiTest` 59/0, `AdminConsoleWebTest` 16/0, mutation
+  checks listed in `logs/progress.md`. Rendered in headless Chrome against a stub API at 1440, 768 and 390 px
+  (`docs/testing/measurements/2026-12-09-cons/`); that render found the four defects of ERROR-1141 before commit.
 
 ## ADR-400 — Split the hub server into Gradle modules after M2; no Rust port now (Stream M, 2026-12-07)
 

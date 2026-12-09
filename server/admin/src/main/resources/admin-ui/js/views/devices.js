@@ -14,7 +14,7 @@ import { createTable } from '../ui/table.js';
 import { openDrawer, openDialog } from '../ui/dialog.js';
 import { toast, toastError } from '../ui/toast.js';
 import { setActiveTable } from '../shortcuts.js';
-import { downloadText } from './setup.js';
+import { downloadText } from '../download.js';
 import { icon } from '../icons.js';
 import { isOrgAdmin } from '../state.js';
 

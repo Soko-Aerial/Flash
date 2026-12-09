@@ -10,7 +10,7 @@ import { createTable } from '../ui/table.js';
 import { openDrawer } from '../ui/dialog.js';
 import { toast, toastError } from '../ui/toast.js';
 import { setActiveTable } from '../shortcuts.js';
-import { downloadText } from './setup.js';
+import { downloadText } from '../download.js';
 import { icon } from '../icons.js';
 
 const PAGE = 200;

@@ -34,6 +34,8 @@ keystore.properties
 *.pk8
 # PC0 and later device measurement dumps (tools/pc0); summaries go to logs/experiments.md
 measurements/
+# ...but console screenshots the plans ask for live in docs/testing/measurements/<date>-<area>/ (IMPLEMENTER-EXPECTATIONS).
+!docs/testing/measurements/
 
 # Server runtime state and local database
 data/

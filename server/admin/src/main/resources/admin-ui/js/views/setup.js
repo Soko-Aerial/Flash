@@ -11,6 +11,7 @@ import { groupText } from '../format.js';
 import * as keys from '../stepup-key.js';
 import { button, field, textInput, banner, withBusy, copyButton, skeleton, mono } from '../ui/widgets.js';
 import { authFrame } from './login.js';
+import { downloadText } from '../download.js';
 
 const STEPS = ['token', 'account', 'authenticator', 'recovery', 'done'];
 const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
@@ -29,16 +30,6 @@ function stepper(current) {
       );
     }),
   );
-}
-
-export function downloadText(filename, text) {
-  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = h('a', { href: url, download: filename, class: 'sr-only' });
-  globalThis.document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 /**

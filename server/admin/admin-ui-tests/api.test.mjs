@@ -137,3 +137,13 @@ test('204 and raw text answers', async () => {
   const csv = createApi({ fetchImpl: async () => response(200, 'a,b\r\n1,2\r\n') });
   assert.equal(await csv.get('/audit/export', { raw: true }), 'a,b\r\n1,2\r\n');
 });
+
+test('a blob read asks for the image and returns the body as a Blob; a refusal is still an ApiError', async () => {
+  const png = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
+  const ok = recorder(() => ({ ...response(200), blob: async () => png }));
+  const got = await createApi({ fetchImpl: ok.fetchImpl }).get('/org/logo', { blob: true });
+  assert.equal(got, png);
+  assert.equal(ok.calls[0].init.headers.Accept, 'image/png, application/json');
+  const none = recorder(() => response(404, { code: 'ERR_NOT_FOUND', message: 'Not found.' }));
+  await assert.rejects(createApi({ fetchImpl: none.fetchImpl }).get('/org/logo', { blob: true }), (e) => e instanceof ApiError && e.status === 404);
+});

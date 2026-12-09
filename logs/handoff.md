@@ -1,7 +1,19 @@
 # Current Handoff
 
-> **2026-12-09 (latest) — M6-1..M6-4 built and host-verified on `feature/master-server`: SIMPLE console accounts, mail and logos (server side). Not deployed.**
-> - Commits `11a7672e`, `9e27f3ec`, `4f7de3b2` and the M6-3b/M6-4 commit.
+> **2026-12-09 (latest) — M6 complete in code on `feature/master-server`: the SIMPLE console pages and the master's admin actions and Mail page (M6-5), docs and backlog (M6-6). Test-server redeploy: see below.**
+> - Hub console (SIMPLE): Home, Join requests, Invite someone, Settings (listing, logo, admins, your account), the
+>   signed-out pages and the setup, reset and confirm-email links. FULL is unchanged. Server: `OverviewDto.waitingToJoin`.
+> - Master console: Send password reset email, Change email, Remove authenticator and Unlock per admin; the Mail page.
+> - Verified: admin UI Node 141/141, master UI Node 23/23, gate half A 1,087/0, half B 203/0; mutations listed in
+>   `logs/progress.md`. Rendered against a stub API at 1440, 768 and 390 px, light and dark
+>   (`docs/testing/measurements/2026-12-09-cons/`); that render found ERROR-1141, fixed.
+> - Not verified: any real browser session on a running hub, any real email (OD-6 SMTP is open; mail is off on the test
+>   server, so links are shown to the operator), any device.
+> - Next: M7, the app (plan §11). First write `docs/ui/org-onboarding.md` to DESIGNED (AGENTS §34), then an M7 explain-back
+>   in plan §15, then code. Owed tests: CONS-01..13, MAIL-01..08, LOGO-01..04 (M8 with the owner).
+
+> **2026-12-09 — M6-1..M6-4 built and host-verified on `feature/master-server`: SIMPLE console accounts, mail and logos (server side). Not deployed.**
+> - Commits `11a7672e`, `9e27f3ec`, `4f7de3b2` and `c477d74e` (M6-3b/M6-4).
 > - Server: SIMPLE profile for every tenant, links by mail through the master's sealed outbox (`:server:mail`), the master's
 >   admin actions and Mail API, the console-email reconcile job, the `/console` entry page, and organisation logos
 >   (upload, signed hash in the list, front-door and enrolled-device routes). See ADR-399 "Built" sections for deviations.

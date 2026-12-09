@@ -1,5 +1,7 @@
 // The signed-in session as the console knows it. The CSRF token lives only in memory (never localStorage, never a URL).
 
+import { consoleProfile, canOpenRoute, isOrgAdminRole } from './profile.js';
+
 const listeners = new Set();
 
 export const session = {
@@ -27,6 +29,8 @@ export function setSession(dto) {
   session.approverDeviceId = dto.approverDeviceId || null;
   session.displayName = dto.displayName || '';
   session.departments = Array.isArray(dto.departments) ? dto.departments : [];
+  session.email = dto.email || '';
+  session.totpEnabled = dto.totpEnabled !== false;
   if (dto.serverTimeMs) session.skewMs = dto.serverTimeMs - Date.now();
   session.lastActivity = Date.now();
   emit();
@@ -48,6 +52,8 @@ export function clearSession() {
   session.approverDeviceId = null;
   session.displayName = '';
   session.departments = [];
+  session.email = '';
+  session.totpEnabled = true;
   emit();
 }
 
@@ -56,12 +62,11 @@ export function isSignedIn() {
 }
 
 export function isOrgAdmin() {
-  const role = (session.role || '').toUpperCase();
-  return role === 'ORG_ADMIN' || role === 'ADMIN';
+  return isOrgAdminRole(session.role);
 }
 
 export function canOpenConsoleRoute(route) {
-  return isOrgAdmin() || (route !== 'audit' && route !== 'settings');
+  return canOpenRoute(consoleProfile(), session.role, route);
 }
 
 /** Milliseconds left of the absolute session lifetime, on the hub's clock. */
