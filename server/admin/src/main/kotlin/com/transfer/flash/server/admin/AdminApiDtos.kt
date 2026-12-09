@@ -44,6 +44,18 @@ data class SetupCompleteDto(val username: String, val recoveryCodes: List<String
 @Serializable
 data class LoginBody(val username: String, val password: String, val code: String)
 
+/** SIMPLE sign-in (§10.1): the code is sent only by an administrator who turned authenticator codes on. */
+@Serializable
+data class EmailLoginBody(val email: String, val password: String, val code: String = "")
+
+/** SIMPLE `POST /account/password` (§10.1a). */
+@Serializable
+data class AccountPasswordBody(val current: String, val new: String)
+
+/** SIMPLE `POST /account/totp/enable`: the new seed, shown once, with its QR code. */
+@Serializable
+data class TotpEnrolmentDto(val secret: String, val otpAuthUri: String, val qrSvg: String)
+
 @Serializable
 data class LoginDto(
     val username: String,
@@ -71,6 +83,10 @@ data class SessionDto(
     val displayName: String = "",
     /** Plan A1: departments this login is bound to (empty for org admins and empty-scope heads). */
     val departments: List<DepartmentRefDto> = emptyList(),
+    /** SIMPLE: the sign-in email (null on a FULL hub). */
+    val email: String? = null,
+    /** False only for a SIMPLE administrator who has not turned authenticator codes on. */
+    val totpEnabled: Boolean = true,
 )
 
 @Serializable
@@ -317,6 +333,11 @@ data class AdminDto(
     val displayName: String = "",
     val departments: List<String> = emptyList(),
     val linkedDeviceId: String? = null,
+    /** SIMPLE: the sign-in email (null on a FULL hub). */
+    val email: String? = null,
+    val totpEnabled: Boolean = true,
+    /** The last successful sign-in, or null (M6). */
+    val lastLoginMs: Long? = null,
 )
 
 @Serializable

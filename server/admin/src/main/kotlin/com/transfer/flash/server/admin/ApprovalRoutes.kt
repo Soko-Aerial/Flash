@@ -37,9 +37,12 @@ fun Route.approvalRoutes(
     principalResolver: HubPrincipalResolver,
     limits: HubRateLimits = HubRateLimits(),
     audit: AuditSink = AuditSink.None,
+    /** False on a hub that serves the SIMPLE console: there is no approver phone there (§10.1), and both routes answer 404. */
+    enabled: Boolean = true,
 ) {
     get(HubContract.PATH_APPROVALS) {
         val principal = call.requirePrincipal(principalResolver) ?: return@get
+        if (!enabled) return@get call.respondError(HttpStatusCode.NotFound, HubErrorCodes.ERR_NOT_FOUND, MESSAGE_NOT_FOUND)
         if (!limits.principal.tryAcquire(principal.deviceId)) {
             call.tooManyRequests(limits.principal.retryAfterSeconds(principal.deviceId))
             return@get
@@ -53,6 +56,7 @@ fun Route.approvalRoutes(
 
     post("${HubContract.PATH_APPROVALS}/{id}") {
         val principal = call.requirePrincipal(principalResolver) ?: return@post
+        if (!enabled) return@post call.respondError(HttpStatusCode.NotFound, HubErrorCodes.ERR_NOT_FOUND, MESSAGE_NOT_FOUND)
         if (!limits.principal.tryAcquire(principal.deviceId)) {
             call.tooManyRequests(limits.principal.retryAfterSeconds(principal.deviceId))
             return@post
@@ -79,4 +83,5 @@ fun Route.approvalRoutes(
 
 private const val MAX_SIGNATURE_CHARS = 256
 private const val MESSAGE_BAD_REQUEST = "The request could not be processed."
+private const val MESSAGE_NOT_FOUND = "Not found."
 private const val MESSAGE_REFUSED = "That approval is not valid. It may have expired, already been answered, or not be meant for this device."

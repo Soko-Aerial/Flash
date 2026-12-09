@@ -313,6 +313,7 @@ internal fun ConsoleScope.allowsGroup(group: GroupCharter): Boolean {
 private fun AdminUser.toDto(d: AdminApiDeps) = AdminDto(
     username, role, disabled, enrolledDeviceId, createdAtMs, createdBy, d.admins.recoveryCodesRemaining(username), approverDeviceId,
     displayName, if (role == AdminUser.ROLE_DEPT_HEAD) d.admins.headDepartments(username).sorted() else emptyList(), linkedDeviceId,
+    email, totpEnabled, lastLoginAtMs,
 )
 
 private fun AdminSession.toRow() = SessionRowDto(sessionId, username, createdAtMs, lastSeenMs, expiresAtMs)
@@ -328,6 +329,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
         // A new administrator can approve everything the console can do: it needs the same step-up as a delegation.
         post {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val b = call.body<AdminCreateBody>() ?: return@post
             if (!call.stepUpOk(d, session, StepUpActions.ADMIN_CREATE, b.username.trim())) return@post
@@ -398,6 +400,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
 
         post("/{username}/password") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val name = call.parameters["username"].orEmpty()
             val b = call.body<PasswordResetBody>() ?: return@post
@@ -415,6 +418,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
         // administrator this ends their own session too; the console says so before it asks.
         post("/{username}/totp-reset") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val name = call.parameters["username"].orEmpty()
             if (d.admins.getAdmin(name) == null) return@post call.notFound()
@@ -429,6 +433,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
 
         post("/{username}/disable") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val name = call.parameters["username"].orEmpty()
             if (d.admins.getAdmin(name) == null) return@post call.notFound()
@@ -446,6 +451,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
 
         post("/{username}/enable") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val name = call.parameters["username"].orEmpty()
             if (d.admins.getAdmin(name) == null) return@post call.notFound()
@@ -459,6 +465,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
 
         post("/me/password") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             val b = call.body<PasswordChangeBody>() ?: return@post
             call.guarded {
                 when (val r = d.admins.changeOwnPasswordLimited(session.username, b.oldPassword, b.newPassword)) {
@@ -483,6 +490,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
 
         post("/me/recovery-codes") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             val b = call.body<FreshCodeBody>() ?: return@post
             // REV-11: new recovery codes are what replaces a lost signer, so once a signer exists they need ITS confirmation too.
             if (d.admins.hasStepUpSigner(session.username) && !call.stepUpOk(d, session, StepUpActions.RECOVERY_REGENERATE, "codes")) return@post
@@ -499,6 +507,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
         // (so a stolen session cookie alone can not install an attacker's key) and the proof that the browser holds the private half.
         post("/me/console-key") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             val b = call.body<ConsoleKeyEnrolBody>() ?: return@post
             if (!d.limits.adminLogin.tryAcquire(d.web.clientKey(call))) {
                 call.response.header("Retry-After", "30")
@@ -517,6 +526,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
         // Binds the administrator to the enrolled admin-role device that confirms dangerous actions (SEC-12).
         post("/me/device") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             val b = call.body<BindDeviceBody>() ?: return@post
             val device = d.identities.device(b.deviceId)
             if (device == null || device.status != DeviceStatus.ACTIVE || device.role != HubRoles.ADMIN) {
@@ -534,6 +544,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
     route("/admins/me/approver") {
         post {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             val b = call.body<ApproverBindBody>() ?: return@post
             val device = d.identities.device(b.deviceId)
             if (device == null || device.status != DeviceStatus.ACTIVE || device.role != HubRoles.ADMIN) {
@@ -563,6 +574,7 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
         // The loss path: a lost phone is unbound with one of the administrator's one-time recovery codes. Nothing else can remove it.
         post("/remove") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             val b = call.body<ApproverRemoveBody>() ?: return@post
             if (!d.limits.adminLogin.tryAcquire(d.web.clientKey(call))) {
                 call.response.header("Retry-After", "30")

@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.http.BaselineHeaders
 import com.transfer.flash.server.http.ConsoleSecurityHeaders
 import com.transfer.flash.server.http.StaticAssets
@@ -75,9 +76,14 @@ val AdminConsoleHeaders = createApplicationPlugin("AdminConsoleHeaders") {
  * though, uses [AdminWeb.consoleBasePath]: the shell carries it as `<html data-base="...">`, its asset links are relative to the
  * shell's own address, and every redirect `Location` starts with it.
  */
-fun Route.adminConsoleRoutes(web: AdminWeb, assets: StaticAssets = StaticAssets("admin-ui")) {
+fun Route.adminConsoleRoutes(
+    web: AdminWeb,
+    assets: StaticAssets = StaticAssets("admin-ui"),
+    /** The console the shell loads: `<html data-profile="full|simple">` (§10.1). The routes refuse the other profile's API anyway. */
+    profile: ConsoleProfile = ConsoleProfile.FULL,
+) {
     val base = web.consoleBasePath
-    val shell = StaticAssets.Render("data-base=$base") { bytes -> withDataBase(bytes, base) }
+    val shell = StaticAssets.Render("data-base=$base data-profile=${profile.attribute}") { bytes -> withDataBase(bytes, base, profile) }
     route("/admin") {
         get {
             if (!web.listenerAllowed(call)) return@get call.notFoundText()
@@ -112,16 +118,17 @@ private val LEGACY_REDIRECTS = mapOf(
 )
 
 /**
- * Adds `data-base="<base>"` to the shell's `<html>` element, which the console scripts read for their API and storage names.
- * [base] matches the base-path pattern checked by `ServerConfig` (lowercase letters, digits, `-` and `/`), so it needs no escaping.
+ * Adds `data-base="<base>"` and `data-profile="<profile>"` to the shell's `<html>` element, which the console scripts read for their
+ * API and storage names and for the views they load. [base] matches the base-path pattern checked by `ServerConfig` (lowercase
+ * letters, digits, `-` and `/`) and the profile is one of two fixed words, so neither needs escaping.
  */
-internal fun withDataBase(html: ByteArray, base: String): ByteArray {
+internal fun withDataBase(html: ByteArray, base: String, profile: ConsoleProfile = ConsoleProfile.FULL): ByteArray {
     require(Regex("^(/[a-z0-9-]+)+$").matches(base)) { "not a console base path: '$base'" }
     val text = String(html, Charsets.UTF_8)
     val tag = "<html "
     val at = text.indexOf(tag)
     check(at >= 0 && text.indexOf(tag, at + 1) < 0) { "the console shell must have exactly one '<html ' element" }
-    return (text.substring(0, at + tag.length) + "data-base=\"$base\" " + text.substring(at + tag.length)).toByteArray(Charsets.UTF_8)
+    return (text.substring(0, at + tag.length) + "data-base=\"$base\" data-profile=\"${profile.attribute}\" " + text.substring(at + tag.length)).toByteArray(Charsets.UTF_8)
 }
 
 private suspend fun ApplicationCall.notFoundText() = respondText("Not found.", ContentType.Text.Plain, HttpStatusCode.NotFound)

@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.security.decodeBase32
 import com.transfer.flash.server.security.encodeBase32
 import com.transfer.flash.server.security.toHex
@@ -462,5 +463,96 @@ class AdminAuthServiceTest {
         val svc = service()
         val uri = svc.getOtpAuthUri("gh admin", "JBSWY3DPEHPK3PXP")
         assertTrue(uri.startsWith("otpauth://totp/Flash%3Agh%20admin?secret=JBSWY3DPEHPK3PXP"), uri)
+    }
+
+    // ------------------------------------------------------------------------------------------------ SIMPLE (M6, §10.1a)
+
+    private fun simple(db: ServerDatabase = PostgresTestDatabase.fresh()) = AdminAuthService(
+        printSetupTokenToConsole = false, db = db, clock = clock, passwordIterations = 1000, profile = ConsoleProfile.SIMPLE,
+    )
+
+    private fun AdminAuthService.addSimple(username: String, email: String, password: String? = "TwelveChars!!") =
+        addAdminDirectlyForTesting(
+            AdminUser(username, password?.let { hashPassword(it) } ?: AdminUser.NO_PASSWORD, null, email = email),
+        )
+
+    @Test
+    fun aFullHubRefusesToStartWhileAnAdministratorHasNoAuthenticator() {
+        val db = PostgresTestDatabase.fresh()
+        simple(db).addSimple("adm_aaaaaaaaaaaaaaaa", "ann@example.com")
+        val refused = assertFailsWith<IllegalStateException> { service(db) }
+        assertTrue(refused.message!!.contains("no authenticator"))
+        assertNotNull(simple(db).loadAdminByEmail("ann@example.com"), "the SIMPLE profile starts on the same database")
+    }
+
+    @Test
+    fun aSimpleHubHasNoSetupTokenAndRefusesEmailSignInOnFull() {
+        val file = Files.createTempDirectory("flash-simple-token").resolve("setup-token.txt")
+        val svc = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh(), clock = clock, setupTokenFile = file, profile = ConsoleProfile.SIMPLE)
+        assertFalse(svc.isSetupOpen())
+        assertNull(svc.openSetupToken())
+        assertFalse(Files.exists(file), "a SIMPLE hub writes no setup token: its first admin comes from the master")
+        assertFailsWith<IllegalStateException> { service().authenticateByEmail("a@example.com", "x", "", "ip") }
+    }
+
+    @Test
+    fun anAdministratorWithoutAPasswordNeverSignsIn() {
+        val svc = simple()
+        svc.addSimple("adm_bbbbbbbbbbbbbbbb", "ben@example.com", password = null)
+        assertIs<AuthResult.InvalidCredentials>(svc.authenticateByEmail("ben@example.com", AdminUser.NO_PASSWORD, "", "ip"))
+        assertIs<AuthResult.InvalidCredentials>(svc.authenticateByEmail("ben@example.com", "", "", "ip"))
+    }
+
+    @Test
+    fun emailSignInIgnoresCaseRecordsTheTimeAndLocksAfterFiveFailuresOnTheUsername() {
+        val svc = simple()
+        svc.addSimple("adm_cccccccccccccccc", "cara@example.com")
+        assertIs<AuthResult.Success>(svc.authenticateByEmail("  Cara@Example.COM ", "TwelveChars!!", "", "ip-1"))
+        assertEquals(now, svc.getAdmin("adm_cccccccccccccccc")!!.lastLoginAtMs)
+        repeat(5) { assertIs<AuthResult.InvalidCredentials>(svc.authenticateByEmail("cara@example.com", "wrong", "", "ip-$it")) }
+        assertIs<AuthResult.Locked>(svc.authenticateByEmail("cara@example.com", "TwelveChars!!", "", "ip-9"))
+        assertTrue(svc.isLockedOut("adm_cccccccccccccccc").isLocked, "the lock is on the username, so the master's Unlock clears it")
+        svc.resetLockout("adm_cccccccccccccccc")
+        assertIs<AuthResult.Success>(svc.authenticateByEmail("cara@example.com", "TwelveChars!!", "", "ip-9"))
+    }
+
+    @Test
+    fun aDisabledSimpleAdministratorIsRefused() {
+        val svc = simple()
+        svc.addSimple("adm_cccccccccccccccc", "cara@example.com")
+        svc.addSimple("adm_dddddddddddddddd", "dan@example.com")
+        svc.setDisabled("adm_cccccccccccccccc", true)
+        assertIs<AuthResult.InvalidCredentials>(svc.authenticateByEmail("cara@example.com", "TwelveChars!!", "", "ip"))
+    }
+
+    @Test
+    fun anAuthenticatorSeedIsStoredOnlyAfterACodeConfirmsItAndExpiresAfterThirtyMinutes() {
+        val svc = simple()
+        svc.addSimple("adm_eeeeeeeeeeeeeeee", "eve@example.com")
+        val first = svc.beginTotp("adm_eeeeeeeeeeeeeeee")!!
+        assertTrue(first.otpAuthUri.contains("eve%40example.com") || first.otpAuthUri.contains("eve@example.com"))
+        now += 31 * 60 * 1000L
+        assertFalse(svc.confirmTotp("adm_eeeeeeeeeeeeeeee", svc.generateTotp(first.secret, now / 1000)), "an abandoned enrolment expires")
+        val second = svc.beginTotp("adm_eeeeeeeeeeeeeeee")!!
+        assertTrue(svc.confirmTotp("adm_eeeeeeeeeeeeeeee", svc.generateTotp(second.secret, now / 1000)))
+        assertNull(svc.beginTotp("adm_eeeeeeeeeeeeeeee"), "codes are already on")
+        assertTrue(svc.getAdmin("adm_eeeeeeeeeeeeeeee")!!.totpEnabled)
+        assertFalse(svc.disableTotp("adm_eeeeeeeeeeeeeeee", "000000"), "turning codes off needs a current code")
+        assertTrue(svc.clearTotp("adm_eeeeeeeeeeeeeeee"), "the master operator removes it without one")
+        val cleared = svc.getAdmin("adm_eeeeeeeeeeeeeeee")!!
+        assertFalse(cleared.totpEnabled)
+        assertNull(cleared.totpSecret)
+    }
+
+    @Test
+    fun thePasswordRuleIsTwelveToOneHundredTwentyEightOnSimpleAndTenOnFull() {
+        val svc = simple()
+        assertFalse(svc.acceptsPassword("x".repeat(11)))
+        assertTrue(svc.acceptsPassword("x".repeat(12)))
+        assertTrue(svc.acceptsPassword("x".repeat(128)))
+        assertFalse(svc.acceptsPassword("x".repeat(129)))
+        val full = service()
+        assertTrue(full.acceptsPassword("x".repeat(10)), "FULL keeps its rule")
+        assertTrue(full.acceptsPassword("x".repeat(500)))
     }
 }

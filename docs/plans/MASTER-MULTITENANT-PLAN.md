@@ -1145,9 +1145,13 @@ Tests: for every row, one FULL test (unchanged behaviour) and one SIMPLE test (t
 | `console_login_code` | Authenticator code |
 | `console_login_failed` | Email or password is wrong. |
 | `console_locked` | Too many attempts. Try again in 15 minutes. |
+| `console_login_code_needed` | Enter the code from your authenticator app. |
+| `console_login_code_wrong` | That code is not right. Enter the newest code from your authenticator app. |
 | `setup_title` | Set your password |
 | `setup_password_rule` | At least 12 characters. |
 | `setup_totp_offer` | Turn on authenticator codes (recommended) |
+| `account_password_wrong` | The current password is not right. |
+| `account_totp_already_on` | Authenticator codes are already on. |
 | `setup_link_used` | This link was already used or has expired. Ask your Flash contact for a new one. |
 | `home_waiting` | Waiting to join |
 | `home_people` | People |

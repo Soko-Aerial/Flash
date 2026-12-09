@@ -20,6 +20,7 @@ import com.transfer.flash.server.http.QrCodeGenerator
 import com.transfer.flash.server.http.receiveBoundedText
 import com.transfer.flash.server.http.respondError
 import com.transfer.flash.server.http.respondJson
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.directory.DirectoryActor
 import com.transfer.flash.server.directory.DirectoryConflictException
@@ -123,6 +124,7 @@ fun Route.adminApiRoutes(d: AdminApiDeps) {
         metricsRoutes(d)
         adminDirectoryRoutes(d)
         adminAccountRoutes(d)
+        simpleAccountRoutes(d)
         auditRoutes(d)
         announcementAdminRoutes(d)
         fileAdminRoutes(d)
@@ -172,8 +174,29 @@ internal suspend fun ApplicationCall.preAuth(d: AdminApiDeps): Boolean {
     return true
 }
 
-/** Verifies the step-up header for [action] on [target]; responds 403 [ERR_STEP_UP] and returns false when missing. */
+/** True on a hub that serves the SIMPLE console (MASTER-MULTITENANT-PLAN §10.1). */
+internal val AdminApiDeps.simple: Boolean get() = config.consoleProfile == ConsoleProfile.SIMPLE
+
+/** A FULL-only route on a SIMPLE hub answers 404 like an unknown route (§10.1a). Responds and returns false there. */
+internal suspend fun ApplicationCall.fullOnly(d: AdminApiDeps): Boolean {
+    if (!d.simple) return true
+    notFound()
+    return false
+}
+
+/** A SIMPLE-only route on a FULL hub answers 404 (§10.1a). Responds and returns false there. */
+internal suspend fun ApplicationCall.simpleOnly(d: AdminApiDeps): Boolean {
+    if (d.simple) return true
+    notFound()
+    return false
+}
+
+/**
+ * Verifies the step-up header for [action] on [target]; responds 403 [ERR_STEP_UP] and returns false when missing. On a SIMPLE
+ * hub there is no step-up (D-13): a valid session and its CSRF token are enough, and the route audits the action itself.
+ */
 internal suspend fun ApplicationCall.stepUpOk(d: AdminApiDeps, session: AdminSession, action: String, target: String): Boolean {
+    if (d.simple) return true
     val id = request.headers["X-Step-Up"]
     if (id.isNullOrBlank() || !d.stepUp.authorize(id, session.username, action, target, session.sessionId)) {
         d.audit.logUnauthenticated(session.username, "stepup.refused", "action=$action target=$target")
@@ -224,6 +247,7 @@ internal fun String?.toIntOr(default: Int, range: IntRange): Int = (this?.toIntO
 private fun Route.authRoutes(d: AdminApiDeps) {
     get("/setup/status") {
         if (!d.web.listenerAllowed(call)) return@get call.notFound()
+        if (!call.fullOnly(d)) return@get
         // REV-07: nothing but "can the setup still be done" before sign-in. Whether administrators exist and the delegation state
         // are not for an anonymous caller (hasAdmins stays in the DTO, always false, for older consoles).
         call.respondJson(SetupStatusDto(setupOpen = d.admins.isSetupOpen(), hasAdmins = false))
@@ -231,6 +255,7 @@ private fun Route.authRoutes(d: AdminApiDeps) {
 
     post("/setup/begin") {
         if (!call.preAuth(d)) return@post
+        if (!call.fullOnly(d)) return@post
         if (!d.limits.adminLogin.tryAcquire(d.web.clientKey(call))) return@post call.tooMany()
         if (!d.admins.isSetupOpen()) return@post respondConflict(call)
         val b = call.body<SetupBeginBody>() ?: return@post
@@ -247,6 +272,7 @@ private fun Route.authRoutes(d: AdminApiDeps) {
 
     post("/setup/complete") {
         if (!call.preAuth(d)) return@post
+        if (!call.fullOnly(d)) return@post
         if (!d.limits.adminLogin.tryAcquire(d.web.clientKey(call))) return@post call.tooMany()
         val b = call.body<SetupCompleteBody>() ?: return@post
         // The proof of the browser key is checked BEFORE the one-shot setup token is consumed: a bad key must not burn the setup.
@@ -274,6 +300,7 @@ private fun Route.authRoutes(d: AdminApiDeps) {
         val ip = d.web.clientIp(call)
         val ipKey = d.web.clientKey(call)
         if (!d.limits.adminLogin.tryAcquire(ipKey)) return@post call.tooMany()
+        if (d.simple) return@post call.simpleLogin(d, ip, ipKey)
         val b = call.body<LoginBody>() ?: return@post
         when (val r = d.admins.authenticate(b.username, b.password, b.code, ipKey)) {
             is AuthResult.Success -> {
@@ -294,6 +321,11 @@ private fun Route.authRoutes(d: AdminApiDeps) {
                 call.respondError(HttpStatusCode.Unauthorized, HubErrorCodes.ERR_AUTH, "The username, password or code is not right.")
             }
             is AuthResult.SetupRequired -> call.respondError(HttpStatusCode.Conflict, "ERR_SETUP_REQUIRED", "Finish the first-run setup first.")
+            // Only SIMPLE sign-in asks for a code separately; a FULL hub never answers these.
+            is AuthResult.CodeRequired, is AuthResult.CodeWrong -> {
+                d.audit.logUnauthenticated(b.username.take(64), "admin.login.failed", "from $ip")
+                call.respondError(HttpStatusCode.Unauthorized, HubErrorCodes.ERR_AUTH, "The username, password or code is not right.")
+            }
         }
     }
 
@@ -318,6 +350,8 @@ private fun Route.authRoutes(d: AdminApiDeps) {
                     ConsoleScope.Org -> emptyList()
                     is ConsoleScope.Departments -> scope.ids.sorted().map { id -> DepartmentRefDto(id, d.directory.getDepartment(id)?.name.orEmpty()) }
                 },
+                email = admin?.email,
+                totpEnabled = admin?.totpEnabled ?: true,
             ),
         )
     }
@@ -894,6 +928,7 @@ private fun Route.revocationRoutes(d: AdminApiDeps) {
         // strictly monotonic, merged; every certificate under a revoked delegation dies at once.
         post("/install") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val r = d.revocations ?: return@post call.notAvailable()
             val list = call.body<RevocationList>() ?: return@post
@@ -908,6 +943,7 @@ private fun Route.revocationRoutes(d: AdminApiDeps) {
 
         post("/serial") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val b = call.body<RevokeSerialBody>() ?: return@post
             val r = d.revocations ?: return@post call.notAvailable()
@@ -932,6 +968,7 @@ private fun Route.delegationRoutes(d: AdminApiDeps) {
 
         post("/reload") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
             val manager = d.delegations ?: return@post call.notAvailable()
             if (!call.stepUpOk(d, session, StepUpActions.DELEGATION_RELOAD, "delegation")) return@post
@@ -946,6 +983,7 @@ private fun Route.delegationRoutes(d: AdminApiDeps) {
         post {
             val session = call.adminSession(d) ?: return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
+            if (!call.fullOnly(d)) return@post
             val manager = d.delegations ?: return@post call.notAvailable()
             val cert = call.body<DelegationCert>() ?: return@post
             if (!call.stepUpOk(d, session, StepUpActions.DELEGATION_INSTALL, "serial:${cert.serial}")) return@post
@@ -1078,6 +1116,7 @@ private fun Route.stepUpRoutes(d: AdminApiDeps) {
     route("/stepup") {
         post("/challenge") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             val b = call.body<StepUpChallengeBody>() ?: return@post
             when (val r = d.stepUp.createChallenge(session.username, b.action, b.target, session.sessionId)) {
                 is StepUpAuth.Created.Ok -> {
@@ -1100,6 +1139,7 @@ private fun Route.stepUpRoutes(d: AdminApiDeps) {
 
         post("/verify") {
             val session = call.adminSession(d) ?: return@post
+            if (!call.fullOnly(d)) return@post
             val b = call.body<StepUpVerifyBody>() ?: return@post
             val challenge = d.stepUp.getChallenge(b.challengeId)
             if (challenge == null || challenge.adminUsername != session.username) {
@@ -1115,6 +1155,7 @@ private fun Route.stepUpRoutes(d: AdminApiDeps) {
         // The console polls this while the administrator answers on the phone (ADR-131).
         get("/{id}") {
             val session = call.adminSession(d) ?: return@get
+            if (!call.fullOnly(d)) return@get
             val challenge = d.stepUp.getChallenge(call.parameters["id"].orEmpty())
             if (challenge == null || challenge.adminUsername != session.username) {
                 return@get call.respondError(HttpStatusCode.NotFound, HubErrorCodes.ERR_NOT_FOUND, "That confirmation has expired.")

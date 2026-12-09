@@ -36,6 +36,7 @@ import com.transfer.flash.server.auth.SqliteRevocationService
 import com.transfer.flash.server.http.TrustedProxies
 import com.transfer.flash.server.auth.authRoutes
 import com.transfer.flash.server.auth.issue
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.config.TlsMaterial
 import com.transfer.flash.server.config.TlsSupport
@@ -327,6 +328,7 @@ class HubServices private constructor(
                 explicitSetupToken = config.setupToken,
                 devPrintSetupToken = config.devEmbeddedRoot,
                 secrets = dataSecrets,
+                profile = config.consoleProfile,
             )
             admins.sealLegacySecrets().let { if (it > 0) log.info("Sealed {} administrator authenticator seed(s) that were stored in plain text", it) }
 
@@ -479,7 +481,7 @@ class HubServices private constructor(
                 apiGate = apiGate,
                 clientAddresses = addresses,
                 hubRoutes = {
-                    adminConsoleRoutes(web)
+                    adminConsoleRoutes(web, profile = config.consoleProfile)
                     adminApiRoutes(
                         AdminApiDeps(
                             web = web,
@@ -560,7 +562,7 @@ class HubServices private constructor(
                         principalResolver = resolver,
                         limits = limits,
                     )
-                    approvalRoutes(stepUp = stepUp, principalResolver = resolver, limits = limits, audit = audit)
+                    approvalRoutes(stepUp = stepUp, principalResolver = resolver, limits = limits, audit = audit, enabled = config.consoleProfile == ConsoleProfile.FULL)
                     val callIce = CallIceService(
                         stunUrls = config.stunUrls,
                         turnUrls = config.turnUrls,

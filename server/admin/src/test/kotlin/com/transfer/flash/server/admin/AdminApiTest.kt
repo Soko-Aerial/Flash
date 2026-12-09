@@ -24,6 +24,7 @@ import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.issue
 import com.transfer.flash.server.auth.sign
 import com.transfer.flash.server.auth.toBase64Spki
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.identity.DeviceStatus
@@ -73,6 +74,8 @@ class AdminApiTest {
         val policy: AdminListenerPolicy = AdminListenerPolicy.Open,
         val limits: HubRateLimits = HubRateLimits.unlimited(),
         val hooks: MasterHooks = MasterHooks.None,
+        /** A SIMPLE hub (§10.1): a master's tenant, signed in by email; "boss" is then `adm_boss` with [SIMPLE_EMAIL]. */
+        val simple: Boolean = false,
     ) {
         var now: Long = System.currentTimeMillis()
         val rootKey = FlashCrypto.generateEcKeyPair()
@@ -95,14 +98,18 @@ class AdminApiTest {
         )
         val tokens = BearerTokenStore(revocations = revocations)
         val enrollment = EnrollmentService(rootKey.toBase64Spki(), serverKey.private, delegation, store = identities, revocations = revocations)
+        val profile = if (simple) ConsoleProfile.SIMPLE else ConsoleProfile.FULL
         val admins = AdminAuthService(
             printSetupTokenToConsole = false, db = db, clock = { now }, passwordIterations = 1000,
-            explicitSetupToken = SETUP_TOKEN,
+            explicitSetupToken = SETUP_TOKEN, profile = profile,
         )
         val audit = AuditLogger(db, clock = { now })
         val directory = OrganizationDirectory.open(db)
         val stepUp = StepUpAuth(admins, identities, revocations, clock = { now })
-        val config = ServerConfig(port = 8443, adminPort = 8444, host = "127.0.0.1", dataDir = "./test-data", tlsMode = "proxy")
+        val config = ServerConfig(
+            port = 8443, adminPort = 8444, host = "127.0.0.1", dataDir = "./test-data", tlsMode = "proxy",
+            masterOrgId = if (simple) 7L else null, consoleProfile = profile,
+        )
         val totpSecret = admins.generateTotpSecret()
         val orgJoin = OrgJoinRequests(db, identities, enrollment, SecretBox.ofKey(ByteArray(32) { 7 }), "https://hub.test")
         val deps = AdminApiDeps(
@@ -114,7 +121,10 @@ class AdminApiTest {
         )
 
         init {
-            if (withAdmin) {
+            if (withAdmin && simple) {
+                admins.addAdminDirectlyForTesting(AdminUser(SIMPLE_ADMIN, admins.hashPassword(adminPassword), null, email = SIMPLE_EMAIL))
+                enrolAdminDevice()
+            } else if (withAdmin) {
                 admins.addAdminDirectlyForTesting(AdminUser("boss", admins.hashPassword(adminPassword), totpSecret))
                 enrolAdminDevice()
                 admins.bindDevice("boss", ADMIN_DEVICE)
@@ -162,8 +172,15 @@ class AdminApiTest {
         }
     }
 
+    private suspend fun HttpClient.emailLogin(email: String = SIMPLE_EMAIL, password: String = adminPassword, code: String = ""): HttpResponse =
+        post("/admin/api/v1/login") {
+            header("Origin", "http://localhost")
+            contentType(ContentType.Application.Json)
+            setBody(HubRestCodec.encode(EmailLoginBody(email, password, code)))
+        }
+
     private suspend fun HttpClient.signIn(r: Realm): Sess {
-        val resp = login(r)
+        val resp = if (r.simple) emailLogin() else login(r)
         assertEquals(HttpStatusCode.OK, resp.status, resp.bodyAsText())
         val cookie = resp.setCookie().first { it.name == "flash_admin_session" }.value
         return Sess(cookie, HubRestCodec.decode<LoginDto>(resp.bodyAsText()).csrfToken)
@@ -370,6 +387,189 @@ class AdminApiTest {
             assertEquals(HttpStatusCode.NotFound, client.get("/admin/api/v1$path").status, path)
         }
         assertEquals(HttpStatusCode.NotFound, client.login(r).status, "not even a login is answered")
+    }
+
+    // ------------------------------------------------------------------------------------------------ SIMPLE profile (M6, §10.1)
+
+    /** One step-up-guarded route of §10.1a that stays in SIMPLE, with a request that reaches its step-up check on FULL. */
+    private class Guarded(val name: String, val call: suspend HttpClient.(Realm, Sess, String?) -> HttpResponse)
+
+    private val guardedRoutes: List<Guarded> = listOf(
+        Guarded("revoke a device") { r, s, up -> enrolThroughApi(r, s, "dev-revoke"); postJson("/devices/dev-revoke/revoke", s, RevokeBody("lost"), stepUp = up) },
+        Guarded("unrevoke a device") { r, s, up ->
+            enrolThroughApi(r, s, "dev-unrevoke")
+            r.revocations.revokeDevice("dev-unrevoke", "lost", "test")
+            postJson("/devices/dev-unrevoke/unrevoke", s, OkDto(), stepUp = up)
+        },
+        Guarded("move a device") { r, s, up ->
+            enrolThroughApi(r, s, "dev-move")
+            put("/admin/api/v1/devices/dev-move") {
+                withSession(s, stepUp = up)
+                contentType(ContentType.Application.Json)
+                setBody(HubRestCodec.encode(DeviceUpdateBody(department = null, moveToDepartment = true)))
+            }
+        },
+        Guarded("replace a device") { r, s, up -> enrolThroughApi(r, s, "dev-replace"); postJson("/devices/dev-replace/replace", s, DeviceReplaceBody(), stepUp = up) },
+        Guarded("invite an administrator device") { _, s, up -> postJson("/invites", s, InviteCreateBody(role = "admin"), stepUp = up) },
+        Guarded("change a setting") { _, s, up ->
+            put("/admin/api/v1/settings") {
+                withSession(s, stepUp = up)
+                contentType(ContentType.Application.Json)
+                setBody(HubRestCodec.encode(SettingChangeBody(SETTING_USES, "3")))
+            }
+        },
+        Guarded("list the organisation") { _, s, up -> putOrg("/listing", s, """{"listed":true}""", up) },
+        Guarded("write the organisation's line") { _, s, up -> putOrg("/description", s, HubRestCodec.encode(OrgDescriptionBody("Builders")), up) },
+    )
+
+    @Test
+    fun everyStepUpRouteThatStaysDemandsAConfirmationOnAFullHub() = testApplication {
+        val r = Realm(hooks = RecordingHooks())
+        mount(r)
+        val s = client.signIn(r)
+        for (route in guardedRoutes) {
+            val refused = route.call(client, r, s, null)
+            assertEquals(HttpStatusCode.Forbidden, refused.status, "FULL ${route.name}: ${refused.bodyAsText()}")
+            assertEquals("ERR_STEP_UP", errorOf(refused).code, "FULL ${route.name}")
+        }
+    }
+
+    @Test
+    fun everyStepUpRouteThatStaysNeedsNoConfirmationOnASimpleHubAndIsStillAudited() = testApplication {
+        val r = Realm(hooks = RecordingHooks(), simple = true)
+        mount(r)
+        val s = client.signIn(r)
+        for (route in guardedRoutes) {
+            val done = route.call(client, r, s, null)
+            assertTrue(done.status.value in 200..299, "SIMPLE ${route.name} needs no confirmation: ${done.status} ${done.bodyAsText()}")
+        }
+        for (action in listOf("device.revoke", "device.unrevoke", "device.replace", "invite.create", "settings.change", "org.listing")) {
+            assertTrue(r.audit.query(AuditFilter(actionPrefix = action)).isNotEmpty(), "SIMPLE still audits $action")
+        }
+        assertTrue(r.audit.query(AuditFilter(actionPrefix = "stepup")).isEmpty(), "and records no confirmation")
+    }
+
+    @Test
+    fun aSimpleHubAnswers404OnEveryFullOnlyRoute() = testApplication {
+        val r = Realm(simple = true)
+        mount(r)
+        val s = client.signIn(r)
+        val code = FreshCodeBody("123456")
+        val refused: List<Pair<String, suspend () -> HttpResponse>> = listOf(
+            "GET /setup/status" to { client.get("/admin/api/v1/setup/status") },
+            "POST /setup/begin" to { client.postJson("/setup/begin", null, SetupBeginBody(SETUP_TOKEN)) },
+            "POST /setup/complete" to { client.postJson("/setup/complete", null, SetupCompleteBody("x", SETUP_TOKEN, "boss", adminPassword, "123456")) },
+            "POST /stepup/challenge" to { client.postJson("/stepup/challenge", s, StepUpChallengeBody(StepUpActions.REVOKE_DEVICE, "x")) },
+            "POST /stepup/verify" to { client.postJson("/stepup/verify", s, StepUpVerifyBody("x", "AA==")) },
+            "GET /stepup/{id}" to { client.getA("/stepup/x", s) },
+            "POST /delegation" to { client.postJson("/delegation", s, r.delegation) },
+            "POST /delegation/reload" to { client.postJson("/delegation/reload", s, OkDto()) },
+            "POST /revocations/install" to { client.post("/admin/api/v1/revocations/install") { withSession(s); contentType(ContentType.Application.Json); setBody("{}") } },
+            "POST /revocations/serial" to { client.postJson("/revocations/serial", s, RevokeSerialBody(1)) },
+            "POST /admins (FULL body)" to { client.postJson("/admins", s, AdminCreateBody("other", adminPassword)) },
+            "POST /admins/{u}/password" to { client.postJson("/admins/$SIMPLE_ADMIN/password", s, PasswordResetBody(adminPassword)) },
+            "POST /admins/{u}/totp-reset" to { client.postJson("/admins/$SIMPLE_ADMIN/totp-reset", s, OkDto()) },
+            "POST /admins/{u}/disable" to { client.postJson("/admins/$SIMPLE_ADMIN/disable", s, OkDto()) },
+            "POST /admins/{u}/enable" to { client.postJson("/admins/$SIMPLE_ADMIN/enable", s, OkDto()) },
+            "POST /admins/me/password" to { client.postJson("/admins/me/password", s, PasswordChangeBody(adminPassword, "another-password-1")) },
+            "POST /admins/me/recovery-codes" to { client.postJson("/admins/me/recovery-codes", s, code) },
+            "POST /admins/me/console-key" to { client.post("/admin/api/v1/admins/me/console-key") { withSession(s); contentType(ContentType.Application.Json); setBody("{}") } },
+            "POST /admins/me/device" to { client.postJson("/admins/me/device", s, BindDeviceBody(ADMIN_DEVICE, "123456")) },
+            "POST /admins/me/approver" to { client.post("/admin/api/v1/admins/me/approver") { withSession(s); contentType(ContentType.Application.Json); setBody("{}") } },
+            "POST /admins/me/approver/remove" to { client.post("/admin/api/v1/admins/me/approver/remove") { withSession(s); contentType(ContentType.Application.Json); setBody("{}") } },
+        )
+        for ((name, request) in refused) {
+            val resp = request()
+            assertEquals(HttpStatusCode.NotFound, resp.status, "$name on SIMPLE: ${resp.bodyAsText()}")
+        }
+        assertEquals(SIMPLE_EMAIL, r.admins.getAdmin(SIMPLE_ADMIN)!!.email, "nothing changed the administrator")
+        assertTrue(r.admins.verifyPassword(adminPassword, r.admins.getAdmin(SIMPLE_ADMIN)!!.passwordHash))
+    }
+
+    @Test
+    fun aFullHubAnswers404OnTheSimpleAccountRoutesAndRefusesAnEmailSignIn() = testApplication {
+        val r = Realm()
+        mount(r)
+        val s = client.signIn(r)
+        assertEquals(HttpStatusCode.NotFound, client.postJson("/account/password", s, AccountPasswordBody(adminPassword, "another-password-1")).status)
+        for (path in listOf("/account/totp/enable", "/account/totp/confirm", "/account/totp/disable")) {
+            assertEquals(HttpStatusCode.NotFound, client.postJson(path, s, FreshCodeBody("123456")).status, path)
+        }
+        assertEquals(HttpStatusCode.BadRequest, client.emailLogin("boss@example.com").status, "a FULL hub reads only its own sign-in body")
+        assertTrue(r.admins.verifyPassword(adminPassword, r.admins.getAdmin("boss")!!.passwordHash))
+    }
+
+    @Test
+    fun aSimpleAdministratorSignsInByEmailAndTheCodeIsAskedOnlyOnceTurnedOn() = testApplication {
+        val r = Realm(simple = true)
+        mount(r)
+        assertEquals(HttpStatusCode.BadRequest, client.login(r).status, "a SIMPLE hub reads only the email sign-in body")
+        val wrong = client.emailLogin(password = "not the password")
+        assertEquals(HttpStatusCode.Unauthorized, wrong.status)
+        val wrongBody = errorOf(wrong)
+        assertEquals(SimpleConsoleText.LOGIN_FAILED, wrongBody.message)
+        val unknown = client.emailLogin(email = "nobody@example.com")
+        assertEquals(wrong.status, unknown.status)
+        assertEquals(wrongBody, errorOf(unknown).copy(correlationId = wrongBody.correlationId), "an unknown address answers the same")
+
+        val s = client.signIn(r)
+        val session = HubRestCodec.decode<SessionDto>(client.getA("/session", s).bodyAsText())
+        assertEquals(SIMPLE_EMAIL, session.email)
+        assertFalse(session.totpEnabled)
+
+        val enrolment = HubRestCodec.decode<TotpEnrolmentDto>(client.postJson("/account/totp/enable", s, OkDto()).bodyAsText())
+        assertTrue(enrolment.qrSvg.startsWith("<svg"))
+        assertFalse(r.admins.getAdmin(SIMPLE_ADMIN)!!.totpEnabled, "nothing is stored before a code confirms the seed")
+        assertEquals(HttpStatusCode.BadRequest, client.postJson("/account/totp/confirm", s, FreshCodeBody("000000")).status)
+        r.now += 31_000
+        assertEquals(HttpStatusCode.OK, client.postJson("/account/totp/confirm", s, FreshCodeBody(r.admins.generateTotp(enrolment.secret, r.now / 1000))).status)
+        assertEquals(HttpStatusCode.Conflict, client.postJson("/account/totp/enable", s, OkDto()).status)
+
+        val asked = client.emailLogin()
+        assertEquals(HttpStatusCode.Unauthorized, asked.status)
+        val askedBody = errorOf(asked)
+        assertEquals(ERR_TOTP_REQUIRED, askedBody.code)
+        assertEquals(SimpleConsoleText.CODE_NEEDED, askedBody.message)
+        assertEquals(SimpleConsoleText.CODE_WRONG, errorOf(client.emailLogin(code = "000000")).message)
+        r.now += 31_000
+        val code = r.admins.generateTotp(enrolment.secret, r.now / 1000)
+        assertEquals(HttpStatusCode.OK, client.emailLogin(code = code).status)
+        assertEquals(HttpStatusCode.Unauthorized, client.emailLogin(code = code).status, "a code is used once")
+
+        r.now += 31_000
+        val off = client.postJson("/account/totp/disable", s, FreshCodeBody(r.admins.generateTotp(enrolment.secret, r.now / 1000)))
+        assertEquals(HttpStatusCode.OK, off.status, off.bodyAsText())
+        assertEquals(HttpStatusCode.OK, client.emailLogin().status)
+        assertTrue(r.audit.query(AuditFilter(actionPrefix = "admin.totp")).size >= 2)
+        assertNotNull(r.admins.getAdmin(SIMPLE_ADMIN)!!.lastLoginAtMs)
+    }
+
+    @Test
+    fun aSimpleAdministratorChangesTheirPasswordUnderTheTwelveCharacterRule() = testApplication {
+        val r = Realm(simple = true)
+        mount(r)
+        val s = client.signIn(r)
+        val short = client.postJson("/account/password", s, AccountPasswordBody(adminPassword, "eleven-char"))
+        assertEquals(HttpStatusCode.BadRequest, short.status)
+        assertEquals(SimpleConsoleText.PASSWORD_RULE, errorOf(short).message)
+        assertEquals(HttpStatusCode.BadRequest, client.postJson("/account/password", s, AccountPasswordBody(adminPassword, "x".repeat(129))).status)
+        val wrong = client.postJson("/account/password", s, AccountPasswordBody("not the password", "twelve-chars"))
+        assertEquals(HttpStatusCode.Forbidden, wrong.status)
+        assertEquals(SimpleConsoleText.CURRENT_PASSWORD_WRONG, errorOf(wrong).message)
+        assertEquals(HttpStatusCode.OK, client.postJson("/account/password", s, AccountPasswordBody(adminPassword, "twelve-chars")).status)
+        assertEquals(HttpStatusCode.Unauthorized, client.getA("/session", s).status, "every session ended")
+        assertEquals(HttpStatusCode.OK, client.emailLogin(password = "twelve-chars").status)
+    }
+
+    @Test
+    fun theSimpleAdminListShowsEmailAuthenticatorAndLastSignIn() = testApplication {
+        val r = Realm(simple = true)
+        mount(r)
+        val s = client.signIn(r)
+        val admin = HubRestCodec.decode<List<AdminDto>>(client.getA("/admins", s).bodyAsText()).single()
+        assertEquals(SIMPLE_EMAIL, admin.email)
+        assertFalse(admin.totpEnabled)
+        assertEquals(r.now, admin.lastLoginMs)
     }
 
     // ------------------------------------------------------------------------------------------------ step-up
@@ -1350,5 +1550,7 @@ class AdminApiTest {
     private companion object {
         const val SETUP_TOKEN = "test-setup-token-0123456789abcdef"
         const val ADMIN_DEVICE = "dev-boss"
+        const val SIMPLE_ADMIN = "adm_boss0000000000"
+        const val SIMPLE_EMAIL = "boss@example.com"
     }
 }

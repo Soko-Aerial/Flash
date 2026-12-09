@@ -1,6 +1,7 @@
 package com.transfer.flash.server.admin
 
 import com.transfer.flash.core.hubprotocol.HubNames
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.security.PasswordHash
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.security.SecureFiles
@@ -16,6 +17,7 @@ import com.transfer.flash.server.storage.query
 import com.transfer.flash.server.storage.queryOne
 import com.transfer.flash.server.storage.scalarLong
 import com.transfer.flash.server.storage.update
+import com.transfer.flash.server.text.ConsoleEmail
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,7 +30,8 @@ fun totpSecretContext(username: String): String = "admin_users.totp_secret:$user
 data class AdminUser(
     val username: String,
     val passwordHash: String,
-    val totpSecret: String,
+    /** The authenticator seed, or null for a SIMPLE administrator who has not turned authenticator codes on (§10.1a). */
+    val totpSecret: String?,
     val role: String = "ORG_ADMIN",
     val enrolledDeviceId: String? = null,
     val disabled: Boolean = false,
@@ -44,10 +47,19 @@ data class AdminUser(
      * (the FO-14 co-signing phone): this link only aligns announcement authors.
      */
     val linkedDeviceId: String? = null,
+    /** The SIMPLE sign-in email (lower-case), or null on a FULL hub (§10.1a). */
+    val email: String? = null,
+    /** True when sign-in asks for an authenticator code: always on FULL, a choice on SIMPLE. */
+    val totpEnabled: Boolean = totpSecret != null,
+    /** The last successful sign-in, or null when the administrator never signed in (M6). */
+    val lastLoginAtMs: Long? = null,
 ) {
     companion object {
         const val ROLE_ORG_ADMIN: String = "ORG_ADMIN"
         const val ROLE_DEPT_HEAD: String = "DEPT_HEAD"
+
+        /** The password hash of an administrator created by a setup link who has not chosen a password yet: no hash equals it. */
+        const val NO_PASSWORD: String = "!"
     }
 }
 
@@ -76,6 +88,12 @@ sealed interface AuthResult {
     data class Locked(val remainingSeconds: Long) : AuthResult
     data class InvalidCredentials(val remainingAttempts: Int) : AuthResult
     data class SetupRequired(val message: String) : AuthResult
+
+    /** SIMPLE: the email and password are right and this administrator has authenticator codes on, but no code was sent. */
+    data class CodeRequired(val remainingAttempts: Int) : AuthResult
+
+    /** SIMPLE: the email and password are right but the code is not (the caller already proved the password). */
+    data class CodeWrong(val remainingAttempts: Int) : AuthResult
 }
 
 /** First-run setup handle: the server-generated TOTP secret the new administrator must enrol in an authenticator. */
@@ -129,6 +147,8 @@ class AdminAuthService(
      * without an admin row turn it on.
      */
     private val allowUnbackedSessions: Boolean = false,
+    /** The console profile of this hub (§10.1). FULL refuses to start while any administrator has no authenticator. */
+    private val profile: ConsoleProfile = ConsoleProfile.FULL,
 ) {
     companion object {
         const val PBKDF2_ITERATIONS: Int = PasswordHash.ITERATIONS
@@ -143,6 +163,10 @@ class AdminAuthService(
         const val MAX_FAILED_ATTEMPTS: Int = 5
         const val LOCKOUT_DURATION_MS: Long = 15 * 60 * 1000L // 15 minutes
         const val MIN_PASSWORD_CHARS: Int = 10
+
+        /** The SIMPLE password rule (§10.2): 12 to 128 characters. */
+        const val SIMPLE_MIN_PASSWORD_CHARS: Int = 12
+        const val SIMPLE_MAX_PASSWORD_CHARS: Int = 128
         const val RECOVERY_CODE_COUNT: Int = 10
         const val COMPONENT: String = "admin"
 
@@ -188,6 +212,15 @@ class AdminAuthService(
                     st.execute("CREATE INDEX IF NOT EXISTS idx_admin_user_departments_dept ON admin_user_departments(department_id)")
                 }
             },
+            Migration(2, "admin: SIMPLE console identity (email, optional authenticator, last sign-in; MASTER-MULTITENANT-PLAN §10.1a)") { conn ->
+                conn.createStatement().use { st ->
+                    st.execute("ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS email TEXT")
+                    st.execute("CREATE UNIQUE INDEX IF NOT EXISTS admin_users_email ON admin_users(email) WHERE email IS NOT NULL")
+                    st.execute("ALTER TABLE admin_users ALTER COLUMN totp_secret DROP NOT NULL")
+                    st.execute("ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS totp_enabled BIGINT NOT NULL DEFAULT 1")
+                    st.execute("ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS last_login_at BIGINT")
+                }
+            },
         )
     }
 
@@ -203,10 +236,26 @@ class AdminAuthService(
 
     private val dummyHash: String by lazy { hashPassword("not-a-real-password-" + secureRandom.nextLong()) }
 
+    /** Pending authenticator enrolments of SIMPLE administrators: username to (seed, issued at). Never stored before a code confirms it. */
+    private val pendingTotp = LinkedHashMap<String, Pair<String, Long>>()
+
+    /** The smallest password this hub accepts: FULL keeps its 10, SIMPLE asks for 12 (§10.2). */
+    private val minPasswordChars: Int = if (profile == ConsoleProfile.SIMPLE) SIMPLE_MIN_PASSWORD_CHARS else MIN_PASSWORD_CHARS
+
     init {
         Migrator(db).apply { register(COMPONENT, MIGRATIONS) }.migrate()
-        checkAndInitializeFirstRun()
+        if (profile == ConsoleProfile.FULL) {
+            val withoutCode = db.withConnection { it.scalarLong("SELECT COUNT(*) FROM admin_users WHERE totp_secret IS NULL OR totp_enabled = 0") }
+            check(withoutCode == 0L) {
+                "$withoutCode console administrator(s) have no authenticator; the full console requires one for every administrator"
+            }
+            checkAndInitializeFirstRun()
+        }
     }
+
+    /** True when [password] meets this hub's rule; SIMPLE also caps it at [SIMPLE_MAX_PASSWORD_CHARS]. */
+    fun acceptsPassword(password: String): Boolean =
+        password.length >= minPasswordChars && (profile == ConsoleProfile.FULL || password.length <= SIMPLE_MAX_PASSWORD_CHARS)
 
     // ------------------------------------------------------------------------------------------------ setup
 
@@ -251,7 +300,7 @@ class AdminAuthService(
     fun hasAdmins(): Boolean = db.withConnection { it.scalarLong("SELECT COUNT(*) FROM admin_users") > 0 }
 
     /** True while the first-run setup token can still be redeemed. */
-    fun isSetupOpen(): Boolean = activeSetupToken != null && !hasAdmins()
+    fun isSetupOpen(): Boolean = profile == ConsoleProfile.FULL && activeSetupToken != null && !hasAdmins()
 
     fun getActiveSetupTokenForTesting(): String? = activeSetupToken
 
@@ -374,20 +423,58 @@ class AdminAuthService(
         val second = verifySecondFactor(admin!!, totpCode)
         if (second == SecondFactor.NONE) return AuthResult.InvalidCredentials(remaining)
 
-        // Success: clear the counters and upgrade an old password hash.
-        db.immediate { it.update("DELETE FROM admin_lockouts WHERE key IN (?, ?)", accountKey, ipKey) }
-        if (passwordNeedsUpgrade(admin.passwordHash)) {
-            db.immediate { it.update("UPDATE admin_users SET password_hash = ? WHERE username = ?", hashPassword(password), admin.username) }
-        }
+        signedIn(admin, password, listOf(accountKey, ipKey))
         return AuthResult.Success(createSession(admin.username, admin.role, clientIp), recoveryCodeUsed = second == SecondFactor.RECOVERY)
+    }
+
+    /** Success bookkeeping shared by both profiles: clear the counters, upgrade an old hash, record the sign-in time. */
+    private fun signedIn(admin: AdminUser, password: String, keys: List<String>) {
+        db.immediate { conn ->
+            conn.update("DELETE FROM admin_lockouts WHERE key IN (${keys.joinToString(",") { "?" }})", *keys.toTypedArray())
+            conn.update("UPDATE admin_users SET last_login_at = ? WHERE username = ?", clock(), admin.username)
+            if (passwordNeedsUpgrade(admin.passwordHash)) {
+                conn.update("UPDATE admin_users SET password_hash = ? WHERE username = ?", hashPassword(password), admin.username)
+            }
+        }
+    }
+
+    /**
+     * SIMPLE sign-in (§10.1): email and password, plus a code only for an administrator who turned authenticator codes on.
+     * A recovery code is never accepted. The attempt is counted on the administrator's username (so the master's Unlock and
+     * the lockout read the same key) or, for an address with no account, on the address, and on the client; both paths verify
+     * one password hash and answer the same.
+     */
+    fun authenticateByEmail(email: String, password: String, totpCode: String, clientIp: String): AuthResult {
+        check(profile == ConsoleProfile.SIMPLE) { "Email sign-in is the simple console's" }
+        val normalized = ConsoleEmail.normalize(email)
+        val admin = normalized?.let { loadAdminByEmail(it) }
+        val accountKey = admin?.let { "user:${it.username.lowercase()}" } ?: "email:${(normalized ?: email.trim().lowercase()).take(ConsoleEmail.MAX_CHARS)}"
+        val ipKey = "ip:${clientIp.take(64)}"
+        val reservation = reserve(listOf(accountKey, ipKey))
+        if (reservation.lockedSeconds > 0) return AuthResult.Locked(reservation.lockedSeconds)
+        val remaining = (MAX_FAILED_ATTEMPTS - reservation.maxFailures).coerceAtLeast(0)
+        val stored = admin?.passwordHash?.takeIf { it != AdminUser.NO_PASSWORD }
+        val passwordOk = verifyPassword(password, stored ?: dummyHash) && stored != null && !admin.disabled
+        if (!passwordOk) return AuthResult.InvalidCredentials(remaining)
+        if (admin!!.totpEnabled) {
+            val code = totpCode.trim()
+            if (code.isEmpty()) return AuthResult.CodeRequired(remaining)
+            val secret = admin.totpSecret ?: return AuthResult.InvalidCredentials(remaining)
+            if (code.length != TOTP_DIGITS || !code.all { it.isDigit() } || !consumeTotp(admin.username, secret, code)) {
+                return AuthResult.CodeWrong(remaining)
+            }
+        }
+        signedIn(admin, password, listOf(accountKey, ipKey))
+        return AuthResult.Success(createSession(admin.username, admin.role, clientIp))
     }
 
     private enum class SecondFactor { NONE, TOTP, RECOVERY }
 
     private fun verifySecondFactor(admin: AdminUser, code: String): SecondFactor {
         val trimmed = code.trim()
+        val secret = admin.totpSecret ?: return SecondFactor.NONE
         if (trimmed.length == TOTP_DIGITS && trimmed.all { it.isDigit() }) {
-            return if (consumeTotp(admin.username, admin.totpSecret, trimmed)) SecondFactor.TOTP else SecondFactor.NONE
+            return if (consumeTotp(admin.username, secret, trimmed)) SecondFactor.TOTP else SecondFactor.NONE
         }
         return if (consumeRecoveryCode(admin.username, trimmed)) SecondFactor.RECOVERY else SecondFactor.NONE
     }
@@ -404,11 +491,70 @@ class AdminAuthService(
     /** True when [code] is a fresh authenticator code for [username] (used to re-confirm sensitive changes). */
     fun confirmFreshTotp(username: String, code: String): Boolean {
         val admin = loadAdmin(username) ?: return false
-        return consumeTotp(admin.username, admin.totpSecret, code.trim())
+        return consumeTotp(admin.username, admin.totpSecret ?: return false, code.trim())
     }
 
     /** True when [username] has a signer for step-up confirmations (a browser key or a bound admin device). */
     fun hasStepUpSigner(username: String): Boolean = loadAdmin(username)?.enrolledDeviceId != null
+
+    // ------------------------------------------------------------------------------------------------ SIMPLE authenticator
+
+    /** The answer to [beginTotp]: the new seed and its `otpauth://` address, shown once. */
+    data class TotpEnrolment(val secret: String, val otpAuthUri: String)
+
+    /**
+     * SIMPLE: starts turning authenticator codes on for [username]. The seed is kept in memory only until [confirmTotp] sees a
+     * code from it (30 minutes), so an abandoned enrolment never locks the administrator out. Null when the administrator does
+     * not exist or already has codes on.
+     */
+    fun beginTotp(username: String): TotpEnrolment? {
+        check(profile == ConsoleProfile.SIMPLE) { "Optional authenticator codes are the simple console's" }
+        val admin = loadAdmin(username)?.takeUnless { it.totpEnabled } ?: return null
+        val secret = generateTotpSecret()
+        synchronized(pendingTotp) {
+            val now = clock()
+            pendingTotp.entries.removeIf { now - it.value.second > SETUP_TTL_MS }
+            pendingTotp[admin.username] = secret to now
+        }
+        return TotpEnrolment(secret, getOtpAuthUri(admin.email ?: admin.username, secret))
+    }
+
+    /** SIMPLE: turns codes on when [code] comes from the seed [beginTotp] issued; the code's step is used up. */
+    fun confirmTotp(username: String, code: String): Boolean {
+        check(profile == ConsoleProfile.SIMPLE) { "Optional authenticator codes are the simple console's" }
+        val secret = synchronized(pendingTotp) {
+            pendingTotp[username]?.takeIf { clock() - it.second <= SETUP_TTL_MS }?.first
+        } ?: return false
+        val step = matchTotpStep(secret, code.trim(), clock() / 1000L) ?: return false
+        val changed = db.immediate {
+            it.update(
+                "UPDATE admin_users SET totp_secret = ?, totp_enabled = 1, last_totp_step = ? WHERE username = ? AND totp_enabled = 0",
+                sealTotp(username, secret), step, username,
+            )
+        }
+        synchronized(pendingTotp) { pendingTotp.remove(username) }
+        return changed == 1
+    }
+
+    /** SIMPLE: turns codes off; the administrator proves the authenticator with a current code first (§10.1a). */
+    fun disableTotp(username: String, code: String): Boolean {
+        check(profile == ConsoleProfile.SIMPLE) { "Optional authenticator codes are the simple console's" }
+        val admin = loadAdmin(username)?.takeIf { it.totpEnabled } ?: return false
+        if (!consumeTotp(admin.username, admin.totpSecret ?: return false, code.trim())) return false
+        clearTotp(admin.username)
+        return true
+    }
+
+    /**
+     * SIMPLE: removes [username]'s authenticator without a code. Only the master operator does this, for a lost
+     * authenticator (§7.7); an email reset never does. Returns false when no such administrator exists.
+     */
+    fun clearTotp(username: String): Boolean {
+        check(profile == ConsoleProfile.SIMPLE) { "Optional authenticator codes are the simple console's" }
+        return db.immediate {
+            it.update("UPDATE admin_users SET totp_secret = NULL, totp_enabled = 0, last_totp_step = -1 WHERE username = ?", username)
+        } == 1
+    }
 
     /** Consumes one recovery code of [username] (a replacement of the step-up signer needs one: REV-11). */
     fun confirmRecoveryCode(username: String, code: String): Boolean = consumeRecoveryCode(username, code.trim())
@@ -575,7 +721,7 @@ class AdminAuthService(
 
     /** Sets a new password and signs the administrator out everywhere. */
     fun setPassword(username: String, newPassword: String) {
-        require(newPassword.length >= MIN_PASSWORD_CHARS) { "Password must be at least $MIN_PASSWORD_CHARS characters" }
+        require(acceptsPassword(newPassword)) { "Password must be at least $minPasswordChars characters" }
         val changed = db.immediate { it.update("UPDATE admin_users SET password_hash = ? WHERE username = ?", hashPassword(newPassword), username) }
         check(changed == 1) { "Administrator not found" }
         revokeAllSessions(username)
@@ -812,6 +958,8 @@ class AdminAuthService(
 
     private fun sealTotp(username: String, secret: String): String = secrets.seal(secret, totpSecretContext(username))
 
+    private fun sealTotpOrNull(username: String, secret: String?): String? = secret?.let { sealTotp(username, it) }
+
     /**
      * Seals every authenticator seed still stored in plain text (a data directory from before REV-03). Idempotent; runs at startup
      * when a data key is configured. Returns how many rows were sealed.
@@ -819,7 +967,7 @@ class AdminAuthService(
     fun sealLegacySecrets(): Int {
         if (!secrets.isActive) return 0
         return db.immediate { conn ->
-            val rows = conn.query("SELECT username, totp_secret FROM admin_users") { it.getString(1) to it.getString(2) }
+            val rows = conn.query("SELECT username, totp_secret FROM admin_users WHERE totp_secret IS NOT NULL") { it.getString(1) to it.getString(2) }
             var sealed = 0
             for ((username, stored) in rows) {
                 if (secrets.isSealed(stored)) continue
@@ -834,10 +982,15 @@ class AdminAuthService(
         conn.queryOne("SELECT * FROM admin_users WHERE username = ?", username.trim(), map = ::adminRow)
     }
 
+    /** The administrator who signs in with [email] (already normalised), or null. */
+    fun loadAdminByEmail(email: String): AdminUser? = db.withConnection { conn ->
+        conn.queryOne("SELECT * FROM admin_users WHERE email = ?", email, map = ::adminRow)
+    }
+
     private fun adminRow(rs: java.sql.ResultSet) = AdminUser(
         username = rs.getString("username"),
         passwordHash = rs.getString("password_hash"),
-        totpSecret = secrets.open(rs.getString("totp_secret"), totpSecretContext(rs.getString("username"))),
+        totpSecret = rs.getString("totp_secret")?.let { secrets.open(it, totpSecretContext(rs.getString("username"))) },
         role = rs.getString("role"),
         enrolledDeviceId = rs.getString("enrolled_device_id"),
         disabled = rs.getInt("disabled") != 0,
@@ -846,14 +999,17 @@ class AdminAuthService(
         approverDeviceId = rs.getString("approver_device_id"),
         displayName = runCatching { rs.getString("display_name") }.getOrNull().orEmpty(),
         linkedDeviceId = runCatching { rs.getString("linked_device_id") }.getOrNull(),
+        email = rs.getString("email"),
+        totpEnabled = rs.getLong("totp_enabled") != 0L,
+        lastLoginAtMs = rs.longOrNull("last_login_at"),
     )
 
     private fun insertAdmin(conn: java.sql.Connection, a: AdminUser) {
         conn.update(
-            "INSERT INTO admin_users(username, password_hash, totp_secret, role, enrolled_device_id, disabled, last_totp_step, created_at, created_by, approver_device_id, display_name, linked_device_id) " +
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            a.username, a.passwordHash, sealTotp(a.username, a.totpSecret), a.role, a.enrolledDeviceId, if (a.disabled) 1 else 0, -1L, a.createdAtMs, a.createdBy,
-            a.approverDeviceId, a.displayName, a.linkedDeviceId,
+            "INSERT INTO admin_users(username, password_hash, totp_secret, role, enrolled_device_id, disabled, last_totp_step, created_at, created_by, approver_device_id, display_name, linked_device_id, email, totp_enabled) " +
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            a.username, a.passwordHash, sealTotpOrNull(a.username, a.totpSecret), a.role, a.enrolledDeviceId, if (a.disabled) 1 else 0, -1L, a.createdAtMs, a.createdBy,
+            a.approverDeviceId, a.displayName, a.linkedDeviceId, a.email, if (a.totpEnabled && a.totpSecret != null) 1 else 0,
         )
     }
 

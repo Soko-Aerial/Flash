@@ -23,10 +23,12 @@ class AdminTenantPort(
                 username = admin.username,
                 displayName = admin.displayName,
                 role = admin.role,
-                totpEnabled = admin.totpSecret.isNotEmpty(),
+                totpEnabled = admin.totpEnabled,
                 disabled = admin.disabled,
                 locked = admins.isLockedOut(admin.username).isLocked,
                 createdAtMs = admin.createdAtMs,
+                email = admin.email,
+                lastLoginMs = admin.lastLoginAtMs,
             )
         }
     }

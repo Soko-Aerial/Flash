@@ -72,6 +72,10 @@ GET /invite/assets/invite.js
 GET /invite/enroll
 GET /invite/group
 GET /metrics
+POST /admin/api/v1/account/password
+POST /admin/api/v1/account/totp/confirm
+POST /admin/api/v1/account/totp/disable
+POST /admin/api/v1/account/totp/enable
 POST /admin/api/v1/admins
 POST /admin/api/v1/admins/me/approver
 POST /admin/api/v1/admins/me/approver/remove

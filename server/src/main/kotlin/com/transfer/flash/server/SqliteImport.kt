@@ -61,8 +61,13 @@ object SqliteImport {
     /**
      * Columns added after the last SQLite hub (2.3.x), so no SQLite file has them; each one's default is what a row from before
      * it means. `hub_invites.bound_spki_sha256` (M5): an invite from 2.3.x is bound to no key (null).
+     * `admin_users.email`, `totp_enabled`, `last_login_at` (M6): a 2.3.x administrator is a FULL one, with no email, an authenticator
+     * (1) and no recorded sign-in.
      */
-    private val POSTGRES_ERA_COLUMNS: Map<String, Set<String>> = mapOf("hub_invites" to setOf("bound_spki_sha256"))
+    private val POSTGRES_ERA_COLUMNS: Map<String, Set<String>> = mapOf(
+        "hub_invites" to setOf("bound_spki_sha256"),
+        "admin_users" to setOf("email", "totp_enabled", "last_login_at"),
+    )
 
     /** Tables whose order the hub reads from `rowid` (now `row_seq`). */
     private val ROW_SEQ_TABLES = setOf("dir_departments", "dir_groups", "dir_group_members", "dir_members", "dir_join_requests")

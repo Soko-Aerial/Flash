@@ -1,5 +1,7 @@
 package com.transfer.flash.server.admin
 
+import io.ktor.server.routing.route
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.server.HubServices
 import com.transfer.flash.server.auth.InviteScope
@@ -430,6 +432,23 @@ class AdminConsoleWebTest {
             assertConsoleHeaders(r, path)
             assertFalse(r.bodyAsText().contains("Flash Hub"), "$path reveals nothing about the console")
         }
+    }
+
+    /** §10.1: the page learns its profile from the server, so a SIMPLE console never loads a FULL-only view. */
+    @Test
+    fun theShellNamesItsConsoleProfile() = testApplication {
+        val hub = build()
+        install(AdminConsoleHeaders)
+        routing {
+            route("/full") { adminConsoleRoutes(AdminWeb(hub.admins, policy = AdminListenerPolicy.Open)) }
+            route("/simple") { adminConsoleRoutes(AdminWeb(hub.admins, policy = AdminListenerPolicy.Open), profile = ConsoleProfile.SIMPLE) }
+        }
+        val full = client.get("/full/admin/").bodyAsText()
+        assertTrue(full.contains("data-profile=\"full\""), "a FULL hub says so")
+        val simple = client.get("/simple/admin/").bodyAsText()
+        assertTrue(simple.contains("data-profile=\"simple\""), "a SIMPLE hub says so")
+        assertFalse(simple.contains("data-profile=\"full\""))
+        assertNoInlineCode(simple, "index.html (simple)")
     }
 
     private fun io.ktor.server.testing.ApplicationTestBuilder.noRedirects(): HttpClient = createClient { followRedirects = false }

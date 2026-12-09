@@ -27,8 +27,8 @@ interface TenantAdminPort {
 }
 
 /**
- * One administrator as the master console shows it. Every FULL console administrator has an authenticator (TOTP is
- * mandatory there), so [totpEnabled] is always true until M6's SIMPLE profile.
+ * One administrator as the master console shows it. A FULL administrator always has an authenticator; a SIMPLE one may not
+ * (§10.1). [email] is the SIMPLE sign-in email (null on a FULL hub), [lastLoginMs] the last successful sign-in.
  */
 data class AdminSummary(
     val username: String,
@@ -38,4 +38,6 @@ data class AdminSummary(
     val disabled: Boolean,
     val locked: Boolean,
     val createdAtMs: Long,
+    val email: String? = null,
+    val lastLoginMs: Long? = null,
 )

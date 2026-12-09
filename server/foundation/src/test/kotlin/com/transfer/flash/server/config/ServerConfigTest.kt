@@ -170,4 +170,18 @@ class ServerConfigTest {
         assertEquals("delegation.cert", ServerConfig(dataDir = "/var/flash").delegationPath.name)
         assertEquals("/etc/flash/d.cert".replace('/', java.io.File.separatorChar), ServerConfig(delegationFile = "/etc/flash/d.cert").delegationPath.path)
     }
+
+    @Test
+    fun theConsoleProfileIsFullUnlessAMasterRunsTheHub() {
+        assertEquals(ConsoleProfile.FULL, ServerConfig.fromEnvironment(emptyArray(), emptyMap()).consoleProfile)
+        assertEquals(ConsoleProfile.FULL, ServerConfig.fromEnvironment(emptyArray(), mapOf("FLASH_CONSOLE_PROFILE" to "Full")).consoleProfile)
+        val simple = assertFailsWith<IllegalArgumentException> {
+            ServerConfig.fromEnvironment(emptyArray(), mapOf("FLASH_CONSOLE_PROFILE" to "simple"))
+        }
+        assertTrue(simple.message!!.contains("needs a master"))
+        assertFailsWith<IllegalArgumentException> { ServerConfig.fromEnvironment(emptyArray(), mapOf("FLASH_CONSOLE_PROFILE" to "lite")) }
+        assertFailsWith<IllegalArgumentException> { ServerConfig(consoleProfile = ConsoleProfile.SIMPLE) }
+        assertEquals(ConsoleProfile.SIMPLE, ServerConfig(consoleProfile = ConsoleProfile.SIMPLE, masterOrgId = 3).consoleProfile)
+        assertEquals("simple", ConsoleProfile.SIMPLE.attribute)
+    }
 }

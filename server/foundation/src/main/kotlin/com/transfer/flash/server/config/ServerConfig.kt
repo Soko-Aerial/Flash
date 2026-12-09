@@ -113,6 +113,12 @@ public data class ServerConfig(
     val masterOrgId: Long? = null,
     /** Netty event loop sizes; null keeps Ktor's defaults (standalone). A master gives each tenant small fixed sizes (§7.6). */
     val nettyThreads: NettyThreads? = null,
+    /**
+     * Which console this hub serves (MASTER-MULTITENANT-PLAN §10.1, D-13). [ConsoleProfile.FULL] is the self-hosted console,
+     * unchanged; [ConsoleProfile.SIMPLE] is for a master's tenant only, because its mail and authenticator resets come from
+     * the master. A hub without [masterOrgId] can not be SIMPLE.
+     */
+    val consoleProfile: ConsoleProfile = ConsoleProfile.FULL,
 ) {
     /** Netty event loop group sizes of one hub ([ServerConfig.nettyThreads]). */
     data class NettyThreads(val connectionGroup: Int, val workerGroup: Int, val callGroup: Int) {
@@ -156,6 +162,7 @@ public data class ServerConfig(
                 "Serving Android association requires a public HTTPS hostname on port 443"
             }
         }
+        require(consoleProfile == ConsoleProfile.FULL || masterOrgId != null) { MSG_SIMPLE_NEEDS_MASTER }
         require(port in 1..65535) { "port must be between 1 and 65535, was: $port" }
         require(dbPoolSize in 1..MAX_DB_POOL_SIZE) { "dbPoolSize must be between 1 and $MAX_DB_POOL_SIZE, was: $dbPoolSize" }
         require(adminPort in 1..65535) { "adminPort must be between 1 and 65535, was: $adminPort" }
@@ -352,6 +359,7 @@ public data class ServerConfig(
                 publicBasePath = publicBasePath,
                 consoleBasePath = text("console-base-path", "consoleBasePath", envName = "FLASH_CONSOLE_BASE_PATH")?.trim()
                     ?.takeIf { it.isNotEmpty() } ?: DEFAULT_CONSOLE_BASE_PATH,
+                consoleProfile = ConsoleProfile.parse(text("console-profile", "consoleProfile", envName = "FLASH_CONSOLE_PROFILE")),
             )
         }
 
@@ -428,3 +436,28 @@ public data class ServerConfig(
         }
     }
 }
+
+/** The tenant console's profile (MASTER-MULTITENANT-PLAN §10.1). */
+enum class ConsoleProfile {
+    /** The self-hosted console: username, mandatory authenticator, step-up, approver phone, recovery codes, key screens. */
+    FULL,
+
+    /** A master's tenant: email sign-in, optional authenticator, no step-up; mail and authenticator resets come from the master. */
+    SIMPLE,
+    ;
+
+    /** The value of `data-profile` on the console page. */
+    val attribute: String get() = name.lowercase()
+
+    companion object {
+        /** `FLASH_CONSOLE_PROFILE`: blank or `full` is FULL. `simple` is refused, because only a master starts a SIMPLE hub. */
+        fun parse(raw: String?): ConsoleProfile = when (raw?.trim()?.lowercase()) {
+            null, "", "full" -> FULL
+            "simple" -> throw IllegalArgumentException(MSG_SIMPLE_NEEDS_MASTER)
+            else -> throw IllegalArgumentException("FLASH_CONSOLE_PROFILE must be full, was: '${raw.trim()}'")
+        }
+    }
+}
+
+internal const val MSG_SIMPLE_NEEDS_MASTER: String =
+    "FLASH_CONSOLE_PROFILE=simple needs a master: only a hub a master runs has the simple console"
