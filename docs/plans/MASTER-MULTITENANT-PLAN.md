@@ -2055,5 +2055,60 @@ organisation per request (no cache until M8 measures it); no direct TLS on the m
 
 **Owed:** M3-7 (deploy next to the test hub, after a backup), then MTEN-04..09, MTEN-16 and MTEN-17 on the test server.
 
+### M4 explain-back (2026-12-09, branch `feature/master-server`, after M3-7 `6c5840e3`)
+
+**Goal.** The app can find an organisation without an invite. The master publishes a signed list of the organisations that
+both the operator (switch 1, `listing_allowed_by_master`) and the organisation itself (switch 2, `listed_by_org`) allow, and
+only while they are active. Each entry is signed with the master's listing key, so the app (M7) trusts an entry only under
+the key built into it, whatever path delivered it. The organisation's administrator turns switch 2 on and writes the
+description in the tenant console; a standalone hub never shows that row (D-12).
+
+**Scope decisions, written before any code:**
+1. **The logo route waits for M6.** `GET /api/v1/orgs/{slug}/logo` serves `master_org_logos`, which M6 creates with the
+   upload. Until then every entry has `logoSha256 = null`; no route exists that always answers 404.
+2. **The keyset cursor moves to `foundation`** (`KeysetCursor`, the F2 length-framed format with its legacy reader) and
+   `DirectoryPrivacy` delegates to it unchanged, because `master` may not depend on `directory`. The people cursor's
+   bytes stay identical (tested).
+3. **The description cleaner is new** (`OrgDescription.clean` in `foundation`, next to `HubNames`): NFC, bidi controls,
+   zero-width and other control characters removed, runs of whitespace (newlines included) folded to one space, trimmed,
+   0..280 code points. `HubNames.clean` cuts at 128 and `AnnouncementText` keeps newlines; neither fits.
+4. **The front door's routes join `docs/master-routes.txt`** as a second section, checked against the front door's routing
+   tree by a new test, instead of a section inside `docs/protocol-routes.txt` (whose test compares the whole file with
+   one hub's table).
+5. **`MasterHooks` gains `setDescription`** and `listingState()` gains the description, so the tenant console reads and
+   writes both through the hook. The display name stays master-only (§8.3).
+6. **Signing at response time** (`issuedAtMs = now`) with the key loaded once at start from `master-listing.pk8`
+   (owner-only check by `SecureFiles`); `serve-master` refuses to start without it.
+
+**Files, and for each new class the most similar existing classes read:**
+- `core/hub-protocol`: `rest/MasterDtos.kt` (`OrgListingEntryDto`, `OrgListingPageDto`) and `certs/OrgListingEntry`
+  canonical bytes and verify, like `OrgMemberStatement` (same `AuthCanonicalWriter`), with field limits checked before
+  verifying.
+- `foundation`: `http/KeysetCursor.kt` (from `DirectoryPrivacy`), `text/OrgDescription.kt` (like `HubNames`,
+  `AnnouncementText`), `MasterHooks.setDescription`.
+- `master`: `ListingKey` (like `MasterKek`), `OrgListing` (query, keyset paging, `ILIKE` escaping, signing), the three
+  front door routes with `TokenBucketLimiter` keyed by the resolved client address (60/min), `OrgHooks.setDescription`
+  with an audit row.
+- `admin`: `GET/PUT /admin/api/v1/org/listing` and `PUT /admin/api/v1/org/description` (ORG_ADMIN, master mode only,
+  404 standalone), and the Settings card in `admin-ui` (`settings.js`) with the §10.5 strings.
+
+**Five ways this goes wrong, and the guard for each:**
+1. **An unlisted organisation leaks** (by slug, search, cursor or a suspended one). Guard: all four switch combinations,
+   suspended, provisioning and discarded organisations are absent from the list, search and `GET /orgs/{slug}` (404 the
+   same as an unknown slug).
+2. **The signature covers less than the app shows.** Guard: golden vectors (null and non-null logo), every field mutated
+   fails, over-long fields refused before verifying.
+3. **Search injection or a wildcard leak.** Guard: `%`, `_` and `\` in `q` match literally; `q` over 64 chars is 400.
+4. **Paging skips or repeats.** Guard: 5 000 organisations paged with every page size boundary, names that collide after
+   lowercasing, names containing `|`.
+5. **The tenant's switch bypasses the operator's.** Guard: switch 2 is stored but has no effect while switch 1 is off; the
+   tenant console shows `listing_blocked_by_master`; a standalone hub answers 404 on the routes and hides the row.
+
+**Order (one commit each, suite green at each):**
+- **M4-1** wire DTOs, canonical bytes, golden vectors; `KeysetCursor` and `OrgDescription` in foundation.
+- **M4-2** master: listing key, `OrgListing`, front door routes, rate limit, route list.
+- **M4-3** tenant console: hook methods, admin routes, Settings card, Node tests.
+- **M4-4** docs (protocol "Master organisation list v1", security, MDIR-01..04), M4 report, redeploy on the test server.
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.
