@@ -15,11 +15,9 @@ import com.transfer.flash.core.hubprotocol.relay.AckStatus
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.server.admin.InviteCreateBody
 import com.transfer.flash.server.admin.InviteCreatedDto
-import com.transfer.flash.server.admin.LoginBody
-import com.transfer.flash.server.admin.LoginDto
-import com.transfer.flash.server.admin.SetupBeginBody
-import com.transfer.flash.server.admin.SetupBeginDto
-import com.transfer.flash.server.admin.SetupCompleteBody
+import com.transfer.flash.server.admin.LinkPasswordBody
+import com.transfer.flash.server.admin.SetupLinkDoneDto
+import com.transfer.flash.server.admin.EmailLoginBody
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.http.CsrfGuard
 import com.transfer.flash.server.master.MasterConfig
@@ -31,7 +29,6 @@ import com.transfer.flash.server.master.ProvisionOutcome
 import com.transfer.flash.server.master.TestMasterRole
 import com.transfer.flash.server.master.freshMasterDatabase
 import com.transfer.flash.server.security.SecretBox
-import com.transfer.flash.server.security.Totp
 import com.transfer.flash.server.tenant.HubTenantRuntimeFactory
 import java.net.ServerSocket
 import java.net.URI
@@ -44,6 +41,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -53,8 +51,9 @@ import kotlin.test.assertTrue
  * The M3 exit test (MASTER-MULTITENANT-PLAN Â§15, M3 "Tests first"): two organisations on one master, real hubs behind the
  * real front door, nothing faked between a device and its organisation's hub.
  *
- * Each organisation's first administrator uses the setup code the master shows, signs in and creates an invite, all
- * through `/o/<slug>/console`; devices enrol and relay through `/o/<slug>`. Neither organisation finds the other's people
+ * Each organisation's first administrator follows the setup link the master shows (M6), which sets a password and signs
+ * them in, and creates an invite, all through `/o/<slug>/console`; the front door's `/console` page sends each address to
+ * its own organisation; devices enrol and relay through `/o/<slug>`. Neither organisation finds the other's people
  * or reaches the other's devices, even where both have a device with the same id. One is then suspended: its devices lose
  * the hub while the other keeps relaying, and after resume they come back on their own.
  *
@@ -99,37 +98,36 @@ class MasterTwoOrganisationsE2eTest {
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
-    /** An organisation created by the master's operator, with its setup code. */
+    /** An organisation created by the master's operator, with the first administrator's setup link it shows once. */
     private fun create(slug: String): Pair<OrgRecord, String> {
-        val ready = assertIs<ProvisionOutcome.Ready>(runBlocking { master.provisioner.create(NewOrg("Org $slug", slug, 10), "ops") })
-        val setup = assertNotNull(ready.setup, "a new organisation shows its setup code")
-        assertEquals("$PUBLIC/o/$slug/console/#/setup", setup.address)
-        return ready.org to setup.code
+        val ready = assertIs<ProvisionOutcome.Ready>(
+            runBlocking { master.provisioner.create(NewOrg("Org $slug", slug, 10, "admin@$slug.example"), "ops") },
+        )
+        val first = assertNotNull(ready.firstAdmin, "a new organisation shows its first admin's setup link")
+        assertEquals("admin@$slug.example", first.link.email)
+        assertTrue(first.link.link.startsWith("$PUBLIC/o/$slug/console/#/setup/"), first.link.link)
+        assertFalse(first.mailSent, "this master has no SMTP")
+        return ready.org to first.link.link
     }
 
     /** The organisation's first administrator, signed in to its console through the front door. */
-    private inner class OrgAdmin(val org: OrgRecord, setupCode: String) {
+    private inner class OrgAdmin(val org: OrgRecord, setupLink: String) {
         private val api = "/o/${org.slug}/console/api/v1"
         private val cookie: String
         private val csrf: String
 
-        /** What the administrator does with the setup code the master showed: sets up the account and signs in. */
+        /** What the administrator does with the link: the setup page posts its token with a new password and is signed in. */
         init {
-            val begin = send("$api/setup/begin", "POST", HubRestCodec.encode(SetupBeginBody(setupCode)))
-            assertEquals(200, begin.statusCode(), begin.body())
-            val secret = HubRestCodec.decode<SetupBeginDto>(begin.body())
-            val now = System.currentTimeMillis() / 1000
-            val complete = send(
-                "$api/setup/complete", "POST",
-                HubRestCodec.encode(SetupCompleteBody(secret.setupId, setupCode, "boss", PASSWORD, Totp.code(secret.totpSecret, now))),
-            )
-            assertEquals(201, complete.statusCode(), complete.body())
-            // Each 30 s step signs in once, so the sign-in uses the next step's code, which is inside the accepted window.
-            val login = send("$api/login", "POST", HubRestCodec.encode(LoginBody("boss", PASSWORD, Totp.code(secret.totpSecret, now + Totp.STEP_SECONDS))))
+            val body = HubRestCodec.encode(LinkPasswordBody(setupLink.substringAfterLast('/'), PASSWORD))
+            val done = send("$api/setup/complete-link", "POST", body)
+            assertEquals(200, done.statusCode(), done.body())
+            val session = HubRestCodec.decode<SetupLinkDoneDto>(done.body())
+            assertTrue(session.firstAdmin, "the master's link makes the organisation's first admin")
+            cookie = done.headers().firstValue("Set-Cookie").get().substringBefore(';')
+            csrf = session.csrfToken
+            assertEquals(410, send("$api/setup/complete-link", "POST", body).statusCode(), "the link is spent")
+            val login = send("$api/login", "POST", HubRestCodec.encode(EmailLoginBody("admin@${org.slug}.example", PASSWORD)))
             assertEquals(200, login.statusCode(), login.body())
-            cookie = login.headers().firstValue("Set-Cookie").get().substringBefore(';')
-            csrf = HubRestCodec.decode<LoginDto>(login.body()).csrfToken
-            assertTrue(send("$api/setup/begin", "POST", HubRestCodec.encode(SetupBeginBody(setupCode))).statusCode() != 200, "the setup code is spent")
         }
 
         /** The console's "Organisation list" card, read through the front door: what the hub's master hooks answer. */
@@ -162,12 +160,30 @@ class MasterTwoOrganisationsE2eTest {
     private suspend fun E2eDevice.finds(slug: String, deviceId: String): Boolean =
         (client.directory.lookupPerson("$front/o/$slug", deviceId) as? FlashResult.Success)?.value != null
 
+    /** The front door's `/console` form, as a browser on the master's page posts it. */
+    private fun consoleEntry(email: String): HttpResponse<String> = http.send(
+        HttpRequest.newBuilder(URI.create("$front/console"))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Origin", PUBLIC)
+            .POST(HttpRequest.BodyPublishers.ofString("email=" + java.net.URLEncoder.encode(email, Charsets.UTF_8)))
+            .build(),
+        HttpResponse.BodyHandlers.ofString(),
+    )
+
     @Test
     fun twoOrganisationsOnOneMasterStayApartAndOneCanBeSuspended() = runBlocking<Unit> {
         master.start(wait = false)
-        val acmeAdmin = create("acme").let { (org, code) -> OrgAdmin(org, code) }
-        val betaAdmin = create("beta").let { (org, code) -> OrgAdmin(org, code) }
+        val acmeAdmin = create("acme").let { (org, link) -> OrgAdmin(org, link) }
+        val betaAdmin = create("beta").let { (org, link) -> OrgAdmin(org, link) }
         val acme = acmeAdmin.org
+
+        // The front door's /console sends each administrator to their own organisation's sign-in.
+        for (slug in listOf("acme", "beta")) {
+            val entry = consoleEntry("Admin@$slug.example")
+            assertEquals(303, entry.statusCode(), entry.body())
+            assertEquals("$PUBLIC/o/$slug/console/#/login?email=admin%40$slug.example", entry.headers().firstValue("Location").get())
+        }
+        assertTrue(consoleEntry("nobody@example.com").body().contains("We don&#39;t have a console account for that email."))
 
         // Each console reaches the master through its own organisation's hooks: the operator's switch for acme shows in
         // acme's console only, and acme is still not listed while its own switch is off.

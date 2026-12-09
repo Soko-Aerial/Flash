@@ -8,6 +8,7 @@ import com.transfer.flash.server.http.KeysetCursor
 import com.transfer.flash.server.storage.ServerDatabase
 import com.transfer.flash.server.storage.query
 import com.transfer.flash.server.storage.queryOne
+import com.transfer.flash.server.tenancy.LogoBlob
 import java.security.PrivateKey
 import java.sql.ResultSet
 
@@ -51,7 +52,7 @@ class OrgListing(
         params += size + 1
         val rows = db.withConnection { conn ->
             conn.query(
-                "SELECT slug, display_name, description, root_fingerprint, lower(display_name) AS sort_key FROM master_orgs " +
+                SELECT +
                     "WHERE $where ORDER BY lower(display_name), slug LIMIT ?",
                 *params.toTypedArray(),
                 map = ::row,
@@ -68,7 +69,7 @@ class OrgListing(
         if (!OrgRules.SLUG.matches(slug)) return null
         val row = db.withConnection { conn ->
             conn.queryOne(
-                "SELECT slug, display_name, description, root_fingerprint, lower(display_name) AS sort_key FROM master_orgs " +
+                SELECT +
                     "WHERE $VISIBLE AND slug = ?",
                 OrgStatus.ACTIVE.db, slug, map = ::row,
             )
@@ -76,13 +77,32 @@ class OrgListing(
         return sign(row, clock())
     }
 
-    private class Row(val slug: String, val name: String, val description: String, val rootFingerprint: String, val sortKey: String)
+    /** The logo of [slug] while it is listed (`GET /api/v1/orgs/{slug}/logo`, §8.2), or null. */
+    fun logo(slug: String): LogoBlob? {
+        if (!OrgRules.SLUG.matches(slug)) return null
+        return db.withConnection { conn ->
+            conn.queryOne(
+                "SELECT l.png, l.sha256 FROM master_orgs JOIN master_org_logos l ON l.org_id = master_orgs.org_id WHERE $VISIBLE AND slug = ?",
+                OrgStatus.ACTIVE.db, slug,
+            ) { LogoBlob(it.getBytes(1), it.getString(2)) }
+        }
+    }
+
+    private class Row(
+        val slug: String,
+        val name: String,
+        val description: String,
+        val rootFingerprint: String,
+        val logoSha256: String?,
+        val sortKey: String,
+    )
 
     private fun row(rs: ResultSet) = Row(
         slug = rs.getString("slug"),
         name = rs.getString("display_name"),
         description = rs.getString("description"),
         rootFingerprint = rs.getString("root_fingerprint"),
+        logoSha256 = rs.getString("logo_sha256"),
         sortKey = rs.getString("sort_key"),
     )
 
@@ -93,8 +113,7 @@ class OrgListing(
             description = row.description,
             hubUrl = "$publicUrl/o/${row.slug}",
             rootFingerprint = row.rootFingerprint,
-            // The logo arrives with M6 (§10.7); until then no organisation has one.
-            logoSha256 = null,
+            logoSha256 = row.logoSha256,
             issuedAtMs = now,
         )
         return unsigned.copy(signature = FlashCrypto.sign(listingKey, unsigned.canonicalBytes()))
@@ -108,6 +127,11 @@ class OrgListing(
         /** D-6: active, keyed, allowed by the operator and listed by the organisation. The status is the first parameter. */
         private const val VISIBLE =
             "status = ? AND root_fingerprint IS NOT NULL AND listing_allowed_by_master = 1 AND listed_by_org = 1"
+
+        /** An entry's columns, with its logo's hash when it has one (§10.7). */
+        private const val SELECT =
+            "SELECT slug, display_name, description, root_fingerprint, l.sha256 AS logo_sha256, lower(display_name) AS sort_key " +
+                "FROM master_orgs LEFT JOIN master_org_logos l ON l.org_id = master_orgs.org_id "
 
         /** `!` is the LIKE escape: it and the two wildcards are matched literally. */
         private fun escapeLike(text: String): String =

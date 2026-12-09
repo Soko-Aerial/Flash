@@ -9,9 +9,12 @@ import kotlin.test.assertTrue
 class MasterStringsTest {
     private val plan = File("../../docs/plans/MASTER-MULTITENANT-PLAN.md").readText()
 
-    /** `| `id` | text |` rows of §10.5a (both tables). */
+    /**
+     * `| `id` | text |` rows of §10.5 and §10.5a. The master answers in §10.5a's words, and in §10.5's where it speaks for an
+     * organisation's console (the `/console` page, an address that is taken or malformed).
+     */
     private val table: Map<String, String> by lazy {
-        val section = plan.substringAfter("### 10.5a Master console strings (exact)").substringBefore("### 10.6 ")
+        val section = plan.substringAfter("### 10.5 Console strings (exact)").substringBefore("### 10.6 ")
         Regex("""^\| `([a-z_]+)` \| (.+) \|$""", RegexOption.MULTILINE).findAll(section)
             .associate { it.groupValues[1] to it.groupValues[2] }
     }

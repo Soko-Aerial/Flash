@@ -19,7 +19,7 @@ proto.insertBefore = function (node, ref) {
   return node;
 };
 
-const { statusBadge, devicesText, setupBlock } = await import('../src/main/resources/master-ui/js/views/orgs.js');
+const { statusBadge, devicesText, linkBlock } = await import('../src/main/resources/master-ui/js/views/orgs.js');
 const { api, API_BASE } = await import('../src/main/resources/master-ui/js/app.js');
 
 const EVIL = '<img src=x onerror=alert(1)>';
@@ -28,12 +28,16 @@ function elementTags(root) {
   return walk(root).map((el) => el.tagName);
 }
 
-test('the setup address and code are text, each with a Copy button', () => {
-  const el = setupBlock({ address: 'https://flash.example/o/acme/console/#/setup' + EVIL, code: EVIL });
-  assert.ok(el.textContent.includes(EVIL));
-  assert.ok(!elementTags(el).includes('img'));
-  assert.equal(walk(el).filter((e) => e.tagName === 'button').length, 2);
-  assert.ok(el.textContent.includes('Setup address') && el.textContent.includes('Setup code') && el.textContent.includes('Copy'));
+test('a setup link is text with a Copy button, and says so when mail is off', () => {
+  const link = 'https://flash.example/o/acme/console/#/setup/' + EVIL;
+  const off = linkBlock({ email: 'a@acme.example', link, mailSent: false });
+  assert.ok(off.textContent.includes(link));
+  assert.ok(!elementTags(off).includes('img'));
+  assert.equal(walk(off).filter((e) => e.tagName === 'button').length, 1);
+  assert.ok(off.textContent.includes('Setup link') && off.textContent.includes('Copy'));
+  assert.ok(off.textContent.includes("Email isn't set up. Links are shown here instead."));
+  const sent = linkBlock({ email: 'a@acme.example', link, mailSent: true });
+  assert.ok(!sent.textContent.includes("Email isn't set up."), 'no mail notice when it was emailed');
 });
 
 test('status and device count read the plan sentences', () => {

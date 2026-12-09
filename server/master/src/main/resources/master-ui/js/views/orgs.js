@@ -1,5 +1,5 @@
-// The organisation list and the create form (§7.7). A new organisation's setup address and code are shown once, right after
-// it is created, with Copy buttons; afterwards the organisation's own page shows them until its first admin exists.
+// The organisation list and the create form (§7.7). The form names the first admin's email; the setup link the master makes
+// for it is shown once, right after the organisation is created, with a Copy button (M6, §7.5 step ADMIN).
 
 import { h, mount } from '../../shared/js/dom.js';
 import { t } from '../../shared/js/i18n.js';
@@ -64,15 +64,16 @@ export async function orgsView(main) {
   );
 }
 
-/** The setup address and code, each with Copy: shown once after creating, and on the organisation's page until it has an admin. */
-export function setupBlock(setup) {
+/**
+ * A console link shown once ({email, link, mailSent}): the link with Copy, and `m_mail_off` when the master has no mail
+ * server, so the operator knows it was not emailed.
+ */
+export function linkBlock(link) {
   return h(
-    'dl',
-    { class: 'dl m-setup' },
-    h('dt', { text: t('m_org_setup_address') }),
-    h('dd', null, mono(setup.address), ' ', copyButton({ text: setup.address, label: t('m_copy') })),
-    h('dt', { text: t('m_org_setup_code') }),
-    h('dd', null, mono(setup.code, 'm-code'), ' ', copyButton({ text: setup.code, label: t('m_copy') })),
+    'div',
+    { class: 'm-setup' },
+    h('dl', { class: 'dl' }, h('dt', { text: t('m_org_admin_link') }), h('dd', null, mono(link.link, 'm-code'), ' ', copyButton({ text: link.link, label: t('m_copy') }))),
+    link.mailSent ? null : banner({ tone: 'info', text: t('m_mail_off') }),
   );
 }
 
@@ -96,7 +97,8 @@ export async function createView(main) {
   slugInput.addEventListener('input', showHint);
   showHint();
   const max = field({ label: t('m_org_max_devices'), control: textInput({ type: 'number', inputmode: 'numeric', value: '50', name: 'maxDevices', className: 'input-num' }), required: true });
-  const fields = { displayName: name, slug, maxDevices: max };
+  const email = field({ label: t('m_org_admin_email'), control: textInput({ type: 'email', maxlength: 254, name: 'adminEmail', autocomplete: 'off' }), required: true });
+  const fields = { displayName: name, slug, maxDevices: max, adminEmail: email };
   const message = h('div', { class: 'form-message' });
   const submit = button({ label: t('m_org_create'), variant: 'primary', type: 'submit' });
   const cancel = button({ label: t('m_cancel'), variant: 'ghost', on: { click: () => go(['orgs']) } });
@@ -113,7 +115,12 @@ export async function createView(main) {
             message.replaceChildren();
             const n = Number(max.input.value);
             try {
-              const created = await api.post('/orgs', { displayName: name.input.value, slug: slugInput.value, maxDevices: Number.isFinite(n) ? Math.trunc(n) : 0 });
+              const created = await api.post('/orgs', {
+                displayName: name.input.value,
+                slug: slugInput.value,
+                maxDevices: Number.isFinite(n) ? Math.trunc(n) : 0,
+                adminEmail: email.input.value,
+              });
               showCreated(main, created);
             } catch (e) {
               const target = fieldOf(e.message);
@@ -131,6 +138,7 @@ export async function createView(main) {
     name.el,
     slug.el,
     max.el,
+    email.el,
     message,
     h('div', { class: 'form-actions' }, cancel, submit),
   );
@@ -140,9 +148,8 @@ export async function createView(main) {
 
 function showCreated(main, created) {
   const org = created.org;
-  const body = created.setup
-    ? [banner({ tone: 'ok', text: t('m_org_created_token', { org: org.displayName }) }), setupBlock(created.setup)]
-    : [banner({ tone: 'ok', text: t('m_org_created_token', { org: org.displayName }) })];
+  // A Retry that finds the organisation already active made no new link: its page then offers what is missing.
+  const body = created.firstAdmin ? [banner({ tone: 'ok', text: t('m_org_created', { org: org.displayName }) }), linkBlock(created.firstAdmin)] : [];
   mount(
     main,
     pageHeader({ title: org.displayName }),

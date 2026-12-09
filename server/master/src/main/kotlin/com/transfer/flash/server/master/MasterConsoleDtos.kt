@@ -39,15 +39,19 @@ data class MasterOrgDto(
 data class MasterOrgListDto(val orgs: List<MasterOrgDto>, val publicUrl: String)
 
 @Serializable
-data class MasterCreateOrgRequest(val displayName: String = "", val slug: String = "", val maxDevices: Long = 0)
+data class MasterCreateOrgRequest(val displayName: String = "", val slug: String = "", val maxDevices: Long = 0, val adminEmail: String = "")
+
+/**
+ * A console link the operator sees once (§7.5 step `ADMIN`, §7.7): the address it was made for, when it stops working, and
+ * whether it was also emailed. With mail off the console shows `m_mail_off` next to it.
+ */
+@Serializable
+data class MasterLinkDto(val email: String, val link: String, val expiresAtMs: Long, val mailSent: Boolean)
 
 @Serializable
-data class MasterSetupDto(val address: String, val code: String)
+data class MasterOrgCreatedDto(val org: MasterOrgDto, val firstAdmin: MasterLinkDto? = null)
 
-@Serializable
-data class MasterOrgCreatedDto(val org: MasterOrgDto, val setup: MasterSetupDto? = null)
-
-/** A refused field of the create form: [field] is `name`, `slug` or `maxDevices`. */
+/** A refused field of the create form: [field] is `name`, `slug`, `maxDevices` or `adminEmail`. */
 @Serializable
 data class MasterFieldErrorDto(val code: String, val field: String, val message: String)
 
@@ -64,6 +68,8 @@ data class MasterAdminDto(
     val disabled: Boolean,
     val locked: Boolean,
     val createdAtMs: Long,
+    val email: String? = null,
+    val lastLoginMs: Long? = null,
 )
 
 @Serializable
@@ -73,8 +79,8 @@ data class MasterOrgDetailDto(
     val rootFingerprint: String? = null,
     val delegationSerial: Long? = null,
     val delegationValidToMs: Long? = null,
-    /** Shown while the organisation has no administrator (§15 M3 decision 2). */
-    val setup: MasterSetupDto? = null,
+    /** True while the running hub has no administrator: the page offers "Add the first admin" (§15 M6 decision 7). */
+    val firstAdminNeeded: Boolean = false,
     /** Null while the hub is not running: they are read from the hub itself. */
     val admins: List<MasterAdminDto>? = null,
 )
@@ -98,3 +104,33 @@ data class MasterAuditPageDto(
     val chainOk: Boolean,
     val firstBrokenId: Long? = null,
 )
+
+/** The operator's "Add the first admin" and "Change email" forms. */
+@Serializable
+data class MasterEmailRequest(val email: String = "")
+
+/** The answer of an admin action; [link] is set when it made one. */
+@Serializable
+data class MasterAdminActionDto(val link: MasterLinkDto? = null)
+
+/** One outbox row on the Mail page: the address masked, never the parameters. */
+@Serializable
+data class MasterMailRowDto(
+    val id: Long,
+    val orgId: Long? = null,
+    val to: String,
+    val template: String,
+    val status: String,
+    val attempts: Int,
+    val lastError: String? = null,
+    val createdAtMs: Long,
+    val nextAttemptAtMs: Long,
+    val sentAtMs: Long? = null,
+)
+
+/** The Mail page (§7.7): SMTP host and port only, and the newest rows. */
+@Serializable
+data class MasterMailDto(val configured: Boolean, val host: String? = null, val port: Int? = null, val rows: List<MasterMailRowDto>)
+
+@Serializable
+data class MasterMessageDto(val message: String)

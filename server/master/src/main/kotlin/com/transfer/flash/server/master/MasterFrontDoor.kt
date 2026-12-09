@@ -11,11 +11,16 @@ import com.transfer.flash.server.http.TokenBucketLimiter
 import com.transfer.flash.server.http.withinLimit
 import com.transfer.flash.server.invites.inviteWebRoutes
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
+import io.ktor.server.request.header
 import io.ktor.server.request.uri
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
@@ -34,7 +39,7 @@ import org.slf4j.LoggerFactory
 
 /**
  * The master's public listener (MASTER-MULTITENANT-PLAN §7.6): `/health`, the invite and app-link routes at the root
- * (§6.2), the signed organisation list (§8.2) and `/o/<slug>/...` forwarded to that organisation's hub. Everything else is 404. The master console is on
+ * (§6.2), the `/console` entry page (§10.3), the signed organisation list (§8.2) and `/o/<slug>/...` forwarded to that organisation's hub. Everything else is 404. The master console is on
  * its own listener and is never reachable here.
  *
  * Under `/o/<slug>`: `/console/...` goes to the hub's admin port at `/admin/...`; the relay WebSocket is joined to the
@@ -51,8 +56,11 @@ class MasterFrontDoor(
     private val listing: OrgListing,
     /** §8.2: 60 list requests a minute per client address. */
     private val listLimiter: TokenBucketLimiter = TokenBucketLimiter(capacity = 60, refillPerSecond = 1.0),
+    /** §8.2: 120 logo requests a minute per client address. */
+    private val logoLimiter: TokenBucketLimiter = TokenBucketLimiter(capacity = 120, refillPerSecond = 2.0),
 ) {
     private val log = LoggerFactory.getLogger(MasterFrontDoor::class.java)
+    private val consoleEntry = ConsoleEntry(store, addresses, publicUrl)
     private val publicHost: String = URI.create(publicUrl).let { u -> u.host + if (u.port > 0) ":${u.port}" else "" }
 
     fun install(app: Application) {
@@ -69,6 +77,7 @@ class MasterFrontDoor(
                 call.respondText("{\"status\":\"$status\"}", ContentType.Application.Json)
             }
             inviteWebRoutes(this, inviteSigningFingerprints)
+            consoleEntry.install(this)
             get(HubContract.PATH_ORGS) {
                 if (!call.withinLimit(listLimiter, addresses)) return@get
                 val params = call.request.queryParameters
@@ -80,6 +89,18 @@ class MasterFrontDoor(
                     return@get
                 }
                 call.respondJson(page)
+            }
+            get("${HubContract.PATH_ORGS}/{slug}/logo") {
+                if (!call.withinLimit(logoLimiter, addresses)) return@get
+                val logo = withContext(Dispatchers.IO) { listing.logo(call.parameters["slug"].orEmpty()) }
+                    ?: return@get call.respondError(HttpStatusCode.NotFound, HubErrorCodes.ERR_NOT_FOUND, NOT_FOUND)
+                // The app uses the bytes only when their SHA-256 is the signed entry's logoSha256, so the route needs no signature.
+                val etag = "\"${logo.sha256}\""
+                call.response.header(HttpHeaders.ETag, etag)
+                call.response.header(HttpHeaders.CacheControl, "public, max-age=86400")
+                call.response.header("X-Content-Type-Options", "nosniff")
+                if (call.request.header(HttpHeaders.IfNoneMatch) == etag) return@get call.respond(HttpStatusCode.NotModified)
+                call.respondBytes(logo.png, ContentType.Image.PNG)
             }
             get("${HubContract.PATH_ORGS}/{slug}") {
                 if (!call.withinLimit(listLimiter, addresses)) return@get

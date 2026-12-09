@@ -6,6 +6,7 @@ import com.transfer.flash.server.storage.immediate
 import com.transfer.flash.server.storage.query
 import com.transfer.flash.server.storage.queryOne
 import com.transfer.flash.server.storage.update
+import com.transfer.flash.server.tenancy.LogoBlob
 import java.sql.Connection
 import java.sql.ResultSet
 
@@ -126,9 +127,72 @@ class MasterStore(val db: ServerDatabase, private val clock: () -> Long = System
         conn.update("UPDATE master_orgs SET listed_by_org = ?, updated_at_ms = ? WHERE org_id = ?", if (listed) 1L else 0L, clock(), orgId)
     }
 
+    // ------------------------------------------------------------------------------------------------ console logins (§7.8)
+
+    /**
+     * Reserves [email] (already normalised) for [orgId] in the index of console sign-ins. True when it is now that
+     * organisation's, also when it already was; false when another organisation has it.
+     */
+    fun reserveConsoleLogin(conn: Connection, email: String, orgId: Long): Boolean {
+        conn.update(
+            "INSERT INTO master_console_logins(email_lower, org_id, created_at_ms) VALUES(?,?,?) ON CONFLICT (email_lower) DO NOTHING",
+            email, orgId, clock(),
+        )
+        return conn.queryOne("SELECT org_id FROM master_console_logins WHERE email_lower = ?", email) { it.getLong(1) } == orgId
+    }
+
+    /** The console sign-ins of [orgId] in the index, sorted. */
+    fun consoleLogins(orgId: Long): List<String> = db.withConnection { conn ->
+        conn.query("SELECT email_lower FROM master_console_logins WHERE org_id = ? ORDER BY email_lower", orgId) { it.getString(1) }
+    }
+
+    /**
+     * Rewrites [orgId]'s rows of the index to [emails] (the reconcile job, §7.8): drops the others and adds the missing ones.
+     * An address another organisation holds is left with it and reported in [ConsoleLoginSync.conflicts].
+     */
+    fun syncConsoleLogins(conn: Connection, orgId: Long, emails: Set<String>): ConsoleLoginSync {
+        val held = conn.query("SELECT email_lower FROM master_console_logins WHERE org_id = ?", orgId) { it.getString(1) }.toSet()
+        val gone = held - emails
+        for (email in gone) conn.update("DELETE FROM master_console_logins WHERE email_lower = ? AND org_id = ?", email, orgId)
+        val conflicts = ArrayList<String>()
+        var added = 0
+        for (email in (emails - held).sorted()) {
+            if (reserveConsoleLogin(conn, email, orgId)) added++ else conflicts += email
+        }
+        return ConsoleLoginSync(added, gone.size, conflicts)
+    }
+
+    /** The organisation [email] signs in to, or null (the front door's `/console` page, §10.3). */
+    fun consoleLoginOrg(email: String): Long? = db.withConnection { conn ->
+        conn.queryOne("SELECT org_id FROM master_console_logins WHERE email_lower = ?", email) { it.getLong(1) }
+    }
+
+    // ------------------------------------------------------------------------------------------------ logos (§10.7)
+
+    /** Stores [orgId]'s logo: [png] is the normalised 256×256 PNG and [sha256] its 64 lower-hex hash. Replaces an older one. */
+    fun setLogo(conn: Connection, orgId: Long, png: ByteArray, sha256: String) {
+        conn.update(
+            "INSERT INTO master_org_logos(org_id, png, sha256, updated_at_ms) VALUES(?,?,?,?) " +
+                "ON CONFLICT (org_id) DO UPDATE SET png = EXCLUDED.png, sha256 = EXCLUDED.sha256, updated_at_ms = EXCLUDED.updated_at_ms",
+            orgId, png, sha256, clock(),
+        )
+    }
+
+    /** True when [orgId] had a logo. */
+    fun removeLogo(conn: Connection, orgId: Long): Boolean = conn.update("DELETE FROM master_org_logos WHERE org_id = ?", orgId) > 0
+
+    fun logo(orgId: Long): LogoBlob? = db.withConnection { conn ->
+        conn.queryOne("SELECT png, sha256 FROM master_org_logos WHERE org_id = ?", orgId) { LogoBlob(it.getBytes(1), it.getString(2)) }
+    }
+
+    fun logoSha256(orgId: Long): String? = db.withConnection { conn ->
+        conn.queryOne("SELECT sha256 FROM master_org_logos WHERE org_id = ?", orgId) { it.getString(1) }
+    }
+
     /** Removes an organisation's rows (Discard, §7.5). Only a `provisioning` organisation may be discarded. */
     fun deleteProvisioning(conn: Connection, orgId: Long) {
         conn.update("DELETE FROM master_console_logins WHERE org_id = ?", orgId)
+        conn.update("DELETE FROM master_org_logos WHERE org_id = ?", orgId)
         conn.update("DELETE FROM master_org_secrets WHERE org_id = ?", orgId)
         val removed = conn.update("DELETE FROM master_orgs WHERE org_id = ? AND status = ?", orgId, OrgStatus.PROVISIONING.db)
         check(removed == 1) { "only an organisation that is still being set up can be discarded" }
@@ -210,3 +274,9 @@ class MasterStore(val db: ServerDatabase, private val clock: () -> Long = System
 
 /** The slug is already used by another organisation. */
 class SlugTakenException : IllegalArgumentException(MasterStrings.SLUG_TAKEN)
+
+/** What [MasterStore.syncConsoleLogins] changed. */
+data class ConsoleLoginSync(val added: Int, val removed: Int, val conflicts: List<String>)
+
+/** The first administrator's address already signs in to another organisation (§7.5). */
+class EmailTakenException : IllegalArgumentException(MasterStrings.EMAIL_TAKEN)

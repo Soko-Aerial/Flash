@@ -26,10 +26,13 @@ import com.transfer.flash.server.http.statusFor
 import com.transfer.flash.server.identity.DeviceNameService
 import com.transfer.flash.server.identity.NameChangeSource
 import com.transfer.flash.server.http.HubPrincipalResolver
+import com.transfer.flash.server.tenancy.LogoBlob
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.response.header
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -74,6 +77,10 @@ fun Route.authRoutes(
     allowPersonalHubLink: () -> Boolean = { true },
     /** Group E2EE policy: `E2EE_REQUIRED` (default) or `HUB_INSPECTABLE`. */
     groupE2eeMode: () -> String = { HubContract.GROUP_E2EE_REQUIRED },
+    /** The organisation's logo (MASTER-MULTITENANT-PLAN §10.7); a standalone hub has none. */
+    logo: suspend () -> LogoBlob? = { null },
+    /** The hash of [logo], read without the bytes. */
+    logoSha256: suspend () -> String? = { null },
     /** Live relay router used to kick stale sessions on re-enrolment. */
     router: SessionKicker? = null,
     /** Authoritative device-name writer used for best-effort `friendlyName` sync during renewal (D2). */
@@ -121,8 +128,19 @@ fun Route.authRoutes(
                     offLanCallingSupported = offLanCallingSupported(),
                     allowPersonalHubLink = allowPersonalHubLink(),
                     groupE2eeMode = groupE2eeMode(),
+                    logoSha256 = logoSha256(),
                 ),
             )
+        }
+
+        // GET /api/v1/hub/logo: bearer only (the gate admits no other caller), the same PNG the organisation list serves.
+        get("/hub/logo") {
+            call.requirePrincipal(principalResolver) ?: return@get
+            val blob = logo() ?: return@get call.respondError(HttpStatusCode.NotFound, HubErrorCodes.ERR_NOT_FOUND, MESSAGE_NO_LOGO)
+            call.response.header(HttpHeaders.ETag, "\"${blob.sha256}\"")
+            call.response.header(HttpHeaders.CacheControl, "private, max-age=86400")
+            call.response.header("X-Content-Type-Options", "nosniff")
+            call.respondBytes(blob.png, ContentType.Image.PNG)
         }
 
         route("/auth") {
@@ -388,3 +406,4 @@ private const val MESSAGE_REVOKED = "This device has been removed from the organ
 private const val MESSAGE_EXPIRED = "This device's enrolment has expired. Renew it."
 private const val MESSAGE_INTERNAL = "The hub could not complete the request."
 private const val MESSAGE_NO_REVOCATIONS = "No revocation list has been published."
+private const val MESSAGE_NO_LOGO = "This organisation has no logo."

@@ -15,10 +15,12 @@ import com.transfer.flash.server.tenancy.ListingState
 import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** One organisation's hooks as its hub calls them (MASTER-MULTITENANT-PLAN §7.8, §8.3). */
@@ -71,6 +73,51 @@ class OrgHooksTest {
         OrgHooks(store, audit, a).setDescription("Alpha only.")
         assertEquals("", OrgHooks(store, audit, b).listingState().description)
         assertEquals("Alpha only.", store.org(a)!!.description)
+    }
+
+    // ------------------------------------------------------------------------------------------------ logo (M6, §10.7)
+
+    @Test
+    fun aLogoIsCheckedStoredListedAndRemovedWithAnAuditLine() = runBlocking<Unit> {
+        val id = org("acme")
+        val other = org("bravo")
+        val hooks = OrgHooks(store, audit, id)
+        hooks.setListedByOrg(true)
+        val logo = TestLogo()
+        assertNull(hooks.logo())
+        assertNull(hooks.logoSha256())
+
+        // The master stores only a PNG whose hash is the one given: anything else is a hub bug, refused and not stored.
+        assertFailsWith<IllegalArgumentException> { hooks.setLogo(logo.png, TestLogo(0x112233).sha256) }
+        assertFailsWith<IllegalArgumentException> { hooks.setLogo("GIF89a-not-a-png".toByteArray(), logo.sha256) }
+        assertNull(hooks.logo())
+
+        hooks.setLogo(logo.png, logo.sha256)
+        assertContentEquals(logo.png, assertNotNull(hooks.logo()).png)
+        assertEquals(logo.sha256, hooks.logoSha256())
+        assertEquals(logo.sha256, assertNotNull(listing.entry("acme")).logoSha256)
+        assertContentEquals(logo.png, assertNotNull(listing.logo("acme")).png)
+        assertNull(OrgHooks(store, audit, other).logo(), "one organisation's logo is never another's")
+
+        val replacement = TestLogo(0xAA0000)
+        hooks.setLogo(replacement.png, replacement.sha256)
+        assertEquals(replacement.sha256, assertNotNull(listing.entry("acme")).logoSha256)
+
+        assertTrue(hooks.removeLogo())
+        assertFalse(hooks.removeLogo())
+        assertNull(assertNotNull(listing.entry("acme")).logoSha256)
+        assertNull(listing.logo("acme"))
+        val actions = audit.page(limit = 20, offset = 0).map { it.action }
+        assertEquals(2, actions.count { it == "org.logo.set" }, actions.toString())
+        assertEquals(1, actions.count { it == "org.logo.remove" }, actions.toString())
+    }
+
+    @Test
+    fun aStandaloneHubHasNoLogoAndCannotSetOne() = runBlocking<Unit> {
+        assertNull(MasterHooks.None.logo())
+        assertNull(MasterHooks.None.logoSha256())
+        assertFailsWith<NotATenantException> { MasterHooks.None.setLogo(TestLogo().png, TestLogo().sha256) }
+        assertFailsWith<NotATenantException> { MasterHooks.None.removeLogo() }
     }
 
     // ------------------------------------------------------------------------------------------------ mail (M6, §10.6)

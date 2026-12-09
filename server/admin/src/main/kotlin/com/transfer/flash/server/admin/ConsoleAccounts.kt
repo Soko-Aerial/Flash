@@ -34,8 +34,11 @@ sealed interface EmailConfirm {
     data object Taken : EmailConfirm
 }
 
+/** A link just made: the token for the address, never stored, and when it stops working. */
+data class IssuedLink(val token: String, val expiresAtMs: Long)
+
 /** A SIMPLE administrator created with a setup link. */
-data class CreatedAdmin(val admin: AdminUser, val token: String)
+data class CreatedAdmin(val admin: AdminUser, val link: IssuedLink)
 
 /** The result of removing an administrator (§10.4). */
 sealed interface AdminRemoval {
@@ -73,15 +76,36 @@ class ConsoleAccounts(
         require(role == AdminUser.ROLE_ORG_ADMIN || role == AdminUser.ROLE_DEPT_HEAD) { "unknown role" }
         return db.immediate { conn ->
             if (conn.scalarLong("SELECT COUNT(*) FROM admin_users WHERE email = ?", email) > 0) return@immediate null
-            val admin = AdminUser(newUsername(conn), AdminUser.NO_PASSWORD, null, role, null, false, clock(), createdBy, email = email, totpEnabled = false)
-            admins.insertAdmin(conn, admin)
-            if (role == AdminUser.ROLE_DEPT_HEAD) admins.writeHeadDepartments(conn, admin.username, departments, createdBy)
-            CreatedAdmin(admin, newLink(conn, admin.username, email, LinkPurpose.SETUP, null, createdBy))
+            insert(conn, email, role, departments, createdBy)
         }
     }
 
+    private fun insert(conn: Connection, email: String, role: String, departments: Collection<String>, createdBy: String): CreatedAdmin {
+        val admin = AdminUser(newUsername(conn), AdminUser.NO_PASSWORD, null, role, null, false, clock(), createdBy, email = email, totpEnabled = false)
+        admins.insertAdmin(conn, admin)
+        if (role == AdminUser.ROLE_DEPT_HEAD) admins.writeHeadDepartments(conn, admin.username, departments, createdBy)
+        return CreatedAdmin(admin, newLink(conn, admin.username, email, LinkPurpose.SETUP, null, createdBy))
+    }
+
+    /**
+     * The organisation's first administrator for [email] (§7.5 step `ADMIN`), with a setup link the master made. Repeated for
+     * the same address while that administrator has no password yet, it issues a fresh link instead. Null when any other
+     * administrator exists.
+     */
+    fun createFirstAdmin(email: String): CreatedAdmin? = db.immediate { conn ->
+        val existing = conn.queryOne("SELECT username, password_hash FROM admin_users WHERE email = ?", email) { it.getString(1) to it.getString(2) }
+        if (existing != null) {
+            val (username, hash) = existing
+            if (hash != AdminUser.NO_PASSWORD || conn.scalarLong("SELECT COUNT(*) FROM admin_users WHERE username <> ?", username) > 0) return@immediate null
+            val admin = checkNotNull(admins.getAdmin(conn, username))
+            return@immediate CreatedAdmin(admin, newLink(conn, username, email, LinkPurpose.SETUP, null, LINK_BY_MASTER))
+        }
+        if (conn.scalarLong("SELECT COUNT(*) FROM admin_users") > 0) return@immediate null
+        insert(conn, email, AdminUser.ROLE_ORG_ADMIN, emptyList(), LINK_BY_MASTER)
+    }
+
     /** A new [purpose] link for [username], voiding its older unused ones. Throws [IllegalStateException] for an unknown admin. */
-    fun createLink(username: String, purpose: LinkPurpose, newEmail: String?, createdBy: String): String = db.immediate { conn ->
+    fun createLink(username: String, purpose: LinkPurpose, newEmail: String?, createdBy: String): IssuedLink = db.immediate { conn ->
         val email = conn.queryOne("SELECT email FROM admin_users WHERE username = ?", username) { it.getString(1) }
         checkNotNull(email) { "Administrator not found" }
         newLink(conn, username, email, purpose, newEmail, createdBy)
@@ -91,7 +115,7 @@ class ConsoleAccounts(
      * Starts a password reset for [email] (§10.6.3): the token of a new reset link when an enabled administrator has that
      * address, else null. Both paths draw and hash a token, so the work does not tell them apart.
      */
-    fun requestReset(email: String): Pair<AdminUser, String>? {
+    fun requestReset(email: String): Pair<AdminUser, IssuedLink>? {
         val admin = admins.loadAdminByEmail(email)?.takeIf { !it.disabled }
         if (admin == null) {
             sha256Hex(newToken())
@@ -206,7 +230,7 @@ class ConsoleAccounts(
         return result
     }
 
-    private fun newLink(conn: Connection, username: String, email: String, purpose: LinkPurpose, newEmail: String?, createdBy: String): String {
+    private fun newLink(conn: Connection, username: String, email: String, purpose: LinkPurpose, newEmail: String?, createdBy: String): IssuedLink {
         val now = clock()
         conn.update(
             "UPDATE admin_setup_links SET used_at_ms = ? WHERE username = ? AND purpose = ? AND used_at_ms IS NULL",
@@ -218,7 +242,7 @@ class ConsoleAccounts(
                 "VALUES(?,?,?,?,?,?,NULL,?,?)",
             hashOf(token), username, email, purpose.dbValue, newEmail, now + purpose.ttlMs, createdBy, now,
         )
-        return token
+        return IssuedLink(token, now + purpose.ttlMs)
     }
 
     private fun newToken(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(TOKEN_BYTES).also(random::nextBytes))

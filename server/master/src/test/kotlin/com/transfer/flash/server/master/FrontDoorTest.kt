@@ -21,6 +21,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
@@ -82,11 +83,12 @@ class FrontDoorTest {
         trusted: List<String> = emptyList(),
         listLimiter: TokenBucketLimiter = TokenBucketLimiter(capacity = 60, refillPerSecond = 1.0),
         appLinkFingerprints: List<String> = emptyList(),
+        logoLimiter: TokenBucketLimiter = TokenBucketLimiter(capacity = 120, refillPerSecond = 2.0),
     ) {
         application {
             // The in-memory test host has no TCP peer; the client is 10.0.0.5, a TLS terminator when [trusted] names it.
             val addresses = ClientAddressResolver(TrustedProxies(trusted)) { "10.0.0.5" }
-            MasterFrontDoor(store, runtimes, TenantProxy(), addresses, PUBLIC, appLinkFingerprints, OrgListing(db, listingKey.private, PUBLIC), listLimiter)
+            MasterFrontDoor(store, runtimes, TenantProxy(), addresses, PUBLIC, appLinkFingerprints, OrgListing(db, listingKey.private, PUBLIC), listLimiter, logoLimiter)
                 .install(this)
         }
     }
@@ -315,6 +317,7 @@ class FrontDoorTest {
         store.setListingAllowed(conn, id, allowed)
         store.setListedByOrg(conn, id, byOrg)
         store.setStatus(conn, id, OrgStatus.ACTIVE)
+        id
     }
 
     @Test
@@ -337,6 +340,47 @@ class FrontDoorTest {
         val noId = Regex(""",?"correlationId":"[^"]*"""")
         assertEquals(noId.replace(unknown.bodyAsText(), ""), noId.replace(hidden.bodyAsText(), ""))
         assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/orgs/acme/extra").status)
+    }
+
+    @Test
+    fun aListedLogoIsServedCacheableUnderItsHashAndAnUnlistedOneLooksMissing() = testApplication {
+        val logo = TestLogo()
+        val acme = listed("acme")
+        val hiddenId = listed("hidden", byOrg = false)
+        db.immediate { conn -> store.setLogo(conn, acme, logo.png, logo.sha256); store.setLogo(conn, hiddenId, logo.png, logo.sha256) }
+        listed("plain")
+        door()
+        val resp = client.get("/api/v1/orgs/acme/logo")
+        assertEquals(HttpStatusCode.OK, resp.status)
+        assertContentEquals(logo.png, resp.readRawBytes())
+        assertEquals("image/png", resp.headers["Content-Type"])
+        assertEquals("\"${logo.sha256}\"", resp.headers["ETag"])
+        assertEquals("public, max-age=86400", resp.headers["Cache-Control"])
+        assertEquals("nosniff", resp.headers["X-Content-Type-Options"])
+        val again = client.get("/api/v1/orgs/acme/logo") { header("If-None-Match", "\"${logo.sha256}\"") }
+        assertEquals(HttpStatusCode.NotModified, again.status)
+        assertEquals(0, again.readRawBytes().size)
+
+        val hidden = client.get("/api/v1/orgs/hidden/logo")
+        val none = client.get("/api/v1/orgs/plain/logo")
+        val unknown = client.get("/api/v1/orgs/nobody/logo")
+        for (r in listOf(hidden, none, unknown)) assertEquals(HttpStatusCode.NotFound, r.status)
+        val noId = Regex(""",?"correlationId":"[^"]*"""")
+        assertEquals(noId.replace(unknown.bodyAsText(), ""), noId.replace(hidden.bodyAsText(), ""))
+    }
+
+    @Test
+    fun logosHaveTheirOwnBudgetPerClientAddress() = testApplication {
+        val logo = TestLogo()
+        val acme = listed("acme")
+        db.immediate { conn -> store.setLogo(conn, acme, logo.png, logo.sha256) }
+        door(listLimiter = TokenBucketLimiter(capacity = 1, refillPerSecond = 0.01), logoLimiter = TokenBucketLimiter(capacity = 2, refillPerSecond = 0.01))
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/orgs/acme/logo").status)
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/orgs/acme/logo").status)
+        val limited = client.get("/api/v1/orgs/acme/logo")
+        assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+        assertTrue((limited.headers["Retry-After"]?.toLong() ?: 0) >= 1)
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/orgs").status, "the list keeps its own budget")
     }
 
     @Test

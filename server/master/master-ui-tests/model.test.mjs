@@ -46,6 +46,8 @@ test('each refusal of the create form lands on its field', () => {
   assert.equal(fieldOf(strings.m_name_required), 'displayName');
   assert.equal(fieldOf(strings.m_name_too_long), 'displayName');
   assert.equal(fieldOf(strings.m_max_devices_range), 'maxDevices');
+  assert.equal(fieldOf(strings.email_invalid), 'adminEmail');
+  assert.equal(fieldOf(strings.admins_email_taken), 'adminEmail');
   assert.equal(fieldOf('Something else.'), null);
   assert.equal(fieldOf(undefined), null);
 });

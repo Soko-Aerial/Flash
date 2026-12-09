@@ -6,6 +6,7 @@ DELETE /admin/api/v1/announcements/{id}
 DELETE /admin/api/v1/departments/{id}
 DELETE /admin/api/v1/groups/{id}
 DELETE /admin/api/v1/groups/{id}/members/{deviceId}
+DELETE /admin/api/v1/org/logo
 DELETE /api/v1/announcements/{id}
 DELETE /api/v1/device/sealing-key
 DELETE /api/v1/files/{fileId}
@@ -31,6 +32,7 @@ GET /admin/api/v1/join-requests
 GET /admin/api/v1/metrics
 GET /admin/api/v1/org-join-requests
 GET /admin/api/v1/org/listing
+GET /admin/api/v1/org/logo
 GET /admin/api/v1/overview
 GET /admin/api/v1/revocations
 GET /admin/api/v1/session
@@ -62,6 +64,7 @@ GET /api/v1/files/{fileId}
 GET /api/v1/files/{fileId}/chunks/{index}
 GET /api/v1/groups/join-requests
 GET /api/v1/hub
+GET /api/v1/hub/logo
 GET /api/v1/revocations
 GET /enroll
 GET /enroll-assets/{...}
@@ -148,6 +151,7 @@ PUT /admin/api/v1/devices/{id}
 PUT /admin/api/v1/groups/{id}
 PUT /admin/api/v1/org/description
 PUT /admin/api/v1/org/listing
+PUT /admin/api/v1/org/logo
 PUT /admin/api/v1/settings
 PUT /api/v1/announcements/{id}
 PUT /api/v1/device/name

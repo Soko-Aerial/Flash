@@ -21,6 +21,15 @@ object MasterStrings {
     const val ERROR_RETRY: String = "That didn't work: {error}. Try again."
     const val ORG_UNAVAILABLE: String = "This organisation is temporarily unavailable."
     const val ORG_SUSPENDED: String = "This organisation is suspended."
+    const val EMAIL_INVALID: String = "Enter an email address like name@example.com."
+    const val EMAIL_TAKEN: String = "That email already has a console account in Flash."
+    const val ORG_HAS_ADMIN: String = "{org} already has an administrator."
+    const val MAIL_OFF: String = "Email isn't set up. Links are shown here instead."
+    const val MAIL_TEST_SENT: String = "Test email sent to {email}."
+    const val CONSOLE_ENTRY_TITLE: String = "Sign in to your organisation console"
+    const val CONSOLE_ENTRY_EMAIL: String = "Work email"
+    const val CONSOLE_ENTRY_NEXT: String = "Continue"
+    const val CONSOLE_EMAIL_UNKNOWN: String = "We don't have a console account for that email. Ask your Flash contact for a setup link."
 
     /** Plan id → sentence, for the test and for nothing else. */
     val BY_ID: Map<String, String> = mapOf(
@@ -39,6 +48,15 @@ object MasterStrings {
         "m_error_retry" to ERROR_RETRY,
         "org_unavailable" to ORG_UNAVAILABLE,
         "org_suspended" to ORG_SUSPENDED,
+        "email_invalid" to EMAIL_INVALID,
+        "admins_email_taken" to EMAIL_TAKEN,
+        "m_org_has_admin" to ORG_HAS_ADMIN,
+        "m_mail_off" to MAIL_OFF,
+        "m_mail_test_sent" to MAIL_TEST_SENT,
+        "console_entry_title" to CONSOLE_ENTRY_TITLE,
+        "console_entry_email" to CONSOLE_ENTRY_EMAIL,
+        "console_entry_next" to CONSOLE_ENTRY_NEXT,
+        "console_email_unknown" to CONSOLE_EMAIL_UNKNOWN,
     )
 
     /** Fills `{name}` placeholders. */

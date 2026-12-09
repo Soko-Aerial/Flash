@@ -30,9 +30,12 @@ import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.identity.DeviceStatus
 import com.transfer.flash.server.identity.IdentityStore
 import com.transfer.flash.server.storage.ServerDatabase
+import com.transfer.flash.server.tenancy.LogoBlob
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.delete
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -40,15 +43,22 @@ import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.setCookie
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.security.KeyPair
 import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -58,6 +68,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import com.transfer.flash.server.testing.PostgresTestDatabase
+import javax.imageio.ImageIO
 
 /**
  * The administration JSON API (`/admin/api/v1`): sessions, CSRF, step-up, the audit trail and the real services behind it
@@ -845,6 +856,12 @@ class AdminApiTest {
         override suspend fun setDescription(text: String) {
             state = state.copy(description = text)
         }
+        var logo: LogoBlob? = null
+        override suspend fun setLogo(png: ByteArray, sha256: String) {
+            logo = LogoBlob(png, sha256)
+        }
+        override suspend fun removeLogo(): Boolean = (logo != null).also { logo = null }
+        override suspend fun logo(): LogoBlob? = logo
     }
 
     private suspend fun HttpClient.putOrg(path: String, s: Sess, body: String, stepUp: String?): HttpResponse = put("/admin/api/v1/org$path") {
@@ -906,6 +923,143 @@ class AdminApiTest {
         assertTrue(resp.listedByOrg)
         assertFalse(resp.allowedByMaster)
         assertFalse(resp.visible)
+    }
+
+    // ------------------------------------------------------------------------------------------------ logo (M6, §10.7)
+
+    private fun png(width: Int, height: Int): ByteArray = ByteArrayOutputStream().also { out ->
+        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+        for (x in 0 until width) for (y in 0 until height) image.setRGB(x, y, 0xFF2E7D6B.toInt())
+        assertTrue(ImageIO.write(image, "png", out))
+    }.toByteArray()
+
+    private suspend fun HttpClient.putLogo(s: Sess?, bytes: ByteArray, field: String = "logo", csrf: Boolean = true): HttpResponse =
+        put("/admin/api/v1/org/logo") {
+            withSession(s, csrf)
+            setBody(
+                MultiPartFormDataContent(
+                    formData {
+                        append(
+                            field,
+                            bytes,
+                            Headers.build {
+                                append(HttpHeaders.ContentType, "image/png")
+                                append(HttpHeaders.ContentDisposition, "filename=\"logo.png\"")
+                            },
+                        )
+                    },
+                ),
+            )
+        }
+
+    @Test
+    fun anOrganisationAdminUploadsReplacesAndRemovesTheLogo() = testApplication {
+        val hooks = RecordingHooks()
+        val r = Realm(hooks = hooks, simple = true)
+        mount(r)
+        val s = client.signIn(r)
+        assertEquals(HttpStatusCode.NotFound, client.getA("/org/logo", s).status, "no logo yet")
+
+        val first = client.putLogo(s, png(600, 300))
+        assertEquals(HttpStatusCode.OK, first.status, first.bodyAsText())
+        val stored = assertNotNull(hooks.logo)
+        assertEquals(HubRestCodec.decode<OrgLogoDto>(first.bodyAsText()).sha256, stored.sha256)
+        val image = ImageIO.read(ByteArrayInputStream(stored.png))
+        assertEquals(256 to 256, image.width to image.height, "the master receives the normalised picture, not the upload")
+
+        val served = client.getA("/org/logo", s)
+        assertEquals(HttpStatusCode.OK, served.status)
+        assertEquals("image/png", served.headers["Content-Type"])
+        assertContentEquals(stored.png, served.readRawBytes())
+
+        val second = client.putLogo(s, png(40, 40))
+        assertEquals(HttpStatusCode.OK, second.status, second.bodyAsText())
+        assertEquals(stored.sha256, assertNotNull(hooks.logo).sha256, "the same colour redrawn at 256 is the same logo")
+
+        val removed = client.deleteA("/org/logo", s)
+        assertEquals(HttpStatusCode.OK, removed.status)
+        assertNull(HubRestCodec.decode<OrgLogoDto>(removed.bodyAsText()).sha256)
+        assertNull(hooks.logo)
+        assertEquals(HttpStatusCode.OK, client.deleteA("/org/logo", s).status, "removing nothing is fine")
+        assertEquals(2, r.audit.query(AuditFilter(actionPrefix = "org.logo.set")).size)
+        assertEquals(1, r.audit.query(AuditFilter(actionPrefix = "org.logo.remove")).size)
+    }
+
+    @Test
+    fun aRefusedLogoNamesItsReasonAndKeepsTheOldOne() = testApplication {
+        val hooks = RecordingHooks()
+        val r = Realm(hooks = hooks, simple = true)
+        mount(r)
+        val s = client.signIn(r)
+        assertEquals(HttpStatusCode.OK, client.putLogo(s, png(32, 32)).status)
+        val kept = assertNotNull(hooks.logo).sha256
+
+        val pngMagic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        val refusals: List<Triple<String, ByteArray, String>> = listOf(
+            Triple("a GIF", "GIF89a".toByteArray() + ByteArray(64), LogoImage.Refusal.BAD_TYPE.message),
+            Triple("1 MiB + 1 byte", pngMagic + ByteArray(LogoImage.MAX_BYTES + 1 - pngMagic.size), LogoImage.Refusal.TOO_BIG.message),
+            Triple("a body declared far over the limit", ByteArray(LogoImage.MAX_BYTES + 64 * 1024), LogoImage.Refusal.TOO_BIG.message),
+            Triple("4097 pixels wide", png(4097, 1), LogoImage.Refusal.TOO_LARGE_PIXELS.message),
+            Triple("a cut-off PNG", png(32, 32).copyOf(20), LogoImage.Refusal.UNREADABLE.message),
+        )
+        for ((name, bytes, expected) in refusals) {
+            val resp = client.putLogo(s, bytes)
+            assertEquals(HttpStatusCode.BadRequest, resp.status, name)
+            assertEquals(expected, errorOf(resp).message, name)
+        }
+
+        val noLogoPart = client.putLogo(s, png(32, 32), field = "picture")
+        assertEquals(HttpStatusCode.BadRequest, noLogoPart.status)
+        assertEquals(MSG_LOGO_FORM, errorOf(noLogoPart).message)
+        val json = client.put("/admin/api/v1/org/logo") {
+            withSession(s)
+            contentType(ContentType.Application.Json)
+            setBody("{}")
+        }
+        assertEquals(HttpStatusCode.UnsupportedMediaType, json.status)
+        assertEquals(kept, assertNotNull(hooks.logo).sha256, "nothing refused reached the master")
+        assertEquals(1, r.audit.query(AuditFilter(actionPrefix = "org.logo.set")).size)
+    }
+
+    @Test
+    fun onlyAnOrganisationAdminChangesTheLogoAndOnlyWithItsCsrfToken() = testApplication {
+        val hooks = RecordingHooks()
+        val r = Realm(hooks = hooks, simple = true)
+        r.admins.addAdminDirectlyForTesting(
+            AdminUser("adm_head", r.admins.hashPassword(adminPassword), null, role = AdminUser.ROLE_DEPT_HEAD, email = "head@example.com"),
+        )
+        mount(r)
+        val headLogin = client.emailLogin("head@example.com")
+        assertEquals(HttpStatusCode.OK, headLogin.status, headLogin.bodyAsText())
+        val head = Sess(headLogin.setCookie().first { it.name == "flash_admin_session" }.value, HubRestCodec.decode<LoginDto>(headLogin.bodyAsText()).csrfToken)
+        assertEquals(HttpStatusCode.Forbidden, client.putLogo(head, png(32, 32)).status, "a department head")
+        assertEquals(HttpStatusCode.Forbidden, client.deleteA("/org/logo", head).status)
+        assertEquals(HttpStatusCode.Forbidden, client.getA("/org/logo", head).status)
+        assertEquals(HttpStatusCode.Unauthorized, client.putLogo(null, png(32, 32)).status)
+        val boss = client.signIn(r)
+        assertEquals(HttpStatusCode.Forbidden, client.putLogo(boss, png(32, 32), csrf = false).status, "no CSRF token")
+        assertNull(hooks.logo)
+    }
+
+    @Test
+    fun aFullHubHasNoLogoRoutesEvenWhenAMasterRunsIt() = testApplication {
+        val hooks = RecordingHooks()
+        val r = Realm(hooks = hooks)
+        mount(r)
+        val s = client.signIn(r)
+        assertEquals(HttpStatusCode.NotFound, client.putLogo(s, png(32, 32)).status)
+        assertEquals(HttpStatusCode.NotFound, client.getA("/org/logo", s).status)
+        assertEquals(HttpStatusCode.NotFound, client.deleteA("/org/logo", s).status)
+        assertNull(hooks.logo)
+    }
+
+    @Test
+    fun aStandaloneHubHasNoLogoRoutes() = testApplication {
+        val r = Realm()
+        mount(r)
+        val s = client.signIn(r)
+        assertEquals(HttpStatusCode.NotFound, client.putLogo(s, png(32, 32)).status)
+        assertEquals(HttpStatusCode.NotFound, client.getA("/org/logo", s).status)
     }
 
     // ------------------------------------------------------------------------------------------------ join requests (M5)

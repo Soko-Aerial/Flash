@@ -1,5 +1,9 @@
 package com.transfer.flash.server.tenancy
 
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
 /**
  * The emails the master sends (MASTER-MULTITENANT-PLAN §10.6.2), with the parameters each one needs. `:server:mail` renders
  * them from `mail/<id>.txt` and `.html`; a hub names one through [MasterHooks.queueMail]. `org` is always filled in by the
@@ -18,7 +22,12 @@ enum class MailTemplateId(val id: String, val params: Set<String>) {
     ;
 
     companion object {
+        private val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC)
+
         fun of(id: String): MailTemplateId? = entries.firstOrNull { it.id == id }
+
+        /** A `{time}` parameter: minutes in UTC, as the templates say "(UTC)". */
+        fun time(ms: Long): String = TIME.format(Instant.ofEpochMilli(ms))
     }
 }
 

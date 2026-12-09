@@ -35,6 +35,8 @@ const FIELD_OF = new Map([
   [strings.m_name_required, 'displayName'],
   [strings.m_name_too_long, 'displayName'],
   [strings.m_max_devices_range, 'maxDevices'],
+  [strings.email_invalid, 'adminEmail'],
+  [strings.admins_email_taken, 'adminEmail'],
 ]);
 
 /** The create form's field a refusal names, or null for one that belongs to the whole form. */

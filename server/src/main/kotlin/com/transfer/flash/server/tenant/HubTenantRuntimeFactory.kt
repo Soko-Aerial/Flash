@@ -1,6 +1,7 @@
 package com.transfer.flash.server.tenant
 
 import com.transfer.flash.server.HubServices
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.auth.DelegationIssuer
 import com.transfer.flash.server.master.TenantRuntime
@@ -64,6 +65,7 @@ class HubTenantRuntimeFactory(private val base: ServerConfig = ServerConfig()) :
         trustedProxies = LOOPBACK_PROXIES,
         deviceQuota = DelegationIssuer.MAX_DEVICES,
         masterOrgId = spec.orgId,
+        consoleProfile = ConsoleProfile.SIMPLE,
         nettyThreads = ServerConfig.NettyThreads(connectionGroup = 1, workerGroup = 2, callGroup = 4),
         stunUrls = base.stunUrls,
         turnUrls = base.turnUrls,

@@ -3,8 +3,9 @@ package com.transfer.flash.server.master
 import com.transfer.flash.server.storage.Migration
 
 /**
- * `flash_master`, migration component `master` (MASTER-MULTITENANT-PLAN §7.3). Version 1 is what M3 uses. The mail outbox
- * and the logos come as version 2 in M6 with the code that writes them (§15, M3 explain-back decision 5).
+ * `flash_master`, migration component `master` (MASTER-MULTITENANT-PLAN §7.3). Version 1 is what M3 uses; version 2 adds the
+ * logos in M6 with the code that writes them (§15, M3 explain-back decision 5). The mail outbox is the `mail` component of
+ * `:server:mail` (ADR-399, M6-2 deviation 1).
  *
  * Changes from the §7.3 draft, written into the plan in the same commit: `master_sessions.last_seen_ms` (the 30-minute idle
  * limit needs it), and `master_orgs.description` stays but M3 never writes it (M4 does).
@@ -104,6 +105,20 @@ object MasterSchema {
                     """.trimIndent(),
                 )
                 st.execute("CREATE TABLE IF NOT EXISTS master_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)")
+            }
+        },
+        Migration(2, "master: organisation logos (M6, §10.7)") { conn ->
+            conn.createStatement().use { st ->
+                st.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS master_org_logos (
+                      org_id        BIGINT PRIMARY KEY REFERENCES master_orgs(org_id),
+                      png           BYTEA  NOT NULL,
+                      sha256        TEXT   NOT NULL,
+                      updated_at_ms BIGINT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
             }
         },
     )

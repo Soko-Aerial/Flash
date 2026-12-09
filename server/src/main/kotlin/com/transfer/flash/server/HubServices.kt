@@ -2,6 +2,7 @@ package com.transfer.flash.server
 
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.server.admin.AdminTenantPort
+import com.transfer.flash.server.admin.ConsoleAccounts
 import com.transfer.flash.server.tenancy.MasterHooks
 import com.transfer.flash.server.tenancy.TenantAdminPort
 import com.transfer.flash.core.hubprotocol.HubNames
@@ -143,7 +144,10 @@ class HubServices private constructor(
     private val log = LoggerFactory.getLogger(HubServices::class.java)
 
     /** This hub's administrators as its master sees them (§7.8). A standalone hub has it too, but nobody calls it. */
-    val tenantAdmins: TenantAdminPort by lazy { AdminTenantPort(admins, audit, identities) }
+    val tenantAdmins: TenantAdminPort by lazy { AdminTenantPort(admins, consoleAccounts, audit, identities) }
+
+    /** SIMPLE console accounts and links (M6, §10.2), shared by the console routes and [tenantAdmins]. */
+    val consoleAccounts: ConsoleAccounts by lazy { ConsoleAccounts(admins, ConsoleAccounts.consoleUrl(config), clock) }
 
     /** True while no valid delegation is in force at startup: nothing can enrol or authenticate. */
     val awaitingDelegation: Boolean get() = enrollment == null
@@ -595,6 +599,8 @@ class HubServices private constructor(
                             offLanCallingSupported = { callIce.isSupported },
                             allowPersonalHubLink = { com.transfer.flash.server.admin.effectiveAllowPersonalHubLink(admins, config) },
                             groupE2eeMode = { com.transfer.flash.server.admin.effectiveGroupE2eeMode(admins, config) },
+                            logo = { masterHooks.logo() },
+                            logoSha256 = { masterHooks.logoSha256() },
                             router = routerRef,
                             deviceNames = deviceNames,
                         )

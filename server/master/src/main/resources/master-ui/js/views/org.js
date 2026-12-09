@@ -1,6 +1,6 @@
 // One organisation (§7.7): status with Suspend / Resume, Restart, the operator's listing switch, the device limit, the
-// delegation, the setup code while there is no admin, and the administrators with Unlock. A provisioning organisation shows
-// where setting up stopped, with Retry and Discard.
+// delegation, and the administrators with Unlock, or "Add the first admin" while it has none (M6). A provisioning
+// organisation shows where setting up stopped, with Retry and Discard.
 
 import { h, mount } from '../../shared/js/dom.js';
 import { t } from '../../shared/js/i18n.js';
@@ -9,7 +9,7 @@ import { button, field, textInput, banner, badge, card, pageHeader, errorState, 
 import { confirmDialog, openDialog } from '../../shared/js/ui/dialog.js';
 import { toast, toastError } from '../../shared/js/ui/toast.js';
 import { api, go } from '../app.js';
-import { statusBadge, devicesText, setupBlock } from './orgs.js';
+import { statusBadge, devicesText, linkBlock } from './orgs.js';
 
 export async function orgView(main, id) {
   mount(main, skeleton('lines', 6));
@@ -55,7 +55,8 @@ function provisioningCard(main, org) {
     withBusy(retry, async () => {
       try {
         const done = await api.post('/orgs/' + org.orgId + '/retry');
-        mount(main, pageHeader({ title: org.displayName }), card({}, banner({ tone: 'ok', text: t('m_org_created_token', { org: org.displayName }) }), done.setup ? setupBlock(done.setup) : null));
+        if (!done.firstAdmin) return go(['orgs', String(org.orgId)]);
+        mount(main, pageHeader({ title: org.displayName }), card({}, banner({ tone: 'ok', text: t('m_org_created', { org: org.displayName }) }), linkBlock(done.firstAdmin)));
       } catch (e) {
         toastError(e, t('m_error_retry', { error: e.code }));
         orgView(main, String(org.orgId));
@@ -176,13 +177,14 @@ function limitsCard(org, detail, reload) {
   const delegation = detail.delegationValidToMs
     ? h('p', { class: 'hint', text: t('m_org_delegation', { date: formatDateTime(detail.delegationValidToMs), serial: detail.delegationSerial }) })
     : null;
-  const setup = detail.setup ? [banner({ tone: 'info', text: t('m_admins_none') }), setupBlock(detail.setup)] : [];
-  return card({ title: t('m_org_max_devices') }, dl([[t('m_col_devices'), devicesText(org)]]), delegation, org.status === 'active' ? form : null, setup);
+  return card({ title: t('m_org_max_devices') }, dl([[t('m_col_devices'), devicesText(org)]]), delegation, org.status === 'active' ? form : null);
 }
 
 function adminsCard(org, detail, reload) {
   if (!detail.admins) return card({ title: t('m_org_admins') }, h('p', { class: 'muted', text: t('m_status_degraded') }));
-  if (detail.admins.length === 0) return card({ title: t('m_org_admins') }, h('p', { class: 'muted', text: t('m_admins_none') }));
+  if (detail.admins.length === 0) {
+    return card({ title: t('m_org_admins') }, h('p', { class: 'muted', text: t('m_admins_none') }), detail.firstAdminNeeded ? firstAdminForm(org) : null);
+  }
   const th = (key) => h('th', { scope: 'col', text: t(key) });
   const row = (a) => {
     const state = a.locked ? badge(t('m_admins_locked'), 'bad') : a.disabled ? badge(t('m_admins_disabled'), 'neutral') : badge(t('m_admins_can_sign_in'), 'ok');
@@ -200,10 +202,41 @@ function adminsCard(org, detail, reload) {
         }),
       );
     }
-    return h('tr', null, h('td', null, mono(a.username)), h('td', { text: a.role }), h('td', null, state), h('td', { class: 'row-actions' }, unlock));
+    return h('tr', null, h('td', null, mono(a.username)), h('td', { text: a.email || '' }), h('td', { text: a.role }), h('td', null, state), h('td', { class: 'row-actions' }, unlock));
   };
   return card(
     { title: t('m_org_admins') },
-    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', null, h('tr', null, th('m_admins_username'), th('m_admins_role'), th('m_admins_state'), h('td'))), h('tbody', null, detail.admins.map(row)))),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', null, h('tr', null, th('m_admins_username'), th('m_admins_email'), th('m_admins_role'), th('m_admins_state'), h('td'))), h('tbody', null, detail.admins.map(row)))),
   );
+}
+
+/** "Add the first admin" (§15 M6 decision 7): one email; the setup link is shown once, and emailed when mail is on. */
+function firstAdminForm(org) {
+  const email = field({ label: t('m_admins_email'), control: textInput({ type: 'email', maxlength: 254, name: 'email', autocomplete: 'off' }), required: true });
+  const add = button({ label: t('m_admins_add_first'), variant: 'primary', type: 'submit' });
+  const form = h(
+    'form',
+    {
+      class: 'inline-form',
+      novalidate: true,
+      on: {
+        submit: (ev) => {
+          ev.preventDefault();
+          withBusy(add, async () => {
+            email.clearError();
+            try {
+              const done = await api.post('/orgs/' + org.orgId + '/first-admin', { email: email.input.value });
+              form.replaceWith(h('div', null, banner({ tone: 'ok', text: t('m_admins_first_link', { email: done.link.email }) }), linkBlock(done.link)));
+            } catch (e) {
+              if (e.status === 400 || e.status === 409) email.setError(e.message || t('m_error_retry', { error: e.code }));
+              else toastError(e, t('m_error_retry', { error: e.code }));
+            }
+          });
+        },
+      },
+    },
+    email.el,
+    add,
+  );
+  return form;
 }

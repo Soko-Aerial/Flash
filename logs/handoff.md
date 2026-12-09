@@ -1,5 +1,15 @@
 # Current Handoff
 
+> **2026-12-09 (latest) — M6-1..M6-4 built and host-verified on `feature/master-server`: SIMPLE console accounts, mail and logos (server side). Not deployed.**
+> - Commits `11a7672e`, `9e27f3ec`, `4f7de3b2` and the M6-3b/M6-4 commit.
+> - Server: SIMPLE profile for every tenant, links by mail through the master's sealed outbox (`:server:mail`), the master's
+>   admin actions and Mail API, the console-email reconcile job, the `/console` entry page, and organisation logos
+>   (upload, signed hash in the list, front-door and enrolled-device routes). See ADR-399 "Built" sections for deviations.
+> - Gate: half A 1,085/0, half B 203/0; master Node tests 17/17; ten mutations caught.
+> - Not done: the console pages (M6-5), the backlog rows, M6 report and test-server deployment (M6-6). Nothing is on
+>   `myserver` yet; it still runs `ddfea65e` (M5).
+> - Next: M6-5, the SIMPLE console pages, the master console admin actions and Mail page, the logo card.
+
 > **2026-12-09 (latest) — Phase M5 built and deployed to the test master: join requests.**
 > - Commits `6b2b8e5e`, `471fe381`, `ddfea65e` and the M5-5 docs commit on `feature/master-server`.
 > - On a hub a master runs: `POST /api/v1/org-join-requests` (signed by the device key, only while the organisation is

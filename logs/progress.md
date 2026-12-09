@@ -1,5 +1,57 @@
 # Progress Log
 
+## 2026-12-09 — Phase M6-1..M6-4: SIMPLE console accounts, mail and logos on the server, host-verified, not deployed
+
+### Worked on
+MASTER-MULTITENANT-PLAN §10 (M6), steps M6-1..M6-4, after the M6 explain-back (`13c25f13`). M6-1..M6-3a were committed
+earlier (`11a7672e`, `9e27f3ec`, `4f7de3b2`); this entry covers them with M6-3b and M6-4.
+
+### Changed
+- M6-1: console profile FULL/SIMPLE; the SIMPLE admin identity is an email, TOTP optional, step-up off, FULL-only routes 404.
+- M6-2: `:server:mail` (Angus Mail 2.0.5, templates, sealed outbox, worker, `mail.send` probe) and the `queueMail` hook.
+- M6-3a: setup, reset and email-change links, forgot password, SIMPLE admins and account routes, the email index hooks.
+- M6-3b:
+  - the master's create form takes the first admin's email, reserved with the organisation; step `ADMIN` makes that admin
+    and mails the setup link, which the operator also sees once;
+  - master console actions per admin (first admin, password reset, change email, remove authenticator) through
+    `TenantAdminPort`, and a Mail page (configuration, masked outbox, test email, Retry now);
+  - `ConsoleLoginReconciler` at start and hourly; `POST /email/confirm` reserves the new address again;
+  - the front door's `/console` entry page (email → the organisation's console, 10 a minute per address);
+  - every tenant runs SIMPLE; M3's setup code is gone.
+- M6-4: `LogoImage` (§10.7 order, two decodes at once), `GET|PUT|DELETE /admin/api/v1/org/logo`, master migration v2
+  (`master_org_logos`), the signed `logoSha256` in the list, `GET /api/v1/orgs/{slug}/logo`, `HubInfo.logoSha256` and
+  `GET /api/v1/hub/logo`.
+- Docs: `docs/protocol.md`, `docs/protocol-routes.txt`, `docs/master-routes.txt`, `docs/security.md` (four rows), ADR-397
+  decision 3 built, ADR-399 "Built (M6-3b)" and "Built (M6-4)" with their deviations, plan §10.5a "Added in M6" table,
+  `docs/testing/PROBES.md` (`master.console.reconcile`, `master.mail.queue`).
+
+### Why
+D-12..D-18: an organisation runs its own console with an email and a password, the master sends every link by mail, and an
+organisation can show its logo in the list and on its members' devices.
+
+### Verification
+- Gate half A: 1,085 tests, 0 failures (`:server` e2e/relay/directory 122, the ten server modules 814, `:core:hub-protocol`
+  149). Gate half B: the rest of `:server`, 203 tests, 0 failures.
+- Master console Node tests 17/17.
+- Mutations, each caught by the named test and then restored: the email-confirm re-reserve, the `/console` CSRF check, the
+  reconcile's deletes, the provisioner's reservation, the old-address release in a master email change, the logo header
+  dimension check (the bomb test then runs out of heap), the magic-byte check, the master's hash check, the listing gate on
+  the logo route, and the declared-length check on the upload.
+- Not run: any browser, any real SMTP server, any device.
+
+### Problems
+- Ktor 3's `receiveMultipart(formFieldLimit)` limits file parts too; a 1 KiB limit refused every logo. It is now the
+  declared-length bound.
+- A front-door test nested two write transactions and hit the lock timeout; fixed in the test.
+
+### Remaining
+M6-5 (the SIMPLE console pages, the master console's admin actions and Mail page, the logo card; Node tests and screenshots),
+M6-6 (backlog rows CONS/MAIL/LOGO, the M6 report, the test-server deployment with backups).
+
+### Next AI
+M6-5. The server answers every route the pages need; `docs/protocol.md` "SIMPLE console accounts and links" and the logo
+paragraphs are the contract.
+
 ## 2026-12-09 — Phase M5: join requests, built and on the test server
 
 ### Worked on

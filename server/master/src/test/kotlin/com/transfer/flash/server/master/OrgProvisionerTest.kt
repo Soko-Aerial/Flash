@@ -12,7 +12,9 @@ import com.transfer.flash.server.auth.JvmEcdsaVerifier
 import com.transfer.flash.server.auth.sha256FingerprintHex
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.security.SecureFiles
+import com.transfer.flash.server.storage.immediate
 import com.transfer.flash.server.storage.queryOne
+import com.transfer.flash.server.tenancy.MailTemplateId
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.runBlocking
@@ -39,10 +41,11 @@ class OrgProvisionerTest {
     private val delegations = OrgDelegations(store, audit, kek) { now }
     private val failOnce = HashSet<ProvisioningStep>()
     private val steps = ArrayList<String>()
+    private val hooks = TestHooks(store, audit)
 
     /** Throws once after each step in [failOnce] completed but before it is recorded: a crash at the worst moment. */
     private val provisioner = OrgProvisioner(
-        store, audit, kek, databases, runtimes, delegations, root, "https://flash.example",
+        store, audit, kek, databases, runtimes, delegations, root, hooks::hooksFor,
         clock = { now },
         onStep = { orgId, step, failure ->
             OrgProvisioner.logStep(orgId, step, failure)
@@ -58,8 +61,8 @@ class OrgProvisionerTest {
         root.toFile().deleteRecursively()
     }
 
-    private fun create(slug: String = "acme", name: String = "Acme Works", max: Long = 50) =
-        runBlocking { provisioner.create(NewOrg(name, slug, max), "ops") }
+    private fun create(slug: String = "acme", name: String = "Acme Works", max: Long = 50, email: String = BOSS) =
+        runBlocking { provisioner.create(NewOrg(name, slug, max, email), "ops") }
 
     @Test
     fun anOrganisationGetsADatabaseARootAHubKeyAndADelegationAndIsActive() {
@@ -67,7 +70,12 @@ class OrgProvisionerTest {
         val org = ready.org
         assertEquals(OrgStatus.ACTIVE, org.status)
         assertNull(org.provisioningStep)
-        assertEquals(SetupCode("https://flash.example/o/acme/console/#/setup", "setup-code-${org.orgId}-0123456789"), ready.setup)
+        val first = assertNotNull(ready.firstAdmin, "the operator sees the first admin's link once")
+        assertEquals(BOSS, first.link.email)
+        assertTrue(first.mailSent)
+        assertEquals(listOf(Mailed(org.orgId, BOSS, MailTemplateId.ADMIN_WELCOME, mapOf("link" to first.link.link))), hooks.mailed)
+        assertEquals(listOf(BOSS), runBlocking { runtimes.runtimes.getValue(org.orgId).admins.listAdmins() }.map { it.email })
+        assertEquals(listOf(BOSS), store.consoleLogins(org.orgId), "the address is the organisation's in the master's index")
         assertTrue(databases.exists(org.dbName))
         assertTrue(SecureFiles.isPrivateToHubAccount(Path.of(org.dataDir)))
 
@@ -85,7 +93,8 @@ class OrgProvisionerTest {
         assertEquals(DelegationManager.rootFingerprint(cert), org.rootFingerprint)
         assertFalse(Files.list(Path.of(org.dataDir)).anyMatch { it.fileName.toString().startsWith("root-identity") }, "the root key never touches disk")
         assertEquals(listOf(org.orgId), runtimes.started)
-        assertEquals(listOf("org.create.start", "org.delegation.issue", "org.create"), audit.page(10, 0).reversed().map { it.action })
+        assertEquals(listOf("org.create.start", "org.delegation.issue", "org.admin.first", "org.create"), audit.page(10, 0).reversed().map { it.action })
+        assertFalse(audit.page(10, 0).any { it.details.contains(BOSS) }, "the audit masks the address")
         assertTrue(audit.verify().ok)
     }
 
@@ -112,6 +121,8 @@ class OrgProvisionerTest {
         assertEquals(1, store.secrets(id)!!.delegationSerial, "the first delegation was not issued twice")
         assertEquals(fingerprint, ready.org.rootFingerprint)
         assertEquals(listOf(id), runtimes.started)
+        assertEquals(1, runBlocking { runtimes.runtimes.getValue(id).admins.listAdmins() }.size, "a repeated ADMIN step makes no second admin")
+        assertEquals(listOf(BOSS), store.consoleLogins(id))
         assertTrue(audit.verify().ok)
     }
 
@@ -129,6 +140,7 @@ class OrgProvisionerTest {
         assertFalse(Files.exists(Path.of(org.dataDir)))
         assertNull(store.org(org.orgId))
         assertNull(store.secrets(org.orgId))
+        assertNull(store.consoleLoginOrg(BOSS), "the first admin's address is free again")
         assertEquals("org.discard", audit.page(1, 0).single().action)
         assertTrue(audit.verify().ok)
 
@@ -151,21 +163,36 @@ class OrgProvisionerTest {
         assertEquals(ProvisionOutcome.Refused("slug", MasterStrings.SLUG_RESERVED), create(slug = "console"))
         assertEquals(ProvisionOutcome.Refused("slug", MasterStrings.SLUG_FORMAT), create(slug = "-x-"))
         assertEquals(ProvisionOutcome.Refused("maxDevices", MasterStrings.MAX_DEVICES_RANGE), create(max = 0))
+        assertEquals(ProvisionOutcome.Refused("adminEmail", MasterStrings.EMAIL_INVALID), create(email = "boss at acme"))
         assertEquals(emptyList(), store.orgs())
         assertIs<ProvisionOutcome.Ready>(create())
         assertEquals(ProvisionOutcome.Refused("slug", MasterStrings.SLUG_TAKEN), create(name = "Other"))
-        assertEquals(1, store.orgs().size)
+        assertEquals(
+            ProvisionOutcome.Refused("adminEmail", MasterStrings.EMAIL_TAKEN), create(slug = "other", email = " Boss@ACME.example "),
+            "one address signs in to one organisation (§7.8)",
+        )
+        assertEquals(1, store.orgs().size, "the refused organisation's row is rolled back with the reservation")
     }
 
     @Test
-    fun theSetupCodeIsShownOnlyUntilTheFirstAdminExists() {
-        val org = assertIs<ProvisionOutcome.Ready>(create()).org
-        assertNotNull(runBlocking { provisioner.setupCode(org) })
-        runtimes.runtimes.getValue(org.orgId).setupCode = null
-        assertNull(runBlocking { provisioner.setupCode(org) })
-        assertNull(assertIs<ProvisionOutcome.Ready>(runBlocking { provisioner.retry(org.orgId, "ops") }).setup)
-        runBlocking { runtimes.stop(org.orgId) }
-        assertNull(runBlocking { provisioner.setupCode(org) }, "nothing while the hub is stopped")
+    fun withMailOffTheLinkIsOnlyShownAndARetryOfAnActiveOrganisationShowsNoLink() {
+        hooks.mailOn = false
+        val ready = assertIs<ProvisionOutcome.Ready>(create())
+        val first = assertNotNull(ready.firstAdmin)
+        assertFalse(first.mailSent)
+        assertEquals(emptyList(), hooks.mailed)
+        assertNull(assertIs<ProvisionOutcome.Ready>(runBlocking { provisioner.retry(ready.org.orgId, "ops") }).firstAdmin)
+    }
+
+    @Test
+    fun anOrganisationWithoutAReservedAddressFinishesWithoutAnAdministrator() {
+        failOnce += ProvisioningStep.HUB_KEY
+        val id = assertIs<ProvisionOutcome.Stopped>(create()).org.orgId
+        db.immediate { it.createStatement().use { st -> st.execute("DELETE FROM master_console_logins") } }
+        val ready = assertIs<ProvisionOutcome.Ready>(runBlocking { provisioner.retry(id, "ops") })
+        assertNull(ready.firstAdmin, "an organisation from before M6 gets its first admin from its page")
+        assertEquals(emptyList(), runBlocking { runtimes.runtimes.getValue(id).admins.listAdmins() })
+        assertEquals(OrgStatus.ACTIVE, ready.org.status)
     }
 
     @Test
@@ -184,16 +211,20 @@ class OrgProvisionerTest {
         val secrets = store.secrets(org.orgId)!!
         val password = String(kek.openBytes(secrets.dbPasswordSealed, MasterSeal.dbPassword(org.orgId)))
         val rootKey = java.util.Base64.getEncoder().encodeToString(kek.openBytes(secrets.rootPrivateSealed, MasterSeal.rootPrivateKey(org.orgId)))
-        val setupCode = runtimes.runtimes.getValue(org.orgId).setupCode!!
+        val setupLink = hooks.mailed.single().params.getValue("link")
         val logged = appender.list.joinToString("\n") { it.formattedMessage + (it.throwableProxy?.message ?: "") }
         val audited = audit.page(100, 0).joinToString("\n") { "${it.action} ${it.target} ${it.details}" }
         assertTrue(logged.contains("master.org.step org=${org.orgId} step=DELEGATION result=done"), logged)
-        for ((what, secret) in listOf("password" to password, "root key" to rootKey, "setup code" to setupCode)) {
+        for ((what, secret) in listOf("password" to password, "root key" to rootKey, "setup link" to setupLink, "setup token" to setupLink.substringAfterLast('/'))) {
             assertFalse(logged.contains(secret), "$what in the log")
             assertFalse(audited.contains(secret), "$what in the audit")
         }
         val stored = db.withConnection { c -> c.queryOne("SELECT db_password_sealed FROM master_org_secrets") { it.getBytes(1) } }!!
         assertFalse(String(stored, Charsets.ISO_8859_1).contains(password), "sealed at rest")
         assertEquals(listOf("ROW:done", "DIR:done", "ROLE_DB:done", "ROOT:done", "HUB_KEY:done", "DELEGATION:done", "DELEGATION:failed"), steps.take(7))
+    }
+
+    private companion object {
+        const val BOSS = "boss@acme.example"
     }
 }

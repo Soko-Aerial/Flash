@@ -1,5 +1,6 @@
 package com.transfer.flash.server.mail
 
+import com.transfer.flash.server.text.HtmlText
 import com.transfer.flash.server.tenancy.MailTemplateId
 
 /** One rendered email: a short plain-text part and a simple HTML part that says the same (§10.6.2). */
@@ -27,7 +28,7 @@ class MailTemplates private constructor(private val sources: Map<MailTemplateId,
         return RenderedMail(
             subject = fill(source.subject, clean),
             text = fill(source.text, clean),
-            html = fill(source.html, clean.mapValues { (_, v) -> escapeHtml(v) }),
+            html = fill(source.html, clean.mapValues { (_, v) -> HtmlText.escape(v) }),
         )
     }
 
@@ -64,19 +65,5 @@ class MailTemplates private constructor(private val sources: Map<MailTemplateId,
             buildString(value.length) {
                 for (c in value) append(if (Character.isISOControl(c) || Character.getType(c) == Character.FORMAT.toInt()) ' ' else c)
             }.trim()
-
-        private fun escapeHtml(value: String): String =
-            buildString(value.length + 16) {
-                for (c in value) {
-                    when (c) {
-                        '&' -> append("&amp;")
-                        '<' -> append("&lt;")
-                        '>' -> append("&gt;")
-                        '"' -> append("&quot;")
-                        '\'' -> append("&#39;")
-                        else -> append(c)
-                    }
-                }
-            }
     }
 }

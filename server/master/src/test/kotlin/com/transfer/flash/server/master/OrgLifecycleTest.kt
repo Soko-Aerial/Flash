@@ -22,7 +22,7 @@ class OrgLifecycleTest {
     private val databases = TestMasterRole.databases()
     private val runtimes = FakeRuntimes()
     private val delegations = OrgDelegations(store, audit, kek)
-    private val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, root, "https://flash.example")
+    private val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, root, TestHooks(store, audit)::hooksFor)
     private val operations = OrgOperations(store, audit, delegations, runtimes)
 
     @AfterTest
@@ -32,7 +32,7 @@ class OrgLifecycleTest {
         root.toFile().deleteRecursively()
     }
 
-    private fun org(): OrgRecord = assertIs<ProvisionOutcome.Ready>(runBlocking { provisioner.create(NewOrg("Acme", "acme", 10), "ops") }).org
+    private fun org(): OrgRecord = assertIs<ProvisionOutcome.Ready>(runBlocking { provisioner.create(NewOrg("Acme", "acme", 10, "boss@acme.example"), "ops") }).org
 
     @Test
     fun aSuspendedOrganisationsHubStopsAndResumeStartsItAgain() {

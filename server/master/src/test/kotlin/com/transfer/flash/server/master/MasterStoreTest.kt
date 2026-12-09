@@ -30,7 +30,7 @@ class MasterStoreTest {
         }
         assertEquals(
             listOf(
-                "master_admins", "master_audit", "master_console_logins", "master_meta", "master_org_secrets", "master_orgs",
+                "master_admins", "master_audit", "master_console_logins", "master_meta", "master_org_logos", "master_org_secrets", "master_orgs",
                 "master_sessions", "schema_migrations",
             ),
             tables,

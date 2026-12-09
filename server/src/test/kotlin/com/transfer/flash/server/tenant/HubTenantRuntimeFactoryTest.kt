@@ -1,6 +1,7 @@
 package com.transfer.flash.server.tenant
 
 import com.transfer.flash.server.auth.DelegationIssuer
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.master.TenantSpec
 import com.transfer.flash.server.tenancy.MasterHooks
@@ -33,7 +34,8 @@ class HubTenantRuntimeFactoryTest {
         assertEquals(listOf("127.0.0.1/32", "::1/128"), c.trustedProxies, "only the front door is believed")
         assertTrue(c.requireRootPin)
         assertEquals("AB".repeat(32), c.rootFingerprint)
-        assertFalse(c.printSetupTokenToConsole, "the setup code goes to the master's console, never a shared log")
+        assertFalse(c.printSetupTokenToConsole, "a tenant's first admin comes from the master's setup link, never a token in a shared log")
+        assertEquals(ConsoleProfile.SIMPLE, c.consoleProfile, "every organisation on a master has the SIMPLE console (§10.1)")
         assertTrue(c.requireHttpsInvites)
         assertEquals("https://flash.example/o/acme", c.externalUrl)
         assertEquals("/o/acme" to "/o/acme/console", c.publicBasePath to c.consoleBasePath)

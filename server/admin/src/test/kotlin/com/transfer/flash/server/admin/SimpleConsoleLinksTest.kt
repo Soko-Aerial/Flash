@@ -348,6 +348,29 @@ class SimpleConsoleLinksTest {
     }
 
     @Test
+    fun aConfirmationHoldsTheAddressAgainSoAnotherOrganisationThatTookItMeanwhileKeepsIt() = testApplication {
+        val r = Realm()
+        mount(r)
+        val boss = client.session()
+        client.postJson("/account/email", boss, AccountEmailBody("chief@example.com"))
+        val token = tokenOf(r.hooks.last(MailTemplateId.EMAIL_CHANGE_CONFIRM).third.getValue("link"), "confirm-email")
+        // The master's reconcile job dropped the waiting reservation, and organisation 8 took the address.
+        r.hooks.index.remove("chief@example.com")
+        r.hooks.index["chief@example.com"] = 8
+
+        val refused = client.postJson("/email/confirm", null, LinkTokenBody(token))
+        assertEquals(HttpStatusCode.Conflict, refused.status)
+        assertEquals(SimpleLinkText.EMAIL_TAKEN, error(refused).message)
+        assertEquals(8L, r.hooks.index["chief@example.com"])
+        assertEquals(HttpStatusCode.OK, client.signIn(BOSS).status, "the sign-in email did not change")
+
+        // Once the address is free again, the same link still confirms, and holds the address first.
+        r.hooks.index.remove("chief@example.com")
+        assertEquals(HttpStatusCode.OK, client.postJson("/email/confirm", null, LinkTokenBody(token)).status)
+        assertEquals(7L, r.hooks.index["chief@example.com"])
+    }
+
+    @Test
     fun anEmailChangeToATakenAddressOrWithMailOffIsRefusedAndReservesNothing() = testApplication {
         val r = Realm()
         mount(r)
@@ -402,17 +425,17 @@ class SimpleConsoleLinksTest {
     fun theDatabaseHoldsOnlyTheHashOfALinkAndTwoRacingUsesSucceedOnce() {
         val r = Realm()
         val created = assertNotNull(r.deps.accounts.createAdmin("ann@example.com", AdminUser.ROLE_ORG_ADMIN, emptyList(), "adm_boss"))
-        assertEquals(43, created.token.length)
+        assertEquals(43, created.link.token.length)
         val stored = r.db.withConnection { c -> c.queryOne("SELECT token_hash FROM admin_setup_links WHERE username = ?", created.admin.username) { it.getString(1) } }
-        assertEquals(sha256Hex(created.token), stored)
+        assertEquals(sha256Hex(created.link.token), stored)
         val dump = r.db.withConnection { c -> c.queryOne("SELECT string_agg(t::text, '|') FROM admin_setup_links t") { it.getString(1) } }.orEmpty()
-        assertFalse(created.token in dump, "the token itself is never stored")
-        assertNull(r.deps.accounts.peek(created.token.dropLast(1), LinkPurpose.SETUP), "a malformed token matches nothing")
-        assertNull(r.deps.accounts.peek(created.token, LinkPurpose.RESET), "a setup token is not a reset token")
+        assertFalse(created.link.token in dump, "the token itself is never stored")
+        assertNull(r.deps.accounts.peek(created.link.token.dropLast(1), LinkPurpose.SETUP), "a malformed token matches nothing")
+        assertNull(r.deps.accounts.peek(created.link.token, LinkPurpose.RESET), "a setup token is not a reset token")
 
         val pool = Executors.newFixedThreadPool(8)
         val start = CountDownLatch(1)
-        val results = (1..8).map { pool.submit<LinkTarget?> { start.await(); r.deps.accounts.consume(created.token, LinkPurpose.SETUP) } }
+        val results = (1..8).map { pool.submit<LinkTarget?> { start.await(); r.deps.accounts.consume(created.link.token, LinkPurpose.SETUP) } }
         start.countDown()
         val won = results.mapNotNull { it.get(30, TimeUnit.SECONDS) }
         pool.shutdown()

@@ -8,6 +8,8 @@ import com.transfer.flash.server.auth.toBase64Spki
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.security.SecureFiles
 import com.transfer.flash.server.storage.immediate
+import com.transfer.flash.server.tenancy.MasterHooks
+import com.transfer.flash.server.text.ConsoleEmail
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
@@ -17,18 +19,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 
-/** What the operator typed into the Create form (§7.5; M3 has no description and no email, §15 M3 decisions 2 and 4). */
-data class NewOrg(val displayName: String, val slug: String, val maxDevices: Long)
-
-/** How the first admin of a new organisation gets in (§15 M3 decision 2): the hub's own setup page and its one-time code. */
-data class SetupCode(val address: String, val code: String)
+/**
+ * What the operator typed into the Create form (§7.5): the name, the address, the device limit and the first administrator's
+ * email. The description is the organisation's own to write (§8.3).
+ */
+data class NewOrg(val displayName: String, val slug: String, val maxDevices: Long, val adminEmail: String)
 
 sealed interface ProvisionOutcome {
-    /** A form field was refused; nothing was created. [field] is `name`, `slug` or `maxDevices`. */
+    /** A form field was refused; nothing was created. [field] is `name`, `slug`, `maxDevices` or `adminEmail`. */
     data class Refused(val field: String, val message: String) : ProvisionOutcome
 
-    /** The organisation is active. [setup] is null once its first admin exists. */
-    data class Ready(val org: OrgRecord, val setup: SetupCode?) : ProvisionOutcome
+    /**
+     * The organisation is active. [firstAdmin] is the first administrator's setup link, set only by the run that made it: the
+     * operator sees it once (§7.5 step `ADMIN`).
+     */
+    data class Ready(val org: OrgRecord, val firstAdmin: OperatorLink? = null) : ProvisionOutcome
 
     /** [step] failed; the organisation stays `provisioning` and the console offers Retry and Discard. */
     data class Stopped(val org: OrgRecord, val step: ProvisioningStep, val error: String) : ProvisionOutcome
@@ -43,7 +48,7 @@ sealed interface ProvisionOutcome {
  * database password exists only sealed. Neither is ever logged; a failed step reports its own short reason.
  *
  * @param orgsRoot the directory that holds one data directory per organisation (`<orgsRoot>/<orgId>`).
- * @param publicUrl the master's public URL, for the setup address shown to the operator.
+ * @param hooksFor each organisation's [MasterHooks], through which the first administrator's welcome mail is queued.
  * @param onStep called when a step has done its work but before it is recorded, and on each failure: the production
  *   caller logs it as a probe line. An exception it throws stops the step there, which is how the tests crash every step
  *   at its worst moment.
@@ -56,7 +61,7 @@ class OrgProvisioner(
     private val runtimes: TenantRuntimes,
     private val delegations: OrgDelegations,
     private val orgsRoot: Path,
-    private val publicUrl: String,
+    private val hooksFor: (Long) -> MasterHooks,
     private val clock: () -> Long = System::currentTimeMillis,
     private val random: SecureRandom = SecureRandom(),
     private val onStep: (orgId: Long, step: ProvisioningStep, failure: Throwable?) -> Unit = ::logStep,
@@ -77,16 +82,21 @@ class OrgProvisioner(
             is OrgRules.Result.Ok -> r.value
             is OrgRules.Result.Refused -> return ProvisionOutcome.Refused("maxDevices", r.message)
         }
+        val email = ConsoleEmail.normalize(input.adminEmail) ?: return ProvisionOutcome.Refused("adminEmail", MasterStrings.EMAIL_INVALID)
         val org = try {
             store.db.immediate { conn ->
                 val id = store.nextOrgId(conn)
                 check(id <= OrgRules.MAX_ORG_ID) { "the master is full: no ports are left for another organisation" }
                 store.insertProvisioning(conn, id, slug, name, maxDevices, orgsRoot.resolve(id.toString()).toString()).also {
-                    audit.record(conn, actor, "org.create.start", "org:$id", "slug=$slug maxDevices=$maxDevices")
+                    // The first admin's address is held for this organisation from the start; step ADMIN reads it back.
+                    if (!store.reserveConsoleLogin(conn, email, id)) throw EmailTakenException()
+                    audit.record(conn, actor, "org.create.start", "org:$id", "slug=$slug maxDevices=$maxDevices admin=${ConsoleEmail.mask(email)}")
                 }
             }
         } catch (e: SlugTakenException) {
             return ProvisionOutcome.Refused("slug", MasterStrings.SLUG_TAKEN)
+        } catch (e: EmailTakenException) {
+            return ProvisionOutcome.Refused("adminEmail", MasterStrings.EMAIL_TAKEN)
         }
         onStep(org.orgId, ProvisioningStep.ROW, null)
         return advance(org.orgId, actor)
@@ -116,22 +126,17 @@ class OrgProvisioner(
         true
     }
 
-    /** The setup address and code while [org]'s hub has no administrator; null once it has one or when it is not running. */
-    suspend fun setupCode(org: OrgRecord): SetupCode? {
-        val code = runtimes.running(org.orgId)?.admins?.setupCode() ?: return null
-        return SetupCode("${publicUrl.trimEnd('/')}/o/${org.slug}/console/#/setup", code)
-    }
-
     private fun lock(orgId: Long): Mutex = locks.computeIfAbsent(orgId) { Mutex() }
 
     private suspend fun advance(orgId: Long, actor: String): ProvisionOutcome = lock(orgId).withLock {
         var org = store.org(orgId) ?: error("organisation $orgId does not exist")
-        if (org.status != OrgStatus.PROVISIONING) return@withLock ProvisionOutcome.Ready(org, setupCode(org))
+        if (org.status != OrgStatus.PROVISIONING) return@withLock ProvisionOutcome.Ready(org)
         var next = (org.provisioningStep ?: ProvisioningStep.ROW).next
+        var firstAdmin: OperatorLink? = null
         while (next != null) {
             val step: ProvisioningStep = next
             try {
-                run(org, step, actor)
+                run(org, step, actor)?.let { firstAdmin = it }
                 onStep(orgId, step, null)
             } catch (e: Exception) {
                 onStep(orgId, step, e)
@@ -143,10 +148,11 @@ class OrgProvisioner(
             org = store.org(orgId) ?: error("organisation $orgId vanished")
             next = step.next
         }
-        ProvisionOutcome.Ready(org, setupCode(org))
+        ProvisionOutcome.Ready(org, firstAdmin)
     }
 
-    private suspend fun run(org: OrgRecord, step: ProvisioningStep, actor: String) {
+    /** Runs [step]; step `ADMIN` answers the first administrator's link, every other step null. */
+    private suspend fun run(org: OrgRecord, step: ProvisioningStep, actor: String): OperatorLink? {
         when (step) {
             ProvisioningStep.ROW -> Unit
             ProvisioningStep.DIR -> makeDataDir(org)
@@ -155,12 +161,26 @@ class OrgProvisioner(
             ProvisioningStep.HUB_KEY -> HubKeyStore(Path.of(org.dataDir)).loadOrCreateDelegateKey()
             ProvisioningStep.DELEGATION -> firstDelegation(org, actor)
             ProvisioningStep.RUNTIME -> runtimes.start(org)
-            ProvisioningStep.ADMIN -> (runtimes.running(org.orgId) ?: runtimes.start(org)).admins.listAdmins()
+            ProvisioningStep.ADMIN -> return firstAdmin(org, actor)
             ProvisioningStep.ACTIVE -> store.db.immediate { conn ->
                 store.setStatus(conn, org.orgId, OrgStatus.ACTIVE)
                 audit.record(conn, actor, "org.create", "org:${org.orgId}", "slug=${org.slug}")
             }
         }
+        return null
+    }
+
+    /**
+     * Step `ADMIN` (§7.5): the first administrator with the address reserved at create, a 72-hour setup link and the
+     * `admin_welcome` mail. A Retry repeats it safely: the hub issues a fresh link while that administrator has no password.
+     * An organisation created before M6 has no reserved address; its operator adds the first administrator from its page.
+     */
+    private suspend fun firstAdmin(org: OrgRecord, actor: String): OperatorLink? {
+        val port = (runtimes.running(org.orgId) ?: runtimes.start(org)).admins
+        val email = store.consoleLogins(org.orgId).singleOrNull() ?: return null
+        val link = port.createFirstAdmin(email) ?: return null
+        audit.record(actor, "org.admin.first", "org:${org.orgId}", "admin=${link.username} email=${ConsoleEmail.mask(email)}")
+        return OperatorLink(link, OrgAdmins.welcome(hooksFor(org.orgId), link))
     }
 
     private fun makeDataDir(org: OrgRecord) {

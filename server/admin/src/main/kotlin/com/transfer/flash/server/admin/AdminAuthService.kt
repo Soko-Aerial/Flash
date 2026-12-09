@@ -979,9 +979,11 @@ class AdminAuthService(
         }
     }
 
-    private fun loadAdmin(username: String): AdminUser? = db.withConnection { conn ->
+    private fun loadAdmin(username: String): AdminUser? = db.withConnection { conn -> getAdmin(conn, username) }
+
+    /** [getAdmin] inside the caller's transaction. */
+    internal fun getAdmin(conn: java.sql.Connection, username: String): AdminUser? =
         conn.queryOne("SELECT * FROM admin_users WHERE username = ?", username.trim(), map = ::adminRow)
-    }
 
     /** The administrator who signs in with [email] (already normalised), or null. */
     fun loadAdminByEmail(email: String): AdminUser? = db.withConnection { conn ->

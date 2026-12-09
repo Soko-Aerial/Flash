@@ -15,6 +15,20 @@ import kotlinx.serialization.json.Json
 import java.sql.Connection
 import java.util.UUID
 
+/** One row of the outbox as the master console lists it: the address masked, no parameters. */
+data class OutboxRow(
+    val id: Long,
+    val orgId: Long?,
+    val to: String,
+    val template: String,
+    val status: String,
+    val attempts: Int,
+    val lastError: String?,
+    val createdAtMs: Long,
+    val nextAttemptAtMs: Long,
+    val sentAtMs: Long?,
+)
+
 /** One queued email the worker may send now. The parameters stay sealed until [MailOutbox.params] opens them. */
 class DueMail internal constructor(
     val id: Long,
@@ -117,6 +131,39 @@ class MailOutbox(
         }
     }
 
+    /**
+     * The newest [limit] rows for the master console's Mail page (§7.7), addresses masked. The parameters are not read: a page
+     * that lists mail never sees a link.
+     */
+    fun recent(limit: Int): List<OutboxRow> = db.withConnection { conn ->
+        conn.query(
+            "SELECT id, org_id, to_address, template, status, attempts, last_error, created_at_ms, next_attempt_at_ms, sent_at_ms " +
+                "FROM master_mail_outbox ORDER BY id DESC LIMIT ?",
+            limit.coerceIn(1, MAX_RECENT),
+        ) { rs ->
+            OutboxRow(
+                id = rs.getLong("id"),
+                orgId = rs.getLong("org_id").takeUnless { rs.wasNull() },
+                to = ConsoleEmail.mask(rs.getString("to_address")),
+                template = rs.getString("template"),
+                status = rs.getString("status"),
+                attempts = rs.getLong("attempts").toInt(),
+                lastError = rs.getString("last_error"),
+                createdAtMs = rs.getLong("created_at_ms"),
+                nextAttemptAtMs = rs.getLong("next_attempt_at_ms"),
+                sentAtMs = rs.getLong("sent_at_ms").takeUnless { rs.wasNull() },
+            )
+        }
+    }
+
+    /**
+     * Brings a mail that waits for its next attempt forward to now ("Retry now"). False when [id] is not waiting: a sent mail
+     * is done, and a failed one has had its parameters wiped, so it is sent again by repeating the action that made it.
+     */
+    fun retryNow(id: Long): Boolean = db.immediate { conn ->
+        conn.update("UPDATE master_mail_outbox SET next_attempt_at_ms = ? WHERE id = ? AND status = 'queued'", clock(), id) == 1
+    }
+
     /** Deletes rows created more than 30 days ago, whatever their state; returns how many. */
     fun purge(): Int = db.immediate { conn -> conn.update("DELETE FROM master_mail_outbox WHERE created_at_ms < ?", clock() - RETENTION_MS) }
 
@@ -126,6 +173,7 @@ class MailOutbox(
         const val COMPONENT: String = "mail"
         const val RETENTION_MS: Long = 30L * 24 * 60 * 60 * 1000
         private const val ERROR_CHARS = 160
+        const val MAX_RECENT: Int = 100
         private const val CONTEXT_PREFIX = "flash-master-mail-v1|"
         private val PARAMS = MapSerializer(String.serializer(), String.serializer())
 

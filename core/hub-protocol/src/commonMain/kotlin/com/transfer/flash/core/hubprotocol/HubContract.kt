@@ -37,6 +37,12 @@ public object HubContract {
     /** `GET` NEW: [com.transfer.flash.core.hubprotocol.rest.HubInfo]. Unauthenticated, no operational detail. */
     public const val PATH_HUB_INFO: String = "$PATH_API/hub"
 
+    /**
+     * The organisation's logo for an enrolled device (MASTER-MULTITENANT-PLAN §10.7): the PNG whose SHA-256 is
+     * [com.transfer.flash.core.hubprotocol.rest.HubInfo.logoSha256], bearer only, 404 when there is none.
+     */
+    public const val PATH_HUB_LOGO: String = "$PATH_HUB_INFO/logo"
+
     /** `GET` or `POST` (existing, both spellings kept): returns an [com.transfer.flash.core.hubprotocol.rest.AuthChallengeResponse]. */
     public const val PATH_AUTH_CHALLENGE: String = "$PATH_API/auth/challenge"
 

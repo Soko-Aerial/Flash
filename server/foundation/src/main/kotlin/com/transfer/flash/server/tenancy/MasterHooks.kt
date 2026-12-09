@@ -47,6 +47,24 @@ interface MasterHooks {
     /** Drops [email] from the master's index if it is this organisation's. */
     suspend fun releaseConsoleEmail(email: String)
 
+    /**
+     * Stores this organisation's logo (§10.7): [png] is the normalised 256×256 PNG the hub made from the upload, [sha256] its
+     * 64 lower-hex SHA-256. It replaces an older logo and shows in the organisation list and on enrolled devices.
+     */
+    suspend fun setLogo(png: ByteArray, sha256: String)
+
+    /** Removes this organisation's logo; false when it had none. */
+    suspend fun removeLogo(): Boolean
+
+    /** This organisation's logo, or null (always null for a standalone hub, which has none in this plan). */
+    suspend fun logo(): LogoBlob?
+
+    /**
+     * The hash of [logo] without its bytes, for `GET /api/v1/hub`, which devices ask often. An implementation that delegates
+     * (`by`) and overrides [logo] must override this too: the delegate would answer from its own logo.
+     */
+    suspend fun logoSha256(): String? = logo()?.sha256
+
     companion object {
         /** A standalone hub: it is never listed, and every change is refused with [NotATenantException]. */
         val None: MasterHooks = object : MasterHooks {
@@ -58,9 +76,15 @@ interface MasterHooks {
             override suspend fun queueMail(to: String, template: MailTemplateId, params: Map<String, String>): Unit = throw NotATenantException()
             override suspend fun reserveConsoleEmail(email: String): Boolean = throw NotATenantException()
             override suspend fun releaseConsoleEmail(email: String): Unit = throw NotATenantException()
+            override suspend fun setLogo(png: ByteArray, sha256: String): Unit = throw NotATenantException()
+            override suspend fun removeLogo(): Boolean = throw NotATenantException()
+            override suspend fun logo(): LogoBlob? = null
         }
     }
 }
+
+/** An organisation's logo: the normalised PNG and the 64 lower-hex SHA-256 the organisation list signs (§8.2, §10.7). */
+class LogoBlob(val png: ByteArray, val sha256: String)
 
 /** The D-6 switches of one organisation and its [description]. It appears in the organisation list only when [visible]. */
 data class ListingState(val allowedByMaster: Boolean, val listedByOrg: Boolean, val active: Boolean, val description: String = "") {

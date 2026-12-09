@@ -1,5 +1,5 @@
 // The master console's sentences. Every key and text is the plan's (MASTER-MULTITENANT-PLAN §10.5a, including "Added in
-// M3"); master-ui-tests/strings.test.mjs compares them. Shared widgets fall back to the hub console's own table.
+// M3" and "Added in M6"); master-ui-tests/strings.test.mjs compares them. Shared widgets fall back to the hub console's own table.
 
 export default {
   m_login_title: 'Flash master console',
@@ -26,9 +26,16 @@ export default {
   m_name_too_long: 'Use 64 characters or fewer.',
   m_max_devices_range: 'Enter a number from 1 to 100000.',
   m_max_devices_low: '{org} already has {n} devices.',
-  m_org_created_token: '{org} is ready. Its first admin opens this address and enters the setup code. The code works once:',
-  m_org_setup_address: 'Setup address',
-  m_org_setup_code: 'Setup code',
+  m_org_created: '{org} is ready. Send this link to its admin. It works once, for 72 hours:',
+  m_org_admin_email: "First admin's email",
+  m_org_admin_link: 'Setup link',
+  m_admins_add_first: 'Add the first admin',
+  m_admins_first_link: 'Send this link to {email}. It works once, for 72 hours:',
+  m_admins_email: 'Email',
+  m_mail_off: "Email isn't set up. Links are shown here instead.",
+  email_invalid: 'Enter an email address like name@example.com.',
+  admins_email_taken: 'That email already has a console account in Flash.',
+  m_org_has_admin: '{org} already has an administrator.',
   m_copy: 'Copy',
   m_copied: 'Copied',
   m_org_retry: 'Setting up {org} stopped at "{step}". Retry or discard it.',
@@ -50,7 +57,7 @@ export default {
   m_org_delegation: 'Delegation valid until {date} (serial {serial})',
   m_org_max_devices_saved: '{org} can now enrol up to {n} devices.',
   m_org_admins: 'Administrators',
-  m_admins_none: 'No administrator yet. The setup code above creates the first one.',
+  m_admins_none: 'No administrator yet. Add the first one by email.',
   m_admins_locked: 'Locked',
   m_admins_unlock: 'Unlock',
   m_admins_unlocked: '{admin} can sign in again.',

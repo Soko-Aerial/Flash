@@ -5,9 +5,9 @@ package com.transfer.flash.server.tenancy
  * [MasterHooks]: master → hub, in process. `:server:admin` implements it over the hub's own admin store, and the master
  * reaches each organisation's instance through its tenant runtime.
  *
- * M3 can list the administrators, unlock one, read the first-run setup code and count the enrolled devices. Creating the first admin by email, setup and reset links, changing an
- * email and removing an authenticator need the SIMPLE console identity (§10.1a) and arrive in M6 (§15, M3 explain-back
- * decision 3). Until then administrators are named by their console username.
+ * Every call that names an existing administrator takes its immutable username (M6 explain-back decision 5), which the master
+ * reads from [listAdmins], so a concurrent email change can not redirect an action. The links the calls return are shown once
+ * to the master's operator, because mail may be off or land in spam (§7.5 step `ADMIN`).
  */
 interface TenantAdminPort {
     /** Every console administrator of the organisation, oldest first. */
@@ -17,13 +17,45 @@ interface TenantAdminPort {
     suspend fun unlock(username: String): Boolean
 
     /**
-     * The hub's one-time first-run setup code while it has no administrator, else null. The master shows it to its
-     * operator, because a hub under a master never prints it (§15 M3 decision 2; M6 replaces it with an emailed link).
+     * Creates the organisation's first administrator: role `ORG_ADMIN`, the normalised [email], no password yet, and a 72-hour
+     * setup link (§7.5 step `ADMIN`). Repeating it for the same address while that administrator still has no password issues
+     * a fresh link and voids the older one, so a Retry after a crash is safe. Returns null when the organisation already has
+     * another administrator.
      */
-    suspend fun setupCode(): String?
+    suspend fun createFirstAdmin(email: String): AdminLink?
+
+    /** A new [purpose] link for [username], voiding its older unused ones; null when no such administrator exists. */
+    suspend fun createLink(username: String, purpose: AdminLinkPurpose): AdminLink?
+
+    /**
+     * Moves [username]'s sign-in email to the normalised [newEmail] and ends every session of that administrator (§7.7 "Change
+     * email"). The master reserves the address in its own index first and releases it when this does not answer
+     * [AdminEmailChange.Changed].
+     */
+    suspend fun changeEmail(username: String, newEmail: String): AdminEmailChange
+
+    /** Turns [username]'s authenticator codes off (§7.7, the only way to recover a lost one); null when no such administrator exists. */
+    suspend fun removeTotp(username: String): AdminSummary?
 
     /** Devices enrolled and not revoked: a device limit below this is refused (§7.5). */
     suspend fun activeDevices(): Long
+}
+
+/** The links the master asks a hub for (§10.2); an email-change link is only ever asked for by the administrator. */
+enum class AdminLinkPurpose { SETUP, RESET }
+
+/** A one-time console link for [username] at [email], which works until [expiresAtMs]. */
+data class AdminLink(val username: String, val email: String, val link: String, val expiresAtMs: Long)
+
+/** The result of [TenantAdminPort.changeEmail]. */
+sealed interface AdminEmailChange {
+    /** Done; [oldEmail] was the address before (null for an administrator that had none). */
+    data class Changed(val oldEmail: String?) : AdminEmailChange
+
+    /** Another administrator of this organisation has the address. */
+    data object Taken : AdminEmailChange
+
+    data object NotFound : AdminEmailChange
 }
 
 /**

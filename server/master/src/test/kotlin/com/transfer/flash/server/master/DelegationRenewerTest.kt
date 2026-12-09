@@ -24,7 +24,7 @@ class DelegationRenewerTest {
     private val databases = TestMasterRole.databases()
     private val runtimes = FakeRuntimes()
     private val delegations = OrgDelegations(store, audit, kek) { now }
-    private val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, root, "https://flash.example", clock = { now })
+    private val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, root, TestHooks(store, audit)::hooksFor, clock = { now })
     private val renewer = DelegationRenewer(store, audit, delegations) { now }
     private val operations = OrgOperations(store, audit, delegations, runtimes) { now }
     private val day = DelegationManager.DAY_MS
@@ -37,7 +37,7 @@ class DelegationRenewerTest {
     }
 
     private fun org(slug: String = "acme"): OrgRecord =
-        assertIs<ProvisionOutcome.Ready>(runBlocking { provisioner.create(NewOrg(slug.uppercase(), slug, 50), "ops") }).org
+        assertIs<ProvisionOutcome.Ready>(runBlocking { provisioner.create(NewOrg(slug.uppercase(), slug, 50, "admin@$slug.example"), "ops") }).org
 
     private fun file(org: OrgRecord): Path = delegations.file(org)
 
@@ -66,7 +66,7 @@ class DelegationRenewerTest {
         val suspended = org("beta")
         db.immediate { store.setStatus(it, suspended.orgId, OrgStatus.SUSPENDED, "unpaid") }
         runtimes.failStart = "no"
-        val stopped = assertIs<ProvisionOutcome.Stopped>(runBlocking { provisioner.create(NewOrg("Gamma", "gamma", 5), "ops") }).org
+        val stopped = assertIs<ProvisionOutcome.Stopped>(runBlocking { provisioner.create(NewOrg("Gamma", "gamma", 5, "admin@gamma.example"), "ops") }).org
         now += 89 * day
         assertEquals(listOf(active.orgId, suspended.orgId), renewer.renewDue())
         assertEquals(1, store.secrets(stopped.orgId)!!.delegationSerial)

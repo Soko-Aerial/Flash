@@ -1,5 +1,6 @@
 package com.transfer.flash.server.master
 
+import com.transfer.flash.server.tenancy.MasterHooks
 import java.security.PrivateKey
 import com.transfer.flash.server.http.ClientAddressResolver
 import com.transfer.flash.server.http.StaticAssets
@@ -52,18 +53,21 @@ class MasterServer(
     private val mailOutbox = MailOutbox(db, kek, mailTemplates, clock)
     private val mailWorker = config.mail?.let { MailWorker(mailOutbox, mailTemplates, AngusMailTransport(it), clock) }
     private val mailScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val runtimes = TenantRuntimeManager(store, kek, databases, factory, config.publicUrl, config.tenantPoolSize) {
-        OrgHooks(store, audit, it, mailOutbox.takeIf { config.mail != null })
-    }
-    val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, config.orgsDir, config.publicUrl, clock)
+    /** Each organisation's side of the master (§7.8); its mail goes through the outbox only when SMTP is configured. */
+    private val hooksFor: (Long) -> MasterHooks = { OrgHooks(store, audit, it, mailOutbox.takeIf { config.mail != null }) }
+    val runtimes = TenantRuntimeManager(store, kek, databases, factory, config.publicUrl, config.tenantPoolSize, hooksFor)
+    val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, config.orgsDir, hooksFor, clock)
     val operations = OrgOperations(store, audit, delegations, runtimes, clock)
+    val orgAdmins = OrgAdmins(store, audit, runtimes, hooksFor, clock)
+    val mail = MasterMail(config.mail, mailOutbox, store, audit, clock)
+    val reconciler = ConsoleLoginReconciler(store, audit, runtimes)
     val renewer = DelegationRenewer(store, audit, delegations, clock)
     val frontDoor = MasterFrontDoor(
         store, runtimes, TenantProxy(), ClientAddressResolver(TrustedProxies(trustedProxies)), config.publicUrl, inviteSigningFingerprints,
         OrgListing(db, listingKey, config.publicUrl, clock),
     )
 
-    val console = MasterConsoleWeb(auth, store, audit, provisioner, operations, runtimes, delegations, config.publicUrl, consoleShared)
+    val console = MasterConsoleWeb(auth, store, audit, provisioner, operations, orgAdmins, mail, runtimes, delegations, config.publicUrl, consoleShared)
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "flash-master-daily").apply { isDaemon = true } }
 
@@ -95,10 +99,12 @@ class MasterServer(
         runBlocking { runtimes.startAll() }
         runCatching { renewer.renewDue() }.onFailure { log.warn("master.delegation.renew result=failed error={}", it.javaClass.simpleName) }
         scheduler.scheduleWithFixedDelay({ runCatching { renewer.renewDue() } }, 1, 1, TimeUnit.DAYS)
-        val mail = config.mail
-        if (mail != null && mailWorker != null) {
+        reconcileConsoleLogins()
+        scheduler.scheduleWithFixedDelay(::reconcileConsoleLogins, 1, 1, TimeUnit.HOURS)
+        val smtp = config.mail
+        if (smtp != null && mailWorker != null) {
             mailWorker.start(mailScope)
-            log.info("Mail: on through {}:{} ({})", mail.host, mail.port, mail.security.name.lowercase())
+            log.info("Mail: on through {}:{} ({})", smtp.host, smtp.port, smtp.security.name.lowercase())
         } else {
             log.warn("Mail: off (FLASH_SMTP_HOST is not set). Console flows show their links instead of emailing them.")
         }
@@ -108,6 +114,13 @@ class MasterServer(
         )
         adminEngine.start(wait = false)
         publicEngine.start(wait)
+    }
+
+    /** The console-email index from the hubs' own lists (§7.8); a failure is logged and the next hour tries again. */
+    private fun reconcileConsoleLogins() {
+        runCatching { runBlocking { reconciler.reconcile() } }
+            .onSuccess { if (it > 0) log.info("master.console.reconcile changed={}", it) }
+            .onFailure { log.warn("master.console.reconcile result=failed error={}", it.javaClass.simpleName) }
     }
 
     fun stop() {

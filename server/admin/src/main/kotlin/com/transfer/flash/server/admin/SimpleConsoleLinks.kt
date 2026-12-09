@@ -14,9 +14,6 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 
 private val log = LoggerFactory.getLogger("com.transfer.flash.server.admin.SimpleConsoleLinks")
 
@@ -105,11 +102,6 @@ data class SetupLinkDoneDto(
 @Serializable
 data class AdminInvitedDto(val username: String, val email: String, val mailSent: Boolean, val message: String, val link: String? = null)
 
-/** `{time}` in the emails: minutes, UTC (the templates say "(UTC)"). */
-private val MAIL_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC)
-
-internal fun mailTime(ms: Long): String = MAIL_TIME.format(Instant.ofEpochMilli(ms))
-
 /**
  * Queues a notice that only informs (password changed, email changed): the action already happened, so a mail that cannot be
  * queued is logged with its template, never the address or a link, and does not fail the request.
@@ -143,9 +135,9 @@ internal fun Route.simpleLinkRoutes(d: AdminApiDeps) {
         } else if (address != null) {
             val found = d.accounts.requestReset(address)
             if (found != null) {
-                val (admin, token) = found
+                val (admin, link) = found
                 d.audit.logUnauthenticated(admin.username, "admin.password.forgot", "")
-                d.notify(address, MailTemplateId.PASSWORD_RESET, mapOf("email" to address, "link" to d.accounts.linkUrl(LinkPurpose.RESET, token)))
+                d.notify(address, MailTemplateId.PASSWORD_RESET, mapOf("email" to address, "link" to d.accounts.linkUrl(LinkPurpose.RESET, link.token)))
             }
         }
         call.respondJson(MessageDto(SimpleLinkText.FORGOT_SENT), HttpStatusCode.Accepted)
@@ -161,7 +153,7 @@ internal fun Route.simpleLinkRoutes(d: AdminApiDeps) {
         val admin = d.accounts.setPasswordByLink(b.token, LinkPurpose.RESET, b.newPassword)
             ?: return@post call.respondError(HttpStatusCode.Gone, ERR_LINK, SimpleLinkText.RESET_LINK_BAD)
         d.audit.logUnauthenticated(admin.username, "admin.password.reset", "by link")
-        admin.email?.let { d.notify(it, MailTemplateId.PASSWORD_CHANGED, mapOf("email" to it, "time" to mailTime(d.clock()))) }
+        admin.email?.let { d.notify(it, MailTemplateId.PASSWORD_CHANGED, mapOf("email" to it, "time" to MailTemplateId.time(d.clock()))) }
         call.respondJson(MessageDto(SimpleLinkText.RESET_DONE))
     }
 
@@ -190,6 +182,11 @@ internal fun Route.simpleLinkRoutes(d: AdminApiDeps) {
         if (!call.preAuth(d) || !call.simpleOnly(d)) return@post
         if (!d.limits.adminLogin.tryAcquire(d.web.clientKey(call))) return@post call.tooMany()
         val b = call.body<LinkTokenBody>() ?: return@post
+        // The master's reconcile job may have dropped the reservation made at the request; hold the address again first.
+        val pending = d.accounts.peek(b.token, LinkPurpose.EMAIL_CHANGE)?.newEmail
+        if (pending != null && !d.masterHooks.reserveConsoleEmail(pending)) {
+            return@post call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, SimpleLinkText.EMAIL_TAKEN)
+        }
         when (val r = d.accounts.confirmEmail(b.token)) {
             EmailConfirm.LinkBad -> call.respondError(HttpStatusCode.Gone, ERR_LINK, SimpleLinkText.EMAIL_LINK_BAD)
             EmailConfirm.Taken -> call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, SimpleLinkText.EMAIL_TAKEN)
@@ -197,7 +194,7 @@ internal fun Route.simpleLinkRoutes(d: AdminApiDeps) {
                 d.web.clearSessionCookie(call)
                 d.audit.logUnauthenticated(r.username, "admin.email.change", "${ConsoleEmail.mask(r.oldEmail)} -> ${ConsoleEmail.mask(r.newEmail)}")
                 d.releaseEmail(r.oldEmail)
-                val time = mailTime(d.clock())
+                val time = MailTemplateId.time(d.clock())
                 d.notify(r.oldEmail, MailTemplateId.EMAIL_CHANGED_OLD, mapOf("new_email_masked" to ConsoleEmail.mask(r.newEmail), "time" to time))
                 d.notify(r.newEmail, MailTemplateId.EMAIL_CHANGED_NEW, mapOf("new_email" to r.newEmail))
                 call.respondJson(MessageDto(SimpleLinkText.emailChangeDone(r.newEmail), r.newEmail))
@@ -221,8 +218,8 @@ internal fun Route.simpleLinkRoutes(d: AdminApiDeps) {
         }
         var queued = false
         try {
-            val token = d.accounts.createLink(session.username, LinkPurpose.EMAIL_CHANGE, address, session.username)
-            d.masterHooks.queueMail(address, MailTemplateId.EMAIL_CHANGE_CONFIRM, mapOf("new_email" to address, "link" to d.accounts.linkUrl(LinkPurpose.EMAIL_CHANGE, token)))
+            val link = d.accounts.createLink(session.username, LinkPurpose.EMAIL_CHANGE, address, session.username)
+            d.masterHooks.queueMail(address, MailTemplateId.EMAIL_CHANGE_CONFIRM, mapOf("new_email" to address, "link" to d.accounts.linkUrl(LinkPurpose.EMAIL_CHANGE, link.token)))
             queued = true
         } finally {
             if (!queued) d.releaseEmail(address)
@@ -286,7 +283,7 @@ internal suspend fun ApplicationCall.simpleAddAdmin(d: AdminApiDeps, session: Ad
     if (created == null) return respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, SimpleLinkText.EMAIL_TAKEN)
     val username = created.admin.username
     d.audit.log(session.username, "admin.create", "admin=$username role=${b.role} email=${ConsoleEmail.mask(address)}")
-    val link = d.accounts.linkUrl(LinkPurpose.SETUP, created.token)
+    val link = d.accounts.linkUrl(LinkPurpose.SETUP, created.link.token)
     val inviter = d.admins.getAdmin(session.username)?.email ?: session.username
     val sent = d.masterHooks.mailEnabled && try {
         d.masterHooks.queueMail(address, MailTemplateId.ADMIN_INVITE, mapOf("inviter" to inviter, "link" to link))

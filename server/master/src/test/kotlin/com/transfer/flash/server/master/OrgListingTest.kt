@@ -11,8 +11,10 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -92,6 +94,29 @@ class OrgListingTest {
         assertEquals(now, later.issuedAtMs)
         assertTrue(later.verify(jdk, key.public.encoded))
         assertTrue(listing.search(null, null, null).entries.single().verify(jdk, key.public.encoded))
+    }
+
+    @Test
+    fun aLogosHashIsSignedIntoItsEntryAndItsBytesAreServedOnlyWhileListed() {
+        val id = org("acme")
+        val logo = TestLogo()
+        db.immediate { conn -> store.setLogo(conn, id, logo.png, logo.sha256) }
+
+        val entry = assertNotNull(listing.entry("acme"))
+        assertEquals(logo.sha256, entry.logoSha256)
+        assertTrue(entry.verify(jdk, key.public.encoded))
+        // The signature covers the hash: an entry pointing at another picture does not verify.
+        assertFalse(entry.copy(logoSha256 = TestLogo(0x123456).sha256).verify(jdk, key.public.encoded))
+        assertFalse(entry.copy(logoSha256 = null).verify(jdk, key.public.encoded))
+        assertEquals(logo.sha256, listing.search(null, null, null).entries.single().logoSha256)
+        assertContentEquals(logo.png, assertNotNull(listing.logo("acme")).png)
+
+        db.immediate { conn -> store.setListedByOrg(conn, id, false) }
+        assertNull(listing.logo("acme"), "an unlisted organisation's logo looks like no logo")
+        db.immediate { conn -> store.setListedByOrg(conn, id, true); store.setStatus(conn, id, OrgStatus.SUSPENDED) }
+        assertNull(listing.logo("acme"))
+        assertNull(listing.logo("Not A Slug"))
+        assertNull(listing.logo("nobody"))
     }
 
     @Test

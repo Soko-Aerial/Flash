@@ -46,6 +46,8 @@ class MasterConsoleWeb(
     private val audit: MasterAudit,
     private val provisioner: OrgProvisioner,
     private val operations: OrgOperations,
+    private val orgAdmins: OrgAdmins,
+    private val mail: MasterMail,
     private val runtimes: TenantRuntimeManager,
     private val delegations: OrgDelegations,
     private val publicUrl: String,
@@ -73,6 +75,7 @@ class MasterConsoleWeb(
                 sessionRoutes()
                 orgRoutes()
                 get("/audit") { call.signedIn() ?: return@get; auditPage(call) }
+                mailRoutes()
                 route("{...}") { handle { call.notFound() } }
             }
         }
@@ -124,7 +127,7 @@ class MasterConsoleWeb(
         post("/orgs") {
             val session = call.signedIn() ?: return@post
             val req = call.body<MasterCreateOrgRequest>() ?: return@post
-            call.provisioned(provisioner.create(NewOrg(req.displayName, req.slug, req.maxDevices), session.username), HttpStatusCode.Created)
+            call.provisioned(provisioner.create(NewOrg(req.displayName, req.slug, req.maxDevices, req.adminEmail), session.username), HttpStatusCode.Created)
         }
         route("/orgs/{id}") {
             get {
@@ -191,6 +194,29 @@ class MasterConsoleWeb(
                     is MaxDevicesOutcome.Refused -> call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, outcome.message)
                 }
             }
+            post("/first-admin") {
+                val session = call.signedIn() ?: return@post
+                val org = call.org() ?: return@post
+                if (org.status != OrgStatus.ACTIVE) return@post call.conflict()
+                val req = call.body<MasterEmailRequest>() ?: return@post
+                call.adminAction(orgAdmins.addFirstAdmin(org, req.email, session.username))
+            }
+            post("/admins/{username}/reset") {
+                val session = call.signedIn() ?: return@post
+                val org = call.org() ?: return@post
+                call.adminAction(orgAdmins.sendReset(org, call.parameters["username"].orEmpty(), session.username))
+            }
+            post("/admins/{username}/email") {
+                val session = call.signedIn() ?: return@post
+                val org = call.org() ?: return@post
+                val req = call.body<MasterEmailRequest>() ?: return@post
+                call.adminAction(orgAdmins.changeEmail(org, call.parameters["username"].orEmpty(), req.email, session.username))
+            }
+            post("/admins/{username}/remove-totp") {
+                val session = call.signedIn() ?: return@post
+                val org = call.org() ?: return@post
+                call.adminAction(orgAdmins.removeTotp(org, call.parameters["username"].orEmpty(), session.username))
+            }
             post("/admins/{username}/unlock") {
                 val session = call.signedIn() ?: return@post
                 val org = call.org() ?: return@post
@@ -204,8 +230,53 @@ class MasterConsoleWeb(
         }
     }
 
+    private fun Route.mailRoutes() {
+        get("/mail") {
+            call.signedIn() ?: return@get
+            call.respondJson(
+                MasterMailDto(
+                    mail.configured, mail.host, mail.port,
+                    mail.recent().map {
+                        MasterMailRowDto(it.id, it.orgId, it.to, it.template, it.status, it.attempts, it.lastError, it.createdAtMs, it.nextAttemptAtMs, it.sentAtMs)
+                    },
+                ),
+            )
+        }
+        post("/mail/test") {
+            val session = call.signedIn() ?: return@post
+            val req = call.body<MasterEmailRequest>() ?: return@post
+            when (val outcome = mail.sendTest(req.email, session.username)) {
+                is MailTestOutcome.Queued -> call.respondJson(MasterMessageDto(outcome.message))
+                is MailTestOutcome.Refused -> call.respondError(
+                    if (outcome.invalid) HttpStatusCode.BadRequest else HttpStatusCode.Conflict,
+                    if (outcome.invalid) HubErrorCodes.ERR_BAD_REQUEST else HubErrorCodes.ERR_CONFLICT,
+                    outcome.message,
+                )
+            }
+        }
+        post("/mail/{id}/retry") {
+            val session = call.signedIn() ?: return@post
+            val id = call.parameters["id"]?.toLongOrNull() ?: return@post call.notFound()
+            if (!mail.retryNow(id, session.username)) return@post call.conflict()
+            call.respond(HttpStatusCode.NoContent)
+        }
+    }
+
+    private suspend fun ApplicationCall.adminAction(action: AdminAction) = when (action) {
+        is AdminAction.Done -> respondJson(MasterAdminActionDto(action.link?.let(::linkDto)))
+        is AdminAction.Refused -> if (action.invalid) {
+            respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, action.message)
+        } else {
+            respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, action.message)
+        }
+        AdminAction.NotFound -> notFound()
+        AdminAction.Unavailable -> respondError(HttpStatusCode.ServiceUnavailable, HubErrorCodes.ERR_UNAVAILABLE, MasterStrings.ORG_UNAVAILABLE)
+    }
+
+    private fun linkDto(l: OperatorLink) = MasterLinkDto(l.link.email, l.link.link, l.link.expiresAtMs, l.mailSent)
+
     private suspend fun ApplicationCall.provisioned(outcome: ProvisionOutcome, created: HttpStatusCode) = when (outcome) {
-        is ProvisionOutcome.Ready -> respondJson(MasterOrgCreatedDto(dto(outcome.org), outcome.setup?.let { MasterSetupDto(it.address, it.code) }), created)
+        is ProvisionOutcome.Ready -> respondJson(MasterOrgCreatedDto(dto(outcome.org), outcome.firstAdmin?.let(::linkDto)), created)
         is ProvisionOutcome.Refused -> respondJson(
             MasterFieldErrorDto(HubErrorCodes.ERR_BAD_REQUEST, outcome.field, outcome.message), HttpStatusCode.BadRequest,
         )
@@ -258,17 +329,16 @@ class MasterConsoleWeb(
     private suspend fun detail(org: OrgRecord): MasterOrgDetailDto {
         val runtime = runtimes.running(org.orgId)
         val delegation = runCatching { delegations.current(org) }.getOrNull()
+        val admins = runtime?.let { r -> runCatching { r.admins.listAdmins() }.getOrNull() }
         return MasterOrgDetailDto(
             org = dto(org),
             suspendedReason = org.suspendedReason,
             rootFingerprint = org.rootFingerprint,
             delegationSerial = delegation?.serial,
             delegationValidToMs = delegation?.validTo,
-            setup = runCatching { provisioner.setupCode(org) }.getOrNull()?.let { MasterSetupDto(it.address, it.code) },
-            admins = runtime?.let { r ->
-                runCatching { r.admins.listAdmins() }.getOrNull()?.map {
-                    MasterAdminDto(it.username, it.displayName, it.role, it.totpEnabled, it.disabled, it.locked, it.createdAtMs)
-                }
+            firstAdminNeeded = org.status == OrgStatus.ACTIVE && admins?.isEmpty() == true,
+            admins = admins?.map {
+                MasterAdminDto(it.username, it.displayName, it.role, it.totpEnabled, it.disabled, it.locked, it.createdAtMs, it.email, it.lastLoginMs)
             },
         )
     }

@@ -5,8 +5,14 @@ import com.transfer.flash.server.http.StaticAssets
 import com.transfer.flash.server.http.routeTable
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.security.Totp
+import com.transfer.flash.server.mail.MailConfig
+import com.transfer.flash.server.mail.MailOutbox
+import com.transfer.flash.server.mail.MailTemplates
+import com.transfer.flash.server.mail.SmtpSecurity
 import com.transfer.flash.server.tenancy.AdminSummary
-import com.transfer.flash.server.tenancy.TenantAdminPort
+import com.transfer.flash.server.tenancy.MailTemplateId
+import com.transfer.flash.server.text.ConsoleEmail
+import jakarta.mail.internet.InternetAddress
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.delete
@@ -45,32 +51,27 @@ class MasterConsoleWebTest {
     private val audit = MasterAudit(db) { now }
     private val auth = MasterAuth(db, kek, clock = { now }, passwordIterations = 1000)
     private val databases = TestMasterRole.databases()
-    private val admins = ConcurrentHashMap<Long, MutableList<AdminSummary>>()
+    /** Each organisation's administrators, kept across a restart of its hub like the hub's own database keeps them. */
+    private val ports = ConcurrentHashMap<Long, FakeAdminPort>()
     private val devices = ConcurrentHashMap<Long, Long>()
     private val failing = ConcurrentHashMap.newKeySet<String>()
     private val factory = TenantRuntimeFactory { spec ->
         if (spec.slug in failing) error("Address already in use")
         object : TenantRuntime {
             override val orgId = spec.orgId
-            override val admins = object : TenantAdminPort {
-                override suspend fun listAdmins() = this@MasterConsoleWebTest.admins[spec.orgId].orEmpty()
-                override suspend fun unlock(username: String): Boolean {
-                    val list = this@MasterConsoleWebTest.admins[spec.orgId] ?: return false
-                    val i = list.indexOfFirst { it.username == username }.takeIf { it >= 0 } ?: return false
-                    list[i] = list[i].copy(locked = false)
-                    return true
-                }
-                override suspend fun setupCode() = if (this@MasterConsoleWebTest.admins[spec.orgId].isNullOrEmpty()) "code-${spec.orgId}" else null
-                override suspend fun activeDevices() = devices[spec.orgId] ?: 0L
-            }
+            override val admins = ports.getOrPut(spec.orgId) { FakeAdminPort(spec.orgId) { devices[spec.orgId] ?: 0L } }
             override suspend fun probe() = true
             override fun stop() = Unit
         }
     }
-    private val runtimes = TenantRuntimeManager(store, kek, databases, factory, PUBLIC, 3) { OrgHooks(store, audit, it) }
+    private val hooks = TestHooks(store, audit)
+    private val runtimes = TenantRuntimeManager(store, kek, databases, factory, PUBLIC, 3, hooks::hooksFor)
     private val delegations = OrgDelegations(store, audit, kek) { now }
-    private val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, root, PUBLIC, clock = { now })
+    private val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, root, hooks::hooksFor, clock = { now })
     private val operations = OrgOperations(store, audit, delegations, runtimes) { now }
+    private val orgAdmins = OrgAdmins(store, audit, runtimes, hooks::hooksFor) { now }
+    private val outbox = MailOutbox(db, kek, MailTemplates.load()) { now }
+    private var smtp: MailConfig? = MailConfig("smtp.example", 587, SmtpSecurity.STARTTLS, null, null, InternetAddress("flash@example.com"), null)
     private val password = "correct horse battery"
     private val secret = auth.newTotpSecret().also { auth.createAdmin("ops", password.toCharArray(), it) }
 
@@ -85,7 +86,10 @@ class MasterConsoleWebTest {
 
     private fun ApplicationTestBuilder.console() = application {
         app = this
-        MasterConsoleWeb(auth, store, audit, provisioner, operations, runtimes, delegations, PUBLIC, StaticAssets("master-shared-fixture")).install(this)
+        MasterConsoleWeb(
+            auth, store, audit, provisioner, operations, orgAdmins, MasterMail(smtp, outbox, store, audit) { now }, runtimes, delegations, PUBLIC,
+            StaticAssets("master-shared-fixture"),
+        ).install(this)
     }
 
     private fun code(): String {
@@ -125,7 +129,7 @@ class MasterConsoleWebTest {
     private suspend fun Operator.get(path: String): HttpResponse = client.get("/master/api/v1$path") { header(HttpHeaders.Cookie, cookie) }
 
     private suspend fun Operator.create(slug: String = "acme", name: String = "Acme Works", max: Long = 50): MasterOrgCreatedDto {
-        val r = post("/orgs", """{"displayName":"$name","slug":"$slug","maxDevices":$max}""")
+        val r = post("/orgs", """{"displayName":"$name","slug":"$slug","maxDevices":$max,"adminEmail":"admin@$slug.example"}""")
         assertEquals(HttpStatusCode.Created, r.status, r.bodyAsText())
         return HubRestCodec.decode(r.bodyAsText())
     }
@@ -214,11 +218,14 @@ class MasterConsoleWebTest {
     // -------------------------------------------------------------------------------------------------------- organisations
 
     @Test
-    fun creatingAnOrganisationShowsItsSetupCodeOnceAndListsIt() = testApplication {
+    fun creatingAnOrganisationShowsTheFirstAdminsLinkOnceAndListsIt() = testApplication {
         console()
         val op = signIn()
         val created = op.create()
-        assertEquals(MasterSetupDto("$PUBLIC/o/acme/console/#/setup", "code-${created.org.orgId}"), created.setup)
+        val first = assertNotNull(created.firstAdmin)
+        assertEquals("admin@acme.example", first.email)
+        assertTrue(first.mailSent)
+        assertEquals(first.link, hooks.mailed.single().params["link"])
         assertEquals("active", created.org.status)
         assertEquals("running", created.org.runtime)
         assertEquals("$PUBLIC/o/acme", created.org.address)
@@ -233,11 +240,9 @@ class MasterConsoleWebTest {
         assertEquals(1L, detail.delegationSerial)
         assertEquals(now + OrgDelegations.VALID_DAYS * OrgDelegations.DAY_MS, detail.delegationValidToMs)
         assertNotNull(detail.rootFingerprint)
-        assertEquals(created.setup, detail.setup, "shown until the first admin exists")
-        assertEquals(emptyList(), detail.admins)
-
-        admins[created.org.orgId] = mutableListOf(AdminSummary("lena", "Lena", "owner", true, false, false, now))
-        assertNull(HubRestCodec.decode<MasterOrgDetailDto>(op.get("/orgs/${created.org.orgId}").bodyAsText()).setup)
+        assertFalse(detail.firstAdminNeeded)
+        assertEquals(listOf("admin@acme.example"), detail.admins!!.map { it.email })
+        assertFalse(op.get("/orgs/${created.org.orgId}").bodyAsText().contains(first.link), "the link is shown once, at create")
     }
 
     @Test
@@ -249,6 +254,8 @@ class MasterConsoleWebTest {
             Triple("""{"displayName":"A","slug":"AB","maxDevices":5}""", "slug", MasterStrings.SLUG_FORMAT),
             Triple("""{"displayName":"A","slug":"master","maxDevices":5}""", "slug", MasterStrings.SLUG_RESERVED),
             Triple("""{"displayName":"A","slug":"acme","maxDevices":0}""", "maxDevices", MasterStrings.MAX_DEVICES_RANGE),
+            Triple("""{"displayName":"A","slug":"acme","maxDevices":5}""", "adminEmail", MasterStrings.EMAIL_INVALID),
+            Triple("""{"displayName":"A","slug":"acme","maxDevices":5,"adminEmail":"a@b"}""", "adminEmail", MasterStrings.EMAIL_INVALID),
         )) {
             val r = op.post("/orgs", body)
             assertEquals(HttpStatusCode.BadRequest, r.status, body)
@@ -256,8 +263,14 @@ class MasterConsoleWebTest {
             assertEquals(field to message, e.field to e.message, body)
         }
         op.create()
-        val taken = HubRestCodec.decode<MasterFieldErrorDto>(op.post("/orgs", """{"displayName":"B","slug":"acme","maxDevices":5}""").bodyAsText())
+        val taken = HubRestCodec.decode<MasterFieldErrorDto>(
+            op.post("/orgs", """{"displayName":"B","slug":"acme","maxDevices":5,"adminEmail":"b@b.example"}""").bodyAsText(),
+        )
         assertEquals("slug" to MasterStrings.SLUG_TAKEN, taken.field to taken.message)
+        val email = HubRestCodec.decode<MasterFieldErrorDto>(
+            op.post("/orgs", """{"displayName":"B","slug":"beta","maxDevices":5,"adminEmail":"Admin@Acme.example"}""").bodyAsText(),
+        )
+        assertEquals("adminEmail" to MasterStrings.EMAIL_TAKEN, email.field to email.message)
         assertEquals(HttpStatusCode.BadRequest, op.post("/orgs", "not json").status)
     }
 
@@ -306,10 +319,10 @@ class MasterConsoleWebTest {
         console()
         val op = signIn()
         val id = op.create().org.orgId
-        admins[id] = mutableListOf(AdminSummary("lena", "Lena", "owner", true, false, true, now))
+        ports.getValue(id).adminList.apply { clear(); add(AdminSummary("lena", "Lena", "owner", true, false, true, now)) }
         assertTrue(HubRestCodec.decode<MasterOrgDetailDto>(op.get("/orgs/$id").bodyAsText()).admins!!.single().locked)
         assertEquals(HttpStatusCode.NoContent, op.post("/orgs/$id/admins/lena/unlock").status)
-        assertFalse(admins.getValue(id).single().locked)
+        assertFalse(ports.getValue(id).adminList.single().locked)
         assertEquals(HttpStatusCode.NotFound, op.post("/orgs/$id/admins/nobody/unlock").status)
         assertEquals("org.admin.unlock" to "admin=lena", audit.page(1, 0).single().let { it.action to it.details })
         op.post("/orgs/$id/suspend", """{"reason":"x"}""")
@@ -332,7 +345,7 @@ class MasterConsoleWebTest {
         val op = signIn()
         failing += setOf("acme", "beta")
         for (slug in listOf("acme", "beta")) {
-            val r = op.post("/orgs", """{"displayName":"Org $slug","slug":"$slug","maxDevices":5}""")
+            val r = op.post("/orgs", """{"displayName":"Org $slug","slug":"$slug","maxDevices":5,"adminEmail":"admin@$slug.example"}""")
             assertEquals(HttpStatusCode.Conflict, r.status)
             val stopped = HubRestCodec.decode<MasterOrgStoppedDto>(r.bodyAsText())
             assertEquals("runtime", stopped.step)
@@ -348,6 +361,8 @@ class MasterConsoleWebTest {
         assertEquals(HttpStatusCode.NoContent, op.post("/orgs/${beta.orgId}/discard").status)
         assertEquals(HttpStatusCode.NotFound, op.get("/orgs/${beta.orgId}").status)
         assertFalse(databases.exists("flash_org_${beta.orgId}"))
+        assertNull(store.consoleLoginOrg("admin@beta.example"), "discard frees the address")
+        assertEquals(listOf("admin@acme.example"), hooks.mailed.map { it.to }, "the retried organisation's first admin was welcomed")
     }
 
     @Test
@@ -369,6 +384,140 @@ class MasterConsoleWebTest {
         assertEquals(audit.count(), page.total)
         assertEquals(audit.page(2, 1).map { it.id }, HubRestCodec.decode<MasterAuditPageDto>(op.get("/audit?limit=2&offset=1").bodyAsText()).entries.map { it.id })
         assertEquals(MasterConsoleWeb.MAX_AUDIT_PAGE.coerceAtMost(audit.count().toInt()), HubRestCodec.decode<MasterAuditPageDto>(op.get("/audit?limit=100000").bodyAsText()).entries.size)
+    }
+
+    // ----------------------------------------------------------------------------------------------------- administrators
+
+    @Test
+    fun anOrganisationWithoutAnAdministratorGetsItsFirstOneFromItsPage() = testApplication {
+        console()
+        val op = signIn()
+        val id = op.create().org.orgId
+        val betaId = op.create(slug = "beta").org.orgId
+        ports.getValue(id).adminList.clear()
+        hooks.mailed.clear()
+        assertTrue(HubRestCodec.decode<MasterOrgDetailDto>(op.get("/orgs/$id").bodyAsText()).firstAdminNeeded)
+
+        val invalid = op.post("/orgs/$id/first-admin", """{"email":"lena"}""")
+        assertEquals(HttpStatusCode.BadRequest, invalid.status)
+        assertTrue(invalid.bodyAsText().contains(MasterStrings.EMAIL_INVALID))
+        val taken = op.post("/orgs/$id/first-admin", """{"email":"admin@beta.example"}""")
+        assertEquals(HttpStatusCode.Conflict, taken.status)
+        assertTrue(taken.bodyAsText().contains(MasterStrings.EMAIL_TAKEN))
+        assertEquals(betaId, store.consoleLoginOrg("admin@beta.example"), "another organisation's address stays with it")
+        assertEquals(emptyList(), ports.getValue(id).adminList)
+
+        val r = op.post("/orgs/$id/first-admin", """{"email":" Lena@Acme.example "}""")
+        assertEquals(HttpStatusCode.OK, r.status, r.bodyAsText())
+        val link = assertNotNull(HubRestCodec.decode<MasterAdminActionDto>(r.bodyAsText()).link)
+        assertEquals("lena@acme.example" to true, link.email to link.mailSent)
+        assertEquals(listOf(Mailed(id, "lena@acme.example", MailTemplateId.ADMIN_WELCOME, mapOf("link" to link.link))), hooks.mailed)
+        assertEquals(id, store.consoleLoginOrg("lena@acme.example"))
+        assertEquals("org.admin.first", audit.page(1, 0).single().action)
+        assertFalse(audit.page(1, 0).single().details.contains("lena@acme.example"), "masked in the audit")
+        assertFalse(HubRestCodec.decode<MasterOrgDetailDto>(op.get("/orgs/$id").bodyAsText()).firstAdminNeeded)
+
+        val again = op.post("/orgs/$id/first-admin", """{"email":"other@acme.example"}""")
+        assertEquals(HttpStatusCode.Conflict, again.status)
+        assertTrue(again.bodyAsText().contains("Acme Works already has an administrator."), again.bodyAsText())
+        assertNull(store.consoleLoginOrg("other@acme.example"), "a refused address is released")
+
+        op.post("/orgs/$id/suspend", """{"reason":"x"}""")
+        assertEquals(HttpStatusCode.Conflict, op.post("/orgs/$id/first-admin", """{"email":"x@acme.example"}""").status)
+    }
+
+    @Test
+    fun theOperatorSendsAResetChangesAnEmailAndRemovesAnAuthenticator() = testApplication {
+        console()
+        val op = signIn()
+        val id = op.create().org.orgId
+        val betaId = op.create(slug = "beta").org.orgId
+        val username = ports.getValue(id).adminList.single().username
+        hooks.mailed.clear()
+
+        val reset = op.post("/orgs/$id/admins/$username/reset")
+        assertEquals(HttpStatusCode.OK, reset.status, reset.bodyAsText())
+        val link = assertNotNull(HubRestCodec.decode<MasterAdminActionDto>(reset.bodyAsText()).link)
+        assertTrue(link.link.contains("/#/reset/"), link.link)
+        assertEquals(Mailed(id, "admin@acme.example", MailTemplateId.PASSWORD_RESET, mapOf("email" to "admin@acme.example", "link" to link.link)), hooks.mailed.single())
+        assertEquals("master.admin.reset", audit.page(1, 0).single().action)
+        assertEquals(HttpStatusCode.NotFound, op.post("/orgs/$id/admins/adm_nobody/reset").status)
+
+        hooks.mailed.clear()
+        val taken = op.post("/orgs/$id/admins/$username/email", """{"email":"admin@beta.example"}""")
+        assertEquals(HttpStatusCode.Conflict, taken.status)
+        assertEquals(betaId, store.consoleLoginOrg("admin@beta.example"))
+        assertEquals("admin@acme.example", ports.getValue(id).adminList.single().email)
+        assertEquals(HttpStatusCode.BadRequest, op.post("/orgs/$id/admins/$username/email", """{"email":"nope"}""").status)
+        assertEquals(HttpStatusCode.NotFound, op.post("/orgs/$id/admins/adm_nobody/email", """{"email":"n@acme.example"}""").status)
+        assertNull(store.consoleLoginOrg("n@acme.example"), "an unknown admin's reservation is released")
+
+        assertEquals(HttpStatusCode.OK, op.post("/orgs/$id/admins/$username/email", """{"email":"Boss@Acme.example"}""").status)
+        assertEquals("boss@acme.example", ports.getValue(id).adminList.single().email)
+        assertEquals(id, store.consoleLoginOrg("boss@acme.example"))
+        assertNull(store.consoleLoginOrg("admin@acme.example"), "the old address is released")
+        assertEquals(
+            listOf(MailTemplateId.EMAIL_CHANGED_OLD to "admin@acme.example", MailTemplateId.EMAIL_CHANGED_NEW to "boss@acme.example"),
+            hooks.mailed.map { it.template to it.to },
+        )
+        assertEquals(ConsoleEmail.mask("boss@acme.example"), hooks.mailed.first().params["new_email_masked"])
+        val changed = audit.page(1, 0).single()
+        assertEquals("master.admin.email", changed.action)
+        assertFalse(changed.details.contains("boss@acme.example") || changed.details.contains("admin@acme.example"), changed.details)
+
+        hooks.mailed.clear()
+        val port = ports.getValue(id)
+        port.adminList[0] = port.adminList[0].copy(totpEnabled = true)
+        assertEquals(HttpStatusCode.OK, op.post("/orgs/$id/admins/$username/remove-totp").status)
+        assertFalse(port.adminList.single().totpEnabled)
+        assertEquals(Mailed(id, "boss@acme.example", MailTemplateId.TOTP_REMOVED, mapOf("email" to "boss@acme.example")), hooks.mailed.single())
+        assertEquals(HttpStatusCode.NotFound, op.post("/orgs/$id/admins/adm_nobody/remove-totp").status)
+
+        hooks.mailOn = false
+        val shown = HubRestCodec.decode<MasterAdminActionDto>(op.post("/orgs/$id/admins/$username/reset").bodyAsText())
+        assertFalse(assertNotNull(shown.link).mailSent, "with mail off the operator passes the link on")
+
+        op.post("/orgs/$id/suspend", """{"reason":"x"}""")
+        assertEquals(HttpStatusCode.ServiceUnavailable, op.post("/orgs/$id/admins/$username/reset").status)
+    }
+
+    @Test
+    fun theMailPageListsMaskedRowsSendsATestAndRetriesAWaitingRow() = testApplication {
+        console()
+        val op = signIn()
+        val empty = HubRestCodec.decode<MasterMailDto>(op.get("/mail").bodyAsText())
+        assertEquals(Triple(true, "smtp.example", 587), Triple(empty.configured, empty.host, empty.port))
+        assertEquals(emptyList(), empty.rows)
+
+        assertEquals(HttpStatusCode.BadRequest, op.post("/mail/test", """{"email":"nope"}""").status)
+        val sent = op.post("/mail/test", """{"email":"Ops@Example.com"}""")
+        assertEquals(HttpStatusCode.OK, sent.status, sent.bodyAsText())
+        assertEquals("Test email sent to ops@example.com.", HubRestCodec.decode<MasterMessageDto>(sent.bodyAsText()).message)
+        val page = op.get("/mail").bodyAsText()
+        assertFalse(page.contains("ops@example.com"), "addresses are masked: $page")
+        val row = HubRestCodec.decode<MasterMailDto>(page).rows.single()
+        assertEquals(Triple("master_test", "queued", ConsoleEmail.mask("ops@example.com")), Triple(row.template, row.status, row.to))
+        assertEquals("master.mail.test", audit.page(1, 0).single().action)
+
+        now += 1000
+        assertEquals(HttpStatusCode.NoContent, op.post("/mail/${row.id}/retry").status)
+        assertEquals(now, HubRestCodec.decode<MasterMailDto>(op.get("/mail").bodyAsText()).rows.single().nextAttemptAtMs)
+        outbox.markSent(outbox.due(1).single())
+        assertEquals(HttpStatusCode.Conflict, op.post("/mail/${row.id}/retry").status, "a sent mail is not retried")
+        assertEquals(HttpStatusCode.NotFound, op.post("/mail/x/retry").status)
+    }
+
+    @Test
+    fun withoutSmtpTheMailPageSaysSoAndSendsNothing() = testApplication {
+        smtp = null
+        console()
+        val op = signIn()
+        val mail = HubRestCodec.decode<MasterMailDto>(op.get("/mail").bodyAsText())
+        assertEquals(Triple(false, null, null), Triple(mail.configured, mail.host, mail.port))
+        val r = op.post("/mail/test", """{"email":"ops@example.com"}""")
+        assertEquals(HttpStatusCode.Conflict, r.status)
+        assertTrue(r.bodyAsText().contains(MasterStrings.MAIL_OFF))
+        assertEquals(emptyList(), outbox.recent(10))
     }
 
     // ----------------------------------------------------------------------------------------------------------- the page

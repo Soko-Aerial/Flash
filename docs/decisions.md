@@ -9343,6 +9343,8 @@ Plan: MASTER-MULTITENANT-PLAN §10.
    the routes it guarded are either allowed with session + CSRF or return 404 (MASTER-MULTITENANT-PLAN §10.1a).
 3. The master `/console` asks for the email and redirects to the organisation's console. This reveals whether an email has a
    console account, accepted as a trade-off and rate-limited to 10 per minute per IP.
+   **Built in M6-3b (2026-12-09):** `ConsoleEntry` on the front door; the page names no organisation for an unknown address,
+   and a form from another site is refused. The trade-off is in `docs/security.md` "The SIMPLE console and email".
 4. The master console always requires TOTP. Standalone hubs keep `FULL` (today's console).
 
 ### Consequences
@@ -9436,6 +9438,42 @@ A mailbox compromise gives the console password for an account without TOTP. Thi
      the master's reconcile job (M6-3b), which rewrites the index from the tenants' records.
   5. Four sentences the routes needed are added to the §10.5 table: `email_invalid`, `email_link_bad`, `admins_remove_self`,
      `admins_department_needed`.
+
+### Built (M6-3b, 2026-12-09)
+- **The master side of accounts:** `POST /orgs` takes `adminEmail`, reserves it in `master_console_logins` in the same
+  transaction as the organisation's row, and step `ADMIN` makes the first administrator through `TenantAdminPort.createFirstAdmin`
+  (72-hour setup link, `admin_welcome`). `OrgAdmins` gives the master console "Add the first admin", "Send password reset
+  email", "Change email" and "Remove authenticator"; `MasterMail` gives the Mail page (configured host and port, the newest 100
+  rows masked, a test email, "Retry now"). `ConsoleLoginReconciler` rewrites each running organisation's index rows from its
+  hub's administrators at start and every hour. The front door serves `/console` (`ConsoleEntry`). Every tenant runs the SIMPLE
+  profile, and `TenantAdminPort.setupCode` is gone with M3's setup code.
+- **Deviations from the plan text, each deliberate:**
+  1. The first admin's address needs no new column: it is the organisation's row in `master_console_logins`, made at create;
+     step `ADMIN` reads it back, so a Retry needs nothing the operator typed. An organisation from before M6 has no row; its
+     operator adds the first admin from its page (§15 M6 decision 7).
+  2. A link is shown to the operator **whether or not** it was emailed (`mailSent` says which), because mail may land in spam;
+     the plan's "links are shown only when mail is off" (ADR-397 decision 2) is the hub's own flows, not the operator's.
+  3. `/console` redirects to `#/login?email=` (the console is hash-routed), not `/console/login?email=`.
+  4. `POST /email/confirm` reserves the new address again before it commits: the reconcile job drops a waiting reservation
+     (deviation 4 of M6-3a), and another organisation could have taken the address meanwhile.
+  5. A refused master action that names a malformed address answers `400`; every other refusal `409`.
+
+### Built (M6-4, 2026-12-09)
+- **Logos, server side:** `LogoImage` in `:server:admin` (the §10.7 order, a process-wide limit of two decodes), the SIMPLE
+  routes `GET|PUT|DELETE /admin/api/v1/org/logo`, `MasterHooks.setLogo`/`removeLogo`/`logo`/`logoSha256`, master migration v2
+  (`master_org_logos`), the signed `logoSha256` in the organisation list, `GET /api/v1/orgs/{slug}/logo` on the front door,
+  `HubInfo.logoSha256` and `GET /api/v1/hub/logo`. The console card is M6-5.
+- **Deviations from the plan text, each deliberate:**
+  1. `GET /admin/api/v1/org/logo` is added so the console can show the stored logo; the plan named only `PUT` and `DELETE`.
+  2. The 1 MiB limit is applied twice: to the declared request length (plus 16 KiB for the form around it), so a larger upload
+     is refused before any of it is read, and to the file part while it is read. An upload without a declared length gets
+     `411`, because the limit could otherwise be met only after reading.
+  3. `MasterHooks.logoSha256()` reads the hash without the bytes, because `GET /api/v1/hub` is asked often; it is a default
+     method, so a delegating implementation that overrides `logo()` must override it too (documented on the method).
+  4. The master checks that what it stores is a PNG of at most 1 MiB whose SHA-256 is the hash it is given, so a hub bug
+     cannot sign a hash the bytes do not have.
+  5. `/api/v1/hub/logo` answers `Cache-Control: private` (it needs a bearer); the front-door route answers `public`.
+  6. An EXIF orientation is not applied: the decoder ignores metadata on purpose, so a sideways JPEG photo stays sideways.
 
 ## ADR-400 — Split the hub server into Gradle modules after M2; no Rust port now (Stream M, 2026-12-07)
 

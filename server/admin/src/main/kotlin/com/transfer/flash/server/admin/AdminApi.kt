@@ -90,10 +90,9 @@ class AdminApiDeps(
     val masterHooks: MasterHooks = MasterHooks.None,
     /** Join requests (M5, §9.3); null on a hub that cannot enrol yet. Its routes also need [masterHooks] to name an organisation. */
     val orgJoin: OrgJoinRequests? = null,
-) {
     /** SIMPLE accounts and their one-time links (§10.2), linking to this hub's console as a browser opens it. */
-    internal val accounts: ConsoleAccounts by lazy { ConsoleAccounts(admins, ConsoleAccounts.consoleUrl(config), clock) }
-}
+    val accounts: ConsoleAccounts = ConsoleAccounts(admins, ConsoleAccounts.consoleUrl(config), clock),
+)
 
 internal const val ERR_STEP_UP = "ERR_STEP_UP"
 internal const val ERR_CSRF = CsrfGuard.ERR_CODE
@@ -122,6 +121,7 @@ fun Route.adminApiRoutes(d: AdminApiDeps) {
         delegationRoutes(d)
         settingsRoutes(d)
         orgListingRoutes(d)
+        orgLogoRoutes(d)
         orgJoinAdminRoutes(d)
         stepUpRoutes(d)
         metricsRoutes(d)
