@@ -1,5 +1,18 @@
 # Current Handoff
 
+> **2026-12-09 (latest) — Phase M5 built and deployed to the test master: join requests.**
+> - Commits `6b2b8e5e`, `471fe381`, `ddfea65e` and the M5-5 docs commit on `feature/master-server`.
+> - On a hub a master runs: `POST /api/v1/org-join-requests` (signed by the device key, only while the organisation is
+>   listed), `GET`/`DELETE /{id}` with `X-Flash-Poll-Token`. The console API lists, accepts (into a department) and
+>   rejects. Accepting mints a one-use invite bound to the requesting key.
+> - Tenant schema: `identity` v2 (`hub_invites.bound_spki_sha256`) and `orgjoin` v1 (`org_join_requests`).
+> - `myserver` `~/flash-master` runs `ddfea65e`; both tenant databases migrated. `smoke.py` 0 failures, with a live
+>   create/poll/withdraw. Backups: `deployments/{flash_master,flash_org_1,flash_org_2}-before-m5-20261209T044242Z.dump`
+>   and `app.prev`. Rollback: `rm -rf app && mv app.prev app`, then recreate `master`.
+> - Both test organisations are unlisted again. One `cancelled` smoke request stays in `flash_org_2` (purged at 30 days).
+> - Owed: OJR-01/08 PARTIAL, OJR-02..07 (need a tenant administrator, MTEN-06), OJR-09 (M7), MDIR-05, MTEN-06/08/16.
+> - Next: M6, the simple console, mail and logos (plan §10). The join requests page is part of it (§10.4).
+
 > **2026-12-09 (latest) — Phase M4 built and deployed to the test master: the signed organisation list.**
 > - Commits `5add48cd`, `d2b96224`, `f95abf3d` and the M4-4 docs commit on `feature/master-server`.
 > - The front door answers `GET /api/v1/orgs` and `/api/v1/orgs/{slug}`. Each entry is signed by `master-listing.pk8`. An

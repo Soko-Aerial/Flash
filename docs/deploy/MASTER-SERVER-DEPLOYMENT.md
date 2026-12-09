@@ -110,6 +110,27 @@ REVOKE CONNECT, TEMPORARY ON DATABASE flash_master FROM PUBLIC;
 - Rollback for this step: `rm -rf app && mv app.prev app`, recreate `master`. The dump is only needed if a later step
   changes the master schema.
 
+## Test deployment record (M5, 2026-12-09)
+
+- Build `ddfea65e` (join requests). **The tenant schema changes:** `identity` goes to v2 (`hub_invites.bound_spki_sha256`)
+  and a new component `orgjoin` v1 creates `org_join_requests`. The master schema does not change.
+- Before: `deployments/preflight-m5-20261209T044242Z.txt`. One `pg_dump -Fc` each of `flash_master`, `flash_org_1` and
+  `flash_org_2` in `deployments/<db>-before-m5-20261209T044242Z.dump` (mode 600; `pg_restore -l` lists 8, 41 and 41 tables
+  of data). The previous build is in `app.prev`. Tarball SHA-256 `708f7402…8fba`, the same on the PC and on the server.
+- Upgrade as above, `master` only. Healthy within a minute, both organisations `running`, and both tenant databases read
+  `identity|2` and `orgjoin|1` with the new column present. After: `deployments/postflight-m5-20261209T044242Z.txt`; every
+  other stack unchanged and the test hub's `/health` `ok`.
+- `smoke.py operator alpha-test beta-test` (with the M5 checks): 0 failures. On `beta-test` through the tunnel an unknown
+  request answers 404 (not 401), an `Authorization` header 400, a deeper path 401, and a create 404 while unlisted.
+- **Listed, checked live:** as in M4, `beta-test`'s own switch was set with `UPDATE master_orgs SET listed_by_org = 1` for
+  this one run (no tenant administrator yet, MTEN-06). `smoke.py` then created a signed request, polled it `pending`,
+  withdrew it and read it `cancelled`; the column was set back to 0 at once. One `cancelled` row stays in `flash_org_2`
+  and is purged by the 30-day retention.
+- A first attempt of that run failed only at the console sign-in: the authenticator code had been used by the previous
+  run in the same 30-second step, and codes are single use. Rerun in the next step: 0 failures.
+- Rollback for this step: `rm -rf app && mv app.prev app`, recreate `master`. The older build ignores the new table and
+  column, so the dumps are only needed to undo data, not to run the older build.
+
 ## Upgrading the master
 
 ```text

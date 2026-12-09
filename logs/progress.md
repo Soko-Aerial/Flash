@@ -1,5 +1,43 @@
 # Progress Log
 
+## 2026-12-09 — Phase M5: join requests, built and on the test server
+
+### Worked on
+MASTER-MULTITENANT-PLAN §9 (M5), steps M5-1..M5-5, after the M5 explain-back.
+
+### Changed
+- `core/hub-protocol`: the join request DTOs and `HubAuth.orgJoinProofBytes` (`flash-org-join-v1`), signer and verifier.
+- `foundation`: `OneLineText` (shared by the description and the reject reason); three limits in `HubRateLimits`.
+- `identity`:
+  - `OrgJoinSchema` (`orgjoin` v1) and `OrgJoinRequests` (create, poll, cancel, accept, reject, list, sweep);
+  - `identity` v2: `hub_invites.bound_spki_sha256`; `enroll` refuses another key with "This invite belongs to another
+    device." before anything is consumed, and marks the request `enrolled`;
+  - `HubApiGate.publicItemPrefixes` (one segment only) and the public routes `POST/GET/DELETE /api/v1/org-join-requests`,
+    registered only on a hub a master runs.
+- `admin`: `GET /admin/api/v1/org-join-requests`, `POST .../{id}/accept|reject`, organisation scope only.
+- `:server`: `HubServices` wiring and the minute's sweep; `SqliteImport` does not demand Postgres-era columns.
+- `smoke.py`: live join checks. Docs: protocol "Organisation join requests v1", security threat table,
+  `docs/master-routes.txt` `# [tenant]`, OJR-01..08, M5 report, deployment record.
+
+### Why
+D-6/D-8: a person who finds an organisation in the list can ask to join it without an invite, and an administrator decides.
+
+### Verification
+- M5-2: `OrgJoinRequestsTest` 21, half A 826/0, half B green after the import fix.
+- M5-3/4: `OrgJoinRoutesTest` 11, `AdminApiTest` +4, tenant route table; modules 721/0, `:server` 120/0 and 202/0. The
+  first half A run hit ERROR-959's relay flake once; the class passed alone and the reruns were green (recorded there).
+- Five mutations caught (listed in the M5 report).
+- Test server (`myserver`, build `ddfea65e`): both tenant databases migrated (`identity` 2, `orgjoin` 1); `smoke.py` 0
+  failures, including a live create, poll and withdraw on `beta-test` with its own switch set in the database for that run
+  and put back. Backups: `deployments/<db>-before-m5-20261209T044242Z.dump` for all three databases, and `app.prev`.
+
+### Remaining
+OJR-01/08 PARTIAL, OJR-02..07 host-only (need a tenant administrator, MTEN-06), OJR-09 (app, M7). MDIR-05 and
+MTEN-06/08/16 still owed.
+
+### Next AI
+M6 (simple console, mail and logos, plan §10). Explain-back first.
+
 ## 2026-12-09 — Phase M4: the signed organisation list, built and on the test server
 
 ### Worked on

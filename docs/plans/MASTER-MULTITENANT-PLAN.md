@@ -2209,5 +2209,45 @@ is the server side only; the app is M7.
 M5-3 public routes, gate prefix, limits, tenant route table; M5-4 admin routes, ConsoleScope rows, department-head 403;
 M5-5 docs (protocol "Organisation join requests v1", security, OJR-01..08), M5 report, redeploy on the test server.
 
+### M5 report (2026-12-09, branch `feature/master-server`, `6b2b8e5e`..M5-5)
+
+**Result.** A device that found an organisation in the list can ask to join it without an invite. The request is signed
+with the device key (`flash-org-join-v1`), polled and withdrawn with a poll token that is never a bearer, and decided in
+the tenant console by an organisation administrator. Accepting mints a one-use invite bound to the requesting key, so a
+leaked token cannot enrol anyone else. Pending requests expire after 14 days, accepted ones after 7 (their invite is
+revoked), and finished ones are purged after 30. The routes exist only on a hub a master runs. Deployed to the test
+server (build `ddfea65e`), where a signed request was created, polled and withdrawn through the tunnel.
+
+| Step | Commit | What | Tests |
+|---|---|---|---|
+| M5-1 | `6b2b8e5e` | wire DTOs, `HubAuth.orgJoinProofBytes`, signer and verifier | golden vector; note dropped from the proof caught |
+| M5-2 | `471fe381` | `OrgJoinSchema`, `OrgJoinRequests`, bound invites (`identity` v2), housekeeping sweep, `OneLineText` | `OrgJoinRequestsTest` 21; half A 826/0, half B 197/0 + import fix |
+| M5-3 + M5-4 | `ddfea65e` | public routes, gate rule, three limits, daily address hash; console routes and scope; `# [tenant]` route section; smoke checks | `OrgJoinRoutesTest` 11, `AdminApiTest` +4; modules 721/0, `:server` 120/0 + 202/0 |
+| M5-5 | (this commit) | docs, OJR rows, test-server redeploy | `smoke.py` 0 failures; live create/poll/withdraw |
+
+M5-3 and M5-4 are one commit: they were verified as one tree, and the protocol and security text describes both.
+
+**Mutations** (each run, caught, restored):
+- M5-1: the note dropped from the signed bytes.
+- M5-2: the bound-key check in `enroll` disabled; the poll ignoring its token.
+- M5-3: the gate letting `<prefix>/<id>/<anything>` through; `GET` ignoring an `Authorization` header.
+
+**Deviations from the explain-back.**
+1. `org_join_requests` has one more column than §9.1, `proof_created_at_ms`. The replay check compares a new body with the
+   stored one's signing time, so the same signed body cannot be sent twice to reset the token.
+2. The one-line cleaning in `OrgDescription` moved to `foundation/text/OneLineText` and is shared with the reject reason,
+   rather than copied.
+3. `SqliteImport` learned `POSTGRES_ERA_COLUMNS`: a column that only Postgres-era schemas have (`bound_spki_sha256`) is
+   not demanded from a 2.3 SQLite file. A 2.3 invite imports unbound, which is what it was.
+4. The three applicant routes are not in `docs/protocol-routes.txt` (a standalone hub does not have them); they are a new
+   `# [tenant]` section of `docs/master-routes.txt`, checked by `RouteTableContractTest`. For that,
+   `MasterRouteList` moved to `:server:master`'s test fixtures.
+5. The console list returns the full device id; the console view truncates it for display.
+6. ERROR-959's relay flake hit the half A gate once (`shutdownKicksEverySession…`); per its procedure the class passed
+   alone and both halves passed on the same tree. Recorded under ERROR-959.
+
+**Owed:** OJR-01 and OJR-08 are PARTIAL (live through the tunnel; the rest needs a tenant administrator, MTEN-06, and the
+app, M7). OJR-02..07 are host-tested only. OJR-09 needs the app (M7).
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.
