@@ -1,5 +1,12 @@
 # Current Handoff
 
+> **2026-12-09 (latest) — Phase M3 built on `feature/master-server`: the master service (ADR-401). Host-verified, not on the test server.**
+> - `server serve-master` runs many organisations, each a full hub on fixed loopback ports, behind one front door at `/o/<slug>`. The master console is on loopback only.
+> - Exit test `MasterTwoOrganisationsE2eTest`: two organisations stay apart; one is suspended while the other keeps working.
+> - Gate: halves A 775 + B 867 tests, one failure (ERROR-958, a test race, now fixed and RESOLVED). Node 17 + 102.
+> - Report: MASTER-MULTITENANT-PLAN "M3 report". Open owner decisions: ADR-401.
+> - Next: M3-7, the test-server deployment beside the test hub (`docs/deploy/MASTER-SERVER-DEPLOYMENT.md`, backup first). Then M4.
+
 > **2026-12-08 (latest) — Phase M2b built on `feature/master-server`: the hub server is split into Gradle modules (ADR-400). Host-verified, not yet on the test server.**
 > - The library modules are `server/{foundation,identity,directory,calls,messaging,announcements,files,admin}`. `:server` is still the runtime in `server/`, and the deploy paths and image are unchanged. `ServerModuleGraphTest` enforces plan §6b.2.
 > - Gate: `:server:test` 835/0 (820 + 15 new), console Node 102/0 (now `server/admin/admin-ui-tests/`), `installDist` builds and runs locally. Report: MASTER-MULTITENANT-PLAN "M2b report".

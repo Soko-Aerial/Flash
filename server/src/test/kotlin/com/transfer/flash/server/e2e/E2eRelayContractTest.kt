@@ -176,8 +176,12 @@ class E2eRelayContractTest {
         val hub = newHub()
         val a = newDevice(hub, "dev-a").enrolAndConnect()
         val frames = java.util.concurrent.CopyOnWriteArrayList<RelayFrame>()
+        // UNDISPATCHED: the collector is subscribed before `launch` returns. `incomingFrames` replays nothing, so a pong that
+        // arrived before a dispatched collector had started was dropped and the wait timed out under load (ERROR-958).
         val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).let { scope ->
-            scope.launch { a.client.relay.transport.incomingFrames.collect { frames += it } }
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                a.client.relay.transport.incomingFrames.collect { frames += it }
+            }
         }
         try {
             assertTrue(a.client.relay.transport.sendFrame(RelayFrame.Ping(ts = 42L)))

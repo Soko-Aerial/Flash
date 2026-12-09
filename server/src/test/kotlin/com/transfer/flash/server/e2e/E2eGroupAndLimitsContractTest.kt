@@ -15,6 +15,7 @@ import com.transfer.flash.server.directory.DirectoryActor
 import com.transfer.flash.server.directory.GroupVisibility
 import com.transfer.flash.server.directory.JoinMode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -140,7 +141,8 @@ class E2eGroupAndLimitsContractTest {
         val frames = CopyOnWriteArrayList<RelayFrame>()
         val states = CopyOnWriteArrayList<RelaySessionState>()
         val scope = CoroutineScope(Dispatchers.IO).also { scopes += it }
-        scope.launch { a.client.relay.transport.incomingFrames.collect { frames += it } }
+        // Subscribed before `launch` returns: `incomingFrames` replays nothing (ERROR-958).
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { a.client.relay.transport.incomingFrames.collect { frames += it } }
         scope.launch { a.client.relay.state.collect { states += it } }
         kotlinx.coroutines.delay(100)
         states.clear()
@@ -177,7 +179,8 @@ class E2eGroupAndLimitsContractTest {
         val b = newDevice(hub, "dev-b").enrolAndConnect()
         val frames = CopyOnWriteArrayList<RelayFrame>()
         val scope = CoroutineScope(Dispatchers.IO).also { scopes += it }
-        scope.launch { a.client.relay.transport.incomingFrames.collect { frames += it } }
+        // Subscribed before `launch` returns: `incomingFrames` replays nothing (ERROR-958).
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { a.client.relay.transport.incomingFrames.collect { frames += it } }
         kotlinx.coroutines.delay(100)
 
         repeat(400) { a.client.relay.transport.sendFrame(RelayFrame.Ping(ts = it.toLong())) }

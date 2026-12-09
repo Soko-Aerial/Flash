@@ -933,6 +933,8 @@ This section must be updated by the AI as implementation progresses.
 
 **2026-12-07 — Stream M Phase M1 built on `feature/master-server`: the hub server runs on PostgreSQL (ADR-394), host-verified, and running on the test hub since 2026-12-07.** `:server:test`: 800 tests, 0 failures, 0 skipped (6 min 56 s). The one-time move of `myserver` imported 141,966 rows in 9 s. The backup is in `~/flash-hub/deployments/pre-m1-20261207T203325Z`; see `logs/handoff.md`. No device has reconnected yet. Report: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5.9; owed: `PGSQL-01..04`.
 
+**2026-12-09 — Master service M3 built on `feature/master-server` (ADR-401), host-verified, not deployed.** `serve-master` runs many organisations as hubs behind `/o/<slug>`, with a loopback master console. The report is in `docs/plans/MASTER-MULTITENANT-PLAN.md` "M3 report". Next: M3-7 test-server deploy (`docs/deploy/MASTER-SERVER-DEPLOYMENT.md`), then M4.
+
 **2026-12-07 — Master roadmap planned (docs only, nothing built).** Start at `docs/plans/FLASH-MASTER-ROADMAP.md`. It orders three streams:
 - E: encode once on Android, `ENCODE-ONCE-PLAN.md`.
 - M: a Postgres master server with an organisation list, join requests and a simple tenant console, `MASTER-MULTITENANT-PLAN.md`.

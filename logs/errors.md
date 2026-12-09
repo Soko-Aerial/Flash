@@ -16545,9 +16545,29 @@ under exactly the load that broke it first, so no timeout was enlarged and no su
 still an asynchronous race and can fail again. A repeat needs client/server frame and session timestamps around the
 `FLASH_PING`/`FLASH_PONG` exchange before any code or test change.
 
+### Recheck 2026-12-09 — repeated on `feature/master-server`; root cause found in the test and fixed
+The M3-6 suite (half A, 775 tests, two workers, machine shared with the other half's compile) failed the same case at the
+same line with the same message. Reading the test this time, the race is in the test itself, not in the relay:
+`transport.incomingFrames` is a `MutableSharedFlow` with **no replay** (`KtorRelayTransport`), so a frame emitted while
+nobody is subscribed is dropped. The test subscribed from `CoroutineScope(Dispatchers.IO).launch { incomingFrames.collect }`
+and sent the ping on the next line. Nothing made the collector start before the hub's pong came back; on an idle machine
+it always did, under a gate it sometimes did not.
+
+**Reproduction (deterministic):** a `delay(300)` before `collect` in that launch made the isolated test fail every time with
+`FLASH_PING -> FLASH_PONG` at line 184 (1 test, 1 failure), the exact gate message.
+
+**Fix (test only, no assertion or timeout changed):** the collector starts with `CoroutineStart.UNDISPATCHED`, so it runs on
+the calling thread up to its first suspension, which is inside `collect` after the subscription is registered: the ping
+cannot be sent before someone listens. The two `E2eGroupAndLimitsContractTest` cases that subscribe to `incomingFrames`
+after connecting (they relied on a `delay(100)`) got the same start. The harness's own collectors were already safe: they
+start in `begin()`, before enrolment. Verified: both classes 13/13. The ordering is now guaranteed by construction, so the
+delay mutation cannot be re-applied to the fixed form (a `delay` before `collect` would itself be the bug).
+
 ### Related files / status
-`E2eRelayContractTest.kt`, `logs/wave4-k-gate1-2026-11-01.log`, `logs/wave4-k-gate1-rerun-2026-11-02.log`.
-**OPEN — isolated rerun PASS and full-gate rerun PASS; root cause unknown, intermittent, timeout unchanged.**
+`E2eRelayContractTest.kt`, `E2eGroupAndLimitsContractTest.kt`, `KtorRelayTransport.kt` (unchanged),
+`logs/wave4-k-gate1-2026-11-01.log`, `logs/wave4-k-gate1-rerun-2026-11-02.log`.
+**RESOLVED 2026-12-09 — test-side subscription race, reproduced and fixed on `feature/master-server`. A repeat of this
+message would mean a different cause: reopen with client and server frame timestamps.**
 
 ## ERROR-959 — A cut-off relay session's `ERR_EXPIRED` frame was never seen by the client
 

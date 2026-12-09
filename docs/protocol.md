@@ -1715,6 +1715,36 @@ What a phone or desktop does with the relay wire above. Unit-tested, not device-
   - The server side (console under `/o/<slug>/console`, cookies and redirects) is in `docs/deploy/HUB-SERVER-DEPLOYMENT.md`
     (`FLASH_PUBLIC_BASE_PATH`, `FLASH_CONSOLE_BASE_PATH`) and `docs/security.md` "One browser origin for every tenant console".
 
+## The master front door and the master console (M3, ADR-401, 2026-12-08)
+
+A master (MASTER-MULTITENANT-PLAN §7) runs many organisations' hubs in one process. Devices see nothing new on the wire: an
+organisation is an ordinary hub under a base path (see "A hub under a base path" above), so its devices use the hub REST
+contract and relay wire v2 unchanged. Built in M3 and host-tested; not deployed.
+
+- **Front door** (the master's public listener; a TLS terminator sits in front of it):
+  - `GET /health` answers `{"status":"ok"}` for the master itself. The invite and App Link routes stay at the root (§6.2).
+  - `/o/<slug>/...` (slug `^[a-z0-9-]{3,32}$`) is forwarded to that organisation's hub with the prefix stripped:
+    `/o/<slug>/console/...` to the hub's console at `/admin/...`, the relay WebSocket `/o/<slug>/flash-relay` joined to the
+    hub's frame by frame, everything else to the hub's public port. The front door sets `X-Forwarded-For`, `-Proto`,
+    `-Host` and `-Prefix` itself and drops any the client sent.
+  - Under a prefix, `/admin...`, `/metrics` and `/health/detail` answer `404`, as does any path outside these.
+  - An unknown or not yet active organisation answers `404`; a suspended one `403 ERR_FORBIDDEN` "This organisation is
+    suspended."; one whose hub is not running `503 ERR_UNAVAILABLE` "This organisation is temporarily unavailable."
+    `ERR_UNAVAILABLE` is new in `HubErrorCodes` with M3; older clients show it as a generic server error.
+- **Master console** (its own loopback listener, never through the front door). Routes: `docs/master-routes.txt`, kept equal
+  to the code by `MasterConsoleWebTest`. Under `/master/api/v1`, JSON through `HubRestCodec`:
+  - `POST /session` `{username, password, code}` → `{username, csrf, expiresAtMs}` and the `__Host-flash_master` cookie; `GET /session`
+    gives a new CSRF token (a reloaded page needs one, the stored token is a hash); `DELETE /session` signs out.
+  - `GET /orgs` lists organisations with status, device count and listing state. `POST /orgs` `{displayName, slug, maxDevices}`
+    answers `201 {org, setup: {address, code}}` (the code is shown once), `400 {code, field, message}` for a refused field,
+    or `409 {code, org, step, message}` naming the step at which setting up stopped. `GET /orgs/{id}` is the detail with the delegation, administrators and the
+    setup code while no administrator exists.
+  - `POST /orgs/{id}/retry|discard` (only while setting up), `suspend` `{reason}`, `resume`, `restart`; `PUT /orgs/{id}/listing`
+    `{allowed}` and `/max-devices` `{maxDevices}`; `POST /orgs/{id}/admins/{username}/unlock` (`503` when the hub is not
+    running).
+  - `GET /audit?limit&offset` (50 by default, at most 200), with the hash chain's state.
+  - Every write needs the session cookie, `X-CSRF-Token` and a same-origin request; a refused one answers `403 ERR_CSRF`.
+
 ## Hub group rosters on the LAN (Plan B Phase B4, ADR-135 section 10)
 
 **Signed roster statement** (`GroupRosterStatement`, domain tag `flash-hub-roster-v1`): fields `groupId`, `groupName`, `departmentId`,

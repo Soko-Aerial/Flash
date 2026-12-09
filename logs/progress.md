@@ -1,5 +1,42 @@
 # Progress Log
 
+## 2026-12-09 — Phase M3: the master service (ADR-401), host-verified, not on the test server yet
+
+### Worked on
+MASTER-MULTITENANT-PLAN §7 as commits M3-1..M3-6 on `feature/master-server` (`181b197a`, `e4e8b013`, `7a4c6b58`,
+`48a528b9`, `67f38be3`, M3-6), after the explain-back `ef586ff9`.
+
+### Changed
+- `:server:master` (new): `master.kek`, the master schema, organisation store, audit chain, master sign-in with TOTP,
+  `master-init`, `master-admin-add [--reset-totp]`, the provisioner, tenant databases and delegation renewal.
+- Also in `:server:master`: the runtime manager, the front door `/o/<slug>` (HTTP and WebSocket proxy, 403 when suspended,
+  503 when the hub is down), the master console (API + UI on loopback) and `serve-master`.
+- The runtime injects `HubTenantRuntimeFactory`, so the master knows nothing of `HubServices`.
+- `CsrfGuard`, the console security headers and `routeTable()` moved to `foundation`. The master's test role moved to
+  `:server:master` test fixtures.
+- New in M3-6:
+  - `docs/master-routes.txt` (checked by `MasterConsoleWebTest`);
+  - the exit test `MasterTwoOrganisationsE2eTest` (two real organisations through the front door);
+  - ADR-401, protocol and security sections, and MTEN-16/17.
+- ERROR-958 (relay ping/pong flake) was a test-side subscription race. It is reproduced, fixed in the test and RESOLVED.
+
+### Why
+Owner's roadmap D-1..D-18: one master runs many organisations. M3 is the service; M4..M7 add the list, join requests,
+the simple console and the app.
+
+### Verification
+- Halves A + B: 775 + 867 = 1 642 tests. The only failure was ERROR-958, fixed and rerun 13/13.
+- Master console Node tests 17/0; hub console Node tests 102/0.
+- Mutations are listed in the plan's "M3 report".
+
+### Remaining
+- M3-7: deploy next to the test hub (`tools/master-test-server/`, `docs/deploy/MASTER-SERVER-DEPLOYMENT.md`), back up
+  first.
+- Then MTEN-04..09, 16 and 17.
+
+### Next AI
+Read the plan's "M3 report" and ADR-401, then M3-7, then M4 (its explain-back is next).
+
 ## 2026-12-08 — Phase M2b: the hub server split into Gradle modules (ADR-400), host-verified
 
 ### Worked on

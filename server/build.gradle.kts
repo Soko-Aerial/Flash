@@ -91,6 +91,7 @@ dependencies {
     // 5. Test suite
     testImplementation(testFixtures(project(":server:foundation")))
     testImplementation(testFixtures(project(":server:messaging")))
+    testImplementation(testFixtures(project(":server:master")))
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.server.test.host)

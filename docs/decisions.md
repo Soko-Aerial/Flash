@@ -9446,3 +9446,44 @@ mutation-checked. The list of every `internal` → `public` change, the deviatio
 M8's 50-tenant load test shows the JVM does not fit the chosen server, or the relay needs more connections per GB than the JVM can
 hold. Then port the **relay** first, as a separate process speaking the same wire protocol and checked against the golden vectors.
 
+## ADR-401 — The master service: tenants through an injected runtime factory, one front door, a loopback console (Stream M, M3, 2026-12-08)
+
+### Status
+PROPOSED. Built and host-tested on `feature/master-server` (M3-1..M3-6); not deployed. Becomes ACCEPTED when the master runs on
+the test server (M3-7, D-16) and MTEN-04..09, MTEN-16, MTEN-17 pass. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §7 and §15 ("M3 explain-back",
+"M3 report").
+
+### Context
+M3 builds the master: one JVM that holds many organisations, each a full hub with its own database, role, root key, hub key and
+delegation, published as `/o/<slug>`. The explain-back fixed five scope decisions before any code. Building it raised six more
+that the owner has not answered; they are recorded here so a reviewer can overturn them in one place.
+
+### Decision
+1. **Dependency inversion, not a `:server:hub` module.** `:server:master` declares `TenantRuntimeFactory`/`TenantRuntime`; the
+   runtime implements it over `HubServices.build` (`HubTenantRuntimeFactory`) and passes it to `serve-master`. The master
+   depends on `foundation` and `identity` only (`ServerModuleGraphTest`).
+2. **First administrator through the hub's own setup code** (M6 replaces it with the emailed link). The tenant never prints
+   it; the master console shows the setup address and code while the organisation has no administrator.
+3. **Suspended organisations are still renewed.** A delegation expiring during a suspension would force new keys on Resume;
+   renewal signs nothing a suspended hub can use while it is stopped.
+4. **The front door looks the organisation up by slug in the master database on every request.** No cache, so a suspend or a
+   Discard takes effect on the next request. M8 measures the cost under 50 organisations and adds a cache only if needed.
+5. **No direct TLS on the master in M3.** The public listener and the console bind loopback only (a non-loopback bind is
+   refused at start); TLS is terminated in front (the test server's tunnel). Direct TLS is added when a deployment needs it.
+6. **`ERR_UNAVAILABLE` (503) is a new `HubErrorCodes` value** for an organisation whose hub is not running, so a client can
+   tell "try again later" from "suspended" (403).
+7. **The master console reuses the hub console's assets** (`dom.js`, `api.js`, the router, widgets and the CSS) through a
+   `StaticAssets("admin-ui")` the runtime passes in, served under `/master/ui/shared/` from a fixed list. `master` may not
+   depend on `admin`, and copying the helpers would duplicate them. `CsrfGuard` and the console's security headers moved
+   to `foundation` so both consoles use one copy.
+8. **The console cookie is `__Host-flash_master`** (`Secure`, `Path=/`). The console is reached over an SSH tunnel at
+   `http://127.0.0.1:<port>`, which browsers treat as a secure context; MTEN-16 checks a real browser keeps the cookie.
+
+### Alternatives considered
+- Move `HubServices` into a `:server:hub` library: about 300 runtime tests and four `internal` helpers would move or widen.
+- Copy the console helpers into the master: two copies to keep in step, banned by the quality contract.
+- Stop renewing suspended organisations: Resume would need a new delegation and, near expiry, a new root ceremony.
+- Cache the slug lookup now: an unmeasured optimisation that delays suspend.
+
+### Revisit when
+M8 measures the front door (decision 4) or a deployment needs TLS on the master itself (decision 5); M6 replaces decision 2.

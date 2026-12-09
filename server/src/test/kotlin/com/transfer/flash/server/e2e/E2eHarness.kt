@@ -200,11 +200,15 @@ class E2eHub(
     }
 }
 
-/** One client install: its own key, trust store, HTTP client and the real [EnterpriseHub]. */
+/**
+ * One client install: its own key, trust store, HTTP client and the real [EnterpriseHub]. [home] is the [E2eHub] it
+ * enrols with; null for a device that enrols through an invite of a hub the test does not own ([enrolWith]), such as a
+ * tenant hub behind the master's front door.
+ */
 class E2eDevice(
     val id: String,
-    val hub: E2eHub,
-    val clock: E2eClock = hub.clock,
+    private val home: E2eHub?,
+    val clock: E2eClock = home?.clock ?: E2eClock(),
     allowCleartext: Boolean = true,
     tickMs: Long = 250L,
     maintenanceEveryMs: Long = 0L,
@@ -277,10 +281,17 @@ class E2eDevice(
         return this
     }
 
+    /** The hub this device enrols with. */
+    val hub: E2eHub get() = checkNotNull(home) { "$id enrols through an invite, not with an E2eHub" }
+
     /** Starts, redeems a fresh invite of [department] and waits until the relay handshake is through. */
-    suspend fun enrolAndConnect(department: String? = "eng", autoJoinGroups: Set<String> = emptySet()): E2eDevice {
+    suspend fun enrolAndConnect(department: String? = "eng", autoJoinGroups: Set<String> = emptySet()): E2eDevice =
+        enrolWith(hub.invite(department = department, autoJoinGroups = autoJoinGroups))
+
+    /** Starts, redeems [invite] and waits until the relay handshake is through. */
+    suspend fun enrolWith(invite: EnrollmentInvite): E2eDevice {
         begin()
-        val outcome = client.enroll(hub.invite(department = department, autoJoinGroups = autoJoinGroups))
+        val outcome = client.enroll(invite)
         check(outcome is com.transfer.flash.core.enterprise.EnrollmentOutcome.Enrolled) { "enrol failed: $outcome" }
         awaitConnected()
         return this

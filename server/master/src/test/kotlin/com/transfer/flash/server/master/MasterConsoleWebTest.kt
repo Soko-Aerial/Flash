@@ -2,6 +2,7 @@ package com.transfer.flash.server.master
 
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.server.http.StaticAssets
+import com.transfer.flash.server.http.routeTable
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.security.Totp
 import com.transfer.flash.server.tenancy.AdminSummary
@@ -20,8 +21,10 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.server.application.Application
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.AfterTest
@@ -78,8 +81,17 @@ class MasterConsoleWebTest {
         root.toFile().deleteRecursively()
     }
 
+    private var app: Application? = null
+
     private fun ApplicationTestBuilder.console() = application {
+        app = this
         MasterConsoleWeb(auth, store, audit, provisioner, operations, runtimes, delegations, PUBLIC, StaticAssets("master-shared-fixture")).install(this)
+    }
+
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (dir != null && !File(dir, "settings.gradle.kts").exists()) dir = dir.parentFile
+        return requireNotNull(dir) { "repository root not found" }
     }
 
     private fun code(): String {
@@ -342,6 +354,24 @@ class MasterConsoleWebTest {
         assertEquals(HttpStatusCode.NoContent, op.post("/orgs/${beta.orgId}/discard").status)
         assertEquals(HttpStatusCode.NotFound, op.get("/orgs/${beta.orgId}").status)
         assertFalse(databases.exists("flash_org_${beta.orgId}"))
+    }
+
+    @Test
+    fun theCheckedInRouteListEqualsTheRoutesTheConsoleAnswers() = testApplication {
+        console()
+        startApplication()
+        val actual = assertNotNull(app).routeTable()
+        assertTrue(actual.isNotEmpty(), "the routing tree could not be read")
+        val actualText = actual.joinToString("\n", postfix = "\n")
+        File(System.getProperty("user.dir"), "build/master-route-table.txt").also { it.parentFile.mkdirs() }.writeText(actualText)
+        val file = File(repoRoot(), "docs/master-routes.txt")
+        val expected = if (file.exists()) file.readText().replace("\r\n", "\n") else ""
+        assertEquals(
+            expected.lines().filter { it.isNotBlank() && !it.startsWith("#") },
+            actual,
+            "docs/master-routes.txt is out of date. Copy server/master/build/master-route-table.txt over it (keep the header comment) " +
+                "and document the route in docs/protocol.md.\nCurrent table:\n$actualText",
+        )
     }
 
     @Test

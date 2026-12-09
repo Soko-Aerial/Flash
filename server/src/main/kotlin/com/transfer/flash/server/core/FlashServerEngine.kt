@@ -18,6 +18,7 @@ import com.transfer.flash.server.calls.callConfigRoutes
 import com.transfer.flash.server.config.TlsMaterial
 import com.transfer.flash.server.config.TlsSupport
 import com.transfer.flash.server.http.installRequestPathGuard
+import com.transfer.flash.server.http.routeTable
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.routing.Route
 import com.transfer.flash.server.auth.BearerTokenStore
@@ -491,21 +492,7 @@ public class FlashServerEngine(
      * Every route the running server answers, as `METHOD /path` lines, sorted. Used by the contract test that keeps `docs/protocol-routes.txt`
      * (the checked-in list of the REST surface) in step with the code. Only valid after [start]: routes are installed when the engine starts.
      */
-    internal fun routeTable(): List<String> {
-        val root = engine.application.pluginOrNull(io.ktor.server.routing.RoutingRoot) ?: return emptyList()
-        val out = sortedSetOf<String>()
-        fun walk(route: io.ktor.server.routing.RoutingNode, path: String) {
-            val selector = route.selector
-            val here = when (selector) {
-                is io.ktor.server.routing.HttpMethodRouteSelector -> path
-                else -> path + selector.toString().let { if (it.isEmpty() || it == "/" || it == "<slash>" || it == "/<slash>" || it.startsWith("(")) "" else if (it.startsWith("/")) it else "/$it" }
-            }
-            if (selector is io.ktor.server.routing.HttpMethodRouteSelector) out += "${selector.method.value} ${path.ifEmpty { "/" }}"
-            route.children.forEach { walk(it, here) }
-        }
-        walk(root, "")
-        return out.toList()
-    }
+    internal fun routeTable(): List<String> = engine.application.routeTable()
 
     /**
      * Starts the embedded Netty server engine.

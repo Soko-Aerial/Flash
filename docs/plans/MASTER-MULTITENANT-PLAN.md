@@ -2006,5 +2006,53 @@ SQL it builds.
 - **M3-6** the two-organisation exit test, docs, routes, security notes, backlog, ADR.
 - **M3-7** deploy the master on the test server next to the existing test hub (D-16), without touching the hub's stack.
 
+### M3 report (2026-12-09, branch `feature/master-server`, `181b197a`..M3-6)
+
+**Result.** The master is built and host-tested: one JVM creates organisations, gives each its own PostgreSQL database and
+role, root key (sealed under `master.kek`), hub key and delegation, runs each as a full hub on two loopback ports, and publishes
+them through one front door as `/o/<slug>`. The exit test (`MasterTwoOrganisationsE2eTest`) runs two organisations with real
+hubs: each first administrator uses the master's setup code, signs in and creates invites through `/o/<slug>/console`; devices
+enrol and relay through `/o/<slug>`; neither organisation finds the other's people or reaches its devices, even with a shared
+device id; one is suspended (403 with the plan's sentence, its devices drop) while the other keeps relaying, and after Resume
+its devices reconnect by themselves. Nothing is deployed yet (M3-7, D-16). ADR-401 records the decisions.
+
+| Step | Commit | What | Tests |
+|---|---|---|---|
+| M3-1 | `181b197a` | foundation/identity prerequisites: `Totp`, `PasswordHash`, `AuditChain`, `DelegationIssuer`, `MasterHooks`, `TenantAdminPort`, config fields, per-hub miss limiter | halves A+B green |
+| M3-2 | `e4e8b013` | `:server:master`: `MasterKek`, schema v1, store, audit, sign-in, `master-init`, `master-admin-add [--reset-totp]` | + 41 master, + 3 runtime |
+| M3-3 | `7a4c6b58` | provisioner (9 crash-safe steps, Retry, Discard), tenant databases, delegations and renewal, device limit | master 64 |
+| M3-4 | `48a528b9` | runtime manager, front door, HTTP and WebSocket proxy, suspend/resume/restart, `serve-master` | halves A+B green |
+| M3-5 | `67f38be3` | master console API and UI, `CsrfGuard`/headers to foundation | 866/0; Node 17 + 102 |
+| M3-6 | (this commit) | exit test, `docs/master-routes.txt`, docs, ADR-401, backlog | halves A 775 + B 867 = 1 642; one A failure was ERROR-958, fixed here (13/13) |
+
+**Mutations** (each run, caught, restored): code replay guard and audit link check (M3-2); first delegation reissued, file
+serial ignored, `REVOKE CONNECT` removed (M3-3); `X-Forwarded-For` appended, management block removed, suspension ignored
+(M3-4); shared-file whitelist, CSRF token check, `Secure` cookie flag (M3-5); every slug sent to one organisation and the
+suspended check removed, against the exit test (M3-6).
+
+**Deviations from the explain-back.**
+1. The setup code is read through `TenantAdminPort.setupCode()`, not from the tenant's data directory: the master never reads
+   a tenant's files, and the hub owns the code's lifetime. `TenantAdminPort` also gained `activeDevices()` for the §7.5 rule
+   that a device limit is never set below the devices enrolled.
+2. The master console reuses the hub console's assets through a `StaticAssets("admin-ui")` the runtime passes in, served under
+   `/master/ui/shared/` from a fixed list (`MasterConsoleWeb.SHARED`, checked by a Node test). `CsrfGuard` and the console's
+   security headers moved to `foundation` so both consoles use one copy.
+3. `HubErrorCodes.ERR_UNAVAILABLE` (503) is new, for an organisation whose hub is not running.
+4. The master console's routes are checked in as `docs/master-routes.txt` (`MasterConsoleWebTest`); the route-walk helper
+   moved to `foundation` (`Application.routeTable()`), and the hub's `RouteTableContractTest` uses it unchanged.
+5. The master's test database role moved to `:server:master` test fixtures so the runtime's exit test can use it;
+   `reserveOrgIdsWithFreePorts` picks organisation ids whose fixed hub ports are free, because test JVMs run in parallel.
+   `E2eDevice` gained `enrolWith(invite)` for a hub the test does not own.
+6. The exit test drives the real setup, sign-in and invite API through the front door instead of minting invites in process.
+   This is stronger than planned and found nothing new.
+7. The suite hit ERROR-958 again (relay ping/pong). Its root cause is a test-side subscription race on a no-replay flow,
+   reproduced deterministically and fixed in the test (`CoroutineStart.UNDISPATCHED`); no product code changed.
+
+**Open decisions for the owner** (ADR-401): suspended organisations keep being renewed; the front door reads the
+organisation per request (no cache until M8 measures it); no direct TLS on the master (loopback binds only); the console's
+`__Host-` cookie over an SSH tunnel needs a real-browser check (MTEN-16).
+
+**Owed:** M3-7 (deploy next to the test hub, after a backup), then MTEN-04..09, MTEN-16 and MTEN-17 on the test server.
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

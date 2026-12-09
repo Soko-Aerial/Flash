@@ -1,0 +1,23 @@
+# The REST surface of the master console (MASTER-MULTITENANT-PLAN §7, ADR-401), one "METHOD /path" per line, generated from
+# the console by server/master/src/test/.../MasterConsoleWebTest.kt. The front door is not listed: it forwards /o/<slug>/...
+# to the organisations' hubs (docs/protocol-routes.txt). Describe every route in docs/protocol.md.
+# To update: run :server:master:test --tests *MasterConsoleWebTest, then copy server/master/build/master-route-table.txt below this header.
+DELETE /master/api/v1/session
+GET /
+GET /master
+GET /master/api/v1/audit
+GET /master/api/v1/orgs
+GET /master/api/v1/orgs/{id}
+GET /master/api/v1/session
+GET /master/ui/shared/{...}
+GET /master/ui/{...}
+POST /master/api/v1/orgs
+POST /master/api/v1/orgs/{id}/admins/{username}/unlock
+POST /master/api/v1/orgs/{id}/discard
+POST /master/api/v1/orgs/{id}/restart
+POST /master/api/v1/orgs/{id}/resume
+POST /master/api/v1/orgs/{id}/retry
+POST /master/api/v1/orgs/{id}/suspend
+POST /master/api/v1/session
+PUT /master/api/v1/orgs/{id}/listing
+PUT /master/api/v1/orgs/{id}/max-devices
