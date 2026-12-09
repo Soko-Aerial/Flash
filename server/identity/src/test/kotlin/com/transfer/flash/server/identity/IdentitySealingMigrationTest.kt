@@ -26,7 +26,8 @@ class IdentitySealingMigrationTest {
     @Test
     fun aDeviceThatExistedBeforeAnyKeyGainsWorkingSealingStorage() {
         PostgresTestDatabase.fresh().use { db ->
-            Migrator(db).apply { register(IdentityStore.COMPONENT, IdentityStore.MIGRATIONS); migrate() }
+            // The v1 baseline (ADR-394), as a hub that predates every later identity step left it.
+            Migrator(db).apply { register(IdentityStore.COMPONENT, IdentityStore.MIGRATIONS.take(1)); migrate() }
             assertEquals(1, Migrator(db).currentVersion(IdentityStore.COMPONENT))
             db.withTransaction { c ->
                 c.createStatement().use {

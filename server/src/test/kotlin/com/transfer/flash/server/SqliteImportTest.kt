@@ -82,6 +82,10 @@ class SqliteImportTest {
         c.exec("INSERT INTO hub_counters(name, value) VALUES('device_serial', 1042)")
         c.exec("INSERT INTO hub_meta(k, v) VALUES('hub-name', 'Acme')")
         c.exec(
+            "INSERT INTO hub_invites(invite_id, token_hash, department, role, created_at, expires_at, max_uses, uses, note, created_by) " +
+                "VALUES('inv-1', 'hash-1', 'zeta', 'member', 1, 2, 1, 0, 'Desk', 'boss')",
+        )
+        c.exec(
             "INSERT INTO hub_devices(device_id, subject_public_key, serial, name, department, role, enrolled_at, cert_expiry, status, status_changed_at, delegation_serial) " +
                 "VALUES('dev-b', 'spki-b', 1041, 'Bea', 'ops', 'MEMBER', 1760000000000, 1762592000000, 'ACTIVE', 1760000000000, 1)",
         )
@@ -136,11 +140,10 @@ class SqliteImportTest {
         assertTrue(report.none { it.table.startsWith("announcement_fts") || it.table == "mailbox_totals" })
 
         val db = PostgresTestDatabase.open(url).also { dbs += it }
-        // Every component is at its Postgres baseline, so opening the stores applies nothing and refuses nothing.
+        // Every component is at its newest step, so opening the stores applies nothing and refuses nothing.
         db.withConnection { c ->
             val versions = c.query("SELECT component, version FROM schema_migrations") { it.getString(1) to it.getLong(2) }.toMap()
-            assertEquals(SqliteImport.components().map { it.first }.toSet(), versions.keys)
-            assertTrue(versions.values.all { it == 1L }, versions.toString())
+            assertEquals(SqliteImport.components().associate { (name, steps) -> name to steps.maxOf { it.version }.toLong() }, versions)
         }
         Migrator(db).apply { SqliteImport.components().forEach { (name, steps) -> register(name, steps) } }.migrate()
 
@@ -152,6 +155,11 @@ class SqliteImportTest {
 
         db.withConnection { c ->
             assertEquals(1042L, c.scalarLong("SELECT value FROM hub_counters WHERE name = 'device_serial'"), "the copy replaced the baseline seed")
+            assertEquals(
+                1L,
+                c.scalarLong("SELECT COUNT(*) FROM hub_invites WHERE invite_id = 'inv-1' AND note = 'Desk' AND bound_spki_sha256 IS NULL"),
+                "a 2.3.x invite has no key binding (M5): the column added after SQLite takes its default",
+            )
             val blob = c.query("SELECT statement_bytes FROM org_member_statement WHERE device_id = 'dev-b'") { it.getBytes(1) }.single()
             assertTrue(byteArrayOf(0, 1, 2, -1).contentEquals(blob), "BLOB -> BYTEA keeps the bytes")
             assertEquals(1L, c.scalarLong("SELECT COUNT(*) FROM announcement WHERE search @@ to_tsquery('simple', 'park:*')"), "the search column covers imported rows")

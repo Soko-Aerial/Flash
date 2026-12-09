@@ -57,6 +57,7 @@ import com.transfer.flash.server.relay.RelayFrameRouter
 import com.transfer.flash.server.identity.DeviceNameService
 import com.transfer.flash.server.identity.DeviceStatus
 import com.transfer.flash.server.identity.IdentityStore
+import com.transfer.flash.server.orgjoin.OrgJoinRequests
 import com.transfer.flash.server.identity.deviceNameRoutes
 import com.transfer.flash.server.identity.sealingKeyRoutes
 import com.transfer.flash.server.mailbox.DatabaseDeviceRegistry
@@ -132,6 +133,9 @@ class HubServices private constructor(
     private val delegationFile: File,
     /** The master that runs this hub, or [MasterHooks.None] for a standalone hub (M3, MASTER-MULTITENANT-PLAN §7.8). */
     val masterHooks: MasterHooks,
+    /** Join requests (M5, §9); null while the hub awaits its delegation and cannot enrol anyone. */
+    val orgJoin: OrgJoinRequests?,
+    private val clock: () -> Long,
 ) {
     private val log = LoggerFactory.getLogger(HubServices::class.java)
 
@@ -181,6 +185,18 @@ class HubServices private constructor(
                 }
             }
         }.onFailure { log.warn("File sweep failed: {}", it.toString()) }
+        runCatching {
+            orgJoin?.let { requests ->
+                val swept = requests.sweep(clock())
+                if (swept.pendingExpired + swept.acceptedExpired + swept.purged > 0) {
+                    audit.logUnauthenticated(
+                        "system",
+                        "orgjoin.sweep",
+                        "pendingExpired=${swept.pendingExpired} acceptedExpired=${swept.acceptedExpired} purged=${swept.purged}",
+                    )
+                }
+            }
+        }.onFailure { log.warn("Join request sweep failed: {}", it.toString()) }
     }
 
     private fun watchDelegationFile() {
@@ -424,6 +440,8 @@ class HubServices private constructor(
             val resolver = BearerPrincipalResolver(bearerTokens)
             val apiGate = HubApiGate(resolver, limits, addresses)
             val deviceNames = DeviceNameService(identities, directory, audit)
+            // Join requests mint invites, so they exist only while the hub can enrol (MASTER-MULTITENANT-PLAN §9).
+            val orgJoin = enrollment?.let { service -> OrgJoinRequests(db, identities, service, dataSecrets, config.externalUrl) }
             val authService = challengeAuth
             val enrollService = enrollment
             val revService = revocations
@@ -562,7 +580,7 @@ class HubServices private constructor(
 
             return HubServices(
                 config, engine, db, delegations, identities, directory, announcements, fileStore, admins, audit, revocations, enrollment,
-                challengeAuth, bearerTokens, limits, tls, deviceNames, scheduler, delegationFile, masterHooks,
+                challengeAuth, bearerTokens, limits, tls, deviceNames, scheduler, delegationFile, masterHooks, orgJoin, clock,
             )
         }
 

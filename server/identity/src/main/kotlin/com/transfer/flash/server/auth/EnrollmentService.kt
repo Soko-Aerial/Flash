@@ -37,6 +37,8 @@ data class InviteScope(
     val autoJoinGroups: Set<String> = emptySet(),
     val note: String? = null,
     val createdBy: String? = null,
+    /** Only the key with this SHA-256 fingerprint (64 upper-case hex) may redeem the invite; null for any key (§9.1). */
+    val boundSpkiSha256: String? = null,
 )
 
 /** A read-only view of one invite (no secret). Kept for source compatibility with callers of `getTokenRecord`. */
@@ -169,11 +171,14 @@ class EnrollmentService(
         }
     }
 
+    /** A fresh invite token: [TOKEN_BYTES] random bytes, Base64url without padding. Shown once, stored only as a hash. */
+    internal fun newInviteToken(): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(TOKEN_BYTES).also(secureRandom::nextBytes))
+
     /** Creates an invite and returns its token and deep link; the token can not be read back later. */
     fun createInvite(serverUrl: String, scope: InviteScope, currentTimeMs: Long = System.currentTimeMillis()): CreatedInvite {
         validateInviteScope(serverUrl, scope, currentTimeMs)
-        val tokenBytes = ByteArray(TOKEN_BYTES).also(secureRandom::nextBytes)
-        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
+        val token = newInviteToken()
         val record = store.createInvite(
             token = token,
             department = scope.department,
@@ -185,6 +190,7 @@ class EnrollmentService(
             nowMs = currentTimeMs,
             note = scope.note,
             createdBy = scope.createdBy,
+            boundSpkiSha256 = scope.boundSpkiSha256,
         )
         // One builder shared with the clients (percent-encodes the server URL and token).
         val legacyLink = EnrollmentInvite.buildLink(serverUrl, token, serverId)
@@ -222,6 +228,7 @@ class EnrollmentService(
                 autoJoinGroups = record.autoJoinGroups,
                 note = record.note,
                 createdBy = record.createdBy,
+                boundSpkiSha256 = record.boundSpkiSha256,
             ),
             createdAt = record.createdAt,
             usesLeft = (record.maxUses - record.uses).coerceAtLeast(0),
@@ -460,6 +467,7 @@ class EnrollmentService(
         EnrollRefusal.INVITE_EXPIRED -> InviteRefusedException(InviteRefusal.EXPIRED, "Enrollment token has expired")
         EnrollRefusal.INVITE_USED -> InviteRefusedException(InviteRefusal.USED, "Enrollment token has already been consumed")
         EnrollRefusal.INVITE_REVOKED -> IllegalArgumentException("Enrollment token has been revoked")
+        EnrollRefusal.INVITE_BOUND -> SecurityException(MESSAGE_INVITE_BOUND)
         EnrollRefusal.DEVICE_REVOKED -> SecurityException("This device id has been revoked")
         EnrollRefusal.DEVICE_CONFLICT -> IllegalStateException("Device id is already enrolled with a different key")
         EnrollRefusal.QUOTA -> IllegalStateException("Server enrollment quota exceeded")
@@ -467,6 +475,9 @@ class EnrollmentService(
 
     companion object {
         const val TOKEN_BYTES: Int = 32
+
+        /** The answer to a key other than the one an accepted join request's invite is bound to (§9.1). */
+        const val MESSAGE_INVITE_BOUND: String = "This invite belongs to another device."
         const val MAX_TOKEN_CHARS: Int = 128
         const val MAX_INVITE_USES: Int = 1000
 

@@ -2,6 +2,9 @@ package com.transfer.flash.server.identity
 
 import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.DeviceCert
+import com.transfer.flash.core.security.crypto.FlashCrypto
+import com.transfer.flash.server.auth.sha256FingerprintHex
+import com.transfer.flash.server.orgjoin.OrgJoinSchema
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.Migrator
 import com.transfer.flash.server.storage.ServerDatabase
@@ -63,6 +66,11 @@ data class InviteRecord(
     val revokedAt: Long?,
     val note: String?,
     val createdBy: String?,
+    /**
+     * The SHA-256 fingerprint (64 upper-case hex) of the only key that may redeem this invite, or null for any key. Set on
+     * the invite an accepted join request mints (MASTER-MULTITENANT-PLAN §9.1).
+     */
+    val boundSpkiSha256: String? = null,
 ) {
     fun state(nowMs: Long): InviteState = when {
         revokedAt != null -> InviteState.REVOKED
@@ -101,7 +109,7 @@ sealed interface SealingPutOutcome {
 }
 
 enum class EnrollRefusal {
-    INVITE_UNKNOWN, INVITE_EXPIRED, INVITE_USED, INVITE_REVOKED, DEVICE_REVOKED, DEVICE_CONFLICT, QUOTA,
+    INVITE_UNKNOWN, INVITE_EXPIRED, INVITE_USED, INVITE_REVOKED, INVITE_BOUND, DEVICE_REVOKED, DEVICE_CONFLICT, QUOTA,
 }
 
 sealed interface EnrollOutcome {
@@ -177,18 +185,38 @@ class IdentityStore(private val db: ServerDatabase) {
         nowMs: Long,
         note: String? = null,
         createdBy: String? = null,
+        boundSpkiSha256: String? = null,
+    ): InviteRecord = db.immediate { conn ->
+        createInvite(conn, token, department, role, allowedGroups, autoJoinGroups, expiresAt, maxUses, nowMs, note, createdBy, boundSpkiSha256)
+    }
+
+    /**
+     * [createInvite] on the caller's [conn], inside the caller's write transaction, so an invite and the row that needs
+     * it commit together (an accepted join request, §9.3).
+     */
+    fun createInvite(
+        conn: Connection,
+        token: String,
+        department: String?,
+        role: String,
+        allowedGroups: Set<String>,
+        autoJoinGroups: Set<String>,
+        expiresAt: Long,
+        maxUses: Int,
+        nowMs: Long,
+        note: String?,
+        createdBy: String?,
+        boundSpkiSha256: String?,
     ): InviteRecord {
         val hash = hashToken(token)
         val id = inviteIdOf(hash)
-        db.immediate { conn ->
-            conn.update(
-                "INSERT INTO hub_invites(invite_id, token_hash, department, role, allowed_groups, auto_join_groups, " +
-                    "created_at, expires_at, max_uses, uses, note, created_by) VALUES(?,?,?,?,?,?,?,?,?,0,?,?)",
-                id, hash, department, role, encodeSet(allowedGroups), encodeSet(autoJoinGroups),
-                nowMs, expiresAt, maxUses, note, createdBy,
-            )
-        }
-        return InviteRecord(id, department, role, allowedGroups, autoJoinGroups, nowMs, expiresAt, maxUses, 0, null, note, createdBy)
+        conn.update(
+            "INSERT INTO hub_invites(invite_id, token_hash, department, role, allowed_groups, auto_join_groups, " +
+                "created_at, expires_at, max_uses, uses, note, created_by, bound_spki_sha256) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?)",
+            id, hash, department, role, encodeSet(allowedGroups), encodeSet(autoJoinGroups),
+            nowMs, expiresAt, maxUses, note, createdBy, boundSpkiSha256,
+        )
+        return InviteRecord(id, department, role, allowedGroups, autoJoinGroups, nowMs, expiresAt, maxUses, 0, null, note, createdBy, boundSpkiSha256)
     }
 
     fun inviteByToken(token: String): InviteRecord? = db.withConnection { conn ->
@@ -262,6 +290,11 @@ class IdentityStore(private val db: ServerDatabase) {
             InviteState.EXPIRED -> return@immediate EnrollOutcome.Refused(EnrollRefusal.INVITE_EXPIRED)
             InviteState.PENDING -> Unit
         }
+        // An invite minted for one device's key (an accepted join request) is refused to every other key, before anything
+        // is consumed, so a leaked token cannot be spent by someone else or burnt for the device it belongs to.
+        if (invite.boundSpkiSha256 != null && invite.boundSpkiSha256 != spkiSha256OrNull(subjectPublicKey)) {
+            return@immediate EnrollOutcome.Refused(EnrollRefusal.INVITE_BOUND)
+        }
 
         val existing = conn.queryOne("SELECT * FROM hub_devices WHERE device_id = ?", deviceId, map = ::deviceRow)
         var reissue = false
@@ -305,6 +338,11 @@ class IdentityStore(private val db: ServerDatabase) {
         conn.update(
             "INSERT INTO hub_cert_history(serial, device_id, issued_at, valid_to) VALUES(?,?,?,?)",
             serial, deviceId, nowMs, cert.validTo,
+        )
+        // The join request this invite answered is done: the token is no longer kept (§9.1).
+        conn.update(
+            "UPDATE org_join_requests SET status = 'enrolled', invite_token_sealed = NULL WHERE invite_id = ? AND status = 'accepted'",
+            invite.inviteId,
         )
         val device = conn.queryOne("SELECT * FROM hub_devices WHERE device_id = ?", deviceId, map = ::deviceRow)!!
         EnrollOutcome.Enrolled(cert, invite.copy(uses = invite.uses + 1), device, reissued = reissue)
@@ -707,6 +745,7 @@ class IdentityStore(private val db: ServerDatabase) {
         revokedAt = rs.longOrNull("revoked_at"),
         note = rs.getString("note"),
         createdBy = rs.getString("created_by"),
+        boundSpkiSha256 = rs.getString("bound_spki_sha256"),
     )
 
     private fun sealingRow(rs: ResultSet) = SealingKeyRecord(
@@ -769,6 +808,10 @@ class IdentityStore(private val db: ServerDatabase) {
             MessageDigest.getInstance("SHA-256").digest(token.encodeToByteArray()).joinToString("") { "%02x".format(it) }
 
         fun inviteIdOf(tokenHash: String): String = tokenHash.take(12)
+
+        /** The fingerprint a bound invite names, of a Base64 SPKI; null when it is not Base64 (then it matches no invite). */
+        private fun spkiSha256OrNull(subjectPublicKey: String): String? =
+            runCatching { FlashCrypto.sha256FingerprintHex(subjectPublicKey) }.getOrNull()
 
         // Keep this precedence and the strict expiry boundary aligned with InviteRecord.state.
         private const val INVITE_STATE_SQL = "CASE WHEN revoked_at IS NOT NULL THEN 'REVOKED' " +
@@ -855,11 +898,22 @@ class IdentityStore(private val db: ServerDatabase) {
                     )
                 }
             },
+            Migration(2, "identity: invites bound to one device key (join requests, MASTER-MULTITENANT-PLAN §9.1)") { conn ->
+                conn.createStatement().use { st ->
+                    st.execute("ALTER TABLE hub_invites ADD COLUMN IF NOT EXISTS bound_spki_sha256 TEXT")
+                }
+            },
         )
 
-        /** Registers and applies the identity schema, returning the store. */
+        /**
+         * Registers and applies the identity schema and the join-request schema, returning the store. Both always exist,
+         * because [enroll] marks the join request an invite answered (MASTER-MULTITENANT-PLAN §9.1).
+         */
         fun open(db: ServerDatabase): IdentityStore {
-            Migrator(db).apply { register(COMPONENT, MIGRATIONS) }.migrate()
+            Migrator(db).apply {
+                register(COMPONENT, MIGRATIONS)
+                register(OrgJoinSchema.COMPONENT, OrgJoinSchema.MIGRATIONS)
+            }.migrate()
             return IdentityStore(db).apply { reconcileInterruptedReplacements() }
         }
     }

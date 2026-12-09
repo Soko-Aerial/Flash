@@ -25,13 +25,13 @@ export function codePoints(text) {
   return [...String(text)].length;
 }
 
-// The characters `OrgDescription.invisible` drops (bidi overrides and isolates, zero-width marks, BOM, Arabic letter mark).
+// The characters `OneLineText.invisible` drops (bidi overrides and isolates, zero-width marks, BOM, Arabic letter mark).
 const INVISIBLE = /[\u202a-\u202e\u2066-\u2069\u200b-\u200f\u2060\ufeff\u061c]/gu;
 
 /**
- * `OrgDescription.clean` in the browser, so the counter and the Save button agree with the hub: NFC, invisible marks and
- * unpaired surrogates dropped, every run of spaces, line breaks and control characters one space, trimmed. The hub cleans again and its
- * answer is what the card shows after saving.
+ * `OneLineText.clean` (behind `OrgDescription.clean`) in the browser, so the counter and the Save button agree with the
+ * hub: NFC, invisible marks and unpaired surrogates dropped, every run of spaces, line breaks and control characters one
+ * space, trimmed. The hub cleans again and its answer is what the card shows after saving.
  */
 export function cleanDescription(text) {
   return String(text).normalize('NFC').replace(INVISIBLE, '').replace(/\p{Cs}/gu, '').replace(/[\s\p{Cc}\p{Zs}\p{Zl}\p{Zp}]+/gu, ' ').trim();

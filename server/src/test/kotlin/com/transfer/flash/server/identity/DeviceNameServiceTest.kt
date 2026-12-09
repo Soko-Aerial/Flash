@@ -223,7 +223,8 @@ class DeviceNameServiceTest {
     fun aDeviceRowWrittenWithoutTheNameLockColumnIsUnlocked() {
         // SQLite step 5 (name lock) is part of the M1 baseline (ADR-394): a 2.3.x row from before it reads as unlocked.
         PostgresTestDatabase.fresh().use { db ->
-            Migrator(db).apply { register(IdentityStore.COMPONENT, IdentityStore.MIGRATIONS); migrate() }
+            // The v1 baseline (ADR-394), as a hub that predates every later identity step left it.
+            Migrator(db).apply { register(IdentityStore.COMPONENT, IdentityStore.MIGRATIONS.take(1)); migrate() }
             assertEquals(1, Migrator(db).currentVersion(IdentityStore.COMPONENT))
             db.withTransaction { c ->
                 c.createStatement().use {

@@ -7,6 +7,7 @@ import com.transfer.flash.server.directory.HubGroupJoinLinks
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.files.FileStore
 import com.transfer.flash.server.identity.IdentityStore
+import com.transfer.flash.server.orgjoin.OrgJoinSchema
 import com.transfer.flash.server.mailbox.MailboxSchema
 import com.transfer.flash.server.storage.Migration
 import com.transfer.flash.server.storage.ServerDatabase
@@ -46,6 +47,7 @@ object SqliteImport {
     internal fun components(): List<Pair<String, List<Migration>>> = listOf(
         "legacy" to ServerDatabase.legacyMigrations(),
         IdentityStore.COMPONENT to IdentityStore.MIGRATIONS,
+        OrgJoinSchema.COMPONENT to OrgJoinSchema.MIGRATIONS,
         OrganizationDirectory.COMPONENT to OrganizationDirectory.MIGRATIONS,
         HubGroupJoinLinks.COMPONENT to HubGroupJoinLinks.MIGRATIONS,
         AdminAuthService.COMPONENT to AdminAuthService.MIGRATIONS,
@@ -55,6 +57,12 @@ object SqliteImport {
         MailboxSchema.COMPONENT to MailboxSchema.steps(),
         MailboxSchema.GROUP_AUTHORIZATION_COMPONENT to MailboxSchema.groupAuthorizationSteps(),
     )
+
+    /**
+     * Columns added after the last SQLite hub (2.3.x), so no SQLite file has them; each one's default is what a row from before
+     * it means. `hub_invites.bound_spki_sha256` (M5): an invite from 2.3.x is bound to no key (null).
+     */
+    private val POSTGRES_ERA_COLUMNS: Map<String, Set<String>> = mapOf("hub_invites" to setOf("bound_spki_sha256"))
 
     /** Tables whose order the hub reads from `rowid` (now `row_seq`). */
     private val ROW_SEQ_TABLES = setOf("dir_departments", "dir_groups", "dir_group_members", "dir_members", "dir_join_requests")
@@ -190,9 +198,11 @@ object SqliteImport {
         val usesRowSeq = table in ROW_SEQ_TABLES
         val missingInTarget = sourceCols - target.map { it.name }.toSet()
         if (missingInTarget.isNotEmpty()) throw SqliteImportException("Table $table has columns this hub does not know: $missingInTarget.")
-        // Every target column comes from the source, except row_seq (from rowid); anything else would silently take a default.
+        // Every target column comes from the source, except row_seq (from rowid) and the columns added after the SQLite era,
+        // whose default is the right value for every 2.3.x row; anything else would silently take a default.
+        val newer = POSTGRES_ERA_COLUMNS[table].orEmpty()
         val copied = target.filter { it.name in sourceCols || (usesRowSeq && it.name == "row_seq") }
-        val leftOut = target.map { it.name } - copied.map { it.name }.toSet()
+        val leftOut = target.map { it.name } - copied.map { it.name }.toSet() - newer
         if (leftOut.isNotEmpty()) throw SqliteImportException("Table $table in the SQLite file lacks the columns $leftOut.")
 
         val selectList = copied.joinToString(", ") { if (it.name == "row_seq") "rowid AS row_seq" else "\"${it.name}\"" }
