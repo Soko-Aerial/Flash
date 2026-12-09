@@ -28,6 +28,7 @@ GET /admin/api/v1/groups
 GET /admin/api/v1/invites
 GET /admin/api/v1/join-requests
 GET /admin/api/v1/metrics
+GET /admin/api/v1/org-join-requests
 GET /admin/api/v1/org/listing
 GET /admin/api/v1/overview
 GET /admin/api/v1/revocations
@@ -102,6 +103,8 @@ POST /admin/api/v1/join-requests/{id}/approve
 POST /admin/api/v1/join-requests/{id}/reject
 POST /admin/api/v1/login
 POST /admin/api/v1/logout
+POST /admin/api/v1/org-join-requests/{id}/accept
+POST /admin/api/v1/org-join-requests/{id}/reject
 POST /admin/api/v1/revocations/install
 POST /admin/api/v1/revocations/serial
 POST /admin/api/v1/sessions/{id}/revoke

@@ -2,6 +2,8 @@ package com.transfer.flash.server.core
 
 import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.e2e.E2eHub
+import com.transfer.flash.server.e2e.ListedHooks
+import com.transfer.flash.server.master.MasterRouteList
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -42,6 +44,17 @@ class RouteTableContractTest {
             "docs/protocol-routes.txt is out of date. Copy server/build/route-table.txt over it (keep the header comment) and document " +
                 "the route in docs/protocol.md.\nCurrent table:\n$actualText",
         )
+    }
+
+    /** The routes only a hub its master runs answers (MASTER-MULTITENANT-PLAN §9.2) are the `# [tenant]` section of docs/master-routes.txt. */
+    @Test
+    fun theRoutesOnlyAMasterRunHubAnswersAreListedInTheMasterRouteFile() {
+        val standalone = E2eHub(limits = { HubRateLimits.unlimited() }).provision().start().also { hubs += it }
+        val tenant = E2eHub(limits = { HubRateLimits.unlimited() }, masterHooks = ListedHooks()).provision().start().also { hubs += it }
+        val standaloneRoutes = standalone.services.engine.routeTable().toSet()
+        val tenantRoutes = tenant.services.engine.routeTable()
+        assertTrue(standaloneRoutes.all { it in tenantRoutes }, "a hub run by a master answers every standalone route too")
+        MasterRouteList.assertMatches("tenant", tenantRoutes.filterNot { it in standaloneRoutes })
     }
 
     @Test

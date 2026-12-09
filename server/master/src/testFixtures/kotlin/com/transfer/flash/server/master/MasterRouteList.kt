@@ -5,10 +5,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * `docs/master-routes.txt`: the master's two listeners, each under its `# [name]` line. A test compares one section with the
- * routes its listener answers, and writes the live table to `build/master-routes-<name>.txt` to copy from when it differs.
+ * `docs/master-routes.txt`: the master's two listeners and the routes only a hub the master runs answers, each under its
+ * `# [name]` line. A test compares one section with the live routes, and writes them to `build/master-routes-<name>.txt` (in
+ * the module that runs the test) to copy from when it differs.
  */
-internal object MasterRouteList {
+object MasterRouteList {
     private fun repoRoot(): File {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
         while (dir != null && !File(dir, "settings.gradle.kts").exists()) dir = dir.parentFile
@@ -31,7 +32,7 @@ internal object MasterRouteList {
         assertEquals(
             section(name),
             actual,
-            "docs/master-routes.txt section [$name] is out of date. Copy server/master/build/master-routes-$name.txt under its " +
+            "docs/master-routes.txt section [$name] is out of date. Copy build/master-routes-$name.txt of the module that ran the test under its " +
                 "'# [$name]' line and document the route in docs/protocol.md.\nCurrent table:\n$actualText",
         )
     }

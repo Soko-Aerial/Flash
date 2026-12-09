@@ -30,8 +30,19 @@ class HubApiGate(
     private val limits: HubRateLimits = HubRateLimits(),
     private val addresses: ClientAddressResolver = ClientAddressResolver(),
     private val publicPaths: Set<String> = DEFAULT_PUBLIC_PATHS,
+    /**
+     * Collections whose items are public too: `<prefix>/<one segment>` passes, nothing deeper. A hub its master runs adds the
+     * join requests (MASTER-MULTITENANT-PLAN §9.2), whose caller has no certificate yet.
+     */
+    private val publicItemPrefixes: Set<String> = emptySet(),
 ) {
-    fun isPublic(path: String): Boolean = normalise(path) in publicPaths
+    fun isPublic(path: String): Boolean {
+        val p = normalise(path)
+        if (p in publicPaths) return true
+        return publicItemPrefixes.any { prefix ->
+            p.startsWith("$prefix/") && p.length > prefix.length + 1 && p.indexOf('/', prefix.length + 1) < 0
+        }
+    }
 
     /** Returns true when the call may proceed; responds and returns false otherwise. */
     suspend fun admit(call: ApplicationCall): Boolean {

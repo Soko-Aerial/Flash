@@ -131,12 +131,27 @@ class HubRateLimits(
     val joinLinks: TokenBucketLimiter = TokenBucketLimiter(20, 1.0 / 3.0, clock = clock),
     /** Per authenticated device on `PUT /api/v1/device/name`: burst 10, then 10 per minute. */
     val deviceName: TokenBucketLimiter = TokenBucketLimiter(10, 10.0 / 60.0, clock = clock),
+    /**
+     * Join requests (MASTER-MULTITENANT-PLAN §9.2), per client address on `POST /api/v1/org-join-requests`: 5 per hour. The slow
+     * buckets below keep an idle key until it has fully refilled, so the sweep never hands back a budget early.
+     */
+    val orgJoinCreateIp: TokenBucketLimiter = TokenBucketLimiter(5, 5.0 / HOUR_S, idleTtlMs = HOUR_MS, clock = clock),
+    /** Per `deviceId` on the same route: 3 per day. */
+    val orgJoinCreateDevice: TokenBucketLimiter = TokenBucketLimiter(3, 3.0 / DAY_S, idleTtlMs = DAY_MS, clock = clock),
+    /** Per request id on `GET|DELETE /api/v1/org-join-requests/{id}`: 120 per hour. */
+    val orgJoinPoll: TokenBucketLimiter = TokenBucketLimiter(120, 120.0 / HOUR_S, idleTtlMs = HOUR_MS, clock = clock),
 ) {
     fun sweepAll() {
         auth.sweep(); verify.sweep(); verifyIp.sweep(); enroll.sweep(); adminLogin.sweep(); principal.sweep(); unauthenticated.sweep(); sealingKey.sweep(); directorySync.sweep(); directoryPeople.sweep(); announcementPost.sweep(); announcementRead.sweep(); fileWrite.sweep(); fileRead.sweep(); joinLinks.sweep(); deviceName.sweep()
+        orgJoinCreateIp.sweep(); orgJoinCreateDevice.sweep(); orgJoinPoll.sweep()
     }
 
     companion object {
+        private const val HOUR_S = 3_600.0
+        private const val DAY_S = 86_400.0
+        private const val HOUR_MS = 3_600_000L
+        private const val DAY_MS = 86_400_000L
+
         /** Effectively unlimited, for tests that are not about rate limiting. */
         fun unlimited(): HubRateLimits {
             fun big() = TokenBucketLimiter(1_000_000, 1_000_000.0)
@@ -157,6 +172,9 @@ class HubRateLimits(
                 fileRead = big(),
                 joinLinks = big(),
                 deviceName = big(),
+                orgJoinCreateIp = big(),
+                orgJoinCreateDevice = big(),
+                orgJoinPoll = big(),
             )
         }
     }

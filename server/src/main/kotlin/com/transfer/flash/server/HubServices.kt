@@ -1,5 +1,6 @@
 package com.transfer.flash.server
 
+import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.server.admin.AdminTenantPort
 import com.transfer.flash.server.tenancy.MasterHooks
 import com.transfer.flash.server.tenancy.TenantAdminPort
@@ -58,6 +59,7 @@ import com.transfer.flash.server.identity.DeviceNameService
 import com.transfer.flash.server.identity.DeviceStatus
 import com.transfer.flash.server.identity.IdentityStore
 import com.transfer.flash.server.orgjoin.OrgJoinRequests
+import com.transfer.flash.server.orgjoin.orgJoinRoutes
 import com.transfer.flash.server.identity.deviceNameRoutes
 import com.transfer.flash.server.identity.sealingKeyRoutes
 import com.transfer.flash.server.mailbox.DatabaseDeviceRegistry
@@ -438,10 +440,20 @@ class HubServices private constructor(
             }
 
             val resolver = BearerPrincipalResolver(bearerTokens)
-            val apiGate = HubApiGate(resolver, limits, addresses)
             val deviceNames = DeviceNameService(identities, directory, audit)
             // Join requests mint invites, so they exist only while the hub can enrol (MASTER-MULTITENANT-PLAN §9).
             val orgJoin = enrollment?.let { service -> OrgJoinRequests(db, identities, service, dataSecrets, config.externalUrl) }
+            // The applicant's routes exist, and are public, only on a hub a master runs (§9.2).
+            val publicJoin = orgJoin?.takeIf { masterHooks.orgId != null }
+            val apiGate = if (publicJoin == null) {
+                HubApiGate(resolver, limits, addresses)
+            } else {
+                HubApiGate(
+                    resolver, limits, addresses,
+                    publicPaths = HubApiGate.DEFAULT_PUBLIC_PATHS + HubContract.PATH_ORG_JOIN_REQUESTS,
+                    publicItemPrefixes = setOf(HubContract.PATH_ORG_JOIN_REQUESTS),
+                )
+            }
             val authService = challengeAuth
             val enrollService = enrollment
             val revService = revocations
@@ -492,8 +504,19 @@ class HubServices private constructor(
                             groupJoinLinks = joinLinks,
                             deviceNames = deviceNames,
                             masterHooks = masterHooks,
+                            orgJoin = orgJoin,
                         ),
                     )
+                    publicJoin?.let { requests ->
+                        orgJoinRoutes(
+                            requests = requests,
+                            listed = { masterHooks.listingState().visible },
+                            limits = limits,
+                            addresses = addresses,
+                            audit = audit,
+                            clock = clock,
+                        )
+                    }
                     announcementRoutes(
                         store = announcements,
                         principalResolver = resolver,

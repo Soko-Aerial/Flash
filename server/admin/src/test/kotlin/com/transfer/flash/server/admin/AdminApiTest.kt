@@ -1,6 +1,11 @@
 package com.transfer.flash.server.admin
 
 import com.transfer.flash.server.tenancy.MasterHooks
+import com.transfer.flash.core.hubprotocol.rest.OrgJoinRequestCreateDto
+import com.transfer.flash.core.hubprotocol.rest.OrgJoinStatus
+import com.transfer.flash.server.orgjoin.OrgJoinCreateOutcome
+import com.transfer.flash.server.orgjoin.OrgJoinRequests
+import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.tenancy.ListingState
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.DeviceCert
@@ -46,6 +51,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -98,11 +104,13 @@ class AdminApiTest {
         val stepUp = StepUpAuth(admins, identities, revocations, clock = { now })
         val config = ServerConfig(port = 8443, adminPort = 8444, host = "127.0.0.1", dataDir = "./test-data", tlsMode = "proxy")
         val totpSecret = admins.generateTotpSecret()
+        val orgJoin = OrgJoinRequests(db, identities, enrollment, SecretBox.ofKey(ByteArray(32) { 7 }), "https://hub.test")
         val deps = AdminApiDeps(
             web = AdminWeb(admins, externalUrl = "http://localhost", policy = policy),
             admins = admins, audit = audit, directory = directory, identities = identities, stepUp = stepUp, config = config,
             enrollment = enrollment, revocations = revocations, bearerTokens = tokens, limits = limits, clock = { now },
             masterHooks = hooks,
+            orgJoin = orgJoin,
         )
 
         init {
@@ -699,6 +707,112 @@ class AdminApiTest {
         assertTrue(resp.listedByOrg)
         assertFalse(resp.allowedByMaster)
         assertFalse(resp.visible)
+    }
+
+    // ------------------------------------------------------------------------------------------------ join requests (M5)
+
+    private class Asked(val created: OrgJoinCreateOutcome.Created, val deviceId: String, val key: KeyPair)
+
+    /** A device asks to join through the service, as the public route would (`OrgJoinRoutesTest` covers the route). */
+    private fun Realm.ask(deviceId: String): Asked {
+        val key = FlashCrypto.generateEcKeyPair()
+        val spki = key.toBase64Spki()
+        val proof = FlashCrypto.sign(key.private, HubAuth.orgJoinProofBytes(deviceId, spki, enrollment.serverId, "Ada", "please", now))
+        val created = orgJoin.create(OrgJoinRequestCreateDto(deviceId, spki, "Ada", "please", now, proof), "ip", now)
+        return Asked(assertIs<OrgJoinCreateOutcome.Created>(created), deviceId, key)
+    }
+
+    @Test
+    fun aStandaloneHubHasNoJoinRequestRoutes() = testApplication {
+        val r = Realm()
+        mount(r)
+        val s = client.signIn(r)
+        assertEquals(HttpStatusCode.NotFound, client.getA("/org-join-requests", s).status)
+        assertEquals(HttpStatusCode.NotFound, client.postJson("/org-join-requests/x/accept", s, OrgJoinAcceptBody()).status)
+        assertEquals(HttpStatusCode.NotFound, client.postJson("/org-join-requests/x/reject", s, OrgJoinRejectBody()).status)
+        assertEquals(HttpStatusCode.Unauthorized, client.getA("/org-join-requests", null).status)
+    }
+
+    @Test
+    fun anOrganisationAdminAcceptsADeviceIntoADepartmentAndItEnrolsThere() = testApplication {
+        val r = Realm(hooks = RecordingHooks())
+        mount(r)
+        r.directory.createDepartment("dept-gh", "Ghana", emptyList(), isOrgAdmin = true)
+        val s = client.signIn(r)
+        val asked = r.ask("dev-ada")
+
+        val page = HubRestCodec.decode<OrgJoinRequestPageDto>(client.getA("/org-join-requests", s).bodyAsText())
+        val row = page.items.single()
+        assertEquals(asked.created.requestId, row.id)
+        assertEquals("dev-ada", row.deviceId)
+        assertEquals("Ada", row.displayName)
+        assertEquals("please", row.note)
+        assertEquals(OrgJoinStatus.PENDING, row.status)
+
+        val gone = client.postJson("/org-join-requests/${row.id}/accept", s, OrgJoinAcceptBody("dept-nowhere"))
+        assertEquals(HttpStatusCode.BadRequest, gone.status)
+        assertEquals(MSG_DEPARTMENT_GONE, errorOf(gone).message)
+
+        val accepted = client.postJson("/org-join-requests/${row.id}/accept", s, OrgJoinAcceptBody("dept-gh"))
+        assertEquals(HttpStatusCode.OK, accepted.status, accepted.bodyAsText())
+        val dto = HubRestCodec.decode<OrgJoinRequestDto>(accepted.bodyAsText())
+        assertEquals(OrgJoinStatus.ACCEPTED, dto.status)
+        assertEquals("boss", dto.decidedBy)
+        assertEquals("dept-gh", dto.departmentId)
+        assertTrue(r.audit.query(AuditFilter(actionPrefix = "orgjoin.accept")).isNotEmpty())
+
+        val again = client.postJson("/org-join-requests/${row.id}/accept", s, OrgJoinAcceptBody("dept-gh"))
+        assertEquals(HttpStatusCode.Conflict, again.status)
+        assertEquals(MSG_JOIN_NOT_WAITING, errorOf(again).message)
+        assertEquals(1, r.identities.listInvites().count { it.boundSpkiSha256 != null }, "one invite, not two")
+
+        val token = assertNotNull(r.orgJoin.poll(row.id, asked.created.pollToken, r.now)?.enrolToken)
+        val proof = FlashCrypto.sign(asked.key.private, HubAuth.enrollProofBytes(token, "dev-ada", asked.key.toBase64Spki(), r.enrollment.serverId))
+        val cert = r.enrollment.enrollDevice(token, "dev-ada", asked.key.toBase64Spki(), proof, currentTimeMs = r.now).getOrThrow().deviceCert
+        assertEquals("dept-gh", cert.department)
+        assertEquals("member", cert.role)
+        val listedEnrolled = HubRestCodec.decode<OrgJoinRequestPageDto>(client.getA("/org-join-requests?status=enrolled", s).bodyAsText())
+        assertEquals(listOf(row.id), listedEnrolled.items.map { it.id })
+    }
+
+    @Test
+    fun anOrganisationAdminRejectsWithAReasonTheDeviceReads() = testApplication {
+        val r = Realm(hooks = RecordingHooks())
+        mount(r)
+        val s = client.signIn(r)
+        val asked = r.ask("dev-ada")
+        val id = asked.created.requestId
+
+        val tooLong = client.postJson("/org-join-requests/$id/reject", s, OrgJoinRejectBody("x".repeat(OrgJoinStatus.MAX_NOTE_CHARS + 1)))
+        assertEquals(HttpStatusCode.BadRequest, tooLong.status)
+        assertEquals(MSG_REASON_TOO_LONG, errorOf(tooLong).message)
+
+        val rejected = client.postJson("/org-join-requests/$id/reject", s, OrgJoinRejectBody("  Staff\nonly  "))
+        assertEquals(HttpStatusCode.OK, rejected.status, rejected.bodyAsText())
+        assertEquals("Staff only", HubRestCodec.decode<OrgJoinRequestDto>(rejected.bodyAsText()).rejectReason)
+        assertEquals("Staff only", r.orgJoin.poll(id, asked.created.pollToken, r.now)!!.rejectReason)
+        assertTrue(r.audit.query(AuditFilter(actionPrefix = "orgjoin.reject")).isNotEmpty())
+
+        assertEquals(HttpStatusCode.Conflict, client.postJson("/org-join-requests/$id/accept", s, OrgJoinAcceptBody()).status)
+        assertEquals(HttpStatusCode.NotFound, client.postJson("/org-join-requests/nope/reject", s, OrgJoinRejectBody()).status)
+        assertEquals(HttpStatusCode.OK, client.postJson("/org-join-requests/${r.ask("dev-bob").created.requestId}/reject", s, OrgJoinRejectBody()).status, "the reason is optional")
+    }
+
+    @Test
+    fun theListFiltersByStatusAndPages() = testApplication {
+        val r = Realm(hooks = RecordingHooks())
+        mount(r)
+        val s = client.signIn(r)
+        val ids = (1..3).map { i -> r.ask("dev-$i").created.requestId.also { r.now += 1 } }
+        val first = HubRestCodec.decode<OrgJoinRequestPageDto>(client.getA("/org-join-requests?limit=2", s).bodyAsText())
+        assertEquals(ids.take(2), first.items.map { it.id })
+        val cursor = assertNotNull(first.nextCursor)
+        val second = HubRestCodec.decode<OrgJoinRequestPageDto>(client.getA("/org-join-requests?limit=2&cursor=$cursor", s).bodyAsText())
+        assertEquals(ids.drop(2), second.items.map { it.id })
+        assertNull(second.nextCursor)
+        assertEquals(HttpStatusCode.BadRequest, client.getA("/org-join-requests?status=waiting", s).status)
+        assertEquals(HttpStatusCode.BadRequest, client.getA("/org-join-requests?cursor=garbage!", s).status)
+        assertTrue(HubRestCodec.decode<OrgJoinRequestPageDto>(client.getA("/org-join-requests?status=rejected", s).bodyAsText()).items.isEmpty())
     }
 
     @Test

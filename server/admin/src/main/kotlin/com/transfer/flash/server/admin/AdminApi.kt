@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.orgjoin.OrgJoinRequests
 import com.transfer.flash.server.tenancy.MasterHooks
 import com.transfer.flash.server.http.CsrfGuard
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
@@ -86,6 +87,8 @@ class AdminApiDeps(
     val deviceNames: DeviceNameService = DeviceNameService(identities, directory, audit),
     /** The master that runs this hub (M4 listing routes), or [MasterHooks.None] for a standalone hub. */
     val masterHooks: MasterHooks = MasterHooks.None,
+    /** Join requests (M5, §9.3); null on a hub that cannot enrol yet. Its routes also need [masterHooks] to name an organisation. */
+    val orgJoin: OrgJoinRequests? = null,
 )
 
 internal const val ERR_STEP_UP = "ERR_STEP_UP"
@@ -115,6 +118,7 @@ fun Route.adminApiRoutes(d: AdminApiDeps) {
         delegationRoutes(d)
         settingsRoutes(d)
         orgListingRoutes(d)
+        orgJoinAdminRoutes(d)
         stepUpRoutes(d)
         metricsRoutes(d)
         adminDirectoryRoutes(d)
@@ -213,7 +217,7 @@ internal suspend fun ApplicationCall.guarded(block: suspend () -> Unit) {
     }
 }
 
-private fun String?.toIntOr(default: Int, range: IntRange): Int = (this?.toIntOrNull() ?: default).coerceIn(range)
+internal fun String?.toIntOr(default: Int, range: IntRange): Int = (this?.toIntOrNull() ?: default).coerceIn(range)
 
 // ---------------------------------------------------------------------------------------------------------- auth
 

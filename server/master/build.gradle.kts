@@ -45,6 +45,7 @@ dependencies {
 
     // The master's PostgreSQL test role and database, shared with the runtime's end-to-end tests (M3 exit test).
     testFixturesImplementation(testFixtures(project(":server:foundation")))
+    testFixturesImplementation(kotlin("test"))
     testImplementation(testFixtures(project(":server:foundation")))
     testImplementation(kotlin("test"))
     testImplementation(libs.logback.classic)

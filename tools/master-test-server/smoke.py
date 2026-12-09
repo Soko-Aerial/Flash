@@ -7,7 +7,10 @@ each organisation's hub answers at /o/<slug>; the console and the management pat
 organisation answers 403 with the plan's sentence and comes back after Resume. M4: the organisation list answers through
 the tunnel, every entry it returns verifies under the master's data/master-listing.pub (openssl) and points at its own /o/<slug>, an
 organisation shows up only while both switches are on, and a bad parameter answers 400. The operator's switch is put
-back as it was. Prints PASS/FAIL lines, never a secret.
+back as it was. M5: the join request routes are public on an organisation's hub (an unknown request answers 404, not 401),
+refuse an Authorization header, refuse a new request while the organisation is unlisted, and, when the organisation lists
+itself, take a signed request that is then polled and withdrawn (the operator's switch is put back afterwards).
+Prints PASS/FAIL lines, never a secret.
 A new organisation's setup address and code go owner-only to secrets/org-<slug>.setup.
 
     python3 smoke.py <admin> <slug> [<slug> ...]
@@ -90,6 +93,60 @@ def check_listing(auth, orgs, slug):
     status, body, _ = call("PUT", CONSOLE + "/orgs/%s/listing" % org["orgId"], {"allowed": was}, auth)
     check("operator switch for %s put back to %s" % (slug, was), status == 200, body)
 
+def join_proof(deviceId, spki, serverId, name, note, created_at_ms):
+    """HubAuth.orgJoinProofBytes: tag, five length-prefixed texts, then createdAtMs as a length-prefixed long."""
+    def text(v):
+        b = v.encode()
+        return struct.pack(">I", len(b)) + b
+    out = text("flash-org-join-v1")
+    for v in (deviceId, spki, serverId, name, note):
+        out += text(v)
+    return out + struct.pack(">I", 8) + struct.pack(">q", created_at_ms)
+
+def signed_join_request(server_id):
+    """A fresh P-256 device key (openssl), and a create body signed with it."""
+    with tempfile.TemporaryDirectory() as d:
+        key = os.path.join(d, "key.pem")
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key], check=True, capture_output=True)
+        der = subprocess.run(["openssl", "ec", "-in", key, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+        spki = base64.b64encode(der).decode()
+        device_id = "smoke-" + os.urandom(6).hex()
+        now = int(time.time() * 1000)
+        with open(os.path.join(d, "data"), "wb") as f:
+            f.write(join_proof(device_id, spki, server_id, "Smoke check", "", now))
+        sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, os.path.join(d, "data")], check=True, capture_output=True).stdout
+        return {"deviceId": device_id, "subjectPublicKey": spki, "displayName": "Smoke check", "note": "", "createdAtMs": now,
+                "proof": base64.b64encode(sig).decode()}
+
+def check_join(auth, org, slug):
+    base = PUBLIC + "/o/%s/api/v1/org-join-requests" % slug
+    status, body, _ = call("GET", base + "/no-such-request", headers={"X-Flash-Poll-Token": "x"})
+    check("join request poll is public on %s (404, not 401)" % slug, status == 404 and "ERR_NOT_FOUND" in body, "%s %s" % (status, body[:120]))
+    status, body, _ = call("GET", base + "/no-such-request", headers={"Authorization": "Bearer x", "X-Flash-Poll-Token": "x"})
+    check("join request refuses an Authorization header", status == 400, "%s %s" % (status, body[:120]))
+    status, body, _ = call("GET", base + "/a/b")
+    check("nothing deeper is public", status == 401, str(status))
+    server_id = json.loads(call("GET", PUBLIC + "/o/%s/api/v1/hub" % slug)[1])["serverId"]
+    was = org["listingAllowed"]
+    call("PUT", CONSOLE + "/orgs/%s/listing" % org["orgId"], {"allowed": False}, auth)
+    status, body, _ = call("POST", base, signed_join_request(server_id))
+    check("an unlisted %s refuses a new join request with 404" % slug, status == 404, "%s %s" % (status, body[:120]))
+    if org["listedByOrg"] and org["status"] == "active":
+        call("PUT", CONSOLE + "/orgs/%s/listing" % org["orgId"], {"allowed": True}, auth)
+        status, body, _ = call("POST", base, signed_join_request(server_id))
+        check("a listed %s takes a signed join request" % slug, status == 201, "%s %s" % (status, body[:200]))
+        if status == 201:
+            made = json.loads(body)
+            poll = {"X-Flash-Poll-Token": made["pollToken"]}
+            status, body, _ = call("GET", base + "/" + made["requestId"], headers=poll)
+            check("the request polls as pending", status == 200 and json.loads(body)["status"] == "pending", "%s %s" % (status, body[:120]))
+            status, _, _ = call("DELETE", base + "/" + made["requestId"], headers=poll)
+            check("the request is withdrawn", status == 204, str(status))
+            status, body, _ = call("GET", base + "/" + made["requestId"], headers=poll)
+            check("the request then reads cancelled", status == 200 and json.loads(body)["status"] == "cancelled", "%s %s" % (status, body[:120]))
+    status, body, _ = call("PUT", CONSOLE + "/orgs/%s/listing" % org["orgId"], {"allowed": was}, auth)
+    check("operator switch for %s put back to %s" % (slug, was), status == 200, body)
+
 def secret_file(name):
     return open(os.path.join(HERE, "secrets", name)).read()
 
@@ -149,6 +206,8 @@ def main():
     if slugs and slugs[-1] in orgs:
         status, body, _ = call("GET", CONSOLE + "/orgs", headers=auth)
         check_listing(auth, {o["slug"]: o for o in json.loads(body)["orgs"]}, slugs[-1])
+        status, body, _ = call("GET", CONSOLE + "/orgs", headers=auth)
+        check_join(auth, {o["slug"]: o for o in json.loads(body)["orgs"]}[slugs[-1]], slugs[-1])
     status, body, _ = call("GET", CONSOLE + "/audit?limit=5", headers=auth)
     check("audit chain intact", status == 200 and json.loads(body)["chainOk"] is True, body[:200])
     call("DELETE", CONSOLE + "/session", headers=auth)

@@ -16677,6 +16677,14 @@ trees, so that run carried the same relay code that had just failed twice and pa
 the two green full gates on pre-E, the evidence now says this case fails on **machine and load**, not on tree content.
 A third run on the unmodified `c5d825f9` tree is in flight to make the pattern explicit rather than inferred.
 
+### Recheck 2026-12-09 (M5-3/M5-4 gate, branch `feature/master-server`)
+Gate half A on the join-request routes failed `:server:test` with one case of this class,
+`RelayDeliveryContractTest.shutdownKicksEverySessionKeepsUnacknowledgedMessagesAndRefusesNewOnes`
+("the message bob never acknowledged was moved to the mailbox expected:<1> but was:<0>"). The change touches no relay
+code (join-request routes, the API gate's public-path rule, three rate limiters, console routes). Following the
+procedure above: the class alone PASSED, then half B (202/0) and the `:server` part of half A (120/0) PASSED on the
+same tree. Still OPEN; the hardening pass is still owed.
+
 ## ERROR-960 — Desktop PTT frames reached the playout zero times under gate load
 
 ### Date / area / environment

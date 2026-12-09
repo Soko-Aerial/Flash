@@ -17,6 +17,8 @@ import com.transfer.flash.server.PassphraseSource
 import com.transfer.flash.server.auth.HubKeyStore
 import com.transfer.flash.server.auth.InviteScope
 import com.transfer.flash.server.config.ServerConfig
+import com.transfer.flash.server.tenancy.ListingState
+import com.transfer.flash.server.tenancy.MasterHooks
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -54,6 +56,19 @@ import com.transfer.flash.server.testing.PostgresTestDatabase
  *   does after its step-up check; the step-up itself is covered by `StepUpAuthTest`.
  * - `jitter` / `tickMs` on the client side are constructor parameters the client already exposes.
  */
+/**
+ * The master's side of one organisation for a hub test: organisation 7, listed while [visible]. The real one is `OrgHooks`
+ * (`:server:master`), exercised end to end by `MasterTwoOrganisationsE2eTest`.
+ */
+class ListedHooks(@Volatile var visible: Boolean = true) : MasterHooks {
+    override val orgId: Long = 7
+    override suspend fun listingState(): ListingState = ListingState(allowedByMaster = true, listedByOrg = visible, active = true)
+    override suspend fun setListedByOrg(listed: Boolean) {
+        visible = listed
+    }
+    override suspend fun setDescription(text: String) = Unit
+}
+
 class E2eClock {
     @Volatile
     private var offsetMs: Long = 0L
@@ -99,6 +114,8 @@ class E2eHub(
     val clock: E2eClock = E2eClock(),
     private val configure: (ServerConfig) -> ServerConfig = { it },
     private val limits: () -> com.transfer.flash.server.http.HubRateLimits = { com.transfer.flash.server.http.HubRateLimits() },
+    /** [MasterHooks.None] for a standalone hub; [ListedHooks] for one a master runs. */
+    private val masterHooks: MasterHooks = MasterHooks.None,
 ) {
     private val root: File = Files.createTempDirectory("flash-e2e").toFile()
     val dataDir: File = File(root, "data").also { it.mkdirs() }
@@ -131,7 +148,7 @@ class E2eHub(
     )
 
     fun start(): E2eHub {
-        services = HubServices.build(PostgresTestDatabase.withDatabase(config()), clock = clock::now, limits = limits())
+        services = HubServices.build(PostgresTestDatabase.withDatabase(config()), clock = clock::now, limits = limits(), masterHooks = masterHooks)
         services.start(wait = false)
         return this
     }

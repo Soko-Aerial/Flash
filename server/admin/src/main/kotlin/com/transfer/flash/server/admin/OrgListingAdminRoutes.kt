@@ -74,7 +74,7 @@ internal fun Route.orgListingRoutes(d: AdminApiDeps) {
 }
 
 /** The session of an organisation-scope administrator on a hub run by a master; null after answering otherwise. */
-private suspend fun ApplicationCall.orgAdminInMasterMode(d: AdminApiDeps): AdminSession? {
+internal suspend fun ApplicationCall.orgAdminInMasterMode(d: AdminApiDeps): AdminSession? {
     val session = adminSession(d) ?: return null
     if (!requireOrg(d.scopeOf(session))) return null
     if (d.masterHooks.orgId == null) {

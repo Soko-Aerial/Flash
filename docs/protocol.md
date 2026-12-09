@@ -1817,6 +1817,97 @@ hub's admin API. A standalone hub answers `404` on all three, and its console hi
 - The organisation's switch is kept while the operator's switch is off, but nothing is listed until both are on.
 - The display name stays master-only.
 
+## Organisation join requests v1 (M5, MASTER-MULTITENANT-PLAN §9, 2026-12-09)
+
+A device that is not a member of an organisation asks to join it. An organisation administrator accepts or rejects. The
+device collects the answer by polling with a secret token, and on acceptance it enrols with an ordinary invite token that
+only its own key can redeem.
+
+**Where.** The applicant's three routes exist only on a hub a master runs, reached as `/o/<slug>/api/v1/...` through the front
+door. On a standalone hub they are not registered: like any unknown `/api/v1` path, a call without a bearer answers `401`.
+They are public: the gate lets `POST /api/v1/org-join-requests` and `GET|DELETE /api/v1/org-join-requests/{id}` through
+without a device bearer, and nothing deeper (`/api/v1/org-join-requests/{id}/x` still needs one).
+
+| Route | Request | Answer |
+|---|---|---|
+| `POST /api/v1/org-join-requests` | `OrgJoinRequestCreateDto` | `201 OrgJoinRequestCreatedDto` |
+| `GET /api/v1/org-join-requests/{id}` | header `X-Flash-Poll-Token` | `200 OrgJoinRequestStatusDto` |
+| `DELETE /api/v1/org-join-requests/{id}` | header `X-Flash-Poll-Token` | `204` (pending → cancelled) |
+
+**DTOs** (`core/hub-protocol` `rest/OrgJoinDtos.kt`).
+- `OrgJoinRequestCreateDto { deviceId, subjectPublicKey, displayName, note = "", createdAtMs, proof }`. `subjectPublicKey` is
+  the Base64 X.509 SPKI of the device's P-256 identity key, as in `EnrollRequest`.
+- `OrgJoinRequestCreatedDto { requestId, pollToken, status = "pending", expiresAtMs }`. The poll token is shown once.
+- `OrgJoinRequestStatusDto { status, expiresAtMs, enrolToken?, rejectReason? }`. `enrolToken` is present only while the status
+  is `accepted`, `rejectReason` only when it is `rejected`. Absent fields are null.
+- `status` is one of `pending`, `accepted`, `rejected`, `cancelled`, `expired`, `enrolled` (`OrgJoinStatus`).
+
+**Proof.** `proof` is Base64 DER ECDSA P-256 / SHA-256 by the device key over `HubAuth.orgJoinProofBytes`:
+`AuthCanonicalWriter("flash-org-join-v1")`, then `deviceId`, `subjectPublicKey`, `serverId` (the hub's root fingerprint, 64
+upper-case hex), `displayName`, `note` as length-prefixed UTF-8, and `createdAtMs` as an 8-byte big-endian long. The fields
+are signed exactly as sent; the hub cleans `displayName` and `note` only after verifying. `HubClientAuth.signOrgJoinProof`
+makes it; the golden vector is `CertGoldenVectorTest.orgJoinProofGoldenVector`.
+
+**Creating.** The checks run in this order:
+1. A call with an `Authorization` header: `400 ERR_BAD_REQUEST "Join requests do not take an Authorization header."` (on all
+   three routes: a poll token is never a bearer, and a bearer never reaches these handlers).
+2. 5 creates per hour per client address, then `429 ERR_RATE_LIMIT` with `Retry-After`.
+3. The organisation is not listed now (`MasterHooks.listingState().visible`): `404 ERR_NOT_FOUND`. Only creation is gated;
+   an applicant already waiting can still poll and withdraw after the organisation leaves the list.
+4. 3 creates per day per `deviceId`, then `429`.
+5. Validation, each `400 ERR_BAD_REQUEST "This field is not valid: <field>."`:
+   - `deviceId` (the hub's device id rule);
+   - `subjectPublicKey` (a P-256 SPKI);
+   - `displayName` (`HubNames.clean`, 1..128 code points);
+   - `note` (one line, 0..200 code points after cleaning);
+   - `createdAtMs` (within 5 minutes of the hub clock, and later than every earlier create from this `deviceId`, so a
+     captured request cannot be replayed);
+   - `proof`.
+6. An active member with this `deviceId`: `409 ERR_CONFLICT "This device is already a member."`.
+7. A waiting request from this `deviceId`:
+   - with the same key: `201` with the **same** `requestId` and a **new** `pollToken` (the old token stops working) and the
+     same `expiresAtMs`;
+   - with another key: `409 ERR_CONFLICT "A request from this device is already waiting."`.
+8. 500 waiting requests already: `429 ERR_RATE_LIMIT "This organisation has too many waiting requests. Try again later."`.
+
+A waiting request expires 14 days after it was made.
+
+**Polling and withdrawing.** Both share one budget of 120 calls per hour per request id. An unknown id, a wrong token and a
+missing token all answer `404 ERR_NOT_FOUND "There is no such request."` through the same code path (the token is compared in
+constant time against a fixed hash when the id is unknown). `GET` sets `Cache-Control: no-store`. `DELETE` of a request that is
+no longer waiting answers `409 ERR_CONFLICT "This request is no longer waiting."`.
+
+**Accepting.** The administrator accepts into a department (or none) with role `member`. In one transaction the hub creates a
+one-use member invite valid for 7 days and **bound to the key that asked** (`hub_invites.bound_spki_sha256`), keeps its
+token sealed with the hub's data key, and marks the request `accepted` until the same 7 days end. The device's next poll
+returns the token as `enrolToken`, and the device enrols with `POST /api/v1/enroll` as with any invite.
+
+Enrolment refuses a bound invite to any other key with `403 ERR_FORBIDDEN "This invite belongs to another device."`, before
+anything is consumed. A successful enrolment marks the request `enrolled` and drops the sealed token in the same
+transaction. Accepted but not used in 7 days: the hub revokes the invite, drops the token and marks the request `expired`.
+
+**Retention.** A finished request (rejected, cancelled, expired or enrolled) is deleted 30 days after its expiry, so the
+device can still read a rejection for a while.
+
+**The organisation's side (tenant console).** Organisation scope only; a department head gets `403`. A standalone hub, or a
+hub that cannot enrol yet, answers `404`. No step-up: the minted invite is one-use, member-only and bound to one key.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /admin/api/v1/org-join-requests?status=pending&cursor=&limit=` | none | `OrgJoinRequestPageDto { items, nextCursor }` |
+| `POST /admin/api/v1/org-join-requests/{id}/accept` | `{"departmentId": "..."}` or `{}` | `OrgJoinRequestDto` |
+| `POST /admin/api/v1/org-join-requests/{id}/reject` | `{"reason": "..."}` or `{}` | `OrgJoinRequestDto` |
+
+- `OrgJoinRequestDto` has `id`, `deviceId`, `displayName`, `note`, `status`, `createdAtMs`, `expiresAtMs`, `decidedAtMs`,
+  `decidedBy`, `departmentId` and `rejectReason`. The console shows the first 8 characters of `deviceId` in the list.
+- `status` is one of the six statuses, default `pending`; `limit` is 1..100, default 50; the order is creation time. A
+  request past its expiry is listed as `expired` before the minute's sweep has run.
+- Accepting into a department that does not exist: `400 "That department no longer exists."`.
+- A reason longer than 200 code points after cleaning: `400 "The reason is longer than 200 characters."`.
+- Deciding a request that is no longer waiting: `409 "This request is no longer waiting."`; an unknown id: `404`.
+- Audited as `orgjoin.accept` and `orgjoin.reject`. The applicant's routes audit `orgjoin.create` and `orgjoin.cancel`, and
+  the sweep `orgjoin.sweep`.
+
 ## Hub group rosters on the LAN (Plan B Phase B4, ADR-135 section 10)
 
 **Signed roster statement** (`GroupRosterStatement`, domain tag `flash-hub-roster-v1`): fields `groupId`, `groupName`, `departmentId`,
