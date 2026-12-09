@@ -19143,3 +19143,52 @@ pressure, so the fix is reasoned from the code order above, not reproduced.
 
 ### Status
 RESOLVED (test-side). Reopen if it fails again.
+
+## ERROR-1139 — A tenant's database role could connect to the master's database (`flash_master`)
+
+### Date
+2026-12-09
+
+### Area
+Master service (M3) / PostgreSQL isolation (MASTER-MULTITENANT-PLAN §7.2, MTEN-09)
+
+### Symptoms
+On the first test-server deployment (M3-7), `psql -U flash_org_1 -d flash_master` connected. The role could list the
+master's 8 table names. Reading rows was refused (`permission denied for table master_orgs` and `master_org_secrets`), so
+no secret was readable. `flash_org_1 -> flash_org_2` was refused as intended, and so was every other organisation's database.
+
+### Environment
+`myserver`, `postgres:18-alpine`, compose project `flash-master`, build `89f1f1ac`. The local socket uses `trust` inside the
+container, so the check tests the database privilege alone.
+
+### Root cause
+PostgreSQL grants `CONNECT` and `TEMPORARY` on every new database to `PUBLIC`. The master revokes them on each organisation's
+database (`TenantDatabases.ensure`), but nothing revoked them on its own database: `init-master-db.sh` created `flash_master`
+with the default ACL, and the maintenance database `postgres` kept it too. The embedded test server could not show it,
+because there the master's "database" is a schema on the shared test database.
+
+### Failed attempts
+None. A master schema migration was rejected before it was tried: in tests the master's database is the shared test
+server's database, so revoking PUBLIC there would lock out the test role.
+
+### Working fix
+- `tools/master-test-server/init-master-db.sh` revokes `CONNECT, TEMPORARY` from PUBLIC on `flash_master` and `postgres`.
+- `TenantDatabases.openToEveryRole(conn)` names a database that every role may connect to. `serve-master` logs a WARN with
+  the exact `REVOKE` when its own database is open, so another deployment cannot miss it.
+- The live test database got the same two statements by hand, because the init script runs only on an empty `pgdata`.
+
+### Verification
+- `TenantDatabasesTest.aDatabaseLeftOpenToEveryRoleIsNamedAndATenantsIsNot` passes; the master module passes 107/0. The
+  mutation "always null" is caught (`expected:<postgres> but was:<null>`).
+- On the server after the revoke:
+  - `flash_org_1` is refused on `flash_master`, `postgres` and `flash_org_2`;
+  - `flash_org_2` is refused on `flash_org_1`;
+  - each role still connects to its own database;
+  - both organisations still answer 200 through the tunnel.
+
+### Related files
+- `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt`, `MasterServer.kt`
+- `tools/master-test-server/init-master-db.sh`, `docs/deploy/MASTER-SERVER-DEPLOYMENT.md`
+
+### Status
+RESOLVED on the test server. A production deployment (M9) must apply the same `REVOKE`s; the start-up WARN names them.

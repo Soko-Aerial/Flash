@@ -1,0 +1,117 @@
+# Flash master — deployment (TEST server first, D-16)
+
+The master (MASTER-MULTITENANT-PLAN §7, ADR-401) runs many organisations in one JVM, each as a full hub behind one front
+door at `/o/<slug>`. This document covers the **test** deployment on `myserver` (§12). A production deployment (M9) is
+blocked on OD-3 and on the owner's M8 sign-off. The backup runbook and restore drill (§12 item 5) are added in M8.
+
+## What runs
+
+| Part | Where | Notes |
+|---|---|---|
+| `flash-master-master-1` | host network, `127.0.0.1:28443` front door, `127.0.0.1:28444` console | `serve-master`; each organisation's hub binds `127.0.0.1:20000+2·id` and `+1` |
+| `flash-master-postgres-1` | own network, published on `127.0.0.1:25432` | role `flash_master` (`LOGIN CREATEDB CREATEROLE`, not a superuser), database `flash_master`, one `flash_org_<id>` database and role per organisation |
+| `flash-master-tunnel-1` | host network | Cloudflare quick tunnel to `http://127.0.0.1:28443`; its URL is `FLASH_MASTER_PUBLIC_URL` |
+
+All of it lives in `~/flash-master` with compose project name `flash-master`. It shares nothing with the test hub
+(`~/flash-hub`, project `flash-hub`, ports 18443/18444) and publishes nothing on 80/443. The files are in
+`tools/master-test-server/`.
+
+Why host networking: the master binds loopback only and speaks plain HTTP (ADR-401 decision 5). In a bridge network the
+tunnel could not reach it; on the host's network the tunnel reaches `127.0.0.1:28443` and the console is reached over an
+SSH tunnel, as on a real server.
+
+## Secrets (created on the server, never copied off it)
+
+| File | What |
+|---|---|
+| `data/master.kek` | The master key (`master-init`). It seals every organisation's root key and database password. **Without it no organisation can be opened.** |
+| `data/master-listing.pk8` | The organisation list signing key (M4 uses it). |
+| `secrets/postgres.password` | PostgreSQL superuser (uid 70 owns its copy). |
+| `secrets/master-db.password`, `.pg` | The `flash_master` role's password: the master's copy (root) and PostgreSQL's (uid 70). |
+| `secrets/master-admin-<name>.password`, `.otpauth` | A master administrator made by `admin-add.sh`. Import the `.otpauth` line into an authenticator app, or replace it with `master-admin-add --reset-totp`. |
+| `secrets/org-<slug>.setup` | The setup address and one-time code of an organisation made by `smoke.py`. |
+
+## First deployment
+
+From the repository root on the PC:
+
+```text
+tools\flash-gradle.cmd :server:installDist --no-daemon --no-configuration-cache
+tar -C server/build/install -czf %TEMP%\flash-master-app.tgz server
+ssh myserver "mkdir -p ~/flash-master"
+scp tools/master-test-server/{docker-compose.yml,init-master-db.sh,up.sh,status.sh,down.sh,admin-add.sh,admin_add.py,smoke.py,README.md} myserver:~/flash-master/
+scp %TEMP%\flash-master-app.tgz myserver:~/flash-master/
+```
+
+On the server:
+
+```text
+cd ~/flash-master && sed -i 's/\r$//' *.sh *.py *.yml && chmod +x *.sh
+mkdir -p app && tar -xzf flash-master-app.tgz -C app --strip-components=1 && rm flash-master-app.tgz
+docker compose config -q
+./up.sh                              # secrets, postgres, tunnel, master-init once, master
+./admin-add.sh <name>                # first master administrator
+python3 smoke.py <name> <slug> <slug2>
+```
+
+Before and after, record `docker ps` and `curl -s http://127.0.0.1:18443/health` to show the test hub was not disturbed.
+
+## Database isolation (ERROR-1139)
+
+PostgreSQL lets every role connect to a new database. `init-master-db.sh` therefore revokes `CONNECT, TEMPORARY` from
+PUBLIC on `flash_master` and `postgres`, and the master closes each organisation's database itself. On a database made
+any other way, run as its owner:
+
+```text
+REVOKE CONNECT, TEMPORARY ON DATABASE flash_master FROM PUBLIC;
+```
+
+`serve-master` logs a WARN naming the database while it is still open to every role.
+
+## Expected log lines
+
+- `HubKeyStore - Generated a NEW delegate key ... It has no authority until the offline root ...` once per new organisation:
+  the master installs that organisation's delegation in the next step (`step=DELEGATION result=done`). It is a warning only
+  for a standalone hub.
+
+## Test deployment record (M3-7, 2026-12-09)
+
+- Build `89f1f1ac` (`:server:installDist`). `~/flash-master` did not exist; nothing outside it was changed. The before-state
+  (containers, test hub `/health`, SHA-256 of `~/flash-hub/docker-compose.yml` and `.env`) is in
+  `~/flash-master/deployments/preflight-20261209T011757Z.txt`.
+- `up.sh`: PostgreSQL healthy, tunnel URL published, `master-init` once, master healthy. One master administrator was made
+  with `admin-add.sh`; its password and authenticator are in `secrets/` on the server.
+- `smoke.py operator alpha-test beta-test`: 24 checks, 0 failures. They cover:
+  - console sign-in and the cookie flags;
+  - creating two organisations, both answering through the tunnel;
+  - the management and console paths answering 404 through it;
+  - suspending one with 403 and the sentence while the other keeps working, then Resume;
+  - the audit chain.
+- Recreating the master brought both organisations back. The test hub stayed `healthy` throughout.
+- Memory after start: master 151 MiB, PostgreSQL 92 MiB.
+
+## Upgrading the master
+
+```text
+# PC: build and copy the tarball as above. Server:
+cd ~/flash-master && rm -rf app.prev && mv app app.prev && mkdir app && tar -xzf flash-master-app.tgz -C app --strip-components=1
+docker compose up -d --no-deps --force-recreate master
+```
+
+Always name the service: a recreated tunnel gets a new public URL, which breaks every invite and setup address already
+issued (run `./up.sh` again to publish the new one).
+
+## Rollback
+
+- Stop it: `./down.sh`. The test hub is not affected.
+- Previous build: `rm -rf app && mv app.prev app`, then recreate `master` as above.
+- Remove the test deployment entirely: `docker compose down`, then copy `data/`, `pgdata/` and `secrets/` aside (the KEK is
+  in `data/`) before deleting `~/flash-master`.
+
+## Console
+
+```text
+ssh -N -L 28444:127.0.0.1:28444 myserver
+```
+
+then open `http://127.0.0.1:28444/master/` (MTEN-16). The console is never served through the public URL (MTEN-17).

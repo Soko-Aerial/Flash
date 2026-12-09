@@ -110,6 +110,20 @@ class TenantDatabasesTest {
     }
 
     @Test
+    fun aDatabaseLeftOpenToEveryRoleIsNamedAndATenantsIsNot() {
+        // The test server's maintenance database keeps PostgreSQL's default: every role may connect (the deploy revokes it).
+        DriverManager.getConnection(TestMasterRole.url, TestMasterRole.NAME, TestMasterRole.PASSWORD).use { c ->
+            val name = c.createStatement().executeQuery("SELECT current_database()").let { it.next(); it.getString(1) }
+            assertEquals(name, TenantDatabases.openToEveryRole(c))
+        }
+        val a = name(9010)
+        databases.ensure(a, "password-0123456789-xyz")
+        DriverManager.getConnection(databases.url(a), a, "password-0123456789-xyz").use { c ->
+            assertEquals(null, TenantDatabases.openToEveryRole(c))
+        }
+    }
+
+    @Test
     fun theGrantFormFollowsTheServerVersion() {
         assertEquals("GRANT flash_org_1 TO \"flash_master\" WITH SET TRUE", TenantDatabases.grantStatement("flash_org_1", "flash_master", 160_000))
         assertEquals("GRANT flash_org_1 TO \"flash_master\" WITH SET TRUE", TenantDatabases.grantStatement("flash_org_1", "flash_master", 180_007))

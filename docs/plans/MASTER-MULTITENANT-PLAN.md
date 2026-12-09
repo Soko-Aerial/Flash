@@ -2023,7 +2023,8 @@ its devices reconnect by themselves. Nothing is deployed yet (M3-7, D-16). ADR-4
 | M3-3 | `7a4c6b58` | provisioner (9 crash-safe steps, Retry, Discard), tenant databases, delegations and renewal, device limit | master 64 |
 | M3-4 | `48a528b9` | runtime manager, front door, HTTP and WebSocket proxy, suspend/resume/restart, `serve-master` | halves A+B green |
 | M3-5 | `67f38be3` | master console API and UI, `CsrfGuard`/headers to foundation | 866/0; Node 17 + 102 |
-| M3-6 | (this commit) | exit test, `docs/master-routes.txt`, docs, ADR-401, backlog | halves A 775 + B 867 = 1 642; one A failure was ERROR-958, fixed here (13/13) |
+| M3-6 | `89f1f1ac` | exit test, `docs/master-routes.txt`, docs, ADR-401, backlog | halves A 775 + B 867 = 1 642; one A failure was ERROR-958, fixed here (13/13) |
+| M3-7 | (this commit) | test-server deployment (`tools/master-test-server`, deploy guide), ERROR-1139 fix | smoke 24/0 on `myserver`; master 107/0 |
 
 **Mutations** (each run, caught, restored): code replay guard and audit link check (M3-2); first delegation reissued, file
 serial ignored, `REVOKE CONNECT` removed (M3-3); `X-Forwarded-For` appended, management block removed, suspension ignored

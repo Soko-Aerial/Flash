@@ -1,5 +1,31 @@
 # Progress Log
 
+## 2026-12-09 — M3-7: the master deployed to the test server beside the test hub (D-16)
+
+### Worked on
+MASTER-MULTITENANT-PLAN §12 for M3: `tools/master-test-server/` (compose, `up.sh`, `admin-add.sh`, `smoke.py`) and
+`docs/deploy/MASTER-SERVER-DEPLOYMENT.md`. The doc was written before the deployment was run.
+
+### Changed
+- `~/flash-master` on `myserver`: the master, PostgreSQL 18 and a quick tunnel. Nothing outside that directory changed. The
+  before-state is in `deployments/preflight-20261209T011757Z.txt`.
+- ERROR-1139:
+  - `init-master-db.sh` revokes PUBLIC `CONNECT` on `flash_master` and `postgres`.
+  - `TenantDatabases.openToEveryRole` and a WARN at `serve-master` start.
+  - The same `REVOKE`s were applied to the live test database by hand.
+
+### Verification
+- `smoke.py` 24/0: sign-in, two organisations, 404s through the tunnel, suspend/resume, the audit chain.
+- A master recreate brought both organisations back. The test hub stayed healthy.
+- MTEN-05, 09 and 17 PASS; MTEN-04 and 07 PARTIAL.
+- `:server:master:test` 107/0; the ERROR-1139 mutation is caught.
+
+### Remaining
+MTEN-06, 08 and 16 (owner, devices and a browser), the 5-code lockout on the server (MTEN-04), and the M8 gate.
+
+### Next AI
+M4: the signed organisation list. Redeploy to `~/flash-master` with `docs/deploy/MASTER-SERVER-DEPLOYMENT.md` "Upgrading".
+
 ## 2026-12-09 — Phase M3: the master service (ADR-401), host-verified, not on the test server yet
 
 ### Worked on

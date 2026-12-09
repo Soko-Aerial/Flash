@@ -111,6 +111,16 @@ class TenantDatabases(
         private val NAME = Regex("^flash_org_[1-9][0-9]{0,8}$")
         private const val PG16: Int = 160_000
 
+        /**
+         * The name of [conn]'s database when every role may connect to it (PostgreSQL's default for a new database), else
+         * null. §7.2 wants only the master's role in `flash_master`: a tenant's role could otherwise connect and list the
+         * master's tables (it cannot read their rows). `serve-master` warns; the test deployment's init script revokes it.
+         */
+        fun openToEveryRole(conn: Connection): String? =
+            conn.prepareStatement("SELECT current_database(), has_database_privilege('public', current_database(), 'CONNECT')").use { st ->
+                st.executeQuery().use { rs -> rs.next(); rs.getString(1).takeIf { rs.getBoolean(2) } }
+            }
+
         private fun checkName(name: String): String {
             require(NAME.matches(name)) { "not an organisation database name" }
             return name

@@ -1,5 +1,24 @@
 # Current Handoff
 
+> **2026-12-09 (latest) — M3-7: the master runs on the test server `myserver` beside the test hub (`~/flash-master`, compose project `flash-master`).**
+> - Build `89f1f1ac` plus the ERROR-1139 fix in this commit. The tenant hubs bind `127.0.0.1:20002..20005`.
+> - Ports: front door `127.0.0.1:28443`, console `127.0.0.1:28444`, PostgreSQL `127.0.0.1:25432`.
+> - Public URL (quick tunnel, changes when the tunnel is recreated): `grep FLASH_MASTER_PUBLIC_URL ~/flash-master/.env`.
+> - Console: `ssh -N -L 28444:127.0.0.1:28444 myserver`, then `http://127.0.0.1:28444/master/` (MTEN-16, owner).
+> - Secrets, on the server only:
+>   - `~/flash-master/data/master.kek` and `master-listing.pk8`. **Back up `data/` before any change.**
+>   - `~/flash-master/secrets/`: the database passwords, the administrator `operator` (`.password`, `.otpauth`), and
+>     `org-<slug>.setup`.
+> - Listing key fingerprint, for the debug app in M7: `5A09E1F6D83B25112F869DD39D3D5E078E3F2E1F8C26EA7FF65E00777465DCEA`.
+> - Test organisations `alpha-test` (id 1) and `beta-test` (id 2).
+> - Results:
+>   - `smoke.py`: 24/0. A recreate brings both organisations back.
+>   - MTEN-05, MTEN-09 and MTEN-17 PASS. MTEN-04 and MTEN-07 PARTIAL. MTEN-06, 08, 16 and 10..15 are owed.
+>   - ERROR-1139 (a tenant role could connect to `flash_master`) was fixed and re-checked on the server.
+> - Before-state: `~/flash-master/deployments/preflight-20261209T011757Z.txt`.
+> - Rollback: `cd ~/flash-master && ./down.sh`. The test hub was not touched.
+> - Next: M4 (the signed organisation list). Its explain-back and code are drafted in the scratchpad of the session that did M3-7.
+
 > **2026-12-09 (latest) — Phase M3 built on `feature/master-server`: the master service (ADR-401). Host-verified, not on the test server.**
 > - `server serve-master` runs many organisations, each a full hub on fixed loopback ports, behind one front door at `/o/<slug>`. The master console is on loopback only.
 > - Exit test `MasterTwoOrganisationsE2eTest`: two organisations stay apart; one is suspended while the other keeps working.

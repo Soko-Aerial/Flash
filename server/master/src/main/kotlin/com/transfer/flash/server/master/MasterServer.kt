@@ -67,6 +67,13 @@ class MasterServer(
             throw MasterSetupException("The master's database role lacks $it. Grant it (ALTER ROLE ... $it) and start again.")
         }
         checkConnections()
+        db.withConnection { TenantDatabases.openToEveryRole(it) }?.let { name ->
+            log.warn(
+                "Every PostgreSQL role may connect to the master's database {}. As its owner run: REVOKE CONNECT, TEMPORARY ON DATABASE {} FROM PUBLIC " +
+                    "(docs/deploy/MASTER-SERVER-DEPLOYMENT.md).",
+                name, name,
+            )
+        }
         runBlocking { runtimes.startAll() }
         runCatching { renewer.renewDue() }.onFailure { log.warn("master.delegation.renew result=failed error={}", it.javaClass.simpleName) }
         scheduler.scheduleWithFixedDelay({ runCatching { renewer.renewDue() } }, 1, 1, TimeUnit.DAYS)
