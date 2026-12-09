@@ -2154,5 +2154,60 @@ through the tunnel verified under `master-listing.pub`.
 **Owed:** MDIR-01 and MDIR-04 are PARTIAL (the app side is M7). MDIR-05 (the console card in a real browser, and the Group
 policy fix) and MDIR-02/03 (the app, M7).
 
+### M5 explain-back (2026-12-09, branch `feature/master-server`, after M4 `1d3d7e08`)
+
+**Goal.** A person who found an organisation in the list (M4) can ask to join it from the app without an invite. The
+organisation's administrator accepts or rejects each request in the console. An accepted request becomes a one-use invite
+bound to the key of the device that asked, which only that device can redeem; the app collects it by polling. This phase
+is the server side only; the app is M7.
+
+**Scope decisions, written before any code:**
+1. **Where it lives.** The store and service go in `:server:identity` (package `orgjoin`), because accepting mints an
+   invite and enrolling marks the request inside the enrolment transaction. The admin routes go in `:server:admin`
+   (`OrgJoinAdminRoutes.kt`, beside `OrgListingAdminRoutes.kt`). The wire (DTOs, `PATH_ORG_JOIN_REQUESTS`, the proof
+   bytes and the client signer) goes in `core/hub-protocol` and `core/security`, beside the enrolment proof.
+2. **The schema is its own migration component** (`orgjoin` v1). It runs on every hub, standalone included, so the
+   enrolment transaction can always mark a request. `hub_invites.bound_spki_sha256` is identity migration 2 (`ADD COLUMN IF
+   NOT EXISTS`, nullable).
+3. **Master mode only, as an unknown route.** On a standalone hub the three public routes are not registered and the gate
+   does not treat their paths as public. A caller therefore gets exactly what any unknown `/api/v1` path answers (401
+   without a bearer). `docs/protocol-routes.txt` stays the standalone table; the routes a tenant adds over it go into a new
+   `# [tenant]` section of `docs/master-routes.txt`, checked by a test that builds a hub with master hooks. The three admin
+   routes exist on every hub and answer 404 standalone, like the M4 listing routes.
+4. **The plan contradicts itself on unlisted organisations.** §9.2 says listing gates creation only, so an applicant who
+   was already accepted can still collect the result. The exit list says "unlisted org → 404 on all three routes". §9.2 is
+   the specific rule and the one that does not strand an accepted applicant, so: unlisted → `POST` 404; `GET` and `DELETE`
+   keep working for an existing id; standalone → all three absent.
+5. **Same 404 for an unknown id and a wrong token.** Both paths hash the presented token and compare in constant time
+   against the stored hash, or against a fixed dummy hash when the id is unknown, then answer one body.
+6. **Limits.** `HubRateLimits` gains `orgJoinCreateIp` (5/hour, keyed by the client-address hash), `orgJoinCreateDevice`
+   (3/day per device id) and `orgJoinPoll` (120/hour per request id). The 500-pending cap is a `COUNT` inside the create
+   transaction.
+7. **The sealed invite token** uses the hub's data key (`SecretBox` from `data.key`, the same box that seals the mailbox).
+   The context names the request id, so a sealed token cannot be moved to another row.
+8. **Concurrency.** Accept, reject, cancel and expiry are each one `UPDATE … WHERE status = 'pending'` (accept and expiry
+   on accepted: `'accepted'`) inside an immediate transaction. Exactly one wins, and the loser answers 409.
+9. **Strings** come from the plan: "This invite belongs to another device.", "This device is already a member.", "A
+   request from this device is already waiting.", "This organisation has too many waiting requests. Try again later."
+
+**Five ways this goes wrong, and the guard for each:**
+1. **Someone else redeems the accepted invite** (it leaks from the database or a log). Guard: the invite is bound to the
+   SPKI hash and `enrollDevice` refuses another key (tested). The token is sealed at rest and never logged, and a
+   log-capture test greps for it.
+2. **A poll token works as a device bearer, or a bearer reaches these routes.** Guard: the token travels only in
+   `X-Flash-Poll-Token`; any `Authorization` header on these routes answers 400; a gate test checks that every other
+   `/api/v1` path still needs a bearer.
+3. **The routes enumerate requests or members.** Guard: unknown id and wrong token give the same body through the same
+   code path. The member conflict needs a valid proof for that device id's key.
+4. **Spam fills the console.** Guard: the three limits at their boundaries (5 ok, 6th 429), the 500-pending cap, 14-day
+   expiry and housekeeping.
+5. **Accept races cancel or expiry and mints an orphan invite.** Guard: the status change and the invite insert share one
+   transaction on one connection (`IdentityStore.createInvite(conn, …)`). A concurrent accept/cancel test asserts one
+   winner and no invite row when cancel wins.
+
+**Steps:** M5-1 wire (DTOs, proof bytes and signer, golden vector); M5-2 store, service, bound invites, housekeeping;
+M5-3 public routes, gate prefix, limits, tenant route table; M5-4 admin routes, ConsoleScope rows, department-head 403;
+M5-5 docs (protocol "Organisation join requests v1", security, OJR-01..08), M5 report, redeploy on the test server.
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.
