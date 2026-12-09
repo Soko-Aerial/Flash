@@ -329,8 +329,8 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
         // A new administrator can approve everything the console can do: it needs the same step-up as a delegation.
         post {
             val session = call.adminSession(d) ?: return@post
-            if (!call.fullOnly(d)) return@post
             if (!call.requireOrg(d.scopeOf(session))) return@post
+            if (d.simple) return@post call.simpleAddAdmin(d, session)
             val b = call.body<AdminCreateBody>() ?: return@post
             if (!call.stepUpOk(d, session, StepUpActions.ADMIN_CREATE, b.username.trim())) return@post
             // Plan A1: creating a head = role DEPT_HEAD with departments, display name and an optional linked device.

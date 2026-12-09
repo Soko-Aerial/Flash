@@ -108,4 +108,29 @@ class OrgHooksTest {
         assertTrue(outbox.due(10).isEmpty())
         assertTrue(audit.page(limit = 10, offset = 0).none { it.action == "mail.queue" }, "nothing is audited that was not queued")
     }
+
+    private fun owner(email: String): Long? = db.withConnection { conn ->
+        conn.query("SELECT org_id FROM master_console_logins WHERE email_lower = ?", email) { it.getLong(1) }.firstOrNull()
+    }
+
+    @Test
+    fun aConsoleEmailBelongsToOneOrganisationAndOnlyItsOwnerReleasesIt() = runBlocking<Unit> {
+        val acme = OrgHooks(store, audit, org("acme"))
+        val other = OrgHooks(store, audit, org("other"))
+        assertTrue(acme.reserveConsoleEmail(" Ann@Example.com "))
+        assertEquals(acme.orgId, owner("ann@example.com"), "stored lower-case")
+        assertTrue(acme.reserveConsoleEmail("ann@example.com"), "reserving your own address again is fine")
+        assertFalse(other.reserveConsoleEmail("ANN@example.com"), "another organisation cannot have it")
+        other.releaseConsoleEmail("ann@example.com")
+        assertEquals(acme.orgId, owner("ann@example.com"), "and cannot release it")
+        acme.releaseConsoleEmail("ann@example.com")
+        assertEquals(null, owner("ann@example.com"))
+        assertTrue(other.reserveConsoleEmail("ann@example.com"), "a released address is free again")
+        assertFailsWith<IllegalArgumentException> { acme.reserveConsoleEmail("not an address") }
+        other.releaseConsoleEmail("not an address")
+        val actions = audit.page(limit = 20, offset = 0).map { it.action to it.details }
+        assertTrue(actions.contains("console.email.reserve" to "email=a***@example.com result=taken"), actions.toString())
+        assertTrue(actions.none { "ann@example.com" in it.second }, "the audit masks the address")
+        assertFailsWith<NotATenantException> { MasterHooks.None.reserveConsoleEmail("ann@example.com") }
+    }
 }

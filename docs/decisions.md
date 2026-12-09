@@ -9419,6 +9419,24 @@ A mailbox compromise gives the console password for an account without TOTP. Thi
      retries over about five hours give the operator time to fix the password before mail is lost.
   4. A row that fails for good has its parameters wiped too, as nobody will send it again.
 
+### Built (M6-3a, 2026-12-09)
+- **Tenant side of accounts and links:** `ConsoleAccounts` in `:server:admin` (admin migration step 3, `admin_setup_links`),
+  the public routes `/password/forgot`, `/password/reset`, `/email/confirm`, `/setup/complete-link`, and the SIMPLE
+  `POST /admins`, `DELETE /admins/{username}` and `POST /account/email`. `MasterHooks` gained `reserveConsoleEmail` and
+  `releaseConsoleEmail`, implemented by `OrgHooks` over `master_console_logins` and audited with masked addresses. New rate
+  buckets `consoleForgotEmail` (3/h) and `consoleForgotIp` (10/h).
+- **Deviations from the plan text, each deliberate:**
+  1. A link is `<console>/#/<page>/<token>` (`setup`, `reset`, `confirm-email`), not `<console>/setup#<token>`: the console is a
+     hash-routed page, so the token is still only in the fragment and the hub needs no new HTML path.
+  2. With no mail server, `POST /password/forgot` answers `503` with `mail_unavailable` for **every** address instead of a `202`
+     that sends nothing: "nothing fails silently" (§10.6.1), and the answer says nothing about any account.
+  3. `admin_setup_links` also stores `username` and `created_at_ms`: the username is the immutable key the link acts on (an email
+     can change while a link is outstanding), and `created_by = master` is how the setup page knows to show the logo step.
+  4. An email-change request holds the reservation of the new address until it is confirmed; an unconfirmed one is dropped by
+     the master's reconcile job (M6-3b), which rewrites the index from the tenants' records.
+  5. Four sentences the routes needed are added to the §10.5 table: `email_invalid`, `email_link_bad`, `admins_remove_self`,
+     `admins_department_needed`.
+
 ## ADR-400 — Split the hub server into Gradle modules after M2; no Rust port now (Stream M, 2026-12-07)
 
 ### Status

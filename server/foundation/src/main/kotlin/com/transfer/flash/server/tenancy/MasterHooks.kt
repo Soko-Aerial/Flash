@@ -5,7 +5,7 @@ package com.transfer.flash.server.tenancy
  * its own JVM, so the two sides talk through this interface, never over HTTP. `:server:master` implements it per
  * organisation, and a standalone hub gets [None].
  *
- * M3 added the D-6 listing switches, M4 the description and M6 the mail calls; the logo and console-email calls follow in M6
+ * M3 added the D-6 listing switches, M4 the description, M6 the mail and console-email calls; the logo calls follow in M6
  * with their callers (§15, M3 explain-back decision 4).
  *
  * Every call is `suspend`, never holds a transaction of the hub's database open, and is audited by the master.
@@ -36,6 +36,17 @@ interface MasterHooks {
      */
     suspend fun queueMail(to: String, template: MailTemplateId, params: Map<String, String>)
 
+    /**
+     * Reserves the normalised [email] as a console sign-in of this organisation in the master's index (§7.8), which keeps every
+     * console email unique across organisations and serves the `/console` page. True when it is now this organisation's (also
+     * when it already was), false when another organisation has it. A hub reserves before it writes an address and releases
+     * the reservation when its own write fails.
+     */
+    suspend fun reserveConsoleEmail(email: String): Boolean
+
+    /** Drops [email] from the master's index if it is this organisation's. */
+    suspend fun releaseConsoleEmail(email: String)
+
     companion object {
         /** A standalone hub: it is never listed, and every change is refused with [NotATenantException]. */
         val None: MasterHooks = object : MasterHooks {
@@ -45,6 +56,8 @@ interface MasterHooks {
             override suspend fun setDescription(text: String): Unit = throw NotATenantException()
             override val mailEnabled: Boolean = false
             override suspend fun queueMail(to: String, template: MailTemplateId, params: Map<String, String>): Unit = throw NotATenantException()
+            override suspend fun reserveConsoleEmail(email: String): Boolean = throw NotATenantException()
+            override suspend fun releaseConsoleEmail(email: String): Unit = throw NotATenantException()
         }
     }
 }

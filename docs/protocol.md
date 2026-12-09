@@ -1908,6 +1908,53 @@ hub that cannot enrol yet, answers `404`. No step-up: the minted invite is one-u
 - Audited as `orgjoin.accept` and `orgjoin.reject`. The applicant's routes audit `orgjoin.create` and `orgjoin.cancel`, and
   the sweep `orgjoin.sweep`.
 
+## SIMPLE console accounts and links (M6, MASTER-MULTITENANT-PLAN §10, 2026-12-09)
+
+A hub a master runs uses the SIMPLE console profile (`FLASH_CONSOLE_PROFILE=simple`, §10.1). Its administrators sign in with
+an email and a password; authenticator codes are optional. Every route below is `404` on a FULL hub, and the FULL-only routes
+(step-up, delegation and revocation install, recovery codes, signer and approver) are `404` on a SIMPLE hub. All are under
+`/admin/api/v1` on the admin port, which a master publishes as `/o/<slug>/console/api/v1`.
+
+**Sign-in.** `POST /login` takes `EmailLoginBody {email, password, code=""}`. A wrong email or password answers `401 ERR_AUTH`
+"Email or password is wrong."; an administrator with codes on and no code answers `401 ERR_TOTP_REQUIRED` "Enter the code from
+your authenticator app.", a wrong code the same code with "That code is not right. …". Five failures lock the address for 15
+minutes (`429`, `Retry-After`).
+
+**Accounts.** An administrator is a row with an immutable `adm_` + 16 base32 username, a lower-case email (unique on the hub and,
+through the master's index, across every organisation), no password (`!`) until a setup link sets one, and codes off.
+
+| Route | Who | Request | Answer |
+|---|---|---|---|
+| `POST /account/password` | self | `{current, new}` | `200`; every session ends. `403` wrong current, `429` after 5 |
+| `POST /account/totp/enable` | self | — | `200 {secret, otpAuthUri, qrSvg}`; `409` when already on |
+| `POST /account/totp/confirm`, `/account/totp/disable` | self | `{code}` | `200`; `400 ERR_TOTP_REQUIRED` for a wrong code |
+| `POST /account/email` | self | `{newEmail}` | `202 {message, email}`; mails `email_change_confirm` to the new address |
+| `GET /admins` | org admin | — | list with `email`, `totpEnabled`, `lastLoginMs` |
+| `POST /admins` | org admin | `{email, role=ORG_ADMIN\|DEPT_HEAD, departmentId?}` | `201 AdminInvitedDto {username, email, mailSent, message, link?}` |
+| `DELETE /admins/{username}` | org admin | — | `200`; `403` for yourself, `409` for the last org admin |
+
+`POST /admins` mails `admin_invite`; with no mail server on the master it answers `mailSent=false`, the `mail_unavailable`
+sentence and the setup `link` for the adding admin to pass on. An address another administrator here or in another
+organisation has answers `409` "That email already has a console account in Flash.".
+
+**Links.** A link is `<console>/#/<page>/<token>`: `setup` (72 hours), `reset` (60 minutes) or `confirm-email` (24 hours). The
+token is 32 random bytes in base64url (43 characters) and sits in the fragment, so no server log or Referer sees it; the page
+posts it in the body. The hub stores only its SHA-256, a new link of the same purpose voids the older unused ones, and using a
+link marks it in the same statement that checks it is unused and unexpired. These routes need no session (listener and CSRF
+checks still apply) and share the sign-in limit per address:
+
+| Route | Request | Answer |
+|---|---|---|
+| `POST /setup/complete-link` | `{token, newPassword}` | `200 SetupLinkDoneDto` and a session cookie; `firstAdmin` is true for the link the master made |
+| `POST /password/forgot` | `{email}` | always `202 {message: forgot_sent}`; `503 ERR_MAIL_UNAVAILABLE` with no mail server |
+| `POST /password/reset` | `{token, newPassword}` | `200`; every session ends, `password_changed` is mailed; the authenticator is untouched |
+| `POST /email/confirm` | `{token}` | `200 {message, email}`; every session ends, both addresses are told |
+
+A link that is unknown, used or expired answers `410 ERR_LINK` with the page's sentence; a password under 12 characters
+answers `400` "At least 12 characters." and leaves the link unused. `POST /password/forgot` does the same hashing for an
+address with no account, and is limited to 3 an hour per address and 10 an hour per caller; over either it still answers
+`202` and sends nothing (log `mail.forgot limited`).
+
 ## Hub group rosters on the LAN (Plan B Phase B4, ADR-135 section 10)
 
 **Signed roster statement** (`GroupRosterStatement`, domain tag `flash-hub-roster-v1`): fields `groupId`, `groupName`, `departmentId`,

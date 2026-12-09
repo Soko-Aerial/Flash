@@ -466,7 +466,6 @@ class AdminApiTest {
             "POST /delegation/reload" to { client.postJson("/delegation/reload", s, OkDto()) },
             "POST /revocations/install" to { client.post("/admin/api/v1/revocations/install") { withSession(s); contentType(ContentType.Application.Json); setBody("{}") } },
             "POST /revocations/serial" to { client.postJson("/revocations/serial", s, RevokeSerialBody(1)) },
-            "POST /admins (FULL body)" to { client.postJson("/admins", s, AdminCreateBody("other", adminPassword)) },
             "POST /admins/{u}/password" to { client.postJson("/admins/$SIMPLE_ADMIN/password", s, PasswordResetBody(adminPassword)) },
             "POST /admins/{u}/totp-reset" to { client.postJson("/admins/$SIMPLE_ADMIN/totp-reset", s, OkDto()) },
             "POST /admins/{u}/disable" to { client.postJson("/admins/$SIMPLE_ADMIN/disable", s, OkDto()) },

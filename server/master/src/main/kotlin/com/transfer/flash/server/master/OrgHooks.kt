@@ -2,6 +2,8 @@ package com.transfer.flash.server.master
 
 import com.transfer.flash.server.mail.MailOutbox
 import com.transfer.flash.server.storage.immediate
+import com.transfer.flash.server.storage.queryOne
+import com.transfer.flash.server.storage.update
 import com.transfer.flash.server.tenancy.MailTemplateId
 import com.transfer.flash.server.tenancy.MailUnavailableException
 import com.transfer.flash.server.text.ConsoleEmail
@@ -46,6 +48,29 @@ class OrgHooks(
         store.db.immediate { conn ->
             val id = outbox.queue(conn, orgId, to, template, full)
             audit.record(conn, "org:$orgId", "mail.queue", "org:$orgId", "template=${template.id} to=${ConsoleEmail.mask(to)} mail=$id")
+        }
+    }
+
+    override suspend fun reserveConsoleEmail(email: String): Boolean = withContext(Dispatchers.IO) {
+        val address = requireNotNull(ConsoleEmail.normalize(email)) { "not an email address" }
+        store.db.immediate { conn ->
+            conn.update(
+                "INSERT INTO master_console_logins(email_lower, org_id, created_at_ms) VALUES(?,?,?) ON CONFLICT (email_lower) DO NOTHING",
+                address, orgId, System.currentTimeMillis(),
+            )
+            val owner = conn.queryOne("SELECT org_id FROM master_console_logins WHERE email_lower = ?", address) { it.getLong(1) }
+            val mine = owner == orgId
+            audit.record(conn, "org:$orgId", "console.email.reserve", "org:$orgId", "email=${ConsoleEmail.mask(address)} result=${if (mine) "ok" else "taken"}")
+            mine
+        }
+    }
+
+    override suspend fun releaseConsoleEmail(email: String): Unit = withContext(Dispatchers.IO) {
+        val address = ConsoleEmail.normalize(email) ?: return@withContext
+        store.db.immediate { conn ->
+            if (conn.update("DELETE FROM master_console_logins WHERE email_lower = ? AND org_id = ?", address, orgId) > 0) {
+                audit.record(conn, "org:$orgId", "console.email.release", "org:$orgId", "email=${ConsoleEmail.mask(address)}")
+            }
         }
     }
 

@@ -360,10 +360,10 @@ class DepartmentHeadScopeTest {
     // DEPH-U01/U11/U12: migration, last-admin guard, enrol consistency.
     @Test
     fun baselineKeepsAdminsAndEnrolmentGrantsHeadDevices() {
-        // The SQLite-era step 4 (roles + head departments) is part of the M1 Postgres baseline (ADR-394); M6 adds step 2.
+        // The SQLite-era step 4 (roles + head departments) is part of the M1 Postgres baseline (ADR-394); M6 adds steps 2 and 3.
         val db = PostgresTestDatabase.fresh()
         val admins = AdminAuthService(printSetupTokenToConsole = false, db = db, passwordIterations = 1000)
-        assertEquals(2, com.transfer.flash.server.storage.Migrator(db).currentVersion(AdminAuthService.COMPONENT))
+        assertEquals(3, com.transfer.flash.server.storage.Migrator(db).currentVersion(AdminAuthService.COMPONENT))
         admins.addAdminDirectlyForTesting(AdminUser("old-boss", admins.hashPassword("OldBossPassword123!"), admins.generateTotpSecret()))
         assertEquals("ORG_ADMIN", admins.getAdmin("old-boss")!!.role)
         assertTrue(admins.headDepartments("old-boss").isEmpty())

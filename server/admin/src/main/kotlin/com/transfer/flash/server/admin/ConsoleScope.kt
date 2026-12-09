@@ -147,6 +147,13 @@ object AdminRoutePolicies {
         "GET /admin/api/v1/setup/status" to AdminRoutePolicy.SELF,
         "POST /admin/api/v1/setup/begin" to AdminRoutePolicy.SELF,
         "POST /admin/api/v1/setup/complete" to AdminRoutePolicy.SELF,
+        // SIMPLE links (MASTER-MULTITENANT-PLAN §10.2, §10.6.3): public, the token in the body is the credential.
+        "POST /admin/api/v1/password/forgot" to AdminRoutePolicy.SELF,
+        "POST /admin/api/v1/password/reset" to AdminRoutePolicy.SELF,
+        "POST /admin/api/v1/email/confirm" to AdminRoutePolicy.SELF,
+        "POST /admin/api/v1/setup/complete-link" to AdminRoutePolicy.SELF,
+        "POST /admin/api/v1/account/email" to AdminRoutePolicy.SELF,
+        "DELETE /admin/api/v1/admins/{username}" to AdminRoutePolicy.ORG,
     )
 
     /** Routes the policy table does not name (setup/login handled above are named; anything else fails the test). */

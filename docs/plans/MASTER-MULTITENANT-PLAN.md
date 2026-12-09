@@ -1202,6 +1202,10 @@ Tests: for every row, one FULL test (unchanged behaviour) and one SIMPLE test (t
 | `logo_too_large_pixels` | This image is larger than 4096 × 4096 pixels. |
 | `logo_unreadable` | We couldn't read this image. Try saving it again as PNG. |
 | `mail_unavailable` | Email isn't set up on this server. Ask your Flash contact for a link. |
+| `email_invalid` | Enter an email address like name@example.com. |
+| `email_link_bad` | This link was already used or has expired. Change your email again in Settings. |
+| `admins_remove_self` | You can't remove yourself. Ask another organisation admin to do it. |
+| `admins_department_needed` | Choose a department for a department head. |
 
 ### 10.5a Master console strings (exact)
 

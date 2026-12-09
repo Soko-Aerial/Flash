@@ -221,6 +221,7 @@ class AdminAuthService(
                     st.execute("ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS last_login_at BIGINT")
                 }
             },
+            ConsoleAccounts.MIGRATION,
         )
     }
 
@@ -1004,7 +1005,10 @@ class AdminAuthService(
         lastLoginAtMs = rs.longOrNull("last_login_at"),
     )
 
-    private fun insertAdmin(conn: java.sql.Connection, a: AdminUser) {
+    /** The admin store's database, for [ConsoleAccounts] (the same component's tables). */
+    internal val database: ServerDatabase get() = db
+
+    internal fun insertAdmin(conn: java.sql.Connection, a: AdminUser) {
         conn.update(
             "INSERT INTO admin_users(username, password_hash, totp_secret, role, enrolled_device_id, disabled, last_totp_step, created_at, created_by, approver_device_id, display_name, linked_device_id, email, totp_enabled) " +
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1032,15 +1036,20 @@ class AdminAuthService(
      * Removing the last one leaves a login with empty scope ("No departments").
      */
     fun setHeadDepartments(username: String, departmentIds: Collection<String>, addedBy: String) {
-        val clean = departmentIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        require(clean.size <= 200) { "Too many departments" }
         db.immediate { conn ->
             check(conn.scalarLong("SELECT COUNT(*) FROM admin_users WHERE username = ?", username) == 1L) { "Administrator not found" }
-            conn.update("DELETE FROM admin_user_departments WHERE username = ?", username)
-            val now = clock()
-            for (id in clean) {
-                conn.update("INSERT INTO admin_user_departments(username, department_id, added_by, added_at) VALUES(?,?,?,?)", username, id, addedBy, now)
-            }
+            writeHeadDepartments(conn, username, departmentIds, addedBy)
+        }
+    }
+
+    /** Replaces [username]'s department rows with [departmentIds] inside the caller's transaction. */
+    internal fun writeHeadDepartments(conn: java.sql.Connection, username: String, departmentIds: Collection<String>, addedBy: String) {
+        val clean = departmentIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        require(clean.size <= 200) { "Too many departments" }
+        conn.update("DELETE FROM admin_user_departments WHERE username = ?", username)
+        val now = clock()
+        for (id in clean) {
+            conn.update("INSERT INTO admin_user_departments(username, department_id, added_by, added_at) VALUES(?,?,?,?)", username, id, addedBy, now)
         }
     }
 

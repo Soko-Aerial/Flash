@@ -90,7 +90,10 @@ class AdminApiDeps(
     val masterHooks: MasterHooks = MasterHooks.None,
     /** Join requests (M5, §9.3); null on a hub that cannot enrol yet. Its routes also need [masterHooks] to name an organisation. */
     val orgJoin: OrgJoinRequests? = null,
-)
+) {
+    /** SIMPLE accounts and their one-time links (§10.2), linking to this hub's console as a browser opens it. */
+    internal val accounts: ConsoleAccounts by lazy { ConsoleAccounts(admins, ConsoleAccounts.consoleUrl(config), clock) }
+}
 
 internal const val ERR_STEP_UP = "ERR_STEP_UP"
 internal const val ERR_CSRF = CsrfGuard.ERR_CODE
@@ -125,6 +128,7 @@ fun Route.adminApiRoutes(d: AdminApiDeps) {
         adminDirectoryRoutes(d)
         adminAccountRoutes(d)
         simpleAccountRoutes(d)
+        simpleLinkRoutes(d)
         auditRoutes(d)
         announcementAdminRoutes(d)
         fileAdminRoutes(d)
@@ -362,7 +366,7 @@ internal fun validConsoleKeyProof(username: String, key: ConsoleKeyProof): Boole
     ConsoleKeys.isValidKey(key.publicKey) &&
         ConsoleKeys.verifyBase64(key.publicKey, ConsoleKeys.proofMessage(username, key.publicKey), key.proof)
 
-private suspend fun ApplicationCall.tooMany() {
+internal suspend fun ApplicationCall.tooMany() {
     response.header("Retry-After", "30")
     respondError(HttpStatusCode.TooManyRequests, HubErrorCodes.ERR_RATE_LIMIT, "Too many requests. Try again later.")
 }
