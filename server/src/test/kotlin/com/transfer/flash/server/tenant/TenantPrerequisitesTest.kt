@@ -142,6 +142,7 @@ class TenantPrerequisitesTest {
             override val orgId: Long = 1
             override suspend fun listingState() = ListingState(allowedByMaster = true, listedByOrg = false, active = true)
             override suspend fun setListedByOrg(listed: Boolean) = Unit
+            override suspend fun setDescription(text: String) = Unit
         }
         val hub = build(tenantConfig(), hooks)
         assertSame(hooks, hub.masterHooks)

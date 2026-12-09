@@ -10,6 +10,7 @@ import { loadInto } from '../ui/boundary.js';
 import { toast } from '../ui/toast.js';
 import { openHelp } from '../shortcuts.js';
 import { FILE_LIMITS, toDisplay, parseForm, combinationWarnings, changedKeys, topUsage } from '../filelimits.js';
+import { listingAvailable, listingRow, codePoints, cleanDescription, descriptionProblem, listingChanges } from '../listing.js';
 
 const TABS = ['config', 'health', 'about'];
 export const CONSOLE_VERSION = '1.0.0';
@@ -50,6 +51,7 @@ export function mountSettings(container, ctx) {
       load: () => api.get('/settings'),
       render: (s) => [
         banner({ tone: 'info', text: t('settings.config.note') }),
+        orgListing(s),
         card(
           { title: t('settings.invite.title'), subtitle: t('settings.invite.sub'), id: 'set-invite' },
           inviteDefaults(s),
@@ -125,6 +127,7 @@ export function mountSettings(container, ctx) {
 
   function groupPolicyForm(s) {
     const personal = switchInput({ label: t('settings.groups.allowPersonal'), checked: s.allowPersonalHubLink !== false });
+    const personalInput = personal.querySelector('input');
     const mode = selectInput(
       [
         { value: 'E2EE_REQUIRED', label: t('settings.groups.e2ee.required') },
@@ -136,14 +139,14 @@ export function mountSettings(container, ctx) {
     const mf = field({ label: t('settings.groups.e2ee'), control: mode, hint: t('settings.groups.e2ee.hint') });
     const save = button({ label: t('settings.groups.save'), variant: 'primary', type: 'submit' });
     const form = h('form', { class: 'stack', novalidate: true },
-      personal.el,
+      personal,
       mf.el,
       h('div', { class: 'form-actions start' }, save));
     form.addEventListener('submit', (ev) => {
       ev.preventDefault();
       return withBusy(save, async () => {
         const changes = [];
-        const nextPersonal = Boolean(personal.input.checked);
+        const nextPersonal = Boolean(personalInput.checked);
         const curPersonal = s.allowPersonalHubLink !== false;
         if (nextPersonal !== curPersonal) changes.push(['allowPersonalHubLink', String(nextPersonal)]);
         const nextMode = mode.value;
@@ -155,6 +158,61 @@ export function mountSettings(container, ctx) {
           if (!res) return undefined;
         }
         toast(t('settings.groups.saved'), { kind: 'success' });
+        return renderConfig();
+      });
+    });
+    return form;
+  }
+
+  // The organisation list (MASTER-MULTITENANT-PLAN §8.3): only on a hub run by a master. A standalone hub answers 404 and
+  // the card is not shown (D-12). The operator's switch is read-only here; the organisation's switch and description are
+  // each a confirmed change.
+  function orgListing(s) {
+    const host = h('div', { class: 'stack' });
+    api.get('/org/listing').then(
+      (state) => mount(host, card({ title: t('settings.listing.title'), id: 'set-listing' }, listingForm(s.hubName, state))),
+      (e) => mount(host, ...(listingAvailable(e) ? [banner({ tone: 'warn', text: t('settings.listing.unavailable') })] : [])),
+    );
+    return host;
+  }
+
+  function listingForm(org, state) {
+    const row = listingRow(state);
+    const max = state.maxDescriptionChars;
+    const listed = switchInput({ label: t('settings.listing.label', { org }), checked: row.checked });
+    const listedInput = listed.querySelector('input');
+    listedInput.disabled = row.disabled;
+    const status = badge(t(row.visible ? 'settings.listing.state.listed' : 'settings.listing.state.hidden'), row.visible ? 'ok' : 'neutral');
+    const note = h('p', { class: row.disabled ? 'small' : 'muted small', text: t(row.note, { org }) });
+    const text = h('textarea', { class: 'input textarea', rows: '3', spellcheck: 'true', autocomplete: 'off' });
+    text.value = state.description;
+    const counter = h('span', { class: 'muted small num' });
+    const df = field({ label: t('settings.listing.description'), control: text, hint: t('settings.listing.description.hint', { org, max }) });
+    const recount = () => {
+      df.clearError();
+      counter.textContent = t('settings.listing.description.count', { n: codePoints(cleanDescription(text.value)), max });
+    };
+    text.addEventListener('input', recount);
+    recount();
+    const save = button({ label: t('settings.listing.save'), variant: 'primary', type: 'submit' });
+    const form = h('form', { class: 'stack', novalidate: true },
+      h('div', { class: 'inline-fields' }, listed, status),
+      note,
+      df.el,
+      counter,
+      h('div', { class: 'form-actions start' }, save));
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const problem = descriptionProblem(text.value, max);
+      if (problem) return df.setError(t(problem, { max }));
+      return withBusy(save, async () => {
+        const changes = listingChanges(state, listedInput.checked, text.value);
+        if (!changes.length) return toast(t('settings.listing.unchanged'), { kind: 'info' });
+        for (const c of changes) {
+          const res = await guarded('settings.change', c.target, (id) => api.put(c.path, c.body, { stepUp: id }));
+          if (!res) return undefined;
+        }
+        toast(t('settings.listing.saved'), { kind: 'success' });
         return renderConfig();
       });
     });

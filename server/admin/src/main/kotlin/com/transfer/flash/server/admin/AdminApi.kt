@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.tenancy.MasterHooks
 import com.transfer.flash.server.http.CsrfGuard
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
@@ -83,6 +84,8 @@ class AdminApiDeps(
     val router: com.transfer.flash.server.relay.RelayFrameRouter? = null,
     val groupJoinLinks: com.transfer.flash.server.directory.HubGroupJoinLinks? = null,
     val deviceNames: DeviceNameService = DeviceNameService(identities, directory, audit),
+    /** The master that runs this hub (M4 listing routes), or [MasterHooks.None] for a standalone hub. */
+    val masterHooks: MasterHooks = MasterHooks.None,
 )
 
 internal const val ERR_STEP_UP = "ERR_STEP_UP"
@@ -111,6 +114,7 @@ fun Route.adminApiRoutes(d: AdminApiDeps) {
         revocationRoutes(d)
         delegationRoutes(d)
         settingsRoutes(d)
+        orgListingRoutes(d)
         stepUpRoutes(d)
         metricsRoutes(d)
         adminDirectoryRoutes(d)

@@ -1796,6 +1796,27 @@ Every field is a 4-byte big-endian length, then its bytes. A client checks the f
 verifying, and trusts an entry only under the listing key built into it (§11.1, M7). The golden vectors are in
 `OrgListingEntryTest` and `OrgListingSignatureJvmTest`.
 
+**The organisation's side (tenant console).** An organisation administrator (organisation scope) has three routes on the
+hub's admin API. A standalone hub answers `404` on all three, and its console hides the card (D-12).
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /admin/api/v1/org/listing` | none | `OrgListingSettingsDto` |
+| `PUT /admin/api/v1/org/listing` | `{"listed": true}` | `OrgListingSettingsDto` |
+| `PUT /admin/api/v1/org/description` | `{"description": "..."}` | `OrgListingSettingsDto` |
+
+- `OrgListingSettingsDto` has `allowedByMaster`, `listedByOrg`, `active`, `visible`, `description` and `maxDescriptionChars`
+  (280).
+- Each `PUT` needs the session's CSRF token and a step-up for action `settings.change`. The target is `org.listed=<bool>` or
+  `org.description=<the text as sent>`.
+- The hub cleans the description as the list does (`OrgDescription.clean`: NFC, invisible marks dropped, white space
+  collapsed). A text longer than 280 code points after cleaning answers `400 ERR_BAD_REQUEST "The description is longer than
+  280 characters."`.
+- The change goes to the master through `MasterHooks`. It is audited twice: in the hub's audit log (`org.listing`,
+  `org.description`) and in the master's (`org.listing.org`, `org.description`).
+- The organisation's switch is kept while the operator's switch is off, but nothing is listed until both are on.
+- The display name stays master-only.
+
 ## Hub group rosters on the LAN (Plan B Phase B4, ADR-135 section 10)
 
 **Signed roster statement** (`GroupRosterStatement`, domain tag `flash-hub-roster-v1`): fields `groupId`, `groupName`, `departmentId`,

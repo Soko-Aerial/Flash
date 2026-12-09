@@ -4,12 +4,15 @@
 Signs in to the master console on loopback as <admin> (password and authenticator from ./secrets/, written by
 admin_add.py), creates each named organisation that does not exist yet, then checks through the PUBLIC tunnel URL:
 each organisation's hub answers at /o/<slug>; the console and the management paths answer 404 there; a suspended
-organisation answers 403 with the plan's sentence and comes back after Resume. Prints PASS/FAIL lines, never a secret.
+organisation answers 403 with the plan's sentence and comes back after Resume. M4: the organisation list answers through
+the tunnel, every entry it returns verifies under ./data/master-listing.pub (openssl) and points at its own /o/<slug>, an
+organisation shows up only while both switches are on, and a bad parameter answers 400. The operator's switch is put
+back as it was. Prints PASS/FAIL lines, never a secret.
 A new organisation's setup address and code go owner-only to secrets/org-<slug>.setup.
 
     python3 smoke.py <admin> <slug> [<slug> ...]
 """
-import json, os, re, sys, time, urllib.error, urllib.request
+import base64, json, os, re, struct, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 from admin_add import totp, private_file
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +34,59 @@ def check(name, ok, detail=""):
     global failures
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else "  " + detail[:300]))
     failures += 0 if ok else 1
+
+def listing_bytes(e):
+    """OrgListingEntryDto.canonicalBytes: tag, five texts, logo presence (+ value), issuedAtMs; each field length-prefixed."""
+    def text(v):
+        b = v.encode()
+        return struct.pack(">I", len(b)) + b
+    out = text("flash-org-listing-v1")
+    for k in ("slug", "name", "description", "hubUrl", "rootFingerprint"):
+        out += text(e[k])
+    logo = e.get("logoSha256")
+    out += struct.pack(">I", 1) + (b"\x01" if logo is not None else b"\x00")
+    if logo is not None:
+        out += text(logo)
+    return out + struct.pack(">I", 8) + struct.pack(">q", e["issuedAtMs"])
+
+def verifies(e, pub_b64):
+    with tempfile.TemporaryDirectory() as d:
+        pem = os.path.join(d, "pub.pem")
+        with open(pem, "w") as f:
+            f.write("-----BEGIN PUBLIC KEY-----\n" + pub_b64 + "\n-----END PUBLIC KEY-----\n")
+        with open(os.path.join(d, "data"), "wb") as f:
+            f.write(listing_bytes(e))
+        with open(os.path.join(d, "sig"), "wb") as f:
+            f.write(base64.b64decode(e["signature"]))
+        r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", pem, "-signature", os.path.join(d, "sig"), os.path.join(d, "data")],
+                           capture_output=True)
+        return r.returncode == 0
+
+def check_listing(auth, orgs, slug):
+    pub = open(os.path.join(HERE, "data", "master-listing.pub")).read().strip()
+    status, body, _ = call("GET", PUBLIC + "/api/v1/orgs?limit=50")
+    check("organisation list answers through the tunnel", status == 200, "%s %s" % (status, body))
+    entries = json.loads(body)["entries"] if status == 200 else []
+    for e in entries:
+        check("entry %s verifies under the listing key" % e["slug"], verifies(e, pub), e["slug"])
+        check("entry %s points at its own hub" % e["slug"], e["hubUrl"] == PUBLIC + "/o/" + e["slug"], e["hubUrl"])
+    for bad in ("limit=0", "limit=51", "cursor=%21%21", "q=" + "x" * 65):
+        status, _, _ = call("GET", PUBLIC + "/api/v1/orgs?" + bad)
+        check("list refuses %s with 400" % bad[:20], status == 400, str(status))
+    status, _, _ = call("GET", PUBLIC + "/api/v1/orgs?q=" + urllib.parse.quote("%"))
+    check("a %% query is accepted as a literal", status == 200, str(status))
+    org = orgs[slug]
+    was = org["listingAllowed"]
+    for allowed in (True, False):
+        status, body, _ = call("PUT", CONSOLE + "/orgs/%s/listing" % org["orgId"], {"allowed": allowed}, auth)
+        check("operator switch %s for %s" % ("on" if allowed else "off", slug), status == 200, body)
+        status, body, _ = call("GET", PUBLIC + "/api/v1/orgs/" + slug)
+        expected = 200 if (allowed and org["listedByOrg"] and org["status"] == "active") else 404
+        check("%s answers %d with operator %s and own switch %s" % (slug, expected, allowed, org["listedByOrg"]), status == expected, "%s %s" % (status, body[:120]))
+        if status == 200:
+            check("%s entry verifies" % slug, verifies(json.loads(body), pub), body[:120])
+    status, body, _ = call("PUT", CONSOLE + "/orgs/%s/listing" % org["orgId"], {"allowed": was}, auth)
+    check("operator switch for %s put back to %s" % (slug, was), status == 200, body)
 
 def secret_file(name):
     return open(os.path.join(HERE, "secrets", name)).read()
@@ -88,6 +144,9 @@ def main():
                 break
             time.sleep(2)
         check("%s answers again after resume" % slug, ok, str(status))
+    if slugs and slugs[-1] in orgs:
+        status, body, _ = call("GET", CONSOLE + "/orgs", headers=auth)
+        check_listing(auth, {o["slug"]: o for o in json.loads(body)["orgs"]}, slugs[-1])
     status, body, _ = call("GET", CONSOLE + "/audit?limit=5", headers=auth)
     check("audit chain intact", status == 200 and json.loads(body)["chainOk"] is True, body[:200])
     call("DELETE", CONSOLE + "/session", headers=auth)

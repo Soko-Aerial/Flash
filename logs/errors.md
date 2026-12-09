@@ -19192,3 +19192,52 @@ server's database, so revoking PUBLIC there would lock out the test role.
 
 ### Status
 RESOLVED on the test server. A production deployment (M9) must apply the same `REVOKE`s; the start-up WARN names them.
+
+## ERROR-1140 — The console's group-policy switch was never shown and its Save threw
+
+### Date
+2026-12-09
+
+### Area
+Hub admin console / Settings / group policy (`f68e29bc`, 2026-11-16)
+
+### Symptoms
+Found by reading while adding the M4 listing card next to it, not reported by a user. On Settings → Group policy:
+- the "Allow personal/local groups to link to this hub" switch is missing;
+- Save group policy fails with a generic error toast.
+
+### Environment
+Every hub console since `f68e29bc`, any browser.
+
+### Error
+```text
+TypeError: Cannot read properties of undefined (reading 'checked')   (views/settings.js, groupPolicyForm submit)
+```
+
+### Root cause
+`switchInput` in `ui/widgets.js` returns the `<label>` element itself. `groupPolicyForm` treated the result as an object
+with `.el` and `.input`:
+- `personal.el` is undefined, and `h()` drops an undefined child, so the switch was never in the form;
+- `personal.input.checked` threw on every submit, so the encryption-mode select could not be saved from the console either.
+
+The other callers (`audit.js`, `organization.js`) already read the input with `querySelector('input')`.
+
+### Failed attempts
+None.
+
+### Working fix
+`groupPolicyForm` mounts the label and reads `personal.querySelector('input')`. The new listing card does the same.
+
+`admin-ui-tests/listing.test.mjs` "a switch is the label element itself" scans every view and fails if any reads `.el` or
+`.input` from a `switchInput` result. Mutation: putting `personal.el` back fails that test.
+
+### Verification
+Node admin-UI tests: 110/110. No browser check yet; it is covered by the M4 console check `MDIR-05`.
+
+### Related files
+- `server/admin/src/main/resources/admin-ui/js/views/settings.js`
+- `server/admin/src/main/resources/admin-ui/js/ui/widgets.js`
+- `server/admin/admin-ui-tests/listing.test.mjs`
+
+### Status
+RESOLVED in code (host-tested). The browser check is owed under MDIR-05.

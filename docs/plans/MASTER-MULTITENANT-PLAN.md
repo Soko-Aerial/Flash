@@ -18,7 +18,7 @@
 
 **Quality contract:** [`HUB-QUALITY-CONTRACT.md`](HUB-QUALITY-CONTRACT.md) applies to every phase.
 
-**Test IDs:** `PGSQL-01..04`, `MTEN-01..15`, `MDIR-01..04`, `OJR-01..16`, `CONS-01..10`, `MAIL-01..08`, `LOGO-01..04`, `SRVMOD-01` in `docs/testing/TEST-BACKLOG.md`.
+**Test IDs:** `PGSQL-01..04`, `MTEN-01..15`, `MDIR-01..05`, `OJR-01..16`, `CONS-01..10`, `MAIL-01..08`, `LOGO-01..04`, `SRVMOD-01` in `docs/testing/TEST-BACKLOG.md`.
 
 ---
 
@@ -1167,6 +1167,12 @@ Tests: for every row, one FULL test (unchanged behaviour) and one SIMPLE test (t
 | `settings_listing_label` | Show {org} in the Flash organisation list |
 | `settings_listing_help` | People can find {org} in the Flash app and ask to join. You accept or reject each request. |
 | `listing_blocked_by_master` | Listing is turned off for {org} by the Flash operator. |
+| `settings_listing_description` | Description |
+| `settings_listing_description_hint` | One line people see under {org} in the list. Up to {max} characters. |
+| `settings_listing_description_count` | {n} of {max} |
+| `settings_listing_description_too_long` | The description is longer than {max} characters. |
+| `settings_listing_state_listed` | Listed |
+| `settings_listing_state_hidden` | Not listed |
 | `advanced_menu` | Advanced |
 | `login_forgot` | Forgot password? |
 | `forgot_title` | Reset your password |

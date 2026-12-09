@@ -473,6 +473,7 @@ class HubServices private constructor(
                             router = routerRef,
                             groupJoinLinks = joinLinks,
                             deviceNames = deviceNames,
+                            masterHooks = masterHooks,
                         ),
                     )
                     announcementRoutes(

@@ -133,6 +133,10 @@ object AdminRoutePolicies {
         "POST /admin/api/v1/revocations/serial" to AdminRoutePolicy.ORG,
         "GET /admin/api/v1/settings" to AdminRoutePolicy.ORG,
         "PUT /admin/api/v1/settings" to AdminRoutePolicy.ORG,
+        // The organisation list (M4, master mode only; 404 on a standalone hub).
+        "GET /admin/api/v1/org/listing" to AdminRoutePolicy.ORG,
+        "PUT /admin/api/v1/org/listing" to AdminRoutePolicy.ORG,
+        "PUT /admin/api/v1/org/description" to AdminRoutePolicy.ORG,
         "GET /admin/api/v1/setup/status" to AdminRoutePolicy.SELF,
         "POST /admin/api/v1/setup/begin" to AdminRoutePolicy.SELF,
         "POST /admin/api/v1/setup/complete" to AdminRoutePolicy.SELF,

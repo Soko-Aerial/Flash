@@ -1,5 +1,7 @@
 package com.transfer.flash.server.admin
 
+import com.transfer.flash.server.tenancy.MasterHooks
+import com.transfer.flash.server.tenancy.ListingState
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.DeviceCert
 import com.transfer.flash.core.hubprotocol.certs.HubAuth
@@ -64,6 +66,7 @@ class AdminApiTest {
         val withAdmin: Boolean = true,
         val policy: AdminListenerPolicy = AdminListenerPolicy.Open,
         val limits: HubRateLimits = HubRateLimits.unlimited(),
+        val hooks: MasterHooks = MasterHooks.None,
     ) {
         var now: Long = System.currentTimeMillis()
         val rootKey = FlashCrypto.generateEcKeyPair()
@@ -99,6 +102,7 @@ class AdminApiTest {
             web = AdminWeb(admins, externalUrl = "http://localhost", policy = policy),
             admins = admins, audit = audit, directory = directory, identities = identities, stepUp = stepUp, config = config,
             enrollment = enrollment, revocations = revocations, bearerTokens = tokens, limits = limits, clock = { now },
+            masterHooks = hooks,
         )
 
         init {
@@ -619,6 +623,82 @@ class AdminApiTest {
         assertEquals(2L, overview.devicesByStatus["ACTIVE"], "the admin phone and the new device")
         assertEquals("ACTIVE", overview.delegation.status)
         assertNotNull(overview.delegation.daysLeft)
+    }
+
+    // ------------------------------------------------------------------------------------------------ organisation list (M4)
+
+    /** The master's side of one organisation, recorded (the real one is `OrgHooks`, tested in `:server:master`). */
+    private class RecordingHooks(allowedByMaster: Boolean = true) : MasterHooks {
+        override val orgId: Long = 7
+        var state = ListingState(allowedByMaster = allowedByMaster, listedByOrg = false, active = true, description = "")
+        override suspend fun listingState() = state
+        override suspend fun setListedByOrg(listed: Boolean) {
+            state = state.copy(listedByOrg = listed)
+        }
+        override suspend fun setDescription(text: String) {
+            state = state.copy(description = text)
+        }
+    }
+
+    private suspend fun HttpClient.putOrg(path: String, s: Sess, body: String, stepUp: String?): HttpResponse = put("/admin/api/v1/org$path") {
+        withSession(s, stepUp = stepUp)
+        contentType(ContentType.Application.Json)
+        setBody(body)
+    }
+
+    @Test
+    fun aStandaloneHubHasNoListingRoutes() = testApplication {
+        val r = Realm()
+        mount(r)
+        val s = client.signIn(r)
+        assertEquals(HttpStatusCode.NotFound, client.getA("/org/listing", s).status)
+        assertEquals(HttpStatusCode.NotFound, client.putOrg("/listing", s, """{"listed":true}""", null).status)
+        assertEquals(HttpStatusCode.NotFound, client.putOrg("/description", s, """{"description":"x"}""", null).status)
+        assertEquals(HttpStatusCode.Unauthorized, client.getA("/org/listing", null).status)
+    }
+
+    @Test
+    fun anOrganisationAdminListsTheOrganisationAndWritesItsLineEachWithAConfirmation() = testApplication {
+        val hooks = RecordingHooks()
+        val r = Realm(hooks = hooks)
+        mount(r)
+        val s = client.signIn(r)
+        val first = HubRestCodec.decode<OrgListingSettingsDto>(client.getA("/org/listing", s).bodyAsText())
+        assertEquals(OrgListingSettingsDto(allowedByMaster = true, listedByOrg = false, active = true, visible = false, description = ""), first)
+
+        assertEquals(HttpStatusCode.Forbidden, client.putOrg("/listing", s, """{"listed":true}""", null).status)
+        val forOff = client.stepUp(r, s, StepUpActions.SETTINGS_CHANGE, OrgListingTargets.listed(false))
+        assertEquals(HttpStatusCode.Forbidden, client.putOrg("/listing", s, """{"listed":true}""", forOff).status, "a confirmation names its value")
+        assertFalse(hooks.state.listedByOrg)
+        val on = client.stepUp(r, s, StepUpActions.SETTINGS_CHANGE, OrgListingTargets.listed(true))
+        val listed = client.putOrg("/listing", s, """{"listed":true}""", on)
+        assertEquals(HttpStatusCode.OK, listed.status, listed.bodyAsText())
+        assertTrue(HubRestCodec.decode<OrgListingSettingsDto>(listed.bodyAsText()).visible)
+        assertTrue(r.audit.query(AuditFilter(actionPrefix = "org.listing")).isNotEmpty())
+
+        val tooLong = client.putOrg("/description", s, HubRestCodec.encode(OrgDescriptionBody("x".repeat(281))), null)
+        assertEquals(HttpStatusCode.BadRequest, tooLong.status)
+        assertEquals(MSG_DESCRIPTION_TOO_LONG, errorOf(tooLong).message)
+        val text = "  Builders\nof   things  "
+        assertEquals(HttpStatusCode.Forbidden, client.putOrg("/description", s, HubRestCodec.encode(OrgDescriptionBody(text)), null).status)
+        val id = client.stepUp(r, s, StepUpActions.SETTINGS_CHANGE, OrgListingTargets.description(text))
+        val saved = client.putOrg("/description", s, HubRestCodec.encode(OrgDescriptionBody(text)), id)
+        assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+        assertEquals("Builders of things", hooks.state.description, "the hub cleans the text before the master sees it")
+        assertEquals("Builders of things", HubRestCodec.decode<OrgListingSettingsDto>(saved.bodyAsText()).description)
+    }
+
+    @Test
+    fun withTheOperatorsSwitchOffTheOrganisationsOwnSwitchIsKeptButListsNothing() = testApplication {
+        val hooks = RecordingHooks(allowedByMaster = false)
+        val r = Realm(hooks = hooks)
+        mount(r)
+        val s = client.signIn(r)
+        val id = client.stepUp(r, s, StepUpActions.SETTINGS_CHANGE, OrgListingTargets.listed(true))
+        val resp = HubRestCodec.decode<OrgListingSettingsDto>(client.putOrg("/listing", s, """{"listed":true}""", id).bodyAsText())
+        assertTrue(resp.listedByOrg)
+        assertFalse(resp.allowedByMaster)
+        assertFalse(resp.visible)
     }
 
     @Test

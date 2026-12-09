@@ -2,6 +2,7 @@
 
 package com.transfer.flash.server.e2e
 
+import com.transfer.flash.server.admin.OrgListingSettingsDto
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.core.common.annotation.FlashInternalApi
@@ -131,6 +132,13 @@ class MasterTwoOrganisationsE2eTest {
             assertTrue(send("$api/setup/begin", "POST", HubRestCodec.encode(SetupBeginBody(setupCode))).statusCode() != 200, "the setup code is spent")
         }
 
+        /** The console's "Organisation list" card, read through the front door: what the hub's master hooks answer. */
+        fun listing(): OrgListingSettingsDto {
+            val got = send("$api/org/listing", headers = mapOf("Cookie" to cookie))
+            assertEquals(200, got.statusCode(), got.body())
+            return HubRestCodec.decode(got.body())
+        }
+
         /** A one-use invite. It names the organisation's public address; the device dials the front door instead. */
         fun invite(): EnrollmentInvite {
             val created = send(
@@ -160,6 +168,14 @@ class MasterTwoOrganisationsE2eTest {
         val acmeAdmin = create("acme").let { (org, code) -> OrgAdmin(org, code) }
         val betaAdmin = create("beta").let { (org, code) -> OrgAdmin(org, code) }
         val acme = acmeAdmin.org
+
+        // Each console reaches the master through its own organisation's hooks: the operator's switch for acme shows in
+        // acme's console only, and acme is still not listed while its own switch is off.
+        assertTrue(master.operations.setListingAllowed(acme.orgId, true, "ops"))
+        assertEquals(true to false, acmeAdmin.listing().let { it.allowedByMaster to it.listedByOrg })
+        assertEquals(false, betaAdmin.listing().allowedByMaster)
+        assertEquals(404, send("${HubContract.PATH_ORGS}/acme").statusCode())
+
         val a1 = enrol("a1", acmeAdmin.invite())
         val b1 = enrol("b1", betaAdmin.invite())
         // The same device id in both organisations.

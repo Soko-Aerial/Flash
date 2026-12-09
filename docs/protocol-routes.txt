@@ -28,6 +28,7 @@ GET /admin/api/v1/groups
 GET /admin/api/v1/invites
 GET /admin/api/v1/join-requests
 GET /admin/api/v1/metrics
+GET /admin/api/v1/org/listing
 GET /admin/api/v1/overview
 GET /admin/api/v1/revocations
 GET /admin/api/v1/session
@@ -132,6 +133,8 @@ PUT /admin/api/v1/announcements/{id}
 PUT /admin/api/v1/departments/{id}
 PUT /admin/api/v1/devices/{id}
 PUT /admin/api/v1/groups/{id}
+PUT /admin/api/v1/org/description
+PUT /admin/api/v1/org/listing
 PUT /admin/api/v1/settings
 PUT /api/v1/announcements/{id}
 PUT /api/v1/device/name
