@@ -1038,3 +1038,558 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
 
+---
+
+## MTEN — Master server and tenancy
+
+### MTEN-R-001 — Two organisations on one master never see each other's devices, messages or console
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server`, `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN D-5, §7
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:62`
+- **Preconditions:** two active organisations
+- **Input:** traffic and console calls for each
+- **Expected output / state change:** each hub answers only its own data; suspending one leaves the other running
+- **Prohibited:** a request for one organisation reaching another's database
+- **Failure conditions:** none
+- **Boundaries:** one organisation suspended
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/MasterTwoOrganisationsE2eTest.kt#twoOrganisationsOnOneMasterStayApartAndOneCanBeSuspended`
+- **Category:** e2e, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-002 — Each tenant owns its database; PUBLIC has no CONNECT; no other tenant role can connect
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §7.3
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:62`, `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:120`
+- **Preconditions:** a provisioned tenant
+- **Input:** connect as another tenant's role; inspect grants
+- **Expected output / state change:** refused; the master's role has exactly what it needs; a database left open to every role is named
+- **Prohibited:** cross-tenant connections
+- **Failure conditions:** a failure names the statement, never the password
+- **Boundaries:** a quote in the password stays inside the literal
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantDatabasesTest.kt#aTenantOwnsItsDatabaseAndNoOtherTenantCanConnectToIt`, `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantDatabasesTest.kt#aDatabaseLeftOpenToEveryRoleIsNamedAndATenantsIsNot`, `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantDatabasesTest.kt#aFailureNamesTheStatementButNeverThePassword`, `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantDatabasesTest.kt#theMastersRoleHasExactlyWhatItNeeds`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Note:** needs a real PostgreSQL (embedded in the tests); see TESTING.md
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-003 — The master refuses to start without `master.kek`, or when it is short, long or readable by others; it never replaces one
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §7.4
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterKek.kt:25`, `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterKek.kt:39`, `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterKek.kt:42`
+- **Preconditions:** a data directory
+- **Input:** missing, wrong-size, group-readable key; `master-init` over an existing key
+- **Expected output / state change:** start refused with a sentence naming the fix; init refuses to replace
+- **Prohibited:** a master running with a guessable or shared key
+- **Failure conditions:** MasterSetupException
+- **Boundaries:** exactly 32 bytes
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#theKeyIs32OwnerOnlyBytesAndIsNeverReplaced`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#aMissingShortLongOrSharedKeyStopsTheMaster`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Note:** the group-readable case is meaningful only on POSIX; check the test's assumptions in a build session
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-004 — A secret sealed by the master opens only in its own row with its own key
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §7.4
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterKek.kt:36`
+- **Preconditions:** a sealed organisation secret
+- **Input:** open it under another row's context or another key
+- **Expected output / state change:** refused
+- **Prohibited:** a secret moved between rows staying readable
+- **Failure conditions:** exception
+- **Boundaries:** NIST GCM vector layout
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#aSealedSecretOpensOnlyInItsOwnRowWithItsOwnKey`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#everyContextNamesItsRow`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#theSealedFormIsNonceCiphertextTagAsInTheNistGcmVectors`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-005 — Suspending an organisation stops its hub; resuming starts it; a resume whose hub fails leaves it active and reported
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §8 (status gates)
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgOperations.kt:57`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgOperations.kt:69`
+- **Preconditions:** an active organisation
+- **Input:** suspend, resume, restart
+- **Expected output / state change:** the hub stops and starts; a failed start is reported, not hidden
+- **Prohibited:** a suspended organisation still answering devices
+- **Failure conditions:** restart reports a failure
+- **Boundaries:** a resume whose hub cannot start
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgLifecycleTest.kt#aSuspendedOrganisationsHubStopsAndResumeStartsItAgain`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgLifecycleTest.kt#aResumedOrganisationWhoseHubFailsStaysActive`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgLifecycleTest.kt#restartStopsAndStartsTheHubAndReportsAFailure`
+- **Category:** integration, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-006 — An organisation is listed only when it is active, keyed, allowed by the operator and listed by itself
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** D-6; MASTER-MULTITENANT-PLAN §10
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgListing.kt:128`
+- **Preconditions:** organisations in every combination
+- **Input:** list
+- **Expected output / state change:** only the active, keyed, double-switched ones appear
+- **Prohibited:** listing a suspended or unkeyed organisation
+- **Failure conditions:** none
+- **Boundaries:** one switch off
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#onlyAnActiveKeyedOrganisationWithBothSwitchesOnIsListed`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgLifecycleTest.kt#theOrganisationIsListedOnlyWhenBothSwitchesAreOnAndItIsActive`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-007 — Every listing entry is signed now under the listing key, points at its hub, and binds its logo hash; logo bytes are served only while listed
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** D-6; §10.7
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgListing.kt:128`
+- **Preconditions:** a listed organisation with a logo
+- **Input:** list; fetch the logo; unlist; fetch again
+- **Expected output / state change:** signed entries; the hash in the entry matches the bytes; not served after unlisting
+- **Prohibited:** an unsigned entry; a logo of an unlisted organisation
+- **Failure conditions:** none
+- **Boundaries:** no logo
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#everyEntryIsSignedNowUnderTheListingKeyAndPointsAtItsHub`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#aLogosHashIsSignedIntoItsEntryAndItsBytesAreServedOnlyWhileListed`
+- **Category:** integration, contract, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-008 — Listing search matches name, slug or description case-insensitively, treats % _ \ ! literally, refuses bad input by name, and pages without repeats
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** §10
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgListing.kt:128`
+- **Preconditions:** 5,000 organisations
+- **Input:** searches with wildcards; bad cursors; paging
+- **Expected output / state change:** literal matching; each organisation exactly once in order
+- **Prohibited:** SQL wildcard injection; skipped or repeated entries
+- **Failure conditions:** a named refusal
+- **Boundaries:** page boundaries
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#searchMatchesNameSlugOrDescriptionCaseInsensitively`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#percentUnderscoreBackslashAndBangAreMatchedLiterally`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#badInputIsRefusedByName`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#pagingOverFiveThousandOrganisationsReturnsEachExactlyOnceInOrder`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-009 — A delegation with fewer than 30 days left is renewed as serial + 1, valid 90 days, same device limit; the serial never repeats
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §8; DelegationRenewer KDoc
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:29`
+- **Preconditions:** organisations with various end dates
+- **Input:** the renewal pass
+- **Expected output / state change:** renewed only inside 30 days; suspended ones renewed, ones being set up not; a failed write records nothing and the others still renew
+- **Prohibited:** a repeated serial; a lapse
+- **Failure conditions:** the failure is recorded, nothing half-written
+- **Boundaries:** the file ahead of the database
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#aDelegationIsRenewedWhenFewerThan30DaysAreLeftAndNotBefore`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#suspendedOrganisationsAreRenewedAndOnesBeingSetUpAreNot`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#aFailedWriteRecordsNothingKeepsWhatWasThereAndTheOthersAreStillRenewed`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#theSerialNeverRepeatsEvenWhenTheFileIsAheadOfTheDatabase`
+- **Category:** unit, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-010 — Changing an organisation's device limit signs a new delegation with the same end; nothing changes while its hub is stopped
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §8
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:43`
+- **Preconditions:** an active organisation
+- **Input:** a limit change; a change close to the end; a change while stopped
+- **Expected output / state change:** a new serial with the same end; close to the end it also renews; refused while stopped
+- **Prohibited:** a limit change that shortens the delegation
+- **Failure conditions:** none
+- **Boundaries:** close to the end
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#theDeviceLimitIsChangedBySigningANewDelegationWithTheSameEnd`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#aLimitChangeCloseToTheEndAlsoRenews`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#noLimitChangeWhileTheHubIsStopped`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-011 — Master sign-in: five failures lock the account for 15 minutes; a code works once; sessions end after 30 idle minutes or 12 hours; the CSRF token belongs to its session
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** D-5; MasterAuth KDoc
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterAuth.kt:119`
+- **Preconditions:** an operator account
+- **Input:** wrong passwords, a reused code, idle time, a token from another session
+- **Expected output / state change:** locked even against the right answer; the second use of a code refused; sessions expire; foreign token refused; a wrong user/password/code all answer the same
+- **Prohibited:** credential enumeration; stored plaintext secrets
+- **Failure conditions:** Locked / Failed
+- **Boundaries:** a sixth sign-in ends the oldest session
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#fiveFailuresLockTheAccountFor15MinutesEvenAgainstTheRightAnswer`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#aCodeWorksOnceOnly`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#aSessionEndsAfter30IdleMinutesOr12HoursAndOnSignOut`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#theCsrfTokenBelongsToItsSession`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#aWrongPasswordCodeOrUserAnswersTheSameAndSaysNothingMore`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#passwordAndCodeTogetherOpenASessionAndNeitherIsStoredInTheClear`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-012 — Only active organisations' hubs start, at most four at a time; a hub that cannot start is degraded alone
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §7
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantRuntimeManager.kt:122`
+- **Preconditions:** organisations in several states
+- **Input:** master start
+- **Expected output / state change:** only active ones start; at most 4 in parallel; one failing hub does not stop the others
+- **Prohibited:** one bad organisation blocking all
+- **Failure conditions:** degraded
+- **Boundaries:** exactly four
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantRuntimeManagerTest.kt#onlyActiveOrganisationsStartAndAtMostFourAtATime`, `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantRuntimeManagerTest.kt#aHubThatCannotStartIsDegradedAloneUntilItStarts`
+- **Category:** integration, concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-013 — The public front door never shows the master console or a hub's management paths
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §9
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantRuntimeManager.kt:122`
+- **Preconditions:** a master with organisations
+- **Input:** requests for `/master/...` and hub admin paths through the public listener
+- **Expected output / state change:** not found
+- **Prohibited:** exposing the operator console publicly
+- **Failure conditions:** 404
+- **Boundaries:** a hub's base path
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/MasterTwoOrganisationsE2eTest.kt#theFrontDoorNeverShowsTheMasterConsoleOrAHubsManagementPaths`
+- **Category:** e2e, security
+- **Status:** COVERED
+- **Note:** the enforcing line cited is the runtime manager; the front-door routing class should be cited precisely in a build session
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## OJR — Organisation join requests
+
+### OJR-R-001 — A join request is refused unless the device key's proof covers every field as sent
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §11; docs/protocol.md (join requests)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:111`
+- **Preconditions:** a device key
+- **Input:** a request whose proof signs different fields, or garbage
+- **Expected output / state change:** refused, nothing stored
+- **Prohibited:** an unsigned request accepted
+- **Failure conditions:** Invalid
+- **Boundaries:** malformed fields are named
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aProofThatDoesNotCoverTheFieldsAsSentIsRefused`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#malformedFieldsAreNamed`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-002 — A join request's createdAtMs must be within five minutes of the hub clock, and each new request must be newer than the last (no replay)
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:108`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:123`
+- **Preconditions:** a device that asked before
+- **Input:** a request 6 min old; the same request again
+- **Expected output / state change:** refused; a fresh one keeps the id with a new token
+- **Prohibited:** replaying a captured request
+- **Failure conditions:** Invalid(createdAtMs)
+- **Boundaries:** exactly five minutes
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#createdAtMsMustBeWithinFiveMinutesOfTheHubClock`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aReplayedRequestIsRefusedAndAFreshOneKeepsTheIdWithANewToken`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-003 — An active member cannot ask to join, and a different key while a request waits is a conflict
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:118`
+- **Preconditions:** an active device; a waiting request
+- **Input:** a request from the member; one with another key
+- **Expected output / state change:** AlreadyMember; Conflict
+- **Prohibited:** a second identity for one device id
+- **Failure conditions:** as named
+- **Boundaries:** none
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anActiveMemberCannotAsk`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aDifferentKeyWhileARequestWaitsIsAConflict`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-004 — At most 500 requests wait at once; the 501st is refused (429 with its sentence) until one leaves
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:144`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:350`
+- **Preconditions:** 500 waiting
+- **Input:** one more
+- **Expected output / state change:** TooManyWaiting / 429
+- **Prohibited:** unbounded growth
+- **Failure conditions:** 429
+- **Boundaries:** exactly 500
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#theFiveHundredAndFirstWaitingRequestIsRefusedUntilOneLeaves`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#aFullWaitingListIsA429WithItsSentence`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-005 — An unknown request id and a wrong poll token get the same answer; the token is compared in constant time
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11 (the poll token is secret)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:314`
+- **Preconditions:** a request
+- **Input:** polls with a wrong id or token
+- **Expected output / state change:** identical answers
+- **Prohibited:** an oracle for valid ids
+- **Failure conditions:** not found
+- **Boundaries:** none
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anUnknownIdAndAWrongTokenAnswerTheSame`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#anUnknownIdAndAWrongTokenGetTheSameAnswer`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-006 — An accepted device enrols with its own key; no other key can spend the invite
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:241`
+- **Preconditions:** an accepted request
+- **Input:** enrol with the request's key; with another key
+- **Expected output / state change:** enrolled; refused
+- **Prohibited:** an invite stolen from the poll answer used by another device
+- **Failure conditions:** refused
+- **Boundaries:** an invite without a binding still takes any key
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anAcceptedDeviceEnrolsWithItsOwnKeyAndNoOtherKeyCanSpendTheInvite`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anInviteWithoutABindingStillTakesAnyKey`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#aDeviceWithoutACertificateAsksIsAcceptedAndEnrolsWithTheAnswer`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-007 — Join rate limits: 5 creations per address per hour, 3 per device per day, 120 polls per request per hour
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`, `:server:foundation`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RateLimiter.kt:138`, `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RateLimiter.kt:140`, `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RateLimiter.kt:142`
+- **Preconditions:** a client
+- **Input:** bursts above each limit
+- **Expected output / state change:** 429 with Retry-After
+- **Prohibited:** abuse of the public endpoint
+- **Failure conditions:** 429
+- **Boundaries:** exactly the limit
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#creationIsLimitedToFivePerAddressPerHour`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#creationIsLimitedToThreePerDevicePerDay`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#pollingIsLimitedTo120PerRequestPerHour`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-008 — A waiting request expires after 14 days and can no longer be decided; an accepted one expires after 7 days and the sweep revokes its invite
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:351`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:352`
+- **Preconditions:** a request
+- **Input:** time passes
+- **Expected output / state change:** expired; accept or reject refused
+- **Prohibited:** a decision on an expired request
+- **Failure conditions:** decision refused
+- **Boundaries:** exactly 14 days
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aWaitingRequestExpiresAndCanNoLongerBeDecided`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anAcceptedRequestThatIsNeverUsedExpiresAndItsInviteIsRevoked`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anExpiredRequestThatWasNeverSweptDoesNotBlockANewOne`
+- **Category:** unit, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-009 — A rejection reaches the applicant with its reason, cleaned to one line
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`, `:server:foundation`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/text/OneLineText.kt:17`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:266`
+- **Preconditions:** a waiting request
+- **Input:** reject with a multi-line reason
+- **Expected output / state change:** the poll shows `rejected` and the one-line reason; the device may ask again
+- **Prohibited:** line breaks or control characters reaching the app
+- **Failure conditions:** none
+- **Boundaries:** the limit counts code points after cleaning
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aRejectionReachesTheApplicantWithItsReason`, `server/foundation/src/test/kotlin/com/transfer/flash/server/text/OneLineTextTest.kt#theLimitIsInclusiveAndCountsCodePointsAfterCleaning`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-010 — Accepting and cancelling at the same time leave exactly one winner
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:241`
+- **Preconditions:** a waiting request
+- **Input:** accept and cancel racing
+- **Expected output / state change:** exactly one succeeds; the state is consistent
+- **Prohibited:** an accepted request that was also cancelled
+- **Failure conditions:** the loser is refused
+- **Boundaries:** none
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#acceptAndCancelRacingLeaveExactlyOneWinner`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-011 — Join routes exist only on master-run hubs, refuse a call carrying an Authorization header, and the listing switch gates only new requests
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:52`
+- **Preconditions:** a standalone hub; a master-run hub
+- **Input:** calls to the join routes
+- **Expected output / state change:** 404 on a standalone hub; refused with a bearer; polls still work after unlisting
+- **Prohibited:** credentials sent to an unauthenticated route
+- **Failure conditions:** refusal
+- **Boundaries:** the gate opens only the join routes
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#aStandaloneHubHasNoJoinRoutes`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#aCallThatCarriesAnAuthorizationHeaderIsRefused`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#theListingGatesOnlyNewRequests`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#theGateOpensOnlyTheJoinRoutesThemselves`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-012 — Accepting a request refuses whatever a console invite would refuse (delegation scope, device limit)
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:241`
+- **Preconditions:** a delegation without the needed scope
+- **Input:** accept
+- **Expected output / state change:** refused with the same reason as the console
+- **Prohibited:** accepting beyond the organisation's delegation
+- **Failure conditions:** refusal
+- **Boundaries:** device limit reached
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#acceptingRefusesWhatAConsoleInviteWouldRefuse`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aHubWithoutItsDataKeyCannotRunJoinRequests`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-013 — Each documented refusal answers its documented status and sentence
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** docs/protocol.md (join requests)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:65`
+- **Preconditions:** a master-run hub
+- **Input:** each refusal case
+- **Expected output / state change:** the documented status and sentence
+- **Prohibited:** an undocumented answer
+- **Failure conditions:** as documented
+- **Boundaries:** none
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#theAnswersForEachRefusalAreTheDocumentedOnes`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## LOGO — Logo processing
+
+### LOGO-R-001 — A logo upload over 1 MiB is refused whatever it holds
+
+- **Priority:** P1
+- **Area / module:** logo / `:server:admin`
+- **Source of the requirement:** §10.7
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:52`
+- **Preconditions:** none
+- **Input:** an upload of 1 MiB + 1
+- **Expected output / state change:** Refused(TOO_BIG)
+- **Prohibited:** decoding a huge upload
+- **Failure conditions:** refusal
+- **Boundaries:** exactly 1 MiB
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#anUploadOverOneMebibyteIsRefusedWhateverItHolds`
+- **Category:** unit, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### LOGO-R-002 — Only PNG and JPEG magic bytes are accepted; a broken file with the right magic is unreadable
+
+- **Priority:** P1
+- **Area / module:** logo / `:server:admin`
+- **Source of the requirement:** §10.7
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:116`
+- **Preconditions:** none
+- **Input:** GIF, WebP, SVG, a truncated PNG
+- **Expected output / state change:** refused or unreadable
+- **Prohibited:** decoding untrusted formats
+- **Failure conditions:** refusal
+- **Boundaries:** none
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#onlyPngAndJpegMagicBytesAreAccepted`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aBrokenFileWithTheRightMagicIsUnreadable`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### LOGO-R-003 — A side over 4096 pixels is refused (exactly 4096 is not), and a decompression bomb is refused from its header before any pixel is decoded
+
+- **Priority:** P0
+- **Area / module:** logo / `:server:admin`
+- **Source of the requirement:** §10.7
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:73`
+- **Preconditions:** none
+- **Input:** 4097 px; 4096 px; a tiny file declaring 60000 × 60000
+- **Expected output / state change:** refused; accepted; refused before decoding
+- **Prohibited:** memory exhaustion from a crafted header
+- **Failure conditions:** Refused(TOO_LARGE_PIXELS)
+- **Boundaries:** exactly 4096
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aSideOver4096PixelsIsRefusedAndExactly4096IsNot`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aDecompressionBombIsRefusedFromItsHeaderBeforeAnyPixelIsDecoded`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### LOGO-R-004 — Every logo is redrawn as a 256 × 256 PNG (centre-cropped), deterministically, with no metadata such as EXIF location
+
+- **Priority:** P0
+- **Area / module:** logo / `:server:admin`
+- **Source of the requirement:** §10.7; LOGO-02
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:24`
+- **Preconditions:** none
+- **Input:** PNG, JPEG with GPS EXIF, transparent PNG, a wide image
+- **Expected output / state change:** a 256 × 256 PNG; the same upload gives the same bytes and hash; no EXIF
+- **Prohibited:** publishing a member's location
+- **Failure conditions:** none
+- **Boundaries:** transparency kept
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aPngAJpegAndATransparentPngAreAllRedrawnAt256Square`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aWideImageIsCroppedToItsCentredSquare`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#theSameUploadAlwaysGivesTheSameBytesAndHash`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#exifWithALocationInAJpegIsGoneFromTheStoredLogo`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
