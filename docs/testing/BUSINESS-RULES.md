@@ -1593,3 +1593,552 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
 
+---
+
+## GRP — Groups, roster, membership, secrets
+
+### GRP-R-001 — A v2 group charter is valid only from a paired, pinned owner (or one admitted by an accepted invite), with the id derived from the owner key and the v2 prefix
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044; GM-4
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:24`
+- **Preconditions:** a received charter
+- **Input:** charters from unpaired owners, with a wrong id derivation, tampered, signed by another key, for a legacy id
+- **Expected output / state change:** only the honest charter is accepted
+- **Prohibited:** a member squatting the owner's group id
+- **Failure conditions:** a reason string (rejected)
+- **Boundaries:** an invite with a tampered signature
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCharterFromAPairedPinnedOwnerIsValid`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCharterWhoseOwnerIsNotPairedIsRejected`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCharterFromAnUnpairedOwnerWithAcceptedInviteIsValid`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCharterWithInviteButWrongIdDerivationIsRejected`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMemberCannotSquatTheOwnersGroupId`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aTamperedCharterFailsItsSignature`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#theGroupIdMatchesTheIndependentlyComputedVector`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-002 — Membership certs: only the owner and admins issue them; an admin cannot make or remove another admin or the owner; a member cannot add, promote or reactivate itself
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044; GM-9 (membersMayAdd)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:52`
+- **Preconditions:** a signed roster
+- **Input:** certs from members, admins and the owner in every role combination
+- **Expected output / state change:** only authorised issuance and removal are accepted
+- **Prohibited:** privilege escalation inside a group
+- **Failure conditions:** a reason string (rejected)
+- **Boundaries:** a member allowed to add (membersMayAdd) still cannot demote an admin or replace a known key
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMemberCannotAddAnyoneOrPromoteThemselves`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#anAdminCannotIssueAnotherAdminCert`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#anAdminCannotRemoveOwnerOrAdmin`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#r13AnAdminCannotDemoteAnotherAdminToMember`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMemberCannotReactivateThemselvesWithASelfSignedCert`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#f2AMemberWhoMayAddCannotDemoteAnAdmin`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#f2AMemberWhoMayAddCannotReplaceTheKeyOfAKnownMember`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#anUnauthorizedIssuerIsRejected`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-003 — A member's own leave is believed only when signed by a key known for that member; no one signs another member's leave
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:52`
+- **Preconditions:** a roster
+- **Input:** leave tombstones signed by the member, by another member, by the owner
+- **Expected output / state change:** the member's own and the owner's are accepted; another member's is refused
+- **Prohibited:** forging a member out of a group
+- **Failure conditions:** rejected
+- **Boundaries:** the owner leaving
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMembersOwnLeaveIsBelievedOnlyWhenSignedByAKeyWeKnowForThem`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMemberCannotSignAnotherMembersLeave`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#anOwnerMayLeaveAndTheTombstoneVerifiesWithTheOwnerKey`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-004 — Every signed group message binds all its fields and its group; it verifies only with its author's key
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:206`
+- **Preconditions:** a v2 group
+- **Input:** a message with a changed field, another key, or replayed into another group
+- **Expected output / state change:** refused
+- **Prohibited:** impersonating a member; cross-group replay
+- **Failure conditions:** false
+- **Boundaries:** every field
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#everySignedMessageFieldIsBoundToTheSignature`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMessageDoesNotVerifyWithSomeoneElsesKeyOrABrokenSignature`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aSignedMessageCannotBeReplayedIntoAnotherGroup`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCertOfAnotherGroupCannotBeReplayedHere`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-005 — In a v2 group an unsigned or altered message from a member is dropped and not acknowledged; a relay may forward but not speak for another author
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:206`
+- **Preconditions:** a v2 group with three devices
+- **Input:** an unsigned message; text changed after signing; a relay re-signing as itself while naming another author
+- **Expected output / state change:** dropped, no ack; an honest relay is kept
+- **Prohibited:** a member speaking for another
+- **Failure conditions:** dropped
+- **Boundaries:** attachments carry the signature too
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#an unsigned message from an active member of a v2 group is dropped and not acknowledged`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a message whose text changed after signing is dropped`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a member cannot speak for another member`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a relay that names another author but signed the message itself is dropped, an honest relay is kept`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#sendGroupAttachment signs message and beginGroupAttachment propagates signature over wire in v2 group`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-006 — Group creation refuses an invitee that is offline or presents a key its pin does not vouch for, instead of silently making a legacy group
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-064 (ERROR-095)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:3023`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:3002`
+- **Preconditions:** capable invitees
+- **Input:** create with an offline invitee; a key mismatch; an invitee speaking only level 1
+- **Expected output / state change:** refused by name; a level-1 invitee makes the whole group legacy (which still works)
+- **Prohibited:** a silent downgrade to legacy
+- **Failure conditions:** create fails
+- **Boundaries:** a legacy and a v2 group coexist
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a group is not created as legacy for an invitee that is simply not connected`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#create fails instead of falling back to legacy when a capable invitee has no session key`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#create fails when the key a device presented is not the key its pin vouches for`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#an invitee that only speaks level 1 makes the whole group legacy and legacy still works`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-007 — A removed or departed member cannot send; its screen says so, it loses call actions, and nothing it types is stored or sent
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044 V2 (removal ripple)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:7001`
+- **Preconditions:** a member removed by the owner, or one that left
+- **Input:** sendText
+- **Expected output / state change:** selfMembership Removed/Left; no stored row; no outbound frame; no call buttons
+- **Prohibited:** a removed member's message reaching the group
+- **Failure conditions:** nothing stored
+- **Boundaries:** a member who left by choice gets no removal notice
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a removed member cannot send, its screen says so and it is out of the calls`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a member who leaves sees the group as left and cannot send`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a member who left by choice is not sent a removal notice`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-008 — Removing a member rotates the group secret with the tombstone; the removed device's request for the new secret is refused; a crash between them is recovered at start
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** GM-6, GINV-4
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/SignedGroups.kt:690`
+- **Preconditions:** a group with a removed member
+- **Input:** removal; the removed device asks for the secret; a crash after the tombstone
+- **Expected output / state change:** new epoch for the others only; refused for the removed device; recovery rotates on start
+- **Prohibited:** a removed device holding the new secret
+- **Failure conditions:** refused
+- **Boundaries:** an offline member gets the secret from a non-admin member
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#remove then rotate then offline member gets secret from non-admin member`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#removed device asks for secret and is refused`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#crash between tombstone and rotation is recovered on start`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#secret not matching commit is refused`
+- **Category:** integration, security, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-009 — Concurrent rotations converge: the smaller rotationId wins and the loser re-rotates on top
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** GM-6
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/SignedGroups.kt:595`
+- **Preconditions:** two admins
+- **Input:** both rotate at once
+- **Expected output / state change:** every device converges on one epoch with both removals
+- **Prohibited:** a split group with two secrets
+- **Failure conditions:** none
+- **Boundaries:** equal epochs
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#two admins rotate concurrently and both converge`
+- **Category:** concurrency, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-010 — After a rotation an old invite is refused and gives no notice; a manual rotation changes the group code and keeps every member
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** GM-6; ADR-076
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/SignedGroups.kt:690`
+- **Preconditions:** a rotated group
+- **Input:** an old invite link; a manual rotation
+- **Expected output / state change:** old invite refused silently; members intact
+- **Prohibited:** an old link admitting someone after a rotation
+- **Failure conditions:** refused
+- **Boundaries:** manual reason
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#old invite after rotation is refused and gives no notice`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#admin manual rotation changes group code and keeps members intact`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-011 — Signed group settings: the highest valid version wins, a tie goes to the smaller opId, forged updates are refused, and concurrent updates are not lost
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-074 (GM-9)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSettings.kt:82`
+- **Preconditions:** a v2 group
+- **Input:** competing settings bundles; a forged one; concurrent local edits
+- **Expected output / state change:** deterministic winner; forged refused; no lost update
+- **Prohibited:** two devices disagreeing for good
+- **Failure conditions:** rejected
+- **Boundaries:** equal version and opId
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testSettingsVersionOrdering`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testTieBreakingOnEqualVersion`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testForgedUpdateRejection`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testConcurrentSettingsUpdatesAreNotLost`
+- **Category:** unit, concurrency, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-012 — Group settings are enforced: file serving obeys swarmServing and the device's preference, invite sharing obeys inviteSharers, adding obeys membersMayAdd, and maxMembers caps the roster
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-074
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/group/RosterGroupGate.kt:45`
+- **Preconditions:** a group with restrictive settings
+- **Input:** a file request; an invite share; an add; one member too many
+- **Expected output / state change:** each refused per the setting
+- **Prohibited:** settings that are only advisory
+- **Failure conditions:** refused
+- **Boundaries:** exactly maxMembers
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testGateRestrictionOnFileServe`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testInviteSharersRestriction`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testMembersMayAddRestriction`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testMaxMembersEnforced`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-013 — Group size limits: legacy groups hold at most 6, v2 groups at most 20, and a 20-member mesh fits the session ceiling with headroom
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044 V2; ADR-057
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicy.kt:90`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicy.kt:69`
+- **Preconditions:** none
+- **Input:** the constants and the dial budget
+- **Expected output / state change:** 6 and 20; 19 peers ≤ the dial budget
+- **Prohibited:** raising a limit without the session budget
+- **Failure conditions:** none
+- **Boundaries:** 20
+- **Tests:** `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/group/GroupSizeBudgetTest.kt#the number the plan states is the number the code has`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/group/GroupSizeBudgetTest.kt#every other member of a full group fits the dial budget`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodecTest.kt#policyRequiresLocalMemberAndSixDeviceMaximum`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicyMemberLimitTest.kt#a v2 roster of exactly 20 is valid and 21 is not`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicyMemberLimitTest.kt#a roster with a duplicate, a blank id, or without this device is invalid at any size`
+- **Category:** unit
+- **Status:** WRITTEN
+- **Note:** the legacy limit of 6 was COVERED (`policyRequiresLocalMemberAndSixDeviceMaximum`); the v2 boundary had no test until `GroupPolicyMemberLimitTest` (new, not run).
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-014 — A group's history ceiling is signed by the owner, cannot be moved onto another settings object, and older builds still apply every other setting
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-105
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSettings.kt:82`
+- **Preconditions:** a v2 group
+- **Input:** a tampered ceiling; a ceiling signature moved; an old build; a member changing it
+- **Expected output / state change:** tampered refused and the genuine applied; old builds keep other settings
+- **Prohibited:** a member widening history access
+- **Failure conditions:** refused
+- **Boundaries:** the default ceiling stays off the wire
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#theHistoryCeilingIsSignedByTheOwnerAndReachesMembers`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#aTamperedCeilingIsRefusedAndTheGenuineOneIsApplied`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#aCeilingSignatureCannotBeMovedOntoAnotherSettingsObject`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#aPlainMemberCannotChangeTheCeilingAndAnUnknownNameIsRefused`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#anOlderBuildThatDoesNotKnowTheCeilingStillAppliesEveryOtherSettingOfTheSameObject`
+- **Category:** unit, security, contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-015 — A group secret never appears in toString
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:security`
+- **Source of the requirement:** GM-1; AGENTS.md §24
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/group/GroupSecret.kt:49`
+- **Preconditions:** a secret
+- **Input:** toString of the secret and of an invite holding it
+- **Expected output / state change:** `GroupSecret(redacted)`
+- **Prohibited:** a group secret in a log
+- **Failure conditions:** none
+- **Boundaries:** none
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupSecretTest.kt#toStringNeverExposesSecretBytes`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## MSG — Chat repository, outbox, receipts, read state
+
+### MSG-R-001 — A failed outbox delivery backs off (1 s doubling, capped at 60 s), keeps retrying a young message, gives up only when the wall-clock budget expires, and flushes at once when the peer's session comes up
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-059
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:7713`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8854`
+- **Preconditions:** a queued message to an unreachable peer
+- **Input:** repeated failures; time passing; a session-up event
+- **Expected output / state change:** growing gaps up to 60 s; Failed only after the budget; an immediate flush on session up
+- **Prohibited:** retrying every tick; failing a young message after many quick tries
+- **Failure conditions:** Failed with the visible state
+- **Boundaries:** the budget boundary
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#failed outbox delivery backs off instead of retrying every tick`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#outbox keeps retrying a young message that has failed many times`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#outbox delivery gives up once the wall-clock budget expires and marks the message failed`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#notifyPeerSessionUp flushes a queued outbox message stuck in backoff`
+- **Category:** unit, state-machine, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-002 — A message's status never moves backwards: a delivery receipt or radio ack after READ leaves it READ; a delivery receipt still lifts a Failed row to Delivered
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`, `:core:persistence`
+- **Source of the requirement:** F34 (2026-10-22 review)
+- **Enforced at:** `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/MessageDao.kt:179`, `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/MessageDao.kt:191`
+- **Preconditions:** an outbound message
+- **Input:** receipts arriving out of order
+- **Expected output / state change:** READ is final; Failed → Delivered allowed
+- **Prohibited:** READ shown as Delivered
+- **Failure conditions:** none
+- **Boundaries:** radio acknowledgement after read
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a delivery receipt arriving after a read receipt leaves the row READ`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a radio acknowledgement arriving after a read receipt leaves the row READ`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a delivery receipt still turns a failed row into delivered`
+- **Category:** integration, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-003 — Sending, receiving or a group state frame never resets a chat's read cursor, pin, mute or archive; a new message moves the chat to the top
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-062 (ERROR-087)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:2215`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:6921`
+- **Preconditions:** a pinned, muted chat with a read cursor
+- **Input:** send, receive, a legacy group state frame
+- **Expected output / state change:** cursor, pin, mute kept; the chat moves up; an unknown chat is created
+- **Prohibited:** a chat showing unread after it was read; losing a pin
+- **Failure conditions:** none
+- **Boundaries:** a chat with no row yet
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#sending a text keeps the read cursor pin and mute of the chat`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#an inbound text keeps the chat pinned and muted and still moves it to the top`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#a legacy group state frame keeps the groups pin mute archive and read cursor`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#a closed chat keeps its read cursor when a new message arrives`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#an inbound text for a chat this device has no row for yet creates it`
+- **Category:** integration, regression(ERROR-087)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-004 — An open chat follows its newest message with the read cursor; closing or switching chats acknowledges what was shown
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-062 (ERROR-087)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:1886`
+- **Preconditions:** an open chat
+- **Input:** new messages; close; open another chat
+- **Expected output / state change:** read and acknowledged to the sender; a closed idle chat writes nothing
+- **Prohibited:** a shown message left unread
+- **Failure conditions:** none
+- **Boundaries:** close right after a message was shown
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#an open chat follows its newest message with the read cursor`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#closing a chat right after a message was shown still marks it read and tells the sender`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#opening another chat straight after the first acknowledges the first`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#a chat that is closed and has nothing outstanding writes nothing on close`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-005 — Direct text path order: LAN, then the hub only when it reports the peer online, then the radio, then the hub mailbox last
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-229 (ADR-122)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8894`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8986`
+- **Preconditions:** a peer reachable in different ways
+- **Input:** a send
+- **Expected output / state change:** the first live path carries it; the probe names it; a colleague the radio cannot reach still gets the mailbox
+- **Prohibited:** a mailbox deposit treated as a delivery while a live path exists
+- **Failure conditions:** the next path is tried
+- **Boundaries:** a radio carry with no ack is also deposited on retry
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#ADR229 without a LAN session the radio carries the text when the hub cannot deliver now`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#ADR229 a colleague the radio cannot reach still gets the mailbox`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#HUBC when the LAN delivers and the receipt comes the hub is never used`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#HUBC when the LAN write gets no receipt within the grace the hub also gets the message`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-006 — A chat whose radio policy is Never never transmits by radio; a paired radio whose link is down is not a live path
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-354 (RADIO-PATH-01)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:2350`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8948`
+- **Preconditions:** a radio pairing key
+- **Input:** send with policy Never; send with the link down
+- **Expected output / state change:** no radio transmission; the link-down radio is skipped
+- **Prohibited:** transmitting against the user's per-chat choice
+- **Failure conditions:** next path or queued
+- **Boundaries:** policy persisted per direct chat only
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#RADIO-PATH-01 a chat set to Never never transmits even when the radio is ready`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#RADIO-PATH-01 a paired radio with the link down is not treated as a live path`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#radio fallback policy is persisted per direct conversation only`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-007 — The same message delivered twice (for example by LAN and hub) is stored once
+
+- **Priority:** P0
+- **Area / module:** messaging / `:core:messaging`, `:core:persistence`
+- **Source of the requirement:** ADR-122 (dedup by message id)
+- **Enforced at:** `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/MessageDao.kt:20`
+- **Preconditions:** a received message
+- **Input:** the same id again over the hub
+- **Expected output / state change:** one stored row; one notification
+- **Prohibited:** duplicate messages
+- **Failure conditions:** none
+- **Boundaries:** LAN then hub
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#HUBC the same hub delivery twice stores one message`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-008 — Group traffic from an untrusted, non-member, inactive or spoofed sender is dropped without a notification (messages, state frames, typing, deletes)
+
+- **Priority:** P0
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** GM-5 (group gate); ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/group/RosterGroupGate.kt:28`
+- **Preconditions:** a group
+- **Input:** frames from strangers, removed members, or naming another author
+- **Expected output / state change:** dropped silently
+- **Prohibited:** a stranger writing into a group
+- **Failure conditions:** dropped
+- **Boundaries:** an active trusted member is accepted
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#untrusted or non-member group message is dropped without notification`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#state frame from an untrusted transport peer is dropped`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#group typing accepts trusted active member and drops inactive untrusted and spoofed senders`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#group delete fans out trusted active members and receiver drops spoof untrusted nonmember`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-009 — Only a message's author can delete it for everyone; the delete clears reply previews and leaves a tombstone
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** UI-020 (delete for everyone)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:2232`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8236`
+- **Preconditions:** a conversation
+- **Input:** delete for everyone by the author and by someone else
+- **Expected output / state change:** the author's delete propagates and leaves a tombstone; replies lose their preview; another sender's request is ignored
+- **Prohibited:** deleting another person's message
+- **Failure conditions:** no action
+- **Boundaries:** group delete from a non-member
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#delete for everyone sends direct action only for the local author`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#delete for everyone clears reply previews and inserts tombstone`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-010 — A group send fans out per member and its outbox row retires only at full quorum; a member removed after the send is not written to again
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-059
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:3002`
+- **Preconditions:** a group of several members
+- **Input:** a send; receipts arriving; a removal mid-way
+- **Expected output / state change:** the row retires when every current member has it; the removed member is dropped from the quorum
+- **Prohibited:** a stuck outbox row because of a removed member
+- **Failure conditions:** none
+- **Boundaries:** a receipt naming a message with no delivery rows changes nothing
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#group send fans out per member and full quorum retires the outbox`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a group receipt that names a message with no delivery rows changes nothing`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a member removed after the send is not written to again and does not hold the row open`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-011 — A text sent from a notification reply waits for the message and outbox rows to commit before reporting success
+
+- **Priority:** P0
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-369 (inline reply)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:3776`
+- **Preconditions:** a real database
+- **Input:** an inline reply for a direct chat and a group
+- **Expected output / state change:** success only after commit; nothing lost if the process dies right after
+- **Prohibited:** a reply lost because the process was killed
+- **Failure conditions:** false when the write fails
+- **Boundaries:** group and direct
+- **Tests:** `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryRestartRealDbTest.kt#direct text from a notification waits for the message and outbox transaction to commit`, `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryRestartRealDbTest.kt#group text from a notification waits for the message and outbox transaction to commit`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-012 — History paging loads beyond 100 rows, deduplicates in-flight requests, and stops at exhaustion
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** P1 Wave 1 (loadMoreHistory)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:2417`
+- **Preconditions:** a chat with more than 100 messages
+- **Input:** repeated loadMoreHistory calls, some concurrent
+- **Expected output / state change:** each page once; no duplicates; stops at the oldest
+- **Prohibited:** duplicate rows; endless loading
+- **Failure conditions:** none
+- **Boundaries:** exactly 100
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryPagingAndIdentityTest.kt#loadMoreHistory paginates beyond 100 rows, deduplicates in-flight, and stops at exhaustion`
+- **Category:** integration, concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-013 — A relayed bundle never admits a device to a group whose owner it has not paired with, and such a device is told why once
+
+- **Priority:** P0
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:24`
+- **Preconditions:** a v2 group
+- **Input:** a roster bundle relayed by a member to a device unpaired with the owner
+- **Expected output / state change:** not admitted; one explanatory notice
+- **Prohibited:** admission by relay
+- **Failure conditions:** not admitted
+- **Boundaries:** repeated bundles give one notice
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a relayed bundle does not admit a device to a group whose owner it has not paired with`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a device added to a group whose owner it has not paired with is told why, once`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-014 — A delivery receipt for a hub message returns through the hub when there is no LAN session
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-122
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8894`
+- **Preconditions:** a message received through the hub
+- **Input:** the receipt
+- **Expected output / state change:** sent through the hub
+- **Prohibited:** a sender never learning delivery
+- **Failure conditions:** none
+- **Boundaries:** a LAN session appears later
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#HUBC a delivery receipt for a hub message goes back through the hub when there is no LAN session`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-015 — Duplicate display names get a 4-character fingerprint suffix; unique names do not
+
+- **Priority:** P2
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-387 (name change)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerNameDisambiguator.kt:21`
+- **Preconditions:** peers with equal names
+- **Input:** the people list and group member list
+- **Expected output / state change:** suffixes only on visible duplicates
+- **Prohibited:** two people indistinguishable
+- **Failure conditions:** none
+- **Boundaries:** exactly two equal names
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/NameDisambiguatorTest.kt#duplicate names get 4-char fingerprint suffix and unique names do not`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/NameDisambiguatorTest.kt#HubFacade People appends 4-char fingerprint suffix only on visible duplicate names`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
