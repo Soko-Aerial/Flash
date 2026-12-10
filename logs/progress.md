@@ -26,9 +26,16 @@ MASTER-MULTITENANT-PLAN §12 (M8) on `feature/master-server`, after M7 `10010a03
   `generateNonceBlocking`. Found by a thread dump; the harness now connects 16 at a time and has a 30-minute timeout.
 - From one address the hub-info route answers 429 after 30 requests (the limit working); the harness uses many addresses.
 
+### Later the same day: server-only checks on the test server
+- `5fad54a2` `tools/master-test-server/checks.py`: LOGO-02 and LOGO-03 PASS, MTEN-08 PASS (a tenant whose role cannot log in
+  fails to restart, answers 503 alone, recovers with the login back), MTEN-12 server half (master restart, both back, serial 2 kept).
+- `4e7a3ce2` `join_checks.py`: OJR-02, OJR-05, OJR-07 PASS; server halves of OJR-03/04/08. Simulated devices through the
+  loopback front door with their own `X-Forwarded-For`; everything withdrawn and both switches put back; smoke 0 failures.
+
 ### Remaining
-The device session with the owner (MTEN-06/10/11/12, OJR-09..18, CONS, MAIL, LOGO, MDIR, PGSQL-02/03); MTEN-14 on the owner's
-server; MTEN-13 on a fresh machine. M9 blocked on OD-3 and the owner's M8 sign-off.
+The device session with the owner (MTEN-06/10/11/12, OJR-03/04 rest, OJR-09..18, CONS, LOGO-01/04, MDIR, PGSQL-02/03);
+MAIL-01..08 need SMTP (OD-6); OJR-06 (aged rows); MTEN-14 on the owner's server; MTEN-13 on a fresh machine. M9 blocked on
+OD-3 and the owner's M8 sign-off.
 
 ### Next AI
 Do not start M9. Prepare nothing else on the server unless the owner asks; the next step is the device session.

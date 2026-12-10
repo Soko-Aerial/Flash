@@ -8,6 +8,8 @@
 > - Backups: `~/flash-master/backup.sh`, `restore-drill.sh`; first backup `backups/20261210T055233Z`, drill PASSED. No cron
 >   is installed (the runbook gives the line; the owner decides). `master.kek` is never in a backup: keep one offline copy.
 > - `alpha-test`'s delegation is serial 2 after the live renewal (MTEN-11 server side).
+> - Server-only checks on the test server: `checks.py` (LOGO-02/03, MTEN-08 PASS; MTEN-12 server half) and `join_checks.py`
+>   (OJR-02/05/07 PASS; OJR-03/04/08 server halves). Both put back what they change.
 > - Next: the device session with the owner (plan "M8 report", "Owed"). M9 blocked on OD-3 and the M8 sign-off.
 >
 > **2026-12-10 — M7 complete in code on `feature/master-server`: the app finds an organisation in the master's signed list and asks to join (Android + desktop, UI-080).**
