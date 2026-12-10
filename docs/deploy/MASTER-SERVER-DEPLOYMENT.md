@@ -244,6 +244,11 @@ The organisations' own database passwords are sealed in `flash_master` with the 
   OJR-02/05/07 pass, the server halves of OJR-03/04/08. It turns both listing switches on for the run and puts them back, and
   withdrew all 500 requests it left waiting. One accepted request's member invite (bound to a key the script threw away)
   stays until it expires after 7 days. Smoke afterwards: 0 failures, audit chain intact.
+- OJR-06 on a copy: a waiting and an accepted request on `beta-test`, then `./backup.sh` (`backups/20261210T061245Z`) and
+  `./restore-drill.sh <it> --keep` (passed again). Only in the drill's `flash_org_2` the two rows' `expires_at_ms` were set to
+  the past: both polled `expired` at once, and the sweep wrote `orgjoin.sweep pendingExpired=1 acceptedExpired=1` to
+  `admin_audit` and revoked the accepted one's invite. The drill was removed, the live waiting request withdrawn, and the file
+  with their poll tokens deleted.
 - Rollback: `rm -rf app && mv app.prev app` (the M6 build), recreate `master`. No schema changed, so no dump is needed.
 
 ## Upgrading the master

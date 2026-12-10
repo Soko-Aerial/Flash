@@ -31,10 +31,12 @@ MASTER-MULTITENANT-PLAN §12 (M8) on `feature/master-server`, after M7 `10010a03
   fails to restart, answers 503 alone, recovers with the login back), MTEN-12 server half (master restart, both back, serial 2 kept).
 - `4e7a3ce2` `join_checks.py`: OJR-02, OJR-05, OJR-07 PASS; server halves of OJR-03/04/08. Simulated devices through the
   loopback front door with their own `X-Forwarded-For`; everything withdrawn and both switches put back; smoke 0 failures.
+- OJR-06 PASS on a restored copy (`restore-drill.sh --keep`, rows aged only in the copy): both expired at once, the sweep
+  audited and revoked the accepted invite. A second restore drill passed on the way.
 
 ### Remaining
 The device session with the owner (MTEN-06/10/11/12, OJR-03/04 rest, OJR-09..18, CONS, LOGO-01/04, MDIR, PGSQL-02/03);
-MAIL-01..08 need SMTP (OD-6); OJR-06 (aged rows); MTEN-14 on the owner's server; MTEN-13 on a fresh machine. M9 blocked on
+MAIL-01..08 need SMTP (OD-6); MTEN-14 on the owner's server; MTEN-13 on a fresh machine. M9 blocked on
 OD-3 and the owner's M8 sign-off.
 
 ### Next AI
