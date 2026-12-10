@@ -1435,7 +1435,27 @@ private fun FlashShell(
         }
     }
 
-    val onEnrollDeviceAction: (String) -> Unit = { link ->
+    // UI-080 / MASTER-MULTITENANT-PLAN M7: find an organisation in the signed list and ask to join. Null in a build with no list.
+    val orgOnboarding = remember(ready) { if (ready) engine.orgOnboarding else null }
+    val orgController = remember(orgOnboarding) {
+        orgOnboarding?.let { com.transfer.flash.ui.orgs.FlashOrgOnboardingController(it, shellScope) }
+    }
+    val orgChooserSeen by store.orgChooserSeen.collectAsStateWithLifecycle(initialValue = true)
+    val orgSettings = com.transfer.flash.ui.orgs.rememberFlashOrgSettings(orgController, isEnterpriseEnrolled)
+    val orgWaitingCard = orgSettings?.card?.takeIf { it.kind == com.transfer.flash.ui.orgs.FlashOrgCardUi.Kind.WAITING }
+    val orgLifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    val orgCardOnScreen = orgWaitingCard != null &&
+        orgLifecycle.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+        (nav.current.destination == FlashDestination.ChatList || nav.current.destination == FlashDestination.Settings)
+    LaunchedEffect(orgCardOnScreen) { DiscoveryEngineHolder.setOrgJoinScreenVisible(orgCardOnScreen) }
+    // M7 decision 2: the organisation-list server override exists only in a debuggable build.
+    val orgDebuggable = remember {
+        (settingsContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
+    var masterOverride by remember { mutableStateOf(DiscoveryEngineHolder.masterOverride(settingsContext)) }
+    var showMasterOverride by remember { mutableStateOf(false) }
+
+    val enrollWithLink: (String) -> Unit = { link ->
         val invite = com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite.parseOrNull(link)
         val hub = engine.enterpriseHub
         if (invite == null) {
@@ -1467,6 +1487,10 @@ private fun FlashShell(
                 }
             }
         }
+    }
+    // An invite link that arrives while a request waits asks first (`ojr_pending_vs_invite`, the onboarding layer).
+    val onEnrollDeviceAction: (String) -> Unit = { link ->
+        if (orgController?.admitInvite(link) != false) enrollWithLink(link)
     }
 
     if (showDeepLinkEnrollDialog) {
@@ -3539,6 +3563,16 @@ private fun FlashShell(
                 onSettingsChange(settings.copy(swarmEnabled = it))
             },
             onEnrollDevice = onEnrollDeviceAction,
+            orgJoin = orgSettings,
+            onOrgCardAction = orgController?.let { controller ->
+                {
+                    controller.cardAction { text -> Toast.makeText(toastContext, text, Toast.LENGTH_SHORT).show() }
+                }
+            },
+            onFindOrganisation = orgController?.let { controller -> { controller.openList(fromChooser = false) } },
+            orgLogoFiles = orgController?.logoFiles,
+            masterOverride = if (orgDebuggable) masterOverride.first else null,
+            onEditMasterOverride = if (orgDebuggable) ({ showMasterOverride = true }) else null,
             onDisconnectEnterprise = {
                 scope.launch {
                     // CLI-09: tells the hub (or remembers to), clears everything in one atomic write, keeps the group links for a later re-enrolment.
@@ -3803,6 +3837,8 @@ private fun FlashShell(
                 domainTransfers.count { com.transfer.flash.ui.chat.FlashChatListTopBarMath.countsAsActive(it.state) }
             } else 0,
             pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
+            orgRequest = orgWaitingCard,
+            onOpenOrgRequest = if (orgWaitingCard != null) ({ nav.selectTab(FlashDestination.Settings) }) else null,
             // Task 7c: folders are stored through the shared codec; the screen applies a change
             // immediately and this write makes it survive a restart.
             folders = chatFolders,
@@ -4288,6 +4324,47 @@ private fun FlashShell(
             onResetFailureMessage = { lastPairingFailureMessage = null },
             onSetLastPairingPeer = { peer -> lastPairingPeer = peer },
         )
+
+        // UI-080: the first-run organisation chooser, the list and the join sheet, over the shell (under a call).
+        if (orgController != null) {
+            com.transfer.flash.ui.orgs.FlashOrgOnboardingLayer(
+                controller = orgController,
+                showChooser = com.transfer.flash.ui.orgs.FlashOrgJoinMath.shouldShowChooser(
+                    masterConfigured = true,
+                    chooserSeen = orgChooserSeen,
+                    enrolled = isEnterpriseEnrolled,
+                    hasPendingRequest = orgController.onboarding.flow.pending.collectAsStateWithLifecycle().value != null,
+                    splashSettled = splashSettled,
+                ),
+                onChooserAnswered = { persistScope.launch { store.setOrgChooserSeen() } },
+                onInvite = {
+                    activeEnrollLink = ""
+                    enrollDeviceError = null
+                    showDeepLinkEnrollDialog = true
+                },
+                deviceName = engine.localFriendlyName,
+                currentOrg = enterpriseCreds?.let { it.hubName.ifBlank { it.hubUrl } },
+                onLeave = { nav.selectTab(FlashDestination.Settings) },
+                onUseInvite = enrollWithLink,
+            )
+        }
+        if (showMasterOverride) {
+            com.transfer.flash.ui.orgs.FlashMasterOverrideDialog(
+                currentUrl = masterOverride.first,
+                currentKey = masterOverride.second,
+                onSave = { url, key ->
+                    DiscoveryEngineHolder.setMasterOverride(settingsContext, url, key)
+                    masterOverride = url to key
+                    showMasterOverride = false
+                },
+                onReset = {
+                    DiscoveryEngineHolder.setMasterOverride(settingsContext, "", "")
+                    masterOverride = "" to ""
+                    showMasterOverride = false
+                },
+                onDismiss = { showMasterOverride = false },
+            )
+        }
 
         // C7 (calling): full-screen call overlay. Topmost sibling so it renders above
         // everything (nav bar, console, rename dialog). Driven by the engine's FlashCalling.

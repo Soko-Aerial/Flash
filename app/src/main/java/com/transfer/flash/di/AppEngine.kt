@@ -104,6 +104,10 @@ class AppEngine @Inject constructor(
     val enterpriseHub: com.transfer.flash.core.enterprise.EnterpriseHub?
         get() = DiscoveryEngineHolder.currentEnterpriseHub()
 
+    /** "Find an organisation" (UI-080), or null while the engine is stopped and in a build with no organisation list. */
+    val orgOnboarding: com.transfer.flash.core.enterprise.orgs.OrgOnboarding?
+        get() = DiscoveryEngineHolder.currentOrgOnboarding()
+
     /** The user's opt-in to let the hub carry readable chat content (default off). */
     val hubContentViaHub: kotlinx.coroutines.flow.StateFlow<Boolean>
         get() = DiscoveryEngineHolder.hubContentViaHub()

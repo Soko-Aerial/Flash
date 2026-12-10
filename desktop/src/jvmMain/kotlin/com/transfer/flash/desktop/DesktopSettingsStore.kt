@@ -58,6 +58,8 @@ public data class DesktopSettings(
     val swarmKeepFinishedFiles: Boolean = true,
     /** UI-056 / ADR-080: the handwritten launch animation when Flash starts. Default TRUE. */
     val launchAnimation: Boolean = true,
+    /** UI-080: the first-run "Do you belong to an organisation?" question was answered. Default FALSE. */
+    val orgChooserSeen: Boolean = false,
     /** ADR-355: one app-wide chat wallpaper (option a). */
     val chatWallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
     /** ADR-355: the "Yours" ground, `#RRGGBB`. */
@@ -164,6 +166,7 @@ internal class DesktopSettingsStore(
             swarmHelpShare = props.getProperty(KEY_SWARM_HELP_SHARE, "true").toBoolean(),
             swarmKeepFinishedFiles = props.getProperty(KEY_SWARM_KEEP_FINISHED_FILES, "true").toBoolean(),
             launchAnimation = props.getProperty(KEY_LAUNCH_ANIMATION, "true").toBoolean(),
+            orgChooserSeen = props.getProperty(KEY_ORG_CHOOSER_SEEN, "false").toBoolean(),
             chatWallpaper = FlashChatWallpaper.fromStorageKey(props.getProperty(KEY_CHAT_WALLPAPER)),
             chatWallpaperCustom = props.getProperty(KEY_CHAT_WALLPAPER_CUSTOM)
                 ?: FlashChatWallpaper.DefaultCustomColour,
@@ -221,6 +224,7 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_SWARM_HELP_SHARE, settings.swarmHelpShare.toString())
             props.setProperty(KEY_SWARM_KEEP_FINISHED_FILES, settings.swarmKeepFinishedFiles.toString())
             props.setProperty(KEY_LAUNCH_ANIMATION, settings.launchAnimation.toString())
+            props.setProperty(KEY_ORG_CHOOSER_SEEN, settings.orgChooserSeen.toString())
             props.setProperty(KEY_CHAT_WALLPAPER, settings.chatWallpaper.storageKey)
             props.setProperty(KEY_CHAT_WALLPAPER_CUSTOM, settings.chatWallpaperCustom)
             props.setProperty(KEY_CHAT_ACCENTS, settings.chatAccents)
@@ -299,6 +303,8 @@ internal class DesktopSettingsStore(
         const val KEY_SWARM_HELP_SHARE: String = "swarm_help_share"
         const val KEY_SWARM_KEEP_FINISHED_FILES: String = "swarm_keep_finished_files"
         const val KEY_LAUNCH_ANIMATION: String = "launch_animation"
+        /** Same token as Android's `FlashSettingsDataStore.Keys.orgChooserSeen`. */
+        const val KEY_ORG_CHOOSER_SEEN: String = "org_chooser_seen"
         const val KEY_CHAT_WALLPAPER: String = "chat_wallpaper"
         const val KEY_CHAT_WALLPAPER_CUSTOM: String = "chat_wallpaper_custom"
         /** Task 7b: same snake_case token as Android's `FlashSettingsDataStore.Keys.chatAccents`. */

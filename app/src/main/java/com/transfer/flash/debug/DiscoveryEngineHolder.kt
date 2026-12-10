@@ -183,6 +183,10 @@ import com.transfer.flash.core.common.perf.AndroidNetworkBand
 object DiscoveryEngineHolder {
 
     private const val TAG_DISCOVERY = "DISCOVERY"
+    /** Hub settings preferences: content-via-hub, announcement notifications and the debug organisation-list override. */
+    private const val HUB_PREFS = "flash_hub_settings"
+    private const val PREF_MASTER_OVERRIDE_URL = "master_override_url"
+    private const val PREF_MASTER_OVERRIDE_KEY = "master_override_key"
     private const val TAG_TRANSFER = "TRANSFER"
     private const val TAG_CHAT = "CHAT"
     private const val TAG_WS = "WS"
@@ -293,6 +297,8 @@ object DiscoveryEngineHolder {
     /** The one object for everything about the organisation hub (ADR-120); null while the engine is stopped. */
     @Volatile
     private var enterpriseHubRef: EnterpriseHub? = null
+    private var orgOnboardingRef: com.transfer.flash.core.enterprise.orgs.OrgOnboarding? = null
+    private val orgJoinScreenVisible = MutableStateFlow(false)
 
     /** Single D8 peer display-name resolver shared across chat, calling, pairing, hub files, and notifications. */
     @Volatile
@@ -772,6 +778,28 @@ object DiscoveryEngineHolder {
 
     fun currentEnterpriseHub(): EnterpriseHub? = enterpriseHubRef
 
+    /** "Find an organisation" (UI-080): null while the engine is stopped, and in a build with no organisation list. */
+    fun currentOrgOnboarding(): com.transfer.flash.core.enterprise.orgs.OrgOnboarding? = orgOnboardingRef
+
+    /** A screen shows the waiting join request: polling tightens to every 20 s while it does. */
+    fun setOrgJoinScreenVisible(visible: Boolean) {
+        orgJoinScreenVisible.value = visible
+    }
+
+    /** The debug-only organisation-list override (M7 decision 2): address and listing key, empty when unset. */
+    fun masterOverride(context: Context): Pair<String, String> {
+        val prefs = context.applicationContext.getSharedPreferences(HUB_PREFS, Context.MODE_PRIVATE)
+        return prefs.getString(PREF_MASTER_OVERRIDE_URL, null).orEmpty() to prefs.getString(PREF_MASTER_OVERRIDE_KEY, null).orEmpty()
+    }
+
+    /** Stores the override for the next start; empty values return to the built-in server. Release builds never read it. */
+    fun setMasterOverride(context: Context, url: String, key: String) {
+        context.applicationContext.getSharedPreferences(HUB_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(PREF_MASTER_OVERRIDE_URL, url)
+            .putString(PREF_MASTER_OVERRIDE_KEY, key)
+            .apply()
+    }
+
     fun currentPeerNames(): PeerNameDirectory? = peerNamesRef
 
     internal fun installEnterpriseHubForTesting(
@@ -788,7 +816,7 @@ object DiscoveryEngineHolder {
     /** Persists the opt-in for readable hub content and applies it at once. */
     fun setHubContentViaHub(enabled: Boolean) {
         hubContentViaHubFlag.value = enabled
-        appContextRef?.getSharedPreferences("flash_hub_settings", android.content.Context.MODE_PRIVATE)
+        appContextRef?.getSharedPreferences(HUB_PREFS, android.content.Context.MODE_PRIVATE)
             ?.edit()?.putBoolean("content_via_hub", enabled)?.apply()
     }
 
@@ -797,7 +825,7 @@ object DiscoveryEngineHolder {
     /** HR7: persists user mute preference for system announcement notifications. */
     fun setAnnouncementNotifications(enabled: Boolean) {
         announcementNotificationsFlag.value = enabled
-        appContextRef?.getSharedPreferences("flash_hub_settings", android.content.Context.MODE_PRIVATE)
+        appContextRef?.getSharedPreferences(HUB_PREFS, android.content.Context.MODE_PRIVATE)
             ?.edit()?.putBoolean("announcement_notifications", enabled)?.apply()
     }
 
@@ -1526,7 +1554,7 @@ object DiscoveryEngineHolder {
         hubRevocations.load()
 
         val debuggable = (appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        val hubPrefs = appContext.getSharedPreferences("flash_hub_settings", android.content.Context.MODE_PRIVATE)
+        val hubPrefs = appContext.getSharedPreferences(HUB_PREFS, android.content.Context.MODE_PRIVATE)
         hubContentViaHubFlag.value = hubPrefs.getBoolean("content_via_hub", false)
         announcementNotificationsFlag.value = hubPrefs.getBoolean("announcement_notifications", true)
         appContextRef = appContext
@@ -1544,6 +1572,47 @@ object DiscoveryEngineHolder {
         )
         enterpriseHubRef = hub
         hub.start()
+
+        // UI-080 / MASTER-MULTITENANT-PLAN M7: find an organisation in the master's signed list and ask to join it.
+        // Null when this build has no list (and no debug override): every list entry point is then hidden.
+        val masterEndpoint = com.transfer.flash.core.enterprise.orgs.MasterEndpoint.resolve(
+            builtInUrl = com.transfer.flash.BuildConfig.MASTER_URL,
+            builtInKey = com.transfer.flash.BuildConfig.MASTER_LISTING_SPKI,
+            overrideUrl = hubPrefs.getString(PREF_MASTER_OVERRIDE_URL, null),
+            overrideKey = hubPrefs.getString(PREF_MASTER_OVERRIDE_KEY, null),
+            allowOverride = debuggable,
+        )
+        val orgOnboarding = masterEndpoint?.let { endpoint ->
+            com.transfer.flash.core.enterprise.orgs.OrgOnboarding(
+                endpoint = endpoint,
+                deviceId = identity.deviceId.value,
+                crypto = crypto,
+                verifier = com.transfer.flash.core.security.enterprise.FlashCryptoEcdsaVerifier(crypto),
+                store = com.transfer.flash.core.enterprise.orgs.AndroidPendingOrgJoinStore(appContext),
+                logoDirectory = File(appContext.cacheDir, "org-logos").path,
+                currentOrgName = { enterpriseTrustStore.credentials.value?.let { it.hubName.ifBlank { it.hubUrl } } },
+                enroll = { invite -> hub.enroll(invite) },
+                clock = System::currentTimeMillis,
+                allowCleartext = { debuggable },
+            )
+        }
+        orgOnboardingRef = orgOnboarding
+        if (orgOnboarding != null) {
+            appScope.launch { orgOnboarding.flow.runPolling(orgJoinScreenVisible) }
+            appScope.launch {
+                orgOnboarding.flow.events.collect { event ->
+                    val (title, body) = com.transfer.flash.ui.orgs.FlashOrgJoinMath.notification(event)
+                    FlashNotificationManager.showOrgJoinOutcome(appContext, title, body)
+                }
+            }
+            appScope.launch {
+                // After the stored request is loaded, so a start never cancels the background poll of a waiting request.
+                orgOnboarding.flow.restore()
+                orgOnboarding.flow.pending.map { it != null }.distinctUntilChanged().collect { waiting ->
+                    if (waiting) OrgJoinPollWorker.schedule(appContext) else OrgJoinPollWorker.cancel(appContext)
+                }
+            }
+        }
 
         val orgPeerResolver = com.transfer.flash.core.enterprise.RealOrgPeerResolver(
             dao = db.orgDirectoryDao(),
@@ -1882,7 +1951,7 @@ object DiscoveryEngineHolder {
                 )
             },
             onNewAnnouncementNotification = { announcementId, title, deptName ->
-                val prefs = appContext.getSharedPreferences("flash_hub_settings", android.content.Context.MODE_PRIVATE)
+                val prefs = appContext.getSharedPreferences(HUB_PREFS, android.content.Context.MODE_PRIVATE)
                 val enabled = prefs.getBoolean("announcement_notifications", true)
                 if (enabled) {
                     FlashNotificationManager.showAnnouncement(
@@ -3998,6 +4067,8 @@ object DiscoveryEngineHolder {
         // Closes the shared HTTP client and stops the relay (CLI-12).
         enterpriseHubRef?.shutdown()
         enterpriseHubRef = null
+        orgOnboardingRef?.close()
+        orgOnboardingRef = null
         enterpriseTrustStoreRef = null
         orgPeerResolverRef = null
         orgSnapshotCoordinatorRef?.stop()

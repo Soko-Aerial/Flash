@@ -406,6 +406,8 @@ public fun main(args: Array<String> = emptyArray()) {
                                 notificationActionError = toastActionError,
                                 onNotificationActionErrorShown = { toastActionError = null },
                                 osReduceMotion = osReduceMotion,
+                                splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
+                                    launchSplash.phase == FlashLaunchSplashGate.Phase.Finished,
                             )
                             FlashLaunchSplashOverlay(
                                 gate = launchSplash,

@@ -1,3 +1,4 @@
+import com.transfer.flash.buildlogic.FlashMasterConfig
 import com.transfer.flash.buildlogic.ThirdPartyNoticesTask
 
 plugins {
@@ -25,6 +26,9 @@ require(Regex("""[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-
     "flashHubInviteLinkHost must be a lowercase DNS hostname without a scheme, port or path"
 }
 
+// The organisation-list server (MASTER-MULTITENANT-PLAN M7): empty in a build that has none.
+val flashMaster = FlashMasterConfig.read(providers)
+
 android {
     namespace = "com.transfer.flash"
     compileSdk {
@@ -43,6 +47,8 @@ android {
         manifestPlaceholders["flashHubInviteHost"] = hubInviteLinkHost
         buildConfigField("String", "HUB_INVITE_LINK_HOST", "\"$hubInviteLinkHost\"")
         buildConfigField("String", "INVITE_LINK_HOST", "\"$inviteLinkHost\"")
+        buildConfigField("String", "MASTER_URL", "\"${flashMaster.url}\"")
+        buildConfigField("String", "MASTER_LISTING_SPKI", "\"${flashMaster.listingSpki}\"")
     }
 
     buildTypes {

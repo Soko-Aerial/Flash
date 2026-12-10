@@ -127,7 +127,7 @@ class FlashKeepaliveWorker(
             //
             // Unless someone took ownership while we worked — the user opening the app, or the
             // service starting — in which case stopping would tear down THEIR live session.
-            if (FlashBackgroundService.isActive() || isAppInForeground()) {
+            if (FlashBackgroundService.isActive() || isFlashAppInForeground()) {
                 Log.i(TAG, "keepalive: engine adopted by service/UI, leaving it running")
             } else {
                 runCatching { DiscoveryEngineHolder.stopAll() }
@@ -136,13 +136,6 @@ class FlashKeepaliveWorker(
         }
         return Result.success()
     }
-
-    /** Cheap foreground check — no lifecycle-process dependency for one boolean. */
-    private fun isAppInForeground(): Boolean = runCatching {
-        val state = android.app.ActivityManager.RunningAppProcessInfo()
-        android.app.ActivityManager.getMyMemoryState(state)
-        state.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-    }.getOrDefault(false)
 
     companion object {
         private const val TAG = "FlashKeepalive"
@@ -207,3 +200,10 @@ class FlashKeepaliveWorker(
         }
     }
 }
+
+/** Cheap foreground check, no lifecycle-process dependency for one boolean. Shared by the background workers. */
+internal fun isFlashAppInForeground(): Boolean = runCatching {
+    val state = android.app.ActivityManager.RunningAppProcessInfo()
+    android.app.ActivityManager.getMyMemoryState(state)
+    state.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+}.getOrDefault(false)

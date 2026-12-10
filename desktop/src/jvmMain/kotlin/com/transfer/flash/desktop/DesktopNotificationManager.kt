@@ -58,6 +58,7 @@ public class DesktopNotificationManager(
     private var started = false
     private var transferJob: Job? = null
     private var callsJob: Job? = null
+    private var orgJoinJob: Job? = null
     private var pairingJob: Job? = null
 
     // Track transfer states by ID to fire transitions only once
@@ -136,6 +137,13 @@ public class DesktopNotificationManager(
         }
 
         // Observe pairing coordinator
+        // UI-080: answers to this device's organisation join request.
+        orgJoinJob = scope.launch {
+            engine.ready.collectLatest { ready ->
+                if (ready) engine.orgOnboarding?.flow?.events?.collect(::handleOrgJoinOutcome)
+            }
+        }
+
         pairingJob = scope.launch {
             engine.pairing.pairing.collect { pairingUi ->
                 handlePairingUpdate(pairingUi)
@@ -155,6 +163,7 @@ public class DesktopNotificationManager(
         transferJob?.cancel()
         transferJob = null
         callsJob?.cancel()
+        orgJoinJob?.cancel()
         callsJob = null
         pairingJob?.cancel()
         pairingJob = null
@@ -352,6 +361,24 @@ public class DesktopNotificationManager(
                 announcementId = announcementId,
             ),
             Notification.Type.Info,
+        )
+    }
+
+    /** UI-080: the answer to this device's request to join an organisation (accepted, not accepted, expired). */
+    public fun handleOrgJoinOutcome(event: com.transfer.flash.core.enterprise.orgs.OrgJoinEvent) {
+        if (!isNotificationsEnabled()) return
+        val (title, body) = com.transfer.flash.ui.orgs.FlashOrgJoinMath.notification(event)
+        val now = currentTimeMillis()
+        dispatchToast(
+            DesktopToastCard(
+                id = "org-join-$now",
+                title = title,
+                detail = body.orEmpty(),
+                actions = listOf(ToastAction.Dismiss),
+                kind = ToastKind.Generic,
+                autoDismissAtMs = now + DesktopTransferToastModel.AUTO_DISMISS_SHORT_MS,
+            ),
+            if (event is com.transfer.flash.core.enterprise.orgs.OrgJoinEvent.Accepted) Notification.Type.Info else Notification.Type.Warning,
         )
     }
 

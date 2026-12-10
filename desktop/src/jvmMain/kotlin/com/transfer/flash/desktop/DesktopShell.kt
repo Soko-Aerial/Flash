@@ -212,6 +212,8 @@ public fun DesktopShell(
     onNotificationActionErrorShown: () -> Unit = {},
     /** What the OS reduce-motion setting asks for, so Settings → Animations can explain "Full" (C2). */
     osReduceMotion: Boolean = false,
+    /** The launch animation is over (or skipped): the first-run organisation question may appear (UI-080). */
+    splashSettled: Boolean = true,
     radioGatewayController: com.transfer.flash.ui.radio.RadioGatewayController = remember(engine) {
         com.transfer.flash.desktop.radio.DesktopRadioGatewayController(
             scope = engine.scope,
@@ -224,6 +226,12 @@ public fun DesktopShell(
     val ready by engine.ready.collectAsState()
     val startError by engine.startError.collectAsState()
     val enterpriseCredentials by engine.enterpriseTrustStore.credentials.collectAsState()
+
+    // UI-080 / MASTER-MULTITENANT-PLAN M7: find an organisation in the signed list and ask to join. Null in a build with no list.
+    val orgOnboarding = remember(ready) { if (ready) engine.orgOnboarding else null }
+    val orgController = remember(orgOnboarding) {
+        orgOnboarding?.let { com.transfer.flash.ui.orgs.FlashOrgOnboardingController(it, scope) }
+    }
 
     // One snackbar surface for the whole window. Declared here, above the collectors that raise
     // messages, so nothing depends on declaration order.
@@ -1171,6 +1179,8 @@ public fun DesktopShell(
                             nav.navigate(FlashDestination.Conversation, conversationId = id)
                         },
                         onOpenSearchHit = openSearchHit,
+                        orgController = args.orgController,
+                        onOpenOrgRequest = { nav.selectTab(FlashDestination.Settings) },
                         onSelectNearbyTab = { nav.selectTab(FlashDestination.NearbyDevices) },
                         onOpenTransfers = { nav.openTransfers() },
                         onOpenCreateGroup = { showCreateGroup = true },
@@ -1305,6 +1315,7 @@ public fun DesktopShell(
                         onOpenRadioGateway = { showRadioGateway = true },
                         onCloseRadioGateway = { showRadioGateway = false },
                         osReduceMotion = args.osReduceMotion,
+                        orgController = args.orgController,
                     )
                 }
             }
@@ -1334,6 +1345,7 @@ public fun DesktopShell(
         pacedTransfers = pacedTransfers,
         transfersReady = transfersReady,
         osReduceMotion = osReduceMotion,
+        orgController = orgController,
     )
     val listPaneContent: @Composable () -> Unit = {
         movableListPane(listPaneArgs)
@@ -1744,6 +1756,21 @@ public fun DesktopShell(
                 },
             )
         }
+        // UI-080: the first-run organisation chooser, the list and the join sheet, under the invite dialog.
+        if (orgController != null) {
+            DesktopOrgOnboardingHost(
+                engine = engine,
+                controller = orgController,
+                currentOrg = enterpriseCredentials?.let { it.hubName.ifBlank { it.hubUrl } },
+                splashSettled = splashSettled,
+                onInvite = { link ->
+                    activeEnrollLink = link
+                    enrollDeviceError = null
+                    showDeepLinkEnrollDialog = true
+                },
+                onLeave = { nav.selectTab(FlashDestination.Settings) },
+            )
+        }
         if (showDeepLinkEnrollDialog) {
             com.transfer.flash.ui.settings.FlashEnrollDialog(
                 initialLink = activeEnrollLink,
@@ -1751,7 +1778,11 @@ public fun DesktopShell(
                     showDeepLinkEnrollDialog = false
                     enrollDeviceError = null
                 },
-                onEnroll = { link ->
+                onEnroll = enroll@{ link ->
+                    if (orgController?.admitInvite(link) == false) {
+                        showDeepLinkEnrollDialog = false
+                        return@enroll
+                    }
                     val invite = com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite.parseOrNull(link)
                     val hub = engine.enterpriseHub
                     if (invite == null) {
@@ -2550,6 +2581,7 @@ private data class DesktopListPaneArgs(
     val pacedTransfers: Flow<List<FlashTransfer>>,
     val transfersReady: Boolean,
     val osReduceMotion: Boolean,
+    val orgController: com.transfer.flash.ui.orgs.FlashOrgOnboardingController?,
 )
 
 private data class DesktopConversationPaneArgs(
@@ -2827,6 +2859,8 @@ private fun DesktopChatListPane(
     snackbarHostState: androidx.compose.material3.SnackbarHostState,
     onOpenConversation: (String) -> Unit,
     onOpenSearchHit: (String, String) -> Unit,
+    orgController: com.transfer.flash.ui.orgs.FlashOrgOnboardingController?,
+    onOpenOrgRequest: () -> Unit,
     onSelectNearbyTab: () -> Unit,
     onOpenTransfers: () -> Unit,
     onOpenCreateGroup: () -> Unit,
@@ -2836,6 +2870,10 @@ private fun DesktopChatListPane(
     val chatListState by remember(chatRepository, isActive) {
         if (isActive) chatRepository.chatListState else flowOf(chatRepository.chatListState.value)
     }.collectAsState(initial = chatRepository.chatListState.value)
+    // UI-080: the slim banner for a waiting join request, and the 20 s poll while this tab shows it.
+    val orgRequest = com.transfer.flash.ui.orgs.rememberFlashOrgSettings(orgController, hubEnrolled)?.card
+        ?.takeIf { it.kind == com.transfer.flash.ui.orgs.FlashOrgCardUi.Kind.WAITING }
+    DesktopOrgCardVisibility(engine, "chats", isActive && orgRequest != null)
     // Task 7c: the user's chat folders, decoded by the shared codec. Gated on `isActive` like the
     // other list flows so an inactive retained tab keeps a single emission.
     val chatFoldersText by remember(engine, isActive) {
@@ -2977,6 +3015,8 @@ private fun DesktopChatListPane(
         onTransfersClick = if (hubEnrolled) onOpenTransfers else null,
         transfersActiveCount = transfersActiveCount,
         pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
+        orgRequest = orgRequest,
+        onOpenOrgRequest = if (orgRequest != null) onOpenOrgRequest else null,
         // Task 7c: folders are stored through the shared codec in the same properties file as the
         // rest of the desktop settings.
         folders = chatFolders,
@@ -4692,7 +4732,11 @@ private fun DesktopSettingsDestination(
     onOpenRadioGateway: () -> Unit,
     onCloseRadioGateway: () -> Unit,
     osReduceMotion: Boolean = false,
+    orgController: com.transfer.flash.ui.orgs.FlashOrgOnboardingController? = null,
 ) {
+    // UI-080: the waiting card's rows, and the 20 s poll while this tab shows the card.
+    val orgSettings = com.transfer.flash.ui.orgs.rememberFlashOrgSettings(orgController, enterpriseCredentials != null)
+    DesktopOrgCardVisibility(engine, "settings", isActive && orgSettings?.card?.kind == com.transfer.flash.ui.orgs.FlashOrgCardUi.Kind.WAITING)
     if (showRadioGateway) {
         com.transfer.flash.ui.radio.FlashRadioGatewayScreen(
             controller = radioGatewayController,
@@ -4859,7 +4903,9 @@ private fun DesktopSettingsDestination(
         )
     }
 
-    val onEnrollDeviceAction: (String) -> Unit = { link ->
+    val onEnrollDeviceAction: (String) -> Unit = enroll@{ link ->
+        // An invite link while a request waits asks first (`ojr_pending_vs_invite`, the onboarding layer).
+        if (orgController?.admitInvite(link) == false) return@enroll
         val invite = com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite.parseOrNull(link)
         val hub = engine.enterpriseHub
         if (invite == null) {
@@ -5114,6 +5160,17 @@ private fun DesktopSettingsDestination(
             }
         },
         onEnrollDevice = onEnrollDeviceAction,
+        orgJoin = orgSettings,
+        onOrgCardAction = orgController?.let { controller ->
+            {
+                controller.cardAction { text -> scope.launch { snackbarHostState.showSnackbar(text) } }
+            }
+        },
+        onFindOrganisation = orgController?.let { controller -> { controller.openList(fromChooser = false) } },
+        orgLogoFiles = orgController?.logoFiles,
+        // Desktop has no debug build type, so no override row (M7 decision 2).
+        masterOverride = null,
+        onEditMasterOverride = null,
         onDisconnectEnterprise = {
             scope.launch {
                 val result = engine.enterpriseHub?.unenrol()
@@ -5173,3 +5230,48 @@ private fun com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto?.hasTurnRel
             url.startsWith("turn:", ignoreCase = true) || url.startsWith("turns:", ignoreCase = true)
         }
     }
+
+/** Reports [screen]'s waiting card to the engine while [visible], so polling runs every 20 s (M7 decision 6). */
+@Composable
+private fun DesktopOrgCardVisibility(engine: DesktopEngine, screen: String, visible: Boolean) {
+    DisposableEffect(engine, screen, visible) {
+        engine.setOrgJoinScreenVisible(screen, visible)
+        onDispose { engine.setOrgJoinScreenVisible(screen, false) }
+    }
+}
+
+/**
+ * UI-080 over the desktop shell: the first-run chooser, the list, the join sheet and the invite-or-wait question. Its own
+ * composable so the state it reads recomposes this layer only, never the whole shell.
+ */
+@Composable
+private fun DesktopOrgOnboardingHost(
+    engine: DesktopEngine,
+    controller: com.transfer.flash.ui.orgs.FlashOrgOnboardingController,
+    currentOrg: String?,
+    splashSettled: Boolean,
+    onInvite: (String) -> Unit,
+    onLeave: () -> Unit,
+) {
+    val chooserSeen by remember(engine) { engine.settings.map { it.orgChooserSeen }.distinctUntilChanged() }
+        .collectAsState(initial = true)
+    val pending by controller.onboarding.flow.pending.collectAsState()
+    val deviceName by engine.localFriendlyNameState.collectAsState()
+    com.transfer.flash.ui.orgs.FlashOrgOnboardingLayer(
+        controller = controller,
+        showChooser = com.transfer.flash.ui.orgs.FlashOrgJoinMath.shouldShowChooser(
+            masterConfigured = true,
+            chooserSeen = chooserSeen,
+            enrolled = currentOrg != null,
+            hasPendingRequest = pending != null,
+            splashSettled = splashSettled,
+        ),
+        onChooserAnswered = { engine.updateSettings { it.copy(orgChooserSeen = true) } },
+        onInvite = { onInvite("") },
+        deviceName = deviceName,
+        currentOrg = currentOrg,
+        onLeave = onLeave,
+        // The request is already cancelled: the invite dialog opens with the link so the person confirms it.
+        onUseInvite = onInvite,
+    )
+}

@@ -59,6 +59,7 @@ object FlashNotificationManager {
     private const val LEGACY_CHANNEL_CALLS = "flash_calls"
     const val CHANNEL_DISCOVERY = "flash_discovery_bg"
     const val CHANNEL_ANNOUNCEMENTS = "flash_announcements"
+    const val CHANNEL_ORGANISATION = "flash_organisation"
 
     // Backward compatibility alias
     private const val CHANNEL_ID = CHANNEL_MESSAGES
@@ -71,6 +72,8 @@ object FlashNotificationManager {
     const val PTT_TAP_TO_TALK_ID = 311
     /** Pairing request notification ID */
     const val PAIRING_NOTIFICATION_ID = 320
+    /** The answer to this device's request to join an organisation (UI-080): one slot, the latest answer replaces the last. */
+    const val ORG_JOIN_NOTIFICATION_ID = 330
     /** Base ID for individual active/completed/failed transfer notifications */
     const val TRANSFER_NOTIFICATION_BASE = 3000
     const val TRANSFER_NOTIFICATION_SLOTS = 1000
@@ -251,8 +254,19 @@ object FlashNotificationManager {
             description = "Notifications for company and department announcements"
         }
 
+        val organisationChannel = NotificationChannel(
+            CHANNEL_ORGANISATION,
+            com.transfer.flash.ui.orgs.FlashOrgJoinCopy.NOTIF_CHANNEL_ORG,
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.NOTIF_CHANNEL_ORG_DESC
+        }
+
         manager.createNotificationChannels(
-            listOf(messagesChannel, transfersChannel, pttChannel, pairingChannel, callsChannel, discoveryChannel, announcementsChannel),
+            listOf(
+                messagesChannel, transfersChannel, pttChannel, pairingChannel, callsChannel, discoveryChannel, announcementsChannel,
+                organisationChannel,
+            ),
         )
         channelsInitialized.set(true)
     }
@@ -394,6 +408,36 @@ object FlashNotificationManager {
         runCatching {
             NotificationManagerCompat.from(appContext).notify(notifId, notification)
         }.onFailure { Log.w(TAG, "Failed to post announcement notification", it) }
+    }
+
+    /**
+     * The answer to this device's request to join an organisation (MASTER-MULTITENANT-PLAN M7 decision 6): accepted,
+     * not accepted, or expired. [title] and [body] come from `FlashOrgJoinMath.notification`; tapping opens Flash.
+     */
+    @SuppressLint("MissingPermission")
+    fun showOrgJoinOutcome(context: Context, title: String, body: String?) {
+        val appContext = context.applicationContext
+        initChannels(appContext)
+        val intent = Intent(appContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val contentIntent = PendingIntent.getActivity(
+            appContext,
+            ORG_JOIN_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ORGANISATION)
+            .setSmallIcon(R.drawable.ic_notification_flash)
+            .setContentTitle(title)
+            .apply { if (body != null) setContentText(body) }
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(appContext).notify(ORG_JOIN_NOTIFICATION_ID, notification)
+        }.onFailure { Log.w(TAG, "Failed to post organisation join notification", it) }
     }
 
     /** Clears the notification for a conversation (e.g. the user just opened it). */
