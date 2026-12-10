@@ -8,3 +8,7 @@ the record of what runs in `~/flash-master`. Steps, secrets, upgrade and rollbac
 - `python3 smoke.py <name> <slug> [<slug> ...]` — create organisations and check them through the public URL.
 - `./status.sh` — state, public URL, health, console instructions.
 - `./down.sh` — stop (data kept).
+- `./backup.sh` — databases, roles and the data directory (never `master.kek`) into `backups/<UTC>/` with checksums.
+- `./restore-drill.sh backups/<UTC>` — restore into a separate, temporary project and check every organisation answers.
+- `python3 checks.py <name> <failing-slug> <simple-slug>` — server-only M8 checks (LOGO-02/03, MTEN-08); puts back what
+  it changes. `fixtures/logo-with-gps.jpg` is its photo with made-up GPS data.

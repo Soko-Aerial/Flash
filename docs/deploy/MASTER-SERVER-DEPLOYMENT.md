@@ -234,6 +234,12 @@ The organisations' own database passwords are sealed in `flash_master` with the 
   serial 2, valid to 2027-03-10T05:56:07Z`, exit 0; audit row `debug-cli org.delegation.renew org:1`. The running hub logged
   `Hub delegation #2 REPLACED` and `Delegation reloaded (serial 2 …)` 36 s later, without a restart.
 - After: `deployments/postflight-m8-20261210T055156Z.txt`; every other stack unchanged, test hub `/health` `ok`.
+- `python3 checks.py operator alpha-test beta-test` (server-only M8 checks, `tools/master-test-server/checks.py`): 20 PASS,
+  0 failures. LOGO-02 (a JPEG with EXIF GPS stored as a clean 256 px PNG), LOGO-03 (GIF, over 1 MB, 8000 px each refused with
+  its sentence), MTEN-08 (`flash_org_1` at `NOLOGIN`: Restart 409, `alpha-test` 503 with the sentence, `beta-test` unaffected;
+  `LOGIN` back and Restart recovered it). The script gives the role its login back whatever happens.
+- MTEN-12, server half: `docker compose restart master` -> healthy; both organisations running and answering; `alpha-test`
+  still on delegation serial 2.
 - Rollback: `rm -rf app && mv app.prev app` (the M6 build), recreate `master`. No schema changed, so no dump is needed.
 
 ## Upgrading the master
