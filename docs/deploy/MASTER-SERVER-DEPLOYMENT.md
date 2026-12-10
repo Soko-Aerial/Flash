@@ -240,6 +240,10 @@ The organisations' own database passwords are sealed in `flash_master` with the 
   `LOGIN` back and Restart recovered it). The script gives the role its login back whatever happens.
 - MTEN-12, server half: `docker compose restart master` -> healthy; both organisations running and answering; `alpha-test`
   still on delegation serial 2.
+- `python3 join_checks.py operator beta-test` (`tools/master-test-server/join_checks.py`): 24 PASS, 0 failures, about 26 s.
+  OJR-02/05/07 pass, the server halves of OJR-03/04/08. It turns both listing switches on for the run and puts them back, and
+  withdrew all 500 requests it left waiting. One accepted request's member invite (bound to a key the script threw away)
+  stays until it expires after 7 days. Smoke afterwards: 0 failures, audit chain intact.
 - Rollback: `rm -rf app && mv app.prev app` (the M6 build), recreate `master`. No schema changed, so no dump is needed.
 
 ## Upgrading the master
