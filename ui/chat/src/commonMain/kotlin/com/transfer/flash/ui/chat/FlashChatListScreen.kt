@@ -178,6 +178,13 @@ fun FlashChatListScreen(
      * selection. Defaults to true for hosts whose folders are available synchronously.
      */
     foldersLoaded: Boolean = true,
+    /**
+     * UI-080: this device's waiting request to join an organisation, shown as a slim banner above the list (also over the
+     * first-run empty state, which is where a new device usually is). Null, or no [onOpenOrgRequest], shows nothing.
+     */
+    orgRequest: com.transfer.flash.ui.orgs.FlashOrgCardUi? = null,
+    /** Opens Settings → Enterprise & Organization, where the request's card is. */
+    onOpenOrgRequest: (() -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
@@ -317,6 +324,7 @@ fun FlashChatListScreen(
     Scaffold(
         modifier = modifier,
         topBar = {
+          Column {
             if (state.selectionMode) {
                 FlashChatListSelectionBar(
                     selectedCount = state.selectedIds.size,
@@ -356,6 +364,14 @@ fun FlashChatListScreen(
                     transfersActiveCount = transfersActiveCount,
                 )
             }
+            // UI-080: a waiting organisation request, under the bar so it also shows over the first-run empty state.
+            if (onOpenOrgRequest != null) {
+                com.transfer.flash.ui.orgs.FlashOrgPendingBanner(
+                    card = orgRequest.takeIf { !viewingArchived && !isSearching && !state.selectionMode },
+                    onOpen = onOpenOrgRequest,
+                )
+            }
+          }
         },
     ) { innerPadding ->
         Box(

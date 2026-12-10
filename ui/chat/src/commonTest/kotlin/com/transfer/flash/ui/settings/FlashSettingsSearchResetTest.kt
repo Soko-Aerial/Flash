@@ -12,6 +12,20 @@ import kotlin.test.assertTrue
 class FlashSettingsSearchResetTest {
 
     @Test
+    fun `searching for the organisation list finds the enterprise section only when its rows are offered`() {
+        val enterprise = FlashSettingsMath.Section.ENTERPRISE
+        val offered = FlashSettingsMath.findOrganisationRowTerms
+        assertFalse(FlashSettingsMath.sectionVisible("Find an organisation", enterprise, isEnterpriseEnrolled = false))
+        assertTrue(FlashSettingsMath.sectionVisible("Find an organisation", enterprise, isEnterpriseEnrolled = false, orgJoinTerms = offered))
+        assertTrue(FlashSettingsMath.sectionVisible("waiting for acme", enterprise, isEnterpriseEnrolled = false, orgJoinTerms = listOf("Waiting for Acme to accept you")))
+        assertTrue(
+            FlashSettingsMath.sectionVisible("list server", enterprise, isEnterpriseEnrolled = true, orgJoinTerms = FlashSettingsMath.masterOverrideRowTerms),
+            "the debug override row shows for an enrolled device too",
+        )
+        assertFalse(FlashSettingsMath.sectionVisible("list server", enterprise, isEnterpriseEnrolled = true))
+    }
+
+    @Test
     fun `a blank query shows everything`() {
         FlashSettingsMath.Section.entries.forEach {
             assertTrue(FlashSettingsMath.sectionVisible("", it))

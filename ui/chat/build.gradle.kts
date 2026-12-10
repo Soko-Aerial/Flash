@@ -180,6 +180,8 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(libs.junit)
+            // Virtual time for the organisation list's debounce (FlashOrgListControllerTest).
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }

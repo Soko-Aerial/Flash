@@ -608,6 +608,15 @@ object FlashSettingsMath {
         listOfNotNull("Role", "Delegated permission level inside company", role?.takeIf { it.isNotBlank() })
 
     internal val enterpriseApprovalsRowTerms = listOf("Approve admin requests", "Approver")
+    internal val findOrganisationRowTerms = listOf(
+        com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_FIND_ORG,
+        com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_FIND_ORG_SUB,
+        "Organisation list", "Join",
+    )
+    internal val masterOverrideRowTerms = listOf(
+        com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_SERVER,
+        com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_NOTE,
+    )
     internal val enterpriseDisconnectRowTerms = listOf("Disconnect from Organization", "Disconnect", "Remove corporate certificates")
 
     /** True when [query] is blank or case-insensitively contained in any of [texts]. */
@@ -656,6 +665,7 @@ object FlashSettingsMath {
         enterpriseDepartment: String? = null,
         enterpriseRole: String? = null,
         bannerTerms: List<String> = emptyList(),
+        orgJoinTerms: List<String> = emptyList(),
     ): Boolean {
         val rowTermGroups: List<List<String>> = when (section) {
             Section.APPEARANCE -> buildList {
@@ -702,6 +712,7 @@ object FlashSettingsMath {
             }
             Section.ENTERPRISE -> buildList {
                 if (bannerTerms.isNotEmpty()) add(bannerTerms)
+                if (orgJoinTerms.isNotEmpty()) add(orgJoinTerms)
                 if (isEnterpriseEnrolled) {
                     add(enterpriseHubRowTerms(true, enterpriseHubName, enterpriseHubUrl, enterpriseRootFingerprint))
                     if (showColleagueTrust) add(enterpriseTrustRowTerms)
@@ -859,6 +870,18 @@ fun FlashSettingsScreen(
     onEnrollDevice: ((String) -> Unit)? = null,
     /** Disconnects/un-enrolls device from enterprise hub. */
     onDisconnectEnterprise: (() -> Unit)? = null,
+    /** UI-080: the organisation-join rows (the request's card, "Find an organisation"). Null in a build with no organisation list. */
+    orgJoin: com.transfer.flash.ui.orgs.FlashOrgSettingsUi? = null,
+    /** The card's button: cancel the waiting request, or dismiss an outcome. */
+    onOrgCardAction: (() -> Unit)? = null,
+    /** Opens the organisation list. */
+    onFindOrganisation: (() -> Unit)? = null,
+    /** Finds a cached organisation logo for the card. */
+    orgLogoFiles: com.transfer.flash.ui.orgs.FlashOrgLogoFiles? = null,
+    /** The debug-only "Organisation list server" row: the override's address, "" for built-in. Null hides it (every release build). */
+    masterOverride: String? = null,
+    /** Opens the organisation-list server editor. */
+    onEditMasterOverride: (() -> Unit)? = null,
     /**
      * Lists the console actions waiting for this phone to approve (ADR-131, FO-14). Null on a host without a hub; the result is
      * null when the hub could not be asked.
@@ -1159,6 +1182,14 @@ fun FlashSettingsScreen(
         showExportLogs = onExportLogs != null,
     )
     val bannerTerms = listOfNotNull(hubBanner?.title, hubBanner?.body)
+    val orgCard = orgJoin?.card?.takeIf { onOrgCardAction != null && orgLogoFiles != null }
+    val showFindOrganisation = orgJoin?.canFind == true && onFindOrganisation != null && !model.isEnterpriseEnrolled
+    val showMasterOverride = masterOverride != null && onEditMasterOverride != null
+    val orgJoinTerms = buildList {
+        if (orgCard != null) addAll(listOfNotNull(orgCard.title, orgCard.line))
+        if (showFindOrganisation) addAll(FlashSettingsMath.findOrganisationRowTerms)
+        if (showMasterOverride) addAll(FlashSettingsMath.masterOverrideRowTerms)
+    }
     val showEnterpriseSection = FlashSettingsMath.sectionVisible(
         query,
         FlashSettingsMath.Section.ENTERPRISE,
@@ -1174,6 +1205,7 @@ fun FlashSettingsScreen(
         enterpriseDepartment = model.enterpriseDepartment,
         enterpriseRole = model.enterpriseRole,
         bannerTerms = bannerTerms,
+        orgJoinTerms = orgJoinTerms,
     )
     val showIdentity = FlashSettingsMath.matches(
         query,
@@ -1580,6 +1612,17 @@ fun FlashSettingsScreen(
                             onDismiss = { onDismissHubRevoked?.invoke() },
                         )
                     }
+                    if (orgCard != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, orgCard.title, orgCard.line.orEmpty())) {
+                        com.transfer.flash.ui.orgs.FlashOrgPendingCard(
+                            card = orgCard,
+                            orgName = orgJoin?.cardOrgName.orEmpty(),
+                            onAction = onOrgCardAction!!,
+                            logoFiles = orgLogoFiles!!,
+                            busy = orgJoin?.cardBusy == true,
+                            margin = 0.dp,
+                            cardColor = FlashTheme.colors.backgroundSurfaceSubtle,
+                        )
+                    }
                     if (model.isEnterpriseEnrolled) {
                         val hubTerms = FlashSettingsMath.enterpriseHubRowTerms(
                             enrolled = true,
@@ -1665,6 +1708,22 @@ fun FlashSettingsScreen(
                             subtitle = "Enrol with an invitation link (flash://enroll) from your admin",
                             value = "Enrol",
                             onClick = { showEnrollDialog = true },
+                        )
+                        if (showFindOrganisation && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.findOrganisationRowTerms.toTypedArray())) ValueRow(
+                            iconSpec = FlashIcons.Search,
+                            title = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_FIND_ORG,
+                            subtitle = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_FIND_ORG_SUB,
+                            value = null,
+                            onClick = onFindOrganisation,
+                        )
+                    }
+                    if (showMasterOverride && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.masterOverrideRowTerms.toTypedArray())) {
+                        ValueRow(
+                            iconSpec = FlashIcons.Relay,
+                            title = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_SERVER,
+                            subtitle = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_NOTE,
+                            value = masterOverride!!.ifEmpty { com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_BUILTIN },
+                            onClick = onEditMasterOverride,
                         )
                     }
                 }
