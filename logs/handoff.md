@@ -1,14 +1,20 @@
 # Current Handoff
 
-> **2026-12-09 (latest) — M6 complete in code on `feature/master-server`: the SIMPLE console pages and the master's admin actions and Mail page (M6-5), docs and backlog (M6-6). Test-server redeploy: see below.**
+> **2026-12-09 (latest) — M6 complete in code on `feature/master-server`: the SIMPLE console pages and the master's admin actions and Mail page (M6-5), docs and backlog (M6-6). Deployed to the test master (2026-12-10).**
 > - Hub console (SIMPLE): Home, Join requests, Invite someone, Settings (listing, logo, admins, your account), the
 >   signed-out pages and the setup, reset and confirm-email links. FULL is unchanged. Server: `OverviewDto.waitingToJoin`.
 > - Master console: Send password reset email, Change email, Remove authenticator and Unlock per admin; the Mail page.
 > - Verified: admin UI Node 141/141, master UI Node 23/23, gate half A 1,087/0, half B 203/0; mutations listed in
 >   `logs/progress.md`. Rendered against a stub API at 1440, 768 and 390 px, light and dark
 >   (`docs/testing/measurements/2026-12-09-cons/`); that render found ERROR-1141, fixed.
-> - Not verified: any real browser session on a running hub, any real email (OD-6 SMTP is open; mail is off on the test
->   server, so links are shown to the operator), any device.
+> - **Test master on `myserver`:** build `9bcd84dd` plus the ERROR-1142 front-door fix (console page redirect loop; request
+>   bodies forwarded without their length). `smoke.py` 0 failures. Backups:
+>   `~/flash-master/deployments/{flash_master,flash_org_1,flash_org_2}-before-m6-20261209T235112Z.dump`; `app.prev` = M5
+>   `ddfea65e`. Rollback needs the dumps restored first (see `docs/deploy/MASTER-SERVER-DEPLOYMENT.md` "M6").
+>   `beta-test` has a first admin (`smoke-beta-test@example.com`, password in `~/flash-master/secrets/`), so MTEN-06 and
+>   MDIR-05 can now be run by the owner.
+> - Not verified: a person in a browser signed in, any real email (OD-6 SMTP is open; mail is off on the test server, so
+>   links are shown to the operator), any device.
 > - Next: M7, the app (plan §11). First write `docs/ui/org-onboarding.md` to DESIGNED (AGENTS §34), then an M7 explain-back
 >   in plan §15, then code. Owed tests: CONS-01..13, MAIL-01..08, LOGO-01..04 (M8 with the owner).
 

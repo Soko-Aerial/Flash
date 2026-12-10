@@ -60,9 +60,19 @@ help them without touching their hub.
 - The approval dialog cannot be loaded lazily in FULL, because the step-up flow needs its handle synchronously. FULL
   preloads it; SIMPLE never loads it.
 
+### Test server (2026-12-10)
+- Deployed `9bcd84dd` to `myserver` after a preflight and three `pg_dump -Fc` backups (the paths are in
+  `docs/deploy/MASTER-SERVER-DEPLOYMENT.md` "M6"). Migrations: tenant `admin` v3, master `master` v2 and `mail` v1.
+- `smoke.py` (now with M6 checks) failed 3, all from ERROR-1142, a front-door defect since M3:
+  - `/o/<slug>/console/` redirected to itself, because the canonical path drops the trailing slash;
+  - the proxy sent every body chunked without its length, so the logo upload got 411.
+- Fixed in `MasterFrontDoor`/`TenantProxy`. New FrontDoorTest assertions failed first; the mutation was caught;
+  `:server:master:test` 145/0, `:server` e2e 87/0. Redeployed; `smoke.py` 0 failures.
+- `beta-test` now has a first administrator made by the master and set up by link (password owner-only in `secrets/`).
+- The real signed-out pages and `/console` rendered in headless Chrome through the tunnel with no script error (`live-*`).
+
 ### Remaining
-The test-server redeploy with backups (all of M6 is new there: tenant `admin` v2 and the master's mail and logo tables);
-`CONS-*`, `MAIL-*` and `LOGO-*` in a real browser and with real mail (M8); then M7, the app.
+`CONS-*`, `MAIL-*` and `LOGO-*` with a person in a browser and with real mail (M8, OD-6 SMTP); then M7, the app.
 
 ### Next AI
 Read the M6 report in plan §15, then M7 (§11). Write `docs/ui/org-onboarding.md` to DESIGNED before any Compose code.

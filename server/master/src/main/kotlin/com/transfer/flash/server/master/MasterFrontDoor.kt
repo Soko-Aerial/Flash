@@ -154,10 +154,14 @@ class MasterFrontDoor(
             return
         }
         val query = call.request.uri.substringAfter('?', "").let { if (it.isEmpty()) "" else "?$it" }
+        // The canonical path drops a trailing slash, but a hub tells `/admin` (a redirect to its page) from `/admin/` (the
+        // page): without the slash `/o/<slug>/console/` redirected to itself. Only the slash is kept; the checks above read
+        // the canonical path.
+        val slash = if (path != "/" && call.request.local.uri.substringBefore('?').endsWith("/")) "/" else ""
         val (port, target) = if (path == CONSOLE || path.startsWith("$CONSOLE/")) {
-            org.adminPort to "/admin" + path.removePrefix(CONSOLE) + query
+            org.adminPort to "/admin" + path.removePrefix(CONSOLE) + slash + query
         } else {
-            org.publicPort to path + query
+            org.publicPort to path + slash + query
         }
         try {
             proxy.forward(call, port, target, forwarded(call, org.slug))

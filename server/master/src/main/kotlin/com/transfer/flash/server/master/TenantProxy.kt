@@ -57,11 +57,16 @@ class TenantProxy(
     suspend fun forward(call: ApplicationCall, port: Int, path: String, forwarded: Forwarded) {
         val method = call.request.httpMethod
         val hasBody = method != HttpMethod.Get && method != HttpMethod.Head && method != HttpMethod.Options
-        val body = if (hasBody) {
-            val stream: InputStream = call.receiveChannel().toInputStream()
-            HttpRequest.BodyPublishers.ofInputStream { stream }
-        } else {
-            HttpRequest.BodyPublishers.noBody()
+        // A body with a declared length keeps it: a stream of unknown length goes out chunked, and a hub route that must see
+        // the length before reading (the logo upload answers 411 without it) would refuse every request.
+        val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        val body = when {
+            !hasBody || declared == 0L -> HttpRequest.BodyPublishers.noBody()
+            else -> {
+                val stream: InputStream = call.receiveChannel().toInputStream()
+                val streamed = HttpRequest.BodyPublishers.ofInputStream { stream }
+                if (declared != null && declared > 0) HttpRequest.BodyPublishers.fromPublisher(streamed, declared) else streamed
+            }
         }
         val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
             .timeout(if (path.startsWith(HubContract.PATH_FILES)) FILE_TIMEOUT else REQUEST_TIMEOUT)

@@ -19308,3 +19308,69 @@ looked like overflow. The DevTools protocol's `Emulation.setDeviceMetricsOverrid
 
 ### Status
 RESOLVED in code (host-rendered against a stub API). A real hub and master check is owed under CONS-13.
+
+## ERROR-1142 — Behind the master, `/o/<slug>/console/` redirected to itself and request bodies lost their length
+
+### Date
+2026-12-10
+
+### Area
+Master front door (`MasterFrontDoor.forward`, `TenantProxy.forward`), since M3; seen at the M6 test-server deployment
+
+### Symptoms
+`smoke.py` against the test master on `myserver` (build `9bcd84dd`), through the Cloudflare tunnel:
+1. `GET /o/beta-test/console/` answered `302 Location: /o/beta-test/console/`, a redirect to itself, so no browser could
+   open an organisation's console.
+2. `PUT /o/beta-test/console/api/v1/org/logo` with a declared `Content-Length` answered `411 "Send the logo as a multipart
+   form with one file part named logo."`.
+
+### Environment
+Test master on `myserver` (Docker, `eclipse-temurin:21.0.5_11-jre-alpine`), Cloudflare quick tunnel, Python `urllib` and
+`curl` as clients.
+
+### Error
+```text
+HTTP/2 302
+location: /o/beta-test/console/
+{"code":"ERR_BAD_REQUEST","message":"Send the logo as a multipart form with one file part named logo.",...}   (HTTP 411)
+```
+
+### Root cause
+1. The front door forwards the canonical path (REV-02), and `CanonicalPath.of` drops empty segments, including a trailing
+   slash. `/console/` became `/admin`. The hub's console answers `/admin` with a redirect to `<base>/` and only `/admin/`
+   with the page, so the browser was sent back to the same address.
+2. `TenantProxy` streamed every body with `BodyPublishers.ofInputStream`, which has no length. The JDK client then sends it
+   chunked, and `content-length` was on the not-forwarded list. The logo route refuses a body without a declared length
+   (M6-4 deviation 2, by design), so every upload behind the master failed. Any other hub route that reads the declared
+   length is affected the same way.
+
+The host tests missed both: FrontDoorTest asked for console API paths and `/console` without a slash, and its fake hub reads
+any body to the end.
+
+### Failed attempts
+None. The first suspicion for (2) was the Cloudflare tunnel; reading `TenantProxy` showed the length is dropped on loopback.
+
+### Working fix
+1. The front door keeps a trailing slash when the raw path had one (`slash`), for console and public paths alike. Every
+   check still reads the canonical path.
+2. A body with a declared length is forwarded with `BodyPublishers.fromPublisher(stream, length)`, so it keeps its length
+   and is still streamed. A declared 0 forwards no body. A body of unknown length is streamed chunked as before.
+
+### Verification
+- New FrontDoorTest assertions: `/o/acme/console/` reaches the hub as `/admin/`, and `/o/acme/console//?x=1` as `/admin/?x=1`.
+  A new test checks that a `PUT` of 1,234 bytes arrives with `Content-Length: 1234`, not chunked, and that a trailing slash
+  on a public path is kept. Both failed before the fix.
+- Mutation: forwarding without the length again fails the new test (`expected:<[1234]> but was:<null>`).
+- `:server:master:test` 145/0; `:server` e2e 87/0.
+- Redeployed to `myserver`: `/o/beta-test/console/` answers 200, and `smoke.py` gave 0 failures, including the logo upload,
+  the stored 256 px PNG and its removal. The signed-out console pages and `/console` render in headless Chrome through the
+  tunnel with no script error (`docs/testing/measurements/2026-12-09-cons/live-*`).
+
+### Related files
+- `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterFrontDoor.kt`
+- `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantProxy.kt`
+- `server/master/src/test/kotlin/com/transfer/flash/server/master/FrontDoorTest.kt`
+- `tools/master-test-server/smoke.py`
+
+### Status
+RESOLVED (host-tested, and verified on the test server through the tunnel).

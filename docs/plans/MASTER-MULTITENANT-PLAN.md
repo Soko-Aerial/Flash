@@ -18,7 +18,7 @@
 
 **Quality contract:** [`HUB-QUALITY-CONTRACT.md`](HUB-QUALITY-CONTRACT.md) applies to every phase.
 
-**Test IDs:** `PGSQL-01..04`, `MTEN-01..15`, `MDIR-01..05`, `OJR-01..16`, `CONS-01..13`, `MAIL-01..08`, `LOGO-01..04`, `SRVMOD-01` in `docs/testing/TEST-BACKLOG.md`.
+**Test IDs:** `PGSQL-01..04`, `MTEN-01..15`, `MDIR-01..05`, `OJR-01..16`, `CONS-01..14`, `MAIL-01..08`, `LOGO-01..04`, `SRVMOD-01` in `docs/testing/TEST-BACKLOG.md`.
 
 ---
 
@@ -2542,8 +2542,13 @@ email goes to a typed address; `dom.js` takes `src` on an `<img>` with a `blob:`
 in headless Chrome against a stub API at 1440, 768 and 390 px, light and dark
 (`docs/testing/measurements/2026-12-09-cons/`, `tools/console-shots/`). That is a layout check, not a server check.
 
-**Owed:** a real email for every §10.6.2 template (M8, needs OD-6's SMTP), `CONS-01..13`, `MAIL-01..08` and `LOGO-01..04`
-in a browser on the test server and with the app (M7).
+**Test server (2026-12-10):** deployed with backups (`docs/deploy/MASTER-SERVER-DEPLOYMENT.md` "M6"). The smoke found
+ERROR-1142, two front-door defects present since M3: `/o/<slug>/console/` redirected to itself, and request bodies lost
+their declared length. Both were fixed in the next commit, the build was redeployed, and `smoke.py` then gave 0 failures,
+including a first admin set up by link, email sign-in and a logo round trip through the tunnel.
+
+**Owed:** a real email for every §10.6.2 template (M8, needs OD-6's SMTP), and `CONS-01..14`, `MAIL-01..08` and
+`LOGO-01..04` in a browser on the test server and with the app (M7).
 
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

@@ -19,6 +19,7 @@ import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.readRawBytes
@@ -120,10 +121,16 @@ class FrontDoorTest {
         assertEquals("/admin/api/v1/session", admin.seen.single().uri)
         assertEquals(HttpStatusCode.OK, client.get("/o/acme/console").status)
         assertEquals("/admin", admin.seen.last().uri)
+        // The canonical path has no trailing slash, but the hub tells `/admin` (a redirect to the page) from `/admin/` (the
+        // page): dropping it sent the browser round in a redirect loop (found on the test server, M6-6).
+        assertEquals(HttpStatusCode.OK, client.get("/o/acme/console/").status)
+        assertEquals("/admin/", admin.seen.last().uri)
+        assertEquals(HttpStatusCode.OK, client.get("/o/acme/console//?x=1").status)
+        assertEquals("/admin/?x=1", admin.seen.last().uri)
         for (path in listOf("/o/acme/metrics", "/o/acme/health/detail", "/o/acme/health/detail/x", "/o/acme/admin/api/v1/session", "/o/acme/admin")) {
             assertEquals(HttpStatusCode.NotFound, client.get(path).status, path)
         }
-        assertEquals(2, admin.seen.size)
+        assertEquals(4, admin.seen.size)
         assertTrue(public.seen.isEmpty(), "nothing reached the public port")
         assertEquals(HttpStatusCode.OK, client.get("/o/acme/health").status, "the hub's public liveness is forwarded")
     }
@@ -193,6 +200,22 @@ class FrontDoorTest {
         val body = ByteArray(24 * 1024 * 1024) { it.toByte() }
         assertEquals("size=${body.size}", client.post("/o/acme/api/v1/files/x/chunks/0") { setBody(body) }.bodyAsText())
         assertEquals(body.size, public.seen.single().bodySize)
+    }
+
+    @Test
+    fun aDeclaredLengthReachesTheHubAndTheTrailingSlashIsKept() = testApplication {
+        // A hub route may refuse a body without a declared length (the logo upload answers 411): a streamed body must keep
+        // the client's Content-Length rather than arrive chunked (found on the test server, M6-6).
+        val (public, _) = org("acme")
+        door()
+        client.put("/o/acme/admin-like/x/") { setBody(ByteArray(1234)) }
+        val seen = public.seen.single()
+        assertEquals("/admin-like/x/", seen.uri)
+        assertEquals(listOf("1234"), seen.headers["Content-Length"])
+        assertNull(seen.headers["Transfer-Encoding"], "not chunked")
+        assertEquals(1234, seen.bodySize)
+        client.post("/o/acme/api/v1/empty") { setBody(ByteArray(0)) }
+        assertEquals(0, public.seen.last().bodySize)
     }
 
     @Test

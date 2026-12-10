@@ -131,6 +131,24 @@ REVOKE CONNECT, TEMPORARY ON DATABASE flash_master FROM PUBLIC;
 - Rollback for this step: `rm -rf app && mv app.prev app`, recreate `master`. The older build ignores the new table and
   column, so the dumps are only needed to undo data, not to run the older build.
 
+## Test deployment record (M6, 2026-12-09/10)
+
+- Build `9bcd84dd`, then the ERROR-1142 fix. **Schemas change:** tenant `admin` goes to v3 (SIMPLE identity and links);
+  the master gets `master` v2 (`master_org_logos`) and `mail` v1 (`master_mail_outbox`). No SMTP is set (OD-6), so mail is
+  off and every link is shown to the operator.
+- Before: `deployments/preflight-m6-20261209T235112Z.txt`. One `pg_dump -Fc` each of `flash_master`, `flash_org_1` and
+  `flash_org_2` in `deployments/<db>-before-m6-20261209T235112Z.dump` (mode 600; `pg_restore -l` lists 8, 42 and 42 tables of
+  data). `app.prev` is still the M5 build `ddfea65e`; the first M6 build was replaced in place, not kept.
+- Upgrade as above, `master` only; healthy in 8 s, both organisations `running`. `smoke.py` then failed 3 checks:
+  the console page redirected to itself and the logo upload got 411 (ERROR-1142). Fixed, rebuilt (tarball SHA-256
+  `63cfb332…21d4`, the same on both ends), recreated `master` again: `smoke.py operator alpha-test beta-test` 0 failures.
+- New with M6: `beta-test` has its first administrator, `smoke-beta-test@example.com`, made by the master and set up through
+  the setup link. The password is only in `secrets/org-beta-test-admin.password` (owner-only). The smoke also uploads and
+  removes a logo, checks the SIMPLE 404s and `waitingToJoin`, makes a reset link and reads the Mail page.
+- After: `deployments/postflight-m6-20261209T235112Z.txt`; every other stack unchanged, test hub `/health` `ok`.
+- Rollback: `rm -rf app && mv app.prev app`, recreate `master`. The M5 build has not been tried against `admin` v3 and
+  `master` v2; to go back safely, stop the master and restore the three dumps first (`pg_restore --clean -d <db>`).
+
 ## Upgrading the master
 
 ```text
