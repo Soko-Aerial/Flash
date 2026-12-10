@@ -2,7 +2,7 @@
 
 The master (MASTER-MULTITENANT-PLAN §7, ADR-401) runs many organisations in one JVM, each as a full hub behind one front
 door at `/o/<slug>`. This document covers the **test** deployment on `myserver` (§12). A production deployment (M9) is
-blocked on OD-3 and on the owner's M8 sign-off. The backup runbook and restore drill (§12 item 5) are added in M8.
+blocked on OD-3 and on the owner's M8 sign-off. Backups and the restore drill (§12 item 5, M8) are under "Backups".
 
 ## What runs
 
@@ -148,6 +148,73 @@ REVOKE CONNECT, TEMPORARY ON DATABASE flash_master FROM PUBLIC;
 - After: `deployments/postflight-m6-20261209T235112Z.txt`; every other stack unchanged, test hub `/health` `ok`.
 - Rollback: `rm -rf app && mv app.prev app`, recreate `master`. The M5 build has not been tried against `admin` v3 and
   `master` v2; to go back safely, stop the master and restore the three dumps first (`pg_restore --clean -d <db>`).
+
+## Backups (M8)
+
+**The master key is the single most important secret.** `data/master.kek` seals every organisation's root key and database
+password: without it no organisation in any backup can be opened, and with it any backup opens. So `backup.sh` never copies
+it. Keep one copy of `master.kek` apart from the backups, offline, made once after `master-init` (it never changes).
+
+```text
+cd ~/flash-master && ./backup.sh        # prints backups/<UTC>/
+```
+
+| File | What |
+|---|---|
+| `globals.sql` | `pg_dumpall --globals-only`: `flash_master` and every `flash_org_<id>` role with its password hash |
+| `<db>.dump` | `pg_dump -Fc` of `flash_master` and every `flash_org_<id>` |
+| `orgs.txt` | slug, status and database of every organisation |
+| `data.tar.gz` | the data directory without `master.kek`: each organisation's hub directory, the listing key, logos |
+| `kek.txt` | where the master key is and its SHA-256, so a restore can check it has the right key |
+| `SHA256SUMS` | a checksum of each file above |
+
+Everything is owner-only (umask 077). `globals.sql` and `data.tar.gz` hold password hashes and the listing key, so a backup
+must stay on the server or on storage as private as it. The databases are dumped while the master runs; each `pg_dump` is one
+consistent snapshot of its database, and the data directory is read after them. A file an organisation writes between the two
+(an upload in progress) can be in the tar and not in the database, or the reverse; the hub's own startup reconcile drops
+both kinds. For a backup with nothing in flight, stop the master first (`docker compose stop master`) and start it after.
+
+Daily, from the server's crontab (`crontab -e`), keeping 14 days:
+
+```text
+17 3 * * * cd ~/flash-master && ./backup.sh >> backups/backup.log 2>&1 && find backups -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
+```
+
+### Restore drill
+
+```text
+cd ~/flash-master && ./restore-drill.sh backups/<UTC>
+```
+
+It restores the backup into a separate compose project, `flash-master-drill` in `~/flash-master-drill`, with its own
+PostgreSQL and volume, the same build (`app/`, read-only), no tunnel and nothing published. Its master runs on a bridge
+network, so the organisation ports on its loopback never meet the live master's. It reads the live `master.kek` and the master
+role's password file, read-only. It passes when:
+
+1. every checksum matches and `master.kek` has the SHA-256 the backup recorded;
+2. the restored `flash_master` lists the same organisations as `orgs.txt`;
+3. the drill master refuses to start without `master.kek` (its error names the missing key), then becomes healthy with it;
+4. every active organisation answers `GET /o/<slug>/api/v1/hub`, which needs its root key and database password unsealed
+   by the master key.
+
+Then it removes itself (`docker compose down -v` and the directory). `--keep` leaves it running and prints the line that
+removes it.
+
+### Restoring for real
+
+On a new server: install the deployment as under "First deployment" but **before `./up.sh`** put the backup and the offline
+copy of `master.kek` in place, then:
+
+1. `./up.sh` would run `master-init` and make a new key: instead start only PostgreSQL (`docker compose up -d postgres`),
+   copy `master.kek` to `data/` (owner root, mode 600) and unpack `data.tar.gz` into `data/`.
+2. Restore the roles and databases as the drill does: `psql -U postgres -f globals.sql` (one error, `role "postgres" already
+   exists`, is expected), then `pg_restore -U postgres -C -d postgres <db>.dump` for each dump.
+3. Write the master role's password into `secrets/master-db.password` (and `.pg`): `globals.sql` holds only its hash, so set
+   a new one with `ALTER ROLE flash_master PASSWORD '...'` and put the same in both files.
+4. Start the tunnel and the master (`./up.sh`; it skips `master-init` because `master.kek` exists) and check every organisation
+   as the drill does.
+
+The organisations' own database passwords are sealed in `flash_master` with the master key, so they come back with it.
 
 ## Upgrading the master
 
