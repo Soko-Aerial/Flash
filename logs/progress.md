@@ -1,5 +1,49 @@
 # Progress Log
 
+## 2026-12-10 — Phase M7: the app finds an organisation and asks to join, host-verified
+
+### Worked on
+MASTER-MULTITENANT-PLAN §11 (M7) on `feature/master-server`, after M6 `a9d032b6`, following the M7 explain-back (plan §15).
+
+### Changed
+- `:core:enterprise` `orgs/`: `MasterEndpoint`, `MasterDirectoryClient` (signature, exact `hubUrl`, 24 h freshness, logo
+  hash), `OrgJoinRequestClient` (poll token only in `X-Flash-Poll-Token`), `OrgJoinFlow` (state machine, 20/60 s poll,
+  429 backoff, D-2 guard, invite hand-over), `OrgLogoCache`, `OrgOnboarding`; sealed pending stores for Android (Keystore)
+  and desktop (`IdentityKeyVault`).
+- `:ui:chat` `orgs/` (UI-080): chooser, list, join sheet, waiting card and chat-list banner, invite-or-wait dialog, Android
+  override dialog, `FlashOrgOnboardingLayer`, and `FlashOrgJoinCopy` generated from §11.4 (26 rows added to the table).
+- Android: `FlashShell` wiring, `DiscoveryEngineHolder` (builds the onboarding, polls, notifies on the "Organisation"
+  channel, debug-only override), `OrgJoinPollWorker` (`org-join-poll`, 15 min), `orgChooserSeen` in DataStore.
+- Desktop: `DesktopMasterConfig` (generated `flash-master.properties`), `DesktopEngine`, pane-scoped card and banner,
+  `DesktopOrgOnboardingHost`, toasts for the answers, `orgChooserSeen` in `DesktopSettings`.
+- `build-logic` `FlashMasterConfig` validates `flashMasterUrl` / `flashMasterListingSpki` for both apps.
+- Shared helpers instead of copies: `HubNames.codePointCount`, `BoundedBody.boundedBytes`, `writeOwnerOnly`,
+  `flashDialogFieldColors`, `OrgJoinDtos` conflict constants (used by the server routes).
+- Docs: plan M7 report, `docs/ui/org-onboarding.md` (as built), `docs/protocol.md` (the app's side), `PROBES.md`
+  (`master.list.reject`, `org.join`), backlog OJR-09..18, ERROR-1143.
+
+### Why
+D-1/D-2/D-6: a device that belongs to no organisation can find a listed one and ask to join without an invite link.
+
+### Verification
+- `:core:enterprise` 379/0 jvm and 248/0 Android host; `:core:hub-protocol` 149/0; `:core:persistence` host 67/0;
+  `:ui:chat` 1,147/0 jvm and 1,068/0 host; `:app:testDebugUnitTest` 243/0; `:app:assembleDebug`; `:app:lintDebug` 0 errors
+  (195 warnings, 1 hint); `:desktop:jvmTest` 390 (3 pre-existing skips); `:server:identity` 69/0, `:server:admin` 220/0,
+  `:server` 325/0. Runs used one worker each after the memory reaper stopped a two-worker run.
+- Mutations caught and restored: signature, `hubUrl` equality, freshness `abs`, D-2 guard, 429 backoff, the desktop property
+  key, the Android invite gate.
+- OJR-18 checked by hand: four bad configurations fail the build naming the property.
+
+### Problems
+ERROR-1143 (lint `StateFlowValueCalledInComposition`; desktop root collectors over the guard), fixed before commit.
+
+### Remaining
+OJR-09..17 and the device half of OJR-18 on the owner's devices against the test master (M8).
+
+### Next AI
+M8 (plan §12): the parts that need no device first (load harness, backup runbook, `master-debug-renew`), then the device
+session with the owner.
+
 ## 2026-12-09 — Phase M6-5/M6-6: the SIMPLE console pages and the master's admin actions and Mail page, host-verified
 
 ### Worked on

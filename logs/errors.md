@@ -19374,3 +19374,59 @@ None. The first suspicion for (2) was the Cloudflare tunnel; reading `TenantProx
 
 ### Status
 RESOLVED (host-tested, and verified on the test server through the tunnel).
+
+## ERROR-1143 — M7 host wiring read the join request outside Compose state and widened the desktop shell's recomposition
+
+### Date
+2026-12-10
+
+### Area
+M7 app wiring (`MainActivity.FlashShell`, `DesktopShell`), found by the M7 gate before any commit
+
+### Symptoms
+1. `:app:lintDebug` failed with one error: `MainActivity.kt: StateFlow.value should not be called within composition
+   [StateFlowValueCalledInComposition]` on `hasPendingRequest = orgOnboarding?.flow?.pending?.value != null`.
+2. `:desktop:jvmTest` failed `DesktopRetainedTabsTest` "DesktopShell de-scopes root collectors…": "Root DesktopShell should
+   stay narrowly scoped (<= 8 collectors including conditional dialogs), found 11".
+
+### Environment
+Host only: Windows 11, JDK 21, Gradle through `tools/flash-gradle.cmd`, branch `feature/master-server` (uncommitted M7).
+
+### Error
+```text
+Lint found 1 error, 195 warnings, 1 hint. First failure:
+MainActivity.kt:4336: Error: StateFlow.value should not be called within composition [StateFlowValueCalledInComposition]
+java.lang.AssertionError: Root DesktopShell should stay narrowly scoped (<= 8 collectors including conditional dialogs), found 11
+```
+
+### Root cause
+1. Android: the chooser's "a request already waits" input read `StateFlow.value` directly, so a request created or cleared
+   while the shell was composed would not hide or show the first-run chooser until something else recomposed.
+2. Desktop: the first version collected three flows (chooser answered, pending request, device name) and the minute clock
+   of `rememberFlashOrgSettings` in the root `DesktopShell`, so every tick and every change recomposed the whole shell,
+   the very thing the guard from the P1 navigation work exists to prevent.
+
+### Failed attempts
+None.
+
+### Working fix
+1. Android collects the pending request with `collectAsStateWithLifecycle()`.
+2. Desktop: the root keeps only the controller. `DesktopOrgOnboardingHost` holds the layer's three collectors;
+   `DesktopChatListPane` and `DesktopSettingsDestination` each derive their own card with `rememberFlashOrgSettings` and
+   report it with `DesktopOrgCardVisibility(screen, visible)`; `DesktopEngine.setOrgJoinScreenVisible(screen, visible)`
+   keeps a set per tab so one retained tab cannot cancel another's 20 s poll.
+3. Shared: `rememberFlashOrgSettings` ticks once a minute and only while a request waits, so an idle shell never
+   recomposes for the clock (this also bounds Android's `FlashShell`, which calls it at its root).
+
+### Verification
+`:app:lintDebug` 0 errors (195 warnings, 1 hint); `:desktop:jvmTest` 390 tests, 0 failures, 3 pre-existing skips;
+`:app:assembleDebug` and `:ui:chat:jvmTest` org tests green after the fix.
+
+### Related files
+- `app/src/main/java/com/transfer/flash/MainActivity.kt`
+- `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt`, `DesktopEngine.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/orgs/FlashOrgOnboardingController.kt`
+
+### Status
+RESOLVED (host); device behaviour is part of OJR-09..16.
+

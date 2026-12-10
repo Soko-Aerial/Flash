@@ -1966,6 +1966,21 @@ hub that cannot enrol yet, answers `404`. No step-up: the minted invite is one-u
 - Audited as `orgjoin.accept` and `orgjoin.reject`. The applicant's routes audit `orgjoin.create` and `orgjoin.cancel`, and
   the sweep `orgjoin.sweep`.
 
+**The app's side (M7, MASTER-MULTITENANT-PLAN §11, 2026-12-10).** `:core:enterprise` `orgs/`; nothing on the wire changed.
+- The master is built in: `https://host[:port]` and the Base64 P-256 SPKI of its listing key (`FlashMasterConfig`: Android
+  `BuildConfig.MASTER_URL` / `MASTER_LISTING_SPKI`, desktop resource `flash-master.properties`). A build with neither shows no
+  list. A debuggable Android build may override both from Settings; a release build ignores a stored override.
+- A list entry is shown only when its signature verifies under the built-in key, its `hubUrl` is exactly
+  `<master>/o/<slug>`, and its `issuedAtMs` is within 24 h of the device clock. A logo is used only when its SHA-256 is the
+  signed `logoSha256`. Dropped entries log `master.list.reject`.
+- The applicant routes are called without a bearer, through the same cleartext refusal as every hub call. The poll token goes
+  only in `X-Flash-Poll-Token`; it is kept sealed on the device (Android Keystore, desktop `IdentityKeyVault`) and the
+  `enrolToken` is never stored.
+- Polling: every 20 s while a screen shows the waiting request, 60 s otherwise while the app runs, and every 15 min in the
+  Android background (WorkManager `org-join-poll`). A `429` pauses for `max(5 min, Retry-After)`, at most 1 h. A `404`, or the
+  status `cancelled`, `expired` or `enrolled`, ends the request on the device.
+- On `accepted` the app enrols with `EnrollmentInvite(<hubUrl>, enrolToken, rootFingerprint)` through the ordinary enrolment.
+
 ## SIMPLE console accounts and links (M6, MASTER-MULTITENANT-PLAN §10, 2026-12-09)
 
 A hub a master runs uses the SIMPLE console profile (`FLASH_CONSOLE_PROFILE=simple`, §10.1). Its administrators sign in with

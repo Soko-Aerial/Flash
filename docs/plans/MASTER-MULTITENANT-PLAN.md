@@ -1627,6 +1627,34 @@ Idle → Submitting → Pending(requestId) ─┬─► Accepted(token) → Enro
 | `ojr_pending_vs_invite` | You have a request waiting at {org}. Using this invite link cancels it. |
 | `ojr_use_invite` | Use invite link |
 | `ojr_keep_waiting` | Keep waiting |
+| `ojr_refused` | {org} couldn't accept this request. Check that this device's date and time are right, then try again. |
+| `ojr_storage_failed` | Couldn't save your request on this device. Try again. |
+| `ojr_enroll_failed` | {org} accepted you, but joining didn't finish. Flash will try again. |
+| `ojr_cancel_failed` | Couldn't cancel your request. Check your connection and try again. |
+| `ojr_sending` | Sending… |
+| `ojr_dismiss` | Dismiss |
+| `ojr_name_invalid` | Enter a name of 1 to 64 characters. |
+| `ojr_note_counter` | {count}/200 |
+| `ojr_note_counter_spoken` | {count} of 200 characters |
+| `ojr_banner_open` | Show request |
+| `orglist_loading` | Loading organisations… |
+| `orglist_back` | Back |
+| `orglist_clear` | Clear search |
+| `orglist_row_spoken` | {name}, {description} |
+| `settings_find_org` | Find an organisation |
+| `settings_find_org_sub` | Search the organisation list and ask to join |
+| `settings_master_server` | Organisation list server |
+| `settings_master_builtin` | Built-in |
+| `settings_master_url` | Server address |
+| `settings_master_key` | Listing key (Base64) |
+| `settings_master_save` | Save |
+| `settings_master_reset` | Reset to built-in |
+| `settings_master_invalid` | Enter an https address with no path, and a P-256 listing key. |
+| `settings_master_note` | Debug builds only. Used the next time Flash starts. |
+| `notif_channel_org` | Organisation |
+| `notif_channel_org_desc` | Answers to your requests to join an organisation |
+
+The rows after `ojr_keep_waiting` were added in M7 (explain-back decision 8): states and controls the table above did not name.
 
 **Exit:**
 - unit tests: `MasterDirectoryClient` (signature valid, invalid, wrong hubUrl, stale `issuedAtMs`, 0/1/50 entries, cursor) and `OrgJoinFlow` (every transition, process restart in Pending, 429 backoff, D-2 guard);
@@ -2549,6 +2577,136 @@ including a first admin set up by link, email sign-in and a logo round trip thro
 
 **Owed:** a real email for every §10.6.2 template (M8, needs OD-6's SMTP), and `CONS-01..14`, `MAIL-01..08` and
 `LOGO-01..04` in a browser on the test server and with the app (M7).
+
+### M7 explain-back (2026-12-10, branch `feature/master-server`, after M6 `a9d032b6`)
+
+**Goal.** A device that belongs to no organisation can find one in the master's signed list and ask to join it. The
+request waits, survives a restart and is polled. When the organisation's admin accepts, the device enrols through the
+existing `EnterpriseHub.enroll`, with no second enrolment path. Invite links keep working, and a build without a master
+shows no list at all. Android and desktop share one client (`:core:enterprise`) and one UI (`:ui:chat`).
+
+**Scope decisions, written before any code:**
+1. **Build configuration.** `build-logic` gains `FlashMasterConfig`, used by both apps, so the rule is written once:
+   - the URL is empty or `https://host[:port]` with no path, query or trailing slash;
+   - the key is empty or Base64 of a P-256 SPKI (parsed with `KeyFactory` and the curve's 256-bit field checked);
+   - both are empty or both are set.
+
+   Android gets `BuildConfig.MASTER_URL` / `MASTER_LISTING_SPKI` (pattern `app/build.gradle.kts:44-45`). Desktop gets a
+   generated resource `flash-master.properties` (the `generateThirdPartyNotices` pattern), read once at start.
+2. **Override, debug only (deviation).** There is no developer section in Settings. The override is a row
+   "Organisation list server" in Enterprise & Organization, shown only when the Android build is debuggable. It is stored in
+   DataStore, and `MasterEndpoint.resolve(builtIn, override, allowOverride)` is pure and tested: a release build ignores a
+   stored override. Desktop has no debug build type, so it has no override; a test build sets `-PflashMasterUrl`.
+3. **Client code** in `core/enterprise/.../orgs/`. All calls are unauthenticated and go through `HubRestExecutor` with no
+   bearer and no pinned hub, so `HubUrlPolicy` still refuses cleartext:
+   - `MasterDirectoryClient`: `search(q, cursor)`, `get(slug)`, `logo(entry)`. An entry is kept only when all of these hold,
+     otherwise it is dropped with probe `master.list.reject reason=`:
+     - `OrgListingEntryDto.verify` passes under the built-in key;
+     - `hubUrl` equals `<MASTER_URL>/o/<slug>` exactly;
+     - `|now − issuedAtMs| ≤ 24 h`.
+
+     The logo is used only when its SHA-256 equals the signed `logoSha256`.
+   - `OrgJoinRequestClient`: `create`, `status` and `cancel` (§9.2). The poll token goes in `X-Flash-Poll-Token`, never in
+     `Authorization`.
+   - `OrgLogoCache`: on disk, keyed by hash, at most 200 files, LRU through an access-order index.
+   - `OrgOnboarding`: built by each host; holds the above, the flow and the poll loop.
+4. **`PendingOrgJoinStore` is sealed (deviation, stronger than written).** §11.2 says "same protection as
+   `EnterpriseTrustStore`", but that store is plain `SharedPreferences` / a plain properties file. The poll token is a
+   secret, so the record is sealed the way the hub sealing key is:
+   - Android: `KeystoreSecretSealer` with its own alias and its own preferences file, excluded from backup;
+   - desktop: `IdentityKeyVault` (DPAPI on Windows) into an owner-only file.
+
+   A record that cannot be opened is treated as none and removed (probe `org.join.store result=unreadable`).
+5. **`OrgJoinFlow`** is a state machine with an injected clock, enrol function and stores. Its states are those of
+   §11.2. Three details:
+   - The enrol token is never stored. After a failed enrolment the next poll still answers `accepted` with the token, so
+     the retry needs nothing else.
+   - Server status `cancelled`, `expired` or `enrolled`, and a 404 (unknown id, or a request purged by expiry), all
+     clear the record.
+   - Network failures stay in Pending. A 429 waits for `max(5 min, Retry-After)`, capped at 1 h.
+
+   Poll cadence:
+   - 20 s while a screen shows the pending state, otherwise 60 s while the app runs (Android and desktop);
+   - in the Android background, WorkManager `org-join-poll` (15 min, network required), enqueued while a record exists
+     and cancelled when it is cleared. This is the app's first `cancelUniqueWork`.
+6. **Notifications (addition).** §11.2 notifies only on acceptance. A rejection or an expiry that happens while the app is
+   in the background would otherwise vanish without a word. Both are notified with the strings §11.4 already has
+   (`ojr_rejected`, `ojr_expired`). The last outcome also stays on the Settings card until the user dismisses it.
+7. **UI** (`ui/chat/.../orgs/`, UI-080, `docs/ui/org-onboarding.md` DESIGNED first):
+   - `FlashOrgChooserScreen`, `FlashOrgListScreen`, `FlashOrgJoinSheet` and `FlashOrgPendingCard`, with a slim variant
+     as the chat-list banner;
+   - pure decisions in `FlashOrgJoinMath`;
+   - the logo is a new 40 dp tile with 10 dp corners. `FlashAvatar` is always a circle, so the tile uses
+     `flashAvatarColorsFor` for the initial-letter fallback.
+
+   The chooser is a full-screen layer after the splash, using `splashSettled` on Android and the gate on desktop.
+   `org_chooser_seen` lives in DataStore and in `DesktopSettings`.
+8. **Strings.** `FlashOrgJoinCopy.BY_ID` holds the §11.4 table. A test reads §11.4 from this file (the `MasterStringsTest`
+   pattern). Strings the table lacks are added to it in the same commit, for example the Settings row, the
+   override row, the name check and the accessibility labels.
+9. **One organisation at a time (D-2).** While credentials exist, the sheet's button is disabled and shows
+   `ojr_already_in_org` and **Leave <org>**, which runs the existing unenrol confirmation. When an invite link arrives
+   while a request is pending, `ojr_pending_vs_invite` is asked first. **Use invite link** cancels the request (DELETE)
+   before enrolling, and **Keep waiting** drops the link.
+10. **Tests.**
+    - The clients run against `FakeHub`, which gains query, headers and binary bodies. The cases are those of the §11.4
+      exit, plus a cleartext refusal and a poll token that never goes in `Authorization`.
+    - The flow: every transition, restart in Pending, 429 backoff, the D-2 guard and the cadence.
+    - The stores: a round trip, and an unreadable record.
+    - Strings against the plan.
+    - The math, and source-wiring tests for both hosts.
+    - An opt-in desktop render test (the `FlashHubWorkspaceRenderTest` pattern).
+
+    Mutation checks on the signature drop, the hubUrl equality, the freshness window and the D-2 guard.
+
+**Out of scope:** device runs (OJR-09..16, M8), a real master in the release build (M9, OD-3).
+
+### M7 report (2026-12-10, branch `feature/master-server`, after `a9d032b6`)
+
+**Result.** A device in no organisation can find one in the master's signed list and ask to join, on Android and on the
+desktop, through one client (`:core:enterprise` `orgs/`) and one UI (`:ui:chat` `orgs/`, UI-080). The request is kept sealed
+across restarts and polled (20 s on screen, 60 s while the app runs, 15 min in the Android background). On acceptance the device
+enrols through the existing `EnterpriseHub.enroll`. A rejection, an expiry and an acceptance are notified. An invite link that
+arrives while a request waits asks first. A build with no master shows no list and no chooser. Nothing on the wire changed
+except two shared constants (`OrgJoinDtos.CONFLICT_ALREADY_MEMBER` / `CONFLICT_ALREADY_WAITING`), which the server routes now use.
+
+| Part | Files | Tests |
+|---|---|---|
+| Build config | `build-logic` `FlashMasterConfig` (+ `FlashMasterPropertiesTask`), `app/` and `desktop/build.gradle.kts` | OJR-18 (build-logic has no test source set; checked by hand, see below) |
+| Client | `MasterEndpoint`, `OrgRest`, `MasterDirectoryClient`, `OrgJoinRequestClient`, `PendingOrgJoin`, `OrgJoinFlow`, `OrgLogoCache`, `OrgOnboarding`; `AndroidPendingOrgJoinStore`, `FilePendingOrgJoinStore` | `MasterDirectoryClientTest` 11, `OrgJoinRequestClientTest` 6, `OrgJoinFlowTest` 17, `OrgLogoCacheTest` 5, `MasterEndpointTest` 4, the two store tests 2 + 2 |
+| UI | `FlashOrgJoinCopy` (generated from §11.4), `FlashOrgJoinMath`, `FlashOrgListController`, `FlashOrgOnboardingController`, the chooser, list, sheet, card, banner, invite dialog, override dialog and `FlashOrgOnboardingLayer`; Settings rows and the chat-list banner | `FlashOrgJoinCopyTest` 2, `FlashOrgJoinMathTest` 8, `FlashOrgListControllerTest` 4, a Settings search test |
+| Android host | `MainActivity` (`FlashShell`), `DiscoveryEngineHolder`, `AppEngine`, `OrgJoinPollWorker`, `FlashNotificationManager` (channel "Organisation"), `FlashSettingsDataStore.orgChooserSeen` | `OrgJoinHostWiringTest` 4, `FlashSettingsDataStoreTest` +1 |
+| Desktop host | `DesktopMasterConfig`, `DesktopEngine`, `DesktopShell`, `DesktopMain`, `DesktopNotificationManager`, `DesktopSettings.orgChooserSeen` | `DesktopOrgJoinWiringTest` 5, `DesktopSettingsStoreTest` +1 |
+
+**Mutations** (each run, caught, restored): the signature check (3 `MasterDirectoryClientTest` failures), the `hubUrl`
+equality, the freshness window (`abs` removed), the D-2 guard, the 429 backoff, the desktop property key name, and the Android
+invite gate.
+
+**Deviations from the explain-back:**
+- Decision 2: the Android override is stored in the `flash_hub_settings` preferences beside the other hub settings, not in
+  DataStore. It is read once at engine start, before any DataStore flow is collected, and `MasterEndpoint.resolve` still
+  ignores it in a release build.
+- `OrgOnboarding.logoFile(slug, sha)` returns the verified cached file's path instead of bytes, so the UI decodes from disk
+  through the existing `rememberFlashImageDecoder` and nothing large sits in memory.
+- The waiting card sits inside Settings → Enterprise & Organization, at the top; the banner sits under the chat list's top bar
+  (hidden in Archived, search and selection) and opens Settings.
+- The "invite while waiting" question lives in the shared `FlashOrgOnboardingController` (`admitInvite`), so both hosts ask it
+  through one rule. On the desktop **Use invite link** reopens the invite dialog with the link, after the request is cancelled.
+- The desktop's waiting card and banner live in their panes, not the shell root (ERROR-1143); "Sent X ago" ticks once a
+  minute and only while a request waits.
+- No unit test drives `FlashOrgOnboardingController` itself: `:ui:chat` tests have no HTTP mock, so its decisions live in the
+  tested `FlashOrgJoinMath` and `OrgJoinFlow`, and the hosts are covered by the wiring tests.
+- No desktop render test was added; the screens are checked on devices (OJR-16) instead.
+
+**Gate** (one worker per run, memory): `:core:enterprise` jvm 379/0 and Android host 248/0 (45 org tests on each); `:core:hub-protocol`
+149/0; `:core:persistence` Android host 67/0; `:ui:chat` jvm 1,147/0 and Android host 1,068/0; `:app:testDebugUnitTest`
+243/0; `:app:assembleDebug`; `:app:lintDebug` 0 errors, 195 warnings, 1 hint; `:desktop:jvmTest` 390, 0 failures, 3
+pre-existing skips; `:server:identity` 69/0, `:server:admin` 220/0, `:server` 325/0. OJR-18 by hand: an only-URL build, an
+`http://` URL, a URL with a path and a key that is not an EC SPKI each fail naming the property; a valid pair writes
+`url=`/`listingSpki=`, and no values writes both empty. The gate found ERROR-1143 (a `StateFlow.value` read in composition,
+and three collectors plus a ticking clock in the desktop root), fixed before commit.
+
+**Owed:** OJR-09..18 on the owner's devices against the test master (M8).
 
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

@@ -1,5 +1,17 @@
 # Current Handoff
 
+> **2026-12-10 (latest) — M7 complete in code on `feature/master-server`: the app finds an organisation in the master's signed list and asks to join (Android + desktop, UI-080).**
+> - Client `core/enterprise/.../orgs/`, UI `ui/chat/.../orgs/`, hosts in `MainActivity` (`FlashShell`),
+>   `DiscoveryEngineHolder`, `OrgJoinPollWorker`, `DesktopEngine`/`DesktopShell`/`DesktopMasterConfig`.
+> - A build gets its master from `-PflashMasterUrl` and `-PflashMasterListingSpki` (both or neither; validated by
+>   `build-logic` `FlashMasterConfig`). Without them every list entry point is hidden. A **debug** Android build can point at
+>   the test master from Settings → Enterprise & Organization → "Organisation list server" (stored in `flash_hub_settings`).
+> - Gate (one worker per run): see the plan's "M7 report"; ERROR-1143 found and fixed before commit.
+> - Nothing ran on a device. The test master on `myserver` still runs the M6 build; M7 changed only two shared constants on
+>   the server side, so no redeploy is required for the app to talk to it.
+> - Next: M8 (plan §12). Device session with the owner: OJR-09..18, CONS, MAIL, LOGO, MTEN, MDIR. Without the owner: the
+>   `MasterLoadTest` harness, the backup runbook and restore drill, and `master-debug-renew`.
+
 > **2026-12-09 (latest) — M6 complete in code on `feature/master-server`: the SIMPLE console pages and the master's admin actions and Mail page (M6-5), docs and backlog (M6-6). Deployed to the test master (2026-12-10).**
 > - Hub console (SIMPLE): Home, Join requests, Invite someone, Settings (listing, logo, admins, your account), the
 >   signed-out pages and the setup, reset and confirm-email links. FULL is unchanged. Server: `OverviewDto.waitingToJoin`.
