@@ -70,8 +70,12 @@ public class FileHubSealingPinStore(
     }
 }
 
-/** Writes [bytes] to a private temp file next to [target] and moves it over [target]. */
-internal fun writeOwnerOnly(target: File, bytes: ByteArray) {
+/**
+ * Writes [bytes] to a private temp file next to [target] and moves it over [target]. Shared by every desktop store of a
+ * sealed secret (the sealing key here, the pending organisation join request in `:core:enterprise`).
+ */
+@FlashInternalApi
+public fun writeOwnerOnly(target: File, bytes: ByteArray) {
     target.parentFile?.mkdirs()
     val path = target.toPath()
     val tmp = path.resolveSibling(target.name + "." + UUID.randomUUID() + ".tmp")

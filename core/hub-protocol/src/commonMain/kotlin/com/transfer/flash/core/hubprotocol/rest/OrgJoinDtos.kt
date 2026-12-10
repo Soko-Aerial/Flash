@@ -64,4 +64,11 @@ public object OrgJoinStatus {
 
     /** How far [OrgJoinRequestCreateDto.createdAtMs] may be from the hub's clock. */
     public const val MAX_CLOCK_SKEW_MS: Long = 5L * 60 * 1000
+
+    /**
+     * The two `409 ERR_CONFLICT` answers of a create (§9.2) differ only in their message, so both sides read these. The
+     * app shows its own sentence for each; these are the wire's.
+     */
+    public const val CONFLICT_ALREADY_MEMBER: String = "This device is already a member."
+    public const val CONFLICT_ALREADY_WAITING: String = "A request from this device is already waiting."
 }

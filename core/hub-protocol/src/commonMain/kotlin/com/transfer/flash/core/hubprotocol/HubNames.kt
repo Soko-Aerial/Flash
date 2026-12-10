@@ -39,6 +39,20 @@ public object HubNames {
      * Cleans [raw] into a display name of at most [HubContract.MAX_NAME_LENGTH] Unicode code points,
      * or returns `null` if nothing printable remains.
      */
+    /**
+     * Unicode code points in [text]: a surrogate pair counts once, a lone surrogate counts as one. The unit of every
+     * name and note limit on the wire, so the app and the hub count the same way.
+     */
+    public fun codePointCount(text: String): Int {
+        var n = 0
+        var i = 0
+        while (i < text.length) {
+            i += if (text[i].isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) 2 else 1
+            n++
+        }
+        return n
+    }
+
     public fun clean(raw: String): String? {
         if (raw.isEmpty()) return null
 

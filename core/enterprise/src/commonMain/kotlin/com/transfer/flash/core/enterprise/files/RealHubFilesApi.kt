@@ -5,6 +5,7 @@ package com.transfer.flash.core.enterprise.files
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.enterprise.HubBearerSource
 import com.transfer.flash.core.enterprise.HubRestExecutor
+import com.transfer.flash.core.enterprise.boundedBytes
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import com.transfer.flash.core.hubprotocol.rest.CreateFileRequestDto
@@ -23,12 +24,9 @@ import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -165,7 +163,7 @@ public class RealHubFilesApi(
         send: suspend (baseUrl: String, bearer: String?) -> HttpResponse,
         success: (HttpStatusCode, Body) -> T?,
     ): HubFileResult<T> = withContext(ioDispatcher) {
-        when (val outcome = executor.call(hubUrl, send) { response -> readBounded(response, limit) }) {
+        when (val outcome = executor.call(hubUrl, send) { response -> Body(response.boundedBytes(limit)) }) {
             HubRestExecutor.Outcome.NotThisHub -> HubFileResult.Err(HubFileError.NotThisHub)
             HubRestExecutor.Outcome.Insecure -> HubFileResult.Err(HubFileError.InsecureAddress)
             HubRestExecutor.Outcome.NoBearer -> HubFileResult.Err(HubFileError.SignedOut)
@@ -179,21 +177,6 @@ public class RealHubFilesApi(
                 }
             }
         }
-    }
-
-    /** Reads at most `limit + 1` bytes, refusing early when `Content-Length` already says more. */
-    private suspend fun readBounded(response: HttpResponse, limit: Int): Body {
-        val declared = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-        if (declared != null && declared > limit) return Body(ByteArray(limit + 1))
-        val channel = response.bodyAsChannel()
-        val buffer = ByteArray(limit + 1)
-        var filled = 0
-        while (filled < buffer.size) {
-            val n = channel.readAvailable(buffer, filled, buffer.size - filled)
-            if (n < 0) break
-            filled += n
-        }
-        return Body(buffer.copyOf(filled))
     }
 
     private fun mapError(op: Op, status: HttpStatusCode, body: Body, retryAfter: String?): HubFileError {

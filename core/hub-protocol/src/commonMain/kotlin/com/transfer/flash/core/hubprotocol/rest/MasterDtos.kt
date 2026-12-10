@@ -2,6 +2,7 @@ package com.transfer.flash.core.hubprotocol.rest
 
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.protocol.Base64
+import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.AuthCanonicalWriter
 import com.transfer.flash.core.hubprotocol.certs.EcdsaVerifier
 import kotlinx.serialization.Serializable
@@ -47,8 +48,8 @@ public data class OrgListingEntryDto(
     /** Null when every field is within its limits, else the name of the first field that is not. Checked before [verify]. */
     public fun invalidField(): String? = when {
         !SLUG.matches(slug) -> "slug"
-        name.isBlank() || name.codePointCount() > MAX_NAME_CODE_POINTS -> "name"
-        description.codePointCount() > MAX_DESCRIPTION_CODE_POINTS -> "description"
+        name.isBlank() || HubNames.codePointCount(name) > MAX_NAME_CODE_POINTS -> "name"
+        HubNames.codePointCount(description) > MAX_DESCRIPTION_CODE_POINTS -> "description"
         hubUrl.length > MAX_HUB_URL_CHARS || !hubUrl.startsWith("https://") || !hubUrl.endsWith("/o/$slug") -> "hubUrl"
         !UPPER_HEX_64.matches(rootFingerprint) -> "rootFingerprint"
         logoSha256 != null && !LOWER_HEX_64.matches(logoSha256) -> "logoSha256"
@@ -80,16 +81,6 @@ public data class OrgListingEntryDto(
         public val SLUG: Regex = Regex("^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$")
         private val UPPER_HEX_64 = Regex("^[0-9A-F]{64}$")
         private val LOWER_HEX_64 = Regex("^[0-9a-f]{64}$")
-
-        private fun String.codePointCount(): Int {
-            var n = 0
-            var i = 0
-            while (i < length) {
-                i += if (this[i].isHighSurrogate() && i + 1 < length && this[i + 1].isLowSurrogate()) 2 else 1
-                n++
-            }
-            return n
-        }
     }
 }
 

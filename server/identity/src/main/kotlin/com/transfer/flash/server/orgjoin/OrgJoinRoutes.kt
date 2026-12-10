@@ -77,9 +77,9 @@ fun Route.orgJoinRoutes(
             is OrgJoinCreateOutcome.Invalid ->
                 call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, "$MESSAGE_INVALID_FIELD ${outcome.field}.")
             OrgJoinCreateOutcome.AlreadyMember ->
-                call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, MESSAGE_ALREADY_MEMBER)
+                call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, OrgJoinStatus.CONFLICT_ALREADY_MEMBER)
             OrgJoinCreateOutcome.AlreadyWaiting ->
-                call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, MESSAGE_ALREADY_WAITING)
+                call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, OrgJoinStatus.CONFLICT_ALREADY_WAITING)
             OrgJoinCreateOutcome.TooManyWaiting ->
                 call.respondError(HttpStatusCode.TooManyRequests, HubErrorCodes.ERR_RATE_LIMIT, MESSAGE_TOO_MANY_WAITING)
         }
@@ -156,7 +156,5 @@ private const val MESSAGE_BAD_REQUEST = "The request could not be processed."
 private const val MESSAGE_INVALID_FIELD = "This field is not valid:"
 private const val MESSAGE_NOT_FOUND = "There is no such request."
 private const val MESSAGE_NO_AUTHORIZATION = "Join requests do not take an Authorization header."
-private const val MESSAGE_ALREADY_MEMBER = "This device is already a member."
-private const val MESSAGE_ALREADY_WAITING = "A request from this device is already waiting."
 private const val MESSAGE_TOO_MANY_WAITING = "This organisation has too many waiting requests. Try again later."
 private const val MESSAGE_NOT_WAITING = "This request is no longer waiting."
