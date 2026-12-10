@@ -6,6 +6,7 @@ import com.transfer.flash.server.tenancy.AdminLink
 import com.transfer.flash.server.tenancy.AdminLinkPurpose
 import com.transfer.flash.server.tenancy.AdminSummary
 import com.transfer.flash.server.tenancy.TenantAdminPort
+import com.transfer.flash.server.tenancy.TenantStats
 import com.transfer.flash.server.text.ConsoleEmail
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,7 +21,11 @@ class AdminTenantPort(
     private val accounts: ConsoleAccounts,
     private val audit: AuditLogger,
     private val identities: IdentityStore,
+    /** Reads the hub's numbers for [stats]; the runtime passes it, because the counts live in stores this module does not own. */
+    private val readStats: (() -> TenantStats)? = null,
 ) : TenantAdminPort {
+
+    override suspend fun stats(): TenantStats? = readStats?.let { read -> withContext(Dispatchers.IO) { read() } }
 
     override suspend fun listAdmins(): List<AdminSummary> = withContext(Dispatchers.IO) { admins.listAdmins().map(::summary) }
 

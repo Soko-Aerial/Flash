@@ -1,5 +1,53 @@
 # Progress Log
 
+## 2026-12-10 — Tenant console: accept as department head, department panel, phone bar; master Monitoring (ADR-402)
+
+### Worked on
+The owner's request after testing the master deployment on two phones (OJR-09 PASS on the Infinix and the V760, chat and
+invite working inside "Soko aerial"): "the department should be clickable to add a person … assign department head etc on
+accepting invite … the button nav in mobile department should be there … more mobile friendly … more monitoring to parent
+or master".
+
+### Changed
+- Server: `OrgJoinRequests.accept(..., role)` and `POST /org-join-requests/{id}/accept {departmentId, role}`: `member` (default)
+  or `dept_admin`, a head needs a department and the delegation scope `enrol:dept_admin`; never an administrator. Audit line
+  carries the role.
+- Server: `TenantStats` + `TenantAdminPort.stats()` (computed by each tenant from its own stores in `HubServices`);
+  `MasterMonitor` and `GET /master/api/v1/monitor` (host, Postgres, mail, per-organisation state, probe, counts, delegation
+  end, database size; 3 s timeout each, 8 at a time).
+- Tenant console (SIMPLE): accept dialog shows who is asking, a department and "Joins as"; the invite form has the same
+  choice and takes `?department=`; the department panel lists people (heads first) with Find and add, Make head / Remove as
+  head, Remove and "Invite to this department"; department rows show "Head: …" instead of ids; People page names
+  departments; Home adds online now, departments and "Joined recently"; phone bar Home, Requests, People, Departments, More;
+  phone sheets and full-width buttons.
+- Master console: Monitoring page (needs attention first, master/database/email cards, one card per organisation, refresh
+  every 15 s), phone layout for the nav.
+- Docs: ADR-402, plan §7.9 and string tables, `docs/protocol.md`, `docs/master-routes.txt`, TEST-BACKLOG (OJR-09 PASS,
+  MTEN-10 PARTIAL, TENUX-01..04, MMON-01..03, results log).
+
+### Verification
+- Ran: `:server:compileKotlin` and the targeted `MasterConsoleWebTest`, `OrgJoinRequestsTest`, `AdminApiTest` (second run): all
+  green except `theCheckedInRouteListEqualsTheRoutesTheConsoleAnswers`, fixed afterwards by adding `GET /master/api/v1/monitor`
+  to `docs/master-routes.txt` (that fix is not re-run yet).
+- Node: `server/admin` 146/146, `server/master` 25/25.
+- Headless Chrome against a stub API at 390 px and 1440 px: Home, People, Departments, the department panel, the accept sheet
+  and Monitoring render with no horizontal overflow and no console errors.
+- **Not run:** the full `:server:foundation/identity/admin/master/:server` suites. Claude Code stopped that run because the PC
+  was low on memory (other Gradle and IDE JVMs were running); it was not restarted. Nothing is deployed to the test master.
+
+### Problems
+- The department panel's people count was always 0: a plural string was given a formatted string instead of a number.
+  Found in the headless render, fixed before commit.
+- The first targeted server run failed: the test fixtures' delegation has no `enrol:dept_admin` (the refusal is now what
+  `OrgJoinRequestsTest` asserts; `AdminApiTest` builds a realm with the scope), plus a `Boolean?` compile error.
+
+### Remaining
+TENUX-01..04 and MMON-01..03 on the test master; MTEN-10's call and second-organisation halves; the rest of the device
+session (OJR-10..18, CONS, LOGO-01/04, MDIR). Monitoring shows only the present (no history or alerts).
+
+### Next AI
+Run TENUX/MMON with the owner on the test master. Do not start M9.
+
 ## 2026-12-10 — Phase M8 (host and test-server half): debug renewal, load harness, backups and drill
 
 ### Worked on

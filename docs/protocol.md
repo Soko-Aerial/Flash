@@ -1767,6 +1767,13 @@ contract and relay wire v2 unchanged. Built in M3 and host-tested; not deployed.
     /mail/test` `{email}` queues `master_test` and answers `{message: "Test email sent to <address>."}`, `409` "Email isn't
     set up. Links are shown here instead." without SMTP. `POST /mail/{id}/retry` brings a queued row forward to now (`204`);
     a sent or failed row answers `409`.
+  - Monitoring (ADR-402, 2026-12-10): `GET /monitor` answers `MasterMonitorDto {generatedAtMs, host, database, mail, orgs}`:
+    `host {uptimeMs, heapUsedBytes, heapMaxBytes, threads, processors, loadAverage?, processCpu?, diskFreeBytes?, diskTotalBytes?,
+    version}`, `database {connections?, maxConnections?, masterBytes?}`, `mail {configured, queued, failed, sent}` and per
+    organisation `{orgId, slug, displayName, status, runtime, runtimeError?, answers, probeMs?, maxDevices, activeDevices?,
+    revokedDevices?, onlineDevices?, pendingInvites?, waitingToJoin?, departments?, groups?, queuedMessages?, queuedBytes?,
+    consoleAdmins?, delegationValidToMs?, databaseBytes?, listed}`. The counts come from each tenant's own `TenantAdminPort.stats()`
+    and are null when its hub is not running or does not answer within 3 s. Read only; it changes nothing and writes no audit.
   - Every write needs the session cookie, `X-CSRF-Token` and a same-origin request; a refused one answers `403 ERR_CSRF`.
 
 ## Master organisation list v1 (M4, MASTER-MULTITENANT-PLAN §8, 2026-12-09)
@@ -1953,7 +1960,7 @@ hub that cannot enrol yet, answers `404`. No step-up: the minted invite is one-u
 | Route | Body | Answer |
 |---|---|---|
 | `GET /admin/api/v1/org-join-requests?status=pending&cursor=&limit=` | none | `OrgJoinRequestPageDto { items, nextCursor }` |
-| `POST /admin/api/v1/org-join-requests/{id}/accept` | `{"departmentId": "..."}` or `{}` | `OrgJoinRequestDto` |
+| `POST /admin/api/v1/org-join-requests/{id}/accept` | `{"departmentId": "...", "role": "member"\|"dept_admin"}` or `{}`; `role` defaults to `member`, any other value is `400`, `dept_admin` needs a department (`400` "Choose a department for a department head.") and the delegation scope `enrol:dept_admin` (ADR-402) | `OrgJoinRequestDto` |
 | `POST /admin/api/v1/org-join-requests/{id}/reject` | `{"reason": "..."}` or `{}` | `OrgJoinRequestDto` |
 
 - `OrgJoinRequestDto` has `id`, `deviceId`, `displayName`, `note`, `status`, `createdAtMs`, `expiresAtMs`, `decidedAtMs`,

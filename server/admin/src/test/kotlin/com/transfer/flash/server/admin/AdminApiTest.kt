@@ -87,6 +87,8 @@ class AdminApiTest {
         val hooks: MasterHooks = MasterHooks.None,
         /** A SIMPLE hub (§10.1): a master's tenant, signed in by email; "boss" is then `adm_boss` with [SIMPLE_EMAIL]. */
         val simple: Boolean = false,
+        /** The master issues `enrol:dept_admin` to its tenants (OrgDelegations.SCOPES); the default realm does not. */
+        val headScope: Boolean = false,
     ) {
         var now: Long = System.currentTimeMillis()
         val rootKey = FlashCrypto.generateEcKeyPair()
@@ -97,7 +99,8 @@ class AdminApiTest {
             rootPrivateKey = rootKey.private,
             rootPublicKey = rootKey.toBase64Spki(),
             delegatePublicKey = serverKey.toBase64Spki(),
-            scopes = setOf(DelegationCert.SCOPE_ENROL_MEMBER, DelegationCert.SCOPE_ENROL_ADMIN, DelegationCert.SCOPE_REVOKE_MEMBER),
+            scopes = setOf(DelegationCert.SCOPE_ENROL_MEMBER, DelegationCert.SCOPE_ENROL_ADMIN, DelegationCert.SCOPE_REVOKE_MEMBER) +
+                (if (headScope) setOf(DelegationCert.SCOPE_ENROL_DEPT_ADMIN) else emptySet()),
             validFrom = now - 60_000,
             validTo = now + 400L * 24 * 3600 * 1000,
             maxDevices = 50,
@@ -1149,6 +1152,33 @@ class AdminApiTest {
         assertEquals(HttpStatusCode.Conflict, client.postJson("/org-join-requests/$id/accept", s, OrgJoinAcceptBody()).status)
         assertEquals(HttpStatusCode.NotFound, client.postJson("/org-join-requests/nope/reject", s, OrgJoinRejectBody()).status)
         assertEquals(HttpStatusCode.OK, client.postJson("/org-join-requests/${r.ask("dev-bob").created.requestId}/reject", s, OrgJoinRejectBody()).status, "the reason is optional")
+    }
+
+    @Test
+    fun anAcceptedRequestCanEnrolAsTheHeadOfItsDepartmentButNeverAsAnAdministrator() = testApplication {
+        val r = Realm(hooks = RecordingHooks(), headScope = true)
+        mount(r)
+        r.directory.createDepartment("dept-gh", "Ghana", emptyList(), isOrgAdmin = true)
+        val s = client.signIn(r)
+        val asked = r.ask("dev-kofi")
+        val id = asked.created.requestId
+
+        val noDept = client.postJson("/org-join-requests/$id/accept", s, OrgJoinAcceptBody(null, "dept_admin"))
+        assertEquals(HttpStatusCode.BadRequest, noDept.status)
+        assertEquals(MSG_HEAD_NEEDS_DEPARTMENT, errorOf(noDept).message)
+        assertEquals(HttpStatusCode.BadRequest, client.postJson("/org-join-requests/$id/accept", s, OrgJoinAcceptBody("dept-gh", "admin")).status)
+        assertEquals(HttpStatusCode.BadRequest, client.postJson("/org-join-requests/$id/accept", s, OrgJoinAcceptBody("dept-gh", "owner")).status)
+        assertEquals(0, r.identities.listInvites().count { it.boundSpkiSha256 != null }, "a refused accept mints nothing")
+
+        val accepted = client.postJson("/org-join-requests/$id/accept", s, OrgJoinAcceptBody("dept-gh", "dept_admin"))
+        assertEquals(HttpStatusCode.OK, accepted.status, accepted.bodyAsText())
+        assertTrue(r.audit.query(AuditFilter(actionPrefix = "orgjoin.accept")).single().details.contains("role=dept_admin"))
+
+        val token = assertNotNull(r.orgJoin.poll(id, asked.created.pollToken, r.now)?.enrolToken)
+        val proof = FlashCrypto.sign(asked.key.private, HubAuth.enrollProofBytes(token, "dev-kofi", asked.key.toBase64Spki(), r.enrollment.serverId))
+        val cert = r.enrollment.enrollDevice(token, "dev-kofi", asked.key.toBase64Spki(), proof, currentTimeMs = r.now).getOrThrow().deviceCert
+        assertEquals("dept-gh", cert.department)
+        assertEquals("dept_admin", cert.role)
     }
 
     @Test

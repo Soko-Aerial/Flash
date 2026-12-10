@@ -867,6 +867,23 @@ interface TenantAdminPort {                 // master → tenant (implemented by
 - the delegation renewal test is green;
 - `MTEN-04..09` are written.
 
+### 7.9 Monitoring, department heads at accept, department panel (added after M8, 2026-12-10, ADR-402)
+
+- **Accept as head.** `POST /admin/api/v1/org-join-requests/{id}/accept` body `{ "departmentId": "<id>"|null, "role": "member"|"dept_admin" }`.
+  `role` defaults to `member`; anything else is `400 ERR_BAD_REQUEST`; `dept_admin` without a department is `400` "Choose a department
+  for a department head."; without the delegation scope `enrol:dept_admin` the accept is refused and the request stays waiting. The
+  audit line is `orgjoin.accept request=<id8> department=<id> role=<role>`.
+- **Department panel (SIMPLE and FULL).** People of the department, heads first; for organisation administrators: find and add a person
+  (`PUT /devices/{id}` `{department, moveToDepartment: true}`), Make head / Remove as head (`PUT /departments/{id}` `adminDeviceIds`), Remove (department cleared and
+  dropped from the admin list), and, in SIMPLE, "Invite to this department" (`#/invite?department=<id>`).
+- **SIMPLE phone bar.** Home, Requests, People, Departments, More. Home: waiting to join, people, online now, departments, active invites,
+  "Joined recently" (five newest active devices).
+- **Monitoring.** `GET /master/api/v1/monitor` → `MasterMonitorDto { generatedAtMs, host, database, mail, orgs[] }` (`MasterConsoleDtos.kt`).
+  Per organisation: `status`, `runtime`, `runtimeError`, `answers`, `probeMs`, `maxDevices`, the `TenantStats` counts (null when the hub is
+  not running or does not answer within 3 s), `delegationValidToMs`, `databaseBytes`, `listed`. The page's thresholds are in
+  `master-ui/js/model.js` `attentionItems` and tested in `master-ui-tests/model.test.mjs`.
+- **Device checks.** TENUX-01..04, MMON-01..03 in `docs/testing/TEST-BACKLOG.md`.
+
 ---
 
 ## 8. Phase M4: the signed organisation list
@@ -1225,7 +1242,7 @@ plural is written `one / other`.
 | `nav.short.joins` | Requests |
 | `nav.short.people` | People |
 | `nav.short.invite` | Invite |
-| `nav.short.groups` | Groups |
+| `nav.short.groups` | Departments |
 | `nav.short.groupRequests` | Group requests |
 | `nav.group.organisation` | Organisation |
 | `simple.login.submit` | Sign in |
@@ -1298,6 +1315,20 @@ plural is written `one / other`.
 | `simple.joins.accepted` | {name} can now join. |
 | `simple.joins.rejected` | {name} was rejected. |
 | `simple.joins.more` | Show more |
+| `simple.home.online` | Online now |
+| `simple.home.departments` | Departments |
+| `simple.home.recent` | Joined recently |
+| `simple.home.recent.none` | No one has joined yet. Invite someone to get started. |
+| `simple.home.joined` | joined {time} |
+| `simple.joins.device` | Device {id} |
+| `simple.joins.headNeedsDepartment` | Choose a department for a department head. |
+| `simple.role.label` | Joins as |
+| `simple.role.member` | Member |
+| `simple.role.head` | Department head |
+| `simple.role.hint` | A department head manages the people of their department in the app. Choose a department first. |
+| `simple.people.title` | People |
+| `simple.people.lede` | {active} people, {online} online now. |
+| `simple.org.title` | Departments & groups |
 
 ### 10.5a Master console strings (exact)
 
@@ -1447,6 +1478,59 @@ is used again, and `m_org_created_token`, `m_org_setup_address` and `m_org_setup
 | `m_mail_status_failed` | Failed |
 | `m_mail_retry` | Retry now |
 | `m_mail_retried` | It will be sent again in a moment. |
+
+**Added in M8 (Monitoring page, §7.9, 2026-12-10):**
+
+| Key | English |
+|---|---|
+| `m_mon_title` | Monitoring |
+| `m_mon_refresh` | Refresh |
+| `m_mon_updated` | Updated {time}. It refreshes every 15 seconds. |
+| `m_mon_attention` | Needs attention |
+| `m_mon_all_good` | Everything is running. |
+| `m_mon_master` | Master |
+| `m_mon_uptime` | Running for {time} |
+| `m_mon_version` | Version {version} |
+| `m_mon_memory` | Memory |
+| `m_mon_memory_value` | {used} of {max} |
+| `m_mon_cpu` | CPU |
+| `m_mon_load` | Load {load} on {cpus} CPUs |
+| `m_mon_threads` | Threads |
+| `m_mon_disk` | Disk |
+| `m_mon_disk_value` | {free} free of {total} |
+| `m_mon_database` | Database |
+| `m_mon_db_connections_label` | Connections |
+| `m_mon_db_connections` | {n} of {max} |
+| `m_mon_db_size` | Master database |
+| `m_mon_mail` | Email |
+| `m_mon_mail_value` | {queued} waiting, {failed} failed, {sent} sent recently. |
+| `m_mon_mail_off` | Email isn't set up. Links are shown in the console instead. |
+| `m_mon_orgs` | Organisations |
+| `m_mon_org_devices_label` | Devices |
+| `m_mon_org_devices` | {active} of {max} |
+| `m_mon_org_online` | {n} online now |
+| `m_mon_org_waiting_label` | Waiting to join |
+| `m_mon_org_invites_label` | Open invites |
+| `m_mon_org_departments_label` | Departments |
+| `m_mon_org_groups_label` | Groups |
+| `m_mon_org_queue_label` | Queued messages |
+| `m_mon_org_admins_label` | Admins |
+| `m_mon_org_no_counts` | Its hub didn't send its numbers in time. |
+| `m_mon_org_answer` | Answers in {ms} ms |
+| `m_mon_org_no_answer` | Not answering |
+| `m_mon_org_delegation` | Delegation ends in {days} days |
+| `m_mon_org_db` | Database {size} |
+| `m_mon_org_listed` | Listed |
+| `m_att_provisioning` | {org} is still being set up. |
+| `m_att_not_running` | {org} is not running. |
+| `m_att_not_answering` | {org}'s hub is running but not answering. |
+| `m_att_delegation` | {org}'s delegation ends in {days} days and did not renew. |
+| `m_att_devices` | {org} uses {n} of its {max} devices. |
+| `m_att_waiting` | {org} has {n} waiting to join. |
+| `m_att_heap` | The master is using {percent}% of its memory. |
+| `m_att_disk` | Only {percent}% of the disk is free. |
+| `m_att_db` | The database is using {n} of {max} connections. |
+| `m_att_mail_failed` | Emails that failed recently: {n}. See Email. |
 
 ### 10.6 Email (password reset, admin invites, email change) — D-14
 

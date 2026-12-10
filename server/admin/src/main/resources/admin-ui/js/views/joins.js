@@ -1,5 +1,6 @@
 // SIMPLE Join requests (MASTER-MULTITENANT-PLAN §9.3, §10.4): people who found the organisation in the Flash list and asked to join.
-// Newest first; Accept asks only for a department (the role is always Member), Reject for an optional reason the person will see.
+// Newest first; Accept asks for a department and whether the person joins as a member or as its head, Reject for an optional reason
+// the person will see.
 
 import { h, mount } from '../dom.js';
 import { t } from '../i18n.js';
@@ -9,7 +10,7 @@ import { pageHeader, button, field, selectInput, emptyState, withBusy } from '..
 import { openDialog } from '../ui/dialog.js';
 import { toast } from '../ui/toast.js';
 import { loadInto } from '../ui/boundary.js';
-import { newestFirst } from '../simple.js';
+import { newestFirst, acceptBody } from '../simple.js';
 import { showFailure } from './simpleaccount.js';
 
 /** The hub's limits (OrgJoinRequests.MAX_PAGE, OrgJoinStatus.MAX_NOTE_CHARS). */
@@ -88,12 +89,24 @@ export function mountJoins(container, ctx) {
       return;
     }
     const dept = selectInput([{ value: '', label: t('simple.joins.noDepartment') }, ...departments.map((d) => ({ value: d.id, label: d.name }))], '', { ariaLabel: t('simple.joins.department') });
-    dlg.setBody(field({ label: t('simple.joins.department'), control: dept }).el, h('p', { class: 'muted small', text: t('simple.joins.role') }), message);
+    const role = selectInput([{ value: 'member', label: t('simple.role.member') }, { value: 'head', label: t('simple.role.head') }], 'member', { ariaLabel: t('simple.role.label') });
+    const roleField = field({ label: t('simple.role.label'), control: role, hint: t('simple.role.hint') });
+    const syncRole = () => {
+      role.querySelector('option[value="head"]').disabled = !dept.value;
+      if (!dept.value) role.value = 'member';
+    };
+    dept.addEventListener('change', syncRole);
+    syncRole();
+    const who = h('div', { class: 'join-who' }, h('div', { class: 'join-name', text: r.displayName }), r.note ? h('p', { class: 'join-note', text: r.note }) : null, h('div', { class: 'muted small', text: t('simple.joins.device', { id: String(r.deviceId || '').slice(0, 8) }) }));
+    dlg.setBody(who, field({ label: t('simple.joins.department'), control: dept }).el, roleField.el, message);
     accept.addEventListener('click', () =>
       withBusy(accept, async () => {
         mount(message);
+        roleField.clearError();
+        const { body, problem } = acceptBody({ departmentId: dept.value, head: role.value === 'head' });
+        if (problem) return roleField.setError(t(problem));
         try {
-          await api.post('/org-join-requests/' + encodeURIComponent(r.id) + '/accept', { departmentId: dept.value || null });
+          await api.post('/org-join-requests/' + encodeURIComponent(r.id) + '/accept', body);
           dlg.close();
           toast(t('simple.joins.accepted', { name: r.displayName }), { kind: 'success' });
           answered(r);

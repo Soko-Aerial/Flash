@@ -234,13 +234,17 @@ class OrgJoinRequests(
     fun get(requestId: String, nowMs: Long): OrgJoinRequestView? = db.withConnection { conn -> view(conn, requestId, nowMs) }
 
     /**
-     * Accepts a waiting request: in one transaction, a one-use member invite in [departmentId] bound to the request's key
-     * (valid [ACCEPTED_TTL_MS]), its token sealed into the row, and the status `accepted`. The caller has checked that
-     * [departmentId] exists. Throws what [EnrollmentService.validateInviteScope] throws when the hub cannot issue members.
+     * Accepts a waiting request: in one transaction, a one-use invite with [role] in [departmentId] bound to the request's key
+     * (valid [ACCEPTED_TTL_MS]), its token sealed into the row, and the status `accepted`. [role] is [DeviceCert.ROLE_MEMBER] or
+     * [DeviceCert.ROLE_DEPT_ADMIN] (a department head, which needs a department); an administrator device is never minted here.
+     * The caller has checked that [departmentId] exists. Throws what [EnrollmentService.validateInviteScope] throws when the
+     * hub cannot issue that role.
      */
-    fun accept(requestId: String, departmentId: String?, admin: String, nowMs: Long): OrgJoinDecision {
+    fun accept(requestId: String, departmentId: String?, admin: String, nowMs: Long, role: String = DeviceCert.ROLE_MEMBER): OrgJoinDecision {
+        require(role in ACCEPT_ROLES) { "a join request is accepted as a member or a department head" }
+        require(role != DeviceCert.ROLE_DEPT_ADMIN || departmentId != null) { "a department head needs a department" }
         val expiresAtMs = nowMs + ACCEPTED_TTL_MS
-        enrollment.validateInviteScope(serverUrl, InviteScope(department = departmentId, role = DeviceCert.ROLE_MEMBER, expiry = expiresAtMs), nowMs)
+        enrollment.validateInviteScope(serverUrl, InviteScope(department = departmentId, role = role, expiry = expiresAtMs), nowMs)
         return db.immediate { conn ->
             val row = conn.queryOne(
                 "SELECT spki_sha256 FROM org_join_requests WHERE request_id = ? AND status = 'pending' AND expires_at_ms > ?",
@@ -249,7 +253,7 @@ class OrgJoinRequests(
             if (row == null) return@immediate notWaiting(conn, requestId)
             val token = enrollment.newInviteToken()
             val invite = identities.createInvite(
-                conn, token, departmentId, DeviceCert.ROLE_MEMBER, emptySet(), emptySet(), expiresAtMs, 1, nowMs,
+                conn, token, departmentId, role, emptySet(), emptySet(), expiresAtMs, 1, nowMs,
                 note = "Join request ${requestId.take(8)}", createdBy = admin, boundSpkiSha256 = row,
             )
             conn.update(
@@ -354,6 +358,9 @@ class OrgJoinRequests(
         /** How long a finished request stays readable (the applicant learns a rejection) before it is deleted. */
         const val RETENTION_MS: Long = 30L * 24 * 60 * 60 * 1000
         const val MAX_PAGE: Int = 100
+
+        /** The roles an accepted request can enrol with: never an administrator device. */
+        val ACCEPT_ROLES: Set<String> = setOf(DeviceCert.ROLE_MEMBER, DeviceCert.ROLE_DEPT_ADMIN)
         private const val SECRET_BYTES = 32
         private const val ID_BYTES = 16
         private const val MAX_ID_CHARS = 64

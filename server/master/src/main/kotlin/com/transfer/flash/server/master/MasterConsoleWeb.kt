@@ -53,6 +53,8 @@ class MasterConsoleWeb(
     private val publicUrl: String,
     private val shared: StaticAssets?,
     private val assets: StaticAssets = StaticAssets("master-ui"),
+    /** The Monitoring page's numbers (§7.9); null answers 404, as in tests that build the console without one. */
+    private val monitor: MasterMonitor? = null,
 ) {
     fun install(app: Application) {
         app.installRequestPathGuard()
@@ -76,6 +78,11 @@ class MasterConsoleWeb(
                 orgRoutes()
                 get("/audit") { call.signedIn() ?: return@get; auditPage(call) }
                 mailRoutes()
+                get("/monitor") {
+                    call.signedIn() ?: return@get
+                    val m = monitor ?: return@get call.notFound()
+                    call.respondJson(m.snapshot())
+                }
                 route("{...}") { handle { call.notFound() } }
             }
         }

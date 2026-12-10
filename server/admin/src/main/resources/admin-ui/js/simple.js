@@ -8,15 +8,16 @@ export const INVITE_USES = Object.freeze({ min: 1, max: 1000 });
 export const INVITE_TTL_MINUTES = Object.freeze({ min: 60, max: 30 * 24 * 60 });
 
 /**
- * The `POST /invites` body for the SIMPLE Invite page, or `{problem}` naming the string to show. The role is always `member`: the
- * SIMPLE console invites devices, and an administrator is added in Settings by email instead.
+ * The `POST /invites` body for the SIMPLE Invite page, or `{problem}` naming the string to show. The role is `member`, or
+ * `dept_admin` for the head of the chosen department ([head]); an administrator is added in Settings by email instead.
  */
-export function simpleInviteBody({ department = INVITE_DEFAULTS.department, uses = INVITE_DEFAULTS.uses, ttlMinutes = INVITE_DEFAULTS.ttlMinutes } = {}) {
+export function simpleInviteBody({ department = INVITE_DEFAULTS.department, uses = INVITE_DEFAULTS.uses, ttlMinutes = INVITE_DEFAULTS.ttlMinutes, head = false } = {}) {
   const u = Number(uses);
   const ttl = Number(ttlMinutes);
   if (!Number.isInteger(u) || u < INVITE_USES.min || u > INVITE_USES.max) return { problem: 'simple.invite.uses.hint' };
   if (!Number.isInteger(ttl) || ttl < INVITE_TTL_MINUTES.min || ttl > INVITE_TTL_MINUTES.max) return { problem: 'simple.invite.expiry.hint' };
-  const body = { role: 'member', ttlMinutes: ttl, maxUses: u };
+  if (head && !department) return { problem: 'simple.joins.headNeedsDepartment' };
+  const body = { role: head ? 'dept_admin' : 'member', ttlMinutes: ttl, maxUses: u };
   if (department) body.department = department;
   return { body };
 }
@@ -92,4 +93,46 @@ export function linkPage(segments) {
   if (page !== 'setup' && page !== 'reset' && page !== 'confirm-email') return null;
   if (!token || !/^[A-Za-z0-9_-]{16,128}$/.test(token)) return { page, token: '' };
   return { page, token };
+}
+
+/**
+ * The `POST /org-join-requests/{id}/accept` body: the department, and `dept_admin` when the person joins as its head. A head
+ * needs a department (the hub refuses one without, "Choose a department for a department head.").
+ */
+export function acceptBody({ departmentId = '', head = false } = {}) {
+  const department = String(departmentId || '').trim();
+  if (head && !department) return { problem: 'simple.joins.headNeedsDepartment' };
+  return { body: { departmentId: department || null, role: head ? 'dept_admin' : 'member' } };
+}
+
+/**
+ * A department's people for its panel, sorted by name: whether each is one of its heads (its admin list), whether it joined as
+ * a head (its certificate says so, so taking the head role away needs a new invite), and whether the console can take the head
+ * role away here. Revoked devices are left out: they are locked out and no longer count as members.
+ */
+export function departmentPeople(rows, dept) {
+  const heads = new Set((dept && dept.adminDeviceIds) || []);
+  return (rows || [])
+    .filter((d) => d && d.status !== 'REVOKED')
+    .map((d) => {
+      const joinedAsHead = String(d.role || '').toLowerCase() === 'dept_admin';
+      const head = heads.has(d.deviceId) || joinedAsHead;
+      return { ...d, head, joinedAsHead, canDropHead: heads.has(d.deviceId) && !joinedAsHead };
+    })
+    .sort((a, b) => (Number(b.head) - Number(a.head)) || String(a.name || a.deviceId).localeCompare(String(b.name || b.deviceId)));
+}
+
+/** A department's name from its id, the id itself when unknown, '' for none. */
+export function departmentName(id, departments) {
+  if (!id) return '';
+  const d = (departments || []).find((x) => x && x.id === id);
+  return d ? d.name : id;
+}
+
+/** The [n] active devices that enrolled last, newest first. */
+export function newestMembers(devices, n = 5) {
+  return (devices || [])
+    .filter((d) => d && d.status === 'ACTIVE')
+    .sort((a, b) => (Number(b.enrolledAt) || 0) - (Number(a.enrolledAt) || 0))
+    .slice(0, n);
 }

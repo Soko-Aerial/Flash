@@ -17,6 +17,8 @@ import { setActiveTable } from '../shortcuts.js';
 import { downloadText } from '../download.js';
 import { icon } from '../icons.js';
 import { isOrgAdmin } from '../state.js';
+import { consoleProfile, SIMPLE } from '../profile.js';
+import { departmentName } from '../simple.js';
 
 const PAGE = 500;
 const MAX_ROWS = 20000;
@@ -94,6 +96,8 @@ export function mountDevices(container, ctx) {
   let loaded = false;
   let stopped = false;
   let drawer = null;
+  // Rows carry the department's id; people read its name.
+  const deptLabel = (id) => departmentName(id, departments);
   const state = { text: ctx.query.q || '', status: ctx.query.status || '', department: ctx.query.department || '', role: ctx.query.role || '', online: ctx.query.online || '', sort: { key: ctx.query.sort || 'name', dir: ctx.query.dir === 'desc' ? 'desc' : 'asc' } };
 
   // ------------------------------------------------------------------ toolbar
@@ -137,11 +141,11 @@ export function mountDevices(container, ctx) {
         { class: 'cell-stack' },
         h('span', { class: 'cell-title', text: d.name || t('devices.unnamed') }),
         h('span', { class: 'cell-sub mono fx-id-sub', text: shortId(d.deviceId, 10, 4) }),
-        h('span', { class: 'cell-sub fx-mobile-sub' }, d.department || t('devices.noDepartment'), ' · ', d.online ? t('devices.online') : timeEl(d.lastSeenAt)),
+        h('span', { class: 'cell-sub fx-mobile-sub' }, deptLabel(d.department) || t('devices.noDepartment'), ' · ', d.online ? t('devices.online') : timeEl(d.lastSeenAt)),
       ),
     },
     { key: 'status', label: t('devices.col.status'), sortable: true, render: (d) => statusBadge(d.status) },
-    { key: 'department', label: t('devices.col.department'), sortable: true, className: 'hide-sm', render: (d) => d.department || h('span', { class: 'muted', text: t('devices.noDepartment') }) },
+    { key: 'department', label: t('devices.col.department'), sortable: true, className: 'hide-sm', render: (d) => deptLabel(d.department) || h('span', { class: 'muted', text: t('devices.noDepartment') }) },
     { key: 'role', label: t('devices.col.role'), sortable: true, className: 'hide-md', render: (d) => t('role.' + d.role) },
     { key: 'lastSeen', label: t('devices.col.lastSeen'), sortable: true, className: 'hide-sm', render: (d) => (d.online ? h('span', { class: 'online' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), t('devices.online')) : d.lastSeenAt ? timeEl(d.lastSeenAt) : h('span', { class: 'muted', text: t('devices.never') })) },
     { key: 'certExpiry', label: t('devices.col.cert'), sortable: true, className: 'hide-md', render: (d) => certCell(d) },
@@ -171,7 +175,9 @@ export function mountDevices(container, ctx) {
   }
 
   const tableHost = h('div', { class: 'table-host' });
-  const head = pageHeader({ title: t('devices.title'), subtitle: t('devices.sub'), actions: [refreshBtn, exportBtn] });
+  const simple = consoleProfile() === SIMPLE;
+  const inviteBtn = simple && isOrgAdmin() ? h('a', { class: 'btn btn-primary', href: '#/invite' }, icon('plus', { size: 18 }), h('span', { class: 'btn-label', text: t('simple.invite.button') })) : null;
+  const head = pageHeader({ title: simple ? t('simple.people.title') : t('devices.title'), subtitle: t('devices.sub'), actions: simple ? [inviteBtn, refreshBtn] : [refreshBtn, exportBtn] });
   const pageSub = head.querySelector('.page-sub');
   mount(container, head, toolbar, resultLine, bulkBar, tableHost);
   mount(tableHost, skeleton('table', 8));
@@ -193,7 +199,7 @@ export function mountDevices(container, ctx) {
       const online = all.filter((d) => d.online).length;
       const revoked = all.filter((d) => d.status === 'REVOKED').length;
       const unenrolled = all.filter((d) => d.status !== 'ACTIVE' && d.status !== 'REVOKED').length;
-      pageSub.textContent = t('devices.lede.counts', { active, online, revoked, unenrolled });
+      pageSub.textContent = simple ? t('simple.people.lede', { active, online }) : t('devices.lede.counts', { active, online, revoked, unenrolled });
     }
     const predicates = [];
     if (state.status) predicates.push((d) => d.status === state.status);
@@ -228,7 +234,7 @@ export function mountDevices(container, ctx) {
   function fillDepartments() {
     const names = new Set(all.map((d) => d.department).filter(Boolean));
     const cur = deptSel.value;
-    mount(deptSel, h('option', { value: '', text: t('devices.filter.dept.all') }), h('option', { value: '__none', text: t('devices.noDepartment') }), Array.from(names).sort().map((n) => h('option', { value: n, text: n })));
+    mount(deptSel, h('option', { value: '', text: t('devices.filter.dept.all') }), h('option', { value: '__none', text: t('devices.noDepartment') }), Array.from(names).map((n) => ({ n, label: deptLabel(n) })).sort((a, b) => a.label.localeCompare(b.label)).map(({ n, label }) => h('option', { value: n, text: label })));
     deptSel.value = Array.from(deptSel.options).some((o) => o.value === cur) ? cur : '';
     state.department = deptSel.value;
   }

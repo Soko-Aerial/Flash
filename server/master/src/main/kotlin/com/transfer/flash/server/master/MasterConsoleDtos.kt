@@ -134,3 +134,66 @@ data class MasterMailDto(val configured: Boolean, val host: String? = null, val 
 
 @Serializable
 data class MasterMessageDto(val message: String)
+
+/** `GET /monitor` (§7.9): the master process, its database, its mail and every organisation, read when asked. */
+@Serializable
+data class MasterMonitorDto(
+    val generatedAtMs: Long,
+    val host: MasterMonitorHostDto,
+    val database: MasterMonitorDatabaseDto,
+    val mail: MasterMonitorMailDto,
+    val orgs: List<MasterMonitorOrgDto>,
+)
+
+@Serializable
+data class MasterMonitorHostDto(
+    val uptimeMs: Long,
+    val heapUsedBytes: Long,
+    val heapMaxBytes: Long,
+    val threads: Int,
+    val processors: Int,
+    /** The machine's one-minute load average; null where the platform has none. */
+    val loadAverage: Double? = null,
+    /** This process's CPU use, 0.0–1.0; null where the JVM cannot tell. */
+    val processCpu: Double? = null,
+    /** Free and total bytes of the disk holding the data directory. */
+    val diskFreeBytes: Long? = null,
+    val diskTotalBytes: Long? = null,
+    val version: String,
+)
+
+@Serializable
+data class MasterMonitorDatabaseDto(val connections: Int? = null, val maxConnections: Int? = null, val masterBytes: Long? = null)
+
+/** Counts over the most recent mail rows (the outbox keeps the latest [com.transfer.flash.server.mail.MailOutbox.MAX_RECENT]). */
+@Serializable
+data class MasterMonitorMailDto(val configured: Boolean, val queued: Int, val failed: Int, val sent: Int)
+
+/** One organisation; every count is null while its hub is not running or did not answer in time. */
+@Serializable
+data class MasterMonitorOrgDto(
+    val orgId: Long,
+    val slug: String,
+    val displayName: String,
+    val status: String,
+    val runtime: String,
+    val runtimeError: String? = null,
+    /** The hub's database answered an in-process probe within the time limit. */
+    val answers: Boolean = false,
+    val probeMs: Long? = null,
+    val maxDevices: Int,
+    val activeDevices: Long? = null,
+    val revokedDevices: Long? = null,
+    val onlineDevices: Int? = null,
+    val waitingToJoin: Int? = null,
+    val pendingInvites: Int? = null,
+    val departments: Int? = null,
+    val groups: Int? = null,
+    val queuedMessages: Long? = null,
+    val queuedBytes: Long? = null,
+    val consoleAdmins: Int? = null,
+    val delegationValidToMs: Long? = null,
+    val databaseBytes: Long? = null,
+    /** Both listing switches are on, so the organisation shows in the app's list. */
+    val listed: Boolean = false,
+)

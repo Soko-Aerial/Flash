@@ -40,6 +40,13 @@ test('SIMPLE navigation is §10.1: Home, Join requests, People, Invite, Departme
   for (const gone of ['security', 'overview', 'invites']) assert.ok(!ids(SIMPLE).includes(gone), gone);
 });
 
+test('SIMPLE phones get Home, Requests, People and Departments in the bottom bar; Invite stays in More and on the pages', () => {
+  const layout = navLayout(SIMPLE);
+  assert.deepEqual(layout.bottom, ['home', 'joins', 'devices', 'organization']);
+  assert.deepEqual(layout.bottom.map((id) => en[navLabelKey(SIMPLE, id, true)]), ['Home', 'Requests', 'People', 'Departments']);
+  assert.ok(layout.groups[0].ids.includes('invite'), 'Invite is still a navigation item (the More sheet and the sidebar)');
+});
+
 test('every id a layout places (groups, bottom bar, home, badge) is one of its navigation items, so the shell can draw it', () => {
   for (const profile of [FULL, SIMPLE]) {
     const layout = navLayout(profile);

@@ -1,5 +1,6 @@
 // SIMPLE Invite someone (MASTER-MULTITENANT-PLAN §10.4): one button that makes an invite with the defaults (Member, no department, one
-// use, seven days) and shows it in the same result dialog as FULL's Invites page. "Options" holds department, uses and expiry.
+// use, seven days) and shows it in the same result dialog as FULL's Invites page. "Options" holds department, role (member or head of
+// that department), uses and expiry.
 
 import { h, mount } from '../dom.js';
 import { t } from '../i18n.js';
@@ -21,9 +22,17 @@ export function mountSimpleInvite(container, ctx) {
   uses.max = String(INVITE_USES.max);
   const expiry = selectInput(presets.map((p) => ({ value: String(p.minutes), label: t(p.key) })), String(INVITE_DEFAULTS.ttlMinutes), { ariaLabel: t('invites.create.expiry') });
   const deptField = field({ label: t('invites.create.department'), control: dept });
+  // Who the person joins as: a member, or the head of the chosen department (a head manages its people in the app).
+  const role = selectInput([{ value: 'member', label: t('simple.role.member') }, { value: 'head', label: t('simple.role.head') }], 'member', { ariaLabel: t('simple.role.label') });
+  const roleField = field({ label: t('simple.role.label'), control: role, hint: t('simple.role.hint') });
+  const syncRole = () => {
+    role.querySelector('option[value="head"]').disabled = !dept.value;
+    if (!dept.value) role.value = 'member';
+  };
+  dept.addEventListener('change', syncRole);
   const usesField = field({ label: t('invites.create.uses'), control: uses, hint: t('simple.invite.uses.hint') });
   const expiryField = field({ label: t('invites.create.expiry'), control: expiry, hint: t('simple.invite.expiry.hint') });
-  const options = h('details', { class: 'disclosure' }, h('summary', { text: t('simple.invite.options') }), h('div', { class: 'stack' }, deptField.el, h('div', { class: 'two-col' }, usesField.el, expiryField.el)));
+  const options = h('details', { class: 'disclosure' }, h('summary', { text: t('simple.invite.options') }), h('div', { class: 'stack' }, deptField.el, roleField.el, h('div', { class: 'two-col' }, usesField.el, expiryField.el)));
   const create = button({ label: t('simple.invite.button'), variant: 'primary', icon: 'plus' });
 
   api.get('/departments').then(
@@ -32,7 +41,11 @@ export function mountSimpleInvite(container, ctx) {
       const choices = departments.map((d) => ({ value: d.id, label: d.name }));
       if (orgAdmin) choices.unshift({ value: '', label: t('simple.joins.noDepartment') });
       mount(dept, ...choices.map((c) => h('option', { value: c.value, text: c.label })));
-      dept.value = choices.length ? choices[0].value : '';
+      // "Invite to this department" on a department's panel opens this page with the department chosen.
+      const wanted = ctx.query && ctx.query.department;
+      dept.value = wanted && choices.some((c) => c.value === wanted) ? wanted : choices.length ? choices[0].value : '';
+      if (wanted && dept.value === wanted) options.open = true;
+      syncRole();
     },
     (e) => showFailure(message, e),
   );
@@ -41,10 +54,11 @@ export function mountSimpleInvite(container, ctx) {
     return withBusy(create, async () => {
       mount(message);
       usesField.clearError();
-      const { body, problem } = simpleInviteBody({ department: dept.value, uses: Number(uses.value), ttlMinutes: Number(expiry.value) });
+      roleField.clearError();
+      const { body, problem } = simpleInviteBody({ department: dept.value, uses: Number(uses.value), ttlMinutes: Number(expiry.value), head: role.value === 'head' });
       if (problem) {
         options.open = true;
-        usesField.setError(t(problem));
+        (problem === 'simple.joins.headNeedsDepartment' ? roleField : usesField).setError(t(problem));
         return undefined;
       }
       try {

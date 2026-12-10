@@ -9582,3 +9582,50 @@ that the owner has not answered; they are recorded here so a reviewer can overtu
 
 ### Revisit when
 M8 measures the front door (decision 4) or a deployment needs TLS on the master itself (decision 5); M6 replaces decision 2.
+
+## ADR-402 — Accept a join request as department head; departments edited from their panel; a Monitoring page for the master (Stream M, after M8, 2026-12-10)
+
+### Status
+ACCEPTED (owner request 2026-12-10: "the department should be clickable to add a person … assign department head etc on accepting invite … the button nav in mobile department should be there … more monitoring to parent or master").
+
+### Context
+The owner tested the master deployment on two phones (OJR-09 PASS) and asked for a fuller tenant console. Accepting a join
+request could only make a plain member, a department could not be filled from its own page, phones had no Departments entry
+in the bottom bar, and the master console showed no live health.
+
+### Decision
+1. **`POST /org-join-requests/{id}/accept` takes an optional `role`: `member` (default) or `dept_admin`.** Any other value is
+   `400`; `dept_admin` needs a department (`400 "Choose a department for a department head."`) and the organisation's
+   delegation scope `enrol:dept_admin` (`OrgJoinRequests.validateInviteScope`, the same check invites use). The one-use invite
+   the accept mints carries that role, so enrolment gives a `dept_admin` certificate and adds the device to the department's
+   admin list exactly as a head invite does. Accepting can never make an organisation administrator: those are added in
+   Settings by email (D-13). The SIMPLE invite form gains the same "Joins as" choice.
+2. **The department panel is where a department is filled.** Organisation administrators can find a person and move them in,
+   make or stop someone being head (the department's admin list), remove someone, or open an invite for this department.
+   A device that **joined** as head has the role in its certificate, so the panel cannot demote it; it says to remove and
+   re-invite instead. A department head opening the panel sees the list without the actions.
+3. **The SIMPLE phone bottom bar is Home, Requests, People, Departments; Invite moves to More** and stays as a button on Home,
+   People and the department panel. Home adds online-now and department counts and the five people who joined last.
+4. **Each tenant answers `TenantAdminPort.stats()`** (devices by status, online, open invites, waiting to join, departments,
+   groups, queued messages and bytes, console admins), computed in its own process from its own stores. The master never
+   reads a tenant database for counts.
+5. **`GET /master/api/v1/monitor`** (signed-in operator) returns the master process (uptime, heap, threads, CPU, load, disk,
+   version), its Postgres (connections of `max_connections`, master database size), email counts, and per organisation its
+   runtime state, a probe with its answer time, the stats above (3 s timeout each, 8 at a time), delegation end and database
+   size. The Monitoring page lists what needs attention first (stopped or silent hubs, a delegation under 21 days, 90% of a
+   device limit, people waiting, 85% heap, under 10% disk, 80% of connections, failed email) and refreshes every 15 s while
+   visible. Suspended organisations are not alarms.
+
+### Alternatives considered
+- A head chosen only after enrolment (edit the department's admin list): works and is kept, but the owner asked for it at
+  accept time, and an invite already supports the role.
+- Letting accept mint an `admin` device: rejected, an administrator is a console account in SIMPLE (D-13), not a device role.
+- The master reading every tenant database directly for counts: couples the master to every tenant schema and bypasses each
+  hub's own rules; the port keeps the tenant the only reader of its data.
+- A metrics stack (Prometheus/Grafana): more to deploy and secure for a single test server; revisit at M9 if the owner wants
+  history and alerts.
+
+### Revisit when
+The owner wants history or alerts (the page shows only now), M9 sizes production, or MMON-03 shows the page is slow at 50
+organisations.
+

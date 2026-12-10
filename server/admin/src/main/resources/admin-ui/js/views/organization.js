@@ -15,6 +15,8 @@ import { moveDevice, statusBadge } from './devices.js';
 import { isOrgAdmin, session } from '../state.js';
 import { icon } from '../icons.js';
 import { iconButton } from '../ui/widgets.js';
+import { consoleProfile, SIMPLE } from '../profile.js';
+import { departmentPeople } from '../simple.js';
 
 /** True when the console user may view/toggle cross-department contact for [dept] (hidden departments only). */
 export function canEditDepartmentExternalContact(dept, orgAdmin = isOrgAdmin(), headDepartments = session.departments) {
@@ -83,7 +85,7 @@ export function mountOrganization(container, ctx) {
   });
   const panel = tabBar.panel;
   const pageSub = h('p', { class: 'page-sub', text: focusRequests ? t('org.req.count', { n: 0 }) : t('org.sub') });
-  const head = pageHeader({ title: focusRequests ? t('org.tab.requests') : t('org.title') });
+  const head = pageHeader({ title: focusRequests ? t('org.tab.requests') : consoleProfile() === SIMPLE ? t('simple.org.title') : t('org.title') });
   head.querySelector('.page-titles').appendChild(pageSub);
   if (focusRequests) tabBar.el.hidden = true;
   mount(container, head, tabBar.el, panel);
@@ -123,7 +125,7 @@ export function mountOrganization(container, ctx) {
       rowLabel: (d) => d.name,
       onOpen: (d) => openDepartment(d),
       columns: [
-        { key: 'name', label: t('org.col.name'), primary: true, render: (d) => h('span', { class: 'cell-stack' }, h('span', { class: 'cell-title', text: d.name }), h('span', { class: 'cell-sub mono', text: d.id })) },
+        { key: 'name', label: t('org.col.name'), primary: true, render: (d) => h('span', { class: 'cell-stack' }, h('span', { class: 'cell-title', text: d.name }), consoleProfile() === SIMPLE ? h('span', { class: 'cell-sub', text: d.adminDeviceIds.length ? t('org.dept.headsLine', { names: d.adminDeviceIds.map((id) => deviceLabel(names, id)).join(', ') }) : t('org.dept.noHead') }) : h('span', { class: 'cell-sub mono', text: d.id })) },
         { key: 'hidden', label: t('org.dept.hidden'), className: 'hide-sm', render: (d) => (d.hidden ? badge(t('org.vis.HIDDEN'), 'accent') : h('span', { class: 'muted', text: '—' })) },
         { key: 'members', label: t('org.col.members'), className: 'num', render: (d) => formatNumber(d.memberCount) },
         { key: 'groups', label: t('org.col.groups'), className: 'num', render: (d) => formatNumber(d.groupCount) },
@@ -192,26 +194,163 @@ export function mountOrganization(container, ctx) {
       },
     });
     const membersHost = h('div', { 'aria-live': 'polite' }, skeleton('table', 3));
-    mount(body, summary, extControl, extMessage, h('h3', { class: 'subhead', text: t('org.dept.admins') }), admins, h('h3', { class: 'subhead', text: t('org.dept.members') }), membersHost, h('h3', { class: 'subhead', text: t('org.dept.details.groups') }), groupList);
+    const peopleMessage = h('div', { 'aria-live': 'polite' });
+    const orgAdmin = isOrgAdmin();
+    const simple = consoleProfile() === SIMPLE;
+    let rows = [];
+
+    // The people of the department, heads first, with the actions an organisation administrator needs right here: add someone,
+    // make or stop being head, remove from the department. A department head sees the list without the actions.
+    const peopleActions = orgAdmin
+      ? h(
+          'div',
+          { class: 'dept-people-actions' },
+          devicePicker({
+            label: t('org.dept.addPeople.label', { dept: dept.name }),
+            exclude: () => new Set(rows.map((d) => d.deviceId)),
+            onPick: (d) => addPerson(d),
+          }).el,
+          simple ? h('a', { class: 'btn btn-secondary', href: '#/invite?department=' + encodeURIComponent(dept.id) }, icon('plus', { size: 16 }), h('span', { text: t('org.dept.inviteHere') })) : null,
+        )
+      : null;
+
+    function drawPeople() {
+      const people = departmentPeople(rows, dept);
+      if (!people.length) return mount(membersHost, h('p', { class: 'muted small', text: t('org.dept.members.none') }));
+      return mount(
+        membersHost,
+        h('ul', { class: 'person-list', role: 'list' }, people.map((d) => personRow(d))),
+      );
+    }
+
+    function personRow(d) {
+      const name = d.name || shortId(d.deviceId);
+      const meta = h(
+        'div',
+        { class: 'person-meta muted small' },
+        d.online ? h('span', { class: 'online' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), t('devices.online')) : d.lastSeenAt ? timeEl(d.lastSeenAt) : null,
+      );
+      const actions = orgAdmin
+        ? h(
+            'div',
+            { class: 'person-actions' },
+            d.joinedAsHead
+              ? null
+              : button({ label: d.head ? t('org.dept.dropHead') : t('org.dept.makeHead'), variant: 'ghost', size: 'sm', on: { click: (ev) => setHead(d, !d.head, ev.currentTarget) } }),
+            button({ label: t('org.dept.removeFrom'), variant: 'ghost', size: 'sm', ariaLabel: t('org.dept.removeFrom.label', { name, dept: dept.name }), on: { click: (ev) => removePerson(d, ev.currentTarget) } }),
+          )
+        : null;
+      return h(
+        'li',
+        { class: 'person-row' },
+        h('span', { class: 'person-avatar', 'aria-hidden': 'true', text: (name.trim()[0] || '?').toUpperCase() }),
+        h(
+          'div',
+          { class: 'person-text' },
+          h('div', { class: 'person-name' }, h('span', { text: name }), d.head ? badge(t('org.dept.headBadge'), 'accent') : null),
+          meta,
+          d.joinedAsHead && orgAdmin ? h('p', { class: 'muted small', text: t('org.dept.joinedAsHead') }) : null,
+        ),
+        actions,
+      );
+    }
+
+    /** The panel's count line and heading, from the loaded people once they are known. */
+    function drawCount(n) {
+      countLine.textContent = t('org.dept.peopleCount', { n: Number(n) || 0 }) + ' · ' + (dept.hidden ? t('org.vis.HIDDEN') : t('org.vis.LISTED'));
+      peopleHeading.textContent = t('org.dept.people') + ' · ' + t('org.dept.headCount', { n: headCount() });
+    }
+
+    function syncRow() {
+      const row = departments.find((x) => x.id === dept.id);
+      if (row) {
+        row.adminDeviceIds = dept.adminDeviceIds;
+        row.memberCount = rows.filter((d) => d.status !== 'REVOKED').length;
+      }
+      drawCount(departmentPeople(rows, dept).length);
+      if (!stopped && current === 'departments') renderDepartments();
+    }
+
+    async function addPerson(d) {
+      mount(peopleMessage);
+      try {
+        const updated = await moveDevice(d.deviceId, dept.id);
+        if (!updated) return;
+        names.set(d.deviceId, { name: d.name });
+        rows = [...rows.filter((x) => x.deviceId !== updated.deviceId), updated];
+        drawPeople();
+        syncRow();
+        toast(t('org.dept.memberAdded', { name: d.name || shortId(d.deviceId) }), { kind: 'success' });
+      } catch (e) {
+        mount(peopleMessage, banner({ tone: 'bad', text: (e && e.message) || t('error.generic') }));
+      }
+    }
+
+    async function removePerson(d, btn) {
+      await withBusy(btn, async () => {
+        mount(peopleMessage);
+        try {
+          if (!(await moveDevice(d.deviceId, null))) return;
+          rows = rows.filter((x) => x.deviceId !== d.deviceId);
+          if (dept.adminDeviceIds.includes(d.deviceId)) {
+            const next = dept.adminDeviceIds.filter((id) => id !== d.deviceId);
+            await api.put('/departments/' + encodeURIComponent(dept.id), { adminDeviceIds: next });
+            dept.adminDeviceIds = next;
+          }
+          drawPeople();
+          syncRow();
+          toast(t('org.dept.memberRemoved', { name: d.name || shortId(d.deviceId) }), { kind: 'success' });
+        } catch (e) {
+          mount(peopleMessage, banner({ tone: 'bad', text: (e && e.message) || t('error.generic') }));
+        }
+      });
+    }
+
+    async function setHead(d, makeHead, btn) {
+      await withBusy(btn, async () => {
+        mount(peopleMessage);
+        const next = makeHead ? [...new Set([...dept.adminDeviceIds, d.deviceId])] : dept.adminDeviceIds.filter((id) => id !== d.deviceId);
+        try {
+          const updated = await api.put('/departments/' + encodeURIComponent(dept.id), { adminDeviceIds: next });
+          dept.adminDeviceIds = (updated && updated.adminDeviceIds) || next;
+          drawPeople();
+          syncRow();
+          const name = d.name || shortId(d.deviceId);
+          toast(t(makeHead ? 'org.dept.madeHead' : 'org.dept.droppedHead', { name, dept: dept.name }), { kind: 'success' });
+        } catch (e) {
+          mount(peopleMessage, banner({ tone: 'bad', text: (e && e.message) || t('error.generic') }));
+        }
+      });
+    }
+
+    const headCount = () => departmentPeople(rows, dept).filter((d) => d.head).length;
+    const peopleHeading = h('h3', { class: 'subhead', text: t('org.dept.people') });
+    const countLine = h('p', { class: 'muted' });
+    drawCount(dept.memberCount);
+    mount(
+      body,
+      simple ? null : summary,
+      simple ? countLine : null,
+      extControl,
+      extMessage,
+      peopleHeading,
+      peopleActions,
+      peopleMessage,
+      membersHost,
+      simple ? null : h('h3', { class: 'subhead', text: t('org.dept.admins') }),
+      simple ? null : admins,
+      h('h3', { class: 'subhead', text: t('org.dept.details.groups') }),
+      groupList,
+    );
 
     api
       .get('/devices', { query: { department: dept.id, limit: 500 } })
-      .then((rows) => {
+      .then((list) => {
         if (stopped) return;
-        if (!rows.length) return mount(membersHost, h('p', { class: 'muted small', text: t('org.dept.members.none') }));
-        const sorted = [...rows].sort((a, b) => (a.name || a.deviceId).localeCompare(b.name || b.deviceId));
-        const revoked = sorted.filter((d) => d.status === 'REVOKED').length;
-        return mount(
-          membersHost,
-          h(
-            'ul',
-            { class: 'compact-list' },
-            sorted.map((d) =>
-              h('li', {}, h('span', { text: d.name || shortId(d.deviceId) }), ' ', statusBadge(d.status), ' ', h('span', { class: 'muted small', text: t('role.' + d.role) }), ' ', d.online ? h('span', { class: 'online' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), t('devices.online')) : d.lastSeenAt ? timeEl(d.lastSeenAt) : null),
-            ),
-          ),
-          revoked ? h('p', { class: 'muted small', text: t('org.dept.details.revokedNote', { n: formatNumber(revoked) }) }) : null,
-        );
+        rows = list;
+        for (const d of list) names.set(d.deviceId, { name: d.name, status: d.status, department: d.department, role: d.role });
+        drawPeople();
+        drawCount(departmentPeople(rows, dept).length);
       })
       .catch((e) => {
         if (!stopped) mount(membersHost, banner({ tone: 'bad', text: e.message || t('error.generic') }));

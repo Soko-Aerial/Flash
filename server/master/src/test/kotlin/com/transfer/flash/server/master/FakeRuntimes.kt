@@ -45,6 +45,10 @@ internal class FakeAdminPort(private val orgId: Long, private val devices: () ->
     val adminList: MutableList<AdminSummary> = java.util.Collections.synchronizedList(ArrayList())
     val unlocked = ArrayList<String>()
     var links = 0
+    /** What [stats] answers; null like a hub that cannot tell. */
+    var statsAnswer: com.transfer.flash.server.tenancy.TenantStats? = null
+
+    override suspend fun stats(): com.transfer.flash.server.tenancy.TenantStats? = statsAnswer
 
     private fun link(admin: AdminSummary, page: String) = AdminLink(
         admin.username, admin.email!!, "https://flash.example/o/org$orgId/console/#/$page/token-${++links}", 1_900_000_000_000L,

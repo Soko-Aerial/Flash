@@ -1,5 +1,16 @@
 # Current Handoff
 
+> **2026-12-10 (latest) — Tenant console and master Monitoring (ADR-402) on `feature/master-server`, committed locally, NOT fully tested, NOT deployed.**
+> - Built: accept a join request as department head; department panel (add person, make/remove head, remove, invite here);
+>   SIMPLE phone bar Home/Requests/People/Departments; richer Home; master `GET /monitor` and Monitoring page.
+> - Verified: targeted server tests, Node 146/146 and 25/25, headless renders. **Owed before deploying:** the full server
+>   suites (stopped by the PC's low memory), then `:server:installDist`, `backup.sh`, and the upgrade in the deployment doc.
+> - Owner results recorded: OJR-09 PASS on both phones (org "Soko aerial", `flash_org_3`); MTEN-10 PARTIAL (chat, invite).
+>   Soko aerial's delegation already has `enrol:dept_admin`.
+> - Still open on `myserver`: the master console quick tunnel `flash-master-console-tunnel`
+>   (`https://resolutions-cell-newest-wing.trycloudflare.com/master/`); close with `docker rm -f flash-master-console-tunnel`
+>   when the owner is done. The debug APK on both phones has the test master built in.
+>
 > **2026-12-10 (latest) — M8's host and test-server half done on `feature/master-server` (`1cb19679`..`c645359f` + records).**
 > - `master-debug-renew --data <dir> --org <slug>` exists only in a server built with `-PflashServerDebugCommands=true`.
 >   The test master on `myserver` now runs such a build (`c645359f`); production (M9) must be built without it.

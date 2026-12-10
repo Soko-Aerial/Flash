@@ -1,5 +1,6 @@
 package com.transfer.flash.server.orgjoin
 
+import com.transfer.flash.core.hubprotocol.certs.DeviceCert
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.HubAuth
 import com.transfer.flash.core.hubprotocol.rest.OrgJoinRequestCreateDto
@@ -252,6 +253,18 @@ class OrgJoinRequestsTest {
         assertEquals(OrgJoinDecision.NotPending, requests.accept(c.requestId, null, "alice", t0 + 2))
         assertEquals(OrgJoinDecision.NotPending, requests.reject(c.requestId, "", "alice", t0 + 2))
         assertEquals(0, identities.listInvites().size, "nothing was minted")
+    }
+
+    @Test
+    fun acceptingNeverMintsAnAdministratorAndAHeadNeedsADepartmentAndTheScope() {
+        val c = created()
+        assertFailsWith<IllegalArgumentException> { requests.accept(c.requestId, "eng", "alice", t0, DeviceCert.ROLE_ADMIN) }
+        assertFailsWith<IllegalArgumentException> { requests.accept(c.requestId, null, "alice", t0, DeviceCert.ROLE_DEPT_ADMIN) }
+        // This hub's delegation carries enrol:member only, so a head is refused in words before anything is minted.
+        val refused = assertFailsWith<IllegalArgumentException> { requests.accept(c.requestId, "eng", "alice", t0, DeviceCert.ROLE_DEPT_ADMIN) }
+        assertTrue(refused.message!!.contains("enrol:dept_admin"))
+        assertEquals(OrgJoinStatus.PENDING, requests.get(c.requestId, t0)!!.status)
+        assertEquals(0L, db.withConnection { it.scalarLong("SELECT COUNT(*) FROM hub_invites") })
     }
 
     @Test

@@ -3,9 +3,10 @@
 
 import strings from './strings.js';
 
-/** `#/orgs`, `#/orgs/new`, `#/orgs/<id>`, `#/mail`, `#/audit?page=2`; anything else is the organisation list. */
+/** `#/orgs`, `#/orgs/new`, `#/orgs/<id>`, `#/monitor`, `#/mail`, `#/audit?page=2`; anything else is the organisation list. */
 export function route(parsed) {
   const [first, second] = parsed.segments;
+  if (first === 'monitor') return { view: 'monitor' };
   if (first === 'mail') return { view: 'mail' };
   if (first === 'audit') {
     const page = Number.parseInt(parsed.query.page || '1', 10);
@@ -81,4 +82,58 @@ export function adminActions(admin) {
   if (admin.totpEnabled) out.push('totp');
   if (admin.locked) out.push('unlock');
   return out;
+}
+
+/** Whole percent of [part] in [whole], or null when either is unknown or [whole] is not positive. */
+export function percentOf(part, whole) {
+  if (part === null || part === undefined || whole === null || whole === undefined || !(whole > 0)) return null;
+  return Math.round((part / whole) * 100);
+}
+
+/** Days left until [ms] from [now], rounded down; null without a date. */
+export function daysLeft(ms, now) {
+  if (ms === null || ms === undefined) return null;
+  return Math.floor((ms - now) / 86_400_000);
+}
+
+/**
+ * The Monitoring page's "Needs attention" list (§7.9), worst first: each item a string key, its parameters and a tone. The
+ * thresholds: a delegation renews itself 30 days before it ends, so under 21 days means renewal failed (under 7 is urgent);
+ * 90% of a device limit, 85% of the heap, 80% of the database's connections and under 10% free disk are worth a look.
+ */
+export function attentionItems(m, now) {
+  if (!m) return [];
+  const out = [];
+  for (const o of m.orgs || []) {
+    const org = o.displayName;
+    if (o.status === 'provisioning') out.push({ key: 'm_att_provisioning', params: { org }, tone: 'warn' });
+    if (o.status !== 'active') continue;
+    if (o.runtime !== 'running') {
+      out.push({ key: 'm_att_not_running', params: { org }, tone: 'bad' });
+      continue;
+    }
+    if (!o.answers) out.push({ key: 'm_att_not_answering', params: { org }, tone: 'bad' });
+    const days = daysLeft(o.delegationValidToMs, now);
+    if (days !== null && days < 21) out.push({ key: 'm_att_delegation', params: { org, days: Math.max(0, days) }, tone: days < 7 ? 'bad' : 'warn' });
+    const used = percentOf(o.activeDevices, o.maxDevices);
+    if (used !== null && used >= 90) out.push({ key: 'm_att_devices', params: { org, n: o.activeDevices, max: o.maxDevices }, tone: 'warn' });
+    if (o.waitingToJoin > 0) out.push({ key: 'm_att_waiting', params: { org, n: o.waitingToJoin }, tone: 'info' });
+  }
+  const host = m.host || {};
+  const heap = percentOf(host.heapUsedBytes, host.heapMaxBytes);
+  if (heap !== null && heap >= 85) out.push({ key: 'm_att_heap', params: { percent: heap }, tone: 'warn' });
+  const free = percentOf(host.diskFreeBytes, host.diskTotalBytes);
+  if (free !== null && free < 10) out.push({ key: 'm_att_disk', params: { percent: free }, tone: 'bad' });
+  const db = m.database || {};
+  const conns = percentOf(db.connections, db.maxConnections);
+  if (conns !== null && conns >= 80) out.push({ key: 'm_att_db', params: { n: db.connections, max: db.maxConnections }, tone: 'warn' });
+  if (m.mail && m.mail.failed > 0) out.push({ key: 'm_att_mail_failed', params: { n: m.mail.failed }, tone: 'warn' });
+  const rank = { bad: 0, warn: 1, info: 2 };
+  return out.map((item, i) => ({ item, i })).sort((a, b) => (rank[a.item.tone] - rank[b.item.tone]) || a.i - b.i).map((x) => x.item);
+}
+
+/** The bar tone for a share used: ok below 70%, warn below 90%, bad above. */
+export function usageTone(percent) {
+  if (percent === null || percent === undefined) return 'neutral';
+  return percent >= 90 ? 'bad' : percent >= 70 ? 'warn' : 'ok';
 }
