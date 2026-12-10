@@ -1,6 +1,16 @@
 # Current Handoff
 
-> **2026-12-10 (latest) — M7 complete in code on `feature/master-server`: the app finds an organisation in the master's signed list and asks to join (Android + desktop, UI-080).**
+> **2026-12-10 (latest) — M8's host and test-server half done on `feature/master-server` (`1cb19679`..`c645359f` + records).**
+> - `master-debug-renew --data <dir> --org <slug>` exists only in a server built with `-PflashServerDebugCommands=true`.
+>   The test master on `myserver` now runs such a build (`c645359f`); production (M9) must be built without it.
+> - Load harness: `tools\flash-gradle.cmd :server:test -PincludeLoad --tests '*MasterLoadTest*'` (about 10 min); PC numbers
+>   in EXP-150 (EXP-148/149 belong to ENCODE-ONCE).
+> - Backups: `~/flash-master/backup.sh`, `restore-drill.sh`; first backup `backups/20261210T055233Z`, drill PASSED. No cron
+>   is installed (the runbook gives the line; the owner decides). `master.kek` is never in a backup: keep one offline copy.
+> - `alpha-test`'s delegation is serial 2 after the live renewal (MTEN-11 server side).
+> - Next: the device session with the owner (plan "M8 report", "Owed"). M9 blocked on OD-3 and the M8 sign-off.
+>
+> **2026-12-10 — M7 complete in code on `feature/master-server`: the app finds an organisation in the master's signed list and asks to join (Android + desktop, UI-080).**
 > - Client `core/enterprise/.../orgs/`, UI `ui/chat/.../orgs/`, hosts in `MainActivity` (`FlashShell`),
 >   `DiscoveryEngineHolder`, `OrgJoinPollWorker`, `DesktopEngine`/`DesktopShell`/`DesktopMasterConfig`.
 > - A build gets its master from `-PflashMasterUrl` and `-PflashMasterListingSpki` (both or neither; validated by

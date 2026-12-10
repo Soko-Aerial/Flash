@@ -2751,5 +2751,48 @@ setting-up organisation), the build property's two outputs by hand, and the harn
 
 **Out of scope:** the device session, real email (OD-6), production (M9, OD-3).
 
+### M8 report (2026-12-10, branch `feature/master-server`, `1cb19679`..`c645359f` plus this record)
+
+**Status: the host and test-server half of M8 is DONE; the device session (§12.3's list) is owed and needs the owner.**
+
+**Built:**
+- `1cb19679` `master-debug-renew --data <dir> --org <slug>` (decisions 1-2): `DelegationRenewer.renew(org, actor)` is the one
+  issue path (`renewDue()` calls it); `MasterCommands.debugRenew` prints the outcome; `ServerBuildFlags` reads the
+  `flash-server-build.properties` resource that `-PflashServerDebugCommands=true` writes (`true`/`false`; any other value
+  fails the build naming the property).
+- `46b7a59f` the load harness (decision 3): `MasterE2e` is the master + organisation-admin harness the two-organisation e2e
+  test had inline; `MasterLoadTest` uses it; `-PincludeLoad` (with `-PloadTenants`, `-PloadDevices`, `-PloadXmx`, a 30-minute
+  timeout). EXP-150 holds the PC numbers.
+- `c645359f` (+ two fixes in this record) `backup.sh` and `restore-drill.sh` (decision 4) and the "Backups" section of
+  `docs/deploy/MASTER-SERVER-DEPLOYMENT.md`.
+
+**Tests:** `DelegationRenewerTest` +2 (renews now whatever the end date, one organisation only, audit actor; unknown, deleted
+and provisioning refused, nothing issued), `MasterCliTest` +2 (refused without the flag before the database opens, `--org`
+and `--data` required, no key exit 1; the packaged flag is `false`; an unknown organisation exits 1 with the sentence). Both
+mutation-checked (the flag gate and the status gate, each caught by one test; sources restored). The build property by hand:
+`true`, unset (`false`) and `yes` (build fails). `MasterTwoOrganisationsE2eTest` after the harness extraction: 2/2.
+
+**Deviations from the explain-back:**
+- No JUnit `load` tag: the server's tests are JUnit 4 (kotlin.test). The exclusion is `filter.excludeTestsMatching("*LoadTest")`
+  unless `-PincludeLoad`, which gives the same switch.
+- Decision 2 said a deleted organisation is refused because of its status; `orgBySlug` does not return a deleted organisation
+  (its slug is free again), so it is refused as unknown. The test says so.
+- The harness sends `X-Forwarded-For` through a trusted loopback proxy: from one address the hub-info route answers 429 after a
+  burst of 30 (`HubRateLimits.auth`), which is the limit working, not load.
+- Devices connect 16 at a time. 200 at once deadlocked the test JVM (all 64 IO threads blocked in Ktor's client
+  `generateNonceBlocking`, whose producer needs an IO thread). Found by a thread dump after the first run hung for over an
+  hour; a harness limit, not the master's (devices are separate processes).
+- EXP-150, not EXP-148: EXP-148 and EXP-149 are already named by `ENCODE-ONCE-PLAN.md` (`SHENC-01`/`06`).
+- `backup.sh` leaves `master.kek` out and records its SHA-256 instead (the explain-back said "named, never copied"); the drill
+  mounts the live key read-only and also checks that the master refuses to start without it (MTEN-13's second half).
+
+**Test server (2026-12-10):** deployed with a backup first (`docs/deploy/MASTER-SERVER-DEPLOYMENT.md` "M8"). The first
+backup and the first drill each found one script defect (archive mode 644; drill `pgdata` not enterable by PostgreSQL), both
+fixed and rerun: **drill PASSED**. The renewal ran live: serial 2, reloaded by the running hub in 36 s. Smoke 0 failures.
+
+**Owed (device session with the owner):** MTEN-10, MTEN-11 (a device stays connected through a renewal), MTEN-12, MTEN-06,
+OJR-09..18, CONS, MAIL, LOGO, MDIR, PGSQL-02/03 on a copy; MTEN-14 on the owner's server; MTEN-13 on a fresh machine.
+M9 stays blocked on OD-3 and on the owner's M8 sign-off.
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

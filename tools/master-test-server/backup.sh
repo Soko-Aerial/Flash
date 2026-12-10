@@ -41,7 +41,9 @@ docker exec "$PG" psql -U postgres -d flash_master -At -F ' ' \
 
 # The data directory belongs to the master's account (root in the container), so it is read with sudo.
 sudo tar -C data --exclude=./master.kek -czf "$OUT/data.tar.gz" .
+# sudo does not keep this script's umask: make the archive owner-only like the rest.
 sudo chown "$(id -u):$(id -g)" "$OUT/data.tar.gz"
+chmod 600 "$OUT/data.tar.gz"
 {
   echo "location: $(pwd)/data/master.kek (never in a backup; keep one copy apart, offline)"
   echo "sha256: $(sudo sha256sum data/master.kek | cut -d' ' -f1)"

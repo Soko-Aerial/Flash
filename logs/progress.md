@@ -1,5 +1,38 @@
 # Progress Log
 
+## 2026-12-10 — Phase M8 (host and test-server half): debug renewal, load harness, backups and drill
+
+### Worked on
+MASTER-MULTITENANT-PLAN §12 (M8) on `feature/master-server`, after M7 `10010a03`, following the M8 explain-back.
+
+### Changed
+- `1cb19679` `master-debug-renew --org <slug>`, only in a server built with `-PflashServerDebugCommands=true`
+  (`flash-server-build.properties`); `DelegationRenewer.renew` is the single issue path.
+- `46b7a59f` `MasterE2e` (shared real-master harness) and `MasterLoadTest`, excluded unless `-PincludeLoad`.
+- `c645359f` `tools/master-test-server/backup.sh` and `restore-drill.sh`; "Backups" in `docs/deploy/MASTER-SERVER-DEPLOYMENT.md`.
+- Two script fixes from the first live run (archive mode, drill `pgdata` mode), and the records below.
+
+### Verification
+- `DelegationRenewerTest` 9/0 + `MasterCommandsTest`, `MasterCliTest` 8/0 (with `MainCommandsTest`); the flag gate and the
+  status gate each mutation-caught. The build property by hand: `true`, unset, `yes` (fails).
+- `MasterTwoOrganisationsE2eTest` 2/0 after the harness extraction; without `-PincludeLoad` the load test is not run.
+- Load, PC (EXP-150): 50 organisations in 285 s, 49 MiB heap used, 5.4 threads each, 67 PostgreSQL connections; hub info p95
+  24.7 ms at 20 req/s; 200 devices connected in 63 s.
+- `myserver`: backup, restore drill PASSED (with "refuses without the key"), upgrade healthy in 9 s, smoke 0 failures twice,
+  live renewal to serial 2 reloaded by the running hub in 36 s. Other stacks untouched.
+
+### Problems
+- The first 50-organisation run hung for over an hour: 200 concurrent Ktor WebSocket connects blocked all 64 IO threads in
+  `generateNonceBlocking`. Found by a thread dump; the harness now connects 16 at a time and has a 30-minute timeout.
+- From one address the hub-info route answers 429 after 30 requests (the limit working); the harness uses many addresses.
+
+### Remaining
+The device session with the owner (MTEN-06/10/11/12, OJR-09..18, CONS, MAIL, LOGO, MDIR, PGSQL-02/03); MTEN-14 on the owner's
+server; MTEN-13 on a fresh machine. M9 blocked on OD-3 and the owner's M8 sign-off.
+
+### Next AI
+Do not start M9. Prepare nothing else on the server unless the owner asks; the next step is the device session.
+
 ## 2026-12-10 — Phase M7: the app finds an organisation and asks to join, host-verified
 
 ### Worked on

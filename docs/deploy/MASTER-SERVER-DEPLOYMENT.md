@@ -216,6 +216,26 @@ copy of `master.kek` in place, then:
 
 The organisations' own database passwords are sealed in `flash_master` with the master key, so they come back with it.
 
+## Test deployment record (M8, 2026-12-10)
+
+- Build `c645359f`, made with `-PflashServerDebugCommands=true` (the jar's `flash-server-build.properties` says
+  `debugCommands=true`); tarball SHA-256 `a3dfee60…a70b`, the same on both ends. No schema changes.
+- Before: `deployments/preflight-m8-20261210T055156Z.txt`. The first `./backup.sh` made `backups/20261210T055233Z/`
+  (3 dumps with 10, 43 and 43 tables of data, `data.tar.gz` of 20 entries without `master.kek`, checksums verified). It found
+  that `sudo tar` ignored the umask (the archive was 644): fixed in `backup.sh`, and that archive set to 600.
+- Restore drill on that backup, against the build it was made with: the first try stopped because the drill's `pgdata` was
+  700 and PostgreSQL (uid 70) could not enter it; fixed (755, as the live one) and removed. The second: checksums and key
+  match, 2 organisations as in `orgs.txt`, the master **refused to start without `master.kek`** (`/data/master.kek is
+  missing`, exit 1), then started and both `alpha-test` and `beta-test` answered. Drill removed; no drill container or
+  directory left. The drill ran on `myserver`, not on a fresh machine (the only one available).
+- Upgrade as below, `master` only; healthy in about 9 s, both organisations `running`. `smoke.py operator alpha-test beta-test`:
+  0 failures, before and after the renewal.
+- `docker compose run --rm --no-deps -T master master-debug-renew --data /data --org alpha-test`: `Renewed 'alpha-test':
+  serial 2, valid to 2027-03-10T05:56:07Z`, exit 0; audit row `debug-cli org.delegation.renew org:1`. The running hub logged
+  `Hub delegation #2 REPLACED` and `Delegation reloaded (serial 2 …)` 36 s later, without a restart.
+- After: `deployments/postflight-m8-20261210T055156Z.txt`; every other stack unchanged, test hub `/health` `ok`.
+- Rollback: `rm -rf app && mv app.prev app` (the M6 build), recreate `master`. No schema changed, so no dump is needed.
+
 ## Upgrading the master
 
 ```text

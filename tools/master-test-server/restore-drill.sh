@@ -34,6 +34,9 @@ echo "ok"
 [ ! -e "$DRILL" ] || fail "$DRILL already exists: remove the earlier drill first (see the end of this script)"
 umask 077
 mkdir -p "$DRILL/data" "$DRILL/pgdata" "$DRILL/secrets"
+# PostgreSQL runs as uid 70 and must get into its volume (the live pgdata is 775 for the same reason); what it writes
+# inside is its own and 700.
+chmod 755 "$DRILL/pgdata"
 head -c 32 /dev/urandom | base64 | tr -d '\n=/+' > "$DRILL/secrets/postgres.password"
 sudo chown 70:70 "$DRILL/secrets/postgres.password"
 sudo tar -C "$DRILL/data" -xzf "$BACKUP/data.tar.gz"
