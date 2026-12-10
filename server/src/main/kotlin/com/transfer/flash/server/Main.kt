@@ -54,6 +54,7 @@ internal fun runMainCommand(args: Array<String>): Int {
             "migrate-from-sqlite" -> migrateFromSqlite(rest)
             "master-init" -> masterInit(rest)
             "master-admin-add" -> masterAdminAdd(rest)
+            "master-debug-renew" -> masterDebugRenew(rest)
             "serve-master" -> serveMaster(rest)
             "help", "--help", "-h" -> usage(0)
             else -> usage(2)
@@ -85,6 +86,8 @@ private fun usage(code: Int): Int {
           master-init --data DIR         create a master: its key and the organisation list signing key
           master-admin-add --data DIR --username NAME [--reset-totp]
                                          add a master console administrator (password + authenticator)
+          master-debug-renew --data DIR --org SLUG
+                                         renew one organisation's delegation now (debug builds of the server only)
           serve-master                   run the master: every organisation's hub behind one front door
     """.trimIndent()
     (if (code == 0) System.out else System.err).println(text)

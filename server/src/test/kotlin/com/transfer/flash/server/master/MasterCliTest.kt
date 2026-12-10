@@ -1,6 +1,8 @@
 package com.transfer.flash.server.master
 
+import com.transfer.flash.server.ServerBuildFlags
 import com.transfer.flash.server.masterAdminAdd
+import com.transfer.flash.server.masterDebugRenew
 import com.transfer.flash.server.masterInit
 import com.transfer.flash.server.openMasterDatabase
 import com.transfer.flash.server.HubStartupException
@@ -75,5 +77,26 @@ class MasterCliTest {
         assertEquals(false, opened, "the key is checked before the database is touched")
         assertTrue(assertFailsWith<HubStartupException> { openMasterDatabase(emptyMap()) }.message!!.contains("FLASH_DB_URL"))
         assertTrue(assertFailsWith<HubStartupException> { openMasterDatabase(mapOf("FLASH_DB_URL" to url)) }.message!!.contains("FLASH_DB_USER"))
+    }
+
+    @Test
+    fun theDebugRenewCommandRunsOnlyInADebugBuildAndNeedsADirectoryAndASlug() {
+        assertEquals(false, ServerBuildFlags.debugCommands, "a build without -PflashServerDebugCommands is not a debug build")
+        var opened = false
+        val watch: (Map<String, String>) -> ServerDatabase = { opened = true; error("must not open the database") }
+        val out = PrintStream(ByteArrayOutputStream())
+        assertEquals(2, masterDebugRenew(arrayOf("--data", dir.toString(), "--org", "acme"), env, out, debugBuild = false, database = watch))
+        assertEquals(2, masterDebugRenew(arrayOf("--org", "acme"), emptyMap(), out, debugBuild = true, database = watch))
+        assertEquals(2, masterDebugRenew(arrayOf("--data", dir.toString()), emptyMap(), out, debugBuild = true, database = watch))
+        assertEquals(1, masterDebugRenew(arrayOf("--data", dir.toString(), "--org", "acme"), env, out, debugBuild = true, database = watch), "no master key")
+        assertEquals(false, opened, "refused before the database is touched")
+    }
+
+    @Test
+    fun theDebugRenewCommandAnswersOneForAnOrganisationTheMasterDoesNotHave() {
+        masterInit(arrayOf("--data=$dir"), emptyMap(), PrintStream(ByteArrayOutputStream()))
+        val out = ByteArrayOutputStream()
+        assertEquals(1, masterDebugRenew(arrayOf("--data", dir.toString(), "--org", "nobody"), env, PrintStream(out, true), debugBuild = true))
+        assertTrue(out.toString().contains("There is no organisation 'nobody'."), out.toString())
     }
 }

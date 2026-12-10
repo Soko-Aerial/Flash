@@ -28,12 +28,7 @@ class DelegationRenewer(
             val validTo = store.secrets(org.orgId)?.delegationValidToMs ?: continue
             if (validTo - now >= OrgDelegations.RENEW_BEFORE_DAYS * OrgDelegations.DAY_MS) continue
             try {
-                val cert = delegations.issue(
-                    org, delegations.hubPublicKey(org), org.maxDevices,
-                    validToMs = now + OrgDelegations.VALID_DAYS * OrgDelegations.DAY_MS,
-                    actor = ACTOR, action = "org.delegation.renew",
-                )
-                log.info("master.delegation.renew org={} serial={} result=done", org.orgId, cert.serial)
+                renew(org, ACTOR)
                 renewed += org.orgId
             } catch (e: Exception) {
                 val reason = (e.message ?: e.javaClass.simpleName).take(200)
@@ -42,6 +37,21 @@ class DelegationRenewer(
             }
         }
         return renewed
+    }
+
+    /**
+     * Renews [org]'s delegation now, whatever its end date: serial + 1, valid [OrgDelegations.VALID_DAYS] days, the same
+     * device limit, audited as `org.delegation.renew` by [actor]. The daily run uses it for each organisation that is due;
+     * `master-debug-renew` uses it for one. Throws when the organisation has no root key or its hub key cannot be read.
+     */
+    fun renew(org: OrgRecord, actor: String): com.transfer.flash.core.hubprotocol.certs.DelegationCert {
+        val cert = delegations.issue(
+            org, delegations.hubPublicKey(org), org.maxDevices,
+            validToMs = clock() + OrgDelegations.VALID_DAYS * OrgDelegations.DAY_MS,
+            actor = actor, action = "org.delegation.renew",
+        )
+        log.info("master.delegation.renew org={} serial={} result=done", org.orgId, cert.serial)
+        return cert
     }
 
     companion object {

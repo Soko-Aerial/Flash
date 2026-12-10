@@ -61,6 +61,39 @@ class DelegationRenewerTest {
     }
 
     @Test
+    fun theDebugCommandRenewsOneOrganisationNowWhateverItsEndDate() {
+        val org = org("acme")
+        val other = org("beta")
+        now += 3 * day // 87 days left: the daily run would not renew it
+        val out = java.io.ByteArrayOutputStream()
+        assertTrue(MasterCommands.debugRenew(store, renewer, "acme", java.io.PrintStream(out, true)))
+        val renewed = delegations.current(org)!!
+        assertEquals(2, renewed.serial)
+        assertEquals(now + 90 * day, renewed.validTo)
+        assertEquals(50, renewed.maxDevices)
+        assertEquals(1, delegations.current(other)!!.serial, "only the named organisation")
+        val entry = audit.page(1, 0).single()
+        assertEquals("org.delegation.renew", entry.action)
+        assertEquals(MasterCommands.DEBUG_ACTOR, entry.actor)
+        assertTrue(out.toString().contains("serial 2"), out.toString())
+    }
+
+    @Test
+    fun theDebugCommandRefusesAnUnknownSlugAndAnOrganisationWithNoLiveDelegation() {
+        // A deleted organisation frees its slug, so it reads as unknown.
+        val deleted = org("acme")
+        db.immediate { store.setStatus(it, deleted.orgId, OrgStatus.DELETED, "gone") }
+        runtimes.failStart = "no"
+        assertIs<ProvisionOutcome.Stopped>(runBlocking { provisioner.create(NewOrg("Gamma", "gamma", 5, "admin@gamma.example"), "ops") })
+        for ((slug, why) in listOf("nobody" to "There is no organisation", "acme" to "There is no organisation 'acme'", "gamma" to "is provisioning")) {
+            val out = java.io.ByteArrayOutputStream()
+            assertEquals(false, MasterCommands.debugRenew(store, renewer, slug, java.io.PrintStream(out, true)), slug)
+            assertTrue(out.toString().contains(why), out.toString())
+        }
+        assertEquals(1, delegations.current(deleted)!!.serial, "nothing issued")
+    }
+
+    @Test
     fun suspendedOrganisationsAreRenewedAndOnesBeingSetUpAreNot() {
         val active = org("acme")
         val suspended = org("beta")

@@ -1703,7 +1703,7 @@ The test server is the existing one, `myserver`, where the test Hub runs. Read `
 
 When the owner picks the domain and server:
 - the real `FLASH_MASTER_PUBLIC_URL`;
-- the release app build with `flashMasterUrl`, `flashMasterHost` and `flashMasterListingSpki`;
+- the release app build with `flashMasterUrl` and `flashMasterListingSpki` (no host property: the invite link host comes from §6.2), and a server build **without** `-PflashServerDebugCommands`;
 - `assetlinks.json` with the release signing fingerprint (read from the keystore by the owner, **never** committed or printed in logs);
 - TLS via Caddy or the tunnel (the owner chooses);
 - a firewall for 8444 (loopback only);
@@ -2707,6 +2707,49 @@ pre-existing skips; `:server:identity` 69/0, `:server:admin` 220/0, `:server` 32
 and three collectors plus a ticking clock in the desktop root), fixed before commit.
 
 **Owed:** OJR-09..18 on the owner's devices against the test master (M8).
+
+### M8 explain-back (2026-12-10, branch `feature/master-server`, after M7 `10010a03`)
+
+**Goal.** Make the test master ready for the owner's device session and leave nothing that needs only a host undone: the
+renewal command §12.3 names, the load harness of §12.4 and its first numbers, and the backup runbook and drill of §12.5. The
+device session itself (§12.3's test list) needs the owner, the V760, the Infinix and the Windows desktop.
+
+**Scope decisions, written before any code:**
+1. **"Debug builds of the server only."** The server has no build types; one `installDist` is deployed everywhere. A Gradle
+   property `-PflashServerDebugCommands=true` writes `flash-server-build.properties` (`debugCommands=true`) into the runtime's
+   resources; without it the file says `false`. `master-debug-renew` reads it first and refuses with exit 2 and
+   `master-debug-renew exists only in a debug build of the server` otherwise. The test server is built with the property; M9
+   must not be (written into §13).
+2. **`master-debug-renew --org <slug>`** renews that organisation's delegation now, as the daily renewer would if its
+   delegation were within 30 days of its end: serial + 1, valid 90 days from now, same device limit, audited
+   `org.delegation.renew` by actor `debug-cli`. The renewer gains `renew(org)`; `renewDue()` calls the same function, so there
+   is one issue path. The running tenant hub picks the new file up by its modification time (`HubServices`), so devices see
+   the new serial without a restart. Refused for an unknown slug (exit 1) and for an organisation that is neither active nor
+   suspended (exit 1), with the reason printed.
+3. **Load harness** `server/src/test/.../MasterLoadTest.kt`, JUnit tag `load`, excluded from `test` unless `-PincludeLoad`.
+   It starts a real `MasterServer` on the test Postgres (the M3 exit test's setup), creates N organisations (system property
+   `flash.load.tenants`, default 50), and reports one line per measure:
+   - heap used and committed, non-heap committed and the process's resident size where the OS exposes it (Linux
+     `/proc/self/status`; on Windows the JVM numbers only, said so in the result);
+   - threads before and after (ThreadMXBean), and per organisation;
+   - PostgreSQL connections (`pg_stat_activity`);
+   - p50/p95/max of `GET /o/<slug>/api/v1/hub` across organisations at 20 requests/s for 30 s;
+   - relay connect of 200 simulated devices (`E2eDevice`, enrolled with invites), time to all connected.
+
+   It asserts only that every request and every connect succeeded: the numbers are measurements, recorded as an EXP entry,
+   not pass marks. A PC run is labelled as such; the owner's server is the run that decides (§12.4).
+4. **Backups** in `docs/deploy/MASTER-SERVER-DEPLOYMENT.md`: a `backup.sh` in `tools/master-test-server/` that writes
+   `pg_dumpall --globals-only`, `pg_dump -Fc` of `flash_master` and every `flash_org_*`, and a tar of the data directory into
+   `~/flash-master/backups/<UTC>/`, with a checksum list; `restore-drill.sh` restores one backup into a **separate** compose
+   project (`flash-master-drill`, its own volume and port, no tunnel) and checks that the master starts and lists the same
+   organisations. The drill runs once on `myserver` (the only machine available; the plan's "fresh machine" is recorded as not
+   met) and is removed afterwards. Secrets stay on the server; the KEK's location is named, never copied.
+5. **§13 correction.** §13 names a `flashMasterHost` property, which §6.2 decided not to add (M7 built none). §13 is corrected.
+
+**Tests:** `MasterDebugRenewTest` (refused without the flag; renews with it; serial and validity; audit row; unknown slug;
+setting-up organisation), the build property's two outputs by hand, and the harness run once.
+
+**Out of scope:** the device session, real email (OD-6), production (M9, OD-3).
 
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.

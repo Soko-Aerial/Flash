@@ -29,6 +29,9 @@ object MasterCommands {
     const val LISTING_PRIV: String = "master-listing.pk8"
     const val LISTING_PUB: String = "master-listing.pub"
 
+    /** The audit actor of `master-debug-renew`. */
+    const val DEBUG_ACTOR: String = "debug-cli"
+
     /**
      * `server master-init --data <dir>`: creates the directory owner-only, the master key and the listing key pair, and prints the
      * listing key for the app build (§11.1). Refuses when any of the files exists, so it can never replace a live key.
@@ -87,6 +90,34 @@ object MasterCommands {
             password.fill(' ')
             again.fill(' ')
         }
+    }
+
+    /**
+     * `server master-debug-renew --org <slug>` (MASTER-MULTITENANT-PLAN §12.3, M8 decision 2): renews [slug]'s delegation now,
+     * as the daily renewer does when one is due, so a test can see devices take a new serial without waiting 60 days. The
+     * runtime refuses it unless the server was built as a debug build. True when renewed; otherwise the reason is printed.
+     */
+    fun debugRenew(store: MasterStore, renewer: DelegationRenewer, slug: String, out: PrintStream): Boolean {
+        val org = store.orgBySlug(slug)
+        if (org == null) {
+            out.println("There is no organisation '$slug'.")
+            return false
+        }
+        if (org.status != OrgStatus.ACTIVE && org.status != OrgStatus.SUSPENDED) {
+            out.println("'$slug' is ${org.status.db}: only an active or suspended organisation has a delegation to renew.")
+            return false
+        }
+        val cert = try {
+            renewer.renew(org, DEBUG_ACTOR)
+        } catch (e: IllegalStateException) {
+            out.println("'$slug' could not be renewed: ${e.message}")
+            return false
+        } catch (e: java.io.IOException) {
+            out.println("'$slug' could not be renewed: ${e.message ?: e.javaClass.simpleName}")
+            return false
+        }
+        out.println("Renewed '$slug': serial ${cert.serial}, valid to ${java.time.Instant.ofEpochMilli(cert.validTo)}.")
+        return true
     }
 
     /** `server master-admin-add --reset-totp --username <u>`: the password proves it is the owner; then a new authenticator. */

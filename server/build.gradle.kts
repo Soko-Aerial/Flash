@@ -47,6 +47,19 @@ tasks.withType<Test>().configureEach {
     jvmArgs("-Xmx1024m", "-XX:+UseG1GC")
 }
 
+// M8 (MASTER-MULTITENANT-PLAN §15 "M8 explain-back" decision 1): `-PflashServerDebugCommands=true` builds a server whose
+// debug commands (`master-debug-renew`) run; every other build refuses them. Only the test server is built with it (§13).
+tasks.processResources {
+    val raw = providers.gradleProperty("flashServerDebugCommands").orNull?.trim().orEmpty()
+    val debugCommands = when (raw) {
+        "", "false" -> false
+        "true" -> true
+        else -> throw GradleException("flashServerDebugCommands must be true or false, was '$raw'")
+    }
+    inputs.property("debugCommands", debugCommands)
+    filesMatching("flash-server-build.properties") { expand("debugCommands" to debugCommands.toString()) }
+}
+
 // `:server:test` stays the one command for the whole hub suite: it runs every module's tests too.
 tasks.named("test") {
     dependsOn(subprojects.map { "${it.path}:test" })

@@ -8,6 +8,8 @@ import com.transfer.flash.server.master.MasterServer
 import com.transfer.flash.server.master.TenantDatabases
 import com.transfer.flash.server.tenant.HubTenantRuntimeFactory
 import com.transfer.flash.server.master.MasterAuth
+import com.transfer.flash.server.master.DelegationRenewer
+import com.transfer.flash.server.master.OrgDelegations
 import com.transfer.flash.server.master.MasterCommands
 import com.transfer.flash.server.master.ListingKey
 import com.transfer.flash.server.master.MasterKek
@@ -95,6 +97,55 @@ internal fun masterAdminAdd(
                 MasterCommands.addAdmin(auth, audit, username, prompt)
             }
             if (done) 0 else 1
+        }
+    } catch (e: MasterSetupException) {
+        System.err.println("FLASH MASTER: ${e.message}")
+        1
+    }
+}
+
+/**
+ * Whether this server was built with `-PflashServerDebugCommands=true` (MASTER-MULTITENANT-PLAN M8 decision 1), read from the
+ * `flash-server-build.properties` resource the build writes. A build without the property, or a missing resource, is not.
+ */
+internal object ServerBuildFlags {
+    val debugCommands: Boolean by lazy {
+        val props = java.util.Properties()
+        ServerBuildFlags::class.java.getResourceAsStream("/flash-server-build.properties")?.use(props::load)
+        props.getProperty("debugCommands") == "true"
+    }
+}
+
+/**
+ * `server master-debug-renew --org <slug>` (§12.3): renews one organisation's delegation now, in a debug build of the server
+ * only. Exit 0 renewed, 1 refused, 2 usage or not a debug build. The running master's tenant hub reloads the file itself.
+ */
+internal fun masterDebugRenew(
+    args: Array<String>,
+    env: Map<String, String> = System.getenv(),
+    out: PrintStream = System.out,
+    debugBuild: Boolean = ServerBuildFlags.debugCommands,
+    database: (Map<String, String>) -> ServerDatabase = { openMasterDatabase(it) },
+): Int {
+    if (!debugBuild) {
+        System.err.println("master-debug-renew exists only in a debug build of the server (built with -PflashServerDebugCommands=true)")
+        return 2
+    }
+    val dir = masterDataDir(args, env) ?: run {
+        System.err.println("master-debug-renew needs --data <dir> (or $MASTER_DATA_DIR_ENV)")
+        return 2
+    }
+    val slug = args.option("org") ?: run {
+        System.err.println("master-debug-renew needs --org <slug>")
+        return 2
+    }
+    return try {
+        val kek = MasterKek.load(dir)
+        database(env).use { db ->
+            val store = MasterStore(db)
+            val audit = MasterAudit(db)
+            val renewer = DelegationRenewer(store, audit, OrgDelegations(store, audit, kek))
+            if (MasterCommands.debugRenew(store, renewer, slug, out)) 0 else 1
         }
     } catch (e: MasterSetupException) {
         System.err.println("FLASH MASTER: ${e.message}")
