@@ -10,7 +10,8 @@
 > - `alpha-test`'s delegation is serial 2 after the live renewal (MTEN-11 server side).
 > - Server-only checks on the test server: `checks.py` (LOGO-02/03, MTEN-08 PASS; MTEN-12 server half) and `join_checks.py`
 >   (OJR-02/05/07 PASS; OJR-03/04/08 server halves). Both put back what they change.
-> - Next: the device session with the owner (plan "M8 report", "Owed"). M9 blocked on OD-3 and the M8 sign-off.
+> - Owner, 2026-12-10: device session later, mail stays off (OD-6), M9 not yet (OD-3). Stop here until the owner names a
+>   device session or answers OD-3/OD-6; do not start M9 or touch the phones unasked.
 >
 > **2026-12-10 — M7 complete in code on `feature/master-server`: the app finds an organisation in the master's signed list and asks to join (Android + desktop, UI-080).**
 > - Client `core/enterprise/.../orgs/`, UI `ui/chat/.../orgs/`, hosts in `MainActivity` (`FlashShell`),

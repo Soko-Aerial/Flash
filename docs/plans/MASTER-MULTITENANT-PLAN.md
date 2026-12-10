@@ -2794,5 +2794,8 @@ fixed and rerun: **drill PASSED**. The renewal ran live: serial 2, reloaded by t
 OJR-09..18, CONS, MAIL, LOGO, MDIR, PGSQL-02/03 on a copy; MTEN-14 on the owner's server; MTEN-13 on a fresh machine.
 M9 stays blocked on OD-3 and on the owner's M8 sign-off.
 
+Owner answers 2026-12-10, after the host and test-server half of M8: the device session **later**; mail **stays off** (OD-6 open,
+MAIL-01..08 owed); M9 **not yet** (OD-3 open, no M8 sign-off). Nothing is deployed outside the test server.
+
 ### Plan review 2026-12-07 (independent reviewer; fixed in this plan)
 Blockers fixed: all write transactions take the advisory lock (§5.3); tenant ports are fixed loopback pairs, not port 0 (§7.6). Majors fixed: `MasterHooks`/`TenantAdminPort` contract and the cross-database rules (§7.8); path-scoped cookies, hash-router links, relative assets (§6.1a); invite links stay at the master root (§6.2); public join routes and `X-Flash-Poll-Token` (§9.2); M2b-0 contract extraction and the measured import graph (§6b); pool sizes, `max_connections`, PG16 `GRANT … WITH SET` (§7.2, §7.5); SIMPLE admin identity, routes and the per-route step-up table (§10.1a); delegation test by canonical bytes, `max_devices` reissue, first delegation (§7.5); `createInvite(conn, …)` (§9.3); listing gates only POST (§9.2); forwarded proto and management paths (§7.6); nullable canonical encoding, spki hash, mail UUID, `SecretBox` reuse (§7.3, §7.4, §8.1, §9.1); JDK HTTP client (§7.6). Minors fixed: SQL mapping additions, file list and counts, component names, driver name, CLI, rate-limit buckets, routes file regeneration, Node test path, master console strings, session revocation on email change.
