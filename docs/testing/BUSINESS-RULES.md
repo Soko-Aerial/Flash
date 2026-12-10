@@ -2142,3 +2142,278 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
 
+---
+
+## SWM — Group swarm file transfer
+
+### SWM-R-001 — Every received piece is hashed against the manifest before it is used; a corrupt server is struck and banned after 3 strikes and nothing corrupt is written
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-070..075; plan SW-6
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/driver/SwarmDriver.kt:471`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/StrikeBook.kt:32`
+- **Preconditions:** a download in progress
+- **Input:** pieces with flipped bytes from one peer
+- **Expected output / state change:** each bad piece rejected; the peer banned after 3; zero corrupt writes; pieces fetched elsewhere
+- **Prohibited:** writing an unverified piece; trusting a peer's bitfield over the hash
+- **Failure conditions:** strike and refetch
+- **Boundaries:** exactly 3 strikes
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/sim/SwarmScenariosBasicTest.kt#SIM-06 - corrupt server flips bytes banned after 3 strikes zero corrupt writes`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/StrikeBookTest.kt#strikes accumulate and trigger ban at threshold`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/StrikeBookTest.kt#strikes are isolated by peer and by root`
+- **Category:** unit, security, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-002 — A whole-file check runs at finalize: a failure refetches the bad pieces once and then fails as DAMAGED; an empty bad-piece list fails instead of deadlocking; a storage failure is reported as storage, not damage
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-071; ERROR-1052
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/TransferScheduler.kt:289`
+- **Preconditions:** a complete download
+- **Input:** finalize failing once, twice, with no bad pieces, or with a storage error
+- **Expected output / state change:** retry once then DAMAGED; FAILED (not stuck ACTIVE); a storage reason
+- **Prohibited:** a damaged file shown as complete; an endless ACTIVE row
+- **Failure conditions:** FAILED with a reason
+- **Boundaries:** the second failure
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4h - finalize failure retries bad pieces once and then fails DAMAGED`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4i2 - finalize failure with empty badPieces marks FAILED instead of deadlocking in ACTIVE`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4i3 - a finalize the storage layer could not run fails the row as a storage problem, not as damage`
+- **Category:** state-machine, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-003 — A full send queue drops piece frames but never a control frame, and frames leave in the order offered
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-320..324 (O08)
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/driver/SwarmSendQueue.kt:63`
+- **Preconditions:** a congested peer
+- **Input:** a burst of piece and control frames
+- **Expected output / state change:** pieces dropped and counted; controls kept and in order
+- **Prohibited:** losing a cancel, have or summary
+- **Failure conditions:** pieces dropped
+- **Boundaries:** exactly full
+- **Tests:** `core/swarm/src/jvmTest/kotlin/com/transfer/flash/core/swarm/driver/SwarmSendQueueTest.kt#a full queue drops piece frames but never a control frame`, `core/swarm/src/jvmTest/kotlin/com/transfer/flash/core/swarm/driver/SwarmSendQueueTest.kt#frames leave in the order they were offered`
+- **Category:** unit, concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-004 — Only a validly signed origin cancel cancels content everywhere; a forged cancel is ignored and strikes the sender (ban after 3)
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-073 (tombstones)
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/StrikeBook.kt:32`
+- **Preconditions:** content shared in a group
+- **Input:** a forged cancel; a valid origin cancel
+- **Expected output / state change:** forged ignored + strike; valid cancels with the tombstone reason
+- **Prohibited:** a member cancelling someone else's file
+- **Failure conditions:** strike
+- **Boundaries:** 3 forged cancels
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmCancelLifecycleTest.kt#forged cancel signature records strikes and bans peer after 3 strikes`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmCancelLifecycleTest.kt#a verified cancel publishes the Cancelled row with the tombstone reason (B-19)`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4j - forged cancel is ignored and strikes peer`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-005 — A receiver's local cancel is local only (no wire frames); the origin's cancel signs a tombstone and broadcasts it; a completed receiver keeps its file and stops serving
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-073
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ContentLifecycleHandler.kt:250`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ContentLifecycleHandler.kt:277`
+- **Preconditions:** content in progress or complete
+- **Input:** local cancel by receiver; origin cancel
+- **Expected output / state change:** receiver: no frames; origin: signed tombstone + CANCEL; a completed receiver keeps the file and rejects later requests
+- **Prohibited:** a receiver cancelling the file for everyone
+- **Failure conditions:** none
+- **Boundaries:** USER and DELETED reasons
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4j - receiver local cancel is local only without wire frames`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4j - origin local cancel signs tombstone and broadcasts CANCEL`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmCancelLifecycleTest.kt#completed receiver keeps file on cancel and rejects subsequent piece requests`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmCancelLifecycleTest.kt#origin cancel with USER and DELETED reasons emit corresponding SignTombstone`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-006 — A Summary carries at most 64 tombstones (the codec limit); expired tombstones are dropped on tick; cancelled content stays cancelled
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ERROR-963
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/codec/SwarmFrameCodec.kt:33`
+- **Preconditions:** a group with many cancelled files
+- **Input:** a summary after 65+ cancels; ticks past retention
+- **Expected output / state change:** ≤ 64 tombstones per summary; old ones dropped; cancelled stays cancelled
+- **Prohibited:** a group unable to send any summary
+- **Failure conditions:** none
+- **Boundaries:** 64 and 65
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmTombstoneRetentionTest.kt#a summary never carries more tombstones than the codec accepts`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmTombstoneRetentionTest.kt#a tick drops tombstones past their retention`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmTombstoneRetentionTest.kt#a cancelled content stays cancelled after an unrelated tick`
+- **Category:** unit, regression(ERROR-963)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-007 — Serving is guarded: a non-member gets NOT_MEMBER, unknown content UNKNOWN, tombstoned content CANCELLED, disabled serving or an exhausted byte budget BUSY
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-072; GM-5
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:85`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:105`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:115`
+- **Preconditions:** a serving member
+- **Input:** requests from non-members, for unknown or cancelled content, with serving off, beyond the budget
+- **Expected output / state change:** the matching reject reason; pieces beyond the budget answered BUSY, not dropped
+- **Prohibited:** serving a file to a non-member
+- **Failure conditions:** reject
+- **Boundaries:** a budget smaller than one piece
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#guard - allowed false rejects with NOT_MEMBER`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#guard - unknown content rejects with UNKNOWN`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#guard - tombstoned content rejects with CANCELLED`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#guard - serving disabled rejects with BUSY for 60s`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#rvw22 F5 - pieces that do not fit the remaining byte budget are answered BUSY, not dropped`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#rvw22 F5 - a budget smaller than one piece rejects the whole request BUSY`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-008 — Frames from a non-member apply nothing: a HaveAll is not a delivery and a Summary's tombstone is not applied; a cross-group node never gets another group's root; a node without sw1 never gets FSW1 frames
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-072
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:85`
+- **Preconditions:** a non-member or cross-group peer
+- **Input:** HaveAll, Summary, requests
+- **Expected output / state change:** nothing applied; nothing served
+- **Prohibited:** a non-member steering a group's downloads
+- **Failure conditions:** ignored
+- **Boundaries:** cross-group
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmNonMemberFramesTest.kt#a HaveAll from a non-member is not a delivery`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmNonMemberFramesTest.kt#a Summary from a non-member applies nothing, not even a tombstone it carries`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/sim/SwarmScenariosAdvancedTest.kt#SIM-15 - cross group node never serves G1 root to G2 only member`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/sim/SwarmScenariosAdvancedTest.kt#SIM-14 - node without sw1 never receives FSW1 frames`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-009 — The swarm codec never throws: random bytes, truncations, trailing bytes, duplicate request pieces, invalid UTF-8 and range overflow all decode as Malformed; every frame type round-trips; golden vectors are stable
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** protocol.md "Group swarm wire FSW1 v1"
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/codec/SwarmFrameCodec.kt:36`
+- **Preconditions:** none
+- **Input:** fuzzed and golden inputs
+- **Expected output / state change:** Malformed for bad input; equal frames for good; byte-exact golden frames
+- **Prohibited:** a crash on hostile input; a silent wire change
+- **Failure conditions:** Malformed
+- **Boundaries:** truncation at every byte
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#10000 random byte arrays never throw`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#every truncation of a valid frame gives malformed`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#trailing bytes produce malformed`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#duplicate request pieces produce malformed`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#all 12 frame types round trip through codec`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmGoldenVectorsTest.kt#golden SUMMARY frame vector`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmGoldenVectorsTest.kt#golden 2-piece manifest canonical bytes and root vector`
+- **Category:** property, contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-010 — After a restart a partial download resumes from persisted bits; a tombstoned partial is deleted; a piece arriving after cancel neither writes nor revives the content; restoring twice keeps the first state
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-071
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ContentLifecycleHandler.kt:83`
+- **Preconditions:** persisted swarm state
+- **Input:** restart; late pieces; double restore
+- **Expected output / state change:** resume; delete; no revive; idempotent restore
+- **Prohibited:** a cancelled file coming back; lost progress
+- **Failure conditions:** none
+- **Boundaries:** finalize interrupted before restart
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#receiver partial download resumes from the persisted bits and asks the holder for the rest`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#restored content with a persisted tombstone is cancelled and its partial deleted`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#a piece that lands after cancel does not write or revive the content`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#restoring the same content twice keeps the first state`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#complete receiver whose finalize never finished is finalized again`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-011 — Losing group membership fails an unfinished download but leaves a finished one alone; a not-member reject backs the requester off
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-072
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt:404`
+- **Preconditions:** a member that is removed
+- **Input:** removal mid-download and after completion
+- **Expected output / state change:** unfinished → failed; finished kept; backoff instead of a request every tick
+- **Prohibited:** deleting a completed file on removal; request storms
+- **Failure conditions:** FAILED
+- **Boundaries:** removal exactly at completion
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#losing group membership still fails an unfinished download`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#losing group membership leaves a finished download alone`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#a not-member reject backs the requester off instead of repeating every tick`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4k - removal drops all content and deletes partials`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-012 — An origin whose source file can no longer be read tells requesters GONE and signs a SourceStatus LOST once, sent to every member and remembered across restart; only the origin's status is believed
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-075
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt:219`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt:232`
+- **Preconditions:** an origin whose file was deleted
+- **Input:** requests; a later member connecting; a restart; a status from a non-origin
+- **Expected output / state change:** GONE; one signature; LOST to all; ignored from a non-origin
+- **Prohibited:** members waiting forever for a gone file; a member faking LOST
+- **Failure conditions:** none
+- **Boundaries:** a second failed read
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a requester is told GONE when the source cannot be read`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a signed SourceStatus LOST is requested once and then sent to every connected member`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a member that connects later is told the source is lost`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a restarted origin still knows its source is lost and signs the status again`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a receiver ignores a SourceStatus from a member that is not the origin of that content`
+- **Category:** integration, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-013 — Android's system suspend pauses swarm transfers without writing tombstones; retention expiry fails a transfer as EXPIRED
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-219; plan SW-9
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt:435`
+- **Preconditions:** active swarm transfers
+- **Input:** system suspend; retention elapsed
+- **Expected output / state change:** suspended, no tombstone; FAILED EXPIRED
+- **Prohibited:** a system pause cancelling the file for everyone
+- **Failure conditions:** none
+- **Boundaries:** the retention boundary
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4n - system suspend suspends transfers with no tombstones`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4m - retention expiry marks transfer FAILED with EXPIRED`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-014 — The group swarm is ON by default on both hosts; an explicit opt-out is stored and wins
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:persistence`, `:desktop`
+- **Source of the requirement:** owner decision O-8 (2026-10-19), ADR-070 D7
+- **Enforced at:** `core/persistence/src/androidMain/kotlin/com/transfer/flash/core/persistence/settings/FlashSettingsDataStore.kt:260`
+- **Preconditions:** a fresh install
+- **Input:** read the setting; opt out; read again
+- **Expected output / state change:** true; then false kept
+- **Prohibited:** a default that silently flips
+- **Failure conditions:** none
+- **Boundaries:** an existing opt-out across upgrade
+- **Tests:** `core/persistence/src/androidHostTest/kotlin/com/transfer/flash/core/persistence/settings/FlashSettingsDataStoreTest.kt#groupSwarmEnabled defaults to TRUE and an explicit opt-out is stored`, TEST-BACKLOG:SWM-46
+- **Category:** unit
+- **Status:** WEAK
+- **Note:** Android's default is tested; the desktop default (`DesktopSettings.groupSwarmEnabled`) has no named test in `DesktopSettingsStoreTest` (checked: no swarm test there). Proposed in TESTING-GAPS P2.
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-015 — A request flood from one node is capped by serve slots so other nodes are not starved; an unsolicited or duplicate reject does not drain the request window
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-320..324
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:141`
+- **Preconditions:** several requesting nodes
+- **Input:** one node flooding requests; duplicate rejects
+- **Expected output / state change:** others still served; in-flight bytes unchanged by a stray reject
+- **Prohibited:** one peer starving the group; a stuck window
+- **Failure conditions:** none
+- **Boundaries:** exactly the slot limit
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/sim/SwarmScenariosAdvancedTest.kt#SIM-16 - request flood from one node serve caps hold others unstarved`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4o - unsolicited or duplicate reject does not drain request window in flight bytes`
+- **Category:** concurrency, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
