@@ -1,5 +1,22 @@
 # Progress Log
 
+## 2026-12-10 — Testing infrastructure plan (stream TQ), docs only
+
+### Worked on
+The owner pasted a full testing brief and asked for a multi-stage plan for a different AI to implement.
+
+### Changed
+- Added `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`: baseline facts, framework proposals (Kotest-property, Turbine, Kover, PIT on
+  server modules; not MockK/Testcontainers/Espresso), business-rule format and seed list, Stages 0-11 with gates, constraints,
+  the owner's expectations, decisions T-1..T-7, the stage-report and final-report templates, a verifier checklist and a launch prompt.
+- Branch `feature/test-infrastructure` in worktree `Flash.worktrees/test-infra`, from `feature/master-server` `634ef279`.
+
+### Verification
+None needed for code: nothing was built or run. Baseline numbers in the plan are grep counts and are marked as such.
+
+### Next AI
+Start at the plan's Stage 0 using its §13 launch prompt.
+
 ## 2026-12-10 — Phase M8 (host and test-server half): debug renewal, load harness, backups and drill
 
 ### Worked on
