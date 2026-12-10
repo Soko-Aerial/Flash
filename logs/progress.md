@@ -1,5 +1,95 @@
 # Progress Log
 
+## 2026-12-10 — TQ Stage 0: Set-up and measured baseline — PASS
+
+### Gate
+- [x] All five groups ran to the end, and their numbers come from the XML (python tools/testing/junit_summary.py --since 1796885162 --details: 49 tasks, 1,324 XML files, 11,357 tests, 0 failed, 0 errors, 6 skipped).
+- [x] Every failure and skip is listed with a cause (0 failures, 0 errors; all 6 skips documented in docs/testing/TESTING.md and docs/testing/TESTING-GAPS.md).
+- [x] The documented POSIX-only skips are named (:core:security:jvmTest: FileHubSealingKeyStoreTest.theKeyFileIsOwnerOnlyWhereTheFileSystemHasPosixModes[jvm] and KeyFileVaultTest.master key file is owner-only on a POSIX file system and holds 32 bytes[jvm]).
+
+### Changed
+- 	ools/testing/junit_summary.py: new script summing **/build/test-results/**/TEST-*.xml per Gradle task with --since stale-XML filtering and --details failure/skip reporting.
+- docs/testing/TESTING.md: Stage 0 skeleton with exact group commands, machine specs, Stage 0 XML baseline table, and all 6 baseline skips.
+- docs/testing/TEST-MATRIX.md: Stage 0 headers-only traceability matrix skeleton.
+- docs/testing/TESTING-GAPS.md: Stage 0 skeleton with §2 listing the 6 baseline skips and causes.
+- docs/plans/TESTING-INFRASTRUCTURE-PLAN.md: corrected wildcard Gradle paths (:core:*:jvmTest etc., rejected by Gradle 9.5) to explicit module task lists, noted :ui:hub-competition-claude has only jvm() and 0 tests and :server:test already dependsOn :server:*:test, and replaced §1.3 approximate @Test counts with Stage 0 measured XML counts.
+
+### Tests
+| Task | Tests | Failed | Errors | Skipped | Time | Source |
+|---|---:|---:|---:|---:|---:|---|
+| :app:testDebugUnitTest | 243 | 0 | 0 | 0 | 22.76s | JUnit XML (7e7c9b9c, G4) |
+| :core:calling:jvmTest | 307 | 0 | 0 | 0 | 51.86s | JUnit XML (7e7c9b9c, G1) |
+| :core:calling:testAndroidHostTest | 437 | 0 | 0 | 0 | 2m 13.3s | JUnit XML (7e7c9b9c, G2) |
+| :core:common:jvmTest | 22 | 0 | 0 | 0 | 0.35s | JUnit XML (7e7c9b9c, G1) |
+| :core:common:testAndroidHostTest | 155 | 0 | 0 | 0 | 1.94s | JUnit XML (7e7c9b9c, G2) |
+| :core:discovery:jvmTest | 108 | 0 | 0 | 0 | 4.09s | JUnit XML (7e7c9b9c, G1) |
+| :core:discovery:testAndroidHostTest | 169 | 0 | 0 | 0 | 2.36s | JUnit XML (7e7c9b9c, G2) |
+| :core:engine:jvmTest | 197 | 0 | 0 | 0 | 1m 14.5s | JUnit XML (7e7c9b9c, G1) |
+| :core:engine:testAndroidHostTest | 137 | 0 | 0 | 0 | 14.74s | JUnit XML (7e7c9b9c, G2) |
+| :core:enterprise:jvmTest | 379 | 0 | 0 | 0 | 38.98s | JUnit XML (7e7c9b9c, G1) |
+| :core:enterprise:testAndroidHostTest | 248 | 0 | 0 | 0 | 24.89s | JUnit XML (7e7c9b9c, G2) |
+| :core:hub-protocol:jvmTest | 149 | 0 | 0 | 0 | 4.36s | JUnit XML (7e7c9b9c, G1) |
+| :core:hub-protocol:testAndroidHostTest | 141 | 0 | 0 | 0 | 1.82s | JUnit XML (7e7c9b9c, G2) |
+| :core:messaging:jvmTest | 474 | 0 | 0 | 0 | 50.48s | JUnit XML (7e7c9b9c, G1) |
+| :core:messaging:testAndroidHostTest | 750 | 0 | 0 | 0 | 7m 6.9s | JUnit XML (7e7c9b9c, G2) |
+| :core:network:jvmTest | 350 | 0 | 0 | 0 | 13.63s | JUnit XML (7e7c9b9c, G1) |
+| :core:network:testAndroidHostTest | 440 | 0 | 0 | 0 | 1m 49.7s | JUnit XML (7e7c9b9c, G2) |
+| :core:persistence:jvmTest | 94 | 0 | 0 | 0 | 14.20s | JUnit XML (7e7c9b9c, G1) |
+| :core:persistence:testAndroidHostTest | 67 | 0 | 0 | 0 | 20.40s | JUnit XML (7e7c9b9c, G2) |
+| :core:ptt:jvmTest | 153 | 0 | 0 | 0 | 9.78s | JUnit XML (7e7c9b9c, G1) |
+| :core:ptt:testAndroidHostTest | 129 | 0 | 0 | 0 | 8.97s | JUnit XML (7e7c9b9c, G2) |
+| :core:radio:jvmTest | 278 | 0 | 0 | 0 | 21.90s | JUnit XML (7e7c9b9c, G1) |
+| :core:radio:testAndroidHostTest | 197 | 0 | 0 | 0 | 4.38s | JUnit XML (7e7c9b9c, G2) |
+| :core:security:jvmTest | 192 | 0 | 0 | 2 | 14.00s | JUnit XML (7e7c9b9c, G1) |
+| :core:security:testAndroidHostTest | 279 | 0 | 0 | 0 | 2.54s | JUnit XML (7e7c9b9c, G2) |
+| :core:swarm:jvmTest | 192 | 0 | 0 | 0 | 47.53s | JUnit XML (7e7c9b9c, G1) |
+| :core:swarm:testAndroidHostTest | 173 | 0 | 0 | 0 | 25.10s | JUnit XML (7e7c9b9c, G2) |
+| :core:transfer:jvmTest | 175 | 0 | 0 | 0 | 56.34s | JUnit XML (7e7c9b9c, G1) |
+| :core:transfer:testAndroidHostTest | 300 | 0 | 0 | 0 | 19.90s | JUnit XML (7e7c9b9c, G2) |
+| :desktop:jvmTest | 390 | 0 | 0 | 3 | 3m 43.7s | JUnit XML (7e7c9b9c, G4) |
+| :server:admin:test | 220 | 0 | 0 | 0 | 5m 56.7s | JUnit XML (7e7c9b9c, G5) |
+| :server:announcements:test | 55 | 0 | 0 | 0 | 1m 5.0s | JUnit XML (7e7c9b9c, G5) |
+| :server:calls:test | 9 | 0 | 0 | 0 | 0.20s | JUnit XML (7e7c9b9c, G5) |
+| :server:directory:test | 85 | 0 | 0 | 0 | 2m 2.1s | JUnit XML (7e7c9b9c, G5) |
+| :server:files:test | 43 | 0 | 0 | 0 | 1m 30.0s | JUnit XML (7e7c9b9c, G5) |
+| :server:foundation:test | 51 | 0 | 0 | 0 | 23.94s | JUnit XML (7e7c9b9c, G5) |
+| :server:identity:test | 69 | 0 | 0 | 0 | 1m 14.7s | JUnit XML (7e7c9b9c, G5) |
+| :server:mail:test | 21 | 0 | 0 | 0 | 45.79s | JUnit XML (7e7c9b9c, G5) |
+| :server:master:test | 147 | 0 | 0 | 0 | 4m 7.7s | JUnit XML (7e7c9b9c, G5) |
+| :server:messaging:test | 119 | 0 | 0 | 0 | 2m 8.8s | JUnit XML (7e7c9b9c, G5) |
+| :server:test | 327 | 0 | 0 | 0 | 41m 8.3s | JUnit XML (7e7c9b9c, G5) |
+| :ui:callui:jvmTest | 117 | 0 | 0 | 0 | 9.80s | JUnit XML (7e7c9b9c, G3) |
+| :ui:callui:testAndroidHostTest | 91 | 0 | 0 | 0 | 0.99s | JUnit XML (7e7c9b9c, G3) |
+| :ui:chat:jvmTest | 1,147 | 0 | 0 | 0 | 8.91s | JUnit XML (7e7c9b9c, G3) |
+| :ui:chat:testAndroidHostTest | 1,068 | 0 | 0 | 0 | 3.46s | JUnit XML (7e7c9b9c, G3) |
+| :ui:platform-shims:jvmTest | 131 | 0 | 0 | 1 | 7.41s | JUnit XML (7e7c9b9c, G3) |
+| :ui:platform-shims:testAndroidHostTest | 98 | 0 | 0 | 0 | 8.25s | JUnit XML (7e7c9b9c, G3) |
+| :ui:theme:jvmTest | 117 | 0 | 0 | 0 | 0.94s | JUnit XML (7e7c9b9c, G3) |
+| :ui:theme:testAndroidHostTest | 117 | 0 | 0 | 0 | 1.30s | JUnit XML (7e7c9b9c, G3) |
+| **Total (49 tasks, 1,324 XML)** | **11,357** | **0** | **0** | **6** | **85m 9.7s** | **Wall time G1–G5: 1h 49m 1s** |
+
+### New tests and their proof of failing
+| Test | Rule | Red evidence (mutation or bug) |
+|---|---|---|
+| (none in Stage 0) | — | — |
+
+### Bugs found
+- None (0 failures, 0 errors across G1–G5).
+
+### Dependencies added (Stage 2+)
+- None in Stage 0.
+
+### Decisions needed
+- None required for Stage 0 (T-1 will be asked in Stage 2).
+
+### Not done / limits
+- :app:connectedAndroidTest and physical device checks (docs/testing/TEST-BACKLOG.md) were not run per Stage 0 rules.
+- Non-Gradle Node test suites (server/admin/admin-ui-tests, server/master Node tests) and 	hird_party/webrtc-kmp tests were not part of G1–G5.
+- 6 Windows skips: 2 POSIX-only permission tests in :core:security:jvmTest; 3 opt-in render-dir screenshot tests in :desktop:jvmTest; 1 opt-in local H.264 video fixture test in :ui:platform-shims:jvmTest.
+
+### Next
+- Wait for owner go-ahead, then start Stage 1: catalogue business rules across the §4.4 areas in risk order into docs/testing/BUSINESS-RULES.md, populate docs/testing/TEST-MATRIX.md and docs/testing/TESTING-GAPS.md, and write 	ools/testing/check_matrix.py.
+
 ## 2026-12-10 — Testing infrastructure plan (stream TQ), docs only
 
 ### Worked on

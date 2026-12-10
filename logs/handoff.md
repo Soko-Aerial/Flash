@@ -1,5 +1,13 @@
 # Current Handoff
 
+> ## 2026-12-10 (stream TQ) — Stage 0 complete on 
+> eature/test-infrastructure (worktree Flash.worktrees/test-infra, tested commit 7e7c9b9c)
+>
+> - **Current phase:** Stream TQ (docs/plans/TESTING-INFRASTRUCTURE-PLAN.md) — Stage 0 PASS; awaiting owner go-ahead for Stage 1.
+> - **Last verified baseline (7e7c9b9c):** all 5 groups G1–G5 ran via 	ools\flash-gradle.cmd --no-daemon --no-configuration-cache --max-workers=1 --continue with --rerun on every test task: **49 tasks, 1,324 JUnit XMLs, 11,357 tests, 0 failures, 0 errors, 6 documented skips** (2 POSIX-only in :core:security:jvmTest, 3 opt-in render-dir in :desktop:jvmTest, 1 opt-in video fixture in :ui:platform-shims:jvmTest). Wall times: G1 13m 49s, G2 20m 15s, G3 4m 40s, G4 6m 8s, G5 1h 4m 9s (combined 1h 49m 1s).
+> - **Artifacts created/updated:** 	ools/testing/junit_summary.py, docs/testing/TESTING.md (baseline table + commands), docs/testing/TEST-MATRIX.md (headers), docs/testing/TESTING-GAPS.md (headers + 6 baseline skips), docs/plans/TESTING-INFRASTRUCTURE-PLAN.md (explicit task lists instead of Gradle-rejected * wildcards; §1.3 updated with XML baseline).
+> - **Recommended next task:** Stage 1 (business-rule catalogue, TEST-MATRIX.md, TESTING-GAPS.md, and 	ools/testing/check_matrix.py) once the owner gives the go-ahead.
+
 > **2026-12-10 (latest) — M8's host and test-server half done on `feature/master-server` (`1cb19679`..`c645359f` + records).**
 > - `master-debug-renew --data <dir> --org <slug>` exists only in a server built with `-PflashServerDebugCommands=true`.
 >   The test master on `myserver` now runs such a build (`c645359f`); production (M9) must be built without it.

@@ -70,30 +70,31 @@ for *"a multi stage plan so i will use a different AI to implement it"*, made *"
 | `testFixtures` | e.g. `:server:master` | Gradle test fixtures |
 | `androidTest` | `:app` | instrumented, needs a phone, **never run without the owner** |
 
-### 1.3 Existing tests (approximate)
+### 1.3 Existing tests (measured Stage 0 baseline, JUnit XML on `7e7c9b9c`, 2026-12-10)
 
-These counts are `@Test` annotations counted by grep on 2026-12-10. They are **not** executed-test counts. Stage 0 replaces them with
-numbers taken from the JUnit XML.
+Executed test counts from JUnit XML (`python tools/testing/junit_summary.py`, 49 Gradle tasks, 1,324 XML files): **11,357** tests, **0** failed, **0** errors, **6** skipped (total XML time 85m 9.7s; combined wall time 1h 49m 1s).
 
-| Module | `@Test` | Module | `@Test` |
-|---|---:|---|---:|
-| core/messaging | 884 | ui/chat | 1,147 |
-| core/network | 507 | desktop | 368 |
-| core/calling | 474 | server (runtime + e2e) | 328 |
-| core/enterprise | 381 | server/admin | 220 |
-| core/security | 337 | ui/platform-shims | 173 |
-| core/transfer | 309 | server/master | 147 |
-| core/radio | 283 | server/messaging | 119 |
-| app | 246 | ui/theme, ui/callui | 117 each |
-| core/discovery | 222 | server/directory | 85 |
-| core/engine | 221 | server/identity | 69 |
-| core/swarm | 192 | server/announcements | 55 |
-| core/common | 155 | server/foundation | 51 |
-| core/ptt | 153 | server/files | 43 |
-| core/hub-protocol | 149 | server/mail | 21 |
-| core/persistence | 144 | server/calls | 9 |
+| Module | `jvmTest` / `test` | `testAndroidHostTest` / `testDebugUnitTest` | Module | `jvmTest` / `test` | `testAndroidHostTest` |
+|---|---:|---:|---|---:|---:|
+| `:core:calling` | 307 | 437 | `:ui:callui` | 117 | 91 |
+| `:core:common` | 22 | 155 | `:ui:chat` | 1,147 | 1,068 |
+| `:core:discovery` | 108 | 169 | `:ui:platform-shims` | 131 (1 skip) | 98 |
+| `:core:engine` | 197 | 137 | `:ui:theme` | 117 | 117 |
+| `:core:enterprise` | 379 | 248 | `:desktop` | 390 (3 skips) | — |
+| `:core:hub-protocol` | 149 | 141 | `:app` | — | 243 |
+| `:core:messaging` | 474 | 750 | `:server` (runtime + e2e) | 327 | — |
+| `:core:network` | 350 | 440 | `:server:admin` | 220 | — |
+| `:core:persistence` | 94 | 67 | `:server:announcements` | 55 | — |
+| `:core:ptt` | 153 | 129 | `:server:calls` | 9 | — |
+| `:core:radio` | 278 | 197 | `:server:directory` | 85 | — |
+| `:core:security` | 192 (2 skips) | 279 | `:server:files` | 43 | — |
+| `:core:swarm` | 192 | 173 | `:server:foundation` | 51 | — |
+| `:core:transfer` | 175 | 300 | `:server:identity` | 69 | — |
+| | | | `:server:mail` | 21 | — |
+| | | | `:server:master` | 147 | — |
+| | | | `:server:messaging` | 119 | — |
 
-The total is about 7,700 annotations, and many shared tests run twice (JVM and android host).
+Note: `:ui:hub-competition-claude` is a JVM-only dev launcher (`jvm()`, no `android()` target) with 0 tests. `:server:test` already depends on `:server:*:test` (`server/build.gradle.kts:80-82`).
 
 ### 1.4 Testing tools: what exists and what does not
 
@@ -386,12 +387,13 @@ Every stage lists: **Goal**, **Tasks**, **Deliverables**, **Gate** (all must be 
   2. Write `tools/testing/junit_summary.py`. It reads `**/build/test-results/**/TEST-*.xml` and prints a Markdown table per Gradle
      task: tests, failures, errors, skipped and time.
      - It must skip stale XML older than the run's start time; pass the start time as an argument.
-  3. Run the baseline **in groups**, one at a time through the lock script, with `--continue` (commands in §6.1):
-     - G1: `:core:*:jvmTest`
-     - G2: `:core:*:testAndroidHostTest`
-     - G3: `:ui:*:jvmTest :ui:*:testAndroidHostTest`
+  3. Run the baseline **in groups**, one at a time through the lock script, with `--continue` (commands in §6.1).
+     Note: Gradle 9.5 rejects `*` wildcards in project paths (`Cannot locate tasks that match ':core:*:jvmTest'`), so pass explicit module task paths (see `docs/testing/TESTING.md` §3):
+     - G1: the 14 `:core:<m>:jvmTest` tasks (`calling`, `common`, `discovery`, `engine`, `enterprise`, `hub-protocol`, `messaging`, `network`, `persistence`, `ptt`, `radio`, `security`, `swarm`, `transfer`)
+     - G2: the 14 `:core:<m>:testAndroidHostTest` tasks
+     - G3: `:ui:{callui,chat,platform-shims,theme}:{jvmTest,testAndroidHostTest}` (`:ui:hub-competition-claude` has only `jvm()` and 0 tests)
      - G4: `:app:testDebugUnitTest :desktop:jvmTest`
-     - G5: `:server:test :server:*:test`
+     - G5: `:server:test` + the 10 `:server:<m>:test` tasks (`admin`, `announcements`, `calls`, `directory`, `files`, `foundation`, `identity`, `mail`, `master`, `messaging`; `:server:test` already depends on them in `server/build.gradle.kts:80-82`)
 
      Use `--rerun-tasks` or `--rerun`, so cached results are not counted as runs.
   4. For each failure, rerun that test class alone once.
@@ -706,9 +708,9 @@ Every stage lists: **Goal**, **Tasks**, **Deliverables**, **Gate** (all must be 
 
 | Job | Trigger | Runs | Notes |
 |---|---|---|---|
-| `jvm-unit` | push, PR | `:core:*:jvmTest :ui:*:jvmTest :desktop:jvmTest` | fast; JUnit XML uploaded always |
-| `android-host` | push, PR | `:core:*:testAndroidHostTest :ui:*:testAndroidHostTest :app:testDebugUnitTest` | |
-| `server` | push, PR | `:server:test :server:*:test` | needs the embedded Postgres; check the runner works |
+| `jvm-unit` | push, PR | explicit `:core:<m>:jvmTest`, `:ui:<m>:jvmTest`, `:desktop:jvmTest` (or `jvmTest` unqualified where supported) | fast; JUnit XML uploaded always |
+| `android-host` | push, PR | explicit `:core:<m>:testAndroidHostTest`, `:ui:<m>:testAndroidHostTest`, `:app:testDebugUnitTest` | |
+| `server` | push, PR | `:server:test` (depends on `:server:*:test`) | needs the embedded Postgres; check the runner works |
 | `build-lint` | push, PR | `:app:assembleDebug :desktop:compileKotlinJvm :app:lintDebug` | as today |
 | `coverage` | push, PR | Kover XML for all modules, then `coverage-baseline` check | fails on regression; HTML uploaded |
 | `matrix` | push, PR | `python tools/testing/check_matrix.py` | the docs cannot rot |
