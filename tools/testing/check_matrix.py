@@ -29,7 +29,7 @@ from pathlib import Path
 
 RULE_HEADER = re.compile(r"^### ([A-Z]+-R-\d{3}) — (.+)$")
 ANY_RULE_LIKE = re.compile(r"^### ([A-Z]+-R-[^ ]+)")
-ENFORCED_REF = re.compile(r"`([^`\s]+\.(?:kt|kts|js|mjs|py|sh|sql)):(\d+)`")
+ENFORCED_REF = re.compile(r"`([^`\s]+\.(?:kt|kts|js|mjs|py|sh|sql|xml|html|yml)):(\d+)`")
 TEST_REF = re.compile(r"`([^`\s]+\.(?:kt|mjs|js|py))#([^`]+)`")
 BACKLOG_REF = re.compile(r"`TEST-BACKLOG:([A-Z0-9][A-Z0-9-]*)`")
 STATUS_LINE = re.compile(r"^- \*\*Status:\*\*\s*([A-Z]+)")

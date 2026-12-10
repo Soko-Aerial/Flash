@@ -2417,3 +2417,376 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
 
+---
+
+## PERS — Local database, migrations, encryption at rest
+
+### PERS-R-001 — Room migrations form an unbroken chain from version 1 to the current version (24) on both hosts, and every step is registered
+
+- **Priority:** P0
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** ADR-352; C1.7 schema rules
+- **Enforced at:** `core/persistence/src/androidMain/kotlin/com/transfer/flash/core/persistence/db/FlashMigrations.kt:89`, `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrations.kt:18`, `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/FlashDatabase.kt:213`
+- **Preconditions:** an older database
+- **Input:** open with the current build
+- **Expected output / state change:** Room validates the upgraded schema; no destructive fallback
+- **Prohibited:** wiping a user's chats on upgrade
+- **Failure conditions:** the open fails loudly
+- **Boundaries:** every version from 1
+- **Tests:** `core/persistence/src/androidHostTest/kotlin/com/transfer/flash/core/persistence/db/FlashMigrationsChainTest.kt#migrations form an unbroken chain from version 1 to the current version`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#every JVM migration is registered and the chain reaches the current version`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#a v1 database upgrades to the current schema and Room validates it`
+- **Category:** integration, contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-002 — Rows written at v1 survive the whole migration chain with new columns defaulted; legacy group rows read as legacy
+
+- **Priority:** P0
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** ADR-044; ADR-352
+- **Enforced at:** `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrations.kt:18`
+- **Preconditions:** a v1/v5 database with rows
+- **Input:** upgrade
+- **Expected output / state change:** every row kept; defaults applied; v2 columns round-trip
+- **Prohibited:** data loss in a migration
+- **Failure conditions:** failed open
+- **Boundaries:** v5 legacy groups
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#rows written at v1 survive the whole chain with the new columns defaulted`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#a v5 database gains the v2 group columns and its legacy rows read as legacy`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#v2 group columns round trip through the DAOs and a rename skips signed rows`
+- **Category:** integration, regression
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-003 — The desktop database file is encrypted: not plaintext SQLite on disk, a wrong key fails loudly instead of showing an empty database, and an empty key is refused
+
+- **Priority:** P0
+- **Area / module:** persistence / `:core:persistence` (JVM)
+- **Source of the requirement:** ADR-131 (CDK); audit S4
+- **Enforced at:** `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriver.kt:47`
+- **Preconditions:** a file database
+- **Input:** write, reopen, open with a wrong key, open with an empty key
+- **Expected output / state change:** round-trip; ciphertext on disk; a loud failure; refusal
+- **Prohibited:** an empty database shown on a wrong key (silent data loss); a plaintext file
+- **Failure conditions:** exception
+- **Boundaries:** empty key
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriverTest.kt#an encrypted file database round-trips a row across reopen`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriverTest.kt#the file on disk is not plaintext SQLite`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriverTest.kt#the wrong key fails loudly rather than reporting an empty database`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriverTest.kt#the driver refuses an empty key`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-004 — Every encrypted connection runs with secure_delete on, so deleted rows are zeroed
+
+- **Priority:** P1
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** P0-4 (2026-11-29)
+- **Enforced at:** `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriver.kt:73`
+- **Preconditions:** an opened database
+- **Input:** read PRAGMA secure_delete on pooled connections
+- **Expected output / state change:** 1 on every connection
+- **Prohibited:** deleted messages recoverable from free pages
+- **Failure conditions:** none
+- **Boundaries:** pooled connections
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashDatabaseOpenSeamTest.kt#opened encrypted connections enable PRAGMA secure_delete`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-005 — A shared JDBC statement survives reset, close and concurrent metadata reads without throwing
+
+- **Priority:** P1
+- **Area / module:** persistence / `:core:persistence` (JVM)
+- **Source of the requirement:** ERROR log (JDBC driver concurrency)
+- **Enforced at:** `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriver.kt:47`
+- **Preconditions:** one prepared statement
+- **Input:** concurrent metadata reads; reset/close cycles
+- **Expected output / state change:** values held; no exception
+- **Prohibited:** a desktop crash under load
+- **Failure conditions:** none
+- **Boundaries:** many coroutines
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherStatementConcurrencyTest.kt#concurrent metadata reads on one shared statement never throw`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherStatementConcurrencyTest.kt#metadata survives reset and close via snapshot instead of throwing`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherStatementConcurrencyTest.kt#sequential prepare-metadata-bind-step-read-reset cycles hold their values`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-006 — Keys, trust state, the device identity, the wrapped database passphrase and the database never leave the device through Auto Backup or device transfer
+
+- **Priority:** P0
+- **Area / module:** persistence / `:app`
+- **Source of the requirement:** audit S4 (2026-09-23)
+- **Enforced at:** `app/src/main/res/xml/data_extraction_rules.xml:19`, `app/src/main/res/xml/backup_rules.xml:8`, `app/src/main/AndroidManifest.xml:95`
+- **Preconditions:** `allowBackup="true"`
+- **Input:** the backup rule files
+- **Expected output / state change:** sharedpref, database, device_* domains, received files and logs excluded in cloud backup, device transfer and legacy backup
+- **Prohibited:** keys or the chat database in a cloud backup or a new phone
+- **Failure conditions:** none
+- **Boundaries:** device-transfer on OEMs that ignore allowBackup
+- **Tests:** `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#cloud backup on Android 12 and later excludes keys, database, received files and logs`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#device transfer on Android 12 and later excludes keys and database`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#Auto Backup on Android 11 and lower excludes keys, database and received files`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#the manifest points at both rule files`
+- **Category:** contract, security
+- **Status:** WRITTEN
+- **Note:** no test guarded these files before; a deleted `<exclude>` line would have passed every suite.
+- **Mutation:** not run
+- **Last verified:** not run
+
+### PERS-R-007 — Hub file rows: a finished upload stores its ticket once, a winning cancel is not undone, a replayed ticket is ignored, and pruning keeps rows a visible message still shows
+
+- **Priority:** P1
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** ADR-216/217
+- **Enforced at:** `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/HubFileDao.kt:19`
+- **Preconditions:** hub_file rows
+- **Input:** finish, cancel, replay, prune
+- **Expected output / state change:** exactly one ticket; cancel kept; replay ignored; visible rows kept
+- **Prohibited:** double tickets; resurrecting a cancelled upload
+- **Failure conditions:** none
+- **Boundaries:** prune age boundary
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubFileDaoTest.kt#an upload that finishes stores its ticket once and a cancel that won is not undone`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubFileDaoTest.kt#a replayed ticket for the same received file id is ignored`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubFileDaoTest.kt#HUBFILE-P4-U02 prune removes only finished rows past the age and files that left the hub`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubFileDaoTest.kt#HUBFILE-P4-U05 a finished row that a visible message still shows is kept until the message is gone`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-008 — Unenrolling wipes every announcement table; the org directory snapshot drops stale serials and hub group rosters are replaced as one set
+
+- **Priority:** P1
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** Plan A3; Plan B B1.3
+- **Enforced at:** `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/OrgDirectoryDao.kt:109`, `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/OrgDirectoryDao.kt:153`
+- **Preconditions:** an enrolled device
+- **Input:** unenrol; a sync batch with stale serials
+- **Expected output / state change:** announcements gone; stale rows filtered; rosters replaced atomically
+- **Prohibited:** a former organisation's data left behind
+- **Failure conditions:** none
+- **Boundaries:** partial batch
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubAnnouncementDaoTest.kt#ANN-U25 unenrol wipes all announcement tables and state`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/OrgDirectoryDaoTest.kt#testApplySyncBatch_staleSerialFiltered`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/OrgDirectoryDaoTest.kt#hubGroupRostersAreReplacedAsOneSetAndWipedWithTheSnapshot`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## CALL — Calls and push-to-talk
+
+### CALL-R-001 — With relay-only on, an off-LAN call is placed only through TURN on a healthy hub; otherwise it is refused (never returned Ready with a direct path), and a revoked peer is refused first
+
+- **Priority:** P0
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-373 (relay-only privacy)
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/HubOffLanCalling.kt:146`, `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/HubOffLanCalling.kt:119`
+- **Preconditions:** relay-only switched on
+- **Input:** no TURN; hub down; peer unenrolled; hub without calls; revoked peer
+- **Expected output / state change:** refused with the relay-only cause; Ready and relayed only with TURN + hub; a LAN call keeps forced relay
+- **Prohibited:** leaking the user's IP address to a peer against their setting
+- **Failure conditions:** refused
+- **Boundaries:** LAN call with relay-only
+- **Tests:** `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a relay-only switch with no TURN refuses off-LAN eligibility even when the hub is healthy`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a relay-only off-LAN call to a disconnected hub is refused instead of returned Ready`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a relay-only off-LAN call with TURN and a healthy hub is Ready and relayed`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a relay-only LAN call keeps the forced relay and is not treated as off-LAN`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a revoked peer is refused before the relay question`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#the refusal copy names the relay-only cause`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-002 — ENDED is terminal: a late status or refresh never turns an ended call live, a hang-up after the end reports nothing live, and later calls ring
+
+- **Priority:** P1
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-060 (ERROR-086)
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/FlashGroupCallSession.kt:2764`
+- **Preconditions:** an ended call
+- **Input:** late status frames; hangUp; a new invite
+- **Expected output / state change:** stays ENDED; a new call rings; the coordinator is freed
+- **Prohibited:** an unclosable call; a ghost live call
+- **Failure conditions:** none
+- **Boundaries:** an invite while the ended session still holds the slot
+- **Tests:** `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/FlashCallStatusTest.kt#an ended call is not turned live again by a late status`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupEndTest.kt#hangUp after a group call has ended does not report a live call and later calls ring`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupEndTest.kt#an invite that arrives while an ended group session still holds the slot rings instead of being declined busy`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupEndTest.kt#a ringing group call the caller hangs up on ends and frees the coordinator at once`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupEndTest.kt#an unanswered group call stops ringing by itself and the overlay clears`
+- **Category:** state-machine, regression(ERROR-086)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-003 — Group call membership comes from the roster: invites naming or coming from a device outside the group are dropped, and a relayed join of an outsider is ignored
+
+- **Priority:** P0
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-061 (ERROR-088)
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/FlashGroupCallSession.kt:140`
+- **Preconditions:** a group call
+- **Input:** invites naming outsiders; an invite from an outsider; a relayed join
+- **Expected output / state change:** no tile; dropped; ignored
+- **Prohibited:** an outsider joining a group call
+- **Failure conditions:** dropped
+- **Boundaries:** a call where no listed device is a member
+- **Tests:** `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/FlashGroupCallMembershipFilterTest.kt#an invite naming a device outside the group gives it no tile`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/FlashGroupCallMembershipFilterTest.kt#a relayed join of a device outside the group is ignored`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/FlashGroupCallMembershipFilterTest.kt#an invite from a device outside the group is dropped`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupReachTest.kt#a group call is not started when none of the listed devices is a member`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupReachTest.kt#a group call is not joined when none of the listed devices is a member`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-004 — Busy protection: a 1:1 call protects its peer, a group call its participants (not the group id, not left or only-invited members), and an ended call protects nobody
+
+- **Priority:** P1
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-060
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/model/FlashCallModels.kt:204`
+- **Preconditions:** calls in each state
+- **Input:** the busy set
+- **Expected output / state change:** exactly the protected peers
+- **Prohibited:** declining calls busy because of an ended or foreign call
+- **Failure conditions:** none
+- **Boundaries:** dialing and ringing states
+- **Tests:** `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#a one to one call protects its peer`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#an ended call protects nobody`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#a group call protects its participants and not the group id`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#in a live group call a member who is only invited or has left is not protected`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#while a group call is dialing or ringing the people it waits for are protected`
+- **Category:** unit, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-005 — A refused or busy microphone ends the call with its own reason and no camera retry; a missing native library is not blamed on the device
+
+- **Priority:** P1
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-078 (ERROR-105)
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/FlashCallSession.kt:1514`
+- **Preconditions:** a call starting
+- **Input:** microphone refused; library missing
+- **Expected output / state change:** the matching end reason; no retry loop
+- **Prohibited:** a misleading failure message
+- **Failure conditions:** the call ends
+- **Boundaries:** voice calls never retry
+- **Tests:** `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/MediaAcquireTest.kt#a refused microphone ends the call without a pointless camera retry`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/MediaAcquireTest.kt#a voice call never retries and maps the microphone failure`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/MediaAcquireTest.kt#a missing native library is not blamed on a device`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-006 — Push-to-talk floor: the lower device id wins a claim inside the 1.5 s collision window; an established talk does not yield to a late claim; only the holder's own stop ends a talk
+
+- **Priority:** P1
+- **Area / module:** PTT / `:core:ptt`
+- **Source of the requirement:** ADR-058
+- **Enforced at:** `core/ptt/src/commonMain/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachine.kt:279`, `core/ptt/src/commonMain/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachine.kt:306`
+- **Preconditions:** two devices pressing at once
+- **Input:** claims inside and outside the window; foreign stops
+- **Expected output / state change:** deterministic winner; talk kept; foreign stop ignored
+- **Prohibited:** two talkers at once; a stranger cutting a talk
+- **Failure conditions:** ignored
+- **Boundaries:** exactly 1,500 ms
+- **Tests:** `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#listenerSwitchesToTheLowerIdWhenItsClaimArrivesInsideTheCollisionWindow`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#listenerKeepsTheCurrentTalkerForAHigherIdOrALateClaim`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#higherIdLocalClaimYieldsToLowerIdRemoteClaim`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#establishedTalkDoesNotYieldToLateLowerIdStart`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#foreignStopCannotEndOurTalk`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## RADIO — Radio data link
+
+### RADIO-R-001 — Radio frames are encrypted and authenticated: no plaintext on the air, every bit flip is rejected, a stranger's key is unknown and a reflected frame is not accepted by its author
+
+- **Priority:** P0
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** ADR-101; RADIO-WIRE-FORMAT.md
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:224`
+- **Preconditions:** two paired stations
+- **Input:** frames with flipped bits; from another key; reflected
+- **Expected output / state change:** only genuine frames accepted
+- **Prohibited:** forged or readable radio traffic
+- **Failure conditions:** rejected
+- **Boundaries:** every bit position
+- **Tests:** `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#noPlaintextOnTheAir`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#everyBitFlipIsRejected`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#aStrangerWithAnotherKeyIsUnknown`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#aReflectedFrameIsNotAcceptedByItsAuthor`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-002 — A replayed radio frame is rejected, also after a restart, and an old captured frame is rejected once the window has moved on
+
+- **Priority:** P0
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** ADR-101
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:263`, `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:348`
+- **Preconditions:** a paired station
+- **Input:** a replayed frame; restart; an old capture
+- **Expected output / state change:** rejected
+- **Prohibited:** replaying a captured message
+- **Failure conditions:** rejected
+- **Boundaries:** window edge
+- **Tests:** `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#replayedFrameIsRejectedAndSurvivesARestart`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#anOldCapturedFrameIsRejectedOnceTheWindowMovedOn`
+- **Category:** unit, security, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-003 — A body larger than the limit is refused (not truncated); a large body is segmented with every frame within the budget; a lost segment never yields a message; out-of-order and duplicate segments reassemble
+
+- **Priority:** P1
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** RADIO-WIRE-FORMAT.md
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:168`
+- **Preconditions:** a paired station
+- **Input:** oversize body; segmented body with loss, reordering, duplicates
+- **Expected output / state change:** refused; frames within 28-byte overhead budget; no partial message; correct reassembly
+- **Prohibited:** a truncated or corrupted message delivered
+- **Failure conditions:** refused
+- **Boundaries:** 192-byte segment boundary
+- **Tests:** `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#tooLargeIsRefusedNotTruncated`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#bodyAbove192BytesIsSegmentedAndEveryFrameFitsTheBudget`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#aLostSegmentNeverYieldsAMessage`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#segmentsMayArriveOutOfOrderAndDuplicated`
+- **Category:** unit, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-004 — The pending-ack table is bounded (oldest evicted), forgets entries past the TTL, and an expired entry cannot produce a delivery receipt
+
+- **Priority:** P1
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** ADR-229
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/chat/PendingAckTable.kt:54`
+- **Preconditions:** outstanding radio messages
+- **Input:** many sends; time passing; a late ack
+- **Expected output / state change:** bounded size; expiry; no receipt from an expired entry
+- **Prohibited:** a false Delivered tick
+- **Failure conditions:** none
+- **Boundaries:** exactly max entries
+- **Tests:** `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/chat/PendingAckTableTest.kt#keepsAtMostItsMaximumAndEvictsTheOldest`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/chat/PendingAckTableTest.kt#forgetsAnEntryOlderThanTheTtl`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/chat/PendingAckTableTest.kt#anExpiredEntryCannotProduceADeliveryReceipt`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/chat/PendingAckTableTest.kt#anUnknownCounterIsHarmless`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-005 — The radio crypto primitives match published test vectors (HKDF RFC 5869, HMAC RFC 4231, AES-256-GCM NIST) and a forged AEAD returns null instead of throwing
+
+- **Priority:** P0
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** ADR-101
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:98`
+- **Preconditions:** none
+- **Input:** published vectors; a forged tag
+- **Expected output / state change:** byte-exact results; null on forgery
+- **Prohibited:** a silently wrong primitive
+- **Failure conditions:** null
+- **Boundaries:** empty salt and info
+- **Tests:** `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#hkdfRfc5869TestCase1`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#hkdfRfc5869TestCase3EmptySaltAndInfo`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#hmacSha256Rfc4231TestCase2`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#aes256GcmNistTestCase16`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#aeadOpenReturnsNullOnForgeryInsteadOfThrowing`
+- **Category:** unit, contract, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-006 — KISS framing escapes FEND/FESC, round-trips every byte value, tolerates any fragmentation and ignores garbage before the first FEND
+
+- **Priority:** P1
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** KISS TNC spec; ADR-214
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodec.kt:90`
+- **Preconditions:** none
+- **Input:** every byte value; fragmented streams; garbage
+- **Expected output / state change:** exact round trip; garbage counted and ignored
+- **Prohibited:** a corrupted frame on a serial link
+- **Failure conditions:** ignored
+- **Boundaries:** runs of FEND
+- **Tests:** `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodecTest.kt#decoderRoundTripEveryByteValue`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodecTest.kt#decoderToleratesAnyFragmentation`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodecTest.kt#fendInDataIsEscaped`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodecTest.kt#garbageBeforeFirstFendIsCountedAndIgnored`
+- **Category:** unit, property
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
