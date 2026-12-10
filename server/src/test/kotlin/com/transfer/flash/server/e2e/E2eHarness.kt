@@ -230,6 +230,8 @@ class E2eDevice(
     tickMs: Long = 250L,
     maintenanceEveryMs: Long = 0L,
     val jitterCalls: CopyOnWriteArrayList<Long> = CopyOnWriteArrayList(),
+    /** Sent as `X-Forwarded-For` on every request, for a hub that trusts the loopback proxy: one address per device. */
+    forwardedFor: String? = null,
 ) {
     val crypto = E2eCrypto()
     val trust = MemoryEnterpriseTrustStore()
@@ -237,6 +239,9 @@ class E2eDevice(
     private val http = HttpClient(CIO) {
         install(HttpTimeout) { requestTimeoutMillis = 15_000; connectTimeoutMillis = 5_000 }
         install(io.ktor.client.plugins.websocket.WebSockets)
+        if (forwardedFor != null) {
+            install(io.ktor.client.plugins.DefaultRequest) { headers.append("X-Forwarded-For", forwardedFor) }
+        }
     }
 
     val received = CopyOnWriteArrayList<RelayFrame.Deliver>()

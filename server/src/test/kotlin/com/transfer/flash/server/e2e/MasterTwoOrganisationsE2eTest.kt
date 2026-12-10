@@ -61,98 +61,19 @@ import kotlin.test.assertTrue
  * reaches that address on the front door's loopback port, as the TLS terminator in front of a master delivers it.
  */
 class MasterTwoOrganisationsE2eTest {
-    private val db = freshMasterDatabase()
-    private val dataDir = Files.createTempDirectory("flash-master")
-    private val frontPort = ServerSocket(0).use { it.localPort }
-    private val consolePort = ServerSocket(0).use { it.localPort }
-    private val front = "http://127.0.0.1:$frontPort"
-    private val master = MasterServer(
-        MasterConfig(dataDir, PUBLIC, bindPort = frontPort, adminBindPort = consolePort),
-        db,
-        SecretBox.ofKey(ByteArray(32) { 5 }),
-        TestMasterRole.databases(),
-        HubTenantRuntimeFactory(ServerConfig()),
-        trustedProxies = emptyList(),
-        inviteSigningFingerprints = emptyList(),
-        consoleShared = null,
-        listingKey = FlashCrypto.generateEcKeyPair().private,
-    ).also { TestMasterRole.reserveOrgIdsWithFreePorts(db) } // after MasterStore created the schema
-    private val devices = ArrayList<E2eDevice>()
-    private val http = HttpClient.newHttpClient()
+    private val e2e = MasterE2e(PUBLIC)
+    private val master get() = e2e.master
+    private val front get() = e2e.front
+    private val http get() = e2e.http
 
     @AfterTest
-    fun cleanUp() {
-        devices.forEach { it.shutdown() }
-        master.stop()
-        master.store.orgs().forEach { runCatching { master.databases.drop(it.dbName) } }
-        db.close()
-        dataDir.toFile().deleteRecursively()
-    }
+    fun cleanUp() = e2e.close()
 
-    private fun send(path: String, method: String = "GET", body: String? = null, headers: Map<String, String> = emptyMap()): HttpResponse<String> {
-        val request = HttpRequest.newBuilder(URI.create(front + path))
-            .method(method, body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody())
-            .apply { if (body != null) header("Content-Type", "application/json") }
-            .apply { headers.forEach(::header) }
-            .build()
-        return http.send(request, HttpResponse.BodyHandlers.ofString())
-    }
+    private fun send(path: String, method: String = "GET") = e2e.send(path, method)
 
-    /** An organisation created by the master's operator, with the first administrator's setup link it shows once. */
-    private fun create(slug: String): Pair<OrgRecord, String> {
-        val ready = assertIs<ProvisionOutcome.Ready>(
-            runBlocking { master.provisioner.create(NewOrg("Org $slug", slug, 10, "admin@$slug.example"), "ops") },
-        )
-        val first = assertNotNull(ready.firstAdmin, "a new organisation shows its first admin's setup link")
-        assertEquals("admin@$slug.example", first.link.email)
-        assertTrue(first.link.link.startsWith("$PUBLIC/o/$slug/console/#/setup/"), first.link.link)
-        assertFalse(first.mailSent, "this master has no SMTP")
-        return ready.org to first.link.link
-    }
+    private fun create(slug: String) = e2e.create(slug)
 
-    /** The organisation's first administrator, signed in to its console through the front door. */
-    private inner class OrgAdmin(val org: OrgRecord, setupLink: String) {
-        private val api = "/o/${org.slug}/console/api/v1"
-        private val cookie: String
-        private val csrf: String
-
-        /** What the administrator does with the link: the setup page posts its token with a new password and is signed in. */
-        init {
-            val body = HubRestCodec.encode(LinkPasswordBody(setupLink.substringAfterLast('/'), PASSWORD))
-            val done = send("$api/setup/complete-link", "POST", body)
-            assertEquals(200, done.statusCode(), done.body())
-            val session = HubRestCodec.decode<SetupLinkDoneDto>(done.body())
-            assertTrue(session.firstAdmin, "the master's link makes the organisation's first admin")
-            cookie = done.headers().firstValue("Set-Cookie").get().substringBefore(';')
-            csrf = session.csrfToken
-            assertEquals(410, send("$api/setup/complete-link", "POST", body).statusCode(), "the link is spent")
-            val login = send("$api/login", "POST", HubRestCodec.encode(EmailLoginBody("admin@${org.slug}.example", PASSWORD)))
-            assertEquals(200, login.statusCode(), login.body())
-        }
-
-        /** The console's "Organisation list" card, read through the front door: what the hub's master hooks answer. */
-        fun listing(): OrgListingSettingsDto {
-            val got = send("$api/org/listing", headers = mapOf("Cookie" to cookie))
-            assertEquals(200, got.statusCode(), got.body())
-            return HubRestCodec.decode(got.body())
-        }
-
-        /** A one-use invite. It names the organisation's public address; the device dials the front door instead. */
-        fun invite(): EnrollmentInvite {
-            val created = send(
-                "$api/invites", "POST", HubRestCodec.encode(InviteCreateBody(maxUses = 1)),
-                mapOf("Cookie" to cookie, CsrfGuard.HEADER to csrf),
-            )
-            assertEquals(201, created.statusCode(), created.body())
-            val invite = assertNotNull(EnrollmentInvite.parseOrNull(HubRestCodec.decode<InviteCreatedDto>(created.body()).link))
-            assertEquals("$PUBLIC/o/${org.slug}", invite.serverUrl, "the invite names the organisation's public address")
-            assertEquals(org.rootFingerprint, invite.rootFingerprint, "and pins the root the master made for it")
-            return invite.copy(serverUrl = "$front/o/${org.slug}")
-        }
-    }
-
-    private suspend fun enrol(id: String, invite: EnrollmentInvite): E2eDevice =
-        E2eDevice(id, null).also { devices += it }.enrolWith(invite)
+    private suspend fun enrol(id: String, invite: EnrollmentInvite): E2eDevice = e2e.enrol(id, invite)
 
     private fun envelope(id: String, from: String) =
         FlashEnvelope(id = id, type = "MSG_TEXT", payloadJson = "opaque-$id", senderId = from, sentAt = System.currentTimeMillis())
@@ -173,8 +94,8 @@ class MasterTwoOrganisationsE2eTest {
     @Test
     fun twoOrganisationsOnOneMasterStayApartAndOneCanBeSuspended() = runBlocking<Unit> {
         master.start(wait = false)
-        val acmeAdmin = create("acme").let { (org, link) -> OrgAdmin(org, link) }
-        val betaAdmin = create("beta").let { (org, link) -> OrgAdmin(org, link) }
+        val acmeAdmin = create("acme").let { (org, link) -> e2e.OrgAdmin(org, link) }
+        val betaAdmin = create("beta").let { (org, link) -> e2e.OrgAdmin(org, link) }
         val acme = acmeAdmin.org
 
         // The front door's /console sends each administrator to their own organisation's sign-in.
@@ -241,12 +162,11 @@ class MasterTwoOrganisationsE2eTest {
             assertEquals(404, send(path).statusCode(), path)
         }
         assertEquals(200, send("/o/acme${HubContract.PATH_HUB_INFO}").statusCode(), "the organisation itself is served")
-        val console = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:$consolePort/master/")).build(), HttpResponse.BodyHandlers.ofString())
+        val console = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:${e2e.consolePort}/master/")).build(), HttpResponse.BodyHandlers.ofString())
         assertEquals(200, console.statusCode(), "the master console is on its own loopback bind")
     }
 
     private companion object {
         const val PUBLIC = "https://flash.test"
-        const val PASSWORD = "correct-horse-battery-9"
     }
 }

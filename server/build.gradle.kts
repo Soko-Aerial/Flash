@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     kotlin("jvm")
     application
@@ -42,9 +44,23 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(21)
 }
 
+// M8 (MASTER-MULTITENANT-PLAN §12.4): `*LoadTest` runs only with -PincludeLoad, in a test JVM with the test server's heap
+// (-PloadXmx, default 768m like tools/master-test-server), sized by -PloadTenants and -PloadDevices.
+val includeLoad = providers.gradleProperty("includeLoad").isPresent
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
-    jvmArgs("-Xmx1024m", "-XX:+UseG1GC")
+    if (includeLoad) {
+        jvmArgs("-Xmx" + providers.gradleProperty("loadXmx").getOrElse("768m"), "-XX:+UseG1GC")
+        providers.gradleProperty("loadTenants").orNull?.let { systemProperty("flash.load.tenants", it) }
+        providers.gradleProperty("loadDevices").orNull?.let { systemProperty("flash.load.devices", it) }
+        // A measurement is never "up to date".
+        outputs.upToDateWhen { false }
+        // The 50-organisation run takes about 10 minutes on the PC; a hang ends here instead of holding the build lock.
+        timeout.set(Duration.ofMinutes(30))
+    } else {
+        jvmArgs("-Xmx1024m", "-XX:+UseG1GC")
+        filter.excludeTestsMatching("*LoadTest")
+    }
 }
 
 // M8 (MASTER-MULTITENANT-PLAN §15 "M8 explain-back" decision 1): `-PflashServerDebugCommands=true` builds a server whose
