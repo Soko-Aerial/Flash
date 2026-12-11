@@ -3,10 +3,11 @@
 
 import strings from './strings.js';
 
-/** `#/orgs`, `#/orgs/new`, `#/orgs/<id>`, `#/monitor`, `#/mail`, `#/audit?page=2`; anything else is the organisation list. */
+/** `#/orgs`, `#/orgs/new`, `#/orgs/<id>`, `#/monitor`, `#/cloudflare`, `#/mail`, `#/audit?page=2`; anything else is the list. */
 export function route(parsed) {
   const [first, second] = parsed.segments;
   if (first === 'monitor') return { view: 'monitor' };
+  if (first === 'cloudflare') return { view: 'cloudflare' };
   if (first === 'mail') return { view: 'mail' };
   if (first === 'audit') {
     const page = Number.parseInt(parsed.query.page || '1', 10);
@@ -136,4 +137,62 @@ export function attentionItems(m, now) {
 export function usageTone(percent) {
   if (percent === null || percent === undefined) return 'neutral';
   return percent >= 90 ? 'bad' : percent >= 70 ? 'warn' : 'ok';
+}
+
+// ---------------------------------------------------------------------------------------------------- Cloudflare (C2)
+
+/** Cloudflare bills TURN in decimal gigabytes (INTERNET-CALLS-CLOUDFLARE-PLAN §5.2). */
+export const CF_BYTES_PER_GB = 1e9;
+
+/** Cloudflare's published price for TURN egress past the free allowance, USD per GB (plan §5.2; an estimate only). */
+export const CF_USD_PER_GB = 0.05;
+
+/** [bytes] as decimal GB with one digit ("812.4"); "0.0" for none or a negative. */
+export function cfGb(bytes) {
+  const v = bytes > 0 ? bytes / CF_BYTES_PER_GB : 0;
+  return v.toFixed(1);
+}
+
+/** Whole percent of [includedGb] that [egressBytes] uses, or null when the account includes nothing (no allowance to measure). */
+export function cfPercent(egressBytes, includedGb) {
+  if (!(includedGb > 0)) return null;
+  return Math.floor((Math.max(0, egressBytes) * 100) / (includedGb * CF_BYTES_PER_GB));
+}
+
+/**
+ * The estimated overage in USD with two decimals: max(0, egress GB - included GB) x price (plan §5.2). The console always labels
+ * it as an estimate: Cloudflare's numbers are sampled and its invoice is the truth.
+ */
+export function cfOverageUsd(egressBytes, includedGb) {
+  const over = Math.max(0, Math.max(0, egressBytes) / CF_BYTES_PER_GB - Math.max(0, includedGb || 0));
+  return (Math.round(over * CF_USD_PER_GB * 100) / 100).toFixed(2);
+}
+
+/** The accounts past their warn percent this month, in page order: the Organisations page shows one banner per account. */
+export function cfWarnings(overview) {
+  if (!overview || !Array.isArray(overview.accounts)) return [];
+  return overview.accounts.filter((a) => a.warn).map((a) => ({ label: a.label, percent: a.percentUsed }));
+}
+
+/** The form fields of an organisation's Cloudflare choice: '' is "none". A backup without a primary or equal to it is refused. */
+export function cfAssignRequest(primary, backup) {
+  const id = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
+  return { primaryCfId: id(primary), backupCfId: id(backup) };
+}
+
+const CF_FIELD_OF = new Map([
+  [strings.m_cf_label_invalid, 'label'],
+  [strings.m_cf_label_taken, 'label'],
+  [strings.m_cf_account_id_invalid, 'accountId'],
+  [strings.m_cf_account_taken, 'accountId'],
+  [strings.m_cf_token_invalid, 'apiToken'],
+  [strings.m_cf_included_invalid, 'includedGb'],
+  [strings.m_cf_warn_invalid, 'warnPercent'],
+  [strings.m_cf_backup_same, 'backup'],
+  [strings.m_cf_backup_needs_primary, 'backup'],
+]);
+
+/** The Cloudflare form field a refusal names, or null for one about the whole form (a token Cloudflare refused, a primary in use). */
+export function cfFieldOf(message) {
+  return CF_FIELD_OF.get(message) || null;
 }

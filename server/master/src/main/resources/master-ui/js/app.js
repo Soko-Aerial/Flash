@@ -15,6 +15,7 @@ import { orgView } from './views/org.js';
 import { auditView } from './views/audit.js';
 import { mailView } from './views/mail.js';
 import { monitorView } from './views/monitor.js';
+import { cloudflareView } from './views/cloudflare.js';
 
 export const API_BASE = '/master/api/v1';
 
@@ -53,8 +54,9 @@ function nav(current) {
     h(
       'nav',
       { class: 'm-nav', 'aria-label': t('m_login_title') },
-      link('#/orgs', 'm_orgs_title', !['audit', 'mail', 'monitor'].includes(current)),
+      link('#/orgs', 'm_orgs_title', !['audit', 'mail', 'monitor', 'cloudflare'].includes(current)),
       link('#/monitor', 'm_mon_title', current === 'monitor'),
+      link('#/cloudflare', 'm_cf_title', current === 'cloudflare'),
       link('#/mail', 'm_mail_title', current === 'mail'),
       link('#/audit', 'm_audit_title', current === 'audit'),
     ),
@@ -89,6 +91,7 @@ function render() {
   else if (where.view === 'audit') auditView(main, where.page);
   else if (where.view === 'mail') mailView(main);
   else if (where.view === 'monitor') monitorView(main);
+  else if (where.view === 'cloudflare') cloudflareView(main);
   else orgsView(main);
 }
 
