@@ -1647,7 +1647,9 @@ for environment variables, CLI flags and accepted values.
 | `FLASH_CHALLENGE_TIMEOUT_MS`, `FLASH_MAILBOX_TTL_DAYS` | 60000, 7 | challenge lifetime; mailbox TTL |
 | `FLASH_STUN_URLS`, `FLASH_TURN_URLS` | empty | comma-separated `stun:`/`stuns:` and `turn:`/`turns:` URLs advertised by `/api/v1/calls/ice-config` |
 | `FLASH_TURN_SECRET` | unset | shared HMAC-SHA1 secret (`coturn` `use-auth-secret`) for ephemeral TURN credentials |
-| `FLASH_CALL_ICE_TTL_SECONDS` | `3600` | lifetime of minted ICE credentials (`60..86400` seconds) |
+| `FLASH_CALL_ICE_TTL_SECONDS` | `3600` | lifetime of minted ICE credentials (`60..86400` seconds); with Cloudflare the hub clamps it to `600..86400` and answers the remaining lifetime of a cached issue |
+| `FLASH_TURN_PROVIDER` | unset (`coturn` when `FLASH_TURN_SECRET` is set, otherwise none) | `coturn`, `cloudflare` or `none` (Stream C, ADR-398; written 2026-12-11 without a build). A master ignores `cloudflare` and uses its account pool |
+| `FLASH_CF_TURN_KEY_ID_FILE`, `FLASH_CF_TURN_API_TOKEN_FILE` | unset | files (owner-only permissions, `SecureFiles`) with the Cloudflare TURN key id and its API token; both required with `FLASH_TURN_PROVIDER=cloudflare`, startup refuses otherwise and names the variable |
 | `FLASH_CALL_MEDIA_POLICY` | `DIRECT_PREFERRED_RELAY_FALLBACK` | `DIRECT_ONLY`, `DIRECT_PREFERRED_RELAY_FALLBACK`, or `RELAY_ONLY` |
 | `FLASH_ALLOW_PERSONAL_HUB_LINK` | `true` | whether clients may link personal/local groups to this Hub |
 | `FLASH_GROUP_E2EE_MODE` | `E2EE_REQUIRED` | organisation group encryption mode: `E2EE_REQUIRED` or `HUB_INSPECTABLE` |
@@ -1767,6 +1769,18 @@ contract and relay wire v2 unchanged. Built in M3 and host-tested; not deployed.
     /mail/test` `{email}` queues `master_test` and answers `{message: "Test email sent to <address>."}`, `409` "Email isn't
     set up. Links are shown here instead." without SMTP. `POST /mail/{id}/retry` brings a queued row forward to now (`204`);
     a sent or failed row answers `409`.
+  - Cloudflare (Stream C, ADR-398, written 2026-12-11 without a build): `GET /cloudflare` answers `MasterCfOverviewDto {month,
+    accounts, totalEgressBytes, totalIngressBytes, warnings}` for the current UTC month; each account `{cfId, label,
+    accountIdShort, active, includedGb, warnPercent, lastCheckAtMs?, lastCheckError?, egressBytes, ingressBytes, percentUsed?, warn,
+    otherEgressBytes, orgs: [{orgId, slug, displayName, role, egressBytes, ingressBytes}]}`. No token or key secret is ever
+    answered. `POST /cloudflare/accounts` `{label, accountId, apiToken, includedGb}` verifies the token (creates and deletes a
+    `flash-verify-…` TURN key, runs one usage query) and answers the overview with `201`; `PUT /cloudflare/accounts/{cfId}`
+    `{label?, includedGb?, warnPercent?, active?, apiToken?}` (a new token is verified; disabling a primary answers `409`).
+    `GET /orgs/{id}/cloudflare` answers `MasterOrgCfDto {primaryCfId?, backupCfId?, accounts: [{cfId, label, active}], months}`
+    (six `{month, egressBytes, ingressBytes}`, newest first); `PUT /orgs/{id}/cloudflare` `{primaryCfId?, backupCfId?}` creates
+    the new `flash-org-<slug>` keys, stores and switches them in one transaction, then deletes the replaced keys. Refusals: `400`
+    for a malformed field, `409` otherwise, `404` without a pool or for an unknown account; every change is in the master audit
+    (`cf.account.add`, `cf.account.edit`, `org.cloudflare.assign`, `cf.usage.warn`, `cf.key.orphans_deleted`).
   - Monitoring (ADR-402, 2026-12-10): `GET /monitor` answers `MasterMonitorDto {generatedAtMs, host, database, mail, orgs}`:
     `host {uptimeMs, heapUsedBytes, heapMaxBytes, threads, processors, loadAverage?, processCpu?, diskFreeBytes?, diskTotalBytes?,
     version}`, `database {connections?, maxConnections?, masterBytes?}`, `mail {configured, queued, failed, sent}` and per
@@ -2286,7 +2300,7 @@ enrolment credential. No manual pairing pin is changed.
 ## Off-LAN Voice and Video Calling (HR9)
 
 - **Capability advertising:** `GET /api/v1/hub` (`HubInfo`) exposes `offLanCallingSupported: Boolean` (`true` only when the Hub has STUN or TURN URLs configured and is ready to mint ICE config). Clients show off-LAN call controls only when `offLanCallingSupported` is true, ICE servers are available, and the relay WebSocket is connected; LAN call controls continue to rely on direct LAN session availability.
-- **Short-lived ICE config:** `GET /api/v1/calls/ice-config` (device bearer, revocation-enforced, rate-limited) returns `HubIceConfigDto {offLanCallingSupported, mediaPolicy, ttlSeconds, iceServers: [HubIceServerDto]}` (`HubIceServerDto {urls, username, credential}`, default `ttlSeconds = 3600`, coerced to `60..86400`). When `FLASH_TURN_SECRET` is configured, each `turn:`/`turns:` entry receives RFC 5766 HMAC-SHA1 time-limited credentials (`username = "<expiryEpochSec>:<deviceId>"`, `credential = Base64(HMAC-SHA1(secret, username))`).
+- **Short-lived ICE config:** `GET /api/v1/calls/ice-config` (device bearer, revocation-enforced, rate-limited) returns `HubIceConfigDto {offLanCallingSupported, mediaPolicy, ttlSeconds, iceServers: [HubIceServerDto]}` (`HubIceServerDto {urls, username, credential}`, default `ttlSeconds = 3600`, coerced to `60..86400`). When `FLASH_TURN_SECRET` is configured, each `turn:`/`turns:` entry receives RFC 5766 HMAC-SHA1 time-limited credentials (`username = "<expiryEpochSec>:<deviceId>"`, `credential = Base64(HMAC-SHA1(secret, username))`). **Stream C (ADR-398, written 2026-12-11 without a build):** with `FLASH_TURN_PROVIDER=cloudflare` (or a master's per-organisation Cloudflare account) the TURN entries are Cloudflare's own `generate-ice-servers` answer; the wire shape is unchanged. The hub caches an issue per device and answers its **remaining** lifetime as `ttlSeconds`; when the provider fails it answers STUN only, or `offLanCallingSupported = false` under `RELAY_ONLY`, which also removes every non-`turn:`/`turns:` URL. The route has its own `callIce` limit (30 burst, one every 2 s per device). LAN calls never request this route.
 - **Ephemeral relay frame `FLASH_CALL_SIGNAL` (`RelayFrame.CallSignal`):**
   Fields: `to`, `from` (stamped by Hub from the authenticated device ID, never caller-trusted), `callId`, `signalId`, `seq` (monotonic per sender per call), `issuedAt` (Unix ms), `ttlMs` (`1..60_000`), `payload` (existing `FLASH_CALL` SDP/ICE/state frame), `capabilities` (optional set).
   **Routing & security rules:**

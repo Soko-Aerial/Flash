@@ -1,5 +1,40 @@
 # Progress Log
 
+## 2026-12-11 — Stream C: Cloudflare TURN provider, master account pool and monthly usage (C1, C2), written without a build
+
+### Worked on
+Phases C1 and C2 of `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` on `feature/internet-calls` (from `feature/master-server`
+`03a406fe`). The PC had about 4 GB free, so **no Gradle, node test, adb or ssh was run**: everything is written, nothing compiled.
+
+### Changed
+- `:server:calls`: `TurnCredentialProvider` with coturn (byte-identical), Cloudflare, cached and pooled providers; one
+  `CloudflareApi` (timeout, retry budget, `cf.api` probe); `CallIceService` answers the remaining TTL, falls back to STUN or
+  unavailable, and has its own `callIce` rate bucket.
+- Configuration: `FLASH_TURN_PROVIDER`, `FLASH_CF_TURN_KEY_ID_FILE`, `FLASH_CF_TURN_API_TOKEN_FILE` (standalone; refuses to start on
+  a bad setup); `FLASH_MASTER_ALERT_EMAILS` (master).
+- `:server:master`: Cloudflare account pool (verified add, primary/backup per organisation, create-store-switch-delete, daily
+  orphan reconcile), hourly GraphQL usage per account and key, warn once per account per month (audit + email), console page,
+  organisation card and Organisations banner; tenants get a `PooledTurnProvider`.
+- Docs: ADR-398 "Built 2026-12-11" (Cloudflare URLs, date, verified/reported, deviations), plan §8, MASTER-MULTITENANT-PLAN
+  §6b.2/§10.5a/§10.6.2, `docs/protocol.md`, `docs/master-routes.txt`, PROBES (`cf.*`), TEST-BACKLOG (CFTURN-01..08,
+  CFACC-01..08 TODO), both deployment guides.
+
+### Why
+Owner decisions D-8, D-15, D-17 (ADR-398, ADR-399): Cloudflare TURN behind a provider, a pool of accounts in master mode, usage
+from Cloudflare's own analytics, warnings only.
+
+### Verification
+- None by build. Checked by reading: every called API's declaration (names, parameters, suspend or not, visibility), the
+  coturn golden values (Python HMAC cross-checked with `openssl`), the Cloudflare endpoints against the official docs on
+  2026-12-10, and the route list against the console routes.
+
+### Remaining
+- A build session: compile and run the tasks listed in `logs/handoff.md`, fix what fails, then the test-server gate (D-16) and the
+  CFTURN/CFACC device checks. C3 waits for OD-2; C4 is on hold.
+
+### Next AI
+Do not deploy before the build session is green. Start with `:server:calls:test`, it has no database.
+
 ## 2026-12-10 — Tenant console: accept as department head, department panel, phone bar; master Monitoring (ADR-402)
 
 ### Worked on

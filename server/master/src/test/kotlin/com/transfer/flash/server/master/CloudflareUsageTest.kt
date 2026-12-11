@@ -38,7 +38,7 @@ class CloudflareUsageTest {
         analyticsTokens += FakeCloudflareAccounts.TOKEN_1
     }
     private val api = fake.api()
-    private val pool = CloudflarePool(cf, store, audit, kek, api) { now }
+    private val pool = CloudflarePool(cf, store, audit, kek, api, clock = { now })
     private val usage = CloudflareUsage(cf, store, audit, pool, api, outbox, listOf("ops@example.com"), clock = { now })
 
     @AfterTest

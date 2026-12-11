@@ -1,5 +1,21 @@
 # Current Handoff
 
+> **2026-12-11 (latest) — Stream C (C1 + C2) on `feature/internet-calls`, committed locally, written WITHOUT A BUILD: nothing
+> compiled or run, NOT deployed, NOT pushed.**
+> - Branch from `feature/master-server` `03a406fe`; worktree `C:\Users\KaliOxygen\Downloads\Flash.worktrees\internet-calls`.
+> - Built in code: Cloudflare TURN provider for a standalone hub (`FLASH_TURN_PROVIDER=cloudflare` + two secret files), the master's
+>   Cloudflare account pool (one key per organisation, primary + backup), hourly usage from Cloudflare GraphQL with warnings, the
+>   master console Cloudflare page. Details: plan §8 "C1/C2 report", ADR-398 "Built 2026-12-11".
+> - **The next session must build first**, one task at a time through `tools\flash-gradle.cmd`:
+>   `:server:calls:test`, `:server:foundation:test`, `:server:mail:test`, `:server:messaging:test`, `:server:master:test`,
+>   `:server:test` (includes `ServerModuleGraphTest`, `RouteTableContractTest`, `HubTenantRuntimeFactoryTest`, `MasterCliTest`),
+>   `:core:calling:jvmTest` and `:core:calling:testAndroidHostTest` (CFTURN-05 client half), then
+>   `node --test server/master/master-ui-tests/` and `node --test server/admin/admin-ui-tests/`. Expect compile fixes.
+> - Then the test-server gate (D-16): CFTURN-01..08 and CFACC-01..08 in `docs/testing/TEST-BACKLOG.md` (Status: TODO). Needs C0
+>   (the owner's Cloudflare account, TURN key and API token).
+> - Owner questions: alert addresses (`FLASH_MASTER_ALERT_EMAILS`), usage of replaced keys ("Other keys"), whether a failing
+>   primary key should show in the console, coturn as a last resort when both pool accounts fail.
+
 > **2026-12-10 (latest) — Tenant console and master Monitoring (ADR-402) on `feature/master-server`, committed locally, NOT fully tested, NOT deployed.**
 > - Built: accept a join request as department head; department panel (add person, make/remove head, remove, invite here);
 >   SIMPLE phone bar Home/Requests/People/Departments; richer Home; master `GET /monitor` and Monitoring page.

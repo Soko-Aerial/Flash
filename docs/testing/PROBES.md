@@ -234,6 +234,24 @@ App log lines (`FlashProbe`, both hosts). Request ids are cut to 8 characters; n
 | `org.join` | `OrgJoinFlow` | a request moved | `step=created` with `request`; `step=poll` with `status` (`pending`, `accepted`, `rejected`, `expired`, `cancelled`, `enrolled`); `step=enrolled`, `rejected`, `expired`, `cancelled` or `used` with `request`; `step=enroll_failed` with `reason` (the enrolment failure); `step=backoff` with `seconds` (after a 429); `step=abandoned_for_invite`; `step=failed` with `reason` (`OrgJoinFailure`); `step=store_failed` / `clear_failed` with `error` (exception class) |
 | `org.join` | `AndroidPendingOrgJoinStore`, `FilePendingOrgJoinStore` | the sealed pending record could not be opened (another account or machine, damaged) and was removed | `step=store`, `result=unreadable` |
 
+## Cloudflare probes (Stream C, INTERNET-CALLS-CLOUDFLARE-PLAN §2, §4, §5)
+
+Server log lines (slf4j, `:server:calls` and `:server:master`). None carries a token, a TURN credential, a full key id (6
+characters at most) or a request body. Written 2026-12-11 without a build; `CloudflareTurnProviderTest`, `TurnProvidersTest` and
+`CloudflareUsageTest` capture the log and check it.
+
+| Probe | Emitted by | When | Fields |
+|---|---|---|---|
+| `cf.api` | `CloudflareApi` | every Cloudflare request, once per attempt | `op` (`turn`, `turn_key.create`, `turn_key.delete`, `turn_key.list`, `graphql`), `status` (HTTP status, 0 for no answer), `ms`; `attempt` on a retry; `error` (`timeout`, `io`, ...) without an answer; `key` (6 characters) for `turn` and `turn_key.delete`. `status=0 error=invalid` (no `ms`): a malformed id or token refused before any request |
+| `cf.api` | `CallIceService` | the provider gave nothing and STUN is served | `op=turn fallback=stun` (under `RELAY_ONLY` the answer is `offLanCallingSupported = false` and the `cf.api` line of the failed request is the only one) |
+| `cf.api` | `CloudflareTurnProvider` | an answer could not be used | `op=turn parse=failed`, `parse=empty`, or `drop=<n>` (entries with an unknown scheme or too long) |
+| `cf.api` | `PooledTurnProvider` | a primary failed and the backup was asked | `op=turn failover=backup org=<slug>`; `accounts=failed` when the master could not read the keys |
+| `cf.verify` | `CloudflarePool` | the throwaway key of "Add account" could not be deleted | `delete=failed status key` (6 characters); the daily reconcile removes it |
+| `cf.usage` | `CloudflareUsage`, `MasterServer` | a usage query failed, or the hourly refresh threw | `account` (the pool id), `month`, `result=failed`, `code` (HTTP status, `graphql`, `token`) or `error` (exception class) |
+| `cf.usage.warn` | `CloudflareUsage` | an account passed its warn percent (once per account per month) | `account`, `month`, `percent` |
+| `cf.reconcile` | `CloudflarePool`, `MasterServer` | the daily orphan reconcile | `account` with `deleted=<n>` or `status=<code>`; `result=failed error=<class>` |
+| `cf.key.delete` | `CloudflarePool` | a replaced key could not be deleted | `result=failed status account key` (6 characters) |
+
 ## Proposed namespaces (not registered, not emitted)
 
 - **`call.quality`** — proposed by stream C for `OPT-O28-03`, **not registered and not emitted**. The `call.*` namespace

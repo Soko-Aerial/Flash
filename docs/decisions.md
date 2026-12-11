@@ -9383,6 +9383,52 @@ by the owner (D-15); OD-1 is not asked until the owner lifts the hold.
   analytics (`callsTurnUsageAdaptiveGroups`, *reported*, verify when building). There are no client-reported usage numbers.
 - **D-16:** every server change runs on the test server before any formal deployment (`IMPLEMENTER-EXPECTATIONS.md` §6).
 
+### Built 2026-12-11 (C1 and C2, branch `feature/internet-calls`): written without a build, not compiled, not run
+Status stays **ACCEPTED in direction**: no Gradle task, node test, test server or device has run any of this code yet.
+
+**Cloudflare documentation checked on 2026-12-10** (fetched pages; *verified* = the page states it, *reported* = inferred or
+taken from a secondary summary):
+
+| Fact | Source | |
+|---|---|---|
+| `POST https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}/credentials/generate-ice-servers`, `Authorization: Bearer <key API token>`, body `{"ttl": <seconds>}`, answer `201` with `{"iceServers": [{"urls": [...], "username"?, "credential"?}]}` (the docs' example mixes `stun:`, `turn:` and `turns:` URLs in one entry or several) | https://developers.cloudflare.com/realtime/turn/generate-credentials/ | verified |
+| No documented lower or upper bound for `ttl` | same page | verified (absence); Flash clamps to 600..86 400 s, a choice, not a Cloudflare rule |
+| Create a TURN key: `POST https://api.cloudflare.com/client/v4/accounts/{account_id}/calls/turn_keys`, body `{"name"}`, answer `201`, `result {uid, name, secret, created, modified}` | https://developers.cloudflare.com/api/resources/calls/subresources/turn/methods/create/ | verified; the plan said `key` and an SDK summary also names `key`, so the parser accepts `secret` or `key` (reported) |
+| List TURN keys: `GET .../calls/turn_keys`, `result` array of `{uid, name, created, modified}` | the same API reference (list method) | verified; pagination is **not** verified: Flash reads one page |
+| Delete a TURN key: `DELETE .../calls/turn_keys/{key_id}`, answer `200` | the same API reference (delete method) | verified |
+| TURN usage: GraphQL `POST https://api.cloudflare.com/client/v4/graphql`, dataset `callsTurnUsageAdaptiveGroups` under `viewer.accounts(filter: {accountTag})`, dimension `keyId`, sums `egressBytes` and `ingressBytes`, filters `date_geq`/`date_leq`; needs the Account Analytics permission | https://developers.cloudflare.com/realtime/turn/analytics/ | verified |
+| Usage is sampled; query one summed figure per customer per period; Cloudflare bills TURN on egress | https://developers.cloudflare.com/realtime/turn/replacing-existing/ | verified |
+| A GraphQL body is `{"query", "variables"}`; variables are typed (`string`, `Date`) | https://developers.cloudflare.com/analytics/graphql-api/getting-started/querying-basics/ | verified |
+| `date_geq`/`date_leq` take a `Date` written `YYYY-MM-DD` | inferred from the analytics examples | reported |
+| Token permission names "Calls Write" and "Account Analytics Read" | API reference "accepted permissions" and the analytics page | reported: the operator confirms them in the dashboard (plan §4.5) |
+
+**As built** (plan §8 "C1/C2 report" lists every file):
+1. `TurnCredentialProvider` with `CoturnProvider` (byte-identical HMAC output, golden test), `CloudflareTurnProvider`,
+   `CachedTurnProvider` (per device, reused while more than half its lifetime is left, one fetch for concurrent misses, LRU cap)
+   and `PooledTurnProvider` (master: primary, then backup for 5 minutes after a primary failure).
+2. One `CloudflareApi` (JDK `HttpClient`, 5 s per request, 2 attempts for idempotent calls only, a shared 10-request retry budget
+   refilled at 10 a minute, probe `cf.api op=<op> status=<code> ms=<n>`, a key id cut to 6 characters, no token, body or URL with
+   a secret in any log line).
+3. `FLASH_TURN_PROVIDER` (`coturn` | `cloudflare` | `none`; unset keeps today's behaviour), `FLASH_CF_TURN_KEY_ID_FILE`,
+   `FLASH_CF_TURN_API_TOKEN_FILE` read with `SecureFiles.readSecretFile`; startup refuses a missing file and names the variable.
+4. `CallIceService` returns the remaining lifetime of a cached issue, STUN only (`cf.api op=turn fallback=stun`) or
+   `offLanCallingSupported = false` under `RELAY_ONLY` when the provider fails, and has its own `callIce` rate bucket (30, 0.5/s).
+5. Master: `master_cf` migration (accounts with sealed tokens, organisation keys sealed, monthly usage), `CloudflarePool`
+   (verify on add, create-store-switch-delete, daily reconcile of `flash-org-*` and `flash-verify-*` orphans older than 1 hour),
+   `CloudflareUsage` (hourly, one GraphQL query per account per month grouped by `keyId`, the previous month again on the 1st,
+   warn once per account per month: audit `cf.usage.warn` plus `cf_usage_warning` email) and the console page.
+
+**Deviations, recorded here so nobody "fixes" them back:**
+- `master_org_cloudflare` has an extra index on `cf_id`; usage rows use `org_id = 0` for "Other keys in this account".
+- Usage on a key that was replaced or deleted during the month is no longer mapped to its organisation and counts under "Other keys"
+  (owner question: keep a key history?).
+- Master administrators have no email address, so the warning email goes to a new `FLASH_MASTER_ALERT_EMAILS` list (owner question).
+- With both pool accounts failing, a tenant gets no TURN (STUN only or unavailable), not the master's coturn; coturn is used only
+  when the organisation has no primary account. An explicit `FLASH_TURN_PROVIDER=coturn` requires URLs and a secret.
+- `RELAY_ONLY` also drops Cloudflare's STUN entries (plan review 2026-12-07). OD-4 is unanswered, so usage only warns.
+- `:server:master` now depends on `:server:calls` (MASTER-MULTITENANT-PLAN §6b.2 updated, `ServerModuleGraphTest` too).
+- A failing primary key shows in the log (`failover=backup`) but not in the console; the console shows usage-check errors only.
+
 ## ADR-399 — Master sends email for console password reset, admin invites and email change (Stream M, 2026-12-07)
 
 ### Status

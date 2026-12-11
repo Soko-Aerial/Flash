@@ -285,10 +285,41 @@ for supported values and validation.
 | `FLASH_TURN_SECRET` | `--turn-secret` | empty | Shared HMAC-SHA1 secret matching coturn `use-auth-secret` / `static-auth-secret` to mint short-lived credentials (≥16 chars in production; keep in environment secret, never CLI) |
 | `FLASH_CALL_ICE_TTL_SECONDS` | `--call-ice-ttl-seconds` | `3600` | Lifetime of minted ICE credentials (`60..86400` seconds) |
 | `FLASH_CALL_MEDIA_POLICY` | `--call-media-policy` | `DIRECT_PREFERRED_RELAY_FALLBACK` | One of `DIRECT_ONLY`, `DIRECT_PREFERRED_RELAY_FALLBACK`, or `RELAY_ONLY` |
+| `FLASH_TURN_PROVIDER` | — | unset | `coturn`, `cloudflare` or `none`; see "Cloudflare TURN" below |
+| `FLASH_CF_TURN_KEY_ID_FILE`, `FLASH_CF_TURN_API_TOKEN_FILE` | — | unset | Files with the Cloudflare TURN key id and its API token (see "Cloudflare TURN") |
 | `FLASH_ALLOW_PERSONAL_HUB_LINK` | `--allow-personal-hub-link` | `true` | Permits clients to link personal/local groups to this Hub (`false` blocks personal group linking) |
 | `FLASH_GROUP_E2EE_MODE` | `--group-e2ee-mode` | `E2EE_REQUIRED` | Organisation group encryption mode: `E2EE_REQUIRED` or `HUB_INSPECTABLE` |
 
 > **Do not pass the two tokens as command-line flags on a shared machine** (SEC-D18-01, audit 2026-10-22): arguments are visible to every local user in the process list. Use the environment variables (a systemd `EnvironmentFile`, a Docker secret or `env_file`) or let the hub create `setup-token.txt`. The `--setup-token` / `--management-token` flags exist for quick local tests only.
+
+### Cloudflare TURN (Stream C, ADR-398; written 2026-12-11 without a build, not yet run on a server)
+
+A standalone hub can take its TURN relays from Cloudflare Realtime TURN instead of coturn. A hub run by a master never reads
+these settings: the master's Cloudflare page gives each organisation its own key.
+
+1. In the Cloudflare dashboard (Realtime → TURN) create a TURN key. Keep its **key id** and **API token**; Cloudflare shows the
+   token once.
+2. On the server, outside the hub's backup tree:
+   ```bash
+   install -d -m 700 ~/flash-secrets/cloudflare
+   install -m 600 /dev/null ~/flash-secrets/cloudflare/turn-key-id     # then paste the key id into it
+   install -m 600 /dev/null ~/flash-secrets/cloudflare/turn-api-token  # then paste the token into it
+   ```
+   Mount them read-only into the container and set:
+   ```text
+   FLASH_TURN_PROVIDER=cloudflare
+   FLASH_CF_TURN_KEY_ID_FILE=/run/secrets/cf-turn-key-id
+   FLASH_CF_TURN_API_TOKEN_FILE=/run/secrets/cf-turn-api-token
+   FLASH_CALL_ICE_TTL_SECONDS=7200
+   FLASH_STUN_URLS=stun:stun.cloudflare.com:3478
+   ```
+3. Start the hub. It refuses to start when a file is missing or readable by others and names the variable. The log shows
+   `Calls: TURN from Cloudflare, key abcdef…, ICE TTL 7200 s` (6 characters of the key id, never the token).
+4. Check: an off-LAN call logs `cf.api op=turn status=201 ms=…` once per device per half-TTL (`docs/testing/PROBES.md`). A failing
+   Cloudflare gives `fallback=stun`, or internet calls unavailable under `RELAY_ONLY`. LAN calls never ask.
+
+Rollback: remove `FLASH_TURN_PROVIDER` (and the two files) and restart; with `FLASH_TURN_SECRET` and `FLASH_TURN_URLS` set the
+hub uses coturn exactly as before.
 
 Subcommands (run with no `serve` argument):
 

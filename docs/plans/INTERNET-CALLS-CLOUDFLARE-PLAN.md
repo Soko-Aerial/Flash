@@ -367,3 +367,55 @@ Every server part of C1–C3 is deployed to the test server (`myserver`, the `~/
 - Secrets under `~/flash-secrets/cloudflare/`, out of the Hub backup tree.
 - E2EE network cost stated per media type (audio about +37 %).
 - CFACC-01..06 moved to C1 (§4.5); CFACC-07..08 stay in C2.
+
+### C1/C2 explain-back 2026-12-11 (before code)
+- C1 standalone (§4.1–§4.4) and C1 master (§4.5) together, then C2 (§5), in one stream on `feature/internet-calls` (from
+  `feature/master-server` `03a406fe`, so M3 exists and §4.5 is built at once). C3 is blocked on OD-2; C4 is on hold (D-15); C0 is
+  the owner's.
+- Constraint of this session: **no build of any kind** (the PC had about 4 GB free). Every test is written and none is run;
+  every API used was checked by reading its declaration; the Cloudflare endpoints were read from the official docs first.
+
+### C1/C2 report 2026-12-11 — written without a build: not compiled, not run
+**Commits** (`feature/internet-calls`, local, not pushed): `2b022bbe` providers and `CloudflareApi`; `d4232450` host tests;
+`d73c5eab` master pool, usage and warnings; `06ea9c02` master and isolation tests; `706cadb8` master console page, strings and
+the `master → calls` module edge; then the docs commit.
+
+**Files.**
+- `:server:calls`: `TurnCredentialProvider.kt` (`TurnIssue`), `CoturnProvider.kt`, `CloudflareApi.kt`, `CloudflareJson.kt`,
+  `CloudflareTurnProvider.kt`, `TurnIssueCache.kt` (`CachedTurnProvider`), `PooledTurnProvider.kt` (`TurnAccount`, `TurnRole`),
+  `TurnProviders.kt` (standalone selection, master fallback), `CallConfigRoutes.kt` (`CallIceService(provider)`, `configFor` is
+  `suspend`, the `callIce` bucket).
+- `:server:foundation`: `ServerConfig` (`turnProvider`, `cfTurnKeyIdFile`, `cfTurnApiTokenFile`, `effectiveTurnProvider`),
+  `HubRateLimits.callIce`, `MailTemplateId.CF_USAGE_WARNING`.
+- `:server`: `HubServices.build(turnProvider = …)` (standalone refuses to start on a bad Cloudflare setup), `FlashServerEngine`,
+  `HubTenantRuntimeFactory.turnProviderFor`, `MasterCli` (warns that `cloudflare` is ignored on a master).
+- `:server:master`: `CloudflareStore.kt` (migration component `master_cf` v1), `CloudflarePool.kt`, `CloudflareUsage.kt`,
+  `MasterKek` seal contexts, `MasterConfig.alertEmails` (`FLASH_MASTER_ALERT_EMAILS`), `TenantSpec.turnAccounts`,
+  `TenantRuntimeManager(turnAccountsFor)`, `MasterServer` wiring (usage hourly from start, reconcile daily), console DTOs and
+  routes, `MasterStrings`, master UI `views/cloudflare.js`, the org card in `views/org.js`, the tile in `views/orgs.js`, route and nav.
+- `:server:mail`: `cf_usage_warning.txt` / `.html`.
+
+**The GraphQL query** (one per active account per month; the previous month again on the 1st, UTC):
+```graphql
+query FlashTurnUsage($accountTag: string, $start: Date, $end: Date) {
+  viewer { accounts(filter: { accountTag: $accountTag }) {
+    callsTurnUsageAdaptiveGroups(filter: { date_geq: $start, date_leq: $end } limit: 1000) {
+      dimensions { keyId } sum { egressBytes ingressBytes } } } }
+}
+```
+A `keyId` that is one of the account's organisation keys counts for that organisation; every other key counts under "Other keys in
+this account" (`org_id = 0`). A failed query keeps the last numbers and records the status on the account.
+
+**Tests written, none run:** `CoturnProviderGoldenTest`, `CloudflareTurnProviderTest`, `CloudflareJsonTest` (+ the docs-example
+fixture `server/calls/src/test/resources/cloudflare/`), `TurnIssueCacheTest`, `CallIceServiceProviderTest`,
+`IceConfigRateLimitTest`, `PooledTurnProviderTest`, `TurnProvidersTest`, `CloudflareIsolationTest` (CFTURN-05 server half),
+`LanCallNeverTouchesTurnTest` (`:core:calling`, CFTURN-05 client half), `CloudflarePoolTest`, `CloudflareUsageTest`, the changed
+`CallSignalingAndIceConfigTest`, `MailTemplatesTest` and `ServerModuleGraphTest`, and the node test
+`server/master/master-ui-tests/cloudflare.test.mjs`.
+
+**Deviations** are listed in ADR-398 "Built 2026-12-11". The most visible: the warning email goes to `FLASH_MASTER_ALERT_EMAILS`;
+a replaced key's usage counts as "Other keys"; a broken primary key shows in the log, not in the console; with both pool accounts
+failing a tenant gets no TURN rather than coturn; the GraphQL usage response is matched against the docs' example, not a recorded
+live answer (record one in CFTURN-07).
+
+**Next:** a build session runs the tasks in `logs/handoff.md`, fixes what does not compile, then the test-server gate (§7a, D-16).

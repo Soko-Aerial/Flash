@@ -37,7 +37,7 @@ class CloudflarePoolTest {
         analyticsTokens += FakeCloudflareAccounts.TOKEN_1
         analyticsTokens += FakeCloudflareAccounts.TOKEN_2
     }
-    private val pool = CloudflarePool(cf, store, audit, kek, fake.api()) { now }
+    private val pool = CloudflarePool(cf, store, audit, kek, fake.api(), clock = { now })
 
     @AfterTest
     fun cleanUp() {
