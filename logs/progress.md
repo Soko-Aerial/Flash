@@ -1,5 +1,57 @@
 # Progress Log
 
+## 2026-12-11 — Session record before the owner moves to a Linux laptop (all streams of the 2026-12-09..11 session)
+
+### Worked on
+One long session across four branches. This entry is the index; each branch has its own detailed entry.
+
+### State of every stream (2026-12-11)
+| Branch (worktree) | Tip | Pushed? | Built / run? | Where the detail is |
+|---|---|---|---|---|
+| `feature/master-server` (`Flash.worktrees/master-server`) | `03a406fe` + this record | `03a406fe` not pushed (1 ahead) | `03a406fe` targeted tests only; full `:server:test` was stopped for low memory | entry below (2026-12-10, ADR-402) |
+| `feature/test-infrastructure` (`Flash.worktrees/test-infra`) | `d9a3327b` | no | **nothing built**: 8 new test files never compiled | that branch's `logs/progress.md` 2026-12-11 (TQ Stage 1) |
+| `feature/internet-calls` (`Flash.worktrees/internet-calls`) | `5688323c` | no | **nothing built** (only `node --check`) | that branch's `logs/progress.md`; plan §8 of `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` |
+| `feature/telegram-audit-p1w2-p2` (`Downloads/Flash`) | `0bdc76ae` | 2 ahead of origin | — | `logs/handoff.md` on that branch |
+
+### Changed in this record
+- `docs/audit/2026-12-10-multitenant-review.md` committed (it was written by a review agent on 2026-12-10 and left uncommitted):
+  1 P0, 11 P1, 22 P2, all from reading code, none reproduced. Six of them are catalogued as NONE rules on
+  `feature/test-infrastructure` (MTEN-R-014..017, OJR-R-014, LOGO-R-005).
+- `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md`: what lives only on the Windows PC, how to move every branch with a git
+  bundle, how to build on Linux, how to check the move.
+- `tools/flash-gradle.sh`: Linux twin of `tools/flash-gradle.ps1` (flock lock, exit 75 on timeout). Syntax-checked with
+  `bash -n` only; never run on Linux.
+
+### Device session results recorded earlier in the session (2026-12-10)
+- Both phones (V760, Infinix) joined "Soko aerial" from "Find an organisation" and enrolled within ~1 s of acceptance: **OJR-09 PASS**.
+- Owner reported chat and invite links working. A call and a second organisation (MTEN-10) are still owed.
+- The Samsung S23 Ultra (`R3CWB08Z7LZ`, Android 17) has the signed release 2.3.2 installed, so the debug test build failed
+  with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. It was **not** uninstalled. Either the owner uninstalls it (loses its data) or
+  a release-signed test build is made.
+
+### Test server state (`myserver`, 2026-12-10)
+- The test master runs the M8 build, not `03a406fe`: the department-head work, phone bar and Monitoring page are **not deployed**.
+- A temporary public Cloudflare link to the master console was opened at the owner's request
+  (container `flash-master-console-tunnel`). It is still running. Close it with
+  `ssh myserver docker rm -f flash-master-console-tunnel` when no longer needed.
+- The debug APK on the V760 and Infinix has the test master's address and listing key built in (`flashMasterUrl` Gradle
+  property); if the hub tunnel's address changes, rebuild and reinstall.
+
+### Open owner decisions collected in this session
+- Multi-tenant review P0: seal the hub/listing keys in backups or change the "useless without master.kek" promise (MTEN-R-014).
+- TQ ambiguities A-1..A-4 (`feature/test-infrastructure` `docs/testing/BUSINESS-RULES.md` §Ambiguities) and T-1 (Kotest/PIT).
+- Cloudflare C1/C2 questions 1-6 (`feature/internet-calls` plan §8), plus OD-2, OD-4, C0.
+- Earlier: OD-3 (production domain/server), OD-6 (mail), M8 sign-off, the device session for the rest of M8.
+
+### Signing key
+`keystore.properties` names `C:\Users\KaliOxygen\.flash-signing\flash-release.jks`, which **does not exist** on 2026-12-11.
+The only copy found is `E:\FlashSigningBackup\flash-release.jks` (with a `keystore.properties`). Copy it before wiping the PC.
+
+### Next AI
+Read `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md` first if you are on the new Linux laptop. Then, with enough RAM:
+run the full `:server:test` for `03a406fe`, build the eight TQ tests (`feature/test-infrastructure` `docs/testing/TESTING-GAPS.md` §4),
+and the C1/C2 build list (`feature/internet-calls` plan §8). Use `tools/flash-gradle.sh` on Linux.
+
 ## 2026-12-10 — Tenant console: accept as department head, department panel, phone bar; master Monitoring (ADR-402)
 
 ### Worked on

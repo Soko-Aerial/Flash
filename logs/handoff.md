@@ -1,5 +1,13 @@
 # Current Handoff
 
+> **2026-12-11 (latest) — Session record; the owner is moving to a Linux laptop.** Read `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md` first.
+> - Four active branches, all local commits, none fully built: `feature/master-server` (`03a406fe` + record),
+>   `feature/test-infrastructure` (`d9a3327b`, 156 business rules, 8 tests WRITTEN), `feature/internet-calls` (`5688323c`, Cloudflare C1/C2, not built),
+>   `feature/telegram-audit-p1w2-p2` (`0bdc76ae`). The index table is in `logs/progress.md` 2026-12-11.
+> - Multi-tenant review committed: `docs/audit/2026-12-10-multitenant-review.md` (1 P0 backups, 11 P1). Write failing tests before fixing.
+> - Test server: the master runs M8, **not** `03a406fe`; the temporary console tunnel `flash-master-console-tunnel` is still up.
+> - Signing key: only copy is `E:\FlashSigningBackup\` (the path in `keystore.properties` is gone). Linux build lock: `tools/flash-gradle.sh` (not yet run).
+
 > **2026-12-10 (latest) — Tenant console and master Monitoring (ADR-402) on `feature/master-server`, committed locally, NOT fully tested, NOT deployed.**
 > - Built: accept a join request as department head; department panel (add person, make/remove head, remove, invite here);
 >   SIMPLE phone bar Home/Requests/People/Departments; richer Home; master `GET /monitor` and Monitoring page.
