@@ -1,5 +1,41 @@
 # Progress Log
 
+## 2026-12-11 — TQ Stage 1: business-rule catalogue and traceability (and Stage 4 tests written, not run)
+
+### Worked on
+The TQ plan's Stage 1 on `feature/test-infrastructure`, without any build (owner: the PC has ~4 GB free RAM).
+
+### Changed
+- `docs/testing/BUSINESS-RULES.md`: 156 rules in the plan §4.1 format across 13 areas, each with `Enforced at` `path:line` and the tests that prove it; §Ambiguities A-1..A-4.
+- `docs/testing/TEST-MATRIX.md`: generated from the catalogue by the new `tools/testing/build_matrix.py`.
+- `tools/testing/check_matrix.py`: validates rule ids, `path:line` references, cited test functions, backlog ids, matrix rows and statuses. Proven to catch a bad line and a missing test on a temporary copy.
+- `docs/testing/TESTING-GAPS.md` §1 (risk-ranked gaps), §3 (limits), §4 (next steps); `docs/testing/TESTING.md` §5 (tooling).
+- Eight new test files, WRITTEN (never compiled or run):
+  - `core/security/src/commonTest/.../crypto/E2eFrameCodecTagBindingTest.kt (SEC-R-001/002)`
+  - `core/security/src/commonTest/.../enterprise/HubFileKeyRedactionTest.kt (SEC-R-004)`
+  - `core/engine/src/commonTest/.../FlashPathSanitizerPropertyTest.kt (XFER-R-006)`
+  - `core/transfer/src/commonTest/.../model/FlashTransferCanRetryTest.kt (XFER-R-012, A-1)`
+  - `server/foundation/src/test/.../http/ClientAddressPropertyTest.kt (HUB-R-006)`
+  - `server/foundation/src/test/.../http/CanonicalPathPropertyTest.kt (HUB-R-007, A-3)`
+  - `core/messaging/src/commonTest/.../protocol/GroupPolicyMemberLimitTest.kt (GRP-R-013)`
+  - `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt (PERS-R-006)`
+
+### Why
+Plan Stage 1 needs ≥150 rules with traceability; the gaps found while reading (AAD binding, v2 member limit, backup exclusions) had no test at all.
+
+### Verification
+- `python tools/testing/check_matrix.py` → OK (156 rules, 156 rows); `python tools/testing/build_matrix.py --check` → current.
+- **No Gradle ran. No test ran. No mutation ran.** COVERED means a test was read and matches the rule; the baseline PASS is Stage 0's (`7e7c9b9c`).
+- Lesson recorded: list a test file's functions in full before calling a rule WEAK or NONE (OJR-R-008 was first marked WEAK because the listing was truncated).
+
+### Remaining
+- Compile, run and mutation-check the eight new tests; then WRITTEN → COVERED.
+- Six NONE rules from the 2026-12-10 multi-tenant review need failing tests before their fixes (MTEN-R-014..017, OJR-R-014, LOGO-R-005).
+- Owner answers A-1..A-4 (T-5).
+
+### Next AI
+Run `TESTING-GAPS.md` §4 step 1 in a session with enough RAM, through `tools\flash-gradle.cmd` only.
+
 ## 2026-12-10 — TQ Stage 0: Set-up and measured baseline — PASS
 
 ### Gate

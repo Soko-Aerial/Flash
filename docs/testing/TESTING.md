@@ -118,3 +118,28 @@ python tools/testing/junit_summary.py --since <unix_epoch_or_iso8601> --details
 4. `:desktop:jvmTest` — `FlashHubWorkspaceRenderTest.renderWorkspaceStates[jvm]` (`Set FLASH_HUB_RENDER_DIR to capture the Hub review matrix`; opt-in screenshot capture)
 5. `:desktop:jvmTest` — `FlashWorkspaceTabsRenderTest.renderTabs[jvm]` (`Set FLASH_TABS_RENDER_DIR for the native review matrix`; opt-in screenshot capture)
 6. `:ui:platform-shims:jvmTest` — `WindowsVideoPlayerTest.packaged Media Foundation decodes seeks and pauses a local video[jvm]` (`Set FLASH_WINDOWS_VIDEO_FIXTURE to a local Windows H.264 clip of at least four seconds`; opt-in local video fixture)
+
+## 5. Business-Rule Catalogue and Traceability (Stage 1)
+
+- [`BUSINESS-RULES.md`](BUSINESS-RULES.md): every rule, with `AREA-R-nnn` id, where it is enforced (`path:line`), the tests
+  that prove it (`path#function`), and a Status. §Ambiguities holds the open questions for the owner.
+- [`TEST-MATRIX.md`](TEST-MATRIX.md): one row per rule. **Generated** — never edit the table by hand:
+
+  ```text
+  python tools/testing/build_matrix.py            # rewrite the table from BUSINESS-RULES.md
+  python tools/testing/build_matrix.py --check    # fail if the table is out of date
+  python tools/testing/check_matrix.py            # validate every reference
+  ```
+
+- `check_matrix.py` fails when:
+  - a rule id is duplicated;
+  - an `Enforced at` file is missing or its line is past the end of the file;
+  - a cited test function is not declared in its file;
+  - a `TEST-BACKLOG:<ID>` does not exist;
+  - a matrix row and a rule do not match;
+  - a Status is not one of COVERED, WEAK, NONE, AMBIGUOUS, WRITTEN, OBSOLETE.
+
+  It checks that references exist, not that tests pass.
+- **WRITTEN** means a test was written in a session that could not build. It is not evidence. A build session must run it,
+  mutation-check it, and only then change it to COVERED, recording the commit and date in "Last verified".
+- When you change a rule's code, update its `Enforced at` line and rerun both scripts.

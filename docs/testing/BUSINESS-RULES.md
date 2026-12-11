@@ -2790,3 +2790,190 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
 
+---
+
+## Review findings 2026-12-10 (rules with no test yet)
+
+These rules come from the multi-tenant review of 2026-12-10. The reviewer read the code paths; nobody has run a reproduction. Each is NONE until a test reproduces it (plan §7 rule: a regression test must fail before the fix).
+
+### MTEN-R-014 — A backup must not open organisations without the master key: the delegate keys, listing key and hub sealing keys in the data archive must be sealed, or the docs must not promise it
+
+- **Priority:** P0
+- **Area / module:** master / ops `tools/master-test-server`
+- **Source of the requirement:** ADR-401 (backups); review finding 1
+- **Enforced at:** `tools/master-test-server/backup.sh:16`
+- **Preconditions:** a master with organisations
+- **Input:** take a backup; read `data.tar.gz` without `master.kek`
+- **Expected output / state change:** nothing in the archive lets anyone sign listings, run a trusted hub or unseal mailboxes
+- **Prohibited:** a stolen backup equal to a stolen server
+- **Failure conditions:** n/a
+- **Boundaries:** each key file in the data directory
+- **Tests:** TEST-BACKLOG:MTEN-13
+- **Category:** resilience, security
+- **Status:** NONE
+- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). The script's comment says the archive is useless without `master.kek`; the reviewer lists plaintext `server-identity.pk8`, `delegation.cert`, `data.key`, `join-links.key` and the listing private key in it. A host test can assert the archive list contains no file that the master seals. Owner decision needed: seal them or change the promise.
+- **Mutation:** not run
+- **Last verified:** —
+
+### MTEN-R-015 — Provisioning never adopts an existing tenant database, data directory or hub key: a reused organisation id after a master restore is refused
+
+- **Priority:** P1
+- **Area / module:** master / `:server:master`
+- **Source of the requirement:** ADR-394 (tenant databases); review finding 4
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:59`
+- **Preconditions:** a restored, older `flash_master` whose id sequence is behind
+- **Input:** create an organisation
+- **Expected output / state change:** refused, or a fresh id that maps to no existing `flash_org_N`
+- **Prohibited:** silently taking over an old organisation's data (cross-tenant exposure)
+- **Failure conditions:** provisioning fails with a clear reason
+- **Boundaries:** the first id after a restore
+- **Tests:** none
+- **Category:** integration, security
+- **Status:** NONE
+- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). `CREATE DATABASE` runs only when the database is missing, so an existing one is adopted.
+- **Mutation:** not run
+- **Last verified:** —
+
+### MTEN-R-016 — Changing an admin's email to an address another admin of the same organisation already holds is refused without removing that admin's console-email entry
+
+- **Priority:** P1
+- **Area / module:** master / `:server:master`
+- **Source of the requirement:** D-11 (email sign-in); review finding 5
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgAdmins.kt:81`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgAdmins.kt:86`
+- **Preconditions:** admins A and B in one organisation
+- **Input:** operator changes A's email to B's address
+- **Expected output / state change:** refused as taken; B still signs in at `/console`
+- **Prohibited:** breaking another admin's sign-in; letting another organisation take the address
+- **Failure conditions:** refused
+- **Boundaries:** same organisation vs another
+- **Tests:** none
+- **Category:** integration
+- **Status:** NONE
+- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). `reserveConsoleEmail` succeeds for the same organisation, the hub answers taken, and the `finally` releases the address that belongs to B.
+- **Mutation:** not run
+- **Last verified:** —
+
+### MTEN-R-017 — A delegation renewal uses the organisation's current device limit, never a copy read before an operator change
+
+- **Priority:** P1
+- **Area / module:** master / `:server:master`
+- **Source of the requirement:** ADR-396 (renewal); review
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:25`, `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:49`
+- **Preconditions:** an organisation due for renewal
+- **Input:** operator changes the device limit while the daily run is in progress
+- **Expected output / state change:** the renewed delegation carries the new limit
+- **Prohibited:** re-issuing the old limit
+- **Failure conditions:** renewal re-reads the row
+- **Boundaries:** a change during the loop
+- **Tests:** none
+- **Category:** concurrency
+- **Status:** NONE
+- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). `renewDue` iterates a snapshot from `store.orgs()`; `renew` uses `org.maxDevices` from it.
+- **Mutation:** not run
+- **Last verified:** —
+
+### OJR-R-014 — Join-request poll and cancel cannot be multiplied by random ids into a hub-wide load, and a poll never takes the hub's write lock
+
+- **Priority:** P1
+- **Area / module:** org join / `:server:identity`
+- **Source of the requirement:** D-6 (join requests); review finding 2
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:124`
+- **Preconditions:** a hub with join requests open
+- **Input:** many polls with random request ids
+- **Expected output / state change:** bounded by a per-address limit too; polls read without the write lock; real applicants unaffected
+- **Prohibited:** an unauthenticated caller stalling hub writes or exhausting the limiter table
+- **Failure conditions:** 429
+- **Boundaries:** limiter table full
+- **Tests:** none
+- **Category:** security, resilience
+- **Status:** NONE
+- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). The limiter key is only the request id taken from the path.
+- **Mutation:** not run
+- **Last verified:** —
+
+### LOGO-R-005 — A logo's decoded size is bounded, not only its file size and side length, so one upload cannot exhaust the master's memory
+
+- **Priority:** P1
+- **Area / module:** logos / `:server:admin`
+- **Source of the requirement:** ADR-398 (logos); review finding 3
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:26`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:27`
+- **Preconditions:** a master running every tenant in one JVM
+- **Input:** a 4096×4096 16-bit PNG under 1 MiB; two at once
+- **Expected output / state change:** refused before full decode, or decoded within a fixed pixel budget
+- **Prohibited:** one organisation crashing every organisation (OOM exit)
+- **Failure conditions:** refused with the logo sentence
+- **Boundaries:** exactly 4096 px; 8 vs 16 bits
+- **Tests:** none
+- **Category:** security, performance
+- **Status:** NONE
+- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). The reviewer estimates ~128 MiB per decode; not measured.
+- **Mutation:** not run
+- **Last verified:** —
+
+### OJR-R-015 — A request the hub reports ENROLLED while this device has no credentials is shown as expired
+
+- **Priority:** P1
+- **Area / module:** org join / `:core:enterprise`
+- **Source of the requirement:** OJR plan; review
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:319`
+- **Preconditions:** a waiting request; the app lost the enrol answer
+- **Input:** poll answers ENROLLED
+- **Expected output / state change:** current: Expired + notification
+- **Prohibited:** —
+- **Failure conditions:** —
+- **Boundaries:** credentials present → Enrolled
+- **Tests:** `core/enterprise/src/sharedTest/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlowTest.kt#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow`
+- **Category:** state-machine
+- **Status:** AMBIGUOUS
+- **Note:** see §Ambiguities A-4. The test asserts today's result; the reviewer calls it wrong. Do not change the expectation without the owner's answer.
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## Ambiguities
+
+Where the code, the docs and the tests disagree. **Nothing here is decided.** Until the owner answers (plan decision T-5),
+today's behaviour stays and any test that pins it is named `_characterised`: it records what happens, not what is required.
+
+### A-1 — Is `canRetry` meant for finished direct transfers? (XFER-R-012)
+
+- **Code:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/model/FlashTransfer.kt:99`.
+  `canRetry` is true for every direct row that is not Cancelled, including Completed, Queued and Active.
+- **Docs:** ADR-219 / ADR-220 call it "the one Retry predicate". The KDoc above it explains only the hub case.
+- **Tests:** `FlashTransferCanRetryTest#a direct completed transfer reports canRetry_characterised` (new, not run) pins today's result.
+  `TransfersUiMapperTest` only compares the UI flag to `canRetry`.
+- **Why it matters:** every caller seen so far also checks for Failed, so nothing is wrong on screen today. A new caller
+  that trusts the name would offer Retry on a finished file.
+- **Question for the owner:** should `canRetry` be false for Completed (and Queued/Active), or is "the caller also checks
+  Failed" the intended contract?
+
+### A-2 — Fourth pin: 409 or 400? (HUB-R-013)
+
+- **Code:**
+  - the device API answers 409 (`server/announcements/src/main/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutes.kt:217`);
+  - the console admin route answers 400 (`server/admin/src/main/kotlin/com/transfer/flash/server/admin/AnnouncementAdminRoutes.kt:242`).
+- **Docs:** `docs/protocol.md` lines 1503 and 1514 say `409 ERR_PIN_LIMIT`.
+- **Tests:** only the device route is tested (`AnnouncementRoutesTest#pinLimitEnforcedAtMaxThree`). Nothing pins the console's 400.
+- **Question for the owner:** should the console also answer 409, as the protocol says? The console JS reads the error
+  code, not the status, so changing it to 409 looks safe; check `admin-ui/js/views/announcements.js` before changing it.
+
+### A-3 — Should `%3F` and `%23` survive canonicalisation as literal `?` and `#`? (HUB-R-007)
+
+- **Code:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RequestPathGuard.kt:34` (`CanonicalPath.of`).
+  `/a%3fb` becomes `/a?b`, so the canonical path is not a fixed point for those inputs.
+- **Docs:** ADR-127 REV-03 says "canonical request paths" and does not cover encoded query or fragment characters.
+- **Tests:** `CanonicalPathPropertyTest#an encoded question mark becomes part of the segment_characterised` (new, not run).
+- **Why it matters:** if a later layer re-parses the canonical path as a URL, `?` would split it there. No such layer was
+  found, so this is a latent risk, not a known bug.
+- **Question for the owner:** keep the decoded character, refuse the path, or re-encode `?` and `#`?
+
+### A-4 — ENROLLED with no local credentials: expired or enrolled? (OJR-R-015)
+
+- **Code:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:319`.
+  When the hub reports ENROLLED but this device holds no credentials, the request ends as Expired, with a notification.
+- **Docs:** the OJR plan says a used request is over. The 2026-12-10 multi-tenant review calls this result wrong: an
+  enrolment whose answer the app lost looks expired to the person.
+- **Tests:** `OrgJoinFlowTest#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow` asserts Expired for this case.
+- **Question for the owner:** should this case say "already used, ask the admin for an invite" instead of "expired", or
+  should the app retry the enrolment? Until answered, the existing test must not be changed.
