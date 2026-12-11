@@ -46,7 +46,7 @@ its mutation check.
 
 | Rule | Status | Gap | Proposed test |
 |---|---|---|---|
-| SWM-R-014 | WEAK | The desktop's swarm default (ON) has no test; Android's has | One case in `DesktopSettingsStoreTest` |
+| — | — | No P2 gap open (SWM-R-014 was wrongly WEAK; corrected 2026-12-11) | — |
 
 ---
 

@@ -2392,10 +2392,10 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Prohibited:** a default that silently flips
 - **Failure conditions:** none
 - **Boundaries:** an existing opt-out across upgrade
-- **Tests:** `core/persistence/src/androidHostTest/kotlin/com/transfer/flash/core/persistence/settings/FlashSettingsDataStoreTest.kt#groupSwarmEnabled defaults to TRUE and an explicit opt-out is stored`, TEST-BACKLOG:SWM-46
+- **Tests:** `core/persistence/src/androidHostTest/kotlin/com/transfer/flash/core/persistence/settings/FlashSettingsDataStoreTest.kt#groupSwarmEnabled defaults to TRUE and an explicit opt-out is stored`, `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopSettingsStoreTest.kt#groupSwarmDefaultsOnAndPersists`, `TEST-BACKLOG:SWM-46`
 - **Category:** unit
-- **Status:** WEAK
-- **Note:** Android's default is tested; the desktop default (`DesktopSettings.groupSwarmEnabled`) has no named test in `DesktopSettingsStoreTest` (checked: no swarm test there). Proposed in TESTING-GAPS P2.
+- **Status:** COVERED
+- **Note:** corrected 2026-12-11 from WEAK: the desktop test exists; an earlier `grep` treated `DesktopSettingsStoreTest.kt` as binary and printed nothing. Use `grep -a` on test files.
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
 
