@@ -24,6 +24,9 @@ import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.ChallengeResponseAuth
 import com.transfer.flash.server.calls.CallIceService
+import com.transfer.flash.server.calls.TurnCredentialProvider
+import com.transfer.flash.server.calls.TurnProviders
+import com.transfer.flash.server.security.SecretFileException
 import com.transfer.flash.server.calls.callConfigRoutes
 import com.transfer.flash.server.http.ClientAddressResolver
 import com.transfer.flash.server.auth.DelegationLoad
@@ -264,6 +267,11 @@ class HubServices private constructor(
             },
             /** The master that runs this hub (M3 §7.6); standalone callers leave the default. */
             masterHooks: MasterHooks = MasterHooks.None,
+            /**
+             * Where TURN credentials come from (INTERNET-CALLS-CLOUDFLARE-PLAN §4). Null builds it from [config]
+             * ([TurnProviders.standalone]: coturn, Cloudflare or none); a master passes the organisation's pooled provider (§4.5).
+             */
+            turnProvider: TurnCredentialProvider? = null,
         ): HubServices {
             val dataDir = File(config.dataDir)
             Files.createDirectories(dataDir.toPath())
@@ -285,6 +293,16 @@ class HubServices private constructor(
                 keyStore.loadOrCreateDelegateKey()
             } catch (e: Exception) {
                 throw HubStartupException("Refusing to start: the hub key files in $dataDir are unusable (${e.message}). Restore them from backup; they are never regenerated over an existing file.", e)
+            }
+
+            // 3. TURN (Stream C). Read before the database opens, so a missing or unreadable Cloudflare file refuses the start
+            //    with nothing to close. The secret text is never in the message.
+            val turn = turnProvider ?: try {
+                TurnProviders.standalone(config, clockMs = clock)
+            } catch (e: SecretFileException) {
+                throw HubStartupException("Refusing to start: ${e.message}", e)
+            } catch (e: IllegalArgumentException) {
+                throw HubStartupException("Refusing to start: ${e.message}", e)
             }
 
             val db = database ?: openHubDatabase(config)
@@ -590,8 +608,7 @@ class HubServices private constructor(
                     approvalRoutes(stepUp = stepUp, principalResolver = resolver, limits = limits, audit = audit, enabled = config.consoleProfile == ConsoleProfile.FULL)
                     val callIce = CallIceService(
                         stunUrls = config.stunUrls,
-                        turnUrls = config.turnUrls,
-                        turnSharedSecret = config.turnSharedSecret,
+                        provider = turn,
                         ttlSeconds = config.callIceTtlSeconds,
                         mediaPolicy = config.callMediaPolicy,
                         clockMs = clock,

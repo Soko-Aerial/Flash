@@ -147,10 +147,15 @@ class HubRateLimits(
     val consoleForgotEmail: TokenBucketLimiter = TokenBucketLimiter(3, 3.0 / HOUR_S, idleTtlMs = HOUR_MS, clock = clock),
     /** Per client IP on the same route: 10 per hour. */
     val consoleForgotIp: TokenBucketLimiter = TokenBucketLimiter(10, 10.0 / HOUR_S, idleTtlMs = HOUR_MS, clock = clock),
+    /**
+     * Per authenticated device on `GET /api/v1/calls/ice-config` (INTERNET-CALLS-CLOUDFLARE-PLAN §4.3): burst 30, then 1 every 2 s.
+     * A cache miss there can cost a Cloudflare request, so a looping client is refused before it reaches Cloudflare.
+     */
+    val callIce: TokenBucketLimiter = TokenBucketLimiter(30, 0.5, clock = clock),
 ) {
     fun sweepAll() {
         auth.sweep(); verify.sweep(); verifyIp.sweep(); enroll.sweep(); adminLogin.sweep(); principal.sweep(); unauthenticated.sweep(); sealingKey.sweep(); directorySync.sweep(); directoryPeople.sweep(); announcementPost.sweep(); announcementRead.sweep(); fileWrite.sweep(); fileRead.sweep(); joinLinks.sweep(); deviceName.sweep()
-        orgJoinCreateIp.sweep(); orgJoinCreateDevice.sweep(); orgJoinPoll.sweep(); consoleForgotEmail.sweep(); consoleForgotIp.sweep()
+        orgJoinCreateIp.sweep(); orgJoinCreateDevice.sweep(); orgJoinPoll.sweep(); consoleForgotEmail.sweep(); consoleForgotIp.sweep(); callIce.sweep()
     }
 
     companion object {
@@ -184,6 +189,7 @@ class HubRateLimits(
                 orgJoinPoll = big(),
                 consoleForgotEmail = big(),
                 consoleForgotIp = big(),
+                callIce = big(),
             )
         }
     }

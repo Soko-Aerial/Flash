@@ -307,7 +307,8 @@ public class FlashServerEngine(
                 isOnline = connectionPool::isConnected,
                 contactPolicy = directory.contactPolicy,
             )
-            val callIce = CallIceService(
+            // The legacy engine keeps coturn only (Stream C wires providers in HubServices).
+            val callIce = CallIceService.coturn(
                 stunUrls = config.stunUrls,
                 turnUrls = config.turnUrls,
                 turnSharedSecret = config.turnSharedSecret,
