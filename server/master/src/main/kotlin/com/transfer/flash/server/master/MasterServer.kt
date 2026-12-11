@@ -1,5 +1,6 @@
 package com.transfer.flash.server.master
 
+import com.transfer.flash.server.calls.CloudflareApi
 import com.transfer.flash.server.tenancy.MasterHooks
 import java.security.PrivateKey
 import com.transfer.flash.server.http.ClientAddressResolver
@@ -55,7 +56,25 @@ class MasterServer(
     private val mailScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Each organisation's side of the master (§7.8); its mail goes through the outbox only when SMTP is configured. */
     private val hooksFor: (Long) -> MasterHooks = { OrgHooks(store, audit, it, mailOutbox.takeIf { config.mail != null }) }
-    val runtimes = TenantRuntimeManager(store, kek, databases, factory, config.publicUrl, config.tenantPoolSize, hooksFor)
+
+    /** Stream C (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5, §5): the Cloudflare pool, its usage, and the one Cloudflare client. */
+    private val cloudflareApi = CloudflareApi()
+    val cloudflareStore = CloudflareStore(db)
+    val cloudflarePool = CloudflarePool(cloudflareStore, store, audit, kek, cloudflareApi, clock)
+    val cloudflareUsage = CloudflareUsage(
+        cloudflareStore, store, audit, cloudflarePool, cloudflareApi, mailOutbox.takeIf { config.mail != null }, config.alertEmails, clock,
+    )
+
+    val runtimes = TenantRuntimeManager(
+        store = store,
+        kek = kek,
+        databases = databases,
+        factory = factory,
+        publicUrl = config.publicUrl,
+        poolSize = config.tenantPoolSize,
+        hooksFor = hooksFor,
+        turnAccountsFor = { orgId -> cloudflarePool.turnAccounts(orgId) },
+    )
     val provisioner = OrgProvisioner(store, audit, kek, databases, runtimes, delegations, config.orgsDir, hooksFor, clock)
     val operations = OrgOperations(store, audit, delegations, runtimes, clock)
     val orgAdmins = OrgAdmins(store, audit, runtimes, hooksFor, clock)
@@ -70,6 +89,8 @@ class MasterServer(
     val console = MasterConsoleWeb(
         auth, store, audit, provisioner, operations, orgAdmins, mail, runtimes, delegations, config.publicUrl, consoleShared,
         monitor = MasterMonitor(store, runtimes, delegations, mail, config.dataDir),
+        cloudflarePool = cloudflarePool,
+        cloudflareUsage = cloudflareUsage,
     )
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "flash-master-daily").apply { isDaemon = true } }
@@ -104,6 +125,9 @@ class MasterServer(
         scheduler.scheduleWithFixedDelay({ runCatching { renewer.renewDue() } }, 1, 1, TimeUnit.DAYS)
         reconcileConsoleLogins()
         scheduler.scheduleWithFixedDelay(::reconcileConsoleLogins, 1, 1, TimeUnit.HOURS)
+        // Cloudflare usage hourly and at start (§5.1); orphaned TURN keys daily (§4.5). Both stay quiet without accounts.
+        scheduler.scheduleWithFixedDelay(::refreshCloudflareUsage, 0, 1, TimeUnit.HOURS)
+        scheduler.scheduleWithFixedDelay(::reconcileCloudflareKeys, 1, 24, TimeUnit.HOURS)
         val smtp = config.mail
         if (smtp != null && mailWorker != null) {
             mailWorker.start(mailScope)
@@ -124,6 +148,16 @@ class MasterServer(
         runCatching { runBlocking { reconciler.reconcile() } }
             .onSuccess { if (it > 0) log.info("master.console.reconcile changed={}", it) }
             .onFailure { log.warn("master.console.reconcile result=failed error={}", it.javaClass.simpleName) }
+    }
+
+    private fun refreshCloudflareUsage() {
+        runCatching { runBlocking { cloudflareUsage.refresh() } }
+            .onFailure { log.warn("cf.usage result=failed error={}", it.javaClass.simpleName) }
+    }
+
+    private fun reconcileCloudflareKeys() {
+        runCatching { runBlocking { cloudflarePool.reconcile() } }
+            .onFailure { log.warn("cf.reconcile result=failed error={}", it.javaClass.simpleName) }
     }
 
     fun stop() {

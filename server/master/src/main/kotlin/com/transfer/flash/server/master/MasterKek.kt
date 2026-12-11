@@ -62,6 +62,12 @@ object MasterSeal {
     fun rootPrivateKey(orgId: Long): String = "flash-master-root-v1|$orgId"
     fun dbPassword(orgId: Long): String = "flash-master-dbpw-v1|$orgId"
     fun adminTotp(username: String): String = "flash-master-totp-v1|$username"
+
+    /** A pool account's Cloudflare API token (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5). */
+    fun cfToken(cfId: Long): String = "flash-master-cf-token-v1|$cfId"
+
+    /** The secret of the TURN key made for [orgId] in account [cfId] (§4.5). */
+    fun cfTurnKey(orgId: Long, cfId: Long): String = "flash-master-cf-turnkey-v1|$orgId|$cfId"
 }
 
 /** The master cannot start or a master command cannot run; the message says what to do. */
