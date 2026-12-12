@@ -138,11 +138,43 @@ class MailOutboxTest {
 
     @Test
     fun aBadAddressOrParameterIsRefusedAtQueueTime() {
-        assertFailsWith<IllegalArgumentException> { queueReset("not an address") }
+        for (bad in listOf("not an address", "a,b@example.com", "a;b@example.com", "a(b)@example.com", "\"a\"@example.com")) {
+            assertFailsWith<IllegalArgumentException>(bad) { queueReset(bad) }
+        }
         assertFailsWith<IllegalArgumentException> {
             db.immediate { conn -> outbox.queue(conn, 7, "bob@example.com", MailTemplateId.PASSWORD_RESET, mapOf("org" to "Acme", "link" to link)) }
         }
         assertEquals(0L, db.withConnection { c -> c.queryOne("SELECT count(*) FROM master_mail_outbox") { it.getLong(1) }!! })
+    }
+
+    @Test
+    fun aMalformedAddressOrUnknownTemplateDoesNotStopLaterMail() = runTest {
+        // Insert a pre-existing malformed address row and an unknown template row directly in the outbox table,
+        // followed by a valid email, and run the real AngusMailTransport against TestSmtpServer.
+        val badAddrId = queueReset("placeholder@example.com")
+        val badTplId = queueReset("placeholder2@example.com")
+        db.immediate { conn ->
+            conn.prepareStatement("UPDATE master_mail_outbox SET to_address = ? WHERE id = ?").use { st ->
+                st.setString(1, "a;b@example.com"); st.setLong(2, badAddrId); st.executeUpdate()
+            }
+            conn.prepareStatement("UPDATE master_mail_outbox SET template = ? WHERE id = ?").use { st ->
+                st.setString(1, "removed_template"); st.setLong(2, badTplId); st.executeUpdate()
+            }
+        }
+        val goodId = queueReset("ok@example.com")
+        val cert = TestCertificate("localhost")
+        TestSmtpServer(cert).use { server ->
+            val cfg = MailConfig(
+                host = "localhost", port = server.port, security = SmtpSecurity.STARTTLS, user = null, password = null,
+                from = jakarta.mail.internet.InternetAddress("Flash <no-reply@flash.test>"), replyTo = null,
+            )
+            val realTransport = AngusMailTransport(cfg, cert.trustingFactory()) { now }
+            assertEquals(3, worker(realTransport).sendDue())
+            assertEquals("failed", row(badAddrId).status)
+            assertEquals("failed", row(badTplId).status)
+            assertEquals("sent", row(goodId).status)
+            assertTrue(server.data!!.contains("To: ok@example.com"))
+        }
     }
 
     @Test

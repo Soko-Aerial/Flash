@@ -224,6 +224,43 @@ class OrgProvisionerTest {
         assertEquals(listOf("ROW:done", "DIR:done", "ROLE_DB:done", "ROOT:done", "HUB_KEY:done", "DELEGATION:done", "DELEGATION:failed"), steps.take(7))
     }
 
+    @Test
+    fun createRefusesPreExistingNonEmptyDirectoryAndTouchesNothing() {
+        val nextId = db.withConnection { c -> c.queryOne("SELECT last_value + CASE WHEN is_called THEN 1 ELSE 0 END FROM master_orgs_org_id_seq") { it.getLong(1) } }!!
+        val existingDir = root.resolve(nextId.toString())
+        Files.createDirectories(existingDir)
+        val sentinel = existingDir.resolve("server-identity.pk8")
+        Files.writeString(sentinel, "other-org-key")
+
+        val stopped = assertIs<ProvisionOutcome.Stopped>(create(slug = "globex", name = "Globex"))
+        assertEquals(ProvisioningStep.DIR, stopped.step)
+        assertTrue(stopped.error.contains("not empty"), stopped.error)
+        assertEquals("other-org-key", Files.readString(sentinel), "existing files untouched")
+
+        val retried = assertIs<ProvisionOutcome.Stopped>(runBlocking { provisioner.retry(stopped.org.orgId, "ops") })
+        assertEquals(ProvisioningStep.DIR, retried.step)
+        assertEquals("other-org-key", Files.readString(sentinel))
+    }
+
+    @Test
+    fun createRefusesPreExistingRoleOrDatabaseFromAnotherMaster() {
+        val nextId = db.withConnection { c -> c.queryOne("SELECT last_value + CASE WHEN is_called THEN 1 ELSE 0 END FROM master_orgs_org_id_seq") { it.getLong(1) } }!!
+        val orphanDb = "flash_org_$nextId"
+        databases.ensure(orphanDb, "original-password-not-to-be-touched")
+        try {
+            val stopped = assertIs<ProvisionOutcome.Stopped>(create(slug = "globex", name = "Globex"))
+            assertEquals(ProvisioningStep.ROLE_DB, stopped.step)
+            assertTrue(stopped.error.contains("already exists"), stopped.error)
+            assertNull(store.secrets(stopped.org.orgId), "secrets row not inserted before absence check")
+
+            val retried = assertIs<ProvisionOutcome.Stopped>(runBlocking { provisioner.retry(stopped.org.orgId, "ops") })
+            assertEquals(ProvisioningStep.ROLE_DB, retried.step)
+            assertTrue(retried.error.contains("already exists"), retried.error)
+        } finally {
+            databases.drop(orphanDb)
+        }
+    }
+
     private companion object {
         const val BOSS = "boss@acme.example"
     }

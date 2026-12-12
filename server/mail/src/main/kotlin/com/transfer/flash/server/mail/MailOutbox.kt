@@ -9,6 +9,8 @@ import com.transfer.flash.server.storage.query
 import com.transfer.flash.server.storage.update
 import com.transfer.flash.server.tenancy.MailTemplateId
 import com.transfer.flash.server.text.ConsoleEmail
+import jakarta.mail.internet.AddressException
+import jakarta.mail.internet.InternetAddress
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -34,7 +36,8 @@ class DueMail internal constructor(
     val id: Long,
     val mailUuid: String,
     val to: String,
-    val template: MailTemplateId,
+    val template: MailTemplateId?,
+    val rawTemplate: String,
     val attempts: Int,
     internal val sealedParams: ByteArray,
 )
@@ -63,6 +66,11 @@ class MailOutbox(
      */
     fun queue(conn: Connection, orgId: Long?, to: String, template: MailTemplateId, params: Map<String, String>): Long {
         val address = requireNotNull(ConsoleEmail.normalize(to)) { "not an email address" }
+        try {
+            InternetAddress(address, true)
+        } catch (e: AddressException) {
+            throw IllegalArgumentException("not an email address", e)
+        }
         templates.render(template, params)
         val uuid = UUID.randomUUID().toString()
         val now = clock()
@@ -89,9 +97,10 @@ class MailOutbox(
                 "WHERE status = 'queued' AND next_attempt_at_ms <= ? ORDER BY next_attempt_at_ms, id LIMIT ?",
             clock(), limit,
         ) { rs ->
+            val rawTemplate = rs.getString("template")
             DueMail(
                 rs.getLong("id"), rs.getString("mail_uuid"), rs.getString("to_address"),
-                MailTemplateId.of(rs.getString("template")) ?: error("unknown mail template ${rs.getString("template")}"),
+                MailTemplateId.of(rawTemplate), rawTemplate,
                 rs.getLong("attempts").toInt(), rs.getBytes("params_sealed"),
             )
         }

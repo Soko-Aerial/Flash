@@ -1,5 +1,6 @@
 package com.transfer.flash.server.admin
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
@@ -153,6 +154,55 @@ class LogoImageTest {
         val out = accepted(withGps)
         assertIsTheStoredForm(out)
         assertTrue(!String(out.png, Charsets.ISO_8859_1).contains("GPS"), "the stored logo carries none of it")
+    }
+
+    @Test
+    fun a4096Square16BitRgbaPngIsSubsampledAndNormalizedWithoutHighMemory() {
+        assertEquals(1, LogoImage.subsamplingFor(256))
+        assertEquals(1, LogoImage.subsamplingFor(1024))
+        assertEquals(2, LogoImage.subsamplingFor(2048))
+        assertEquals(4, LogoImage.subsamplingFor(4096))
+        val upload = png16BitRgbaSolid(4096, 4096)
+        assertTrue(upload.size < LogoImage.MAX_BYTES, "4096x4096 solid 16-bit PNG fits under 1 MiB: ${upload.size}")
+        val (a, b) = runBlocking {
+            val first = async { LogoImage.normalize(upload) }
+            val second = async { LogoImage.normalize(upload) }
+            first.await() to second.await()
+        }
+        assertIsTheStoredForm(assertIs(a))
+        assertIsTheStoredForm(assertIs(b))
+    }
+
+    /** A 16-bit RGBA PNG of [width] × [height] solid teal pixels: tiny compressed, 128 MiB if decoded unsubsampled. */
+    private fun png16BitRgbaSolid(width: Int, height: Int): ByteArray {
+        val idat = ByteArrayOutputStream()
+        DeflaterOutputStream(idat, Deflater(Deflater.BEST_COMPRESSION)).use { z ->
+            val row = ByteArray(1 + width * 8)
+            row[0] = 0
+            for (x in 0 until width) {
+                val i = 1 + x * 8
+                row[i] = 0x2E; row[i + 1] = 0x2E
+                row[i + 2] = 0x7D; row[i + 3] = 0x7D
+                row[i + 4] = 0x6B; row[i + 5] = 0x6B
+                row[i + 6] = 0xFF.toByte(); row[i + 7] = 0xFF.toByte()
+            }
+            repeat(height) { z.write(row) }
+        }
+        val out = ByteArrayOutputStream()
+        val data = DataOutputStream(out)
+        data.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        fun chunk(type: String, body: ByteArray) {
+            data.writeInt(body.size)
+            val typed = type.toByteArray(Charsets.US_ASCII) + body
+            data.write(typed)
+            data.writeInt(CRC32().also { it.update(typed) }.value.toInt())
+        }
+        // bitDepth=16, colorType=6 (RGBA)
+        val ihdr = ByteArrayOutputStream().also { DataOutputStream(it).run { writeInt(width); writeInt(height); write(byteArrayOf(16, 6, 0, 0, 0)) } }.toByteArray()
+        chunk("IHDR", ihdr)
+        chunk("IDAT", idat.toByteArray())
+        chunk("IEND", ByteArray(0))
+        return out.toByteArray()
     }
 
     /** A 1-bit greyscale PNG of [width] × [height] all-zero pixels: tiny on disk, huge when inflated. */

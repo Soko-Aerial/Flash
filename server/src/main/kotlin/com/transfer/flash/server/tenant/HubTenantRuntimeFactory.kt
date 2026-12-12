@@ -10,7 +10,7 @@ import com.transfer.flash.server.master.TenantSpec
 import com.transfer.flash.server.storage.ServerDatabase
 import com.transfer.flash.server.tenancy.TenantAdminPort
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 
 /**
  * Runs an organisation as a `HubServices` hub inside the master's JVM (MASTER-MULTITENANT-PLAN §7.6). [base] carries what
@@ -79,7 +79,7 @@ class HubTenantRuntimeFactory(private val base: ServerConfig = ServerConfig()) :
     private class HubTenantRuntime(override val orgId: Long, private val hub: HubServices) : TenantRuntime {
         override val admins: TenantAdminPort get() = hub.tenantAdmins
 
-        override suspend fun probe(): Boolean = withContext(Dispatchers.IO) { runCatching { hub.database.probe().ok }.getOrDefault(false) }
+        override suspend fun probe(): Boolean = runInterruptible(Dispatchers.IO) { runCatching { hub.database.probe().ok }.getOrDefault(false) }
 
         @Volatile
         private var stopped = false

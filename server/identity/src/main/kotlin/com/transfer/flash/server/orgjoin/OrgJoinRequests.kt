@@ -156,9 +156,9 @@ class OrgJoinRequests(
         }
     }
 
-    /** The applicant's view, or null for an unknown id **or** a wrong token (one answer, one code path). */
-    fun poll(requestId: String, pollToken: String, nowMs: Long): OrgJoinPollView? = db.immediate { conn ->
-        val row = rowFor(conn, requestId, pollToken) ?: return@immediate null
+    /** The applicant's view, or null for an unknown id **or** a wrong token (one answer, one code path). Read-only: takes no write lock. */
+    fun poll(requestId: String, pollToken: String, nowMs: Long): OrgJoinPollView? = db.withConnection { conn ->
+        val row = rowFor(conn, requestId, pollToken) ?: return@withConnection null
         val status = effectiveStatus(row.status, row.expiresAtMs, nowMs)
         val enrolToken = if (status == OrgJoinStatus.ACCEPTED) {
             row.sealedToken?.let { String(sealer.openBytes(it, tokenContext(row.requestId)), Charsets.UTF_8) }

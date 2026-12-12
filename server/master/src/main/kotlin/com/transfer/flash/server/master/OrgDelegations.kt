@@ -33,19 +33,21 @@ class OrgDelegations(
 
     /**
      * Issues and installs a delegation for [org]'s hub key [hubPublicSpki], valid until [validToMs], for [maxDevices]
-     * devices, and records it as [action] by [actor]. [updateRow] runs in the same transaction (the `max_devices` column).
+     * devices (or, when null, the organisation's current `max_devices` read inside the write lock), and records it as
+     * [action] by [actor]. [updateRow] runs in the same transaction (the `max_devices` column).
      */
     fun issue(
         org: OrgRecord,
         hubPublicSpki: String,
-        maxDevices: Int,
+        maxDevices: Int?,
         validToMs: Long,
         actor: String,
         action: String,
         updateRow: (java.sql.Connection) -> Unit = {},
-    ): DelegationCert {
-        val secrets = store.secrets(org.orgId) ?: error("organisation ${org.orgId} has no root key")
+    ): DelegationCert = store.db.immediate { conn ->
+        val secrets = store.secrets(conn, org.orgId) ?: error("organisation ${org.orgId} has no root key")
         check(secrets.rootPublicSpki.isNotEmpty()) { "organisation ${org.orgId} has no root key" }
+        val limit = maxDevices ?: (store.org(conn, org.orgId) ?: error("organisation ${org.orgId} does not exist")).maxDevices
         val file = file(org)
         val serial = maxOf(secrets.delegationSerial, read(file)?.serial ?: 0L) + 1
         val root = FlashCrypto.parsePrivateKeyPkcs8(
@@ -57,18 +59,16 @@ class OrgDelegations(
             rootPublicSpki = secrets.rootPublicSpki,
             delegatePublicSpki = hubPublicSpki,
             scopes = SCOPES,
-            maxDevices = maxDevices,
+            maxDevices = limit,
             validToMs = validToMs,
             serial = serial,
             nowMs = now,
         )
-        store.db.immediate { conn ->
-            updateRow(conn)
-            store.setDelegation(conn, org.orgId, serial, cert.validTo)
-            audit.record(conn, actor, action, "org:${org.orgId}", "serial=$serial maxDevices=$maxDevices validTo=${cert.validTo}")
-            DelegationIssuer.write(file, cert)
-        }
-        return cert
+        updateRow(conn)
+        store.setDelegation(conn, org.orgId, serial, cert.validTo)
+        audit.record(conn, actor, action, "org:${org.orgId}", "serial=$serial maxDevices=$limit validTo=${cert.validTo}")
+        DelegationIssuer.write(file, cert)
+        cert
     }
 
     /**

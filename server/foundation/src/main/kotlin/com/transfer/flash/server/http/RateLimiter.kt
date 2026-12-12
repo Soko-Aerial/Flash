@@ -140,6 +140,8 @@ class HubRateLimits(
     val orgJoinCreateDevice: TokenBucketLimiter = TokenBucketLimiter(3, 3.0 / DAY_S, idleTtlMs = DAY_MS, clock = clock),
     /** Per request id on `GET|DELETE /api/v1/org-join-requests/{id}`: 120 per hour. */
     val orgJoinPoll: TokenBucketLimiter = TokenBucketLimiter(120, 120.0 / HOUR_S, idleTtlMs = HOUR_MS, clock = clock),
+    /** Per client IP on `GET|DELETE /api/v1/org-join-requests/{id}`: 600 per hour, stopping random-id floods. */
+    val orgJoinPollIp: TokenBucketLimiter = TokenBucketLimiter(600, 600.0 / HOUR_S, idleTtlMs = HOUR_MS, clock = clock),
     /**
      * Per lower-cased address on `POST /admin/api/v1/password/forgot` (MASTER-MULTITENANT-PLAN §10.6.3): 3 per hour, counted for
      * addresses with no account too, so the bucket says nothing about whether one exists.
@@ -150,7 +152,7 @@ class HubRateLimits(
 ) {
     fun sweepAll() {
         auth.sweep(); verify.sweep(); verifyIp.sweep(); enroll.sweep(); adminLogin.sweep(); principal.sweep(); unauthenticated.sweep(); sealingKey.sweep(); directorySync.sweep(); directoryPeople.sweep(); announcementPost.sweep(); announcementRead.sweep(); fileWrite.sweep(); fileRead.sweep(); joinLinks.sweep(); deviceName.sweep()
-        orgJoinCreateIp.sweep(); orgJoinCreateDevice.sweep(); orgJoinPoll.sweep(); consoleForgotEmail.sweep(); consoleForgotIp.sweep()
+        orgJoinCreateIp.sweep(); orgJoinCreateDevice.sweep(); orgJoinPoll.sweep(); orgJoinPollIp.sweep(); consoleForgotEmail.sweep(); consoleForgotIp.sweep()
     }
 
     companion object {
@@ -182,6 +184,7 @@ class HubRateLimits(
                 orgJoinCreateIp = big(),
                 orgJoinCreateDevice = big(),
                 orgJoinPoll = big(),
+                orgJoinPollIp = big(),
                 consoleForgotEmail = big(),
                 consoleForgotIp = big(),
             )

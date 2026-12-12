@@ -182,4 +182,20 @@ class DelegationRenewerTest {
         assertContentEquals(before, Files.readAllBytes(file(org)))
         assertEquals(50, store.org(org.orgId)!!.maxDevices)
     }
+
+    @Test
+    fun renewUsesTheCurrentMaxDevicesEvenWhenGivenAStaleOrgSnapshot() {
+        val snapshot = org()
+        assertEquals(50, snapshot.maxDevices)
+        // Operator raises max_devices after the snapshot was read (serial 2 with maxDevices=120).
+        now += day
+        assertIs<MaxDevicesOutcome.Saved>(runBlocking { operations.changeMaxDevices(snapshot.orgId, 120, "ops") })
+        assertEquals(120, delegations.current(snapshot)!!.maxDevices)
+
+        // Renewing with the stale snapshot (which still says 50) must read 120 inside the write lock.
+        val renewed = renewer.renew(snapshot, "master")
+        assertEquals(3, renewed.serial)
+        assertEquals(120, renewed.maxDevices)
+        assertEquals(120, delegations.current(snapshot)!!.maxDevices)
+    }
 }

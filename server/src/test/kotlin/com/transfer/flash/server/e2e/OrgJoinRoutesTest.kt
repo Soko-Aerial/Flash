@@ -255,4 +255,21 @@ class OrgJoinRoutesTest {
         assertEquals(429, poll(hub, made.requestId, made.pollToken, method = "DELETE").statusCode(), "withdrawing shares the budget")
         assertEquals(200, poll(hub, other.requestId, other.pollToken).statusCode(), "each request has its own budget")
     }
+
+    @Test
+    fun pollingAndCancelAreLimitedPerAddressAcrossDistinctIds() {
+        val hub = hub(
+            limits = {
+                HubRateLimits(
+                    orgJoinCreateIp = TokenBucketLimiter(1_000, 1_000.0),
+                    orgJoinPollIp = TokenBucketLimiter(5, 5.0 / 3_600.0),
+                )
+            },
+        )
+        repeat(5) { i ->
+            assertEquals(404, poll(hub, "random-id-$i", "bad-token").statusCode(), "request $i spends per-IP poll budget")
+        }
+        assertEquals(429, poll(hub, "random-id-5", "bad-token").statusCode(), "6th distinct id from same IP is 429")
+        assertEquals(429, poll(hub, "random-id-6", "bad-token", method = "DELETE").statusCode(), "DELETE shares per-IP budget")
+    }
 }

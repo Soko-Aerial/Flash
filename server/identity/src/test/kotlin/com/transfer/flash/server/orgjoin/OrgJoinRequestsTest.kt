@@ -394,6 +394,37 @@ class OrgJoinRequestsTest {
         assertFailsWith<IllegalArgumentException> { requests.list(OrgJoinStatus.PENDING, null, OrgJoinRequests.MAX_PAGE + 1, t0) }
     }
 
+    @Test
+    fun pollDoesNotTakeTheAdvisoryWriteLock() {
+        val c = created()
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val holder = pool.submit {
+                db.withConnection { conn ->
+                    conn.autoCommit = false
+                    try {
+                        conn.createStatement().use { it.execute("SELECT pg_advisory_xact_lock(73918264)") }
+                        locked.countDown()
+                        release.await(10, TimeUnit.SECONDS)
+                    } finally {
+                        conn.rollback()
+                        conn.autoCommit = true
+                    }
+                }
+            }
+            assertTrue(locked.await(5, TimeUnit.SECONDS), "write lock acquired on another connection")
+            val view = assertNotNull(requests.poll(c.requestId, c.pollToken, t0 + 1))
+            assertEquals(OrgJoinStatus.PENDING, view.status)
+            release.countDown()
+            holder.get(5, TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
     private fun FlashCrypto.Companion.sha256FingerprintHexOf(pair: KeyPair): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(pair.public.encoded).joinToString("") { "%02X".format(it) }
 }

@@ -87,6 +87,7 @@ fun Route.orgJoinRoutes(
 
     get("${HubContract.PATH_ORG_JOIN_REQUESTS}/{id}") {
         if (call.refusedForAuthorization()) return@get
+        if (!call.withinLimit(limits.orgJoinPollIp, addresses)) return@get
         val id = call.requestIdWithinPollLimit(limits) ?: return@get
         val view = requests.poll(id, call.pollToken(), clock())
         if (view == null) {
@@ -99,6 +100,7 @@ fun Route.orgJoinRoutes(
 
     delete("${HubContract.PATH_ORG_JOIN_REQUESTS}/{id}") {
         if (call.refusedForAuthorization()) return@delete
+        if (!call.withinLimit(limits.orgJoinPollIp, addresses)) return@delete
         val id = call.requestIdWithinPollLimit(limits) ?: return@delete
         when (val outcome = requests.cancel(id, call.pollToken(), clock())) {
             is OrgJoinDecision.Done -> {

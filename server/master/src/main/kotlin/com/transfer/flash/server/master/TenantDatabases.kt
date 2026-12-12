@@ -63,6 +63,19 @@ class TenantDatabases(
         }
     }
 
+    /**
+     * Refuses when role or database [name] already exists in PostgreSQL: protects a newly created organisation row from
+     * adopting an older organisation's database after a `flash_master` restore or re-initialisation on a kept cluster.
+     */
+    fun requireAbsent(name: String) {
+        checkName(name)
+        connect { c ->
+            if (exists(c, "SELECT 1 FROM pg_roles WHERE rolname = ?", name) || exists(c, "SELECT 1 FROM pg_database WHERE datname = ?", name)) {
+                throw TenantDatabaseException("$name already exists; it belongs to an organisation this master does not know.")
+            }
+        }
+    }
+
     /** True when role and database [name] both exist. */
     fun exists(name: String): Boolean = connect { c ->
         exists(c, "SELECT 1 FROM pg_roles WHERE rolname = ?", checkName(name)) && exists(c, "SELECT 1 FROM pg_database WHERE datname = ?", name)

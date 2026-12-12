@@ -586,6 +586,43 @@ class MasterConsoleWebTest {
         assertFalse(stopped.answers)
     }
 
+    @Test
+    fun changingAnAdminsEmailToAnotherAdminInTheSameOrgKeepsTheirReservation() = testApplication {
+        console()
+        val op = signIn()
+        val id = op.create("acme", "Acme Works", 40).org.orgId
+        val port = ports.getValue(id)
+        val first = port.adminList.single().username
+        port.adminList += AdminSummary("adm_second", "Second", "ORG_ADMIN", false, false, false, now, email = "second@acme.example")
+        assertTrue(hooks.hooksFor(id).reserveConsoleEmail("second@acme.example"))
+
+        val conflict = op.post("/orgs/$id/admins/$first/email", """{"email":"second@acme.example"}""")
+        assertEquals(HttpStatusCode.Conflict, conflict.status)
+        assertEquals(id, store.consoleLoginOrg("second@acme.example"), "the other admin's login index row must stay intact")
+    }
+
+    @Test
+    fun monitoringReturnsWithinTimeoutWhenOneHubStatsBlocks() = testApplication {
+        console()
+        val op = signIn()
+        val hung = op.create("acme", "Acme Works", 40).org
+        op.create("beta", "Beta Ltd", 10)
+        ports[hung.orgId]!!.statsHook = {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(10_000) }
+            null
+        }
+        val started = System.nanoTime()
+        val r = op.get("/monitor")
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals(HttpStatusCode.OK, r.status, r.bodyAsText())
+        assertTrue(elapsedMs < 5_000, "monitoring must return near the 3 s limit, not wait 10 s (took ${elapsedMs}ms)")
+        val m = HubRestCodec.decode<MasterMonitorDto>(r.bodyAsText())
+        val a = m.orgs.single { it.slug == "acme" }
+        val b = m.orgs.single { it.slug == "beta" }
+        assertFalse(a.answers, "a hung hub shows as not answering")
+        assertTrue(b.answers, "healthy hubs still answer alongside a hung one")
+    }
+
     companion object {
         const val PUBLIC = "https://flash.example"
     }

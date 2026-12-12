@@ -10,12 +10,14 @@ import java.util.Locale
  */
 object ConsoleEmail {
     const val MAX_CHARS: Int = 254
+    /** RFC 5322 separators/comments/quotes that strict `InternetAddress(addr, true)` refuses or splits. */
+    private const val FORBIDDEN_CHARS: String = ",;()\"<>[]\\"
 
     /** The lower-cased address, or null when [raw] is not a valid console email. */
     fun normalize(raw: String): String? {
         val text = raw.trim().lowercase(Locale.ROOT)
         if (text.isEmpty() || text.length > MAX_CHARS) return null
-        if (text.any { it.isWhitespace() || it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
+        if (text.any { it.isWhitespace() || it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() || it in FORBIDDEN_CHARS }) return null
         val at = text.indexOf('@')
         if (at <= 0 || at != text.lastIndexOf('@')) return null
         val domain = text.substring(at + 1)

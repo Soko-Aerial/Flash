@@ -1,7 +1,9 @@
 package com.transfer.flash.server.master
 
 import com.transfer.flash.server.storage.queryOne
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -25,8 +27,23 @@ class MasterMonitor(
     private val delegations: OrgDelegations,
     private val mail: MasterMail,
     private val dataDir: Path,
+    private val probeTimeoutMs: Long = PROBE_TIMEOUT_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    /** Detached scope for bounded-wait probes so an uninterruptible JDBC/IO call cannot hold up `coroutineScope`. */
+    private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private class Timed<T>(val completed: Boolean, val value: T?)
+
+    private suspend fun <T> timed(block: suspend () -> T): Timed<T> {
+        val deferred = probeScope.async { runCatching { block() }.getOrNull() }
+        var finished = false
+        val value = withTimeoutOrNull(probeTimeoutMs) {
+            deferred.await().also { finished = true }
+        }
+        if (!finished && deferred.isActive) deferred.cancel()
+        return Timed(finished, value)
+    }
     suspend fun snapshot(): MasterMonitorDto {
         val orgs = withContext(Dispatchers.IO) { store.orgs() }
         val masterDb = withContext(Dispatchers.IO) { runCatching { store.db.withConnection { c -> c.queryOne("SELECT current_database()") { it.getString(1) } } }.getOrNull() }
@@ -52,9 +69,15 @@ class MasterMonitor(
         val state = runtimes.state(org.orgId)
         val runtime = runtimes.running(org.orgId)
         val started = System.nanoTime()
-        val answers = runtime?.let { r -> withTimeoutOrNull(PROBE_TIMEOUT_MS) { runCatching { r.probe() }.getOrDefault(false) } ?: false }
+        val probe = runtime?.let { r -> timed { r.probe() } }
         val probeMs = runtime?.let { (System.nanoTime() - started) / 1_000_000 }
-        val stats = runtime?.let { r -> withTimeoutOrNull(PROBE_TIMEOUT_MS) { runCatching { r.admins.stats() }.getOrNull() } }
+        val statsResult = if (probe?.completed == true && probe.value == true) {
+            runtime.let { r -> timed { r.admins.stats() } }
+        } else {
+            null
+        }
+        val answers = probe?.completed == true && probe.value == true && statsResult?.completed == true
+        val stats = statsResult?.value
         val delegation = withContext(Dispatchers.IO) { runCatching { delegations.current(org) }.getOrNull() }
         return MasterMonitorOrgDto(
             orgId = org.orgId,
