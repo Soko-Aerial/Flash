@@ -83,6 +83,9 @@ public enum class OrgJoinFailure {
     /** Accepted, but enrolling failed; the request is kept until it expires. */
     ENROLL_FAILED,
 
+    /** The hub marked this request enrolled, but this device has no credentials (`ojr_enroll_lost`). */
+    ENROLL_LOST,
+
     /** The request was created but could not be stored; it was cancelled on the hub again. */
     STORAGE_FAILED,
 }
@@ -315,11 +318,13 @@ public class OrgJoinFlow(
             )
             OrgJoinStatus.EXPIRED -> finish(join, OrgJoinState.Expired(join.orgName), OrgJoinEvent.Expired(join.orgName), "expired")
             OrgJoinStatus.CANCELLED -> finish(join, OrgJoinState.Cancelled(join.orgName), null, "cancelled")
-            // Used: by this device when its credentials exist (a crash between enrolling and clearing), else it is over.
+            // Used: by this device when its credentials exist (a crash between enrolling and clearing), else the hub finished
+            // enrolling while this device never saved the credentials (lost response / storage error): tell the person clearly
+            // without falsely saying the request expired or emitting an Expired notification.
             OrgJoinStatus.ENROLLED -> if (currentOrgName() != null) {
                 finish(join, OrgJoinState.Enrolled(join.orgName), null, "enrolled")
             } else {
-                finish(join, OrgJoinState.Expired(join.orgName), OrgJoinEvent.Expired(join.orgName), "used")
+                finish(join, OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null), null, "enroll_lost")
             }
         }
     }

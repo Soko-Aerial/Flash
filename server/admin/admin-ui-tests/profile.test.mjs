@@ -156,3 +156,19 @@ test('the SIMPLE pages ask for no step-up and write no HTML', () => {
     assert.doesNotMatch(src, /\/stepup|stepUp|guarded\(|innerHTML|outerHTML|insertAdjacentHTML/, f);
   }
 });
+
+test('phone bottom bar filters out routes the signed-in role cannot open (J3)', () => {
+  const simpleHeadBottom = navLayout(SIMPLE).bottom.filter((id) => canOpenRoute(SIMPLE, 'DEPT_HEAD', id));
+  assert.deepEqual(simpleHeadBottom, ['home', 'devices', 'organization']);
+  const shell = readFileSync(join(root, 'ui/shell.js'), 'utf8');
+  assert.match(shell, /BOTTOM\.filter\(canOpenConsoleRoute\)/);
+});
+
+test('department panel removePerson drops redundant PUT and setHead refreshes before PUT (J4)', () => {
+  const orgSrc = readFileSync(join(root, 'views/organization.js'), 'utf8');
+  const removeFn = orgSrc.slice(orgSrc.indexOf('async function removePerson('), orgSrc.indexOf('async function setHead('));
+  assert.doesNotMatch(removeFn, /api\.put\(/, 'removePerson must not send a stale PUT /departments/{id}');
+  assert.match(removeFn, /refreshDepartment\(/, 'removePerson refreshes the department state after moveDevice');
+  const setHeadFn = orgSrc.slice(orgSrc.indexOf('async function setHead('), orgSrc.indexOf('const headCount ='));
+  assert.ok(setHeadFn.indexOf('refreshDepartment()') > 0 && setHeadFn.indexOf('refreshDepartment()') < setHeadFn.indexOf('api.put('), 'setHead refreshes the department before PUT');
+});

@@ -197,6 +197,24 @@ class OrgJoinFlowTest {
     }
 
     @Test
+    fun aLostEnrolmentAnswerFinishesAsEnrollLostInsteadOfExpired() = runTest {
+        val flow = pendingFlow()
+        val events = mutableListOf<OrgJoinEvent>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { flow.events.collect { events += it } }
+        status(OrgJoinStatus.ACCEPTED, token = "enrol-1")
+        enrollOutcome = EnrollmentOutcome.Failed(EnrollFailureReason.UNREACHABLE)
+        val failed = assertIs<OrgJoinState.Failed>(flow.poll())
+        assertEquals(OrgJoinFailure.ENROLL_FAILED, failed.failure)
+        // Hub actually committed enrolment before the reply dropped, so the next poll reports ENROLLED.
+        status(OrgJoinStatus.ENROLLED)
+        now += OrgJoinFlow.FOREGROUND_POLL_MS
+        assertEquals(OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null), flow.poll())
+        assertNull(store.record, "request cleared so polling stops")
+        assertTrue(events.isEmpty(), "no false Expired notification")
+        job.cancel()
+    }
+
+    @Test
     fun anAcceptedAnswerWithoutATokenKeepsWaiting() = runTest {
         val flow = pendingFlow()
         status(OrgJoinStatus.ACCEPTED, token = null)
@@ -214,7 +232,7 @@ class OrgJoinFlowTest {
             Case({ status(OrgJoinStatus.CANCELLED) }, OrgJoinState.Cancelled(acme.name), null),
             Case({ fake.respond("GET", pollPath, HttpStatusCode.NotFound, "") }, OrgJoinState.Expired(acme.name), OrgJoinEvent.Expired(acme.name)),
             Case({ status(OrgJoinStatus.ENROLLED) }, OrgJoinState.Enrolled(acme.name), null, enrolled = acme.name),
-            Case({ status(OrgJoinStatus.ENROLLED) }, OrgJoinState.Expired(acme.name), OrgJoinEvent.Expired(acme.name)),
+            Case({ status(OrgJoinStatus.ENROLLED) }, OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null), null),
         )
         for (case in cases) {
             currentOrg = null

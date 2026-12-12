@@ -61,6 +61,7 @@ class FlashOrgJoinMathTest {
             OrgJoinFailure.TOO_MANY to FlashOrgJoinCopy.OJR_TOO_MANY,
             OrgJoinFailure.ALREADY_IN_ORG to "You're in Beta. To join another organisation, leave Beta first.",
             OrgJoinFailure.ENROLL_FAILED to "Acme accepted you, but joining didn't finish. Flash will try again.",
+            OrgJoinFailure.ENROLL_LOST to FlashOrgJoinCopy.OJR_ENROLL_LOST,
             OrgJoinFailure.STORAGE_FAILED to FlashOrgJoinCopy.OJR_STORAGE_FAILED,
         )
         assertEquals(OrgJoinFailure.entries.toSet(), expected.keys)
@@ -86,6 +87,10 @@ class FlashOrgJoinMathTest {
         )
         assertNull(FlashOrgJoinMath.card(OrgJoinState.Rejected("Acme", null), now)!!.line)
         assertEquals("Your request to join Acme expired. You can send a new one.", FlashOrgJoinMath.card(OrgJoinState.Expired("Acme"), now)!!.title)
+        assertEquals(
+            FlashOrgCardUi(FlashOrgCardUi.Kind.OUTCOME, FlashOrgJoinCopy.OJR_ENROLL_LOST, null, "", null, FlashOrgJoinCopy.OJR_DISMISS),
+            FlashOrgJoinMath.card(OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null), now),
+        )
         for (none in listOf(OrgJoinState.Idle, OrgJoinState.Enrolled("Acme"), OrgJoinState.Cancelled("Acme"), OrgJoinState.Failed(OrgJoinFailure.SEND_FAILED, null))) {
             assertNull(FlashOrgJoinMath.card(none, now), none.toString())
         }

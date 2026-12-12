@@ -1714,6 +1714,7 @@ Idle → Submitting → Pending(requestId) ─┬─► Accepted(token) → Enro
 | `ojr_refused` | {org} couldn't accept this request. Check that this device's date and time are right, then try again. |
 | `ojr_storage_failed` | Couldn't save your request on this device. Try again. |
 | `ojr_enroll_failed` | {org} accepted you, but joining didn't finish. Flash will try again. |
+| `ojr_enroll_lost` | You were let in, but this device did not finish joining. Ask your admin to remove this device and accept you again. |
 | `ojr_cancel_failed` | Couldn't cancel your request. Check your connection and try again. |
 | `ojr_sending` | Sending… |
 | `ojr_dismiss` | Dismiss |
