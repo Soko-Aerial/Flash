@@ -1802,7 +1802,12 @@ private fun FlashShell(
                 selectedChatConversationId = targetDeviceId
                 nav.navigate(FlashDestination.Conversation, conversationId = targetDeviceId)
 
+                if (share.items.isNotEmpty()) {
+                    Toast.makeText(toastContext, "Preparing ${FlashShareTargetMath.formatItemSummary(share)} for $targetDeviceName…", Toast.LENGTH_SHORT).show()
+                }
                 scope.launch(Dispatchers.IO) {
+                    var queuedCount = 0
+                    var failedCount = 0
                     share.items.forEach { item ->
                         val transferResult = transfers.sendFile(
                             targetDevice = targetDevice,
@@ -1811,6 +1816,9 @@ private fun FlashShell(
                             fileSize = item.sizeBytes,
                         )
                         val transferId = transferResult.getOrNull()
+                        val failedEarly = transferId == null || transfers.activeTransfers.value
+                            .firstOrNull { it.id == transferId }
+                            ?.state == com.transfer.flash.core.transfer.model.FlashTransferState.Failed
                         if (transferId != null) {
                             chatRepository.sendAttachment(
                                 conversationId = targetDeviceId,
@@ -1821,14 +1829,27 @@ private fun FlashShell(
                                 localPath = item.uri,
                             )
                         }
+                        if (failedEarly) failedCount++ else queuedCount++
                     }
                     val text = share.text
-                    if (!text.isNullOrBlank()) {
-                        chatRepository.sendText(text)
+                    val sentText = !text.isNullOrBlank()
+                    if (sentText) {
+                        // ERROR-1116: bind shared text to the chosen recipient, not whichever chat is open later.
+                        chatRepository.sendTextTo(targetDeviceId, text!!)
+                    }
+                    val message = formatAndroidBatchSendToast(
+                        prefix = "",
+                        queuedCount = queuedCount,
+                        failedCount = failedCount,
+                        totalItems = share.items.size,
+                        singleItemName = share.items.singleOrNull()?.name,
+                        sentText = sentText,
+                        recipientName = targetDeviceName,
+                    )
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(toastContext, message, Toast.LENGTH_SHORT).show()
                     }
                 }
-                val summary = FlashShareTargetMath.formatItemSummary(share)
-                Toast.makeText(toastContext, "Sharing $summary with $targetDeviceName", Toast.LENGTH_SHORT).show()
             } else {
                 isPairingForShare = true
                 pendingShareRecipient = Pair(targetDeviceId, targetDeviceName)
@@ -2128,8 +2149,13 @@ private fun FlashShell(
         selectedChatConversationId = peerId
         chatRepository.openConversation(peerId)
         nav.navigate(FlashDestination.Conversation, conversationId = peerId)
+        if (uris.size > 1) {
+            Toast.makeText(toastContext, "Preparing ${uris.size} files for $peerName…", Toast.LENGTH_SHORT).show()
+        }
         scope.launch(Dispatchers.IO) {
-            var lastSentName: String? = null
+            var lastQueuedName: String? = null
+            var queuedCount = 0
+            var failedCount = 0
             uris.forEach { uri ->
                 runCatching {
                     toastContext.contentResolver.takePersistableUriPermission(
@@ -2140,6 +2166,9 @@ private fun FlashShell(
                 val (name, size) = resolveContentUriNameAndSize(toastContext, uri)
                 val mime = guessMimeType(name, uri.toString(), toastContext)
                 val transferId = transfers.sendFile(targetDevice, uri.toString(), name, size).getOrNull()
+                val failedEarly = transferId == null || transfers.activeTransfers.value
+                    .firstOrNull { it.id == transferId }
+                    ?.state == com.transfer.flash.core.transfer.model.FlashTransferState.Failed
                 if (transferId != null) {
                     chatRepository.sendAttachment(
                         conversationId = peerId,
@@ -2150,11 +2179,24 @@ private fun FlashShell(
                         localPath = uri.toString(),
                     )
                 }
-                lastSentName = name
+                if (failedEarly) {
+                    failedCount++
+                } else {
+                    queuedCount++
+                    lastQueuedName = name
+                }
             }
-            val summary = if (uris.size == 1) lastSentName ?: "1 file" else "${uris.size} files"
+            val message = formatAndroidBatchSendToast(
+                prefix = "",
+                queuedCount = queuedCount,
+                failedCount = failedCount,
+                totalItems = uris.size,
+                singleItemName = lastQueuedName,
+                sentText = false,
+                recipientName = peerName,
+            )
             withContext(Dispatchers.Main) {
-                Toast.makeText(toastContext, "Sending $summary to $peerName", Toast.LENGTH_SHORT).show()
+                Toast.makeText(toastContext, message, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -2809,6 +2851,16 @@ private fun FlashShell(
                     val res = chatRepository.chooseGroupHistory(gid, windowMs, includeFiles)
                     if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
                         Toast.makeText(toastContext, "Couldn't load earlier history", Toast.LENGTH_SHORT).show()
+                    } else if (windowMs > 0L) {
+                        val hasNearbyMember = chatRepository.conversationState.value.members
+                            .any { it.id != engine.localDeviceId && it.isOnline }
+                        val notice = when {
+                            hasNearbyMember -> "Requesting earlier messages from nearby members…"
+                            chatRepository.isGroupLinkedToHub(gid) ->
+                                "Waiting for a nearby member on Wi-Fi to load earlier messages (Hub only replays recent messages)"
+                            else -> "Waiting for a group member to come online — earlier messages will load automatically"
+                        }
+                        Toast.makeText(toastContext, notice, Toast.LENGTH_LONG).show()
                     }
                 }
             },
@@ -2828,6 +2880,16 @@ private fun FlashShell(
                     val res = chatRepository.loadOlderGroupHistory(gid, windowMs)
                     if (res !is com.transfer.flash.core.common.result.FlashResult.Success) {
                         Toast.makeText(toastContext, "Couldn't load older messages", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val hasNearbyMember = chatRepository.conversationState.value.members
+                            .any { it.id != engine.localDeviceId && it.isOnline }
+                        val notice = when {
+                            hasNearbyMember -> "Requesting older messages from nearby members…"
+                            chatRepository.isGroupLinkedToHub(gid) ->
+                                "Waiting for a nearby member on Wi-Fi to load older messages (Hub only replays recent messages)"
+                            else -> "Waiting for a group member to come online — older messages will load automatically"
+                        }
+                        Toast.makeText(toastContext, notice, Toast.LENGTH_LONG).show()
                     }
                 }
             },
@@ -5130,7 +5192,12 @@ private fun ShareTargetAndManualConnectHost(
                 onSetSelectedConversation(targetDeviceId)
                 nav.navigate(FlashDestination.Conversation, conversationId = targetDeviceId)
 
+                if (share.items.isNotEmpty()) {
+                    Toast.makeText(toastContext, "Paired! Preparing ${FlashShareTargetMath.formatItemSummary(share)} for $targetDeviceName…", Toast.LENGTH_SHORT).show()
+                }
                 scope.launch(Dispatchers.IO) {
+                    var queuedCount = 0
+                    var failedCount = 0
                     share.items.forEach { item ->
                         val transferResult = transfers.sendFile(
                             targetDevice = targetDevice,
@@ -5139,6 +5206,9 @@ private fun ShareTargetAndManualConnectHost(
                             fileSize = item.sizeBytes,
                         )
                         val transferId = transferResult.getOrNull()
+                        val failedEarly = transferId == null || transfers.activeTransfers.value
+                            .firstOrNull { it.id == transferId }
+                            ?.state == com.transfer.flash.core.transfer.model.FlashTransferState.Failed
                         if (transferId != null) {
                             chatRepository.sendAttachment(
                                 conversationId = targetDeviceId,
@@ -5149,14 +5219,27 @@ private fun ShareTargetAndManualConnectHost(
                                 localPath = item.uri,
                             )
                         }
+                        if (failedEarly) failedCount++ else queuedCount++
                     }
                     val text = share.text
-                    if (!text.isNullOrBlank()) {
-                        chatRepository.sendText(text)
+                    val sentText = !text.isNullOrBlank()
+                    if (sentText) {
+                        // ERROR-1116: bind shared text to the chosen recipient, not whichever chat is open later.
+                        chatRepository.sendTextTo(targetDeviceId, text!!)
+                    }
+                    val message = formatAndroidBatchSendToast(
+                        prefix = "Paired! ",
+                        queuedCount = queuedCount,
+                        failedCount = failedCount,
+                        totalItems = share.items.size,
+                        singleItemName = share.items.singleOrNull()?.name,
+                        sentText = sentText,
+                        recipientName = targetDeviceName,
+                    )
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(toastContext, message, Toast.LENGTH_SHORT).show()
                     }
                 }
-                val summary = FlashShareTargetMath.formatItemSummary(share)
-                Toast.makeText(toastContext, "Paired! Sharing $summary with $targetDeviceName", Toast.LENGTH_SHORT).show()
             }
         } else if (
             pairingModel?.phase == FlashPairingPhase.Declined ||
@@ -6386,3 +6469,35 @@ private fun readThemeDocument(context: android.content.Context, uri: android.net
             if (total > FlashThemePresetCodec.MAX_BYTES) null else buffer.decodeToString(0, total)
         }
     }.getOrNull()
+
+/**
+ * Formats an honest post-resolution batch send toast (ERROR-1117), distinguishing queued items
+ * from early failures (empty/unreadable files) and pointing to Transfers when any item failed.
+ */
+private fun formatAndroidBatchSendToast(
+    prefix: String,
+    queuedCount: Int,
+    failedCount: Int,
+    totalItems: Int,
+    singleItemName: String?,
+    sentText: Boolean,
+    recipientName: String,
+): String = when {
+    totalItems == 0 && sentText -> "${prefix}Sent message to $recipientName"
+    failedCount == 0 -> {
+        val label = if (queuedCount == 1) singleItemName ?: "1 file" else "$queuedCount files"
+        "${prefix}Sending $label to $recipientName"
+    }
+    queuedCount == 0 && sentText -> {
+        val failedLabel = if (failedCount == 1) "1 file" else "$failedCount files"
+        "${prefix}Sent message to $recipientName; couldn't send $failedLabel (see Transfers)"
+    }
+    queuedCount == 0 -> {
+        val failedLabel = if (failedCount == 1) "file" else "$failedCount files"
+        "${prefix}Couldn't send $failedLabel — check Transfers"
+    }
+    else -> {
+        val failedLabel = if (failedCount == 1) "1 failed" else "$failedCount failed"
+        "${prefix}Queued $queuedCount of $totalItems files for $recipientName ($failedLabel — see Transfers)"
+    }
+}

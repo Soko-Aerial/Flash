@@ -5781,10 +5781,14 @@ public class RealFlashChatRepository(
             val holderKey = "$groupId|$peerDeviceId"
             val attempts = (syncFloorAttempts[holderKey] ?: 0)
             val firstFromFloor = watermark == null && (syncPagedHolders.contains(holderKey) || attempts < SYNC_FLOOR_ATTEMPTS)
-            if (watermark == null && !syncPagedHolders.contains(holderKey)) syncFloorAttempts[holderKey] = attempts + 1
             val newestCursor = newest?.let { GroupSyncCursor(it.sentAt, it.localId) }
             val start = GroupHistoryPolicy.requestStart(watermark, if (firstFromFloor) null else newestCursor, now, choice.messageWindowMs)
-            return sendHistoryRequest(peerDeviceId, groupId, start, choice, continuation = false, pageNo = 0)
+            val sent = sendHistoryRequest(peerDeviceId, groupId, start, choice, continuation = false, pageNo = 0)
+            // ERROR-1122: only handoffs accepted by a live session spend the safe window-floor budget.
+            if (sent && watermark == null && !syncPagedHolders.contains(holderKey)) {
+                syncFloorAttempts[holderKey] = attempts + 1
+            }
+            return sent
         }
         val tier = syncTier()
         val (maxPerSecond, maxTotal) = GroupPolicy.syncLimits(tier)
@@ -5862,6 +5866,7 @@ public class RealFlashChatRepository(
         includeFiles = includeFiles,
         decidedAtMs = decidedAtMs,
         lastContactAtMs = holderContactAtMs,
+        joinBoundaryAtMs = if (createdAtMs > 0L) createdAtMs else decidedAtMs,
     )
 
     /** ADR-106 (G3): who answers a group's catch-up; one lane per group, one holder in charge at a time. */
@@ -5908,10 +5913,15 @@ public class RealFlashChatRepository(
 
     /** The holder in charge stopped answering (no push, no marker) for [catchUpStallMs]: the next one is asked. */
     private fun watchLane(groupId: String, lane: CatchUpLane, holder: String) {
+        val holderKey = "$groupId|$holder"
         scope.launch(ioDispatcher) {
             while (true) {
                 delay((catchUpStallMs / 2).coerceAtLeast(20L))
-                val step = lane.checkStall(holder, timeSource.nowMs())
+                val step = lane.checkStall(
+                    holder = holder,
+                    nowMs = timeSource.nowMs(),
+                    expectPageMarker = syncPagedHolders.contains(holderKey),
+                )
                 if (!step.stillLeads) {
                     if (step.next != null) runLane(groupId, lane, step.next)
                     return@launch
@@ -6051,8 +6061,14 @@ public class RealFlashChatRepository(
      */
     public fun sendGroupSyncRequests(peerDeviceId: String) {
         scope.launch(ioDispatcher) {
-            val groupIds = groupMemberDao?.activeGroupIdsFor(localDeviceId).orEmpty()
-            for (groupId in groupIds) catchUpFrom(groupId, listOf(peerDeviceId))
+            val members = groupMemberDao ?: return@launch
+            val groupIds = members.activeGroupIdsFor(localDeviceId)
+            for (groupId in groupIds) {
+                // ERROR-1129: only ask peers that are active, trusted members of this specific group.
+                if (isActiveGroupMember(members, groupId, peerDeviceId)) {
+                    catchUpFrom(groupId, listOf(peerDeviceId))
+                }
+            }
         }
     }
 
@@ -6409,9 +6425,11 @@ public class RealFlashChatRepository(
         }
         // ADR-100: a push of a windowed request is counted when it is SEEN, whatever becomes of it below (stored, a duplicate,
         // or refused as unsigned), because the page marker's count is the number of rows the holder sent.
+        // ERROR-1123: reset the lane stall timer on any push (pushedRows = 0), and only count rows that are
+        // verified and newly stored toward useful lane progress below.
         if (request.windowMs != null) {
             request.tally.record(GroupSyncCursor(frame.message.sentAt, frame.message.messageId))
-            catchUpLanes[request.groupId]?.progress(frame.from, 1, timeSource.nowMs())
+            catchUpLanes[request.groupId]?.progress(frame.from, 0, timeSource.nowMs())
         }
         val message = frame.message
         if (message.text.length > GroupPolicy.MAX_MESSAGE_TEXT_LENGTH) {
@@ -6508,6 +6526,9 @@ public class RealFlashChatRepository(
             ),
         )
         if (inserted != -1L) {
+            if (request.windowMs != null) {
+                catchUpLanes[request.groupId]?.progress(frame.from, 1, now)
+            }
             recordCatchUpArrival(frame.groupId)
             val groupTitle = conversationDao.get(frame.groupId)?.title?.ifBlank { null }
             if (swarmFile != null) {
@@ -6829,6 +6850,7 @@ public class RealFlashChatRepository(
             val members = groupMemberDao
             val groupIds = rosters.groupIds()
             rosters.clear()
+            groupIds.forEach { enterpriseTrustStore?.setProjectedHubGroupName(it, null) }
             if (members != null) groupIds.forEach { deactivateHubRosterRows(members, it) }
         }
     }
@@ -6847,11 +6869,16 @@ public class RealFlashChatRepository(
         val members = groupMemberDao ?: return
         val trust = enterpriseTrustStore ?: return
         val now = timeSource.nowMs()
-        for (groupId in rosters.groupIds()) {
+        val activeRosterIds = rosters.groupIds()
+        for (groupId in activeRosterIds) {
             // An expired statement changes nothing here: the gate already refuses every colleague outside the window.
             val roster = rosters.current(groupId, now) ?: continue
+            // ERROR-1127: fall back to the durably stored last Hub name across restarts so Hub renames apply
+            // without overwriting intentional local group renames.
             val previousRosterName = lastProjectedRosterNames[groupId]
+                ?: trust.getProjectedHubGroupName(groupId)
             lastProjectedRosterNames[groupId] = roster.groupName
+            trust.setProjectedHubGroupName(groupId, roster.groupName)
             if (conversationDao.get(groupId) != null) {
                 if (localDeviceId in roster.memberDeviceIds) repairHubGroupConversation(groupId, roster, previousRosterName)
             } else {
@@ -6910,6 +6937,14 @@ public class RealFlashChatRepository(
             runInTransaction { writes.forEach { members.upsert(it) } }
             notifyGroupE2eeMembershipChanged(groupId, roster.version)
             FlashProbe.emit("org.roster.projected", "group" to FlashProbe.short(groupId), "version" to roster.version, "rows" to writes.size)
+        }
+        // ERROR-1126: deactivate Hub-projected membership rows for Hub-linked groups omitted from the
+        // authoritative verified roster set (truncated and failed syncs retain stored rosters in
+        // OrgDirectorySync, and personal LAN groups do not carry HUB_ROSTER_OP_PREFIX rows).
+        for (groupId in members.activeGroupIdsFor(localDeviceId)) {
+            if (groupId in activeRosterIds) continue
+            if (!trust.isGroupLinkedToHub(groupId)) continue
+            deactivateHubRosterRows(members, groupId)
         }
     }
 
@@ -7366,6 +7401,11 @@ public class RealFlashChatRepository(
         val items = outboxDao.dueForDelivery(now, limit = OUTBOX_BATCH_LIMIT)
         val scheduled = mutableListOf<Long>()
         for (item in items) {
+            // ERROR-1124: pending group DeleteForEveryone tombstones queued for offline LAN members.
+            if (item.localId.startsWith(GROUP_DELETE_OUTBOX_PREFIX)) {
+                drainGroupDelete(item, now)?.let { nextAttemptAt -> scheduled += nextAttemptAt }
+                continue
+            }
             // The outbox row stores only the payload, so recover the conversationId, sender name
             // and original sentAt from the durable message row. Reconstructing the frame from
             // `activeConversationId` instead (the old behaviour) mis-routed any message whose
@@ -8229,6 +8269,50 @@ public class RealFlashChatRepository(
         }
     }
 
+    /**
+     * Retries a persisted group `DeleteForEveryone` tombstone for a member that was offline when
+     * the author deleted the message (ERROR-1124), preserving authorship and active-membership checks.
+     */
+    private suspend fun drainGroupDelete(item: OutboxEntity, now: Long): Long? {
+        val parts = item.localId.removePrefix(GROUP_DELETE_OUTBOX_PREFIX).split('|')
+        if (parts.size != 3) {
+            outboxDao.delete(item.localId)
+            return null
+        }
+        val (groupId, messageId, targetPeerId) = parts
+        if (now - item.createdAt > GROUP_DELETE_MAX_AGE_MS) {
+            outboxDao.delete(item.localId)
+            return null
+        }
+        val message = messageDao.getByLocalId(messageId)
+        if (message == null ||
+            message.conversationId != groupId ||
+            message.senderId != localDeviceId ||
+            message.deletedAt == null
+        ) {
+            outboxDao.delete(item.localId)
+            return null
+        }
+        val members = groupMemberDao
+        if (members == null || !isActiveGroupMember(members, groupId, targetPeerId)) {
+            outboxDao.delete(item.localId)
+            return null
+        }
+        val frame = GroupWireFrame.DeleteForEveryone(
+            groupId = groupId,
+            messageId = messageId,
+            from = localDeviceId,
+        )
+        val sent = groupTransportSink?.send(targetPeerId, frame) == true
+        if (sent) {
+            outboxDao.delete(item.localId)
+            return null
+        }
+        val nextAttemptAt = now + backoffDelayMs(item.attempts + 1)
+        outboxDao.rescheduleAttempt(item.localId, nextAttemptAt)
+        return nextAttemptAt
+    }
+
     override fun deleteMessageForEveryone(localId: String) {
         scope.launch(ioDispatcher) {
             val message = messageDao.getByLocalId(localId) ?: return@launch
@@ -8238,7 +8322,8 @@ public class RealFlashChatRepository(
             // Apply the local tombstone before attempting the network, and always retire a queued
             // message so an older payload cannot be sent after its deletion action.
             val upload = hubFiles?.outgoingFor(message)
-            messageDao.markDeleted(localId, timeSource.nowMs())
+            val nowMs = timeSource.nowMs()
+            messageDao.markDeleted(localId, nowMs)
             messageDao.clearReplyPreviews(localId)
             outboxDao.delete(localId)
             upload?.let { onHubFileMessageDeleted?.invoke(it.transferId) }
@@ -8251,9 +8336,27 @@ public class RealFlashChatRepository(
                     messageId = localId,
                     from = localDeviceId,
                 )
+                var anyQueued = false
                 members.activeMembers(conversation.id)
                     .filter { it.deviceId != localDeviceId && isGroupPeerTrusted(conversation.id, it.deviceId) }
-                    .forEach { member -> groupTransportSink?.send(member.deviceId, frame) }
+                    .forEach { member ->
+                        val sent = groupTransportSink?.send(member.deviceId, frame) == true
+                        if (!sent) {
+                            // ERROR-1124: keep a bounded durable retry so an offline LAN member
+                            // receives the delete when its session reconnects.
+                            outboxDao.enqueue(
+                                OutboxEntity(
+                                    localId = "$GROUP_DELETE_OUTBOX_PREFIX${conversation.id}|$localId|${member.deviceId}",
+                                    attempts = 0,
+                                    nextAttemptAt = nowMs + backoffDelayMs(1),
+                                    payloadJson = "",
+                                    createdAt = nowMs,
+                                ),
+                            )
+                            anyQueued = true
+                        }
+                    }
+                if (anyQueued) notifyOutboxDrain()
             } else {
                 transportSink?.send(
                     conversation.id,
@@ -8848,6 +8951,8 @@ public class RealFlashChatRepository(
         const val PENDING_JOIN_POLL_MS = 60_000L
         const val OUTBOX_BASE_BACKOFF_MS = 1_000L
         const val OUTBOX_MAX_BACKOFF_MS = 60_000L
+        const val GROUP_DELETE_OUTBOX_PREFIX = "gdel:"
+        const val GROUP_DELETE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000L
 
         // Rows claimed per drain pass. A bound, not a target: it keeps one pass from holding
         // [drainMutex] across an unbounded number of socket writes, and a full batch is the signal

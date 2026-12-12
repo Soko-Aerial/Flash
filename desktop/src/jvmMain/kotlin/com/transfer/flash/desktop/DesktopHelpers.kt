@@ -249,11 +249,26 @@ internal object DesktopHelpers {
     /**
      * Desktop attachment opener — replaces `Intent.ACTION_VIEW` + FileProvider: opens the
      * file with the system default application.
+     *
+     * Returns `null` on success or a user-facing reason when the file is missing, moved, or could
+     * not be opened (ERROR-1121).
      */
-    fun openAttachment(path: String?, mimeType: @Suppress("UNUSED_PARAMETER") String) {
-        val file = resolveFile(path) ?: return
-        if (!file.exists() || !Desktop.isDesktopSupported()) return
-        runCatching { Desktop.getDesktop().open(file) }
+    fun openAttachment(path: String?, mimeType: @Suppress("UNUSED_PARAMETER") String): String? {
+        val file = resolveFile(path)
+            ?: return "File is no longer available — it may have been moved or deleted."
+        if (!file.exists()) {
+            return "File not found — it may have been moved or deleted."
+        }
+        if (!Desktop.isDesktopSupported()) {
+            return "Opening files is not supported on this desktop."
+        }
+        return runCatching {
+            Desktop.getDesktop().open(file)
+            null
+        }.getOrElse { error ->
+            FlashLog.w("STORAGE", "openAttachment failed for ${file.name}: ${error.message ?: error::class.java.simpleName}")
+            "Couldn't open ${file.name}."
+        }
     }
 
     // ---- received-storage helpers (Settings tab; `:app` scans DiscoveryEngineHolder's root,
@@ -274,13 +289,31 @@ internal object DesktopHelpers {
         return root.listFiles()?.toList().orEmpty()
     }
 
-    fun clearReceivedFiles(engine: DesktopEngine) {
+    data class ClearReceivedResult(val deletedCount: Int, val failedCount: Int)
+
+    fun clearReceivedFiles(engine: DesktopEngine): ClearReceivedResult {
         // Asks the ENGINE for its root. This used to re-derive `~/FlashReceived` from the user home,
         // which silently ignored `DesktopEngine(receivedRoot = …)` — the constructor every desktop
         // test uses — so it reported and cleared a directory the engine was not writing to.
         val owned = ownedReceivedEntries(engine)
-        owned.forEach { entry -> runCatching { entry.deleteRecursively() } }
-        engine.receivedManifest.forget(owned)
+        val deleted = ArrayList<File>(owned.size)
+        var failedCount = 0
+        for (entry in owned) {
+            val removed = runCatching {
+                entry.deleteRecursively() && !entry.exists()
+            }.getOrDefault(false) || !entry.exists()
+            if (removed) {
+                deleted.add(entry)
+            } else {
+                failedCount++
+            }
+        }
+        // ERROR-1119: only forget files that were actually deleted; keep locked/in-use files in the
+        // ownership manifest so storage totals remain accurate and a later clear can retry them.
+        if (deleted.isNotEmpty()) {
+            engine.receivedManifest.forget(deleted)
+        }
+        return ClearReceivedResult(deletedCount = deleted.size, failedCount = failedCount)
     }
 
     /**

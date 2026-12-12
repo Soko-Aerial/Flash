@@ -72,9 +72,6 @@ public object FlashDatabaseOpener {
         val mode = FlashPerformanceClassifier.classify(AndroidDeviceProfile.read(context.applicationContext)).mode
         val cacheSizeKb = mode.transfer.sqliteCacheSizeKb
         val trim = DatabaseTrimRegistration()
-        val queryExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-            Thread(r, "FlashDbQueryCallback").apply { isDaemon = true }
-        }
         return Room.databaseBuilder(
             context.applicationContext,
             FlashDatabase::class.java,
@@ -82,10 +79,6 @@ public object FlashDatabaseOpener {
         )
             .openHelperFactory(openHelperFactory)
             .addMigrations(*migrations)
-            .setQueryCallback(
-                RoomDatabase.QueryCallback { sqlQuery, _ -> SlowQueryTelemetry.onQuery(sqlQuery) },
-                queryExecutor,
-            )
             .addCallback(object : RoomDatabase.Callback() {
                 /**
                  * O23-05: `auto_vacuum` only applies to a file that still has no pages, and Room's
@@ -129,7 +122,6 @@ public object FlashDatabaseOpener {
             .build()
             .also {
                 it.trimRegistration = trim
-                it.queryCallbackRegistration = AutoCloseable { queryExecutor.shutdown() }
             }
     }
 
@@ -238,30 +230,3 @@ internal class DatabaseTrimRegistration(
     }
 }
 
-/**
- * Slow-statement telemetry (OPT-O28-05).
- *
- * Room reports a statement through the query callback *before* it runs, so a duration cannot be
- * measured here. The value below is the **idle gap to the next statement on the same callback
- * thread**, including screen-off and OEM-freezer time; it is not the query's runtime. The old text
- * called it `slow statement`, and a 70-minute gap was read as a 70-minute database lock in the
- * 2026-11-05 phone log. The line is renamed so nobody repeats that diagnosis.
- */
-private object SlowQueryTelemetry {
-    private const val THRESHOLD_MS = 100L
-
-    private class Pending(val sql: String, val startedNs: Long)
-
-    private val pending = ThreadLocal<Pending?>()
-
-    fun onQuery(sqlQuery: String) {
-        val nowNs = System.nanoTime()
-        pending.get()?.let { previous ->
-            val elapsedMs = (nowNs - previous.startedNs) / 1_000_000
-            if (elapsedMs >= THRESHOLD_MS) {
-                FlashLog.w("DATABASE", "database idle gap ${elapsedMs}ms before: ${previous.sql.take(180)}")
-            }
-        }
-        pending.set(Pending(sqlQuery, nowNs))
-    }
-}

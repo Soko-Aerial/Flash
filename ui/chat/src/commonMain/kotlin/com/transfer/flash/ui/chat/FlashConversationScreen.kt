@@ -2022,7 +2022,7 @@ fun FlashConversationScreen(
             } else null,
             canChangeHistoryCeiling = state.canChangeHistoryCeiling,
             onUpdateHistoryCeiling = { ceiling -> onSetGroupHistoryCeiling?.invoke(conversationId, ceiling.name) },
-            onLoadOlderHistory = if (onLoadOlderGroupHistory != null && state.isGroupV2) {
+            onLoadOlderHistory = if (onLoadOlderGroupHistory != null && (state.isGroupV2 || isLinkedToHub)) {
                 { windowMs -> onLoadOlderGroupHistory.invoke(conversationId, windowMs) }
             } else null,
             isEnterpriseEnrolled = isEnterpriseEnrolled,

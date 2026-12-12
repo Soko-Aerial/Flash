@@ -81,6 +81,12 @@ public interface TransferStore {
     /** The person cleared these rows from the Transfers list; they are not restored. */
     public suspend fun dismissStored(transferIds: List<String>) {}
 
+    /** Clears a previously recorded dismissal when a transfer is revived/retried (ERROR-1118). */
+    public suspend fun undismissStored(transferIds: List<String>) {}
+
+    /** IDs explicitly dismissed by the user since [sinceMs], so external (swarm/Hub) rows stay hidden across restart (ERROR-1118). */
+    public suspend fun dismissedTransferIds(sinceMs: Long): Set<String> = emptySet()
+
     /** The history limit (C-05): forgets rows nobody touched since [beforeMs]. Returns how many. */
     public suspend fun deleteStoredBefore(beforeMs: Long): Int = 0
 

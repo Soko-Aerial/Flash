@@ -173,7 +173,7 @@ fun FlashTransferDetailPane(
     val scrollState = rememberScrollState()
     val ext = remember(item.fileName) { extensionOf(item.fileName) }
     val categoryColor = remember(ext) { fileCategoryColorFor(ext) }
-    val progress = FlashTransfersMath.progressFraction(item.bytesDone, item.bytesTotal)
+    val progress = FlashTransfersMath.displayProgressFraction(item)
     val progressPercent = (progress * 100).toInt()
 
     val fraction = animateFloatAsState(
@@ -281,22 +281,36 @@ fun FlashTransferDetailPane(
         }
 
         // Progress & Metrics Card
-        DetailCard(title = "Progress") {
+        DetailCard(title = if (item.isGroupFile && item.state == FlashTransferState.Active) "Group availability" else "Progress") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FlashText(
-                    text = "$progressPercent%",
-                    style = FlashTheme.typography.numericDefault,
-                    color = colors.textPrimary,
-                )
-                FlashText(
-                    text = "${FlashTransfersMath.formatSize(item.bytesDone)} of ${FlashTransfersMath.formatSize(item.bytesTotal)}",
-                    style = FlashTheme.typography.captionDefault,
-                    color = colors.textSecondary,
-                )
+                if (item.isGroupFile && item.state == FlashTransferState.Active) {
+                    val done = item.recipients.count { it.hasAll }
+                    FlashText(
+                        text = if (item.recipients.isNotEmpty()) "$done of ${item.recipients.size} received" else "Available",
+                        style = FlashTheme.typography.numericDefault,
+                        color = colors.textPrimary,
+                    )
+                    FlashText(
+                        text = FlashTransfersMath.formatSize(item.bytesTotal),
+                        style = FlashTheme.typography.captionDefault,
+                        color = colors.textSecondary,
+                    )
+                } else {
+                    FlashText(
+                        text = "$progressPercent%",
+                        style = FlashTheme.typography.numericDefault,
+                        color = colors.textPrimary,
+                    )
+                    FlashText(
+                        text = "${FlashTransfersMath.formatSize(item.bytesDone)} of ${FlashTransfersMath.formatSize(item.bytesTotal)}",
+                        style = FlashTheme.typography.captionDefault,
+                        color = colors.textSecondary,
+                    )
+                }
             }
 
             Spacer(Modifier.height(FlashSpacing.space8))
@@ -305,7 +319,9 @@ fun FlashTransferDetailPane(
             TransferProgressBar(
                 fraction = fraction,
                 fillTint = fillTint,
-                isActive = item.state == FlashTransferState.Active && !item.isVerifying,
+                isActive = item.state == FlashTransferState.Active &&
+                    !item.isVerifying &&
+                    (!item.isGroupFile || item.speedBytesPerSec > 0L),
                 speedBytesPerSec = item.speedBytesPerSec,
                 reduceMotion = FlashTheme.motion.reduceMotion,
                 barHeight = 6.dp,
@@ -343,6 +359,61 @@ fun FlashTransferDetailPane(
                     holdersOnline = item.holdersOnline,
                     isDownloading = item.state == FlashTransferState.Active && !item.isVerifying && item.direction == FlashTransferDirection.Receive,
                 )
+            }
+        }
+
+        // ERROR-1108: Group origin recipient progress in Transfers detail pane (parity with chat file card).
+        if (item.recipients.isNotEmpty()) {
+            val haveAll = item.recipients.count { it.hasAll }
+            DetailCard(title = "Group members · $haveAll of ${item.recipients.size}") {
+                item.recipients.forEach { member ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = FlashSpacing.space4),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            FlashText(
+                                text = member.name,
+                                style = FlashTheme.typography.captionEmphasis,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FlashText(
+                                text = com.transfer.flash.ui.chat.FlashSwarmUiMath.recipientStatusLine(
+                                    hasAll = member.hasAll,
+                                    online = member.online,
+                                    progress = member.progress,
+                                    speedMbps = member.speedMbps,
+                                ),
+                                style = FlashTheme.typography.captionDefault,
+                                color = if (member.hasAll) colors.statusOnline else colors.textSecondary,
+                            )
+                        }
+                        Spacer(Modifier.height(FlashSpacing.space4))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(colors.borderSubtle),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(member.progress.coerceIn(0f, 1f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(if (member.hasAll) colors.statusOnline else colors.accentFill),
+                            )
+                        }
+                    }
+                }
             }
         }
 

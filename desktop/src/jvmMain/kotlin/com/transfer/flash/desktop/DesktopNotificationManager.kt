@@ -171,8 +171,8 @@ public class DesktopNotificationManager(
     }
 
     /**
-     * Responds to window focus changes. When focus is lost, checks whether any transfers
-     * completed while suppressed by window focus and dispatches deferred notifications.
+     * Responds to window focus changes. Pending unanswered offers may surface when focus is lost,
+     * while already-finished transfers observed in foreground are never replayed (ERROR-1108 / XFERNOTE-04).
      */
     public fun onWindowFocusChanged(isFocused: Boolean) {
         if (!isFocused) {
@@ -193,18 +193,6 @@ public class DesktopNotificationManager(
         val transfers = engine.transfers?.activeTransfers?.value?.takeIf { it.isNotEmpty() }
             ?: lastKnownTransfers
         if (transfers.isNotEmpty()) {
-            val now = currentTimeMillis()
-            deferredCompletionTimes.entries.removeIf { (id, suppressedAt) ->
-                if (now - suppressedAt > DEFERRED_REPLAY_WINDOW_MS) {
-                    val matching = transfers.firstOrNull { it.id == id }
-                    if (matching != null) {
-                        previousTransferStates[id] = matching.state
-                    }
-                    true
-                } else {
-                    false
-                }
-            }
             handleTransfersUpdate(transfers)
         }
     }
@@ -376,7 +364,6 @@ public class DesktopNotificationManager(
         }
 
         val inForeground = isWindowForegroundAndActive()
-        val now = currentTimeMillis()
         transfers.forEach { transfer ->
             val prev = previousTransferStates[transfer.id]
             if (prev != transfer.state) {
@@ -412,27 +399,18 @@ public class DesktopNotificationManager(
                 // Fire notification only if this is a state transition (not initial discovery)
                 if (prev != null) {
                     if (transfer.state == FlashTransferState.Completed) {
-                        if (!inForeground) {
-                            val suppressedAt = deferredCompletionTimes.remove(transfer.id)
-                            val isFresh = suppressedAt == null || (now - suppressedAt <= DEFERRED_REPLAY_WINDOW_MS)
-                            previousTransferStates[transfer.id] = transfer.state
-                            if (isFresh && isNotificationsEnabled()) {
-                                dispatchTransferCompleted(transfer)
-                            }
-                        } else {
-                            // Window-focus suppression: record completion timestamp for freshness guard on focus replay
-                            deferredCompletionTimes.putIfAbsent(transfer.id, now)
+                        // ERROR-1108 / XFERNOTE-04: record terminal state immediately even when
+                        // focused so losing focus or minimizing later never replays a finished result.
+                        previousTransferStates[transfer.id] = transfer.state
+                        deferredCompletionTimes.remove(transfer.id)
+                        if (!inForeground && isNotificationsEnabled()) {
+                            dispatchTransferCompleted(transfer)
                         }
                     } else if (transfer.state == FlashTransferState.Failed) {
-                        if (!inForeground) {
-                            val suppressedAt = deferredCompletionTimes.remove(transfer.id)
-                            val isFresh = suppressedAt == null || (now - suppressedAt <= DEFERRED_REPLAY_WINDOW_MS)
-                            previousTransferStates[transfer.id] = transfer.state
-                            if (isFresh && isNotificationsEnabled()) {
-                                dispatchTransferFailed(transfer)
-                            }
-                        } else {
-                            deferredCompletionTimes.putIfAbsent(transfer.id, now)
+                        previousTransferStates[transfer.id] = transfer.state
+                        deferredCompletionTimes.remove(transfer.id)
+                        if (!inForeground && isNotificationsEnabled()) {
+                            dispatchTransferFailed(transfer)
                         }
                     } else {
                         // Intermediate states (Transferring, Paused, Queued)
@@ -447,9 +425,15 @@ public class DesktopNotificationManager(
         }
     }
 
+    private fun transferTransportLabel(transfer: FlashTransfer): String = when {
+        transfer.viaHub -> "Hub"
+        transfer.groupOrigin || transfer.pieceBlocks.isNotEmpty() || transfer.recipients.isNotEmpty() -> "Group"
+        else -> "LAN"
+    }
+
     private fun dispatchTransferOffer(transfer: FlashTransfer) {
         val peer = transfer.peerName.ifBlank { "a nearby device" }
-        val transport = if (transfer.viaHub) "Hub" else "LAN"
+        val transport = transferTransportLabel(transfer)
         val formattedSize = if (transfer.bytesTotal > 0L) FlashStorageMath.formatBytes(transfer.bytesTotal) else ""
         val initial = transfer.peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: ""
         val ext = if (transfer.fileName.contains('.')) transfer.fileName.substringAfterLast('.').uppercase().take(4) else ""
@@ -470,7 +454,7 @@ public class DesktopNotificationManager(
     }
 
     private fun dispatchTransferVerifying(transfer: FlashTransfer) {
-        val transport = if (transfer.viaHub) "Hub" else "LAN"
+        val transport = transferTransportLabel(transfer)
         val initial = transfer.peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: ""
         val ext = if (transfer.fileName.contains('.')) transfer.fileName.substringAfterLast('.').uppercase().take(4) else ""
         val card = DesktopToastCard(
@@ -490,7 +474,7 @@ public class DesktopNotificationManager(
     }
 
     private fun dispatchTransferCompleted(transfer: FlashTransfer) {
-        val transport = if (transfer.viaHub) "Hub" else "LAN"
+        val transport = transferTransportLabel(transfer)
         val formattedSize = if (transfer.bytesTotal > 0L) FlashStorageMath.formatBytes(transfer.bytesTotal) else ""
         val initial = transfer.peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: ""
         val ext = if (transfer.fileName.contains('.')) transfer.fileName.substringAfterLast('.').uppercase().take(4) else ""
@@ -515,7 +499,7 @@ public class DesktopNotificationManager(
     }
 
     private fun dispatchTransferFailed(transfer: FlashTransfer) {
-        val transport = if (transfer.viaHub) "Hub" else "LAN"
+        val transport = transferTransportLabel(transfer)
         val formattedSize = if (transfer.bytesTotal > 0L) FlashStorageMath.formatBytes(transfer.bytesTotal) else ""
         val initial = transfer.peerName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: ""
         val ext = if (transfer.fileName.contains('.')) transfer.fileName.substringAfterLast('.').uppercase().take(4) else ""

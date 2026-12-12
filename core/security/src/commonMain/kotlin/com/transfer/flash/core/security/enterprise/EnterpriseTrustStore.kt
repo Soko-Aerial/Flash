@@ -95,6 +95,12 @@ public interface EnterpriseTrustStore {
 
     /** Persists whether the hub administrator has locked this device's display name (D5). */
     public fun setDeviceNameLocked(locked: Boolean) {}
+
+    /** Last Hub-managed group title applied to [groupId], surviving restarts so Hub renames apply (ERROR-1127). */
+    public fun getProjectedHubGroupName(groupId: String): String? = null
+
+    /** Persists (or, with null, removes) the last Hub-managed group title applied to [groupId] (ERROR-1127). */
+    public fun setProjectedHubGroupName(groupId: String, name: String?) {}
 }
 
 /** Text form of [EnterpriseTrustStore.pendingJoins] for the stores' single string value. */
@@ -146,6 +152,7 @@ public class MemoryEnterpriseTrustStore(
 
     private val _pendingDeviceName = MutableStateFlow<String?>(null)
     private val _deviceNameLocked = MutableStateFlow(false)
+    private val _projectedHubGroupNames = MutableStateFlow<Map<String, String>>(emptyMap())
 
     override suspend fun setPendingJoin(groupId: String, name: String?) {
         _pendingJoins.value = if (name == null) _pendingJoins.value - groupId else _pendingJoins.value + (groupId to name)
@@ -163,6 +170,16 @@ public class MemoryEnterpriseTrustStore(
         _deviceNameLocked.value = locked
     }
 
+    override fun getProjectedHubGroupName(groupId: String): String? = _projectedHubGroupNames.value[groupId]
+
+    override fun setProjectedHubGroupName(groupId: String, name: String?) {
+        _projectedHubGroupNames.value = if (name == null) {
+            _projectedHubGroupNames.value - groupId
+        } else {
+            _projectedHubGroupNames.value + (groupId to name)
+        }
+    }
+
     override suspend fun saveCredentials(credentials: EnrollmentCredentials) {
         _credentials.value = credentials
     }
@@ -175,6 +192,7 @@ public class MemoryEnterpriseTrustStore(
         _linkedHubGroups.value = emptySet()
         _pendingDeviceName.value = null
         _deviceNameLocked.value = false
+        _projectedHubGroupNames.value = emptyMap()
     }
 
     override suspend fun linkGroupToHub(groupId: String) {
