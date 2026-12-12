@@ -18,11 +18,29 @@ class NameWritesGoThroughServiceTest {
         return requireNotNull(dir) { "repository root not found" }
     }
 
+    /**
+     * Every server module's main Kotlin (M2b: `server/src/main/kotlin` is the runtime, `server/<module>/src/main/kotlin`
+     * the others). The scan must keep covering the files it guards wherever they move, or it would pass while checking
+     * nothing: [requiredFiles] fails the test when one of them is not found.
+     */
     private fun serverMainKotlinFiles(): List<File> {
-        val root = File(repoRoot(), "server/src/main/kotlin")
-        assertTrue(root.isDirectory, "missing server/src/main/kotlin")
-        return root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        val server = File(repoRoot(), "server")
+        val roots = listOf(File(server, "src/main/kotlin")) +
+            server.listFiles().orEmpty().filter { it.isDirectory }.map { File(it, "src/main/kotlin") }
+        val files = roots.filter { it.isDirectory }
+            .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+        val names = files.map { it.name }.toSet()
+        val missing = requiredFiles - names
+        assertTrue(missing.isEmpty(), "the source scan no longer finds $missing; update the scanned roots")
+        return files
     }
+
+    private val requiredFiles = setOf(
+        "IdentityStore.kt", "DeviceNameService.kt", "OrganizationDirectory.kt", "HubServices.kt", "AdminApi.kt",
+        "AdminAuthService.kt", "RelayFrameRouter.kt",
+    )
+
+    private fun serverMainFile(name: String): File = serverMainKotlinFiles().single { it.name == name }
 
     private fun codeLinesWithoutComments(file: File): List<String> =
         file.readLines().map { it.trim() }.filter {
@@ -82,9 +100,8 @@ class NameWritesGoThroughServiceTest {
 
     @Test
     fun adminAuthServiceAndRelayFrameRouterUseSharedHubNamesClean() {
-        val mainDir = File(repoRoot(), "server/src/main/kotlin/com/transfer/flash/server")
-        val adminAuth = File(mainDir, "admin/AdminAuthService.kt").readText()
-        val relayRouter = File(mainDir, "relay/RelayFrameRouter.kt").readText()
+        val adminAuth = serverMainFile("AdminAuthService.kt").readText()
+        val relayRouter = serverMainFile("RelayFrameRouter.kt").readText()
 
         assertFalse(adminAuth.contains("code >= 0x20"), "AdminAuthService must not keep inline cleaner")
         assertTrue(adminAuth.contains("HubNames.clean("), "AdminAuthService must use HubNames.clean")

@@ -16,7 +16,7 @@ import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.EnrollmentService
 import com.transfer.flash.server.auth.HubApiGate
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.InviteScope
 import com.transfer.flash.server.auth.SqliteRevocationService
 import com.transfer.flash.server.auth.generateEcKeyPair
@@ -53,6 +53,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 class AdminDeviceRenameDirectoryTest {
 
@@ -65,7 +66,7 @@ class AdminDeviceRenameDirectoryTest {
         var now = System.currentTimeMillis()
         val rootKey = FlashCrypto.generateEcKeyPair()
         val serverKey = FlashCrypto.generateEcKeyPair()
-        val db = ServerDatabase.inMemory()
+        val db = PostgresTestDatabase.fresh()
         val delegation = DelegationCert.issue(
             rootPrivateKey = rootKey.private,
             rootPublicKey = rootKey.toBase64Spki(),

@@ -45,6 +45,19 @@ public object HubClientAuth {
         serverId: String,
     ): String = Base64.encode(crypto.sign(HubAuth.enrollProofBytes(token, deviceId, subjectPublicKey, serverId)))
 
+    /** Base64 proof for a join request ([HubAuth.orgJoinProofBytes]). */
+    public fun signOrgJoinProof(
+        crypto: FlashCrypto,
+        deviceId: String,
+        subjectPublicKey: String,
+        serverId: String,
+        displayName: String,
+        note: String,
+        createdAtMs: Long,
+    ): String = Base64.encode(
+        crypto.sign(HubAuth.orgJoinProofBytes(deviceId, subjectPublicKey, serverId, displayName, note, createdAtMs)),
+    )
+
     /** Base64 signature for renewal ([HubAuth.renewProofBytes]). */
     public fun signRenew(
         crypto: FlashCrypto,

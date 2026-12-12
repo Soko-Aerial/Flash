@@ -1,0 +1,84 @@
+# Flash master - TEST deployment on `myserver` (MASTER-MULTITENANT-PLAN §12, M3-7, D-16).
+#
+# Separate from every other stack on this host, the test hub (`flash-hub`) included: its own compose project name,
+# its own data directory, its own database and its own quick tunnel. It publishes nothing on 80/443.
+#
+#   ./up.sh         start (or refresh) and print the temporary public URL
+#   ./admin-add.sh  create the first master administrator (secrets stay in ./secrets)
+#   ./status.sh     state, URL, health, how to reach the console
+#   ./down.sh       stop it (data is kept)
+#
+# The master binds loopback only and speaks plain HTTP (ADR-401 decision 5), so it runs with the host's network: the
+# tunnel reaches its front door at 127.0.0.1, the console is reached over an SSH tunnel, and each organisation's hub
+# binds its fixed loopback pair 20000 + 2 x id (+1). PostgreSQL stays on its own network, published on loopback only.
+name: flash-master
+
+services:
+  master:
+    # The distribution is built on the developer PC (:server:installDist) and mounted read-only, as for the test hub.
+    image: eclipse-temurin:21.0.5_11-jre-alpine
+    restart: unless-stopped
+    network_mode: host
+    working_dir: /app
+    entrypoint:
+      - java
+      - -Xmx768m
+      - -XX:+ExitOnOutOfMemoryError
+      - -XX:+UseG1GC
+      - -XX:MaxMetaspaceSize=256m
+      - -cp
+      - /app/lib/*
+      - com.transfer.flash.server.MainKt
+    command: ["serve-master"]
+    environment:
+      FLASH_MASTER_DATA_DIR: "/data"
+      # Placeholder until ./up.sh writes the tunnel's address into .env (compose interpolates the whole file first).
+      FLASH_MASTER_PUBLIC_URL: "${FLASH_MASTER_PUBLIC_URL:-https://not-configured-yet.invalid}"
+      FLASH_MASTER_BIND: "127.0.0.1:${MASTER_PORT:-28443}"
+      FLASH_MASTER_ADMIN_BIND: "127.0.0.1:${MASTER_ADMIN_PORT:-28444}"
+      FLASH_DB_URL: "jdbc:postgresql://127.0.0.1:${MASTER_PG_PORT:-25432}/flash_master"
+      FLASH_DB_USER: "flash_master"
+      FLASH_DB_PASSWORD_FILE: "/run/flash/db.password"
+      FLASH_TENANT_POOL_SIZE: "3"
+      # The tunnel connects from loopback; only it is believed for X-Forwarded-For.
+      FLASH_TRUSTED_PROXIES: "127.0.0.1/32"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./app:/app:ro
+      - ./data:/data
+      - ./secrets/master-db.password:/run/flash/db.password:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${MASTER_PORT:-28443}/health >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "postgres"
+      POSTGRES_PASSWORD_FILE: "/run/flash/postgres.password"
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+    volumes:
+      - ./pgdata:/var/lib/postgresql
+      - ./secrets/postgres.password:/run/flash/postgres.password:ro
+      - ./secrets/master-db.password.pg:/run/flash/master-db.password:ro
+      - ./init-master-db.sh:/docker-entrypoint-initdb.d/10-master.sh:ro
+    ports:
+      - "127.0.0.1:${MASTER_PG_PORT:-25432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d flash_master"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  tunnel:
+    # Cloudflare quick tunnel: a temporary public https URL (it changes when the tunnel is recreated).
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    network_mode: host
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:${MASTER_TUNNEL_METRICS_PORT:-28445}", "--url", "http://127.0.0.1:${MASTER_PORT:-28443}"]

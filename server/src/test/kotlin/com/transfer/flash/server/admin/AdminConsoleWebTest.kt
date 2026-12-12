@@ -1,9 +1,12 @@
 package com.transfer.flash.server.admin
 
+import io.ktor.server.routing.route
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.server.HubServices
 import com.transfer.flash.server.auth.InviteScope
 import com.transfer.flash.server.config.ServerConfig
+import com.transfer.flash.server.invites.EnrollLandingPage
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -14,7 +17,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.io.File
 import java.net.URLDecoder
+import java.nio.file.FileSystemAlreadyExistsException
+import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,6 +29,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * The static admin console as the browser meets it (ADR-125, closes SEC-11): every asset carries the exact security headers, the
@@ -44,17 +52,33 @@ class AdminConsoleWebTest {
         tlsMode = "none", allowInsecure = true, externalUrl = "http://localhost:$port", devEmbeddedRoot = true,
     )
 
-    private fun build(): HubServices = HubServices.build(devConfig()).also { built += it }
+    private fun build(): HubServices = HubServices.build(PostgresTestDatabase.withDatabase(devConfig())).also { built += it }
 
-    /** The classpath directory of a resource root, as files (the Gradle test runtime has resources as plain directories). */
-    private fun resourceRoot(name: String): File {
+    /**
+     * The classpath root of a resource directory. It is a plain directory when its module is this one, and a directory
+     * inside a jar when another server module ships it (M2b: `enroll-ui` is in `:server:identity`), so it is read through
+     * NIO paths, which cover both.
+     */
+    private fun resourceRoot(name: String): Path {
         val url = AdminConsoleWebTest::class.java.classLoader.getResource(name)
         assertNotNull(url, "$name is on the classpath")
-        return File(url.toURI())
+        val uri = url.toURI()
+        if (uri.scheme != "jar") return Paths.get(uri)
+        val jar = try {
+            FileSystems.newFileSystem(uri, emptyMap<String, Any>())
+        } catch (_: FileSystemAlreadyExistsException) {
+            FileSystems.getFileSystem(uri)
+        }
+        return jar.getPath("/$name")
     }
 
-    private fun filesUnder(root: File): List<String> =
-        root.walkTopDown().filter { it.isFile }.map { it.relativeTo(root).invariantSeparatorsPath }.sorted().toList()
+    private fun filesIn(root: Path): List<Path> = Files.walk(root).use { paths -> paths.filter { Files.isRegularFile(it) }.toList() }
+
+    private fun relative(base: Path, file: Path): String = base.relativize(file).toString().replace('\\', '/')
+
+    private fun extensionOf(file: Path): String = file.fileName.toString().substringAfterLast('.', "")
+
+    private fun filesUnder(root: Path): List<String> = filesIn(root).map { relative(root, it) }.sorted()
 
     private fun assertConsoleHeaders(response: HttpResponse, what: String) {
         for ((name, value) in AdminSecurityHeaders.ALL) {
@@ -204,11 +228,15 @@ class AdminConsoleWebTest {
         application { hub.engine.configureApplication(this) }
         val html = client.get("/admin/").bodyAsText()
         assertNoInlineCode(html, "index.html")
+        // M2: every asset is relative to the shell's own address (`/admin/` here, `/o/<slug>/console/` behind a master), so a
+        // tenant's console never loads anything from the master's root. `base-uri 'none'` stays: there is no <base> element.
+        assertTrue(html.contains("<html data-base=\"/admin\" "), "the shell names its base for the scripts")
+        assertFalse(Regex("<base\\b", RegexOption.IGNORE_CASE).containsMatchIn(html), "no <base> element (the CSP forbids it)")
         for (tag in Regex("<script\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html)) {
-            assertTrue(Regex("src=\"/admin/ui/[^\"]+\"").containsMatchIn(tag.value), "a script tag loads from this hub only: ${tag.value}")
+            assertTrue(Regex("src=\"ui/[^\"/][^\"]*\"").containsMatchIn(tag.value), "a script tag loads from this hub only: ${tag.value}")
         }
         for (tag in Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html)) {
-            assertTrue(Regex("href=\"/admin/ui/[^\"]+\"").containsMatchIn(tag.value), "a link tag loads from this hub only: ${tag.value}")
+            assertTrue(Regex("href=\"ui/[^\"/][^\"]*\"").containsMatchIn(tag.value), "a link tag loads from this hub only: ${tag.value}")
         }
         assertFalse(Regex("<script\\b[^>]*>\\s*[^<\\s]", RegexOption.IGNORE_CASE).containsMatchIn(html), "no script tag has a body")
     }
@@ -247,10 +275,11 @@ class AdminConsoleWebTest {
         val offences = ArrayList<String>()
         var scanned = 0
         for (root in roots) {
-            for (file in root.walkTopDown().filter { it.isFile }) {
-                val rel = file.relativeTo(root.parentFile).invariantSeparatorsPath
-                if (file.extension !in setOf("js", "mjs", "html", "css", "svg", "json", "txt")) continue
-                val text = file.readText()
+            for (file in filesIn(root)) {
+                val rel = relative(root.parent, file)
+                val extension = extensionOf(file)
+                if (extension !in setOf("js", "mjs", "html", "css", "svg", "json", "txt")) continue
+                val text = Files.readString(file)
                 scanned++
                 for ((label, pattern) in forbidden) {
                     // The words of a comment that explain the rule are not code, but strings in comments are cheap to avoid: the sources do.
@@ -259,13 +288,13 @@ class AdminConsoleWebTest {
                 for (m in externalUrl.findAll(text)) {
                     if (m.value !in allowedUrls) offences += "$rel: external URL ${m.value}"
                 }
-                if (file.extension == "html") {
+                if (extension == "html") {
                     for (tag in Regex("<script\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(text)) {
-                        if (!Regex("src=\"/(admin/ui|enroll-assets)/[^\"]+\"").containsMatchIn(tag.value)) offences += "$rel: script tag ${tag.value}"
+                        if (!Regex("src=\"(ui|enroll-assets)/[^\"]+\"").containsMatchIn(tag.value)) offences += "$rel: script tag ${tag.value}"
                     }
                     for (m in Regex("\\s(on[a-z]+|style)\\s*=", RegexOption.IGNORE_CASE).findAll(text)) offences += "$rel: attribute ${m.value.trim()}"
                 }
-                if (file.extension == "css") {
+                if (extension == "css") {
                     for (m in Regex("url\\(\\s*['\"]?(?!data:|/admin/ui/|/enroll-assets/|#)([^)'\"]+)").findAll(text)) offences += "$rel: css url ${m.groupValues[1]}"
                     if (Regex("@import").containsMatchIn(text)) offences += "$rel: @import"
                 }
@@ -279,10 +308,11 @@ class AdminConsoleWebTest {
     fun theConsoleIsOnlyTextFilesAndStaysSmall() {
         val root = resourceRoot("admin-ui")
         var total = 0L
-        for (file in root.walkTopDown().filter { it.isFile }) {
-            assertTrue(file.extension in setOf("js", "css", "html", "svg"), "${file.name} is a type the handler serves")
-            assertTrue(file.length() < 400_000, "${file.name} is ${file.length()} bytes")
-            total += file.length()
+        for (file in filesIn(root)) {
+            val size = Files.size(file)
+            assertTrue(extensionOf(file) in setOf("js", "css", "html", "svg"), "${file.fileName} is a type the handler serves")
+            assertTrue(size < 400_000, "${file.fileName} is $size bytes")
+            total += size
         }
         assertTrue(total < 2_500_000, "the whole console is $total bytes")
     }
@@ -404,6 +434,23 @@ class AdminConsoleWebTest {
         }
     }
 
+    /** §10.1: the page learns its profile from the server, so a SIMPLE console never loads a FULL-only view. */
+    @Test
+    fun theShellNamesItsConsoleProfile() = testApplication {
+        val hub = build()
+        install(AdminConsoleHeaders)
+        routing {
+            route("/full") { adminConsoleRoutes(AdminWeb(hub.admins, policy = AdminListenerPolicy.Open)) }
+            route("/simple") { adminConsoleRoutes(AdminWeb(hub.admins, policy = AdminListenerPolicy.Open), profile = ConsoleProfile.SIMPLE) }
+        }
+        val full = client.get("/full/admin/").bodyAsText()
+        assertTrue(full.contains("data-profile=\"full\""), "a FULL hub says so")
+        val simple = client.get("/simple/admin/").bodyAsText()
+        assertTrue(simple.contains("data-profile=\"simple\""), "a SIMPLE hub says so")
+        assertFalse(simple.contains("data-profile=\"full\""))
+        assertNoInlineCode(simple, "index.html (simple)")
+    }
+
     private fun io.ktor.server.testing.ApplicationTestBuilder.noRedirects(): HttpClient = createClient { followRedirects = false }
 
     // ------------------------------------------------------------------------------------------------ the landing page
@@ -422,7 +469,8 @@ class AdminConsoleWebTest {
         assertEquals("no-store", ok.headers["Cache-Control"])
         val html = ok.bodyAsText()
         assertNoInlineCode(html, "landing page")
-        assertTrue("/enroll-assets/landing.css" in html && "/enroll-assets/landing.js" in html)
+        // Relative to `/enroll`, so a tenant's landing page at `/o/<slug>/enroll` loads `/o/<slug>/enroll-assets/...` (M2).
+        assertTrue("href=\"enroll-assets/landing.css\"" in html && "src=\"enroll-assets/landing.js\"" in html)
         assertFalse(html.contains("evil.example"), "a caller-chosen hub is never echoed")
         assertTrue(html.contains("id=\"copy-link\"") && html.contains("data-link=\""), "the copy button is wired by the script through a data attribute")
         assertTrue(html.contains("<svg"), "the QR is drawn by the server")

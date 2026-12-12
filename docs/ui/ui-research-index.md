@@ -107,6 +107,7 @@ Per-component docs use [`component-doc-template.md`](component-doc-template.md).
 | UI-077 | Chat folders / filter tabs (All, Unread, Direct, Groups, custom include lists, up/down reorder) | [chat-customization-pack.md](chat-customization-pack.md) | IMPLEMENTED 2026-11-30 (ADR-376; unit/host-tested; device checks P1W2-FOLDER-01/02 owed) | UI-003, UI-001 |
 | UI-078 | Gradient wallpapers, gated outgoing bubble wash, and grouped media album mosaics | [chat-customization-pack.md](chat-customization-pack.md) | IMPLEMENTED 2026-11-30 (ADR-377/ADR-378; unit/host-tested; device checks P1W2-WALL-01, P1W2-BUBGRAD-01, P1W2-ALBUM-01..03 owed) | UI-001, UI-005, UI-010, UI-030 |
 | UI-079 | Conversation overflow popup menu (`M1` parity with Telegram Android & Desktop) | [conversation-overflow-menu.md](conversation-overflow-menu.md) | IMPLEMENTED 2026-12-04 (ADR-389, EXP-145, `9bfa8a05`; **built, parity unproven** — physical captures `PARITY-OVF-01..06` / `DESK` / `SIGNOFF` owed; `M2` held) | UI-001, UI-006 |
+| UI-080 | Organisation onboarding: first-run chooser, signed organisation list, join sheet, pending request card and chat-list banner | [org-onboarding.md](org-onboarding.md) | IMPLEMENTED 2026-12-10, host-verified (M7 of MASTER-MULTITENANT-PLAN; device checks OJR-09..18 owed) | UI-001, UI-003, UI-058 |
 
 > UI-046–UI-049 were added under Phase 8 App-Shell authority (`docs/ui-page-plan.md`, owner-approved plan).
 > All four research docs reached DESIGNED before their implementation per the research-first rule.

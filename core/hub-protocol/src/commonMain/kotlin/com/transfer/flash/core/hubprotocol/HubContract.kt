@@ -37,6 +37,12 @@ public object HubContract {
     /** `GET` NEW: [com.transfer.flash.core.hubprotocol.rest.HubInfo]. Unauthenticated, no operational detail. */
     public const val PATH_HUB_INFO: String = "$PATH_API/hub"
 
+    /**
+     * The organisation's logo for an enrolled device (MASTER-MULTITENANT-PLAN §10.7): the PNG whose SHA-256 is
+     * [com.transfer.flash.core.hubprotocol.rest.HubInfo.logoSha256], bearer only, 404 when there is none.
+     */
+    public const val PATH_HUB_LOGO: String = "$PATH_HUB_INFO/logo"
+
     /** `GET` or `POST` (existing, both spellings kept): returns an [com.transfer.flash.core.hubprotocol.rest.AuthChallengeResponse]. */
     public const val PATH_AUTH_CHALLENGE: String = "$PATH_API/auth/challenge"
 
@@ -157,6 +163,21 @@ public object HubContract {
      * `/{fileId}/complete` finishes the upload. See `docs/plans/HUB-FILES-PLAN.md`.
      */
     public const val PATH_FILES: String = "$PATH_API/files"
+
+    /**
+     * The master's signed organisation list (MASTER-MULTITENANT-PLAN §8.2): `GET` with `q`, `cursor` and `limit` answers
+     * [com.transfer.flash.core.hubprotocol.rest.OrgListingPageDto]; `GET /{slug}` one entry. Served by the master's front
+     * door only, never by a hub.
+     */
+    public const val PATH_ORGS: String = "$PATH_API/orgs"
+
+    /**
+     * A device that is not a member asks an organisation to let it in (MASTER-MULTITENANT-PLAN §9.2): `POST` creates,
+     * `GET /{id}` and `DELETE /{id}` read or cancel with the poll token in
+     * [com.transfer.flash.core.hubprotocol.rest.OrgJoinStatus.POLL_TOKEN_HEADER]. Answered only by a hub a master runs;
+     * creation only while the organisation is listed.
+     */
+    public const val PATH_ORG_JOIN_REQUESTS: String = "$PATH_API/org-join-requests"
 
     /** Largest body a client may send to `PUT .../chunks/{index}`, and the largest chunk size it may declare. */
     public const val MAX_CHUNK_BYTES: Int = 1024 * 1024
@@ -315,6 +336,12 @@ public object HubErrorCodes {
     public const val ERR_BAD_REQUEST: String = "ERR_BAD_REQUEST"
 
     public const val ERR_INTERNAL: String = "ERR_INTERNAL"
+
+    /**
+     * A master's organisation is temporarily unreachable: its hub is not running (503) or did not answer the front door
+     * (502). Retry later (MASTER-MULTITENANT-PLAN §7.6).
+     */
+    public const val ERR_UNAVAILABLE: String = "ERR_UNAVAILABLE"
 
     /** Codes after which a client must NOT reconnect on its own. */
     public val TERMINAL: Set<String> = setOf(ERR_REVOKED, ERR_UNSUPPORTED_VERSION)

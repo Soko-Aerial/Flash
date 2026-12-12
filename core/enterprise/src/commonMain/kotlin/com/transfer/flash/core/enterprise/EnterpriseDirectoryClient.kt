@@ -269,7 +269,7 @@ public class EnterpriseDirectoryClient(
     private val httpClient: HttpClient = EnterpriseEnrollmentClient.createDefaultClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val bearerSource: HubBearerSource? = null,
-    /** The hub address stored in the credentials, or null when not enrolled. When non-null, every call must match its host. */
+    /** The hub address stored in the credentials, or null when not enrolled. When non-null, every call must be that hub (host, port and path). */
     private val pinnedHubUrl: () -> String? = { null },
     private val allowCleartext: () -> Boolean = { false },
     private val expectedServerId: () -> String? = { null },

@@ -1,5 +1,668 @@
 # Progress Log
 
+## 2026-12-12 (later) — Fixed all remaining P2 multi-tenant audit findings (`#9`–`#22`, `J5`–`J7`, `J9`)
+
+### Worked on
+Resolved every remaining P2 item from `docs/audit/2026-12-10-multitenant-review.md` (`J8`, `J10`, `J11`, `J12` were already
+fixed in `8edd511d`), so **all 34 audit findings (1 P0, 11 P1, 22 P2)** are now resolved and host-verified on `feature/master-server`.
+
+### Changed
+- **#9 (Membership disclosure):** `OrgJoinRequests.create` now only returns `409 AlreadyMember` when the proof key matches
+  the active member's stored `subject_public_key`.
+- **#10 (Revoked key re-entry):** `OrgJoinRequests.create` refuses a `REVOKED` key (`403 ERR_FORBIDDEN`, after proof verification
+  so outsiders learn nothing), and `IdentityStore.enroll` refuses any `subject_public_key` belonging to a `REVOKED` device even
+  under a fresh `deviceId`.
+- **#11 (Bulk reject):** added `OrgJoinRequests.rejectAllPending`, `POST /admin/api/v1/org-join-requests/reject-all`
+  (`ConsoleScope`, `docs/protocol-routes.txt`, `docs/protocol.md`), and a "Reject all waiting" dialog in `views/joins.js`
+  (`en.js` + `MASTER-MULTITENANT-PLAN.md` `Added in M6-5`).
+- **#12 (Lifecycle race):** added per-org `Mutex` around `changeMaxDevices`, `suspend`, `resume` and `restart` in
+  `OrgOperations.kt`, plus a post-start status check so a suspended org never stays running.
+- **#13 (Master login enumeration):** added bounded in-memory lockout tracking for unknown usernames in `MasterAuth.kt`
+  matching real accounts' 5-failure / 15-min lockout.
+- **#14 (Department check race):** re-checked `dir_departments` inside `OrgJoinRequests.accept`'s `db.immediate` transaction
+  via callback (`OrgJoinDecision.DepartmentNotFound`).
+- **#15 (Audit re-hash per page):** added incremental `MasterAudit.verifyCached()` (used by `MasterConsoleWeb.auditPage`,
+  with `?verify=full` still available; `audit.verify()` unchanged).
+- **#16 (Deleted slug doc):** corrected `MASTER-MULTITENANT-PLAN.md`, `DelegationRenewerTest.kt` comment, and amended ADR-395
+  in `docs/decisions.md` confirming slugs stay permanently reserved.
+- **#17/#18/#19 (Client join flow & poll budget):** `OrgJoinFlow` now persists updated `expiresAtMs`, locally expires stale
+  requests past `expiresAtMs + 24 h`, enforces D-2 `currentOrgName()` before enrolling on `ACCEPTED`, stops retrying permanent
+  `EnrollFailureReason`s, and polls foreground at 30 s (`120/h`); server gives `DELETE /api/v1/org-join-requests/{id}` its own
+  `orgJoinCancel` (30/h) bucket in `RateLimiter.kt` / `OrgJoinRoutes.kt`.
+- **#20/#21/#22 (Mail hardening):** bound `to_address` and `template` into `MailOutbox` AES-GCM AAD context, added
+  `ConsoleEmail.redactAddresses` applied before storing `last_error`, and wrapped `MailWorker.sendDue` in PostgreSQL advisory
+  lock `MailOutbox.withSendLock`.
+- **J5/J6/J7/J9 (Console JS & ops):** hid "Head of department" from department heads in `simpleinvite.js`; re-armed `monitor.js`
+  refresh timer on error/hidden and refreshed on `visibilitychange`; preserved `body` on `ApiError` (`api.js`) and navigated
+  to `#/orgs/<id>` on 409 stopped in `orgs.js`; enforced the 180 s deadline with `select.select` + `SIGTERM` in `admin_add.py`.
+
+### Verification
+- Full 13-module Gradle suite (`:server:foundation:test` .. `:server:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`):
+  **320 suites, 2,693 tests — 2,693 passed, 0 failed, 0 errors, 0 skipped**.
+- Node UI tests: `server/admin` **149/149 passed**, `server/master` **26/26 passed**.
+- `python3 -m py_compile tools/master-test-server/admin_add.py`: clean.
+
+### Remaining
+- `myserver` now runs the full P0+P1+P2 audit-fix build `8c8e8f4d` (tarball SHA-256 `a4a7f1d2…04f`, pre-upgrade encrypted
+  backup `backups/20261212T111818Z`, `smoke.py` **54 PASS / 0 failures**, `admin_add.py` + `backup.sh` + `restore-drill.sh` +
+  `init-master-db.sh` all synced to `~/flash-master/`).
+- Unbuilt sibling worktrees still owed: `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
+
+### Next AI
+Compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1), or run the owed device session
+for Stream M (M8).
+
+## 2026-12-12 — Deployed ADR-402 to test master on `myserver` and fixed all P0 + P1 multi-tenant audit findings
+
+### Worked on
+1. Verified the Linux workstation setup (`tools/flash-gradle.sh`, Temurin 21 / daemon JDK 25, EmbeddedPostgres) and ran the
+   owed full 11-module server suite for `03a406fe` (ADR-402).
+2. Deployed `03a406fe` (`-PflashServerDebugCommands=true`) to `myserver:~/flash-master` and verified live.
+3. Fixed every P0 (`J1`) and P1 (`#1`–`#8`, `J2`–`J4`) finding (plus ops P2s `J8`, `J10`, `J11`, `J12`) from
+   `docs/audit/2026-12-10-multitenant-review.md`, with targeted tests and a live encrypted backup/restore drill on `myserver`.
+
+### Changed
+- **#1 (P1) Join poll/cancel flood & write lock:** added per-IP `orgJoinPollIp` (600/hour) in `RateLimiter.kt`, enforced before
+  per-id limit on GET and DELETE in `OrgJoinRoutes.kt`, and changed `OrgJoinRequests.poll` from `db.immediate` to read-only
+  `db.withConnection`.
+- **#2 (P1) Logo upload OOM:** capped `LogoImage.MAX_CONCURRENT_DECODES = 1` and decoded the centred square with
+  `sourceRegion` + `setSourceSubsampling` (`MAX_DECODE_SIDE_PIXELS = 1024`), cutting a 4096×4096 16-bit RGBA decode from
+  ~128 MiB to ~8 MiB.
+- **#3 (P1) Stale-restore DB/dir adoption:** added `TenantDatabases.requireAbsent` checked in `OrgProvisioner.roleAndDatabase`
+  before inserting secrets, and refused non-empty pre-existing org directories in `OrgProvisioner.makeDataDir`.
+- **#4 (P1) Admin change-email reservation drop:** checked same-org collision before reserving in `OrgAdmins.changeEmail`, never
+  released an index row on `AdminEmailChange.Taken`, and guarded the same release race in `SimpleConsoleLinks.kt`.
+- **#5 (P1) Delegation renewal stale device limit:** moved secrets/org read, serial computation, signing and write inside one
+  `store.db.immediate` lock in `OrgDelegations.issue`, with `DelegationRenewer.renew` passing `maxDevices = null` so the
+  current `max_devices` is always read inside the lock.
+- **#6 (P1) Monitoring hanging hub timeout:** switched `AdminTenantPort.stats` and `HubTenantRuntimeFactory.probe` to
+  `runInterruptible(Dispatchers.IO)` and ran timed probes/stats on a detached `SupervisorJob` scope in `MasterMonitor` so a
+  wedged hub returns `answers=false` at 3 s instead of holding up `GET /monitor`.
+- **#7 (P1) Mail outbox poison pill:** rejected RFC 5322 special chars `,;()"<>[]\` in `ConsoleEmail.normalize`, validated
+  `InternetAddress(addr, true)` in `MailOutbox.queue`, moved `MimeMessage` creation inside `try` in `AngusMailTransport.send`
+  (`AddressException` -> permanent 501), and handled unknown templates/exceptions as failed rows in `MailOutbox`/`MailWorker`.
+- **#8 (P1) Lost enrolment answer shown as expired:** added `OrgJoinFailure.ENROLL_LOST` and `ojr_enroll_lost`
+  (`OrgJoinFlow.kt`, `FlashOrgJoinCopy.kt`, `FlashOrgJoinMath.kt`, `MASTER-MULTITENANT-PLAN.md` §11.4), clearing the pending
+  request with no false `Expired` notification.
+- **J1 (P0) & J2/J8/J10/J11/J12:** `backup.sh` now encrypts `data/` into `data.tar.gz.enc` under `master.kek` (AES-256-CBC,
+  PBKDF2 600k, atomic `.partial` staging); `restore-drill.sh` fails if any plaintext `*.pk8`/`data.key`/`data.tar.gz` exists,
+  decrypts with `master.kek`, and cleans up on exit via `trap`; `init-master-db.sh` reads the password inside `psql` instead of
+  argv; `MASTER-SERVER-DEPLOYMENT.md` updated for honest backup claims, step 0 `secrets/` + `--clean -d flash_master` restore,
+  complete `scp` list, and the 2026-12-12 deployment record.
+- **J3/J4 (P1) Console UI:** filtered `BOTTOM` through `canOpenConsoleRoute` in `shell.js` so SIMPLE department heads never see
+  "Requests" in the phone bar; dropped redundant stale `PUT` in `organization.js` `removePerson` and refreshed department state
+  before `setHead`.
+
+### Verification
+- Pre-deploy full 11-module server suite on `03a406fe`: **138 suites, 1,149/1,149 passed**; Node UI **146/146** admin, **25/25** master.
+- Live deploy of `03a406fe` to `myserver`: tarball SHA-256 `adcd9303…2104`, healthy in 6 s, `smoke.py` **54 PASS / 0 failures**,
+  `GET /master/api/v1/monitor` **200 OK** (3 orgs running, 3–6 ms probes).
+- Post-fix full suite (`:server:foundation:test` .. `:server:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`):
+  **320 suites, 2,685 tests — 2,685 passed, 0 failed, 0 errors, 0 skipped**; Node UI **148/148** admin, **25/25** master;
+  `bash -n` / `sh -n` clean.
+- Live `J1` backup & restore drill on `myserver`: `backups/20261212T095102Z` (`data.tar.gz.enc` mode 600) -> `DRILL PASSED`
+  (3 active orgs answered, drill removed).
+
+### Remaining
+- Server binary on `myserver` currently runs `03a406fe` (plus updated `backup.sh`/`restore-drill.sh`/`init-master-db.sh`);
+  the new P1 server/UI fixes are verified locally and committed on `feature/master-server` — deploy again when ready (or after
+  any desired P2 fixes from `docs/audit/2026-12-10-multitenant-review.md`).
+- Note: `myserver`'s quick tunnel rotated on reboot to `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com` (synced
+  in `.env`); phones running the old hardcoded debug APK URL will need a rebuild/override to reach the new quick tunnel.
+- Unbuilt sibling worktrees still owed: `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
+
+### Next AI
+Either deploy the new P1 audit-fix commit to `myserver`, address remaining P2 items in `docs/audit/2026-12-10-multitenant-review.md`,
+or build/verify `feature/internet-calls` and `feature/test-infrastructure`.
+
+## 2026-12-11 — Session record before the owner moves to a Linux laptop (all streams of the 2026-12-09..11 session)
+
+### Worked on
+One long session across four branches. This entry is the index; each branch has its own detailed entry.
+
+### State of every stream (2026-12-11)
+| Branch (worktree) | Tip | Pushed? | Built / run? | Where the detail is |
+|---|---|---|---|---|
+| `feature/master-server` (`Flash.worktrees/master-server`) | `03a406fe` + this record | `03a406fe` not pushed (1 ahead) | `03a406fe` targeted tests only; full `:server:test` was stopped for low memory | entry below (2026-12-10, ADR-402) |
+| `feature/test-infrastructure` (`Flash.worktrees/test-infra`) | `d9a3327b` | no | **nothing built**: 8 new test files never compiled | that branch's `logs/progress.md` 2026-12-11 (TQ Stage 1) |
+| `feature/internet-calls` (`Flash.worktrees/internet-calls`) | `5688323c` | no | **nothing built** (only `node --check`) | that branch's `logs/progress.md`; plan §8 of `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` |
+| `feature/telegram-audit-p1w2-p2` (`Downloads/Flash`) | `0bdc76ae` | 2 ahead of origin | — | `logs/handoff.md` on that branch |
+
+### Changed in this record
+- `docs/audit/2026-12-10-multitenant-review.md` committed (it was written by a review agent on 2026-12-10 and left uncommitted):
+  1 P0, 11 P1, 22 P2, all from reading code, none reproduced. Six of them are catalogued as NONE rules on
+  `feature/test-infrastructure` (MTEN-R-014..017, OJR-R-014, LOGO-R-005).
+- `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md`: what lives only on the Windows PC, how to move every branch with a git
+  bundle, how to build on Linux, how to check the move.
+- `tools/flash-gradle.sh`: Linux twin of `tools/flash-gradle.ps1` (flock lock, exit 75 on timeout). Syntax-checked with
+  `bash -n` only; never run on Linux.
+
+### Device session results recorded earlier in the session (2026-12-10)
+- Both phones (V760, Infinix) joined "Soko aerial" from "Find an organisation" and enrolled within ~1 s of acceptance: **OJR-09 PASS**.
+- Owner reported chat and invite links working. A call and a second organisation (MTEN-10) are still owed.
+- The Samsung S23 Ultra (`R3CWB08Z7LZ`, Android 17) has the signed release 2.3.2 installed, so the debug test build failed
+  with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. It was **not** uninstalled. Either the owner uninstalls it (loses its data) or
+  a release-signed test build is made.
+
+### Test server state (`myserver`, 2026-12-10)
+- The test master runs the M8 build, not `03a406fe`: the department-head work, phone bar and Monitoring page are **not deployed**.
+- A temporary public Cloudflare link to the master console was opened at the owner's request
+  (container `flash-master-console-tunnel`). It is still running. Close it with
+  `ssh myserver docker rm -f flash-master-console-tunnel` when no longer needed.
+- The debug APK on the V760 and Infinix has the test master's address and listing key built in (`flashMasterUrl` Gradle
+  property); if the hub tunnel's address changes, rebuild and reinstall.
+
+### Open owner decisions collected in this session
+- Multi-tenant review P0: seal the hub/listing keys in backups or change the "useless without master.kek" promise (MTEN-R-014).
+- TQ ambiguities A-1..A-4 (`feature/test-infrastructure` `docs/testing/BUSINESS-RULES.md` §Ambiguities) and T-1 (Kotest/PIT).
+- Cloudflare C1/C2 questions 1-6 (`feature/internet-calls` plan §8), plus OD-2, OD-4, C0.
+- Earlier: OD-3 (production domain/server), OD-6 (mail), M8 sign-off, the device session for the rest of M8.
+
+### Signing key
+`keystore.properties` names `C:\Users\KaliOxygen\.flash-signing\flash-release.jks`, which **does not exist** on 2026-12-11.
+The only copy found is `E:\FlashSigningBackup\flash-release.jks` (with a `keystore.properties`). Copy it before wiping the PC.
+
+### Next AI
+Read `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md` first if you are on the new Linux laptop. Then, with enough RAM:
+run the full `:server:test` for `03a406fe`, build the eight TQ tests (`feature/test-infrastructure` `docs/testing/TESTING-GAPS.md` §4),
+and the C1/C2 build list (`feature/internet-calls` plan §8). Use `tools/flash-gradle.sh` on Linux.
+
+## 2026-12-10 — Tenant console: accept as department head, department panel, phone bar; master Monitoring (ADR-402)
+
+### Worked on
+The owner's request after testing the master deployment on two phones (OJR-09 PASS on the Infinix and the V760, chat and
+invite working inside "Soko aerial"): "the department should be clickable to add a person … assign department head etc on
+accepting invite … the button nav in mobile department should be there … more mobile friendly … more monitoring to parent
+or master".
+
+### Changed
+- Server: `OrgJoinRequests.accept(..., role)` and `POST /org-join-requests/{id}/accept {departmentId, role}`: `member` (default)
+  or `dept_admin`, a head needs a department and the delegation scope `enrol:dept_admin`; never an administrator. Audit line
+  carries the role.
+- Server: `TenantStats` + `TenantAdminPort.stats()` (computed by each tenant from its own stores in `HubServices`);
+  `MasterMonitor` and `GET /master/api/v1/monitor` (host, Postgres, mail, per-organisation state, probe, counts, delegation
+  end, database size; 3 s timeout each, 8 at a time).
+- Tenant console (SIMPLE): accept dialog shows who is asking, a department and "Joins as"; the invite form has the same
+  choice and takes `?department=`; the department panel lists people (heads first) with Find and add, Make head / Remove as
+  head, Remove and "Invite to this department"; department rows show "Head: …" instead of ids; People page names
+  departments; Home adds online now, departments and "Joined recently"; phone bar Home, Requests, People, Departments, More;
+  phone sheets and full-width buttons.
+- Master console: Monitoring page (needs attention first, master/database/email cards, one card per organisation, refresh
+  every 15 s), phone layout for the nav.
+- Docs: ADR-402, plan §7.9 and string tables, `docs/protocol.md`, `docs/master-routes.txt`, TEST-BACKLOG (OJR-09 PASS,
+  MTEN-10 PARTIAL, TENUX-01..04, MMON-01..03, results log).
+
+### Verification
+- Ran: `:server:compileKotlin` and the targeted `MasterConsoleWebTest`, `OrgJoinRequestsTest`, `AdminApiTest` (second run): all
+  green except `theCheckedInRouteListEqualsTheRoutesTheConsoleAnswers`, fixed afterwards by adding `GET /master/api/v1/monitor`
+  to `docs/master-routes.txt` (that fix is not re-run yet).
+- Node: `server/admin` 146/146, `server/master` 25/25.
+- Headless Chrome against a stub API at 390 px and 1440 px: Home, People, Departments, the department panel, the accept sheet
+  and Monitoring render with no horizontal overflow and no console errors.
+- **Not run:** the full `:server:foundation/identity/admin/master/:server` suites. Claude Code stopped that run because the PC
+  was low on memory (other Gradle and IDE JVMs were running); it was not restarted. Nothing is deployed to the test master.
+
+### Problems
+- The department panel's people count was always 0: a plural string was given a formatted string instead of a number.
+  Found in the headless render, fixed before commit.
+- The first targeted server run failed: the test fixtures' delegation has no `enrol:dept_admin` (the refusal is now what
+  `OrgJoinRequestsTest` asserts; `AdminApiTest` builds a realm with the scope), plus a `Boolean?` compile error.
+
+### Remaining
+TENUX-01..04 and MMON-01..03 on the test master; MTEN-10's call and second-organisation halves; the rest of the device
+session (OJR-10..18, CONS, LOGO-01/04, MDIR). Monitoring shows only the present (no history or alerts).
+
+### Next AI
+Run TENUX/MMON with the owner on the test master. Do not start M9.
+
+## 2026-12-10 — Phase M8 (host and test-server half): debug renewal, load harness, backups and drill
+
+### Worked on
+MASTER-MULTITENANT-PLAN §12 (M8) on `feature/master-server`, after M7 `10010a03`, following the M8 explain-back.
+
+### Changed
+- `1cb19679` `master-debug-renew --org <slug>`, only in a server built with `-PflashServerDebugCommands=true`
+  (`flash-server-build.properties`); `DelegationRenewer.renew` is the single issue path.
+- `46b7a59f` `MasterE2e` (shared real-master harness) and `MasterLoadTest`, excluded unless `-PincludeLoad`.
+- `c645359f` `tools/master-test-server/backup.sh` and `restore-drill.sh`; "Backups" in `docs/deploy/MASTER-SERVER-DEPLOYMENT.md`.
+- Two script fixes from the first live run (archive mode, drill `pgdata` mode), and the records below.
+
+### Verification
+- `DelegationRenewerTest` 9/0 + `MasterCommandsTest`, `MasterCliTest` 8/0 (with `MainCommandsTest`); the flag gate and the
+  status gate each mutation-caught. The build property by hand: `true`, unset, `yes` (fails).
+- `MasterTwoOrganisationsE2eTest` 2/0 after the harness extraction; without `-PincludeLoad` the load test is not run.
+- Load, PC (EXP-150): 50 organisations in 285 s, 49 MiB heap used, 5.4 threads each, 67 PostgreSQL connections; hub info p95
+  24.7 ms at 20 req/s; 200 devices connected in 63 s.
+- `myserver`: backup, restore drill PASSED (with "refuses without the key"), upgrade healthy in 9 s, smoke 0 failures twice,
+  live renewal to serial 2 reloaded by the running hub in 36 s. Other stacks untouched.
+
+### Problems
+- The first 50-organisation run hung for over an hour: 200 concurrent Ktor WebSocket connects blocked all 64 IO threads in
+  `generateNonceBlocking`. Found by a thread dump; the harness now connects 16 at a time and has a 30-minute timeout.
+- From one address the hub-info route answers 429 after 30 requests (the limit working); the harness uses many addresses.
+
+### Later the same day: server-only checks on the test server
+- `5fad54a2` `tools/master-test-server/checks.py`: LOGO-02 and LOGO-03 PASS, MTEN-08 PASS (a tenant whose role cannot log in
+  fails to restart, answers 503 alone, recovers with the login back), MTEN-12 server half (master restart, both back, serial 2 kept).
+- `4e7a3ce2` `join_checks.py`: OJR-02, OJR-05, OJR-07 PASS; server halves of OJR-03/04/08. Simulated devices through the
+  loopback front door with their own `X-Forwarded-For`; everything withdrawn and both switches put back; smoke 0 failures.
+- OJR-06 PASS on a restored copy (`restore-drill.sh --keep`, rows aged only in the copy): both expired at once, the sweep
+  audited and revoked the accepted invite. A second restore drill passed on the way.
+
+### Remaining
+The device session with the owner (MTEN-06/10/11/12, OJR-03/04 rest, OJR-09..18, CONS, LOGO-01/04, MDIR, PGSQL-02/03);
+MAIL-01..08 need SMTP (OD-6); MTEN-14 on the owner's server; MTEN-13 on a fresh machine. M9 blocked on
+OD-3 and the owner's M8 sign-off.
+
+### Next AI
+Do not start M9. Prepare nothing else on the server unless the owner asks; the next step is the device session.
+
+## 2026-12-10 — Phase M7: the app finds an organisation and asks to join, host-verified
+
+### Worked on
+MASTER-MULTITENANT-PLAN §11 (M7) on `feature/master-server`, after M6 `a9d032b6`, following the M7 explain-back (plan §15).
+
+### Changed
+- `:core:enterprise` `orgs/`: `MasterEndpoint`, `MasterDirectoryClient` (signature, exact `hubUrl`, 24 h freshness, logo
+  hash), `OrgJoinRequestClient` (poll token only in `X-Flash-Poll-Token`), `OrgJoinFlow` (state machine, 20/60 s poll,
+  429 backoff, D-2 guard, invite hand-over), `OrgLogoCache`, `OrgOnboarding`; sealed pending stores for Android (Keystore)
+  and desktop (`IdentityKeyVault`).
+- `:ui:chat` `orgs/` (UI-080): chooser, list, join sheet, waiting card and chat-list banner, invite-or-wait dialog, Android
+  override dialog, `FlashOrgOnboardingLayer`, and `FlashOrgJoinCopy` generated from §11.4 (26 rows added to the table).
+- Android: `FlashShell` wiring, `DiscoveryEngineHolder` (builds the onboarding, polls, notifies on the "Organisation"
+  channel, debug-only override), `OrgJoinPollWorker` (`org-join-poll`, 15 min), `orgChooserSeen` in DataStore.
+- Desktop: `DesktopMasterConfig` (generated `flash-master.properties`), `DesktopEngine`, pane-scoped card and banner,
+  `DesktopOrgOnboardingHost`, toasts for the answers, `orgChooserSeen` in `DesktopSettings`.
+- `build-logic` `FlashMasterConfig` validates `flashMasterUrl` / `flashMasterListingSpki` for both apps.
+- Shared helpers instead of copies: `HubNames.codePointCount`, `BoundedBody.boundedBytes`, `writeOwnerOnly`,
+  `flashDialogFieldColors`, `OrgJoinDtos` conflict constants (used by the server routes).
+- Docs: plan M7 report, `docs/ui/org-onboarding.md` (as built), `docs/protocol.md` (the app's side), `PROBES.md`
+  (`master.list.reject`, `org.join`), backlog OJR-09..18, ERROR-1143.
+
+### Why
+D-1/D-2/D-6: a device that belongs to no organisation can find a listed one and ask to join without an invite link.
+
+### Verification
+- `:core:enterprise` 379/0 jvm and 248/0 Android host; `:core:hub-protocol` 149/0; `:core:persistence` host 67/0;
+  `:ui:chat` 1,147/0 jvm and 1,068/0 host; `:app:testDebugUnitTest` 243/0; `:app:assembleDebug`; `:app:lintDebug` 0 errors
+  (195 warnings, 1 hint); `:desktop:jvmTest` 390 (3 pre-existing skips); `:server:identity` 69/0, `:server:admin` 220/0,
+  `:server` 325/0. Runs used one worker each after the memory reaper stopped a two-worker run.
+- Mutations caught and restored: signature, `hubUrl` equality, freshness `abs`, D-2 guard, 429 backoff, the desktop property
+  key, the Android invite gate.
+- OJR-18 checked by hand: four bad configurations fail the build naming the property.
+
+### Problems
+ERROR-1143 (lint `StateFlowValueCalledInComposition`; desktop root collectors over the guard), fixed before commit.
+
+### Remaining
+OJR-09..17 and the device half of OJR-18 on the owner's devices against the test master (M8).
+
+### Next AI
+M8 (plan §12): the parts that need no device first (load harness, backup runbook, `master-debug-renew`), then the device
+session with the owner.
+
+## 2026-12-09 — Phase M6-5/M6-6: the SIMPLE console pages and the master's admin actions and Mail page, host-verified
+
+### Worked on
+MASTER-MULTITENANT-PLAN §10 (M6), steps M6-5 and M6-6, after M6-1..M6-4 (`c477d74e`).
+
+### Changed
+- Hub console:
+  - `profile.js` holds the navigation per profile, `routes.js` loads pages on demand per profile, and `simple.js` holds
+    the pure rules.
+  - New pages: Home, Join requests, Invite someone, Settings (listing, logo, admins, your account), and the signed-out
+    pages (sign in by email, forgot password, and the setup, reset and confirm-email links).
+  - `guarded` performs an action at once in SIMPLE.
+  - `downloadText` moved to `download.js` and `listingCard` to `views/listingcard.js`, so the SIMPLE pages never load
+    FULL's setup or step-up modules.
+  - `api.get(..., { blob: true })` reads the stored logo as an image.
+  - `dom.js` accepts `src` on an `<img>`, with a `blob:` URL only.
+- Server: `OverviewDto.waitingToJoin` and `OrgJoinRequests.pendingCount` (organisation admins of a hub a master runs; 0
+  otherwise).
+- Master console:
+  - Send password reset email, Change email, Remove authenticator and Unlock on each administrator row.
+  - A Mail page: SMTP host and port, Send test email, and the outbox with Retry now.
+  - Row buttons now sit inside their table cell.
+- `tools/console-shots/` (a stub API and a DevTools-protocol capture script) and 54 screenshots in
+  `docs/testing/measurements/2026-12-09-cons/` (`.gitignore` now keeps that path).
+- `smoke.py` M6 checks for the redeploy.
+- Docs:
+  - plan §10.5 "Added in M6-5" (83 rows) and §10.5a "Added in M6-5" (29 rows);
+  - the M6 report;
+  - ADR-399 status BUILT and "Built (M6-5)" with eight deviations;
+  - `docs/security.md` (the `src` exception);
+  - ERROR-1141;
+  - backlog statuses for CONS/MAIL/LOGO, plus CONS-11..13.
+
+### Why
+D-5, D-13, D-14 and D-18: an organisation's people run their console with an email and a password, and the operator can
+help them without touching their hub.
+
+### Verification
+- Admin UI Node 141/141, master UI Node 23/23.
+- `AdminApiTest` 59/0 (two new tests: the waiting count, and a standalone hub's 0), `AdminConsoleWebTest` 16/0.
+- Gate half A: 1,087 tests, 0 failures. Gate half B: 203 tests, 0 failures.
+- Mutations, each caught and restored:
+  - JS: `guarded` bypass; a department head opening Join requests; a static `security.js` import; the password minimum;
+    the invite default; a plan sentence; the logo limit; Remove authenticator always offered; Retry now on failed rows;
+    a logo 404 treated as an error; `src` on any tag; no blob read; the `people` id.
+  - Kotlin: the department-head scope and the expiry filter of `waitingToJoin`.
+- Rendered in headless Chrome 158 against a stub API: 9 pages at 1440, 768 and 390 px, dark and light. No script errors
+  and no horizontal overflow. This is a layout check, not a server check.
+
+### Problems
+- ERROR-1141, four defects the unit tests passed and the render showed:
+  - the logo read as JSON;
+  - `src` refused, so no preview;
+  - People missing from the SIMPLE navigation;
+  - master row buttons outside the table.
+- Headless `--window-size` cannot go below about 500 px, so the first "390" shots were crops. The DevTools protocol sets
+  the exact width.
+- The approval dialog cannot be loaded lazily in FULL, because the step-up flow needs its handle synchronously. FULL
+  preloads it; SIMPLE never loads it.
+
+### Test server (2026-12-10)
+- Deployed `9bcd84dd` to `myserver` after a preflight and three `pg_dump -Fc` backups (the paths are in
+  `docs/deploy/MASTER-SERVER-DEPLOYMENT.md` "M6"). Migrations: tenant `admin` v3, master `master` v2 and `mail` v1.
+- `smoke.py` (now with M6 checks) failed 3, all from ERROR-1142, a front-door defect since M3:
+  - `/o/<slug>/console/` redirected to itself, because the canonical path drops the trailing slash;
+  - the proxy sent every body chunked without its length, so the logo upload got 411.
+- Fixed in `MasterFrontDoor`/`TenantProxy`. New FrontDoorTest assertions failed first; the mutation was caught;
+  `:server:master:test` 145/0, `:server` e2e 87/0. Redeployed; `smoke.py` 0 failures.
+- `beta-test` now has a first administrator made by the master and set up by link (password owner-only in `secrets/`).
+- The real signed-out pages and `/console` rendered in headless Chrome through the tunnel with no script error (`live-*`).
+
+### Remaining
+`CONS-*`, `MAIL-*` and `LOGO-*` with a person in a browser and with real mail (M8, OD-6 SMTP); then M7, the app.
+
+### Next AI
+Read the M6 report in plan §15, then M7 (§11). Write `docs/ui/org-onboarding.md` to DESIGNED before any Compose code.
+
+## 2026-12-09 — Phase M6-1..M6-4: SIMPLE console accounts, mail and logos on the server, host-verified, not deployed
+
+### Worked on
+MASTER-MULTITENANT-PLAN §10 (M6), steps M6-1..M6-4, after the M6 explain-back (`13c25f13`). M6-1..M6-3a were committed
+earlier (`11a7672e`, `9e27f3ec`, `4f7de3b2`); this entry covers them with M6-3b and M6-4.
+
+### Changed
+- M6-1: console profile FULL/SIMPLE; the SIMPLE admin identity is an email, TOTP optional, step-up off, FULL-only routes 404.
+- M6-2: `:server:mail` (Angus Mail 2.0.5, templates, sealed outbox, worker, `mail.send` probe) and the `queueMail` hook.
+- M6-3a: setup, reset and email-change links, forgot password, SIMPLE admins and account routes, the email index hooks.
+- M6-3b:
+  - the master's create form takes the first admin's email, reserved with the organisation; step `ADMIN` makes that admin
+    and mails the setup link, which the operator also sees once;
+  - master console actions per admin (first admin, password reset, change email, remove authenticator) through
+    `TenantAdminPort`, and a Mail page (configuration, masked outbox, test email, Retry now);
+  - `ConsoleLoginReconciler` at start and hourly; `POST /email/confirm` reserves the new address again;
+  - the front door's `/console` entry page (email → the organisation's console, 10 a minute per address);
+  - every tenant runs SIMPLE; M3's setup code is gone.
+- M6-4: `LogoImage` (§10.7 order, two decodes at once), `GET|PUT|DELETE /admin/api/v1/org/logo`, master migration v2
+  (`master_org_logos`), the signed `logoSha256` in the list, `GET /api/v1/orgs/{slug}/logo`, `HubInfo.logoSha256` and
+  `GET /api/v1/hub/logo`.
+- Docs: `docs/protocol.md`, `docs/protocol-routes.txt`, `docs/master-routes.txt`, `docs/security.md` (four rows), ADR-397
+  decision 3 built, ADR-399 "Built (M6-3b)" and "Built (M6-4)" with their deviations, plan §10.5a "Added in M6" table,
+  `docs/testing/PROBES.md` (`master.console.reconcile`, `master.mail.queue`).
+
+### Why
+D-12..D-18: an organisation runs its own console with an email and a password, the master sends every link by mail, and an
+organisation can show its logo in the list and on its members' devices.
+
+### Verification
+- Gate half A: 1,085 tests, 0 failures (`:server` e2e/relay/directory 122, the ten server modules 814, `:core:hub-protocol`
+  149). Gate half B: the rest of `:server`, 203 tests, 0 failures.
+- Master console Node tests 17/17.
+- Mutations, each caught by the named test and then restored: the email-confirm re-reserve, the `/console` CSRF check, the
+  reconcile's deletes, the provisioner's reservation, the old-address release in a master email change, the logo header
+  dimension check (the bomb test then runs out of heap), the magic-byte check, the master's hash check, the listing gate on
+  the logo route, and the declared-length check on the upload.
+- Not run: any browser, any real SMTP server, any device.
+
+### Problems
+- Ktor 3's `receiveMultipart(formFieldLimit)` limits file parts too; a 1 KiB limit refused every logo. It is now the
+  declared-length bound.
+- A front-door test nested two write transactions and hit the lock timeout; fixed in the test.
+
+### Remaining
+M6-5 (the SIMPLE console pages, the master console's admin actions and Mail page, the logo card; Node tests and screenshots),
+M6-6 (backlog rows CONS/MAIL/LOGO, the M6 report, the test-server deployment with backups).
+
+### Next AI
+M6-5. The server answers every route the pages need; `docs/protocol.md` "SIMPLE console accounts and links" and the logo
+paragraphs are the contract.
+
+## 2026-12-09 — Phase M5: join requests, built and on the test server
+
+### Worked on
+MASTER-MULTITENANT-PLAN §9 (M5), steps M5-1..M5-5, after the M5 explain-back.
+
+### Changed
+- `core/hub-protocol`: the join request DTOs and `HubAuth.orgJoinProofBytes` (`flash-org-join-v1`), signer and verifier.
+- `foundation`: `OneLineText` (shared by the description and the reject reason); three limits in `HubRateLimits`.
+- `identity`:
+  - `OrgJoinSchema` (`orgjoin` v1) and `OrgJoinRequests` (create, poll, cancel, accept, reject, list, sweep);
+  - `identity` v2: `hub_invites.bound_spki_sha256`; `enroll` refuses another key with "This invite belongs to another
+    device." before anything is consumed, and marks the request `enrolled`;
+  - `HubApiGate.publicItemPrefixes` (one segment only) and the public routes `POST/GET/DELETE /api/v1/org-join-requests`,
+    registered only on a hub a master runs.
+- `admin`: `GET /admin/api/v1/org-join-requests`, `POST .../{id}/accept|reject`, organisation scope only.
+- `:server`: `HubServices` wiring and the minute's sweep; `SqliteImport` does not demand Postgres-era columns.
+- `smoke.py`: live join checks. Docs: protocol "Organisation join requests v1", security threat table,
+  `docs/master-routes.txt` `# [tenant]`, OJR-01..08, M5 report, deployment record.
+
+### Why
+D-6/D-8: a person who finds an organisation in the list can ask to join it without an invite, and an administrator decides.
+
+### Verification
+- M5-2: `OrgJoinRequestsTest` 21, half A 826/0, half B green after the import fix.
+- M5-3/4: `OrgJoinRoutesTest` 11, `AdminApiTest` +4, tenant route table; modules 721/0, `:server` 120/0 and 202/0. The
+  first half A run hit ERROR-959's relay flake once; the class passed alone and the reruns were green (recorded there).
+- Five mutations caught (listed in the M5 report).
+- Test server (`myserver`, build `ddfea65e`): both tenant databases migrated (`identity` 2, `orgjoin` 1); `smoke.py` 0
+  failures, including a live create, poll and withdraw on `beta-test` with its own switch set in the database for that run
+  and put back. Backups: `deployments/<db>-before-m5-20261209T044242Z.dump` for all three databases, and `app.prev`.
+
+### Remaining
+OJR-01/08 PARTIAL, OJR-02..07 host-only (need a tenant administrator, MTEN-06), OJR-09 (app, M7). MDIR-05 and
+MTEN-06/08/16 still owed.
+
+### Next AI
+M6 (simple console, mail and logos, plan §10). Explain-back first.
+
+## 2026-12-09 — Phase M4: the signed organisation list, built and on the test server
+
+### Worked on
+MASTER-MULTITENANT-PLAN §8 (M4), steps M4-1..M4-4, after the M4 explain-back (`64fdfab2`).
+
+### Changed
+- `core/hub-protocol`: `OrgListingEntryDto` (canonical bytes `flash-org-listing-v1`, field limits, verify) and
+  `OrgListingPageDto`.
+- `foundation`: `KeysetCursor` (the people list now delegates to it, bytes unchanged) and `OrgDescription`.
+- `master`:
+  - `ListingKey` refuses a missing, damaged or world-readable key;
+  - `OrgListing` (escaped search, keyset paging, signing at response time);
+  - `GET /api/v1/orgs` and `/api/v1/orgs/{slug}` on the front door, 60 a minute per address;
+  - `OrgHooks.setDescription`.
+- `admin`: `GET/PUT /admin/api/v1/org/listing` and `PUT /admin/api/v1/org/description`, and the Settings "Organisation
+  list" card, hidden on a standalone hub.
+- ERROR-1140 fixed: the Group policy switch never rendered and its Save threw (`f68e29bc`).
+- `smoke.py` checks the list and verifies its signatures with openssl.
+- Docs: protocol "Master organisation list v1" plus the tenant routes, security threat rows, `docs/master-routes.txt`
+  `# [front-door]`, MDIR-05, M4 report.
+
+### Why
+D-6: people find their organisation in the app and ask to join (M5) without an invite. The signature lets the app trust an
+entry whatever path delivered it.
+
+### Verification
+- Halves A 804/0 and B 201/0, admin 168/0, master 123/0, master e2e 2/0, Node 110/0.
+- Six mutations caught (listed in the M4 report).
+- Test server (`myserver`, build `f95abf3d`): `smoke.py` 0 failures. All four switch combinations were checked live; the
+  organisation's own switch was set in the database for that one check and put back. A live entry verified with openssl.
+  Backups: `deployments/flash_master-before-m4-20261209T025225Z.dump` and `app.prev`.
+
+### Remaining
+MDIR-01/04 PARTIAL, MDIR-05 (browser), MDIR-02/03 (app, M7). MTEN-06/08/16 still owed from M3.
+
+### Next AI
+M5 (join requests, plan §9). Its explain-back is the next commit; then M5-1..M5-5.
+
+## 2026-12-09 — M3-7: the master deployed to the test server beside the test hub (D-16)
+
+### Worked on
+MASTER-MULTITENANT-PLAN §12 for M3: `tools/master-test-server/` (compose, `up.sh`, `admin-add.sh`, `smoke.py`) and
+`docs/deploy/MASTER-SERVER-DEPLOYMENT.md`. The doc was written before the deployment was run.
+
+### Changed
+- `~/flash-master` on `myserver`: the master, PostgreSQL 18 and a quick tunnel. Nothing outside that directory changed. The
+  before-state is in `deployments/preflight-20261209T011757Z.txt`.
+- ERROR-1139:
+  - `init-master-db.sh` revokes PUBLIC `CONNECT` on `flash_master` and `postgres`.
+  - `TenantDatabases.openToEveryRole` and a WARN at `serve-master` start.
+  - The same `REVOKE`s were applied to the live test database by hand.
+
+### Verification
+- `smoke.py` 24/0: sign-in, two organisations, 404s through the tunnel, suspend/resume, the audit chain.
+- A master recreate brought both organisations back. The test hub stayed healthy.
+- MTEN-05, 09 and 17 PASS; MTEN-04 and 07 PARTIAL.
+- `:server:master:test` 107/0; the ERROR-1139 mutation is caught.
+
+### Remaining
+MTEN-06, 08 and 16 (owner, devices and a browser), the 5-code lockout on the server (MTEN-04), and the M8 gate.
+
+### Next AI
+M4: the signed organisation list. Redeploy to `~/flash-master` with `docs/deploy/MASTER-SERVER-DEPLOYMENT.md` "Upgrading".
+
+## 2026-12-09 — Phase M3: the master service (ADR-401), host-verified, not on the test server yet
+
+### Worked on
+MASTER-MULTITENANT-PLAN §7 as commits M3-1..M3-6 on `feature/master-server` (`181b197a`, `e4e8b013`, `7a4c6b58`,
+`48a528b9`, `67f38be3`, M3-6), after the explain-back `ef586ff9`.
+
+### Changed
+- `:server:master` (new): `master.kek`, the master schema, organisation store, audit chain, master sign-in with TOTP,
+  `master-init`, `master-admin-add [--reset-totp]`, the provisioner, tenant databases and delegation renewal.
+- Also in `:server:master`: the runtime manager, the front door `/o/<slug>` (HTTP and WebSocket proxy, 403 when suspended,
+  503 when the hub is down), the master console (API + UI on loopback) and `serve-master`.
+- The runtime injects `HubTenantRuntimeFactory`, so the master knows nothing of `HubServices`.
+- `CsrfGuard`, the console security headers and `routeTable()` moved to `foundation`. The master's test role moved to
+  `:server:master` test fixtures.
+- New in M3-6:
+  - `docs/master-routes.txt` (checked by `MasterConsoleWebTest`);
+  - the exit test `MasterTwoOrganisationsE2eTest` (two real organisations through the front door);
+  - ADR-401, protocol and security sections, and MTEN-16/17.
+- ERROR-958 (relay ping/pong flake) was a test-side subscription race. It is reproduced, fixed in the test and RESOLVED.
+
+### Why
+Owner's roadmap D-1..D-18: one master runs many organisations. M3 is the service; M4..M7 add the list, join requests,
+the simple console and the app.
+
+### Verification
+- Halves A + B: 775 + 867 = 1 642 tests. The only failure was ERROR-958, fixed and rerun 13/13.
+- Master console Node tests 17/0; hub console Node tests 102/0.
+- Mutations are listed in the plan's "M3 report".
+
+### Remaining
+- M3-7: deploy next to the test hub (`tools/master-test-server/`, `docs/deploy/MASTER-SERVER-DEPLOYMENT.md`), back up
+  first.
+- Then MTEN-04..09, 16 and 17.
+
+### Next AI
+Read the plan's "M3 report" and ADR-401, then M3-7, then M4 (its explain-back is next).
+
+## 2026-12-08 — Phase M2b: the hub server split into Gradle modules (ADR-400), host-verified
+
+### Worked on
+MASTER-MULTITENANT-PLAN §6b on `feature/master-server`: one commit per step, M2b-0..M2b-9. The explain-back and the full report
+("M2b report": module table, test count per step, every `internal` → `public` change, deviations) are in the plan.
+
+### Changed
+- **M2b-0:** package moves inside `:server` cut the package cycle: new `http` and `security` packages, and the interfaces
+  `DeviceDirectory`, `SessionKicker` and `AnnouncementBroadcaster`.
+- **M2b-1..M2b-8:** `server/foundation`, `identity`, `directory`, `calls`, `messaging`, `announcements`, `files` and `admin` are
+  modules. Package names are unchanged and the tests moved with their code. `:server` stays the runtime in `server/`, so
+  `installDist`, the Dockerfile and `deploy.ps1` are unchanged.
+- **`calls`:** the active-call table moved out of `RelayFrameRouter` behind `CallSignalPolicy`, with the same rules.
+  `CallSignalPolicyTest` has 9 tests.
+- **Test fixtures:** `PostgresTestDatabase` is in foundation's test fixtures; `FakeWebSocketSession` and `testGroupEnvelope` are
+  in messaging's.
+- The admin-ui assets and their Node tests moved to `server/admin/` (`admin-ui-tests/` next to the assets, so relative paths hold).
+- **M2b-9:** `ServerModuleGraphTest` enforces the §6b.2 table: unknown modules, disallowed edges, any user of the runtime or of
+  `admin`, and cycles. The runtime build dropped unused dependencies (`ktor-server-auth`, plus libraries that come through
+  foundation). Module jars are `server-<module>-<version>.jar`. `server-import-graph.py` now reads every module.
+- **Docs:** `HUB-SERVER-DEPLOYMENT.md` (source layout, jar count), `INVITE-LINKS.md`, `AGENTS.md` §5 and §29, ADR-400
+  "Implementation", backlog `SRVMOD-01`.
+
+### Verification
+- `:server:test`: 835 tests, 0 failures. That is 820 before, plus 15 new tests: 1 in M2b-2, 9 in M2b-4 and 5 in M2b-9. The split is
+  runtime 295, foundation 27, identity 44, directory 82, calls 9, messaging 119, announcements 55, files 43 and admin 161.
+  - It ran as two foreground halves, because the memory reaper kills long background runs.
+  - From M2b-4 on, every module was compiled from scratch before its commit.
+- Console Node tests: 102/102 at `server/admin/admin-ui-tests/`.
+- Mutation check of `ServerModuleGraphTest`, restored afterwards: a forbidden `announcements -> messaging` edge failed, and so did
+  a stray `server/zzz` module.
+- `:server:installDist`: 62 jars in about 52 MB. `bin/server help` and `keytool init-root` (into a scratch directory, deleted
+  afterwards) ran from it.
+
+### Problems
+- M2b-2 and M2b-3 do not compile their tests from clean. Incremental compilation hid an `internal` use across modules
+  (`IN_PROGRESS_LEASE_MS`); M2b-4 fixed it.
+- M2b-7 broke `filelimits.test.mjs`, which reads `FileSettings.kt` by path; M2b-8 fixed it.
+- Both are recorded in the plan's report.
+
+### Test server (SRVMOD-01, PARTIAL)
+- Deployed build `69cd76ea` to `myserver` at 13:41 UTC.
+- Backup first: `~/flash-hub/deployments/pre-m2b-20261208T133952Z/`, including a `pg_dump -Fc`.
+- Health, serverId, database, jar hashes, reconnect of an enrolled member, console and landing assets: all good.
+- Details in the backlog row.
+
+### Remaining
+The last check of `SRVMOD-01`: a NEW device enrols with a fresh invite. ADR-400 becomes ACCEPTED when it passes.
+
+### Next AI
+Finish `SRVMOD-01` with the owner (new enrolment). Then start M3 (the master), explain-back first. `MasterHooks` goes into foundation then.
+
+## 2026-12-08 — Phase M2: a hub can run under a base path (`/o/<slug>`), and the app understands hub paths
+
+### Worked on
+MASTER-MULTITENANT-PLAN §6, §6.1, §6.1a and §6.2, on `feature/master-server`. The explain-back is in the plan's §15, and
+the report with gate numbers is in §6.3.
+
+### Changed
+- **Server configuration.**
+  - `FLASH_PUBLIC_BASE_PATH` (default empty) and `FLASH_CONSOLE_BASE_PATH` (default `/admin`).
+  - Startup refuses a malformed base, an empty console base, a `flash-relay` segment, and an `externalUrl` whose path does not end with the public base.
+  - The proxy strips the prefix, so the tenant's routes stay at the root. The tenant only generates URLs with the configured bases and never reads `X-Forwarded-Prefix`.
+- **Console.**
+  - The shell is served with `<html data-base="…">` and relative asset links; `<base>` is not allowed by the CSP. The ETag covers the rendered bytes.
+  - Redirects and the setup URL use the base. The legacy `/admin/*.html` redirects now go to `#/` fragments.
+  - The session cookie is per tenant when the console is prefixed: `__Secure-flash_admin_<slug>` (`flash_admin_<slug>` on http), `Path=<consoleBase>/`. Standalone keeps `__Host-flash_admin_session`.
+  - The JS reads the base through the new `js/tenant.js`. The theme key and the step-up IndexedDB name get a base suffix, so two tenants in one browser do not share them.
+  - The enrol landing page uses relative asset links.
+- **Client.**
+  - `HubUrlPolicy` keeps the path. `sameHub` compares host, port and path.
+  - `baseUrl` and `normalizeRelayUrl` strip only a whole trailing `/flash-relay` segment.
+  - Group invite links are wrapped with the authority only. Enrol and group invite links stay at the master root, and the slug travels inside `server=`.
+- **Docs.** `docs/security.md` (one browser origin for every tenant console; the XSS row is an accepted risk), `docs/protocol.md`, `docs/deploy/HUB-SERVER-DEPLOYMENT.md`.
+- **ERROR-1138.** A race in `E2eDeviceNameContractTest`: `connect()` can return before the pool holds the session. Fixed in the test with `eventually`.
+
+### Verification
+- `:server:test`: 820 tests in 94 suites, 0 failures, 9 min 41 s. New: `BasePathTest` (two tenants behind an in-process front door, cookies, CSRF across tenants), `BasePathConfigTest`, `AdminCookieScopeTest`.
+- Console Node tests: 102, 0 failures (5 new in `tenant.test.mjs`).
+- `:core:enterprise` jvm 334 and androidHost 203; `:core:hub-protocol` jvm 139; `:core:messaging` jvm 474; `FlashEnrollMathTest`, `SingleInstanceControllerTest` 13, `AndroidEntryShellWiringTest` 10. All passed.
+- `:app:compileDebugKotlin` and `:desktop:compileKotlinJvm` succeeded.
+- Mutation checks, restored afterwards: changing the cookie path and redirect base failed 3 tests; reverting `sameHub` to host and port failed 6 of 59.
+- Not device-verified, and not run behind a real proxy.
+
+### Also recorded
+The test hub on Postgres: PGSQL-02 and PGSQL-04 PASS, PGSQL-01 PARTIAL (no new enrolment or hub file yet), PGSQL-03 TODO.
+
+### Remaining
+- MTEN-01..03 need a device and a real proxy.
+- For M3/M7: `HubStatus.hubHost` drops the path, `linkNeedsConfirmation` compares hosts only, the `acceptHubGroupInvite` host check, and the dead constant `PATH_ADMIN_ANNOUNCEMENTS`. M3 reserves slugs.
+
+### Next AI
+M2b (split the server into modules, plan §6b) only after the owner says go. PGSQL-01/03 are still owed with the owner.
+
 ## 2026-12-08 — Source-verified fixes for 2026-12-05 review defects (no build run per owner instruction)
 
 ### Worked on
@@ -46,6 +709,133 @@ Verified every finding from the four uncommitted 2026-12-05 review reports (`ERR
 
 ### Next AI
 Run the affected Gradle test suites to verify compilation and tests for the 2026-12-08 fixes, then update `logs/errors.md` statuses for verified fixes and commit.
+
+## 2026-12-07 — Test hub on `myserver` moved to PostgreSQL (M1, D-16 test-server gate)
+
+### Worked on
+The owner approved the one-time move ("do it"). The test hub went from the 2.3.x SQLite build to the M1 build on
+PostgreSQL, following `tools/hub-test-server/README.md` "Moving to PostgreSQL".
+
+### Changed (on the server)
+- The `:server:installDist` build from `97efcb32` is in `~/flash-hub/app`. The old build is in `app.pre-m1`.
+- New `docker-compose.yml` and `up.sh`, with a `postgres:18-alpine` service. Data lives in `./pgdata` and the password
+  files in `./secrets/`. The files were generated on the box, and the Postgres copy belongs to uid 70.
+- Backup `~/flash-hub/deployments/pre-m1-20261207T203325Z/` holds the compose file, `up.sh`, `.env`, `app/` and
+  `data/`. `data/` was copied after `docker compose stop hub`, and the SQLite SHA-256 was compared.
+- The only containers touched were `postgres` (new) and `hub` (stopped, then recreated with `--no-deps`). The tunnel
+  kept running, so the public URL is the same.
+
+### Changed (in the repo)
+- `tools/hub-test-server/up.sh`: `sudo chown 70:70` after the `chmod`. The plain `chown` failed because ubuntu cannot
+  give a file away.
+- `tools/hub-test-server/README.md`: the move steps now match the run.
+  - The hub is stopped **before** `data/` is copied. The old order copied a live SQLite file.
+  - A rule to name the service in every `docker compose up`, because a recreated quick tunnel changes its URL.
+  - Where to look when `/health` says degraded, and a rollback recipe.
+
+### Verification
+- `migrate-from-sqlite`: 39 tables and 141,966 rows, all counts equal, exit 0, 9 s including container start.
+  140,174 of the rows are `admin_audit`.
+- The hub container is `healthy`. `/api/v1/hub` returns HTTP 200 through the tunnel, with the old `serverId`. The
+  startup log names PostgreSQL. No new warning or error appeared besides the existing dev-mode banners and the
+  delegation notice (28 days left).
+- `/health` says `degraded` because of the `oldest_queued_mail` alert. The 31 queued messages are 6.3 days old and
+  came across from SQLite, so the alert also shows that `created_at` was imported faithfully. The database probe
+  takes 1 ms.
+
+### Remaining
+- PGSQL-01: console sign-in, enrolment, chat relay and files, all with the owner.
+- PGSQL-02, second half: an enrolled device reconnects without re-enrolling.
+- PGSQL-03: search in the app.
+- PGSQL-04: `pg_dump -Fc` and restore.
+
+### Next AI
+Run PGSQL-01..04 with the owner. Do not delete `app.pre-m1`, the backup folder or `data/flash-hub.db` until they pass.
+
+## 2026-12-07 — Phase M1: hub server on PostgreSQL (standalone), host-verified, not on the test server
+
+### Worked on
+Stream M Phase M1 on `feature/master-server`. The hub now runs on PostgreSQL only, with no intended behaviour change
+(MASTER-MULTITENANT-PLAN §5, ADR-394).
+
+### Changed
+- `storage/`: `ServerDatabase` on HikariCP and pgjdbc 42.7.15.
+  - Every write goes through `lockedTransaction`, which takes `pg_advisory_xact_lock(0x464C415348554231)`.
+  - `lock_timeout` is 5 s, and `probe()` returns null WAL fields.
+- Ten components, each with one Postgres baseline at version 1. `SqliteImportVersions` holds the 2.3.x versions.
+- Every store was ported per §5.4. Announcement search uses a `tsvector` with `flash_search_fold`, which keeps FTS5's
+  accent and punctuation behaviour. `COLLATE "C"` is set at 8 text sort sites.
+- New: `HubDatabase.kt` (`FLASH_DB_*`, password file made owner-only) and the `server migrate-from-sqlite` command
+  (`SqliteImport.kt`).
+- `server/docker-compose.example.yml` and `tools/hub-test-server/docker-compose.yml` gained a `postgres:18-alpine`
+  service. `up.sh` creates the password files.
+- The README has a one-time "Moving to PostgreSQL" procedure, and the deployment doc has a "Database" section.
+- Tests: embedded Postgres (zonky 2.2.3, binaries 18.7.0) with a write-lock guard. The suite uses one schema per test.
+
+### Verification
+- `:server:test --rerun`: 91 suites, 800 tests, 0 failures, 0 skipped, `BUILD SUCCESSFUL in 6m 56s` (SQLite: 783 tests in
+  162 s).
+- Lock mutation check (shared lock in place of the exclusive one): 5 race tests fail as they should.
+- The importer test checks counts, order, sequences, BLOBs, search and that the source is unchanged.
+
+### Problems
+- The first full run took 19 min 13 s: `CREATE DATABASE` cost about 3.4 s per test on Windows. Moving to one schema per
+  test brought it to 6 min 56 s.
+- The file-quota and mailbox-quota race tests passed even without exclusion; they were too weak, on SQLite too.
+  They now run 8 rounds, and the file test warms its pool first.
+- The `MainCommandsTest` healthcheck port flake predates M1. The test now retries the bind.
+
+### Remaining
+- Test-server move and PGSQL-01..04 with the owner (D-16): M1 is not done until then.
+- A second-reviewer adversarial pass.
+- The arm64 test binaries decision.
+
+### Next AI
+Follow `tools/hub-test-server/README.md` "Moving to PostgreSQL" with the owner (back up first, write the backup paths in
+the handoff). Do not run `deploy.ps1` with a 2.4 build before that move. Then run PGSQL-01..04 and record the
+migrate-from-sqlite time.
+
+## 2026-12-07 — Phase M0: master server inventories (docs only)
+
+### Worked on
+Stream M Phase M0 on `feature/master-server`: the five inventories the plan asks for before any Postgres or multi-tenant code.
+
+### Changed
+- New `docs/plans/master/M0-INVENTORY.md`: 438 SQL statements with their Postgres rewrites (plus draft baseline DDL per component), process singletons, the relay handshake check, 113 URL builders, and the package import graph.
+- New `docs/plans/master/server-import-graph.py` (reproduces the graph and checks it against the M2b module rules).
+- `MASTER-MULTITENANT-PLAN.md`: 21 changes from the inventory (§5.3–§5.5, §6.1–§6.2, §6b.2, §7.6), M0 explain-back and report.
+- `docs/decisions.md`: ADR-394 and ADR-395 amendments.
+
+### Verification
+Five read-only agents read the files in full; the author spot-checked 4–7 rows of every part against the source (listed in inventory §0.3), none wrong. The graph script was run from the repository root. No build (no code changed).
+
+### Findings worth knowing
+- Relay/REST login is not bound to TLS, Host, URL or IP: the front-door design stands.
+- About 23 writes run outside transactions and would have skipped the Postgres write lock; now every write takes it, with `lock_timeout`.
+- The bearer gate only checks `/api/v1...` paths, so the front door must strip `/o/<slug>` (tested in M2).
+- The console CSP forbids `<base href>`; relative links plus `data-base` instead.
+- Hub group invites would silently lose their HTTPS link under `/o/<slug>`; fix planned in §6.2.
+
+### Next AI
+Start M1 (Postgres, standalone) with its explain-back in the plan's implementation log. Read inventory Parts A–C first; their draft baseline DDL is a starting point, not verified SQL.
+
+## 2026-12-07 — Plan review fixes on `feature/master-server` (docs only)
+
+### Worked on
+An independent sub-agent reviewed the four Stream E/M/C plans against the code (60 findings: 2 blockers, majors, minors). Every finding was checked and applied to the plans; nothing was built.
+
+### Changed
+- `docs/plans/ENCODE-ONCE-PLAN.md`: no `setCaptureTimeMs` (it overwrites `captureTimeNs`); in-flight expiry for `NO_OUTPUT`; a paused leg is a leave/join; `groupCallActive` keeps 1:1 calls on pass-through; full `VideoEncoder` method list; probe vocabulary.
+- `docs/plans/MASTER-MULTITENANT-PLAN.md`: every write transaction takes the advisory lock (blocker); fixed loopback tenant ports (blocker); `MasterHooks`/`TenantAdminPort` contract (§7.8); path-scoped `__Secure-` cookies and hash links (§6.1a); invite links stay at the master root; public join routes; M2b-0 contract step; pool sizes and PG16 grants; SIMPLE admin identity, routes and per-route step-up table (§10.1a); master console strings; named rate buckets; email change ends sessions; same-origin XSS residual risk.
+- `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md`: remaining-TTL return, one TTL setting `FLASH_CALL_ICE_TTL_SECONDS`, `HubServices.build(turnProvider)`, `RELAY_ONLY` strips STUN, JDK `HttpClient`, own `callIce` bucket, secrets outside `~/flash-hub`, E2EE audio overhead about +37 %, CFACC split C1/C2.
+- `docs/decisions.md`: ADR-393 revisit 15 %; ADR-395 decision 1 amended and decision 5 (root invite links) added; ADR-397 decision 2 and its step-up line SUPERSEDED; ADR-398 TTL, push-on-hold status and decision 4 SUPERSEDED.
+- Roadmap order fixes; MDIR-02 moved to M7; MTEN-03 text; CFACC rows split in the backlog.
+
+### Verification
+Spot-checked against the code: `ServerConfig.callIceTtlSeconds`/`FLASH_CALL_ICE_TTL_SECONDS`, `HubIceServerDto` empty-string defaults, `CallIceService` STUN/TURN encoding, `withTransaction` BEGIN IMMEDIATE, `InviteAppLink` regex, `__Host-` cookie. Docs only; no build needed.
+
+### Next AI
+Start M0 (inventories, no device) on `feature/master-server`. E0 needs a phone session with the owner.
 
 ## 2026-12-07 — Server modules after M2; no Rust port now (docs only, D-19, ADR-400)
 

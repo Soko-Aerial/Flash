@@ -19,6 +19,9 @@ public object HubAuth {
     public const val ENROLL_TAG: String = "flash-hub-enroll-v1"
     public const val RENEW_TAG: String = "flash-hub-renew-v1"
 
+    /** Domain tag of a join request's proof (MASTER-MULTITENANT-PLAN §9.2). Never change it: add a new tag for a new format. */
+    public const val ORG_JOIN_TAG: String = "flash-org-join-v1"
+
     /** Domain tag of the sealing-key binding (ADR-121, ADR-124). Never change it: add a new tag for a new format. */
     public const val SEALING_KEY_TAG: String = "flash-hub-sealkey-v1"
 
@@ -58,6 +61,28 @@ public object HubAuth {
         .text(deviceId)
         .text(subjectPublicKey)
         .text(serverId)
+        .build()
+
+    /**
+     * Join request proof (`OrgJoinRequestCreateDto.proof`): the device signs
+     * `(deviceId, subjectPublicKey, serverId, displayName, note, createdAtMs)` with the key whose public half it submits.
+     * An accepted request becomes an invite bound to that key, so the proof is what makes the binding mean "the device that
+     * asked". [serverId] names the organisation, so a proof for one organisation is refused by every other.
+     */
+    public fun orgJoinProofBytes(
+        deviceId: String,
+        subjectPublicKey: String,
+        serverId: String,
+        displayName: String,
+        note: String,
+        createdAtMs: Long,
+    ): ByteArray = AuthCanonicalWriter(ORG_JOIN_TAG)
+        .text(deviceId)
+        .text(subjectPublicKey)
+        .text(serverId)
+        .text(displayName)
+        .text(note)
+        .long(createdAtMs)
         .build()
 
     /**

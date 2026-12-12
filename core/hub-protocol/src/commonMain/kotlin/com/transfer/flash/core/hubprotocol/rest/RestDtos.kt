@@ -283,6 +283,12 @@ public data class HubInfo(
     public val allowPersonalHubLink: Boolean = true,
     /** Group E2EE policy: `E2EE_REQUIRED` (default) or `HUB_INSPECTABLE`. */
     public val groupE2eeMode: String = com.transfer.flash.core.hubprotocol.HubContract.GROUP_E2EE_REQUIRED,
+    /**
+     * 64 lower-case hex SHA-256 of the organisation's normalised logo, served at `HubContract.PATH_HUB_LOGO`, or null when it
+     * has none. Only a hub its master runs has a logo (MASTER-MULTITENANT-PLAN §10.7); the app shows the bytes only when
+     * their hash equals this value.
+     */
+    public val logoSha256: String? = null,
 )
 
 /** HR9: Authenticated short-lived ICE/TURN server entry for off-LAN WebRTC calls. */

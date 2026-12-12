@@ -1,5 +1,11 @@
 package com.transfer.flash.server
 
+import com.transfer.flash.core.hubprotocol.HubContract
+import com.transfer.flash.server.admin.AdminTenantPort
+import com.transfer.flash.server.admin.ConsoleAccounts
+import com.transfer.flash.server.tenancy.MasterHooks
+import com.transfer.flash.server.tenancy.TenantAdminPort
+import com.transfer.flash.server.tenancy.TenantStats
 import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.HubRoles
 import com.transfer.flash.core.hubprotocol.certs.GroupRosterStatement
@@ -17,21 +23,22 @@ import com.transfer.flash.server.admin.adminConsoleRoutes
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.ChallengeResponseAuth
-import com.transfer.flash.server.auth.ClientAddressResolver
+import com.transfer.flash.server.calls.CallIceService
+import com.transfer.flash.server.calls.callConfigRoutes
+import com.transfer.flash.server.http.ClientAddressResolver
 import com.transfer.flash.server.auth.DelegationLoad
 import com.transfer.flash.server.auth.DelegationManager
 import com.transfer.flash.server.auth.EnrollmentEvent
 import com.transfer.flash.server.auth.EnrollmentService
 import com.transfer.flash.server.auth.HubApiGate
 import com.transfer.flash.server.auth.HubKeyStore
-import com.transfer.flash.server.auth.HubRateLimits
+import com.transfer.flash.server.http.HubRateLimits
 import com.transfer.flash.server.auth.RevocationSigner
-import com.transfer.flash.server.relay.CallIceService
-import com.transfer.flash.server.relay.callConfigRoutes
 import com.transfer.flash.server.auth.SqliteRevocationService
-import com.transfer.flash.server.auth.TrustedProxies
+import com.transfer.flash.server.http.TrustedProxies
 import com.transfer.flash.server.auth.authRoutes
 import com.transfer.flash.server.auth.issue
+import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.config.TlsMaterial
 import com.transfer.flash.server.config.TlsSupport
@@ -45,6 +52,7 @@ import com.transfer.flash.server.directory.PublishedSealingKey
 import com.transfer.flash.server.directory.SealingKeyLookup
 import com.transfer.flash.server.directory.directoryRoutes
 import com.transfer.flash.server.announcements.AnnouncementStore
+import com.transfer.flash.server.announcements.AnnouncementBroadcaster
 import com.transfer.flash.server.announcements.announcementRoutes
 import com.transfer.flash.server.files.FileSettings
 import com.transfer.flash.server.files.FileStore
@@ -53,6 +61,8 @@ import com.transfer.flash.server.relay.RelayFrameRouter
 import com.transfer.flash.server.identity.DeviceNameService
 import com.transfer.flash.server.identity.DeviceStatus
 import com.transfer.flash.server.identity.IdentityStore
+import com.transfer.flash.server.orgjoin.OrgJoinRequests
+import com.transfer.flash.server.orgjoin.orgJoinRoutes
 import com.transfer.flash.server.identity.deviceNameRoutes
 import com.transfer.flash.server.identity.sealingKeyRoutes
 import com.transfer.flash.server.mailbox.DatabaseDeviceRegistry
@@ -77,6 +87,9 @@ class HubStartupException(message: String, cause: Throwable? = null) : RuntimeEx
  * banner must not reuse [ServerConfig.externalUrl] (it opened a 404 on the public port, or an https URL nothing answered).
  */
 internal fun setupUrlFor(config: ServerConfig): String {
+    // A tenant's console is published by the master's proxy at the external origin under consoleBasePath (M2). The token
+    // stays out of the URL, and the hash route keeps even the page name out of server logs.
+    if (config.consolePrefixed) return "${externalOrigin(config.externalUrl)}${config.consoleBasePath}/#/setup"
     if (config.adminOnPublicPort) return "${config.externalUrl.trimEnd('/')}/admin/setup"
     val scheme = if (config.directTls) "https" else "http"
     val bind = config.adminHost.removePrefix("[").removeSuffix("]")
@@ -86,6 +99,12 @@ internal fun setupUrlFor(config: ServerConfig): String {
         else -> bind
     }
     return "$scheme://$host:${config.adminPort}/admin/setup"
+}
+
+/** `scheme://host[:port]` of [url], without its path. */
+private fun externalOrigin(url: String): String {
+    val uri = java.net.URI(url)
+    return "${uri.scheme}://${uri.rawAuthority}"
 }
 
 /**
@@ -117,8 +136,39 @@ class HubServices private constructor(
     val deviceNames: DeviceNameService,
     private val scheduler: ScheduledExecutorService,
     private val delegationFile: File,
+    /** The master that runs this hub, or [MasterHooks.None] for a standalone hub (M3, MASTER-MULTITENANT-PLAN §7.8). */
+    val masterHooks: MasterHooks,
+    /** Join requests (M5, §9); null while the hub awaits its delegation and cannot enrol anyone. */
+    val orgJoin: OrgJoinRequests?,
+    private val clock: () -> Long,
+    private val mailboxStats: com.transfer.flash.server.observability.MailboxStats,
 ) {
     private val log = LoggerFactory.getLogger(HubServices::class.java)
+
+    /** This hub's administrators as its master sees them (§7.8). A standalone hub has it too, but nobody calls it. */
+    val tenantAdmins: TenantAdminPort by lazy { AdminTenantPort(admins, consoleAccounts, audit, identities, ::tenantStats) }
+
+    /** The counts the master's Monitoring page shows (§7.9); every one is a count, never a name. */
+    private fun tenantStats(): TenantStats {
+        val now = clock()
+        val byStatus = identities.countByStatus()
+        val invites = identities.countInvitesByState(now, null)
+        return TenantStats(
+            activeDevices = byStatus[DeviceStatus.ACTIVE] ?: 0L,
+            revokedDevices = byStatus[DeviceStatus.REVOKED] ?: 0L,
+            onlineDevices = identities.activeDeviceIds().count { directory.isOnline(it) },
+            pendingInvites = invites[com.transfer.flash.server.identity.InviteState.PENDING] ?: 0,
+            waitingToJoin = orgJoin?.pendingCount(now) ?: 0,
+            departments = directory.listDepartments().size,
+            groups = directory.listGroups().size,
+            queuedMessages = mailboxStats.queuedCount(),
+            queuedBytes = mailboxStats.queuedBytes(),
+            consoleAdmins = admins.listAdmins().size,
+        )
+    }
+
+    /** SIMPLE console accounts and links (M6, §10.2), shared by the console routes and [tenantAdmins]. */
+    val consoleAccounts: ConsoleAccounts by lazy { ConsoleAccounts(admins, ConsoleAccounts.consoleUrl(config), clock) }
 
     /** True while no valid delegation is in force at startup: nothing can enrol or authenticate. */
     val awaitingDelegation: Boolean get() = enrollment == null
@@ -163,6 +213,18 @@ class HubServices private constructor(
                 }
             }
         }.onFailure { log.warn("File sweep failed: {}", it.toString()) }
+        runCatching {
+            orgJoin?.let { requests ->
+                val swept = requests.sweep(clock())
+                if (swept.pendingExpired + swept.acceptedExpired + swept.purged > 0) {
+                    audit.logUnauthenticated(
+                        "system",
+                        "orgjoin.sweep",
+                        "pendingExpired=${swept.pendingExpired} acceptedExpired=${swept.acceptedExpired} purged=${swept.purged}",
+                    )
+                }
+            }
+        }.onFailure { log.warn("Join request sweep failed: {}", it.toString()) }
     }
 
     private fun watchDelegationFile() {
@@ -200,6 +262,8 @@ class HubServices private constructor(
             scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
                 Thread(r, "flash-hub-housekeeping").apply { isDaemon = true }
             },
+            /** The master that runs this hub (M3 §7.6); standalone callers leave the default. */
+            masterHooks: MasterHooks = MasterHooks.None,
         ): HubServices {
             val dataDir = File(config.dataDir)
             Files.createDirectories(dataDir.toPath())
@@ -223,7 +287,7 @@ class HubServices private constructor(
                 throw HubStartupException("Refusing to start: the hub key files in $dataDir are unusable (${e.message}). Restore them from backup; they are never regenerated over an existing file.", e)
             }
 
-            val db = database ?: ServerDatabase("jdbc:sqlite:${File(dataDir, "flash-hub.db").absolutePath}")
+            val db = database ?: openHubDatabase(config)
             val identities = IdentityStore.open(db)
             val dataSecrets = try {
                 loadHubDataKey(db, File(dataDir, "data.key").toPath())
@@ -232,7 +296,7 @@ class HubServices private constructor(
                 throw e
             }
             val joinLinksSecrets = try {
-                com.transfer.flash.server.auth.SecretBox.loadOrCreate(File(dataDir, "join-links.key").toPath(), createIfMissing = true)
+                com.transfer.flash.server.security.SecretBox.loadOrCreate(File(dataDir, "join-links.key").toPath(), createIfMissing = true)
             } catch (e: Exception) {
                 if (database == null) db.close()
                 throw HubStartupException("Join-link key file could not be loaded or created.", e)
@@ -240,7 +304,7 @@ class HubServices private constructor(
             val prevJoinLinksFile = File(dataDir, "join-links.prev.key").toPath()
             val prevJoinLinksSecrets = if (Files.exists(prevJoinLinksFile)) {
                 runCatching {
-                    com.transfer.flash.server.auth.SecretBox.loadOrCreate(prevJoinLinksFile, createIfMissing = false)
+                    com.transfer.flash.server.security.SecretBox.loadOrCreate(prevJoinLinksFile, createIfMissing = false)
                 }.onFailure { err ->
                     log.warn("Ignoring unreadable join-links.prev.key: {}", err.message)
                 }.getOrNull()
@@ -274,12 +338,14 @@ class HubServices private constructor(
             val pool = RelayConnectionPool()
             val metrics = RelayMetrics()
             val addresses = ClientAddressResolver(TrustedProxies(config.trustedProxies))
+            // One per hub (M3 §7.6): hubs that share a JVM under a master never share lookup limits.
+            val lookupMissLimiters = com.transfer.flash.server.directory.LookupMissLimiters()
             val directory = OrganizationDirectory.open(db, pool, clock)
             val announcements = AnnouncementStore.open(db, clock)
             var routerRef: RelayFrameRouter? = null
             val audit = AuditLogger(db, AuditSigner(delegate.pair.private, delegate.publicKey), clock)
             val admins = AdminAuthService(
-                printSetupTokenToConsole = true,
+                printSetupTokenToConsole = config.printSetupTokenToConsole,
                 setupUrl = setupUrlFor(config),
                 db = db,
                 clock = clock,
@@ -287,6 +353,7 @@ class HubServices private constructor(
                 explicitSetupToken = config.setupToken,
                 devPrintSetupToken = config.devEmbeddedRoot,
                 secrets = dataSecrets,
+                profile = config.consoleProfile,
             )
             admins.sealLegacySecrets().let { if (it > 0) log.info("Sealed {} administrator authenticator seed(s) that were stored in plain text", it) }
 
@@ -313,6 +380,8 @@ class HubServices private constructor(
                 directTls = config.directTls,
                 externalUrl = config.externalUrl,
                 policy = AdminListenerPolicy(config.port, config.adminPort, config.adminOnPublicPort),
+                consoleBasePath = config.consoleBasePath,
+                consoleSlug = config.consoleSlug,
             )
             val mailbox = MailboxQueue(
                 database = db,
@@ -360,7 +429,7 @@ class HubServices private constructor(
                     store = identities,
                     delegations = delegations,
                     revocations = revocationService,
-                    requireHttpsInvites = !config.allowInsecure,
+                    requireHttpsInvites = config.requireHttpsInvites,
                     certValidityMs = config.deviceCertValidityDays * DAY_MS,
                     renewEarlyWindowMs = config.renewEarlyDays?.let { it * DAY_MS },
                     renewGraceMs = config.renewGraceDays?.let { it * DAY_MS },
@@ -398,8 +467,20 @@ class HubServices private constructor(
             }
 
             val resolver = BearerPrincipalResolver(bearerTokens)
-            val apiGate = HubApiGate(resolver, limits, addresses)
             val deviceNames = DeviceNameService(identities, directory, audit)
+            // Join requests mint invites, so they exist only while the hub can enrol (MASTER-MULTITENANT-PLAN §9).
+            val orgJoin = enrollment?.let { service -> OrgJoinRequests(db, identities, service, dataSecrets, config.externalUrl) }
+            // The applicant's routes exist, and are public, only on a hub a master runs (§9.2).
+            val publicJoin = orgJoin?.takeIf { masterHooks.orgId != null }
+            val apiGate = if (publicJoin == null) {
+                HubApiGate(resolver, limits, addresses)
+            } else {
+                HubApiGate(
+                    resolver, limits, addresses,
+                    publicPaths = HubApiGate.DEFAULT_PUBLIC_PATHS + HubContract.PATH_ORG_JOIN_REQUESTS,
+                    publicItemPrefixes = setOf(HubContract.PATH_ORG_JOIN_REQUESTS),
+                )
+            }
             val authService = challengeAuth
             val enrollService = enrollment
             val revService = revocations
@@ -425,7 +506,7 @@ class HubServices private constructor(
                 apiGate = apiGate,
                 clientAddresses = addresses,
                 hubRoutes = {
-                    adminConsoleRoutes(web)
+                    adminConsoleRoutes(web, profile = config.consoleProfile)
                     adminApiRoutes(
                         AdminApiDeps(
                             web = web,
@@ -449,12 +530,24 @@ class HubServices private constructor(
                             router = routerRef,
                             groupJoinLinks = joinLinks,
                             deviceNames = deviceNames,
+                            masterHooks = masterHooks,
+                            orgJoin = orgJoin,
                         ),
                     )
+                    publicJoin?.let { requests ->
+                        orgJoinRoutes(
+                            requests = requests,
+                            listed = { masterHooks.listingState().visible },
+                            limits = limits,
+                            addresses = addresses,
+                            audit = audit,
+                            clock = clock,
+                        )
+                    }
                     announcementRoutes(
                         store = announcements,
                         principalResolver = resolver,
-                        router = routerRef,
+                        router = routerRef?.let { r -> AnnouncementBroadcaster(r::broadcastAnnouncement) },
                         audit = audit,
                         limits = limits,
                         clock = clock,
@@ -480,6 +573,7 @@ class HubServices private constructor(
                         groupJoinLinks = joinLinks,
                         contactPolicy = directory.contactPolicy,
                         isNameLocked = identities::isNameLocked,
+                        lookupMissLimiters = lookupMissLimiters,
                     )
                     sealingKeyRoutes(
                         identities = identities,
@@ -493,7 +587,7 @@ class HubServices private constructor(
                         principalResolver = resolver,
                         limits = limits,
                     )
-                    approvalRoutes(stepUp = stepUp, principalResolver = resolver, limits = limits, audit = audit)
+                    approvalRoutes(stepUp = stepUp, principalResolver = resolver, limits = limits, audit = audit, enabled = config.consoleProfile == ConsoleProfile.FULL)
                     val callIce = CallIceService(
                         stunUrls = config.stunUrls,
                         turnUrls = config.turnUrls,
@@ -526,6 +620,8 @@ class HubServices private constructor(
                             offLanCallingSupported = { callIce.isSupported },
                             allowPersonalHubLink = { com.transfer.flash.server.admin.effectiveAllowPersonalHubLink(admins, config) },
                             groupE2eeMode = { com.transfer.flash.server.admin.effectiveGroupE2eeMode(admins, config) },
+                            logo = { masterHooks.logo() },
+                            logoSha256 = { masterHooks.logoSha256() },
                             router = routerRef,
                             deviceNames = deviceNames,
                         )
@@ -536,7 +632,8 @@ class HubServices private constructor(
 
             return HubServices(
                 config, engine, db, delegations, identities, directory, announcements, fileStore, admins, audit, revocations, enrollment,
-                challengeAuth, bearerTokens, limits, tls, deviceNames, scheduler, delegationFile,
+                challengeAuth, bearerTokens, limits, tls, deviceNames, scheduler, delegationFile, masterHooks, orgJoin, clock,
+                mailboxStatsView,
             )
         }
 
@@ -672,33 +769,5 @@ class HubServices private constructor(
             }
             return healedNames
         }
-    }
-}
-
-/**
- * Shared department-move and re-enrolment cleanup:
- * - When [previousDepartment] is non-blank and differs from [newDepartment], strips [deviceId] from
- *   [previousDepartment]'s admin list and all groups scoped to [previousDepartment].
- * - When [revokeSession] is true, revokes cached bearer tokens for [deviceId] and kicks any open relay
- *   session with [kickReason] so the device re-authenticates under its updated principal.
- */
-internal suspend fun cleanupDepartmentTransition(
-    deviceId: String,
-    previousDepartment: String?,
-    newDepartment: String?,
-    directory: OrganizationDirectory?,
-    bearerTokens: BearerTokenStore?,
-    router: RelayFrameRouter?,
-    kickReason: String,
-    revokeSession: Boolean = previousDepartment?.trim().orEmpty() != newDepartment?.trim().orEmpty(),
-) {
-    val prev = previousDepartment?.trim().orEmpty()
-    val next = newDepartment?.trim().orEmpty()
-    if (prev.isNotEmpty() && prev != next) {
-        directory?.removeFromDepartmentScope(prev, deviceId)
-    }
-    if (revokeSession) {
-        bearerTokens?.revokeDevice(deviceId)
-        router?.kick(deviceId, kickReason)
     }
 }

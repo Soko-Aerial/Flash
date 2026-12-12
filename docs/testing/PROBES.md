@@ -213,6 +213,27 @@ A device test passes PRIV-03 when the sender side logs `directory.lookup.hit`
 and the message is accepted; PRIV-04 when a listing after refresh no longer
 contains the hidden rows.
 
+## Master server probes (M6, MASTER-MULTITENANT-PLAN §10.6)
+
+Server log lines (slf4j; `mail.send` from logger `com.transfer.flash.server.mail.MailWorker`, one per send attempt). They name no address,
+parameter, link or token; `MailOutboxTest` captures the log and checks that.
+
+| Probe | Emitted by | When | Fields |
+|---|---|---|---|
+| `mail.send` | `MailWorker` | an outbox email was tried | `template` (§10.6.2 id), `status` (`sent`, `retry` or `failed`), `code` (the SMTP reply code; 250 when sent, 0 for a network, TLS or parameter failure) |
+| `master.console.reconcile` | `ConsoleLoginReconciler`, `MasterServer` | the hourly console-email reconcile changed rows, met a conflict, or failed | `changed` (rows added plus removed), or `org` with `email` (masked) and `result=conflict`, or `result=failed` with `error` (exception class) |
+| `master.mail.queue` | `OrgAdmins` | an operator action could not queue its email (the link is still shown) | `template`, `to` (masked), `result=failed`, `error` (exception class) |
+
+## Organisation join probes (M7, MASTER-MULTITENANT-PLAN §11)
+
+App log lines (`FlashProbe`, both hosts). Request ids are cut to 8 characters; no poll token, note, name or address is logged.
+
+| Probe | Emitted by | When | Fields |
+|---|---|---|---|
+| `master.list.reject` | `MasterDirectoryClient` | a list entry was dropped before it could be shown | `reason` (`field`, `hub_url`, `stale`, `signature` or `logo_hash`), `slug` (cut to 32) |
+| `org.join` | `OrgJoinFlow` | a request moved | `step=created` with `request`; `step=poll` with `status` (`pending`, `accepted`, `rejected`, `expired`, `cancelled`, `enrolled`); `step=enrolled`, `rejected`, `expired`, `cancelled` or `used` with `request`; `step=enroll_failed` with `reason` (the enrolment failure); `step=backoff` with `seconds` (after a 429); `step=abandoned_for_invite`; `step=failed` with `reason` (`OrgJoinFailure`); `step=store_failed` / `clear_failed` with `error` (exception class) |
+| `org.join` | `AndroidPendingOrgJoinStore`, `FilePendingOrgJoinStore` | the sealed pending record could not be opened (another account or machine, damaged) and was removed | `step=store`, `result=unreadable` |
+
 ## Proposed namespaces (not registered, not emitted)
 
 - **`call.quality`** — proposed by stream C for `OPT-O28-03`, **not registered and not emitted**. The `call.*` namespace

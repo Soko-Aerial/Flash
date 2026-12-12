@@ -1,0 +1,3 @@
+Subject: Flash test email
+
+This is a test email from your Flash master server, sent {time} (UTC).

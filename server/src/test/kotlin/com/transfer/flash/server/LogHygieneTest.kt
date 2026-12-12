@@ -9,6 +9,7 @@ import com.transfer.flash.server.storage.ServerDatabase
 import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /** REV-13: the secrets of the administrator flows never reach a log line, even at DEBUG. */
 class LogHygieneTest {
@@ -23,7 +24,7 @@ class LogHygieneTest {
         val secrets = LinkedHashMap<String, String>()
         try {
             var now = 1_800_000_000_000L
-            val svc = AdminAuthService(printSetupTokenToConsole = false, db = ServerDatabase.inMemory(), clock = { now }, passwordIterations = 1000)
+            val svc = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh(), clock = { now }, passwordIterations = 1000)
             val token = svc.getActiveSetupTokenForTesting()!!
             secrets["setup token"] = token
             val begin = svc.beginSetup(token)

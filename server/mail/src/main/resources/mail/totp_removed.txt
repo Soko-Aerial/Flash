@@ -1,0 +1,3 @@
+Subject: Authenticator codes turned off for {org} console
+
+The Flash operator turned off authenticator codes for {email}. You can turn them on again in Settings.

@@ -13,8 +13,12 @@ import com.transfer.flash.server.admin.adminConsoleRoutes
 import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.HubApiGate
 import com.transfer.flash.server.auth.installHubApiGate
+import com.transfer.flash.server.calls.CallIceService
+import com.transfer.flash.server.calls.callConfigRoutes
 import com.transfer.flash.server.config.TlsMaterial
 import com.transfer.flash.server.config.TlsSupport
+import com.transfer.flash.server.http.installRequestPathGuard
+import com.transfer.flash.server.http.routeTable
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.routing.Route
 import com.transfer.flash.server.auth.BearerTokenStore
@@ -22,7 +26,7 @@ import com.transfer.flash.server.auth.ChallengeResponseAuth
 import com.transfer.flash.server.auth.EnrollmentService
 import com.transfer.flash.server.auth.RevocationService
 import com.transfer.flash.server.auth.authRoutes
-import com.transfer.flash.server.auth.respondError
+import com.transfer.flash.server.http.respondError
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.directory.OrganizationDirectory
 import com.transfer.flash.server.directory.directoryRoutes
@@ -38,9 +42,7 @@ import com.transfer.flash.server.observability.OperationalAlert
 import com.transfer.flash.server.observability.OperationalMonitor
 import com.transfer.flash.server.observability.OperationalThresholds
 import com.transfer.flash.server.observability.RelayMetrics
-import com.transfer.flash.server.relay.CallIceService
 import com.transfer.flash.server.relay.CertChainRelayAuthenticator
-import com.transfer.flash.server.relay.callConfigRoutes
 import com.transfer.flash.server.relay.DirectoryGroupMembership
 import com.transfer.flash.server.relay.GroupMembershipView
 import com.transfer.flash.server.relay.RelayAuthenticator
@@ -48,6 +50,7 @@ import com.transfer.flash.server.relay.RelayConnectionPool
 import com.transfer.flash.server.relay.RelayFrameRouter
 import com.transfer.flash.server.relay.RelayPolicy
 import com.transfer.flash.server.announcements.AnnouncementStore
+import com.transfer.flash.server.announcements.AnnouncementBroadcaster
 import com.transfer.flash.server.announcements.announcementRoutes
 import com.transfer.flash.server.storage.ServerDatabase
 import io.ktor.http.ContentType
@@ -89,8 +92,8 @@ public class FlashServerEngine(
     public val connectionPool: RelayConnectionPool = RelayConnectionPool(),
     public val mailboxQueue: MailboxStore = MailboxStore.None,
     public val directory: OrganizationDirectory = OrganizationDirectory(),
-    public val auditLogger: AuditLogger = AuditLogger(),
-    public val adminAuthService: AdminAuthService = AdminAuthService(printSetupTokenToConsole = true),
+    public val auditLogger: AuditLogger,
+    public val adminAuthService: AdminAuthService,
     public val challengeAuth: ChallengeResponseAuth? = null,
     public val enrollmentService: EnrollmentService? = null,
     public val revocationListProvider: (() -> RevocationList?)? = null,
@@ -134,7 +137,7 @@ public class FlashServerEngine(
      */
     public val hubRoutes: (Route.() -> Unit)? = null,
     /** Resolves the client address behind the configured trusted proxies; the relay's per-IP cap counts against it (REV-01). */
-    public val clientAddresses: com.transfer.flash.server.auth.ClientAddressResolver = com.transfer.flash.server.auth.ClientAddressResolver(),
+    public val clientAddresses: com.transfer.flash.server.http.ClientAddressResolver = com.transfer.flash.server.http.ClientAddressResolver(),
     /** Days until the TLS server certificate expires, or null when managed by an upstream proxy / unconfigured. */
     public val tlsDaysRemaining: (() -> Long?)? = tls?.let { material ->
         { Math.floorDiv(material.notAfter - clock(), 24L * 60L * 60L * 1000L) }
@@ -182,7 +185,6 @@ public class FlashServerEngine(
                 sweepIntervalMs = sweepIntervalMs,
                 coroutineScope = sweeperScope,
                 onExpired = { rows -> rows.forEach(relayFrameRouter::notifyRetired) },
-                onMaintenance = { database?.incrementalVacuum() },
             )
         }
 
@@ -191,6 +193,11 @@ public class FlashServerEngine(
         factory = Netty,
         configure = {
             connectors.addAll(TlsSupport.connectors(config, tls))
+            config.nettyThreads?.let { threads ->
+                connectionGroupSize = threads.connectionGroup
+                workerGroupSize = threads.workerGroup
+                callGroupSize = threads.callGroup
+            }
         },
         module = {
             configureApplication(this)
@@ -283,7 +290,14 @@ public class FlashServerEngine(
             // Legacy defaults (tests): admin dashboard, directory and auth routes with default limits.
             // There is no fabricated fingerprint any more: an invite carries the enrolment service's real server id.
 
-            adminConsoleRoutes(AdminWeb(adminAuthService, externalUrl = config.externalUrl))
+            adminConsoleRoutes(
+                AdminWeb(
+                    adminAuthService,
+                    externalUrl = config.externalUrl,
+                    consoleBasePath = config.consoleBasePath,
+                    consoleSlug = config.consoleSlug,
+                ),
+            )
 
             // Organization Directory REST routes (/api/v1/directory/*)
             val resolver = BearerPrincipalResolver(bearerTokens)
@@ -312,7 +326,7 @@ public class FlashServerEngine(
                 announcementRoutes(
                     store = ann,
                     principalResolver = BearerPrincipalResolver(bearerTokens),
-                    router = relayFrameRouter,
+                    router = AnnouncementBroadcaster(relayFrameRouter::broadcastAnnouncement),
                     audit = auditLogger,
                     clock = clock,
                     directory = directory,
@@ -431,7 +445,7 @@ public class FlashServerEngine(
         val b = StringBuilder(768)
         b.append('{')
         b.append("\"status\":\"").append(level.wire).append('"')
-        b.append(",\"serverVersion\":").append(kotlinx.serialization.json.JsonPrimitive(com.transfer.flash.server.ServerVersion.value))
+        b.append(",\"serverVersion\":").append(kotlinx.serialization.json.JsonPrimitive(com.transfer.flash.server.config.ServerVersion.value))
         b.append(",\"uptimeSeconds\":").append((clock() - serverStartTime) / 1000)
         b.append(",\"sessions\":").append(connectionPool.activeCount)
         b.append(",\"openConnections\":").append(relayFrameRouter.openConnections)
@@ -478,21 +492,7 @@ public class FlashServerEngine(
      * Every route the running server answers, as `METHOD /path` lines, sorted. Used by the contract test that keeps `docs/protocol-routes.txt`
      * (the checked-in list of the REST surface) in step with the code. Only valid after [start]: routes are installed when the engine starts.
      */
-    internal fun routeTable(): List<String> {
-        val root = engine.application.pluginOrNull(io.ktor.server.routing.RoutingRoot) ?: return emptyList()
-        val out = sortedSetOf<String>()
-        fun walk(route: io.ktor.server.routing.RoutingNode, path: String) {
-            val selector = route.selector
-            val here = when (selector) {
-                is io.ktor.server.routing.HttpMethodRouteSelector -> path
-                else -> path + selector.toString().let { if (it.isEmpty() || it == "/" || it == "<slash>" || it == "/<slash>" || it.startsWith("(")) "" else if (it.startsWith("/")) it else "/$it" }
-            }
-            if (selector is io.ktor.server.routing.HttpMethodRouteSelector) out += "${selector.method.value} ${path.ifEmpty { "/" }}"
-            route.children.forEach { walk(it, here) }
-        }
-        walk(root, "")
-        return out.toList()
-    }
+    internal fun routeTable(): List<String> = engine.application.routeTable()
 
     /**
      * Starts the embedded Netty server engine.

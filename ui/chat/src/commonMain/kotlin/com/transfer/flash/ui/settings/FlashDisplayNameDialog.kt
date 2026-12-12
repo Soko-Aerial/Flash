@@ -2,7 +2,6 @@ package com.transfer.flash.ui.settings
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,19 +143,7 @@ fun FlashDisplayNameDialog(
                 },
                 textStyle = FlashTheme.typography.bodyDefault.copy(color = colors.textPrimary),
                 shape = FlashShapes.attachment,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = colors.textPrimary,
-                    unfocusedTextColor = colors.textPrimary,
-                    disabledTextColor = colors.textSecondary,
-                    cursorColor = colors.accentFill,
-                    focusedBorderColor = colors.accentFill,
-                    unfocusedBorderColor = colors.borderDefault,
-                    errorBorderColor = colors.textError,
-                    focusedLabelColor = colors.textLink,
-                    unfocusedLabelColor = colors.textSecondary,
-                    focusedContainerColor = colors.composerInputBackground,
-                    unfocusedContainerColor = colors.composerInputBackground,
-                ),
+                colors = flashDialogFieldColors(),
                 label = {
                     FlashText(
                         text = FlashOrgStrings.DEVICE_NAME_SUBTITLE,

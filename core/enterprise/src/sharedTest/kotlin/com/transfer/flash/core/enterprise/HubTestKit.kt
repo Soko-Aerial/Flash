@@ -142,7 +142,15 @@ fun TestOrg.credentialsFor(
     )
 }
 
-class RecordedRequest(val method: String, val path: String, val authorization: String?, val body: String)
+class RecordedRequest(
+    val method: String,
+    val path: String,
+    val authorization: String?,
+    val body: String,
+    /** The encoded query string without `?`, empty when there is none. */
+    val query: String = "",
+    val headers: Headers = Headers.Empty,
+)
 
 /**
  * A scripted hub for the REST routes. Routes are matched on `METHOD path`; [online] = false makes every call fail like
@@ -155,6 +163,9 @@ class FakeHub {
     var online: Boolean = true
     val routes = mutableMapOf<String, (RecordedRequest) -> Pair<HttpStatusCode, String>>()
     val suspendRoutes = mutableMapOf<String, suspend (RecordedRequest) -> Triple<HttpStatusCode, Headers, String>>()
+
+    /** Routes that answer with raw bytes (a logo); checked before [routes]. */
+    val bytesRoutes = mutableMapOf<String, (RecordedRequest) -> Pair<HttpStatusCode, ByteArray>>()
 
     /** Paths that accept the request and then never answer (a hub that holds the connection open). */
     val hangingPaths = mutableSetOf<String>()
@@ -177,6 +188,10 @@ class FakeHub {
 
     fun respond(method: String, path: String, status: HttpStatusCode, body: String) = on(method, path) { status to body }
 
+    fun onBytes(method: String, path: String, handler: (RecordedRequest) -> Pair<HttpStatusCode, ByteArray>) {
+        bytesRoutes["$method $path"] = handler
+    }
+
     fun count(path: String): Int = requests.count { it.path == path }
 
     fun client(): HttpClient = HttpClient(Engine(this))
@@ -189,10 +204,18 @@ class FakeHub {
         override suspend fun execute(data: HttpRequestData): HttpResponseData {
             if (!hub.online) throw IOException("network is down")
             val text = (data.body as? TextContent)?.text.orEmpty()
-            val request = RecordedRequest(data.method.value, data.url.encodedPath, data.headers["Authorization"], text)
+            val request = RecordedRequest(
+                data.method.value, data.url.encodedPath, data.headers["Authorization"], text, data.url.encodedQuery, data.headers,
+            )
             hub.requests += request
             if (request.path in hub.hangingPaths) kotlinx.coroutines.awaitCancellation()
             val key = "${request.method} ${request.path}"
+            hub.bytesRoutes[key]?.let { handler ->
+                val (status, bytes) = handler(request)
+                return HttpResponseData(
+                    status, GMTDate(), Headers.Empty, HttpProtocolVersion.HTTP_1_1, ByteReadChannel(bytes), callContext(),
+                )
+            }
             val suspendHandler = hub.suspendRoutes[key]
             val (status, headers, body) = if (suspendHandler != null) {
                 suspendHandler.invoke(request)

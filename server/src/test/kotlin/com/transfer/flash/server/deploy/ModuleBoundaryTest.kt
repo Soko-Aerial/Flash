@@ -26,6 +26,17 @@ class ModuleBoundaryTest {
         assertTrue(deps.all { it.startsWith("testImplementation") }, "only testImplementation may name :core:enterprise, found: $deps")
     }
 
+    /** M2b: the same rule for every module the server is split into (`server/<module>/build.gradle.kts`). */
+    @Test
+    fun noServerModuleMainCodeDependsOnTheHubClient() {
+        val modules = File(repoRoot(), "server").listFiles().orEmpty().filter { File(it, "build.gradle.kts").isFile }
+        assertTrue(modules.any { it.name == "foundation" }, "the server modules were not found")
+        for (module in modules) {
+            val deps = lines("server/${module.name}/build.gradle.kts").filter { it.contains("project(\":core:enterprise\")") }
+            assertTrue(deps.all { it.startsWith("testImplementation") }, "${module.name}: only testImplementation may name :core:enterprise, found: $deps")
+        }
+    }
+
     @Test
     fun theLanTransportDoesNotDependOnTheHubClientOrTheHubProtocol() {
         val deps = lines("core/network/build.gradle.kts")

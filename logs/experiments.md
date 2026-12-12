@@ -1,5 +1,45 @@
 # Experiments Log
 
+## EXP-150 — 50 organisations on one master, PC run, 2026-12-10
+
+(EXP-148 and EXP-149 are reserved by `docs/plans/ENCODE-ONCE-PLAN.md` for `SHENC-01`/`SHENC-06`.)
+
+### Setup
+`MasterLoadTest` (M8, `server/src/test/.../e2e/MasterLoadTest.kt`), run with
+`tools\flash-gradle.cmd :server:test -PincludeLoad --tests '*MasterLoadTest*'` on the development PC (Windows 11, 8 CPUs, JDK
+21.0.10). One real master on the embedded test PostgreSQL, the test JVM limited to the test server's heap (`-Xmx768m`, G1).
+50 organisations made by the provisioner as the operator makes them, each with a first administrator signed in through its own
+console. Requests carry `X-Forwarded-For` from a trusted loopback proxy, as the tunnel sends them: 200 polling addresses, and
+one address per device. **This is a PC run.** The owner's server is the run that decides (§12.4); no RSS on Windows.
+
+### Results
+
+| Measure | Value |
+|---|---|
+| Making 50 organisations (database, role, keys, delegation, hub start, first admin) | 284.9 s, about 5.7 s each |
+| Heap after GC, 50 organisations running | 49 MiB used, 177 MiB committed (max 768); non-heap 70 MiB committed |
+| Threads | 16 before, 284 with 50 organisations: about 5.4 per organisation |
+| PostgreSQL connections (master + 50 organisation databases) | 67 |
+| `GET /o/<slug>/api/v1/hub` at 20 req/s for 30 s, round-robin over the 50, 600 requests | p50 10.6 ms, p95 24.7 ms, max 72.7 ms; all 200 |
+| 200 devices enrolled by invite and connected to their organisation's relay through the front door, 16 at a time | 63.2 s until the last was connected; all connected |
+| Heap and threads with the 200 devices | 108 MiB used, 200 MiB committed; 586 threads; 62 PostgreSQL connections |
+
+The last row includes the 200 device clients, which run in the same JVM; the master's own share is smaller.
+
+### Found on the way
+- From one address, `GET /api/v1/hub` gets `429` after a burst of 30 (`HubRateLimits.auth`, 1/s per address). That is the
+  limit working; the harness spreads its requests over 200 addresses, as devices behind the tunnel are.
+- The first 50-organisation run hung for over an hour in the harness: all 64 of the JVM's IO threads were blocked in Ktor's
+  client `generateNonceBlocking` (200 WebSocket connects at once), whose nonce producer needs an IO thread too. A thread dump
+  showed it; it cannot happen across real devices (separate processes). The harness now connects 16 at a time and the load task
+  has a 30-minute timeout.
+
+### Conclusion
+On this PC 50 organisations sit well inside the test server's 768 MiB heap, with hub-info latency in tens of milliseconds and
+200 relay connections in about a minute. Organisation creation (about 6 s each) is the slowest step and only matters for bulk
+creation. No reason was found to propose lazy start/stop of idle organisations (§12.4). Run it on the owner's server for the
+deciding numbers (`MTEN-14`).
+
 ## EXP-147 — V760 launch and tab frame baseline, 2026-12-05
 
 - **Device and build:** V760, Android 13 / API 33, active display mode 60 Hz at 1080 × 2340, thermal status 0. R8-optimized non-debuggable `benchmark` APK at `14c85d42`. The Android shell used its existing launch animation setting.

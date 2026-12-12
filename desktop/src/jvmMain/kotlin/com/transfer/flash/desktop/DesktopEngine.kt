@@ -330,12 +330,30 @@ public class DesktopEngine(
     /** The one object for everything about the organisation hub (ADR-120); null until the chat stack is up. */
     @Volatile
     private var enterpriseHubRef: EnterpriseHub? = null
+    private var orgOnboardingRef: com.transfer.flash.core.enterprise.orgs.OrgOnboarding? = null
+    private val orgJoinScreenVisible = MutableStateFlow(false)
+    private val orgJoinScreens = HashSet<String>()
 
     /** Files through the organisation hub (ADR-216); built with the chat repository, released with the hub. */
     @Volatile
     private var hubFileBindingRef: HubFileBinding? = null
     public val enterpriseHub: EnterpriseHub?
         get() = enterpriseHubRef
+
+    /** "Find an organisation" (UI-080): null before start, and in a build with no organisation list. */
+    public val orgOnboarding: com.transfer.flash.core.enterprise.orgs.OrgOnboarding?
+        get() = orgOnboardingRef
+
+    /**
+     * [screen] shows the waiting join request or stops showing it: polling tightens to every 20 s while any screen does. Each
+     * retained tab reports under its own name, so one tab hiding the card cannot slow the poll another tab still shows.
+     */
+    public fun setOrgJoinScreenVisible(screen: String, visible: Boolean) {
+        synchronized(orgJoinScreens) {
+            if (visible) orgJoinScreens += screen else orgJoinScreens -= screen
+            orgJoinScreenVisible.value = orgJoinScreens.isNotEmpty()
+        }
+    }
 
     private val _deviceNameSyncState = MutableStateFlow(DeviceNameSyncState.IDLE)
 
@@ -1362,6 +1380,8 @@ public class DesktopEngine(
             // Stops the relay and closes the shared HTTP client (CLI-12).
             enterpriseHubRef?.shutdown()
             enterpriseHubRef = null
+            orgOnboardingRef?.close()
+            orgOnboardingRef = null
             _deviceNameSyncState.value = DeviceNameSyncState.IDLE
             orgPeerResolverRef = null
             orgSnapshotCoordinatorRef?.stop()
@@ -1700,6 +1720,26 @@ public class DesktopEngine(
                 hub.deviceNameSyncState.collect { _deviceNameSyncState.value = it }
             }
             hub.start()
+
+            // UI-080 / MASTER-MULTITENANT-PLAN M7: find an organisation in the master's signed list and ask to join it.
+            val orgOnboarding = DesktopMasterConfig.endpoint()?.let { endpoint ->
+                com.transfer.flash.core.enterprise.orgs.OrgOnboarding(
+                    endpoint = endpoint,
+                    deviceId = localId,
+                    crypto = crypto,
+                    verifier = com.transfer.flash.core.security.enterprise.FlashCryptoEcdsaVerifier(crypto),
+                    store = com.transfer.flash.core.enterprise.orgs.FilePendingOrgJoinStore(
+                        File(File(stateDir, "hub"), "org_join.bin"), hubSealingVault,
+                    ),
+                    logoDirectory = File(stateDir, "org-logos").path,
+                    currentOrgName = { enterpriseTrustStore.credentials.value?.let { it.hubName.ifBlank { it.hubUrl } } },
+                    enroll = { invite -> hub.enroll(invite) },
+                    clock = System::currentTimeMillis,
+                    allowCleartext = { System.getProperty("flash.allowCleartextHub") == "true" },
+                )
+            }
+            orgOnboardingRef = orgOnboarding
+            if (orgOnboarding != null) scope.launch { orgOnboarding.flow.runPolling(orgJoinScreenVisible) }
 
             val orgPeerResolver = com.transfer.flash.core.enterprise.RealOrgPeerResolver(
                 dao = db.orgDirectoryDao(),

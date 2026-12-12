@@ -1,0 +1,59 @@
+# The REST surface of the master's two listeners and of the hubs it runs (MASTER-MULTITENANT-PLAN §7, §8, §9; ADR-401), one "METHOD /path" per line,
+# each under its "# [name]" line. Tests compare each section with the routes that listener answers:
+#   [console]     the master console on its loopback port: MasterConsoleWebTest
+#   [front-door]  the public listener: FrontDoorTest. Any method on /o/{slug} and /o/{slug}/... (not listed: a catch-all,
+#                 not a route) is forwarded to that organisation's hub, whose own routes
+#                 are in docs/protocol-routes.txt.
+#   [tenant]      the routes a hub answers only when a master runs it, beyond docs/protocol-routes.txt
+#                 (RouteTableContractTest in :server; its table is server/build/master-routes-tenant.txt).
+# To update a section: run its test, then copy build/master-routes-<name>.txt of that module under its line.
+# Describe every route in docs/protocol.md.
+
+# [console]
+DELETE /master/api/v1/session
+GET /
+GET /master
+GET /master/api/v1/audit
+GET /master/api/v1/mail
+GET /master/api/v1/monitor
+GET /master/api/v1/orgs
+GET /master/api/v1/orgs/{id}
+GET /master/api/v1/session
+GET /master/ui/shared/{...}
+GET /master/ui/{...}
+POST /master/api/v1/mail/test
+POST /master/api/v1/mail/{id}/retry
+POST /master/api/v1/orgs
+POST /master/api/v1/orgs/{id}/admins/{username}/email
+POST /master/api/v1/orgs/{id}/admins/{username}/remove-totp
+POST /master/api/v1/orgs/{id}/admins/{username}/reset
+POST /master/api/v1/orgs/{id}/admins/{username}/unlock
+POST /master/api/v1/orgs/{id}/discard
+POST /master/api/v1/orgs/{id}/first-admin
+POST /master/api/v1/orgs/{id}/restart
+POST /master/api/v1/orgs/{id}/resume
+POST /master/api/v1/orgs/{id}/retry
+POST /master/api/v1/orgs/{id}/suspend
+POST /master/api/v1/session
+PUT /master/api/v1/orgs/{id}/listing
+PUT /master/api/v1/orgs/{id}/max-devices
+
+# [front-door]
+GET /.well-known/assetlinks.json
+GET /api/v1/orgs
+GET /api/v1/orgs/{slug}
+GET /api/v1/orgs/{slug}/logo
+GET /console
+GET /console/entry.css
+GET /health
+GET /invite/assets/invite.css
+GET /invite/assets/invite.js
+GET /invite/enroll
+GET /invite/group
+GET /o/{slug}/flash-relay
+POST /console
+
+# [tenant]
+DELETE /api/v1/org-join-requests/{id}
+GET /api/v1/org-join-requests/{id}
+POST /api/v1/org-join-requests

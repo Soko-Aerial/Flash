@@ -9207,12 +9207,14 @@ for "one stream to multiple devices so we encode once".
   A local SFU on a phone: one more relay hop and more CPU on the host phone. A native libwebrtc patch: too large to maintain.
 
 ### Revisit when
-E3 measurements show less than a 25 % CPU saving, or a webrtc-sdk upgrade changes the encoder factory API.
+E3 measurements show less than a 15 % CPU saving (corrected 2026-12-07 from 25 % to match the plan's target, ENCODE-ONCE-PLAN §1 and E4), or a webrtc-sdk upgrade changes the encoder factory API.
 
 ## ADR-394 — PostgreSQL is the only hub server database (Stream M, 2026-12-07)
 
 ### Status
-ACCEPTED in direction by the owner (D-3). Nothing built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5 (M1).
+ACCEPTED (owner D-3). **Built in M1 on 2026-12-07, host-verified, not yet on the test server.** `:server:test` on embedded
+PostgreSQL 18.7: 91 suites, 800 tests, 0 failures, 0 skipped, `BUILD SUCCESSFUL in 6m 56s` (SQLite baseline: 783 tests,
+162 s). Report: `docs/plans/MASTER-MULTITENANT-PLAN.md` §5.9. Test-server checks PGSQL-01..04 are owed (D-16).
 
 ### Context
 The hub uses one SQLite file through raw JDBC and `BEGIN IMMEDIATE`. The master server needs a master database and one database per
@@ -9230,6 +9232,30 @@ organisation, with backups, roles and concurrent writers.
 - Keep SQLite and use one file per organisation: no roles, weak concurrent writes, awkward backups across 50+ files.
 - Supporting both SQLite and Postgres: two test matrices.
 
+### Amendment 2026-12-07 (M0 inventory, `docs/plans/master/M0-INVENTORY.md`)
+- **Every write takes the lock, in a transaction or not.** M0 found about 23 single-statement writes in autocommit and a fourth
+  transaction entry point (`Migrator.applyStep`). All of them go through the one locked write function (plan §5.3).
+- **`lock_timeout = '5s'` on every connection**, matching SQLite's `busy_timeout=5000`. Without it a nested writer on a second
+  connection waits forever instead of failing.
+- **The lock is also a correctness rule, not only a convenience.** The mailbox delivery cursor (`seq`) is safe only because commit
+  order equals `seq` order under one writer. Narrowing the lock for enqueue needs a new cursor design.
+- **Scope measured:** 438 SQL statements, 8 SQLite triggers (5 kept as plpgsql, 3 FTS triggers dropped), 9 migration components
+  (including `mailbox_group_authorization`, which the plan had missed) plus `legacy`. New mapping rows: triggers, `GLOB`,
+  `CAST AS INTEGER`, `SUM` over BIGINT, `COLLATE "C"` for paging order, column probes deleted.
+- **Search keeps today's behaviour:** a query that is empty after cleaning returns an empty result, not a fallback match.
+
+### Amendment 2026-12-07 (M1 build)
+- **Search keeps FTS5's folding.** The generated `search` column is `to_tsvector('simple', flash_search_fold(title || ' ' || body))`.
+  The IMMUTABLE SQL function applies NFD, strips U+0300..U+036F and turns ASCII punctuation into spaces, so "cafe" finds
+  "café" and "org" finds "example.org", as `unicode61` did. The query is folded the same way in Kotlin. No extension is
+  needed, but the database must be UTF8.
+- **`COLLATE "C"` at the text sort sites** (M0 S-X1), not on the columns.
+- **Tests use one schema per test** (`currentSchema=`) on one database per test JVM, not one database per test:
+  `CREATE DATABASE` cost about 3.4 s per test on Windows.
+- **Mutation check:** with `pg_advisory_xact_lock_shared` in place of the exclusive lock, the serialisation, pin-limit,
+  request-id, file-quota and mailbox-quota tests fail. The two quota tests needed repeating rounds (and a warmed pool) to
+  catch it.
+
 ### Revisit when
 M1 shows the advisory lock is a throughput bottleneck (measure it in M8).
 
@@ -9240,12 +9266,18 @@ PROPOSED (design choices P-1, P-2, P-3 in `docs/plans/FLASH-MASTER-ROADMAP.md` �
 decisions D-1, D-4 and D-10. Nothing built.
 
 ### Decision
-1. Each organisation runs as a tenant runtime inside the master JVM: today's `HubServices`, unchanged, on loopback ports with its
+1. Each organisation runs as a tenant runtime inside the master JVM: today's `HubServices`, with only the changes listed in
+   MASTER-MULTITENANT-PLAN §7.6/§7.8 (fixed loopback ports `20000+2·org_id`/`20001+2·org_id`, `masterHooks`, `turnProvider`,
+   `masterOrgId`; amended 2026-12-07 after the plan review — earlier text said "unchanged"), on loopback ports with its
    own Postgres database and role, data directory and keys. A front door proxies `/o/<slug>/...` (HTTP and WebSocket) to it.
 2. The master generates each organisation's P-256 root, seals it under `master.kek` (AES-256-GCM, AAD
    `flash-master-root-v1|<org_id>`), and renews the 90-day delegation when fewer than 30 days remain.
 3. Tenant URLs are `https://<master>/o/<slug>`. One domain, one certificate and one App Links file serve every organisation.
 4. `HubUrlPolicy.sameHub` becomes path-aware, and the console JS takes its base path from the page.
+5. (Added 2026-12-07, plan review.) Invite links stay at the master root (`https://<master>/invite/...` with the organisation in the
+   signed payload), not under `/o/<slug>`, so the one App Links file and the existing `InviteAppLink` pattern keep working with no
+   `pathPattern` per organisation. Tenant consoles use path-scoped `__Secure-` cookies, because `__Host-` forbids a `Path`
+   (MASTER-MULTITENANT-PLAN §6.1a, §6.2).
 
 ### Consequences
 Anyone holding `master.kek` plus a database dump can act as any organisation. This is stated in `docs/security.md` when M3 is built.
@@ -9256,6 +9288,26 @@ Self-hosted hubs keep the offline-root model.
   between organisations.
 - Subdomains: wildcard certificates and one App Links file per host.
 - A separate process or container per organisation: heavier, needs an orchestrator.
+
+### Amendment 2026-12-07 (M0 inventory)
+- **Relay and REST login survive a proxy hop (P-1 confirmed).** The signed bytes are `serverId`, both nonces, the device id and the
+  certificate serial (`HubAuth.authSigningBytes`). Nothing is bound to the TLS session, Host, URL or client IP, and `serverId` differs
+  per organisation, so a signature cannot be replayed across organisations on one master.
+- **The front door must strip `/o/<slug>`.** The bearer gate only checks paths that start with `/api/v1`, so an unstripped prefix
+  would skip it. This is tested.
+- **One process-wide map collides between tenants** (`lookupMissLimiters` in `DirectoryRoutes.kt`); it becomes per tenant. Everything
+  else stateful is already per `HubServices.build`. `Dispatchers.IO`, heap and disk are shared and watched in M8.
+- **Tenants keep HTTPS invites:** a separate `requireHttpsInvites` replaces the coupling to `allowInsecure`; tenants trust loopback as
+  a proxy so per-client limits keep working; the setup banner is off for tenants.
+- **The console cannot use `<base href>`** (its CSP has `base-uri 'none'`, kept). It uses relative links plus `data-base`. The
+  reserved slugs gain `flash-relay`, `metrics` and `enroll-assets`.
+- **Hub group invites are wrapped with the master host only.** The "different Hub" message cannot tell organisations on one master
+  apart; a foreign token fails as "not found" on the device's own hub.
+
+### Amendment 2026-12-12 (multi-tenant review finding #16)
+- **Organisation slugs are permanently reserved and never reused.** `master_orgs.slug` stays `UNIQUE` across every status,
+  including `DELETED`. Because apps pin `hubUrl = https://<master>/o/<slug>` together with the organisation's root fingerprint,
+  reusing a deleted slug with a new root key would break or confuse existing devices and cross-contaminate path-scoped cookies.
 
 ### Revisit when
 M8's 50-tenant load test does not fit the chosen server. The fallback is lazy start and stop of idle tenants, as an amendment.
@@ -9289,9 +9341,15 @@ Plan: MASTER-MULTITENANT-PLAN §10.
 ### Decision
 1. `consoleProfile = SIMPLE` for master tenants: email plus password, and TOTP optional per admin (`totp_secret` becomes
    nullable). Step-up is the password again. No approver phone, delegation panel or keytool text.
-2. The first admin and password resets use one-time setup links (72 h) made by the master operator. No email is sent.
+2. **SUPERSEDED 2026-12-07 by ADR-399 (D-14):** the first admin still gets a one-time setup link, but password reset, admin invites
+   and email change go by email when mail is configured; links are shown to the operator only when mail is off.
+   Original text: "The first admin and password resets use one-time setup links (72 h) made by the master operator. No email is sent."
+   Decision 1's "Step-up is the password again" is **SUPERSEDED by D-13** (ADR-399 Consequences): SIMPLE has no step-up at all;
+   the routes it guarded are either allowed with session + CSRF or return 404 (MASTER-MULTITENANT-PLAN §10.1a).
 3. The master `/console` asks for the email and redirects to the organisation's console. This reveals whether an email has a
    console account, accepted as a trade-off and rate-limited to 10 per minute per IP.
+   **Built in M6-3b (2026-12-09):** `ConsoleEntry` on the front door; the page names no organisation for an unknown address,
+   and a form from another site is refused. The trade-off is in `docs/security.md` "The SIMPLE console and email".
 4. The master console always requires TOTP. Standalone hubs keep `FULL` (today's console).
 
 ### Consequences
@@ -9301,15 +9359,19 @@ Tenant consoles are reachable from the internet. An admin with a weak password a
 
 ### Status
 ACCEPTED in direction by the owner (D-8; P-9 PROPOSED). Nothing built. Plan: `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md`.
-C1 must record here the Cloudflare endpoint URL and the date it was checked. The SFU (C3) waits for OD-2, push (C4) for OD-1.
+C1 must record here the Cloudflare endpoint URL and the date it was checked. The SFU (C3) waits for OD-2. Push (C4) is **on hold**
+by the owner (D-15); OD-1 is not asked until the owner lifts the hold.
 
 ### Decision
 1. `CallIceService` takes a `TurnCredentialProvider`: `CoturnProvider` (today's HMAC output, byte-identical) or
    `CloudflareTurnProvider` (`generate-ice-servers`). It is selected by `FLASH_TURN_PROVIDER`, and the secrets live only in server files.
-2. Credentials are cached per device and reused while more than half their TTL is left (default TTL 7 200 s). The client is unchanged:
-   it already renews at 75 % of the TTL.
+2. Credentials are cached per device and reused while more than half their lifetime is left. The TTL is the existing
+   `FLASH_CALL_ICE_TTL_SECONDS` (suggest 7 200 s with Cloudflare), and the hub returns the **remaining** lifetime of a cached issue.
+   The client is unchanged: it already renews at 75 % of the TTL it is given.
 3. When the provider is down: STUN only, or `offLanCallingSupported = false` under `RELAY_ONLY`.
-4. Usage is estimated from client-reported relay bytes, for warnings only (C2). There is no enforcement until OD-4 is answered.
+4. **SUPERSEDED 2026-12-07 by D-17** (ADR-399 Consequences): usage comes from Cloudflare's own GraphQL analytics per account and
+   key, not from client-reported bytes. Warnings only; no enforcement until OD-4 is answered.
+   Original text: "Usage is estimated from client-reported relay bytes, for warnings only (C2)."
 
 ### Alternatives considered
 - coturn only: the owner wants a managed provider. RealtimeKit: per-minute pricing, and a second WebRTC stack in the app.
@@ -9329,8 +9391,8 @@ C1 must record here the Cloudflare endpoint URL and the date it was checked. The
 ## ADR-399 — Master sends email for console password reset, admin invites and email change (Stream M, 2026-12-07)
 
 ### Status
-ACCEPTED in direction by the owner (D-14: "send forgot password request to their email or even change their email too"). Nothing
-built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider is OD-6.
+ACCEPTED in direction by the owner (D-14: "send forgot password request to their email or even change their email too"). BUILT
+in M6 (2026-12-09, `feature/master-server`; see "Built (M6-2)" to "Built (M6-5)" below); no real mailbox has received it yet (M8). Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider is OD-6.
 
 ### Decision
 1. Only the master sends mail, through **Eclipse Angus Mail** over SMTP with STARTTLS or TLS and certificate checking on. There is no
@@ -9349,6 +9411,99 @@ built. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §10.6. The SMTP provider i
 
 ### Consequences
 A mailbox compromise gives the console password for an account without TOTP. This is stated in `docs/security.md` when built.
+
+### Built (M6-2, 2026-12-09)
+- **Library:** `org.eclipse.angus:angus-mail` **2.0.5**, the newest stable release (Maven Central, 2025-09-23; 2.1.0 was a
+  milestone on that date). It and its Jakarta Mail/Activation dependencies are in `gradle/verification-metadata.xml`.
+- **Module:** `:server:mail` (`MailConfig`, `MailTemplates`, `MailOutbox`, `MailTransport`/`AngusMailTransport`, `MailWorker`),
+  used only by `:server:master`. Tenants queue through `MasterHooks.queueMail`; the master fills in `org` from its own record and
+  a hub may not send `master_test`. With no `FLASH_SMTP_HOST` the hooks report `mailEnabled = false` and refuse to queue.
+- **Deviations from the plan text, each deliberate:**
+  1. `master_mail_outbox.org_id` has **no foreign key** to `master_orgs`, and the table is migration component `mail` v1, so
+     `:server:mail` never depends on the master's schema (M6 explain-back decision 6).
+  2. The templates live in `server/mail/src/main/resources/mail/`, the module that renders them, not `server/src/main/resources`.
+  3. A refused SMTP login (535) is **temporary**, not permanent: it is the master's configuration, not the message, so the five
+     retries over about five hours give the operator time to fix the password before mail is lost.
+  4. A row that fails for good has its parameters wiped too, as nobody will send it again.
+
+### Built (M6-3a, 2026-12-09)
+- **Tenant side of accounts and links:** `ConsoleAccounts` in `:server:admin` (admin migration step 3, `admin_setup_links`),
+  the public routes `/password/forgot`, `/password/reset`, `/email/confirm`, `/setup/complete-link`, and the SIMPLE
+  `POST /admins`, `DELETE /admins/{username}` and `POST /account/email`. `MasterHooks` gained `reserveConsoleEmail` and
+  `releaseConsoleEmail`, implemented by `OrgHooks` over `master_console_logins` and audited with masked addresses. New rate
+  buckets `consoleForgotEmail` (3/h) and `consoleForgotIp` (10/h).
+- **Deviations from the plan text, each deliberate:**
+  1. A link is `<console>/#/<page>/<token>` (`setup`, `reset`, `confirm-email`), not `<console>/setup#<token>`: the console is a
+     hash-routed page, so the token is still only in the fragment and the hub needs no new HTML path.
+  2. With no mail server, `POST /password/forgot` answers `503` with `mail_unavailable` for **every** address instead of a `202`
+     that sends nothing: "nothing fails silently" (§10.6.1), and the answer says nothing about any account.
+  3. `admin_setup_links` also stores `username` and `created_at_ms`: the username is the immutable key the link acts on (an email
+     can change while a link is outstanding), and `created_by = master` is how the setup page knows to show the logo step.
+  4. An email-change request holds the reservation of the new address until it is confirmed; an unconfirmed one is dropped by
+     the master's reconcile job (M6-3b), which rewrites the index from the tenants' records.
+  5. Four sentences the routes needed are added to the §10.5 table: `email_invalid`, `email_link_bad`, `admins_remove_self`,
+     `admins_department_needed`.
+
+### Built (M6-3b, 2026-12-09)
+- **The master side of accounts:** `POST /orgs` takes `adminEmail`, reserves it in `master_console_logins` in the same
+  transaction as the organisation's row, and step `ADMIN` makes the first administrator through `TenantAdminPort.createFirstAdmin`
+  (72-hour setup link, `admin_welcome`). `OrgAdmins` gives the master console "Add the first admin", "Send password reset
+  email", "Change email" and "Remove authenticator"; `MasterMail` gives the Mail page (configured host and port, the newest 100
+  rows masked, a test email, "Retry now"). `ConsoleLoginReconciler` rewrites each running organisation's index rows from its
+  hub's administrators at start and every hour. The front door serves `/console` (`ConsoleEntry`). Every tenant runs the SIMPLE
+  profile, and `TenantAdminPort.setupCode` is gone with M3's setup code.
+- **Deviations from the plan text, each deliberate:**
+  1. The first admin's address needs no new column: it is the organisation's row in `master_console_logins`, made at create;
+     step `ADMIN` reads it back, so a Retry needs nothing the operator typed. An organisation from before M6 has no row; its
+     operator adds the first admin from its page (§15 M6 decision 7).
+  2. A link is shown to the operator **whether or not** it was emailed (`mailSent` says which), because mail may land in spam;
+     the plan's "links are shown only when mail is off" (ADR-397 decision 2) is the hub's own flows, not the operator's.
+  3. `/console` redirects to `#/login?email=` (the console is hash-routed), not `/console/login?email=`.
+  4. `POST /email/confirm` reserves the new address again before it commits: the reconcile job drops a waiting reservation
+     (deviation 4 of M6-3a), and another organisation could have taken the address meanwhile.
+  5. A refused master action that names a malformed address answers `400`; every other refusal `409`.
+
+### Built (M6-4, 2026-12-09)
+- **Logos, server side:** `LogoImage` in `:server:admin` (the §10.7 order, a process-wide limit of two decodes), the SIMPLE
+  routes `GET|PUT|DELETE /admin/api/v1/org/logo`, `MasterHooks.setLogo`/`removeLogo`/`logo`/`logoSha256`, master migration v2
+  (`master_org_logos`), the signed `logoSha256` in the organisation list, `GET /api/v1/orgs/{slug}/logo` on the front door,
+  `HubInfo.logoSha256` and `GET /api/v1/hub/logo`. The console card is M6-5.
+- **Deviations from the plan text, each deliberate:**
+  1. `GET /admin/api/v1/org/logo` is added so the console can show the stored logo; the plan named only `PUT` and `DELETE`.
+  2. The 1 MiB limit is applied twice: to the declared request length (plus 16 KiB for the form around it), so a larger upload
+     is refused before any of it is read, and to the file part while it is read. An upload without a declared length gets
+     `411`, because the limit could otherwise be met only after reading.
+  3. `MasterHooks.logoSha256()` reads the hash without the bytes, because `GET /api/v1/hub` is asked often; it is a default
+     method, so a delegating implementation that overrides `logo()` must override it too (documented on the method).
+  4. The master checks that what it stores is a PNG of at most 1 MiB whose SHA-256 is the hash it is given, so a hub bug
+     cannot sign a hash the bytes do not have.
+  5. `/api/v1/hub/logo` answers `Cache-Control: private` (it needs a bearer); the front-door route answers `public`.
+  6. An EXIF orientation is not applied: the decoder ignores metadata on purpose, so a sideways JPEG photo stays sideways.
+
+### Built (M6-5, 2026-12-09)
+- **Hub console, SIMPLE profile (§10.1-§10.5):** `profile.js` (navigation per profile), `routes.js` (pages loaded on demand per
+  profile), `simple.js` (pure rules), and the pages Home, Join requests, Invite and Settings plus the signed-out pages (sign in,
+  forgot password, and the setup, reset and confirm-email links). FULL is unchanged: same navigation, same pages, same step-up.
+  A SIMPLE console never loads the step-up, approver, key or setup-wizard screens (`profile.test.mjs` walks the import graph).
+- **Master console:** Send password reset email, Change email, Remove authenticator and Unlock on every administrator row, and the
+  Mail page (SMTP host and port, Send test email, the outbox with Retry now).
+- **Deviations from the plan text, each deliberate:**
+  1. `app.js` still imports the step-up flow engine (`stepup.js`, `stepup-key.js`) statically; in SIMPLE it only defines
+     constants, because `guarded` returns before using it. The step-up screens and dialogs are never loaded.
+  2. A confirm-email link confirms only when the person presses the button, so a mail scanner that opens links does not confirm.
+  3. Group join requests (FULL's Requests page) have no place in the SIMPLE navigation; Home links to them while any wait.
+  4. `OverviewDto.waitingToJoin` is added for the Home count and the navigation badge: organisation join requests still waiting,
+     for an organisation administrator of a hub a master runs; 0 for a department head and for a standalone hub.
+  5. The SIMPLE invite has no note field: Options hold department, number of uses and expiry only.
+  6. Remove authenticator is offered only while the administrator has codes on, and Retry now only on a queued mail that has
+     failed an attempt: a failed mail has its parameters wiped (`MailOutbox.retryNow`), so it is sent again by repeating the action.
+  7. The test email goes to an address the operator types: master logins have no stored email (§7.7 says "the operator's own
+     address").
+  8. `dom.js` accepts `src` on an `<img>` only, and only with a `blob:` URL the console made from bytes the hub served (the logo
+     preview; CSP `img-src blob:`). Every other `src` is still refused.
+- **Verified on the host:** admin UI Node 141/141, master UI Node 23/23, `AdminApiTest` 59/0, `AdminConsoleWebTest` 16/0, mutation
+  checks listed in `logs/progress.md`. Rendered in headless Chrome against a stub API at 1440, 768 and 390 px
+  (`docs/testing/measurements/2026-12-09-cons/`); that render found the four defects of ERROR-1141 before commit.
 
 ## ADR-400 — Split the hub server into Gradle modules after M2; no Rust port now (Stream M, 2026-12-07)
 
@@ -9375,6 +9530,13 @@ The owner asked whether to port the server to Rust now instead.
 4. What keeps a later port possible is the **protocol**, not the language: `docs/protocol.md`, `docs/protocol-routes.txt` with
    `RouteTableContractTest`, and the golden vectors. Any future implementation, Rust included, must pass those.
 
+### Implementation (M2b, 2026-12-08)
+Built on `feature/master-server` in ten commits (M2b-0..M2b-9), host-verified (`:server:test` 835/0, Node 102/0). The runtime is
+`:server` itself in `server/`, not a renamed `:server:runtime`, so the jar, `installDist` and the Docker image keep their paths.
+The libraries are `server/<name>/` with unchanged package names. `ServerModuleGraphTest` enforces the dependency table and was
+mutation-checked. The list of every `internal` → `public` change, the deviations and the test count per step are in
+`MASTER-MULTITENANT-PLAN.md` ("M2b report"). This ADR becomes fully ACCEPTED when `SRVMOD-01` passes on the test server.
+
 ### Alternatives considered
 - Port everything to Rust now: months of rewrite and re-review, a duplicated protocol layer, and the M plan blocked.
 - Port only hot parts now: no measurement says any part is hot.
@@ -9383,4 +9545,92 @@ The owner asked whether to port the server to Rust now instead.
 ### Revisit when
 M8's 50-tenant load test shows the JVM does not fit the chosen server, or the relay needs more connections per GB than the JVM can
 hold. Then port the **relay** first, as a separate process speaking the same wire protocol and checked against the golden vectors.
+
+## ADR-401 — The master service: tenants through an injected runtime factory, one front door, a loopback console (Stream M, M3, 2026-12-08)
+
+### Status
+PROPOSED. Built and host-tested on `feature/master-server` (M3-1..M3-6); not deployed. Becomes ACCEPTED when the master runs on
+the test server (M3-7, D-16) and MTEN-04..09, MTEN-16, MTEN-17 pass. Plan: `docs/plans/MASTER-MULTITENANT-PLAN.md` §7 and §15 ("M3 explain-back",
+"M3 report").
+
+### Context
+M3 builds the master: one JVM that holds many organisations, each a full hub with its own database, role, root key, hub key and
+delegation, published as `/o/<slug>`. The explain-back fixed five scope decisions before any code. Building it raised six more
+that the owner has not answered; they are recorded here so a reviewer can overturn them in one place.
+
+### Decision
+1. **Dependency inversion, not a `:server:hub` module.** `:server:master` declares `TenantRuntimeFactory`/`TenantRuntime`; the
+   runtime implements it over `HubServices.build` (`HubTenantRuntimeFactory`) and passes it to `serve-master`. The master
+   depends on `foundation` and `identity` only (`ServerModuleGraphTest`).
+2. **First administrator through the hub's own setup code** (M6 replaces it with the emailed link). The tenant never prints
+   it; the master console shows the setup address and code while the organisation has no administrator.
+3. **Suspended organisations are still renewed.** A delegation expiring during a suspension would force new keys on Resume;
+   renewal signs nothing a suspended hub can use while it is stopped.
+4. **The front door looks the organisation up by slug in the master database on every request.** No cache, so a suspend or a
+   Discard takes effect on the next request. M8 measures the cost under 50 organisations and adds a cache only if needed.
+5. **No direct TLS on the master in M3.** The public listener and the console bind loopback only (a non-loopback bind is
+   refused at start); TLS is terminated in front (the test server's tunnel). Direct TLS is added when a deployment needs it.
+6. **`ERR_UNAVAILABLE` (503) is a new `HubErrorCodes` value** for an organisation whose hub is not running, so a client can
+   tell "try again later" from "suspended" (403).
+7. **The master console reuses the hub console's assets** (`dom.js`, `api.js`, the router, widgets and the CSS) through a
+   `StaticAssets("admin-ui")` the runtime passes in, served under `/master/ui/shared/` from a fixed list. `master` may not
+   depend on `admin`, and copying the helpers would duplicate them. `CsrfGuard` and the console's security headers moved
+   to `foundation` so both consoles use one copy.
+8. **The console cookie is `__Host-flash_master`** (`Secure`, `Path=/`). The console is reached over an SSH tunnel at
+   `http://127.0.0.1:<port>`, which browsers treat as a secure context; MTEN-16 checks a real browser keeps the cookie.
+
+### Alternatives considered
+- Move `HubServices` into a `:server:hub` library: about 300 runtime tests and four `internal` helpers would move or widen.
+- Copy the console helpers into the master: two copies to keep in step, banned by the quality contract.
+- Stop renewing suspended organisations: Resume would need a new delegation and, near expiry, a new root ceremony.
+- Cache the slug lookup now: an unmeasured optimisation that delays suspend.
+
+### Revisit when
+M8 measures the front door (decision 4) or a deployment needs TLS on the master itself (decision 5); M6 replaces decision 2.
+
+## ADR-402 — Accept a join request as department head; departments edited from their panel; a Monitoring page for the master (Stream M, after M8, 2026-12-10)
+
+### Status
+ACCEPTED (owner request 2026-12-10: "the department should be clickable to add a person … assign department head etc on accepting invite … the button nav in mobile department should be there … more monitoring to parent or master").
+
+### Context
+The owner tested the master deployment on two phones (OJR-09 PASS) and asked for a fuller tenant console. Accepting a join
+request could only make a plain member, a department could not be filled from its own page, phones had no Departments entry
+in the bottom bar, and the master console showed no live health.
+
+### Decision
+1. **`POST /org-join-requests/{id}/accept` takes an optional `role`: `member` (default) or `dept_admin`.** Any other value is
+   `400`; `dept_admin` needs a department (`400 "Choose a department for a department head."`) and the organisation's
+   delegation scope `enrol:dept_admin` (`OrgJoinRequests.validateInviteScope`, the same check invites use). The one-use invite
+   the accept mints carries that role, so enrolment gives a `dept_admin` certificate and adds the device to the department's
+   admin list exactly as a head invite does. Accepting can never make an organisation administrator: those are added in
+   Settings by email (D-13). The SIMPLE invite form gains the same "Joins as" choice.
+2. **The department panel is where a department is filled.** Organisation administrators can find a person and move them in,
+   make or stop someone being head (the department's admin list), remove someone, or open an invite for this department.
+   A device that **joined** as head has the role in its certificate, so the panel cannot demote it; it says to remove and
+   re-invite instead. A department head opening the panel sees the list without the actions.
+3. **The SIMPLE phone bottom bar is Home, Requests, People, Departments; Invite moves to More** and stays as a button on Home,
+   People and the department panel. Home adds online-now and department counts and the five people who joined last.
+4. **Each tenant answers `TenantAdminPort.stats()`** (devices by status, online, open invites, waiting to join, departments,
+   groups, queued messages and bytes, console admins), computed in its own process from its own stores. The master never
+   reads a tenant database for counts.
+5. **`GET /master/api/v1/monitor`** (signed-in operator) returns the master process (uptime, heap, threads, CPU, load, disk,
+   version), its Postgres (connections of `max_connections`, master database size), email counts, and per organisation its
+   runtime state, a probe with its answer time, the stats above (3 s timeout each, 8 at a time), delegation end and database
+   size. The Monitoring page lists what needs attention first (stopped or silent hubs, a delegation under 21 days, 90% of a
+   device limit, people waiting, 85% heap, under 10% disk, 80% of connections, failed email) and refreshes every 15 s while
+   visible. Suspended organisations are not alarms.
+
+### Alternatives considered
+- A head chosen only after enrolment (edit the department's admin list): works and is kept, but the owner asked for it at
+  accept time, and an invite already supports the role.
+- Letting accept mint an `admin` device: rejected, an administrator is a console account in SIMPLE (D-13), not a device role.
+- The master reading every tenant database directly for counts: couples the master to every tenant schema and bypasses each
+  hub's own rules; the port keeps the tenant the only reader of its data.
+- A metrics stack (Prometheus/Grafana): more to deploy and secure for a single test server; revisit at M9 if the owner wants
+  history and alerts.
+
+### Revisit when
+The owner wants history or alerts (the page shows only now), M9 sizes production, or MMON-03 shows the page is slow at 50
+organisations.
 

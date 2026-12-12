@@ -62,7 +62,7 @@ class DockerIgnoreTest {
 
     @Test
     fun sourcesTheImageBuildNeedsAreNotIgnored() {
-        for (path in listOf("server/src/main/kotlin/Main.kt", "core/hub-protocol/src/commonMain/kotlin/A.kt", "settings.gradle.kts", "gradle/libs.versions.toml", "server/Dockerfile")) {
+        for (path in listOf("server/src/main/kotlin/Main.kt", "server/foundation/src/main/kotlin/A.kt", "server/foundation/build.gradle.kts", "core/hub-protocol/src/commonMain/kotlin/A.kt", "settings.gradle.kts", "gradle/libs.versions.toml", "server/Dockerfile")) {
             assertTrue(!ignored(path), "$path is needed by `docker build` and must not be ignored")
         }
     }

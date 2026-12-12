@@ -4,6 +4,7 @@ import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.hubprotocol.HubContract
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
 import io.ktor.utils.io.readAvailable
 
 /**
@@ -15,8 +16,19 @@ import io.ktor.utils.io.readAvailable
  * the rest of the body is never read.
  */
 @FlashInternalApi
-internal suspend fun HttpResponse.boundedText(maxBytes: Int = HubContract.MAX_REST_BODY_BYTES): String {
+internal suspend fun HttpResponse.boundedText(maxBytes: Int = HubContract.MAX_REST_BODY_BYTES): String =
+    boundedBytes(maxBytes).decodeToString()
+
+/**
+ * The body as bytes, at most [maxBytes] + 1 of them: one byte past the limit says "too long" without reading the rest. A
+ * `Content-Length` already above the limit is refused before any byte is read (the result is then `maxBytes + 1` zeros,
+ * which every caller treats as too long). Shared by the text reads above, the files client and the organisation clients.
+ */
+@FlashInternalApi
+internal suspend fun HttpResponse.boundedBytes(maxBytes: Int): ByteArray {
     val limit = maxBytes + 1
+    val declared = headers[HttpHeaders.ContentLength]?.toLongOrNull()
+    if (declared != null && declared > maxBytes) return ByteArray(limit)
     val channel = bodyAsChannel()
     // Grown on demand: most answers are a few hundred bytes, a directory page can be megabytes.
     var buffer = ByteArray(minOf(limit, INITIAL_BUFFER_BYTES))
@@ -30,7 +42,7 @@ internal suspend fun HttpResponse.boundedText(maxBytes: Int = HubContract.MAX_RE
     if (filled >= limit) {
         channel.cancel(null)
     }
-    return buffer.decodeToString(0, filled)
+    return if (filled == buffer.size) buffer else buffer.copyOf(filled)
 }
 
 private const val INITIAL_BUFFER_BYTES = 8 * 1024

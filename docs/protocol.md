@@ -1404,6 +1404,8 @@ answer; `"degraded"` when any critical operational alert fires or database laten
 proxy headers; otherwise `403 ERR_FORBIDDEN`. Unhandled errors answer `500 ERR_INTERNAL` with a fixed sentence and a `correlationId`.
 `/health/detail` returns `{status, serverVersion, uptimeSeconds, sessions, openConnections, mailbox: {queuedRows, queuedBytes, oldestAgeSeconds, deliveredTotal, expiredTotal, droppedTotal, quarantinedTotal, quarantinedOutstanding}, database?: {ok, latencyMs, walPages?}, disk?: {totalBytes, usableBytes, usedPercent}, delegationDaysRemaining?, tlsDaysRemaining?, alerts: [{id, severity, summary, action}], memory: {usedBytes, maxBytes}}`.
 
+Since 2.4 (M1, ADR-394) the hub runs on PostgreSQL, which has no WAL file of its own to report. `database.walPages` is therefore never present, and `/metrics` no longer emits `flash_db_wal_pages`. Both were already optional, so a monitor that tolerated their absence needs no change. `ok` and `latencyMs` keep their meaning: one `SELECT 1` on a pooled connection.
+
 ### Hub REST contract (`/api/v1`)
 
 JSON bodies, UTF-8, at most 64 KiB. Success bodies are the DTOs in `rest/RestDtos.kt`; every error body is
@@ -1418,6 +1420,7 @@ JSON bodies, UTF-8, at most 64 KiB. Success bodies are the DTOs in `rest/RestDto
 | `GET /invite/enroll`, `GET /invite/group`, `GET /invite/assets/invite.css`, `GET /invite/assets/invite.js` | none | invite page reads the URL fragment in the browser | HTTPS invite landing pages and their shared assets | served |
 | `GET /.well-known/assetlinks.json` | none | none | Android Digital Asset Links for the configured APK fingerprints | registered when `FLASH_INVITE_ANDROID_FINGERPRINTS` is set |
 | `GET /api/v1/hub` | none | none | `HubInfo` | served (Phase 2 SERVER-A) |
+| `GET /api/v1/hub/logo` | bearer | none | the organisation's logo as `image/png` (its hash is `HubInfo.logoSha256`), `404` when there is none or on a standalone hub | served (M6, MASTER-MULTITENANT-PLAN §10.7) |
 | `GET` or `POST /api/v1/auth/challenge` | none | none | `AuthChallengeResponse {serverId, serverNonce, issuedAt, ttlSeconds}` (TTL 60 s) | served |
 | `POST /api/v1/auth/verify` | signature | `AuthVerifyRequest {serverNonce, clientNonce, deviceId, deviceCert, delegationChain, signature}` | `AuthVerifyResponse {status, token, expiresAt, ttlSeconds, principal}` (token TTL 15 min) | served |
 | `POST /api/v1/enroll` | invite token + PoP | `EnrollRequest {token, deviceId, subjectPublicKey, friendlyName, proof}` | `EnrollResponse {status ENROLLED, serverId, rootFingerprint, rootPublicKey, deviceCert, delegationChain, hubName}`. Re-enrolling an existing `deviceId` bumps the member/directory version, clears old department admin/group/pre-auth/join-request scope (`cleanupDepartmentTransition`), revokes old bearer tokens, and kicks any live relay session (`FLASH_KICK reason="re_enrolled"`) | served (updated ADR-386) |
@@ -1699,6 +1702,341 @@ What a phone or desktop does with the relay wire above. Unit-tested, not device-
 - **Hub group links.** An authenticated manager can issue a 24-hour join link for a visible, self-service Hub group. New tokens are sealed with the Hub's dedicated `join-links.key` and bound to the group's join-link revision. Changing visibility or join mode or revoking all links invalidates that revision. Current tokens can also expire, be individually revoked or exhaust their optional use limit. The receiving app resolves the token against its enrolled Hub and runs that group's ordinary join or approval flow. The server can still read legacy tokens through its configured fallback keys.
 - **Group join.** `POST /api/v1/groups/join-request` answers `JOINED`, `PENDING` or `REJECTED`; a repeated request answers `PENDING` until decided; after an admin REJECTED the request, the NEXT request from that device answers `REJECTED` once (status `REJECTED_SEEN` in the hub) and a request after that starts a new `PENDING` row (ADR-124, ERROR-332). Admins list with `GET /api/v1/groups/join-requests` and decide with `POST /api/v1/groups/join-requests/decision`. The client polls pending joins every 60 s.
 - **Unenrol.** `POST /api/v1/device/unenroll` with the bearer (`404` counts as already done); when the hub cannot be reached the intention is stored and retried.
+- **A hub under a base path (M2, 2026-12-08).** A hub may be published at `https://<master>/o/<slug>` behind a proxy that strips
+  `/o/<slug>`. Its routes stay at the root inside the hub, and nothing changes on the wire.
+  - The path is part of the hub's identity. `HubUrlPolicy.sameHub` requires the same host, effective port **and** path, compared
+    case-sensitively after a trailing `/` and a trailing `/flash-relay` segment are removed. A credential for `/o/acme` is refused
+    for `/o/beta` before any request: REST, announcements, files and the reuse of a half-done file transfer.
+  - The REST base is the hub URL with its path (`https://m/o/acme` + `/api/v1/...`). The relay URL is `wss://m/o/acme/flash-relay`.
+    Only a whole last `flash-relay` segment counts as already being a relay URL, so the server refuses a `flash-relay` segment in
+    `FLASH_PUBLIC_BASE_PATH`.
+  - Invite links stay at the master root: `https://<master>/invite/enroll#…` and `https://<master>/invite/group#…`. An enrol
+    invite carries the full hub URL, slug included, inside the fragment's `server=`. A hub group link names no hub: the app
+    resolves it against its own enrolled hub. A link from another organisation on the same master therefore fails as "not found".
+  - The server side (console under `/o/<slug>/console`, cookies and redirects) is in `docs/deploy/HUB-SERVER-DEPLOYMENT.md`
+    (`FLASH_PUBLIC_BASE_PATH`, `FLASH_CONSOLE_BASE_PATH`) and `docs/security.md` "One browser origin for every tenant console".
+
+## The master front door and the master console (M3, ADR-401, 2026-12-08)
+
+A master (MASTER-MULTITENANT-PLAN §7) runs many organisations' hubs in one process. Devices see nothing new on the wire: an
+organisation is an ordinary hub under a base path (see "A hub under a base path" above), so its devices use the hub REST
+contract and relay wire v2 unchanged. Built in M3 and host-tested; not deployed.
+
+- **Front door** (the master's public listener; a TLS terminator sits in front of it):
+  - `GET /health` answers `{"status":"ok"}` for the master itself. The invite and App Link routes stay at the root (§6.2).
+  - `/o/<slug>/...` (slug `^[a-z0-9-]{3,32}$`) is forwarded to that organisation's hub with the prefix stripped:
+    `/o/<slug>/console/...` to the hub's console at `/admin/...`, the relay WebSocket `/o/<slug>/flash-relay` joined to the
+    hub's frame by frame, everything else to the hub's public port. The front door sets `X-Forwarded-For`, `-Proto`,
+    `-Host` and `-Prefix` itself and drops any the client sent.
+  - `GET /console` is the page "Sign in to your organisation console" with one email field (M6, §10.3); `POST /console`
+    (`application/x-www-form-urlencoded`, `email=`) answers `303` with `Location: <public>/o/<slug>/console/#/login?email=<address>`
+    for an address in the master's console-email index whose organisation is active or suspended, and otherwise the page again
+    with "We don't have a console account for that email. Ask your Flash contact for a setup link." (or the `email_invalid`
+    sentence). It takes 10 lookups a minute per client address (`429`, `Retry-After`), and a form whose `Origin` or
+    `Sec-Fetch-Site` names another site answers `403`. Deviation from §10.3: the target is the console's hash route
+    `#/login?email=`, because the console is a single page.
+  - Under a prefix, `/admin...`, `/metrics` and `/health/detail` answer `404`, as does any path outside these.
+  - An unknown or not yet active organisation answers `404`; a suspended one `403 ERR_FORBIDDEN` "This organisation is
+    suspended."; one whose hub is not running `503 ERR_UNAVAILABLE` "This organisation is temporarily unavailable."
+    `ERR_UNAVAILABLE` is new in `HubErrorCodes` with M3; older clients show it as a generic server error.
+- **Master console** (its own loopback listener, never through the front door). Routes: `docs/master-routes.txt`, kept equal
+  to the code by `MasterConsoleWebTest`. Under `/master/api/v1`, JSON through `HubRestCodec`:
+  - `POST /session` `{username, password, code}` → `{username, csrf, expiresAtMs}` and the `__Host-flash_master` cookie; `GET /session`
+    gives a new CSRF token (a reloaded page needs one, the stored token is a hash); `DELETE /session` signs out.
+  - `GET /orgs` lists organisations with status, device count and listing state. `POST /orgs` `{displayName, slug, maxDevices,
+    adminEmail}` (M6) answers `201 {org, firstAdmin: {email, link, expiresAtMs, mailSent}}`: the first administrator's 72-hour
+    setup link, shown once and, with mail on, also sent as `admin_welcome`. `400 {code, field, message}` names a refused field
+    (`name`, `slug`, `maxDevices`, `adminEmail`; an address another organisation's console uses is "That email already has a
+    console account in Flash."), and `409 {code, org, step, message}` the step at which setting up stopped. A Retry that runs
+    step `ADMIN` again issues a fresh link and voids the older one. `GET /orgs/{id}` is the detail with the delegation and the
+    administrators (`email`, `lastLoginMs`, M6); `firstAdminNeeded` is true while a running active organisation has none.
+  - Administrators (M6, §7.7), each `200 {link?: {email, link, expiresAtMs, mailSent}}`, `404` for an unknown username, `503`
+    while the hub is not running, `400` for a malformed address and `409 {message}` for a refusal:
+    - `POST /orgs/{id}/first-admin` `{email}`: only while the organisation is active and has no administrator ("{org} already
+      has an administrator."); returns the setup link.
+    - `POST /orgs/{id}/admins/{username}/reset`: a 60-minute reset link, mailed as `password_reset` and returned.
+    - `POST /orgs/{id}/admins/{username}/email` `{email}`: moves the sign-in email and ends that administrator's sessions;
+      `email_changed_old` and `email_changed_new` are mailed. The new address is held in the master's index first.
+    - `POST /orgs/{id}/admins/{username}/remove-totp`: authenticator codes off; `totp_removed` is mailed.
+  - `POST /orgs/{id}/retry|discard` (only while setting up), `suspend` `{reason}`, `resume`, `restart`; `PUT /orgs/{id}/listing`
+    `{allowed}` and `/max-devices` `{maxDevices}`; `POST /orgs/{id}/admins/{username}/unlock` (`503` when the hub is not
+    running).
+  - `GET /audit?limit&offset` (50 by default, at most 200), with the hash chain's state.
+  - Mail (M6): `GET /mail` answers `{configured, host?, port?, rows}`, the newest 100 outbox rows with the address masked and
+    no parameters (`id, orgId?, to, template, status, attempts, lastError?, createdAtMs, nextAttemptAtMs, sentAtMs?`). `POST
+    /mail/test` `{email}` queues `master_test` and answers `{message: "Test email sent to <address>."}`, `409` "Email isn't
+    set up. Links are shown here instead." without SMTP. `POST /mail/{id}/retry` brings a queued row forward to now (`204`);
+    a sent or failed row answers `409`.
+  - Monitoring (ADR-402, 2026-12-10): `GET /monitor` answers `MasterMonitorDto {generatedAtMs, host, database, mail, orgs}`:
+    `host {uptimeMs, heapUsedBytes, heapMaxBytes, threads, processors, loadAverage?, processCpu?, diskFreeBytes?, diskTotalBytes?,
+    version}`, `database {connections?, maxConnections?, masterBytes?}`, `mail {configured, queued, failed, sent}` and per
+    organisation `{orgId, slug, displayName, status, runtime, runtimeError?, answers, probeMs?, maxDevices, activeDevices?,
+    revokedDevices?, onlineDevices?, pendingInvites?, waitingToJoin?, departments?, groups?, queuedMessages?, queuedBytes?,
+    consoleAdmins?, delegationValidToMs?, databaseBytes?, listed}`. The counts come from each tenant's own `TenantAdminPort.stats()`
+    and are null when its hub is not running or does not answer within 3 s. Read only; it changes nothing and writes no audit.
+  - Every write needs the session cookie, `X-CSRF-Token` and a same-origin request; a refused one answers `403 ERR_CSRF`.
+
+## Master organisation list v1 (M4, MASTER-MULTITENANT-PLAN §8, 2026-12-09)
+
+The master's front door answers three public routes; a standalone hub has none. The two list routes share one budget of 60
+requests a minute per client address, the logo route has its own of 120 (`429` with `Retry-After` and the usual error body).
+
+| Route | Answer |
+|---|---|
+| `GET /api/v1/orgs?q=&cursor=&limit=` | `OrgListingPageDto { entries, nextCursor }` |
+| `GET /api/v1/orgs/{slug}` | one `OrgListingEntryDto`, or `404` |
+| `GET /api/v1/orgs/{slug}/logo` | the logo as `image/png` (M6), or `404` |
+
+**The logo route** (§10.7) serves the PNG whose SHA-256 is the entry's `logoSha256`, with `ETag: "<sha256>"`,
+`Cache-Control: public, max-age=86400` and `X-Content-Type-Options: nosniff`; `If-None-Match` with that ETag answers `304`.
+An organisation that is not listed, or has no logo, answers the same `404` as an unknown slug. The route is not signed: the
+app hashes the bytes and shows them only when they equal the signed `logoSha256`.
+
+**What is listed.** An organisation is listed only when all of these hold (D-6):
+- it is `active`;
+- it has its root key;
+- the operator allows it (`listing_allowed_by_master`);
+- the organisation itself lists it (`listed_by_org`).
+
+Every other organisation, including a suspended one and one still being set up, answers exactly like an unknown slug:
+`404 ERR_NOT_FOUND "Not found."`. The list skips it.
+
+**Query parameters.**
+- `q`: 0..64 characters after trimming, no control characters. It matches `display_name`, `slug` or `description`, ignoring
+  case. The match is a literal substring: `%`, `_` and `\` are not wildcards.
+- `limit`: 1..50, default 20.
+- `cursor`: the previous page's `nextCursor`. `nextCursor` is null on the last page.
+- Any bad parameter answers `400 ERR_BAD_REQUEST "The <name> parameter is not valid."`.
+
+**Order and cursor.** The order is `lower(display_name), slug`. The cursor is the opaque keyset cursor the people list uses:
+Base64url of `v1|<length>:<key>|<slug>`.
+
+**Entry** (`core/hub-protocol` `rest/MasterDtos.kt`). The fields are:
+- `slug` and `name`;
+- `description`: one line, 0..280 code points;
+- `hubUrl`: `<master public url>/o/<slug>`, `https` only;
+- `rootFingerprint`: 64 upper-case hex, the organisation hub's `serverId`;
+- `logoSha256`: 64 lower-case hex, or absent;
+- `issuedAtMs` and `signature`.
+
+The JSON leaves out a null `logoSha256`; read a missing field as null. An organisation has a logo only after its
+administrator uploads one (M6, below).
+
+**Signature.** `signature` is Base64 DER ECDSA P-256 / SHA-256, made with the master's listing key (`master-listing.pk8`) at
+response time, so `issuedAtMs` is the moment of the answer. The signed bytes are `AuthCanonicalWriter("flash-org-listing-v1")`,
+then these fields in order:
+1. `slug`, `name`, `description`, `hubUrl`, `rootFingerprint`;
+2. `bool(logoSha256 != null)`;
+3. `logoSha256`, only when present;
+4. `issuedAtMs` as a long.
+
+Every field is a 4-byte big-endian length, then its bytes. A client checks the field limits (`invalidField()`) before
+verifying, and trusts an entry only under the listing key built into it (§11.1, M7). The golden vectors are in
+`OrgListingEntryTest` and `OrgListingSignatureJvmTest`.
+
+**The organisation's side (tenant console).** An organisation administrator (organisation scope) has three routes on the
+hub's admin API. A standalone hub answers `404` on all three, and its console hides the card (D-12).
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /admin/api/v1/org/listing` | none | `OrgListingSettingsDto` |
+| `PUT /admin/api/v1/org/listing` | `{"listed": true}` | `OrgListingSettingsDto` |
+| `PUT /admin/api/v1/org/description` | `{"description": "..."}` | `OrgListingSettingsDto` |
+
+- `OrgListingSettingsDto` has `allowedByMaster`, `listedByOrg`, `active`, `visible`, `description` and `maxDescriptionChars`
+  (280).
+- Each `PUT` needs the session's CSRF token and a step-up for action `settings.change`. The target is `org.listed=<bool>` or
+  `org.description=<the text as sent>`.
+- The hub cleans the description as the list does (`OrgDescription.clean`: NFC, invisible marks dropped, white space
+  collapsed). A text longer than 280 code points after cleaning answers `400 ERR_BAD_REQUEST "The description is longer than
+  280 characters."`.
+- The change goes to the master through `MasterHooks`. It is audited twice: in the hub's audit log (`org.listing`,
+  `org.description`) and in the master's (`org.listing.org`, `org.description`).
+- The organisation's switch is kept while the operator's switch is off, but nothing is listed until both are on.
+
+**The organisation's logo (M6, §10.7, D-18).** An organisation administrator of a SIMPLE hub its master runs has three more
+routes. A FULL or standalone hub answers `404` on each, a department head `403`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /admin/api/v1/org/logo` | none | the stored PNG (`Cache-Control: no-store`), or `404` |
+| `PUT /admin/api/v1/org/logo` | `multipart/form-data`, one file part `logo` | `OrgLogoDto { sha256 }` |
+| `DELETE /admin/api/v1/org/logo` | none | `OrgLogoDto { sha256: null }` |
+
+- The upload needs the session's CSRF token, no step-up (SIMPLE). It must declare its length (`411` otherwise) and be a
+  multipart form (`415` otherwise). A form without a `logo` file part answers `400 ERR_BAD_REQUEST "Send the logo as a
+  multipart form with one file part named logo."`.
+- The hub checks the upload in this order, each refusal a `400 ERR_BAD_REQUEST` whose message is the console's sentence:
+  1. at most 1 MiB, checked against the declared length and again while reading the part (`logo_too_big`);
+  2. PNG (`89 50 4E 47`) or JPEG (`FF D8 FF`) magic bytes; the part's `Content-Type` is ignored (`logo_bad_type`);
+  3. width and height from the header alone, at most 4096 each, before any pixel is decoded (`logo_too_large_pixels`);
+  4. the decode itself (`logo_unreadable`).
+- It then crops the centred square, scales it bicubically to 256 × 256 onto a fresh ARGB image (no metadata, EXIF or colour
+  profile survives) and encodes a PNG. At most two uploads are decoded at once in the process. The master stores the PNG and
+  its SHA-256 (`master_org_logos`, master migration v2) after checking that the bytes are a PNG with that hash.
+- Audited in the hub (`org.logo.set`, `org.logo.remove`) and in the master (`org.logo.set`, `org.logo.remove`).
+- An EXIF orientation is not applied: a JPEG photo taken sideways stays sideways.
+
+**An enrolled device** reads the logo from its own hub: `HubInfo.logoSha256` (64 lower-case hex, absent when there is none, and
+always absent on a standalone hub) and `GET /api/v1/hub/logo`, which needs a device bearer, answers `image/png` with the same
+ETag and `Cache-Control: private, max-age=86400`, or `404`.
+- The display name stays master-only.
+
+## Organisation join requests v1 (M5, MASTER-MULTITENANT-PLAN §9, 2026-12-09)
+
+A device that is not a member of an organisation asks to join it. An organisation administrator accepts or rejects. The
+device collects the answer by polling with a secret token, and on acceptance it enrols with an ordinary invite token that
+only its own key can redeem.
+
+**Where.** The applicant's three routes exist only on a hub a master runs, reached as `/o/<slug>/api/v1/...` through the front
+door. On a standalone hub they are not registered: like any unknown `/api/v1` path, a call without a bearer answers `401`.
+They are public: the gate lets `POST /api/v1/org-join-requests` and `GET|DELETE /api/v1/org-join-requests/{id}` through
+without a device bearer, and nothing deeper (`/api/v1/org-join-requests/{id}/x` still needs one).
+
+| Route | Request | Answer |
+|---|---|---|
+| `POST /api/v1/org-join-requests` | `OrgJoinRequestCreateDto` | `201 OrgJoinRequestCreatedDto` |
+| `GET /api/v1/org-join-requests/{id}` | header `X-Flash-Poll-Token` | `200 OrgJoinRequestStatusDto` |
+| `DELETE /api/v1/org-join-requests/{id}` | header `X-Flash-Poll-Token` | `204` (pending → cancelled) |
+
+**DTOs** (`core/hub-protocol` `rest/OrgJoinDtos.kt`).
+- `OrgJoinRequestCreateDto { deviceId, subjectPublicKey, displayName, note = "", createdAtMs, proof }`. `subjectPublicKey` is
+  the Base64 X.509 SPKI of the device's P-256 identity key, as in `EnrollRequest`.
+- `OrgJoinRequestCreatedDto { requestId, pollToken, status = "pending", expiresAtMs }`. The poll token is shown once.
+- `OrgJoinRequestStatusDto { status, expiresAtMs, enrolToken?, rejectReason? }`. `enrolToken` is present only while the status
+  is `accepted`, `rejectReason` only when it is `rejected`. Absent fields are null.
+- `status` is one of `pending`, `accepted`, `rejected`, `cancelled`, `expired`, `enrolled` (`OrgJoinStatus`).
+
+**Proof.** `proof` is Base64 DER ECDSA P-256 / SHA-256 by the device key over `HubAuth.orgJoinProofBytes`:
+`AuthCanonicalWriter("flash-org-join-v1")`, then `deviceId`, `subjectPublicKey`, `serverId` (the hub's root fingerprint, 64
+upper-case hex), `displayName`, `note` as length-prefixed UTF-8, and `createdAtMs` as an 8-byte big-endian long. The fields
+are signed exactly as sent; the hub cleans `displayName` and `note` only after verifying. `HubClientAuth.signOrgJoinProof`
+makes it; the golden vector is `CertGoldenVectorTest.orgJoinProofGoldenVector`.
+
+**Creating.** The checks run in this order:
+1. A call with an `Authorization` header: `400 ERR_BAD_REQUEST "Join requests do not take an Authorization header."` (on all
+   three routes: a poll token is never a bearer, and a bearer never reaches these handlers).
+2. 5 creates per hour per client address, then `429 ERR_RATE_LIMIT` with `Retry-After`.
+3. The organisation is not listed now (`MasterHooks.listingState().visible`): `404 ERR_NOT_FOUND`. Only creation is gated;
+   an applicant already waiting can still poll and withdraw after the organisation leaves the list.
+4. 3 creates per day per `deviceId`, then `429`.
+5. Validation, each `400 ERR_BAD_REQUEST "This field is not valid: <field>."`:
+   - `deviceId` (the hub's device id rule);
+   - `subjectPublicKey` (a P-256 SPKI);
+   - `displayName` (`HubNames.clean`, 1..128 code points);
+   - `note` (one line, 0..200 code points after cleaning);
+   - `createdAtMs` (within 5 minutes of the hub clock, and later than every earlier create from this `deviceId`, so a
+     captured request cannot be replayed);
+   - `proof`.
+6. An active member with this `deviceId`: `409 ERR_CONFLICT "This device is already a member."`.
+7. A waiting request from this `deviceId`:
+   - with the same key: `201` with the **same** `requestId` and a **new** `pollToken` (the old token stops working) and the
+     same `expiresAtMs`;
+   - with another key: `409 ERR_CONFLICT "A request from this device is already waiting."`.
+8. 500 waiting requests already: `429 ERR_RATE_LIMIT "This organisation has too many waiting requests. Try again later."`.
+
+A waiting request expires 14 days after it was made.
+
+**Polling and withdrawing.** Both share one budget of 120 calls per hour per request id. An unknown id, a wrong token and a
+missing token all answer `404 ERR_NOT_FOUND "There is no such request."` through the same code path (the token is compared in
+constant time against a fixed hash when the id is unknown). `GET` sets `Cache-Control: no-store`. `DELETE` of a request that is
+no longer waiting answers `409 ERR_CONFLICT "This request is no longer waiting."`.
+
+**Accepting.** The administrator accepts into a department (or none) with role `member`. In one transaction the hub creates a
+one-use member invite valid for 7 days and **bound to the key that asked** (`hub_invites.bound_spki_sha256`), keeps its
+token sealed with the hub's data key, and marks the request `accepted` until the same 7 days end. The device's next poll
+returns the token as `enrolToken`, and the device enrols with `POST /api/v1/enroll` as with any invite.
+
+Enrolment refuses a bound invite to any other key with `403 ERR_FORBIDDEN "This invite belongs to another device."`, before
+anything is consumed. A successful enrolment marks the request `enrolled` and drops the sealed token in the same
+transaction. Accepted but not used in 7 days: the hub revokes the invite, drops the token and marks the request `expired`.
+
+**Retention.** A finished request (rejected, cancelled, expired or enrolled) is deleted 30 days after its expiry, so the
+device can still read a rejection for a while.
+
+**The organisation's side (tenant console).** Organisation scope only; a department head gets `403`. A standalone hub, or a
+hub that cannot enrol yet, answers `404`. No step-up: the minted invite is one-use, member-only and bound to one key.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /admin/api/v1/org-join-requests?status=pending&cursor=&limit=` | none | `OrgJoinRequestPageDto { items, nextCursor }` |
+| `POST /admin/api/v1/org-join-requests/{id}/accept` | `{"departmentId": "...", "role": "member"\|"dept_admin"}` or `{}`; `role` defaults to `member`, any other value is `400`, `dept_admin` needs a department (`400` "Choose a department for a department head.") and the delegation scope `enrol:dept_admin` (ADR-402) | `OrgJoinRequestDto` |
+| `POST /admin/api/v1/org-join-requests/{id}/reject` | `{"reason": "..."}` or `{}` | `OrgJoinRequestDto` |
+| `POST /admin/api/v1/org-join-requests/reject-all` | `{"reason": "..."}` or `{}` | `OrgJoinBulkRejectDto { rejected }` |
+
+- `OrgJoinRequestDto` has `id`, `deviceId`, `displayName`, `note`, `status`, `createdAtMs`, `expiresAtMs`, `decidedAtMs`,
+  `decidedBy`, `departmentId` and `rejectReason`. The console shows the first 8 characters of `deviceId` in the list.
+- `status` is one of the six statuses, default `pending`; `limit` is 1..100, default 50; the order is creation time. A
+  request past its expiry is listed as `expired` before the minute's sweep has run.
+- Accepting into a department that does not exist: `400 "That department no longer exists."`.
+- A reason longer than 200 code points after cleaning: `400 "The reason is longer than 200 characters."`.
+- Deciding a request that is no longer waiting: `409 "This request is no longer waiting."`; an unknown id: `404`.
+- Audited as `orgjoin.accept` and `orgjoin.reject`. The applicant's routes audit `orgjoin.create` and `orgjoin.cancel`, and
+  the sweep `orgjoin.sweep`.
+
+**The app's side (M7, MASTER-MULTITENANT-PLAN §11, 2026-12-10).** `:core:enterprise` `orgs/`; nothing on the wire changed.
+- The master is built in: `https://host[:port]` and the Base64 P-256 SPKI of its listing key (`FlashMasterConfig`: Android
+  `BuildConfig.MASTER_URL` / `MASTER_LISTING_SPKI`, desktop resource `flash-master.properties`). A build with neither shows no
+  list. A debuggable Android build may override both from Settings; a release build ignores a stored override.
+- A list entry is shown only when its signature verifies under the built-in key, its `hubUrl` is exactly
+  `<master>/o/<slug>`, and its `issuedAtMs` is within 24 h of the device clock. A logo is used only when its SHA-256 is the
+  signed `logoSha256`. Dropped entries log `master.list.reject`.
+- The applicant routes are called without a bearer, through the same cleartext refusal as every hub call. The poll token goes
+  only in `X-Flash-Poll-Token`; it is kept sealed on the device (Android Keystore, desktop `IdentityKeyVault`) and the
+  `enrolToken` is never stored.
+- Polling: every 20 s while a screen shows the waiting request, 60 s otherwise while the app runs, and every 15 min in the
+  Android background (WorkManager `org-join-poll`). A `429` pauses for `max(5 min, Retry-After)`, at most 1 h. A `404`, or the
+  status `cancelled`, `expired` or `enrolled`, ends the request on the device.
+- On `accepted` the app enrols with `EnrollmentInvite(<hubUrl>, enrolToken, rootFingerprint)` through the ordinary enrolment.
+
+## SIMPLE console accounts and links (M6, MASTER-MULTITENANT-PLAN §10, 2026-12-09)
+
+A hub a master runs uses the SIMPLE console profile (`FLASH_CONSOLE_PROFILE=simple`, §10.1). Its administrators sign in with
+an email and a password; authenticator codes are optional. Every route below is `404` on a FULL hub, and the FULL-only routes
+(step-up, delegation and revocation install, recovery codes, signer and approver) are `404` on a SIMPLE hub. All are under
+`/admin/api/v1` on the admin port, which a master publishes as `/o/<slug>/console/api/v1`.
+
+**Sign-in.** `POST /login` takes `EmailLoginBody {email, password, code=""}`. A wrong email or password answers `401 ERR_AUTH`
+"Email or password is wrong."; an administrator with codes on and no code answers `401 ERR_TOTP_REQUIRED` "Enter the code from
+your authenticator app.", a wrong code the same code with "That code is not right. …". Five failures lock the address for 15
+minutes (`429`, `Retry-After`).
+
+**Accounts.** An administrator is a row with an immutable `adm_` + 16 base32 username, a lower-case email (unique on the hub and,
+through the master's index, across every organisation), no password (`!`) until a setup link sets one, and codes off.
+
+| Route | Who | Request | Answer |
+|---|---|---|---|
+| `POST /account/password` | self | `{current, new}` | `200`; every session ends. `403` wrong current, `429` after 5 |
+| `POST /account/totp/enable` | self | — | `200 {secret, otpAuthUri, qrSvg}`; `409` when already on |
+| `POST /account/totp/confirm`, `/account/totp/disable` | self | `{code}` | `200`; `400 ERR_TOTP_REQUIRED` for a wrong code |
+| `POST /account/email` | self | `{newEmail}` | `202 {message, email}`; mails `email_change_confirm` to the new address |
+| `GET /admins` | org admin | — | list with `email`, `totpEnabled`, `lastLoginMs` |
+| `POST /admins` | org admin | `{email, role=ORG_ADMIN\|DEPT_HEAD, departmentId?}` | `201 AdminInvitedDto {username, email, mailSent, message, link?}` |
+| `DELETE /admins/{username}` | org admin | — | `200`; `403` for yourself, `409` for the last org admin |
+
+`POST /admins` mails `admin_invite`; with no mail server on the master it answers `mailSent=false`, the `mail_unavailable`
+sentence and the setup `link` for the adding admin to pass on. An address another administrator here or in another
+organisation has answers `409` "That email already has a console account in Flash.".
+
+**Links.** A link is `<console>/#/<page>/<token>`: `setup` (72 hours), `reset` (60 minutes) or `confirm-email` (24 hours). The
+token is 32 random bytes in base64url (43 characters) and sits in the fragment, so no server log or Referer sees it; the page
+posts it in the body. The hub stores only its SHA-256, a new link of the same purpose voids the older unused ones, and using a
+link marks it in the same statement that checks it is unused and unexpired. These routes need no session (listener and CSRF
+checks still apply) and share the sign-in limit per address:
+
+| Route | Request | Answer |
+|---|---|---|
+| `POST /setup/complete-link` | `{token, newPassword}` | `200 SetupLinkDoneDto` and a session cookie; `firstAdmin` is true for the link the master made |
+| `POST /password/forgot` | `{email}` | always `202 {message: forgot_sent}`; `503 ERR_MAIL_UNAVAILABLE` with no mail server |
+| `POST /password/reset` | `{token, newPassword}` | `200`; every session ends, `password_changed` is mailed; the authenticator is untouched |
+| `POST /email/confirm` | `{token}` | `200 {message, email}`; every session ends, both addresses are told |
+
+Before `POST /email/confirm` changes anything it holds the new address in the master's index again (the hourly reconcile may
+have dropped the waiting reservation); if another organisation took it meanwhile it answers `409` "That email already has a
+console account in Flash." and the link stays unused. A link that is unknown, used or expired answers `410 ERR_LINK` with the page's sentence; a password under 12 characters
+answers `400` "At least 12 characters." and leaves the link unused. `POST /password/forgot` does the same hashing for an
+address with no account, and is limited to 3 an hour per address and 10 an hour per caller; over either it still answers
+`202` and sends nothing (log `mail.forgot limited`).
 
 ## Hub group rosters on the LAN (Plan B Phase B4, ADR-135 section 10)
 
@@ -1789,7 +2127,7 @@ then rows) and reconciles the index at startup: a chunk row whose file vanished 
 sender can send it again, while a `READY` file whose bytes are missing keeps its row and answers `503` instead of pretending
 to be empty.
 
-**Storage.** Metadata is SQLite (migration component `files`, version 1: `file_blob`, `file_recipient`, `file_chunk`); the
+**Storage.** Metadata is in the hub database, PostgreSQL since 2.4 (migration component `files`, version 1: `file_blob`, `file_recipient`, `file_chunk`); the
 bytes are `<dataDir>/files/<fileId>/<index>.chunk`, written to a `.part` file and atomically moved. A backup that copies the
 database but not `data/files` therefore keeps the index and loses the payloads, which is exactly the `503` case above.
 

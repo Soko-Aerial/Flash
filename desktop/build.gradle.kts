@@ -1,4 +1,6 @@
 import com.transfer.flash.buildlogic.StripSqliteTask
+import com.transfer.flash.buildlogic.FlashMasterConfig
+import com.transfer.flash.buildlogic.FlashMasterPropertiesTask
 import com.transfer.flash.buildlogic.ThirdPartyNoticesTask
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.nio.file.Files
@@ -406,6 +408,16 @@ val thirdPartyNotices = tasks.register<ThirdPartyNoticesTask>("generateThirdPart
     outputDir.set(layout.buildDirectory.dir("generated/thirdPartyNotices"))
 }
 kotlin.sourceSets.named("jvmMain") { resources.srcDir(thirdPartyNotices) }
+
+// The organisation-list server (MASTER-MULTITENANT-PLAN M7), read once at start by DesktopMasterConfig.
+// Desktop has no debug build type, so a test build passes -PflashMasterUrl and -PflashMasterListingSpki.
+val flashMasterProperties = tasks.register<FlashMasterPropertiesTask>("generateFlashMasterProperties") {
+    val values = FlashMasterConfig.read(providers)
+    url.set(values.url)
+    listingSpki.set(values.listingSpki)
+    outputDir.set(layout.buildDirectory.dir("generated/flashMaster"))
+}
+kotlin.sourceSets.named("jvmMain") { resources.srcDir(flashMasterProperties) }
 
 // The installers also carry the file visibly: jpackage copies appResourcesRootDir/common/ into the
 // installed app's resources folder. (The bundled Java runtime ships its own notices in runtime/legal/.)

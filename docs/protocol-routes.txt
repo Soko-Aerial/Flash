@@ -1,10 +1,12 @@
 # The REST surface of the hub, one "METHOD /path" per line, generated from the running server by
 # server/src/test/.../core/RouteTableContractTest.kt. Describe every route in docs/protocol.md.
 # To update: run :server:test --tests *RouteTableContractTest, then copy server/build/route-table.txt below this header.
+DELETE /admin/api/v1/admins/{username}
 DELETE /admin/api/v1/announcements/{id}
 DELETE /admin/api/v1/departments/{id}
 DELETE /admin/api/v1/groups/{id}
 DELETE /admin/api/v1/groups/{id}/members/{deviceId}
+DELETE /admin/api/v1/org/logo
 DELETE /api/v1/announcements/{id}
 DELETE /api/v1/device/sealing-key
 DELETE /api/v1/files/{fileId}
@@ -28,6 +30,9 @@ GET /admin/api/v1/groups
 GET /admin/api/v1/invites
 GET /admin/api/v1/join-requests
 GET /admin/api/v1/metrics
+GET /admin/api/v1/org-join-requests
+GET /admin/api/v1/org/listing
+GET /admin/api/v1/org/logo
 GET /admin/api/v1/overview
 GET /admin/api/v1/revocations
 GET /admin/api/v1/session
@@ -59,6 +64,7 @@ GET /api/v1/files/{fileId}
 GET /api/v1/files/{fileId}/chunks/{index}
 GET /api/v1/groups/join-requests
 GET /api/v1/hub
+GET /api/v1/hub/logo
 GET /api/v1/revocations
 GET /enroll
 GET /enroll-assets/{...}
@@ -70,6 +76,11 @@ GET /invite/assets/invite.js
 GET /invite/enroll
 GET /invite/group
 GET /metrics
+POST /admin/api/v1/account/email
+POST /admin/api/v1/account/password
+POST /admin/api/v1/account/totp/confirm
+POST /admin/api/v1/account/totp/disable
+POST /admin/api/v1/account/totp/enable
 POST /admin/api/v1/admins
 POST /admin/api/v1/admins/me/approver
 POST /admin/api/v1/admins/me/approver/remove
@@ -92,6 +103,7 @@ POST /admin/api/v1/devices/{id}/replace
 POST /admin/api/v1/devices/{id}/revoke
 POST /admin/api/v1/devices/{id}/unlock-name
 POST /admin/api/v1/devices/{id}/unrevoke
+POST /admin/api/v1/email/confirm
 POST /admin/api/v1/groups
 POST /admin/api/v1/groups/{id}/members
 POST /admin/api/v1/invites
@@ -101,11 +113,17 @@ POST /admin/api/v1/join-requests/{id}/approve
 POST /admin/api/v1/join-requests/{id}/reject
 POST /admin/api/v1/login
 POST /admin/api/v1/logout
+POST /admin/api/v1/org-join-requests/reject-all
+POST /admin/api/v1/org-join-requests/{id}/accept
+POST /admin/api/v1/org-join-requests/{id}/reject
+POST /admin/api/v1/password/forgot
+POST /admin/api/v1/password/reset
 POST /admin/api/v1/revocations/install
 POST /admin/api/v1/revocations/serial
 POST /admin/api/v1/sessions/{id}/revoke
 POST /admin/api/v1/setup/begin
 POST /admin/api/v1/setup/complete
+POST /admin/api/v1/setup/complete-link
 POST /admin/api/v1/stepup/challenge
 POST /admin/api/v1/stepup/verify
 POST /api/v1/announcements
@@ -132,6 +150,9 @@ PUT /admin/api/v1/announcements/{id}
 PUT /admin/api/v1/departments/{id}
 PUT /admin/api/v1/devices/{id}
 PUT /admin/api/v1/groups/{id}
+PUT /admin/api/v1/org/description
+PUT /admin/api/v1/org/listing
+PUT /admin/api/v1/org/logo
 PUT /admin/api/v1/settings
 PUT /api/v1/announcements/{id}
 PUT /api/v1/device/name

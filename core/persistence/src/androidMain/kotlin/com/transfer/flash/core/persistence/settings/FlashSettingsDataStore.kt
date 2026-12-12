@@ -85,6 +85,7 @@ public class FlashSettingsDataStore(
         public val swarmHelpShare: Preferences.Key<Boolean> = booleanPreferencesKey("swarm_help_share")
         public val swarmKeepFinishedFiles: Preferences.Key<Boolean> = booleanPreferencesKey("swarm_keep_finished_files")
         public val launchAnimation: Preferences.Key<Boolean> = booleanPreferencesKey("launch_animation")
+        public val orgChooserSeen: Preferences.Key<Boolean> = booleanPreferencesKey("org_chooser_seen")
         /**
          * "Translucent chat bars" (ADR-380 amendment; CHROME-BACKDROP-BLUR D9 / Q2). The same token
          * the desktop has stored since 2026-12-01 (`DesktopSettingsStore.KEY_CHROME_GLASS`).
@@ -273,6 +274,13 @@ public class FlashSettingsDataStore(
     public val launchAnimation: Flow<Boolean> =
         preferences.map { it[Keys.launchAnimation] ?: true }
 
+    /**
+     * UI-080: the first-run "Do you belong to an organisation?" question was answered (any of its three answers). Default
+     * FALSE; once true the chooser never shows again on this install.
+     */
+    public val orgChooserSeen: Flow<Boolean> =
+        preferences.map { it[Keys.orgChooserSeen] ?: false }
+
     /** "Translucent chat bars". Default TRUE, the look Android has had without a setting. */
     public val chromeGlass: Flow<Boolean> =
         preferences.map { it[Keys.chromeGlass] ?: true }
@@ -391,6 +399,10 @@ public class FlashSettingsDataStore(
 
     public suspend fun setLaunchAnimation(value: Boolean) {
         dataStore.edit { it[Keys.launchAnimation] = value }
+    }
+
+    public suspend fun setOrgChooserSeen() {
+        dataStore.edit { it[Keys.orgChooserSeen] = true }
     }
 
     public suspend fun setChromeGlass(value: Boolean) {

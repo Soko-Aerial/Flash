@@ -57,6 +57,16 @@ class FlashSettingsDataStoreTest {
     }
 
     @Test
+    fun `the organisation chooser is unanswered until answered once`() = runTest {
+        val settings = newSettings()
+        assertFalse(settings.orgChooserSeen.first())
+        settings.setOrgChooserSeen()
+        assertTrue(settings.orgChooserSeen.first())
+        settings.setOrgChooserSeen()
+        assertTrue("answering again keeps it answered", settings.orgChooserSeen.first())
+    }
+
+    @Test
     fun `chatWallpaper roundtrip stores the stable key`() = runTest {
         val settings = newSettings()
         for (wallpaper in FlashChatWallpaper.entries) {

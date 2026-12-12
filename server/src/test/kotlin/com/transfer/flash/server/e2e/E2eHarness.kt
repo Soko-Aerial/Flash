@@ -17,6 +17,8 @@ import com.transfer.flash.server.PassphraseSource
 import com.transfer.flash.server.auth.HubKeyStore
 import com.transfer.flash.server.auth.InviteScope
 import com.transfer.flash.server.config.ServerConfig
+import com.transfer.flash.server.tenancy.ListingState
+import com.transfer.flash.server.tenancy.MasterHooks
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -41,6 +43,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
+import com.transfer.flash.server.testing.PostgresTestDatabase
 
 /**
  * The CLIENT/SERVER contract test harness (ADR-124): the REAL [HubServices] (real Netty on a free 127.0.0.1 port, a real
@@ -53,6 +56,19 @@ import java.util.concurrent.atomic.AtomicLong
  *   does after its step-up check; the step-up itself is covered by `StepUpAuthTest`.
  * - `jitter` / `tickMs` on the client side are constructor parameters the client already exposes.
  */
+/**
+ * The master's side of one organisation for a hub test: organisation 7, listed while [visible]. The real one is `OrgHooks`
+ * (`:server:master`), exercised end to end by `MasterTwoOrganisationsE2eTest`.
+ */
+class ListedHooks(@Volatile var visible: Boolean = true) : MasterHooks by MasterHooks.None {
+    override val orgId: Long = 7
+    override suspend fun listingState(): ListingState = ListingState(allowedByMaster = true, listedByOrg = visible, active = true)
+    override suspend fun setListedByOrg(listed: Boolean) {
+        visible = listed
+    }
+    override suspend fun setDescription(text: String) = Unit
+}
+
 class E2eClock {
     @Volatile
     private var offsetMs: Long = 0L
@@ -97,7 +113,9 @@ class E2eCrypto : FlashCrypto {
 class E2eHub(
     val clock: E2eClock = E2eClock(),
     private val configure: (ServerConfig) -> ServerConfig = { it },
-    private val limits: () -> com.transfer.flash.server.auth.HubRateLimits = { com.transfer.flash.server.auth.HubRateLimits() },
+    private val limits: () -> com.transfer.flash.server.http.HubRateLimits = { com.transfer.flash.server.http.HubRateLimits() },
+    /** [MasterHooks.None] for a standalone hub; [ListedHooks] for one a master runs. */
+    private val masterHooks: MasterHooks = MasterHooks.None,
 ) {
     private val root: File = Files.createTempDirectory("flash-e2e").toFile()
     val dataDir: File = File(root, "data").also { it.mkdirs() }
@@ -130,7 +148,7 @@ class E2eHub(
     )
 
     fun start(): E2eHub {
-        services = HubServices.build(config(), clock = clock::now, limits = limits())
+        services = HubServices.build(PostgresTestDatabase.withDatabase(config()), clock = clock::now, limits = limits(), masterHooks = masterHooks)
         services.start(wait = false)
         return this
     }
@@ -199,15 +217,21 @@ class E2eHub(
     }
 }
 
-/** One client install: its own key, trust store, HTTP client and the real [EnterpriseHub]. */
+/**
+ * One client install: its own key, trust store, HTTP client and the real [EnterpriseHub]. [home] is the [E2eHub] it
+ * enrols with; null for a device that enrols through an invite of a hub the test does not own ([enrolWith]), such as a
+ * tenant hub behind the master's front door.
+ */
 class E2eDevice(
     val id: String,
-    val hub: E2eHub,
-    val clock: E2eClock = hub.clock,
+    private val home: E2eHub?,
+    val clock: E2eClock = home?.clock ?: E2eClock(),
     allowCleartext: Boolean = true,
     tickMs: Long = 250L,
     maintenanceEveryMs: Long = 0L,
     val jitterCalls: CopyOnWriteArrayList<Long> = CopyOnWriteArrayList(),
+    /** Sent as `X-Forwarded-For` on every request, for a hub that trusts the loopback proxy: one address per device. */
+    forwardedFor: String? = null,
 ) {
     val crypto = E2eCrypto()
     val trust = MemoryEnterpriseTrustStore()
@@ -215,6 +239,9 @@ class E2eDevice(
     private val http = HttpClient(CIO) {
         install(HttpTimeout) { requestTimeoutMillis = 15_000; connectTimeoutMillis = 5_000 }
         install(io.ktor.client.plugins.websocket.WebSockets)
+        if (forwardedFor != null) {
+            install(io.ktor.client.plugins.DefaultRequest) { headers.append("X-Forwarded-For", forwardedFor) }
+        }
     }
 
     val received = CopyOnWriteArrayList<RelayFrame.Deliver>()
@@ -276,10 +303,17 @@ class E2eDevice(
         return this
     }
 
+    /** The hub this device enrols with. */
+    val hub: E2eHub get() = checkNotNull(home) { "$id enrols through an invite, not with an E2eHub" }
+
     /** Starts, redeems a fresh invite of [department] and waits until the relay handshake is through. */
-    suspend fun enrolAndConnect(department: String? = "eng", autoJoinGroups: Set<String> = emptySet()): E2eDevice {
+    suspend fun enrolAndConnect(department: String? = "eng", autoJoinGroups: Set<String> = emptySet()): E2eDevice =
+        enrolWith(hub.invite(department = department, autoJoinGroups = autoJoinGroups))
+
+    /** Starts, redeems [invite] and waits until the relay handshake is through. */
+    suspend fun enrolWith(invite: EnrollmentInvite): E2eDevice {
         begin()
-        val outcome = client.enroll(hub.invite(department = department, autoJoinGroups = autoJoinGroups))
+        val outcome = client.enroll(invite)
         check(outcome is com.transfer.flash.core.enterprise.EnrollmentOutcome.Enrolled) { "enrol failed: $outcome" }
         awaitConnected()
         return this

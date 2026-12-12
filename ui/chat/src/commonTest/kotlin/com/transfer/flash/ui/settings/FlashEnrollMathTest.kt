@@ -31,6 +31,21 @@ class FlashEnrollMathTest {
         assertEquals("", parsed.rootFingerprint)
     }
 
+    /** Plan M2 §6.2: a hub under `/o/<slug>` keeps its path through the dialog's parser, raw and HTTPS-wrapped. */
+    @Test
+    fun aTenantHubPathSurvivesTheDirectLinkAndTheHttpsWrapper() {
+        val direct = com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite.buildLink("https://m.example/o/acme", "tok-1", "AB12")
+        val wrapped = com.transfer.flash.core.common.protocol.InviteAppLink.wrap("m.example", direct)
+        assertNotNull(wrapped)
+        for (link in listOf(direct, wrapped)) {
+            val parsed = FlashEnrollMath.parseInvite(link)
+            assertNotNull(parsed, link)
+            assertEquals("https://m.example/o/acme", parsed.serverUrl)
+            assertEquals("tok-1", parsed.token)
+            assertTrue(FlashEnrollMath.isEnrollInvite(link))
+        }
+    }
+
     @Test
     fun rejectsBlankAndNonInviteText() {
         assertNull(FlashEnrollMath.parseInvite("   "))

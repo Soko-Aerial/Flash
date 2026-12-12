@@ -16548,9 +16548,29 @@ under exactly the load that broke it first, so no timeout was enlarged and no su
 still an asynchronous race and can fail again. A repeat needs client/server frame and session timestamps around the
 `FLASH_PING`/`FLASH_PONG` exchange before any code or test change.
 
+### Recheck 2026-12-09 — repeated on `feature/master-server`; root cause found in the test and fixed
+The M3-6 suite (half A, 775 tests, two workers, machine shared with the other half's compile) failed the same case at the
+same line with the same message. Reading the test this time, the race is in the test itself, not in the relay:
+`transport.incomingFrames` is a `MutableSharedFlow` with **no replay** (`KtorRelayTransport`), so a frame emitted while
+nobody is subscribed is dropped. The test subscribed from `CoroutineScope(Dispatchers.IO).launch { incomingFrames.collect }`
+and sent the ping on the next line. Nothing made the collector start before the hub's pong came back; on an idle machine
+it always did, under a gate it sometimes did not.
+
+**Reproduction (deterministic):** a `delay(300)` before `collect` in that launch made the isolated test fail every time with
+`FLASH_PING -> FLASH_PONG` at line 184 (1 test, 1 failure), the exact gate message.
+
+**Fix (test only, no assertion or timeout changed):** the collector starts with `CoroutineStart.UNDISPATCHED`, so it runs on
+the calling thread up to its first suspension, which is inside `collect` after the subscription is registered: the ping
+cannot be sent before someone listens. The two `E2eGroupAndLimitsContractTest` cases that subscribe to `incomingFrames`
+after connecting (they relied on a `delay(100)`) got the same start. The harness's own collectors were already safe: they
+start in `begin()`, before enrolment. Verified: both classes 13/13. The ordering is now guaranteed by construction, so the
+delay mutation cannot be re-applied to the fixed form (a `delay` before `collect` would itself be the bug).
+
 ### Related files / status
-`E2eRelayContractTest.kt`, `logs/wave4-k-gate1-2026-11-01.log`, `logs/wave4-k-gate1-rerun-2026-11-02.log`.
-**OPEN — isolated rerun PASS and full-gate rerun PASS; root cause unknown, intermittent, timeout unchanged.**
+`E2eRelayContractTest.kt`, `E2eGroupAndLimitsContractTest.kt`, `KtorRelayTransport.kt` (unchanged),
+`logs/wave4-k-gate1-2026-11-01.log`, `logs/wave4-k-gate1-rerun-2026-11-02.log`.
+**RESOLVED 2026-12-09 — test-side subscription race, reproduced and fixed on `feature/master-server`. A repeat of this
+message would mean a different cause: reopen with client and server frame timestamps.**
 
 ## ERROR-959 — A cut-off relay session's `ERR_EXPIRED` frame was never seen by the client
 
@@ -16659,6 +16679,14 @@ difference from `c5d825f9` is one line in `DesktopEngine.kt`'s coroutine scope. 
 trees, so that run carried the same relay code that had just failed twice and passed. Combined with the isolated pass and
 the two green full gates on pre-E, the evidence now says this case fails on **machine and load**, not on tree content.
 A third run on the unmodified `c5d825f9` tree is in flight to make the pattern explicit rather than inferred.
+
+### Recheck 2026-12-09 (M5-3/M5-4 gate, branch `feature/master-server`)
+Gate half A on the join-request routes failed `:server:test` with one case of this class,
+`RelayDeliveryContractTest.shutdownKicksEverySessionKeepsUnacknowledgedMessagesAndRefusesNewOnes`
+("the message bob never acknowledged was moved to the mailbox expected:<1> but was:<0>"). The change touches no relay
+code (join-request routes, the API gate's public-path rule, three rate limiters, console routes). Following the
+procedure above: the class alone PASSED, then half B (202/0) and the `:server` part of half A (120/0) PASSED on the
+same tree. Still OPEN; the hardening pass is still owed.
 
 ## ERROR-960 — Desktop PTT frames reached the playout zero times under gate load
 
@@ -19355,3 +19383,320 @@ The owner reported: "on mobile there is no way to save an unknown file which is 
 
 ### Status
 OPEN (fixed in code, awaiting `FILESAVE-01`)
+
+## ERROR-1138 — `E2eDeviceNameContractTest` failed under load: connect() returned before the hub registered the session
+
+### Date
+2026-12-08
+
+### Area
+Hub server tests / relay handshake timing
+
+### Symptoms
+In a full `:server:test` run made while the PC was low on memory (the run was later stopped by Claude Code), the log showed
+`E2eDeviceNameContractTest > oldClientsEnrollRenewWithoutFriendlyNameAndRelayHelloStaysPresenceOnly FAILED` with
+`AssertionError: Expected value to be true` at line 251, `assertTrue(connectionPool.isConnected("legacy-dev"))`, straight
+after `transport1.connect(...)` had returned true.
+
+### Root cause
+A race in the test, not in the product. `RelayFrameRouter.handleSession` queues `FLASH_HUB_WELCOME` **before** it calls
+`register(relaySession)`, on purpose: no other frame may be sent before WELCOME. The client's `connect()` returns once WELCOME
+arrives, which can be a moment before the hub's `register` runs. The same test had a second, related race at the second
+connect: until the hub sees the first socket close, the pool can still hold the first session with the old name.
+
+### Failed attempts
+None.
+
+### Working fix
+The test waits for the pool to hold the expected session, `eventually { pool.get("legacy-dev")?.friendlyName == "<expected>" }`,
+before asserting, at both connects. The product's WELCOME-then-register order is unchanged.
+
+### Verification
+The next full `:server:test` (2026-12-08, M2 gate) passed: 820 tests, 0 failures. The failure was seen only once, under memory
+pressure, so the fix is reasoned from the code order above, not reproduced.
+
+### Related files
+- `server/src/test/kotlin/com/transfer/flash/server/e2e/E2eDeviceNameContractTest.kt`
+- `server/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt` (WELCOME, then register)
+
+### Status
+RESOLVED (test-side). Reopen if it fails again.
+
+## ERROR-1139 — A tenant's database role could connect to the master's database (`flash_master`)
+
+### Date
+2026-12-09
+
+### Area
+Master service (M3) / PostgreSQL isolation (MASTER-MULTITENANT-PLAN §7.2, MTEN-09)
+
+### Symptoms
+On the first test-server deployment (M3-7), `psql -U flash_org_1 -d flash_master` connected. The role could list the
+master's 8 table names. Reading rows was refused (`permission denied for table master_orgs` and `master_org_secrets`), so
+no secret was readable. `flash_org_1 -> flash_org_2` was refused as intended, and so was every other organisation's database.
+
+### Environment
+`myserver`, `postgres:18-alpine`, compose project `flash-master`, build `89f1f1ac`. The local socket uses `trust` inside the
+container, so the check tests the database privilege alone.
+
+### Root cause
+PostgreSQL grants `CONNECT` and `TEMPORARY` on every new database to `PUBLIC`. The master revokes them on each organisation's
+database (`TenantDatabases.ensure`), but nothing revoked them on its own database: `init-master-db.sh` created `flash_master`
+with the default ACL, and the maintenance database `postgres` kept it too. The embedded test server could not show it,
+because there the master's "database" is a schema on the shared test database.
+
+### Failed attempts
+None. A master schema migration was rejected before it was tried: in tests the master's database is the shared test
+server's database, so revoking PUBLIC there would lock out the test role.
+
+### Working fix
+- `tools/master-test-server/init-master-db.sh` revokes `CONNECT, TEMPORARY` from PUBLIC on `flash_master` and `postgres`.
+- `TenantDatabases.openToEveryRole(conn)` names a database that every role may connect to. `serve-master` logs a WARN with
+  the exact `REVOKE` when its own database is open, so another deployment cannot miss it.
+- The live test database got the same two statements by hand, because the init script runs only on an empty `pgdata`.
+
+### Verification
+- `TenantDatabasesTest.aDatabaseLeftOpenToEveryRoleIsNamedAndATenantsIsNot` passes; the master module passes 107/0. The
+  mutation "always null" is caught (`expected:<postgres> but was:<null>`).
+- On the server after the revoke:
+  - `flash_org_1` is refused on `flash_master`, `postgres` and `flash_org_2`;
+  - `flash_org_2` is refused on `flash_org_1`;
+  - each role still connects to its own database;
+  - both organisations still answer 200 through the tunnel.
+
+### Related files
+- `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt`, `MasterServer.kt`
+- `tools/master-test-server/init-master-db.sh`, `docs/deploy/MASTER-SERVER-DEPLOYMENT.md`
+
+### Status
+RESOLVED on the test server. A production deployment (M9) must apply the same `REVOKE`s; the start-up WARN names them.
+
+## ERROR-1140 — The console's group-policy switch was never shown and its Save threw
+
+### Date
+2026-12-09
+
+### Area
+Hub admin console / Settings / group policy (`f68e29bc`, 2026-11-16)
+
+### Symptoms
+Found by reading while adding the M4 listing card next to it, not reported by a user. On Settings → Group policy:
+- the "Allow personal/local groups to link to this hub" switch is missing;
+- Save group policy fails with a generic error toast.
+
+### Environment
+Every hub console since `f68e29bc`, any browser.
+
+### Error
+```text
+TypeError: Cannot read properties of undefined (reading 'checked')   (views/settings.js, groupPolicyForm submit)
+```
+
+### Root cause
+`switchInput` in `ui/widgets.js` returns the `<label>` element itself. `groupPolicyForm` treated the result as an object
+with `.el` and `.input`:
+- `personal.el` is undefined, and `h()` drops an undefined child, so the switch was never in the form;
+- `personal.input.checked` threw on every submit, so the encryption-mode select could not be saved from the console either.
+
+The other callers (`audit.js`, `organization.js`) already read the input with `querySelector('input')`.
+
+### Failed attempts
+None.
+
+### Working fix
+`groupPolicyForm` mounts the label and reads `personal.querySelector('input')`. The new listing card does the same.
+
+`admin-ui-tests/listing.test.mjs` "a switch is the label element itself" scans every view and fails if any reads `.el` or
+`.input` from a `switchInput` result. Mutation: putting `personal.el` back fails that test.
+
+### Verification
+Node admin-UI tests: 110/110. No browser check yet; it is covered by the M4 console check `MDIR-05`.
+
+### Related files
+- `server/admin/src/main/resources/admin-ui/js/views/settings.js`
+- `server/admin/src/main/resources/admin-ui/js/ui/widgets.js`
+- `server/admin/admin-ui-tests/listing.test.mjs`
+
+### Status
+RESOLVED in code (host-tested). The browser check is owed under MDIR-05.
+
+## ERROR-1141 — Four console defects that unit tests passed and a browser render showed
+
+### Date
+2026-12-09
+
+### Area
+Hub admin console (SIMPLE profile, M6-5, not yet committed) and master console (organisation page since M3)
+
+### Symptoms
+Found by rendering the consoles in headless Chrome against a stub API before committing M6-5:
+1. Settings → Organisation logo showed an error whether or not a logo was set.
+2. The logo preview could never appear, even right after an upload, which then reported a failure.
+3. The SIMPLE sidebar and menu had no People item.
+4. On the master's organisation page the Unlock (and now every action) button stood outside the table's columns and was taller
+   than its row; the header band stopped before the last column.
+
+### Environment
+Chrome 158 headless (DevTools protocol, exact viewports 1440, 768 and 390 px); Node 24 for the unit tests.
+
+### Error
+```text
+Attribute not on the allow-list: src          (dom.js h(), from logoPanel's preview <img>)
+SyntaxError: Unexpected token ... is not valid JSON   (api.js, GET /org/logo answered image/png)
+```
+
+### Root cause
+1. `GET /admin/api/v1/org/logo` serves the stored PNG (or 404 when there is none), but `logoPanel` read it as JSON `{sha256}`.
+2. `dom.js` refuses every attribute outside its allow-list, and `src` is not on it, so `h('img', { src })` threw.
+3. `profile.js` listed `people` in the SIMPLE group while the item's id is `devices` (People is its label). The shell keeps only
+   ids it may open, so the item was dropped. The layout test looked labels up by id, and `nav.people` exists, so it passed.
+4. The master views put `class: 'row-actions'` (`display: inline-flex`) on the `<td>` itself, which takes the cell out of table
+   layout. The thead's empty last cell is a `<td>` and only `th` carried the header band.
+
+### Failed attempts
+Headless `--window-size=390,...` gives a 504 px viewport (Chrome's minimum window width), so the first "390" shots were crops that
+looked like overflow. The DevTools protocol's `Emulation.setDeviceMetricsOverride` gives the exact width.
+
+### Working fix
+1. `api.get(path, { blob: true })` returns the body as a Blob; `logoPanel.loadStored()` previews it and treats 404 as no logo. After an
+   upload the card shows the PNG the hub stored (it redraws every upload), not the chosen file.
+2. `dom.js` accepts `src` on an `<img>` only, with a `blob:` URL only; any other `src` still fails as before.
+3. The group lists `devices`. A new test checks that every id a layout places (groups, bottom bar, home, badge) is a navigation item.
+4. The buttons sit in a `<div class="row-actions">` inside the cell; `master.css` gives the thead's empty cell the header band.
+
+### Verification
+- Admin UI Node 141/141 and master UI Node 23/23.
+- Mutations caught: 404 treated as an error; `src` allowed on any tag; no blob read; `people` put back; Remove authenticator
+  offered always; Retry now offered on failed rows.
+- Re-rendered at all three widths: no script errors, no horizontal overflow (`scrollWidth == innerWidth`). Screenshots are in
+  `docs/testing/measurements/2026-12-09-cons/`.
+
+### Related files
+- `server/admin/src/main/resources/admin-ui/js/{api.js,dom.js,profile.js,views/simpleaccount.js}`
+- `server/master/src/main/resources/master-ui/js/views/{org.js,mail.js}`, `server/master/src/main/resources/master-ui/css/master.css`
+- `tools/console-shots/` (the stub API and the capture script)
+
+### Status
+RESOLVED in code (host-rendered against a stub API). A real hub and master check is owed under CONS-13.
+
+## ERROR-1142 — Behind the master, `/o/<slug>/console/` redirected to itself and request bodies lost their length
+
+### Date
+2026-12-10
+
+### Area
+Master front door (`MasterFrontDoor.forward`, `TenantProxy.forward`), since M3; seen at the M6 test-server deployment
+
+### Symptoms
+`smoke.py` against the test master on `myserver` (build `9bcd84dd`), through the Cloudflare tunnel:
+1. `GET /o/beta-test/console/` answered `302 Location: /o/beta-test/console/`, a redirect to itself, so no browser could
+   open an organisation's console.
+2. `PUT /o/beta-test/console/api/v1/org/logo` with a declared `Content-Length` answered `411 "Send the logo as a multipart
+   form with one file part named logo."`.
+
+### Environment
+Test master on `myserver` (Docker, `eclipse-temurin:21.0.5_11-jre-alpine`), Cloudflare quick tunnel, Python `urllib` and
+`curl` as clients.
+
+### Error
+```text
+HTTP/2 302
+location: /o/beta-test/console/
+{"code":"ERR_BAD_REQUEST","message":"Send the logo as a multipart form with one file part named logo.",...}   (HTTP 411)
+```
+
+### Root cause
+1. The front door forwards the canonical path (REV-02), and `CanonicalPath.of` drops empty segments, including a trailing
+   slash. `/console/` became `/admin`. The hub's console answers `/admin` with a redirect to `<base>/` and only `/admin/`
+   with the page, so the browser was sent back to the same address.
+2. `TenantProxy` streamed every body with `BodyPublishers.ofInputStream`, which has no length. The JDK client then sends it
+   chunked, and `content-length` was on the not-forwarded list. The logo route refuses a body without a declared length
+   (M6-4 deviation 2, by design), so every upload behind the master failed. Any other hub route that reads the declared
+   length is affected the same way.
+
+The host tests missed both: FrontDoorTest asked for console API paths and `/console` without a slash, and its fake hub reads
+any body to the end.
+
+### Failed attempts
+None. The first suspicion for (2) was the Cloudflare tunnel; reading `TenantProxy` showed the length is dropped on loopback.
+
+### Working fix
+1. The front door keeps a trailing slash when the raw path had one (`slash`), for console and public paths alike. Every
+   check still reads the canonical path.
+2. A body with a declared length is forwarded with `BodyPublishers.fromPublisher(stream, length)`, so it keeps its length
+   and is still streamed. A declared 0 forwards no body. A body of unknown length is streamed chunked as before.
+
+### Verification
+- New FrontDoorTest assertions: `/o/acme/console/` reaches the hub as `/admin/`, and `/o/acme/console//?x=1` as `/admin/?x=1`.
+  A new test checks that a `PUT` of 1,234 bytes arrives with `Content-Length: 1234`, not chunked, and that a trailing slash
+  on a public path is kept. Both failed before the fix.
+- Mutation: forwarding without the length again fails the new test (`expected:<[1234]> but was:<null>`).
+- `:server:master:test` 145/0; `:server` e2e 87/0.
+- Redeployed to `myserver`: `/o/beta-test/console/` answers 200, and `smoke.py` gave 0 failures, including the logo upload,
+  the stored 256 px PNG and its removal. The signed-out console pages and `/console` render in headless Chrome through the
+  tunnel with no script error (`docs/testing/measurements/2026-12-09-cons/live-*`).
+
+### Related files
+- `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterFrontDoor.kt`
+- `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantProxy.kt`
+- `server/master/src/test/kotlin/com/transfer/flash/server/master/FrontDoorTest.kt`
+- `tools/master-test-server/smoke.py`
+
+### Status
+RESOLVED (host-tested, and verified on the test server through the tunnel).
+
+## ERROR-1143 — M7 host wiring read the join request outside Compose state and widened the desktop shell's recomposition
+
+### Date
+2026-12-10
+
+### Area
+M7 app wiring (`MainActivity.FlashShell`, `DesktopShell`), found by the M7 gate before any commit
+
+### Symptoms
+1. `:app:lintDebug` failed with one error: `MainActivity.kt: StateFlow.value should not be called within composition
+   [StateFlowValueCalledInComposition]` on `hasPendingRequest = orgOnboarding?.flow?.pending?.value != null`.
+2. `:desktop:jvmTest` failed `DesktopRetainedTabsTest` "DesktopShell de-scopes root collectors…": "Root DesktopShell should
+   stay narrowly scoped (<= 8 collectors including conditional dialogs), found 11".
+
+### Environment
+Host only: Windows 11, JDK 21, Gradle through `tools/flash-gradle.cmd`, branch `feature/master-server` (uncommitted M7).
+
+### Error
+```text
+Lint found 1 error, 195 warnings, 1 hint. First failure:
+MainActivity.kt:4336: Error: StateFlow.value should not be called within composition [StateFlowValueCalledInComposition]
+java.lang.AssertionError: Root DesktopShell should stay narrowly scoped (<= 8 collectors including conditional dialogs), found 11
+```
+
+### Root cause
+1. Android: the chooser's "a request already waits" input read `StateFlow.value` directly, so a request created or cleared
+   while the shell was composed would not hide or show the first-run chooser until something else recomposed.
+2. Desktop: the first version collected three flows (chooser answered, pending request, device name) and the minute clock
+   of `rememberFlashOrgSettings` in the root `DesktopShell`, so every tick and every change recomposed the whole shell,
+   the very thing the guard from the P1 navigation work exists to prevent.
+
+### Failed attempts
+None.
+
+### Working fix
+1. Android collects the pending request with `collectAsStateWithLifecycle()`.
+2. Desktop: the root keeps only the controller. `DesktopOrgOnboardingHost` holds the layer's three collectors;
+   `DesktopChatListPane` and `DesktopSettingsDestination` each derive their own card with `rememberFlashOrgSettings` and
+   report it with `DesktopOrgCardVisibility(screen, visible)`; `DesktopEngine.setOrgJoinScreenVisible(screen, visible)`
+   keeps a set per tab so one retained tab cannot cancel another's 20 s poll.
+3. Shared: `rememberFlashOrgSettings` ticks once a minute and only while a request waits, so an idle shell never
+   recomposes for the clock (this also bounds Android's `FlashShell`, which calls it at its root).
+
+### Verification
+`:app:lintDebug` 0 errors (195 warnings, 1 hint); `:desktop:jvmTest` 390 tests, 0 failures, 3 pre-existing skips;
+`:app:assembleDebug` and `:ui:chat:jvmTest` org tests green after the fix.
+
+### Related files
+- `app/src/main/java/com/transfer/flash/MainActivity.kt`
+- `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt`, `DesktopEngine.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/orgs/FlashOrgOnboardingController.kt`
+
+### Status
+RESOLVED (host); device behaviour is part of OJR-09..16.
+

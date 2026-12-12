@@ -218,6 +218,42 @@ class HubFileTransfersTest {
         assertEquals(HubFileError.NotThisHub, (sender().upload(moved) as HubUploadOutcome.Failed).error)
     }
 
+    // ----- M2 §6.2: two organisations on one master differ only by path ----------------------------------------
+
+    @Test
+    fun anUploadStartedForOneOrganisationIsNotResumedAgainstAnotherOnTheSameMaster() = runTest {
+        val acme = "https://m.example/o/acme"
+        val beta = "https://m.example/o/beta"
+        val acmeApi = FakeHubFilesApi(server, "dev-a", acme)
+        val betaApi = FakeHubFilesApi(server, "dev-a", beta)
+        val id = HubFileSealing.newFileId()
+        acmeApi.offline = true
+        assertIs<HubUploadOutcome.Interrupted>(engine(acmeApi, senderDisk).upload(request(id).copy(hubUrl = acme)))
+
+        // The device is now enrolled with org beta (same host): the half-upload for acme must not continue there.
+        val moved = engine(betaApi, senderDisk).upload(request(id).copy(hubUrl = beta))
+        assertEquals(HubFileError.NotThisHub, assertIs<HubUploadOutcome.Failed>(moved).error)
+        assertTrue(betaApi.calls.isEmpty(), "refused before any call to org beta")
+    }
+
+    @Test
+    fun aHalfDownloadFromOneOrganisationIsNotReusedForAnotherOnTheSameMaster() = runTest {
+        val acme = "https://m.example/o/acme"
+        val beta = "https://m.example/o/beta"
+        val ticket = uploaded()
+        val acmeApi = FakeHubFilesApi(server, "dev-b", acme)
+        acmeApi.beforeCall = { route -> if (route == FakeHubFilesApi.ROUTE_READ && (acmeApi.calls[route] ?: 0) > 7) acmeApi.offline = true }
+        val cut = assertIs<HubDownloadOutcome.Interrupted>(engine(acmeApi, recipientDisk).download(HubDownloadRequest(acme, ticket)))
+        assertEquals(7, cut.progress.chunksDone)
+
+        // The chunks fetched from acme must not be taken as org beta's: the download starts over from chunk 0.
+        val betaApi = FakeHubFilesApi(server, "dev-b", beta)
+        val done = engine(betaApi, recipientDisk).download(HubDownloadRequest(beta, ticket, senderDeviceId = "dev-a", plainSha256 = sha(plain)))
+        assertIs<HubDownloadOutcome.Done>(done)
+        assertEquals(21, betaApi.calls[FakeHubFilesApi.ROUTE_READ], "every chunk fetched again from org beta")
+        assertContentEquals(plain, recipientDisk.finished.getValue(ticket.fileId))
+    }
+
     @Test
     fun twoCallersOfTheSameUploadDoNotRace() = runTest {
         val shared = sender()

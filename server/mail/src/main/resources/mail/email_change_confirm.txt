@@ -1,0 +1,3 @@
+Subject: Confirm your new {org} console email
+
+Open this link within 24 hours to make {new_email} your sign-in email: {link}

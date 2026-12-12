@@ -41,9 +41,54 @@ class HubUrlPolicyTest {
     }
 
     @Test
-    fun sameHubComparesHostAndEffectivePortOnly() {
+    fun sameHubComparesHostAndEffectivePort() {
         assertTrue(HubUrlPolicy.sameHub("https://hub.example.test", "wss://hub.example.test:443/flash-relay"))
         assertFalse(HubUrlPolicy.sameHub("https://hub.example.test", "https://evil.example.test"))
         assertFalse(HubUrlPolicy.sameHub("https://hub.example.test:8443", "https://hub.example.test"))
+    }
+
+    // --- M2 §6.2: a hub under a base path (`https://master/o/<slug>`); the path is part of the hub's identity ---
+
+    @Test
+    fun parseKeepsTheHubPathWithoutATrailingSlashOrRelaySegment() {
+        assertEquals("", HubUrlPolicy.parse("https://m.example")?.path)
+        assertEquals("", HubUrlPolicy.parse("https://m.example/")?.path)
+        assertEquals("", HubUrlPolicy.parse("wss://m.example/flash-relay")?.path)
+        assertEquals("/o/acme", HubUrlPolicy.parse("https://m.example/o/acme")?.path)
+        assertEquals("/o/acme", HubUrlPolicy.parse("https://m.example/o/acme/")?.path)
+        assertEquals("/o/acme", HubUrlPolicy.parse("wss://m.example/o/acme/flash-relay")?.path)
+        assertEquals("/o/acme", HubUrlPolicy.parse("https://m.example/o/acme?x=1#frag")?.path)
+        assertEquals("/O/Acme", HubUrlPolicy.parse("https://M.EXAMPLE/O/Acme")?.path, "the path keeps its case")
+        assertEquals("/o/flash-relayco", HubUrlPolicy.parse("https://m.example/o/flash-relayco")?.path)
+        assertEquals("/o/flash-relay-x", HubUrlPolicy.parse("https://m.example/o/flash-relay-x/flash-relay")?.path)
+    }
+
+    @Test
+    fun sameHubComparesThePathToo() {
+        val acme = "https://m.example/o/acme"
+        assertTrue(HubUrlPolicy.sameHub(acme, "https://m.example/o/acme/"), "a trailing slash is the same hub")
+        assertTrue(HubUrlPolicy.sameHub(acme, "https://m.example/o/acme/flash-relay"), "the relay URL is the same hub")
+        assertTrue(HubUrlPolicy.sameHub(acme, "wss://m.example:443/o/acme/flash-relay"), "scheme spelling and default port")
+        assertFalse(HubUrlPolicy.sameHub(acme, "https://m.example/o/beta"), "another organisation on the same master")
+        assertFalse(HubUrlPolicy.sameHub("https://m.example", acme), "the master root is not a tenant")
+        assertFalse(HubUrlPolicy.sameHub(acme, "https://m.example"), "a tenant is not the master root")
+        assertFalse(HubUrlPolicy.sameHub(acme, "https://m.example/o/ACME"), "paths are case-sensitive")
+        assertFalse(HubUrlPolicy.sameHub(acme, "https://m.example/o/acme/x"), "a deeper path is another hub")
+        assertFalse(HubUrlPolicy.sameHub(acme, "https://m.example/o"), "a parent path is another hub")
+        assertTrue(HubUrlPolicy.sameHub("https://m.example", "https://m.example/"), "root hubs keep working")
+    }
+
+    @Test
+    fun baseUrlKeepsTheHubPathAndStripsOnlyATrailingRelaySegment() {
+        assertEquals("https://m.example/o/acme", HubUrlPolicy.baseUrl("https://m.example/o/acme"))
+        assertEquals("https://m.example/o/acme", HubUrlPolicy.baseUrl("https://m.example/o/acme/"))
+        assertEquals("https://m.example/o/acme", HubUrlPolicy.baseUrl("wss://m.example/o/acme/flash-relay"))
+        assertEquals("https://m.example/o/acme", HubUrlPolicy.baseUrl("wss://m.example/o/acme/flash-relay/"))
+        // A slug that merely starts with or contains "flash-relay" is not the relay segment (M0 Finding A5).
+        assertEquals("https://m/o/flash-relay-x", HubUrlPolicy.baseUrl("https://m/o/flash-relay-x/flash-relay"))
+        assertEquals("https://m/o/flash-relayco", HubUrlPolicy.baseUrl("https://m/o/flash-relayco"))
+        assertEquals("https://m/o/flash-relay-x", HubUrlPolicy.baseUrl("https://m/o/flash-relay-x"))
+        // A host that happens to be called flash-relay is a host, not a path.
+        assertEquals("https://flash-relay", HubUrlPolicy.baseUrl("https://flash-relay"))
     }
 }
