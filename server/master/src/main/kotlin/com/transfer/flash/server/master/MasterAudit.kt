@@ -66,11 +66,35 @@ class MasterAudit(private val db: ServerDatabase, private val clock: () -> Long 
 
     fun count(): Long = db.withConnection { it.scalarLong("SELECT COUNT(*) FROM master_audit") }
 
+    private data class VerifiedTip(val lastId: Long, val lastHash: String, val entries: Long)
+
+    @Volatile
+    private var tip: VerifiedTip = VerifiedTip(0L, AuditChain.GENESIS_HASH, 0L)
+
     /** Re-hashes every entry in order. Reads in pages, so a long log never sits in memory at once. */
-    fun verify(): MasterAuditVerification = db.withConnection { conn ->
-        var prev = AuditChain.GENESIS_HASH
-        var lastId = 0L
-        var seen = 0L
+    fun verify(): MasterAuditVerification = verifyFrom(0L, AuditChain.GENESIS_HASH, 0L)
+
+    /**
+     * Verifies only entries appended since the last verified tip (O(new rows) per audit page view). Falls back to a full
+     * verification if rows disappeared or a link breaks.
+     */
+    @Synchronized
+    fun verifyCached(): MasterAuditVerification {
+        val current = tip
+        val total = count()
+        if (total < current.entries) {
+            tip = VerifiedTip(0L, AuditChain.GENESIS_HASH, 0L)
+            return verify()
+        }
+        val res = verifyFrom(current.lastId, current.lastHash, current.entries)
+        if (!res.ok) tip = VerifiedTip(0L, AuditChain.GENESIS_HASH, 0L)
+        return res
+    }
+
+    private fun verifyFrom(startId: Long, startPrev: String, startSeen: Long): MasterAuditVerification = db.withConnection { conn ->
+        var prev = startPrev
+        var lastId = startId
+        var seen = startSeen
         while (true) {
             val batch = conn.query("SELECT * FROM master_audit WHERE id > ? ORDER BY id LIMIT 1000", lastId, map = ::row)
             if (batch.isEmpty()) break
@@ -82,6 +106,7 @@ class MasterAudit(private val db: ServerDatabase, private val clock: () -> Long 
                 seen++
             }
         }
+        tip = VerifiedTip(lastId, prev, seen)
         MasterAuditVerification(true, seen, null)
     }
 

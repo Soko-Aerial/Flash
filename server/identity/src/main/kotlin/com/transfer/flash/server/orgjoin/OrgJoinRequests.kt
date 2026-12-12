@@ -58,6 +58,7 @@ sealed interface OrgJoinCreateOutcome {
     data class Invalid(val field: String) : OrgJoinCreateOutcome
     data object AlreadyMember : OrgJoinCreateOutcome
     data object AlreadyWaiting : OrgJoinCreateOutcome
+    data object Revoked : OrgJoinCreateOutcome
     data object TooManyWaiting : OrgJoinCreateOutcome
 }
 
@@ -67,6 +68,9 @@ sealed interface OrgJoinDecision {
 
     /** The request is no longer waiting: decided, cancelled or expired. */
     data object NotPending : OrgJoinDecision
+
+    /** The chosen department was deleted before the accept transaction ran. */
+    data object DepartmentNotFound : OrgJoinDecision
 }
 
 data class OrgJoinSweep(val pendingExpired: Int, val acceptedExpired: Int, val purged: Int)
@@ -114,8 +118,19 @@ class OrgJoinRequests(
         val spkiSha256 = FlashCrypto.sha256FingerprintHex(body.subjectPublicKey)
         val pollToken = newSecret()
         return db.immediate { conn ->
-            val member = conn.scalarLong("SELECT COUNT(*) FROM hub_devices WHERE device_id = ? AND status = 'ACTIVE'", body.deviceId)
-            if (member > 0) return@immediate OrgJoinCreateOutcome.AlreadyMember
+            // Refuse a revoked key (same or different device id) only after proof verification, so no outsider learns anything.
+            val keyRevoked = conn.scalarLong(
+                "SELECT COUNT(*) FROM hub_devices WHERE subject_public_key = ? AND status = 'REVOKED'",
+                body.subjectPublicKey,
+            ) > 0
+            if (keyRevoked) return@immediate OrgJoinCreateOutcome.Revoked
+            // Only disclose AlreadyMember when the proof key matches the active member's stored key, so another key
+            // cannot probe which organisations a colleague's deviceId belongs to.
+            val activeKey = conn.queryOne(
+                "SELECT subject_public_key FROM hub_devices WHERE device_id = ? AND status = 'ACTIVE'",
+                body.deviceId,
+            ) { it.getString(1) }
+            if (activeKey != null && activeKey == body.subjectPublicKey) return@immediate OrgJoinCreateOutcome.AlreadyMember
             // A captured request replayed inside the clock window is refused: each create must be newer than the last.
             val newest = conn.queryOne(
                 "SELECT MAX(proof_created_at_ms) AS newest FROM org_join_requests WHERE device_id = ?", body.deviceId,
@@ -240,12 +255,22 @@ class OrgJoinRequests(
      * The caller has checked that [departmentId] exists. Throws what [EnrollmentService.validateInviteScope] throws when the
      * hub cannot issue that role.
      */
-    fun accept(requestId: String, departmentId: String?, admin: String, nowMs: Long, role: String = DeviceCert.ROLE_MEMBER): OrgJoinDecision {
+    fun accept(
+        requestId: String,
+        departmentId: String?,
+        admin: String,
+        nowMs: Long,
+        role: String = DeviceCert.ROLE_MEMBER,
+        departmentExists: (Connection, String) -> Boolean = { _, _ -> true },
+    ): OrgJoinDecision {
         require(role in ACCEPT_ROLES) { "a join request is accepted as a member or a department head" }
         require(role != DeviceCert.ROLE_DEPT_ADMIN || departmentId != null) { "a department head needs a department" }
         val expiresAtMs = nowMs + ACCEPTED_TTL_MS
         enrollment.validateInviteScope(serverUrl, InviteScope(department = departmentId, role = role, expiry = expiresAtMs), nowMs)
         return db.immediate { conn ->
+            if (departmentId != null && !departmentExists(conn, departmentId)) {
+                return@immediate OrgJoinDecision.DepartmentNotFound
+            }
             val row = conn.queryOne(
                 "SELECT spki_sha256 FROM org_join_requests WHERE request_id = ? AND status = 'pending' AND expires_at_ms > ?",
                 requestId, nowMs,
@@ -274,6 +299,15 @@ class OrgJoinRequests(
             nowMs, admin, reason, requestId, nowMs,
         )
         if (changed == 0) notWaiting(conn, requestId) else OrgJoinDecision.Done(view(conn, requestId, nowMs)!!)
+    }
+
+    /** Rejects every waiting request that has not expired, returning how many were rejected. */
+    fun rejectAllPending(reason: String, admin: String, nowMs: Long): Int = db.immediate { conn ->
+        conn.update(
+            "UPDATE org_join_requests SET status = 'rejected', decided_at_ms = ?, decided_by = ?, reject_reason = ? " +
+                "WHERE status = 'pending' AND expires_at_ms > ?",
+            nowMs, admin, reason, nowMs,
+        )
     }
 
     // ------------------------------------------------------------------------------------------------ housekeeping

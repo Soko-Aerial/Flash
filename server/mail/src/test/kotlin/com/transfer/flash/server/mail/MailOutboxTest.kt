@@ -16,6 +16,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** §10.6.1 and §15 M6 guard 5: the sealed outbox and its worker, against a transport that answers what each test needs. */
@@ -66,7 +67,8 @@ class MailOutboxTest {
         val sent = row(id)
         assertEquals("sent", sent.status)
         assertEquals(now, sent.sentAt)
-        assertContentEquals(ByteArray(0), kek.openBytes(sent.sealed, "flash-master-mail-v1|" + db.withConnection { c -> c.queryOne("SELECT mail_uuid FROM master_mail_outbox WHERE id = ?", id) { it.getString(1) }!! }))
+        val uuid = db.withConnection { c -> c.queryOne("SELECT mail_uuid FROM master_mail_outbox WHERE id = ?", id) { it.getString(1) }!! }
+        assertContentEquals(ByteArray(0), kek.openBytes(sent.sealed, "flash-master-mail-v1|$uuid|password_reset|bob@example.com"))
         assertEquals(0, worker(transport).sendDue(), "a sent email is never sent again")
     }
 
@@ -174,7 +176,43 @@ class MailOutboxTest {
             assertEquals("failed", row(badTplId).status)
             assertEquals("sent", row(goodId).status)
             assertTrue(server.data!!.contains("To: ok@example.com"))
+            // #7 direct transport check on malformed address: permanent 501 without throwing.
+            val badRendered = MailTemplates.load().render(MailTemplateId.PASSWORD_RESET, mapOf("org" to "Acme", "email" to "x@e.com", "link" to link))
+            val direct = realTransport.send(OutgoingMail("a;b@example.com", badRendered))
+            assertEquals(501, assertIs<SendOutcome.Permanent>(direct).code)
         }
+    }
+
+    @Test
+    fun redirectingAnOutboxRowInSqlFailsSealingAndLastErrorMasksAddressesAndSendLockSerialises() = runTest {
+        // #20: changing to_address in SQL breaks the seal context, so the reset link is never sent to attacker@evil.example.
+        val redirectedId = queueReset("victim@example.com")
+        db.immediate { conn ->
+            conn.prepareStatement("UPDATE master_mail_outbox SET to_address = ? WHERE id = ?").use { st ->
+                st.setString(1, "attacker@evil.example"); st.setLong(2, redirectedId); st.executeUpdate()
+            }
+        }
+        val transport = ScriptedTransport(SendOutcome.Sent)
+        assertEquals(1, worker(transport).sendDue())
+        assertEquals("failed", row(redirectedId).status)
+        assertEquals(0, transport.sent.size, "tampered row must never be delivered")
+
+        // #21: full email addresses in SMTP error details are redacted before storing in last_error.
+        val errId = queueReset("bob@example.com")
+        assertEquals(1, worker(ScriptedTransport(SendOutcome.Permanent(550, "5.1.1 <bob@example.com> user unknown"))).sendDue())
+        val storedErr = row(errId).error!!
+        assertFalse(storedErr.contains("bob@example.com"), "raw address leaked into last_error: $storedErr")
+        assertTrue(storedErr.contains("b***@example.com"), "masked address kept: $storedErr")
+
+        // #22: when another connection holds the advisory send lock, sendDue skips cleanly instead of double-sending.
+        queueReset("carol@example.com")
+        val second = ScriptedTransport(SendOutcome.Sent)
+        outbox.withSendLock {
+            assertEquals(0, worker(second).sendDue())
+        }
+        assertEquals(0, second.sent.size)
+        assertEquals(1, worker(second).sendDue())
+        assertEquals(1, second.sent.size)
     }
 
     @Test

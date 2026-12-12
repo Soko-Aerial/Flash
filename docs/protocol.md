@@ -1962,6 +1962,7 @@ hub that cannot enrol yet, answers `404`. No step-up: the minted invite is one-u
 | `GET /admin/api/v1/org-join-requests?status=pending&cursor=&limit=` | none | `OrgJoinRequestPageDto { items, nextCursor }` |
 | `POST /admin/api/v1/org-join-requests/{id}/accept` | `{"departmentId": "...", "role": "member"\|"dept_admin"}` or `{}`; `role` defaults to `member`, any other value is `400`, `dept_admin` needs a department (`400` "Choose a department for a department head.") and the delegation scope `enrol:dept_admin` (ADR-402) | `OrgJoinRequestDto` |
 | `POST /admin/api/v1/org-join-requests/{id}/reject` | `{"reason": "..."}` or `{}` | `OrgJoinRequestDto` |
+| `POST /admin/api/v1/org-join-requests/reject-all` | `{"reason": "..."}` or `{}` | `OrgJoinBulkRejectDto { rejected }` |
 
 - `OrgJoinRequestDto` has `id`, `deviceId`, `displayName`, `note`, `status`, `createdAtMs`, `expiresAtMs`, `decidedAtMs`,
   `decidedBy`, `departmentId` and `rejectReason`. The console shows the first 8 characters of `deviceId` in the list.

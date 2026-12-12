@@ -90,8 +90,10 @@ class MasterAuth(
             }
         }
         if (row == null) {
+            val locked = checkUnknownLockout(name, now)
+            if (locked != null) return locked
             PasswordHash.verify(password, dummyHash)
-            return MasterLogin.Failed
+            return recordUnknownFailure(name, now)
         }
         val (hash, sealedSecret, lockedUntil) = row
         if (lockedUntil > now) return MasterLogin.Locked((lockedUntil - now + 999) / 1000)
@@ -112,6 +114,38 @@ class MasterAuth(
             if (consumed) return openSession(name, now)
         }
         return recordFailure(name, now)
+    }
+
+    private class UnknownState(var failures: Int = 0, var lockedUntilMs: Long = 0L, var touchedMs: Long = 0L)
+
+    private val unknownAttempts = java.util.concurrent.ConcurrentHashMap<String, UnknownState>()
+
+    private fun checkUnknownLockout(name: String, now: Long): MasterLogin.Locked? {
+        val state = unknownAttempts[name] ?: return null
+        synchronized(state) {
+            if (state.lockedUntilMs > now) return MasterLogin.Locked((state.lockedUntilMs - now + 999) / 1000)
+        }
+        return null
+    }
+
+    private fun recordUnknownFailure(name: String, now: Long): MasterLogin {
+        if (unknownAttempts.size >= MAX_UNKNOWN_TRACKED) {
+            unknownAttempts.entries.removeIf { now - it.value.touchedMs > LOCKOUT_MS }
+        }
+        val key = if (unknownAttempts.size >= MAX_UNKNOWN_TRACKED && !unknownAttempts.containsKey(name)) "\u0000overflow" else name
+        val state = unknownAttempts.computeIfAbsent(key) { UnknownState() }
+        synchronized(state) {
+            state.touchedMs = now
+            if (state.lockedUntilMs > now) return MasterLogin.Locked((state.lockedUntilMs - now + 999) / 1000)
+            state.failures++
+            return if (state.failures >= MAX_FAILED_ATTEMPTS) {
+                state.failures = 0
+                state.lockedUntilMs = now + LOCKOUT_MS
+                MasterLogin.Locked(LOCKOUT_MS / 1000)
+            } else {
+                MasterLogin.Failed
+            }
+        }
     }
 
     private fun recordFailure(name: String, now: Long): MasterLogin = db.immediate { conn ->
@@ -205,6 +239,7 @@ class MasterAuth(
         const val IDLE_MS: Long = 30 * 60_000L
         const val ABSOLUTE_MS: Long = 12 * 60 * 60_000L
         const val MAX_SESSIONS: Int = 5
+        private const val MAX_UNKNOWN_TRACKED: Int = 10_000
         const val USERNAME_RULE: String = "The username must be 3 to 64 letters, digits or . _ @ -"
         private val USERNAME = Regex("^[A-Za-z0-9._@-]{3,64}$")
 

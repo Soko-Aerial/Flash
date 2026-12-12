@@ -28,20 +28,22 @@ class MailWorker(
 ) {
     private val log = LoggerFactory.getLogger(MailWorker::class.java)
 
-    /** Sends every email due now, each at most once per pass; returns how many it tried. */
-    suspend fun sendDue(): Int {
+    /** Sends every email due now, each at most once per pass; returns how many it tried (0 if another process holds the lock). */
+    suspend fun sendDue(): Int = outbox.withSendLock {
         var tried = 0
         val seen = HashSet<Long>()
         while (true) {
             val batch = withContext(Dispatchers.IO) { outbox.due(BATCH) }.filter { seen.add(it.id) }
-            if (batch.isEmpty()) return tried
+            if (batch.isEmpty()) return@withSendLock tried
             for (mail in batch) {
                 if (tried > 0) pace()
                 withContext(Dispatchers.IO) { send(mail) }
                 tried++
             }
         }
-    }
+        @Suppress("UNREACHABLE_CODE")
+        tried
+    } ?: 0
 
     private fun send(mail: DueMail) {
         val template = mail.template ?: return fail(mail, 0, "unknown mail template")

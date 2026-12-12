@@ -425,6 +425,36 @@ class OrgJoinRequestsTest {
         }
     }
 
+    @Test
+    fun aDifferentKeyDoesNotLearnActiveMembershipAndARevokedKeyCannotRejoinUnderAnyId() {
+        val token = enrollment.createInvite("https://hub.test", InviteScope(expiry = t0 + 60_000), t0).token
+        enrol(token, "dev-member", phone, t0).getOrThrow()
+        val stranger = FlashCrypto.generateEcKeyPair()
+        assertIs<OrgJoinCreateOutcome.Created>(requests.create(body(deviceId = "dev-member", key = stranger, createdAtMs = t0 + 1), "ip", t0 + 2))
+
+        // Revoke dev-member: neither the same id nor a fresh id with that revoked key may ask or enrol.
+        identities.setStatus("dev-member", com.transfer.flash.server.identity.DeviceStatus.REVOKED, t0 + 5)
+        assertEquals(OrgJoinCreateOutcome.Revoked, requests.create(body(deviceId = "dev-member", key = phone, createdAtMs = t0 + 10), "ip", t0 + 10))
+        assertEquals(OrgJoinCreateOutcome.Revoked, requests.create(body(deviceId = "dev-fresh", key = phone, createdAtMs = t0 + 11), "ip", t0 + 11))
+        val newInvite = enrollment.createInvite("https://hub.test", InviteScope(expiry = t0 + 120_000), t0 + 12).token
+        assertTrue(enrol(newInvite, "dev-fresh", phone, t0 + 12).isFailure, "revoked key cannot enrol under a new deviceId")
+    }
+
+    @Test
+    fun acceptChecksDepartmentInsideTheTransactionAndRejectAllClearsWaiting() {
+        val c1 = created(body(deviceId = "dev-a", createdAtMs = t0 + 1), nowMs = t0 + 1)
+        val c2 = created(body(deviceId = "dev-b", createdAtMs = t0 + 2), nowMs = t0 + 2)
+        assertEquals(
+            OrgJoinDecision.DepartmentNotFound,
+            requests.accept(c1.requestId, "dept-deleted", "alice", t0 + 5) { _, _ -> false },
+        )
+        assertEquals(OrgJoinStatus.PENDING, requests.get(c1.requestId, t0 + 5)!!.status)
+        assertEquals(2, requests.rejectAllPending("closed", "alice", t0 + 6))
+        assertEquals(OrgJoinStatus.REJECTED, requests.get(c1.requestId, t0 + 6)!!.status)
+        assertEquals(OrgJoinStatus.REJECTED, requests.get(c2.requestId, t0 + 6)!!.status)
+        assertEquals(0, requests.rejectAllPending("closed", "alice", t0 + 7))
+    }
+
     private fun FlashCrypto.Companion.sha256FingerprintHexOf(pair: KeyPair): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(pair.public.encoded).joinToString("") { "%02X".format(it) }
 }

@@ -299,7 +299,7 @@ class MasterConsoleWeb(
     private suspend fun auditPage(call: ApplicationCall) {
         val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, MAX_AUDIT_PAGE) ?: DEFAULT_AUDIT_PAGE
         val offset = call.request.queryParameters["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-        val chain = audit.verify()
+        val chain = if (call.request.queryParameters["verify"] == "full") audit.verify() else audit.verifyCached()
         call.respondJson(
             MasterAuditPageDto(
                 audit.page(limit, offset).map { MasterAuditEntryDto(it.id, it.atMs, it.actor, it.action, it.target, it.details) },

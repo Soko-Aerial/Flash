@@ -12,11 +12,13 @@ internal class FakeRuntimes : TenantRuntimes {
     val stopped = ArrayList<Long>()
     val runtimes = HashMap<Long, FakeRuntime>()
     var failStart: String? = null
+    var startHook: (suspend (OrgRecord) -> Unit)? = null
     var devices: Long = 0
 
     override fun running(orgId: Long): TenantRuntime? = runtimes[orgId]
 
     override suspend fun start(org: OrgRecord): TenantRuntime {
+        startHook?.invoke(org)
         failStart?.let { throw IllegalStateException(it) }
         return runtimes.getOrPut(org.orgId) { started += org.orgId; FakeRuntime(org.orgId, this) }
     }

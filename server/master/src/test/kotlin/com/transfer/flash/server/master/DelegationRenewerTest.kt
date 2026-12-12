@@ -80,7 +80,7 @@ class DelegationRenewerTest {
 
     @Test
     fun theDebugCommandRefusesAnUnknownSlugAndAnOrganisationWithNoLiveDelegation() {
-        // A deleted organisation frees its slug, so it reads as unknown.
+        // A deleted organisation is hidden from orgBySlug (while its slug stays reserved in master_orgs), so it reads as unknown.
         val deleted = org("acme")
         db.immediate { store.setStatus(it, deleted.orgId, OrgStatus.DELETED, "gone") }
         runtimes.failStart = "no"

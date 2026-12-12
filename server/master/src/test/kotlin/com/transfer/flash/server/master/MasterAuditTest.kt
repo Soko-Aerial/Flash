@@ -79,4 +79,17 @@ class MasterAuditTest {
         assertEquals(1, audit.page(0, 0).size, "a limit below 1 reads one")
         assertEquals(emptyList(), audit.page(10, 10))
     }
+
+    @Test
+    fun verifyCachedAdvancesIncrementallyAndDetectsNewOrDeletedRows() {
+        val a = audit.record("ops", "step", "org:1", "n=1")
+        assertEquals(MasterAuditVerification(true, 1, null), audit.verifyCached())
+        val b = audit.record("ops", "step", "org:1", "n=2")
+        assertEquals(MasterAuditVerification(true, 2, null), audit.verifyCached())
+        // Deleting a row drops count below the cached tip, forcing full re-verification.
+        db.immediate { it.update("DELETE FROM master_audit WHERE id = ?", a.id) }
+        val broken = audit.verifyCached()
+        assertFalse(broken.ok)
+        assertEquals(b.id, broken.firstBrokenId)
+    }
 }

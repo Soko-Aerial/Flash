@@ -33,4 +33,9 @@ object ConsoleEmail {
         val normalized = normalize(email) ?: return "***"
         return normalized.first() + "***" + normalized.substring(normalized.indexOf('@'))
     }
+
+    private val ADDRESS_IN_TEXT = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+
+    /** Replaces every email-shaped token in [text] (e.g. SMTP error details) with its [mask] form. */
+    fun redactAddresses(text: String): String = ADDRESS_IN_TEXT.replace(text) { mask(it.value) }
 }

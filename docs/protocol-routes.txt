@@ -113,6 +113,7 @@ POST /admin/api/v1/join-requests/{id}/approve
 POST /admin/api/v1/join-requests/{id}/reject
 POST /admin/api/v1/login
 POST /admin/api/v1/logout
+POST /admin/api/v1/org-join-requests/reject-all
 POST /admin/api/v1/org-join-requests/{id}/accept
 POST /admin/api/v1/org-join-requests/{id}/reject
 POST /admin/api/v1/password/forgot

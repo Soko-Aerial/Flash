@@ -82,6 +82,15 @@ class MasterAuthTest {
     }
 
     @Test
+    fun unknownUsernamesLockOutIdenticallyToRealAccounts() {
+        repeat(4) { assertEquals(MasterLogin.Failed, auth.login("ghost", "wrong password!", "123456")) }
+        assertEquals(MasterLogin.Locked(15 * 60), auth.login("ghost", "wrong password!", "123456"))
+        assertIs<MasterLogin.Locked>(auth.login("ghost", "wrong password!", "123456"))
+        now += MasterAuth.LOCKOUT_MS
+        assertEquals(MasterLogin.Failed, auth.login("ghost", "wrong password!", "123456"))
+    }
+
+    @Test
     fun aSessionEndsAfter30IdleMinutesOr12HoursAndOnSignOut() {
         admin()
         val a = assertIs<MasterLogin.Ok>(auth.login("ops", password, nextCode()))

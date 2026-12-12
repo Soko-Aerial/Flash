@@ -310,6 +310,10 @@ class IdentityStore(private val db: ServerDatabase) {
                 DeviceStatus.UNENROLLED -> Unit
             }
         }
+        // A revoked key cannot re-enrol by picking a fresh deviceId.
+        if (conn.scalarLong("SELECT COUNT(*) FROM hub_devices WHERE subject_public_key = ? AND status = 'REVOKED'", subjectPublicKey) > 0) {
+            return@immediate EnrollOutcome.Refused(EnrollRefusal.DEVICE_REVOKED)
+        }
         if (!reissue) {
             val active = conn.scalarLong("SELECT COUNT(*) FROM hub_devices WHERE status = 'ACTIVE'")
             if (active >= maxActiveDevices) return@immediate EnrollOutcome.Refused(EnrollRefusal.QUOTA)

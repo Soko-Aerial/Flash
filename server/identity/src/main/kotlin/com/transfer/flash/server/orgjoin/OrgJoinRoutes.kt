@@ -80,6 +80,8 @@ fun Route.orgJoinRoutes(
                 call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, OrgJoinStatus.CONFLICT_ALREADY_MEMBER)
             OrgJoinCreateOutcome.AlreadyWaiting ->
                 call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, OrgJoinStatus.CONFLICT_ALREADY_WAITING)
+            OrgJoinCreateOutcome.Revoked ->
+                call.respondError(HttpStatusCode.Forbidden, HubErrorCodes.ERR_FORBIDDEN, MESSAGE_REVOKED)
             OrgJoinCreateOutcome.TooManyWaiting ->
                 call.respondError(HttpStatusCode.TooManyRequests, HubErrorCodes.ERR_RATE_LIMIT, MESSAGE_TOO_MANY_WAITING)
         }
@@ -101,14 +103,15 @@ fun Route.orgJoinRoutes(
     delete("${HubContract.PATH_ORG_JOIN_REQUESTS}/{id}") {
         if (call.refusedForAuthorization()) return@delete
         if (!call.withinLimit(limits.orgJoinPollIp, addresses)) return@delete
-        val id = call.requestIdWithinPollLimit(limits) ?: return@delete
+        val id = call.requestIdWithinLimit(limits.orgJoinCancel) ?: return@delete
         when (val outcome = requests.cancel(id, call.pollToken(), clock())) {
             is OrgJoinDecision.Done -> {
                 audit.record(outcome.request.deviceId, "orgjoin.cancel", "request=${id.take(8)}")
                 call.respond(HttpStatusCode.NoContent)
             }
             OrgJoinDecision.NotFound -> call.respondError(HttpStatusCode.NotFound, HubErrorCodes.ERR_NOT_FOUND, MESSAGE_NOT_FOUND)
-            OrgJoinDecision.NotPending -> call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, MESSAGE_NOT_WAITING)
+            OrgJoinDecision.NotPending, OrgJoinDecision.DepartmentNotFound ->
+                call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, MESSAGE_NOT_WAITING)
         }
     }
 }
@@ -121,10 +124,13 @@ private suspend fun ApplicationCall.refusedForAuthorization(): Boolean {
 }
 
 /** The path's request id after the per-request poll budget is spent, or null once a 429 has been sent. */
-private suspend fun ApplicationCall.requestIdWithinPollLimit(limits: HubRateLimits): String? {
+private suspend fun ApplicationCall.requestIdWithinPollLimit(limits: HubRateLimits): String? =
+    requestIdWithinLimit(limits.orgJoinPoll)
+
+private suspend fun ApplicationCall.requestIdWithinLimit(limiter: com.transfer.flash.server.http.TokenBucketLimiter): String? {
     val id = parameters["id"].orEmpty().take(MAX_ID_KEY_CHARS)
-    if (limits.orgJoinPoll.tryAcquire(id)) return id
-    tooManyRequests(limits.orgJoinPoll.retryAfterSeconds(id))
+    if (limiter.tryAcquire(id)) return id
+    tooManyRequests(limiter.retryAfterSeconds(id))
     return null
 }
 
@@ -159,4 +165,5 @@ private const val MESSAGE_INVALID_FIELD = "This field is not valid:"
 private const val MESSAGE_NOT_FOUND = "There is no such request."
 private const val MESSAGE_NO_AUTHORIZATION = "Join requests do not take an Authorization header."
 private const val MESSAGE_TOO_MANY_WAITING = "This organisation has too many waiting requests. Try again later."
+private const val MESSAGE_REVOKED = "This device was removed from this organisation."
 private const val MESSAGE_NOT_WAITING = "This request is no longer waiting."
