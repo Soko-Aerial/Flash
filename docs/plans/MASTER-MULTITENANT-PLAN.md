@@ -1322,6 +1322,9 @@ plural is written `one / other`.
 | `simple.home.joined` | joined {time} |
 | `simple.joins.device` | Device {id} |
 | `simple.joins.headNeedsDepartment` | Choose a department for a department head. |
+| `simple.joins.rejectAll` | Reject all waiting |
+| `simple.joins.rejectAllTitle` | Reject all waiting requests? |
+| `simple.joins.rejectedAll` | Rejected {n} request. / Rejected {n} requests. |
 | `simple.role.label` | Joins as |
 | `simple.role.member` | Member |
 | `simple.role.head` | Department head |
@@ -2861,7 +2864,8 @@ mutation-checked (the flag gate and the status gate, each caught by one test; so
 - No JUnit `load` tag: the server's tests are JUnit 4 (kotlin.test). The exclusion is `filter.excludeTestsMatching("*LoadTest")`
   unless `-PincludeLoad`, which gives the same switch.
 - Decision 2 said a deleted organisation is refused because of its status; `orgBySlug` does not return a deleted organisation
-  (its slug is free again), so it is refused as unknown. The test says so.
+  (its slug stays permanently reserved in `master_orgs` — ADR-395 amendment 2026-12-12 — because apps pin `hubUrl` + root
+  fingerprint), so `master-debug-renew` refuses it as unknown. The test says so.
 - The harness sends `X-Forwarded-For` through a trusted loopback proxy: from one address the hub-info route answers 429 after a
   burst of 30 (`HubRateLimits.auth`), which is the limit working, not load.
 - Devices connect 16 at a time. 200 at once deadlocked the test JVM (all 64 IO threads blocked in Ktor's client

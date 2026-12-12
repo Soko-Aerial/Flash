@@ -215,6 +215,38 @@ class OrgJoinFlowTest {
     }
 
     @Test
+    fun permanentEnrollFailureAndAlreadyInOrgStopRetryingAndStaleRecordsExpireLocally() = runTest {
+        // #18a: permanent enrolment refusal clears the request instead of looping for 7 days.
+        val flow1 = pendingFlow()
+        status(OrgJoinStatus.ACCEPTED, token = "enrol-bad")
+        enrollOutcome = EnrollmentOutcome.Failed(EnrollFailureReason.WRONG_ORGANISATION)
+        val perm = assertIs<OrgJoinState.Failed>(flow1.poll())
+        assertEquals(OrgJoinFailure.ENROLL_FAILED, perm.failure)
+        assertEquals(EnrollFailureReason.WRONG_ORGANISATION, perm.enrollFailure)
+        assertNull(perm.join)
+        assertNull(store.record)
+
+        // #18b: D-2 check on accepted status when the device joined another org in the meantime.
+        val flow2 = pendingFlow()
+        status(OrgJoinStatus.ACCEPTED, token = "enrol-2")
+        currentOrg = "Beta"
+        val inOrg = assertIs<OrgJoinState.Failed>(flow2.poll())
+        assertEquals(OrgJoinFailure.ALREADY_IN_ORG, inOrg.failure)
+        assertNull(store.record)
+        assertEquals(1, invites.size, "enroll was not called while already in another org")
+        currentOrg = null
+
+        // #17: a stale pending record past expiresAtMs + grace expires locally without hitting the network.
+        val flow3 = pendingFlow()
+        val pollsBefore = polls()
+        now = store.record!!.expiresAtMs + OrgJoinFlow.EXPIRY_GRACE_MS
+        assertEquals(OrgJoinState.Expired(acme.name), flow3.poll())
+        assertNull(store.record)
+        assertEquals(pollsBefore, polls(), "expired locally without a network poll")
+        assertEquals(30_000L, OrgJoinFlow.FOREGROUND_POLL_MS)
+    }
+
+    @Test
     fun anAcceptedAnswerWithoutATokenKeepsWaiting() = runTest {
         val flow = pendingFlow()
         status(OrgJoinStatus.ACCEPTED, token = null)
@@ -316,7 +348,7 @@ class OrgJoinFlowTest {
             assertEquals(OrgJoinFlow.FOREGROUND_POLL_MS, pending.pollDelayMs(screenVisible = true))
             assertEquals(OrgJoinFlow.RUNNING_POLL_MS, pending.pollDelayMs(screenVisible = false))
             now += 15_000
-            assertEquals(5_000L, pending.pollDelayMs(screenVisible = true))
+            assertEquals(OrgJoinFlow.FOREGROUND_POLL_MS - 15_000, pending.pollDelayMs(screenVisible = true))
         }
     }
 
@@ -338,9 +370,9 @@ class OrgJoinFlowTest {
         visible.value = true
         runCurrent()
         assertEquals(1, polls())
-        advanceTimeBy(10_000)
+        advanceTimeBy(OrgJoinFlow.FOREGROUND_POLL_MS - 10_000)
         runCurrent()
-        assertEquals(2, polls(), "20 s after the last poll once the card is shown")
+        assertEquals(2, polls(), "30 s after the last poll once the card is shown")
         status(OrgJoinStatus.REJECTED)
         advanceTimeBy(OrgJoinFlow.FOREGROUND_POLL_MS)
         runCurrent()

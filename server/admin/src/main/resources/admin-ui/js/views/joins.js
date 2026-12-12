@@ -20,11 +20,13 @@ const MAX_REASON = 200;
 export function mountJoins(container, ctx) {
   const list = h('div', { class: 'stack' });
   const more = h('div', { class: 'form-actions start' });
+  const rejectAllBtn = button({ label: t('simple.joins.rejectAll'), variant: 'ghost', on: { click: openRejectAll } });
+  rejectAllBtn.hidden = true;
   let items = [];
   let cursor = null;
   let departments = null;
   let stopped = false;
-  mount(container, pageHeader({ title: t('simple.joins.title') }), list, more);
+  mount(container, pageHeader({ title: t('simple.joins.title'), actions: [rejectAllBtn] }), list, more);
 
   async function fetchPage(after) {
     const page = await api.get('/org-join-requests', { query: { status: 'pending', limit: PAGE, cursor: after || undefined } });
@@ -34,6 +36,7 @@ export function mountJoins(container, ctx) {
 
   function render() {
     ctx.setBadge('joins', items.length);
+    rejectAllBtn.hidden = !items.length;
     mount(more, cursor ? button({ label: t('simple.joins.more'), variant: 'secondary', on: { click: (ev) => loadMore(ev.currentTarget) } }) : null);
     if (!items.length) return emptyState({ title: t('simple.joins.empty'), glyph: 'requests' });
     return h('ul', { class: 'join-list', role: 'list' }, newestFirst(items).map(row));
@@ -132,6 +135,35 @@ export function mountJoins(container, ctx) {
           dlg.close();
           toast(t('simple.joins.rejected', { name: r.displayName }), { kind: 'success' });
           answered(r);
+        } catch (e) {
+          showFailure(message, e);
+        }
+      }),
+    );
+    reason.focus();
+  }
+
+  function openRejectAll() {
+    const reason = h('textarea', { class: 'input textarea', rows: '3', maxlength: String(MAX_REASON), spellcheck: 'true' });
+    const f = field({ label: t('simple.joins.reason'), control: reason });
+    const message = h('div', { 'aria-live': 'polite' });
+    const confirm = button({ label: t('simple.joins.rejectAll'), variant: 'danger' });
+    const dlg = openDialog({
+      title: t('simple.joins.rejectAllTitle'),
+      size: 'sm',
+      body: [f.el, message],
+      actions: [button({ label: t('common.cancel'), variant: 'ghost', on: { click: () => dlg.close() } }), confirm],
+    });
+    confirm.addEventListener('click', () =>
+      withBusy(confirm, async () => {
+        mount(message);
+        try {
+          const res = await api.post('/org-join-requests/reject-all', { reason: reason.value.trim() || null });
+          dlg.close();
+          items = [];
+          cursor = null;
+          mount(list, render());
+          toast(t('simple.joins.rejectedAll', { n: (res && res.rejected) || 0 }), { kind: 'success' });
         } catch (e) {
           showFailure(message, e);
         }

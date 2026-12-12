@@ -214,6 +214,10 @@ public class OrgJoinFlow(
         restoreLocked()
         val join = record.value ?: return@withLock mutableState.value
         val now = clock()
+        if (join.expiresAtMs > 0L && now >= join.expiresAtMs + EXPIRY_GRACE_MS) {
+            finish(join, OrgJoinState.Expired(join.orgName), OrgJoinEvent.Expired(join.orgName), "local_expired")
+            return@withLock mutableState.value
+        }
         if (now < backoffUntilMs) return@withLock mutableState.value
         lastPollAtMs = now
         when (val answer = client.status(join.hubUrl, join.requestId, join.pollToken)) {
@@ -224,7 +228,17 @@ public class OrgJoinFlow(
                 FlashProbe.emit(PROBE, "step", "backoff", "seconds", waitMs / 1000)
             }
             OrgJoinPollResult.Gone -> finish(join, OrgJoinState.Expired(join.orgName), OrgJoinEvent.Expired(join.orgName), "gone")
-            is OrgJoinPollResult.Status -> onStatus(join, answer.status.status, answer.status.enrolToken, answer.status.rejectReason)
+            is OrgJoinPollResult.Status -> {
+                val latest = if (answer.status.expiresAtMs > 0L && answer.status.expiresAtMs != join.expiresAtMs) {
+                    join.copy(expiresAtMs = answer.status.expiresAtMs).also { updated ->
+                        record.value = updated
+                        runCatching { store.put(updated) }
+                    }
+                } else {
+                    join
+                }
+                onStatus(latest, answer.status.status, answer.status.enrolToken, answer.status.rejectReason)
+            }
         }
         mutableState.value
     }
@@ -300,6 +314,11 @@ public class OrgJoinFlow(
         when (status) {
             OrgJoinStatus.PENDING -> mutableState.value = OrgJoinState.Pending(join)
             OrgJoinStatus.ACCEPTED -> {
+                // D-2 second line of defence: if this device joined another organisation meanwhile, stop without enrolling.
+                if (currentOrgName() != null) {
+                    finish(join, OrgJoinState.Failed(OrgJoinFailure.ALREADY_IN_ORG, null), null, "already_in_org")
+                    return
+                }
                 // An accepted answer without a token breaks the hub's own rule (§9.2); keep waiting for one that has it.
                 val token = enrolToken?.takeIf { it.isNotBlank() } ?: return
                 mutableState.value = OrgJoinState.Enrolling(join)
@@ -308,7 +327,11 @@ public class OrgJoinFlow(
                         finish(join, OrgJoinState.Enrolled(join.orgName), OrgJoinEvent.Accepted(join.orgName), "enrolled")
                     is EnrollmentOutcome.Failed -> {
                         FlashProbe.emit(PROBE, "step", "enroll_failed", "reason", outcome.reason.name)
-                        mutableState.value = OrgJoinState.Failed(OrgJoinFailure.ENROLL_FAILED, join, outcome.reason)
+                        if (isRetryableEnrollFailure(outcome.reason)) {
+                            mutableState.value = OrgJoinState.Failed(OrgJoinFailure.ENROLL_FAILED, join, outcome.reason)
+                        } else {
+                            finish(join, OrgJoinState.Failed(OrgJoinFailure.ENROLL_FAILED, null, outcome.reason), null, "enroll_permanent")
+                        }
                     }
                 }
             }
@@ -360,13 +383,35 @@ public class OrgJoinFlow(
         mutableState.value = OrgJoinState.Pending(stored)
     }
 
+    private fun isRetryableEnrollFailure(reason: EnrollFailureReason): Boolean = when (reason) {
+        EnrollFailureReason.UNREACHABLE,
+        EnrollFailureReason.RATE_LIMITED,
+        EnrollFailureReason.HUB_ERROR,
+        EnrollFailureReason.UNEXPECTED_RESPONSE,
+        EnrollFailureReason.STORAGE_FAILED -> true
+        EnrollFailureReason.INVITE_NOT_PINNED,
+        EnrollFailureReason.CLEARTEXT_REFUSED,
+        EnrollFailureReason.INVALID_ADDRESS,
+        EnrollFailureReason.INVITE_EXPIRED,
+        EnrollFailureReason.INVITE_USED,
+        EnrollFailureReason.INVITE_REJECTED,
+        EnrollFailureReason.HUB_NOT_ALLOWED,
+        EnrollFailureReason.QUOTA_FULL,
+        EnrollFailureReason.WRONG_ORGANISATION,
+        EnrollFailureReason.WRONG_DEVICE,
+        EnrollFailureReason.CERTIFICATE_INVALID -> false
+    }
+
     @FlashInternalApi
     public companion object {
         /** §11.3: "Your name" is 1–64 characters. The hub accepts up to 128 after cleaning. */
         public const val MAX_NAME_CODE_POINTS: Int = 64
         public const val MAX_NOTE_CODE_POINTS: Int = OrgJoinStatus.MAX_NOTE_CHARS
-        public const val FOREGROUND_POLL_MS: Long = 20_000L
+        /** 30 s = 120/h, matching the hub's per-request poll budget so leaving the card open never trips 429. */
+        public const val FOREGROUND_POLL_MS: Long = 30_000L
         public const val RUNNING_POLL_MS: Long = 60_000L
+        /** Grace past `expiresAtMs` before an unreachable/abandoned request expires locally instead of polling forever. */
+        public const val EXPIRY_GRACE_MS: Long = 24L * 60 * 60 * 1000
         public const val MIN_BACKOFF_MS: Long = 5L * 60 * 1000
         public const val MAX_BACKOFF_MS: Long = 60L * 60 * 1000
         public const val PROBE: String = "org.join"

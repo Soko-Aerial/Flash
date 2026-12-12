@@ -4,7 +4,7 @@
 import { apiBase } from './tenant.js';
 
 export class ApiError extends Error {
-  constructor({ status = 0, code = 'ERR_NETWORK', message = '', correlationId = '', retryAfter = null, kind = 'http' }) {
+  constructor({ status = 0, code = 'ERR_NETWORK', message = '', correlationId = '', retryAfter = null, kind = 'http', body = null }) {
     super(message || code);
     this.name = 'ApiError';
     this.status = status;
@@ -12,6 +12,7 @@ export class ApiError extends Error {
     this.correlationId = correlationId;
     this.retryAfter = retryAfter; // seconds, or null
     this.kind = kind; // 'http' | 'network' | 'timeout' | 'aborted'
+    this.body = body;
   }
 }
 
@@ -111,6 +112,7 @@ export function createApi({ fetchImpl, base = apiBase(), getCsrf = () => '', ref
       message: (parsed && parsed.message) || '',
       correlationId: (parsed && parsed.correlationId) || correlationHeader,
       retryAfter: parseRetryAfter(res.headers.get('Retry-After')),
+      body: parsed,
     });
     err.anonymous = anonymous;
     throw err;

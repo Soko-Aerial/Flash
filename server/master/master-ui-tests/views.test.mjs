@@ -52,3 +52,15 @@ test('the console talks only to its own API', () => {
   assert.equal(API_BASE, '/master/api/v1');
   assert.equal(typeof api.post, 'function');
 });
+
+test('monitor re-arms refresh on error/hidden and refreshes on visibilitychange (J6), and create opens stopped org on 409 (J7)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { dirname, resolve } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const here = dirname(fileURLToPath(import.meta.url));
+  const monSrc = readFileSync(resolve(here, '../src/main/resources/master-ui/js/views/monitor.js'), 'utf8');
+  assert.match(monSrc, /visibilitychange/);
+  assert.match(monSrc, /catch \(e\)[\s\S]*schedule\(main\)/);
+  const orgsSrc = readFileSync(resolve(here, '../src/main/resources/master-ui/js/views/orgs.js'), 'utf8');
+  assert.match(orgsSrc, /e\.status === 409 && e\.body && e\.body\.org && e\.body\.org\.orgId/);
+});

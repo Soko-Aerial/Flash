@@ -172,3 +172,11 @@ test('department panel removePerson drops redundant PUT and setHead refreshes be
   const setHeadFn = orgSrc.slice(orgSrc.indexOf('async function setHead('), orgSrc.indexOf('const headCount ='));
   assert.ok(setHeadFn.indexOf('refreshDepartment()') > 0 && setHeadFn.indexOf('refreshDepartment()') < setHeadFn.indexOf('api.put('), 'setHead refreshes the department before PUT');
 });
+
+test('simpleinvite hides Head of department from department heads (J5) and joins offers bulk reject (#11)', () => {
+  const inviteSrc = readFileSync(join(root, 'views/simpleinvite.js'), 'utf8');
+  assert.match(inviteSrc, /orgAdmin \? roleField\.el : null/);
+  assert.match(inviteSrc, /head: orgAdmin && role\.value === 'head'/);
+  const joinsSrc = readFileSync(join(root, 'views/joins.js'), 'utf8');
+  assert.match(joinsSrc, /\/org-join-requests\/reject-all/);
+});

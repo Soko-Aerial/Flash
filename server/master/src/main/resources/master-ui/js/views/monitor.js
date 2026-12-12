@@ -10,9 +10,46 @@ import { attentionItems, daysLeft, percentOf, statusOf, usageTone } from '../mod
 
 const REFRESH_MS = 15_000;
 let timer = null;
+let visHandler = null;
+
+function schedule(main) {
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(() => {
+    if (!main.isConnected) {
+      cleanupVisibility();
+      return;
+    }
+    if (globalThis.document && globalThis.document.visibilityState === 'hidden') {
+      schedule(main);
+      return;
+    }
+    monitorView(main);
+  }, REFRESH_MS);
+}
+
+function cleanupVisibility() {
+  if (visHandler && globalThis.document && typeof globalThis.document.removeEventListener === 'function') {
+    globalThis.document.removeEventListener('visibilitychange', visHandler);
+  }
+  visHandler = null;
+}
+
+function watchVisibility(main) {
+  cleanupVisibility();
+  if (!globalThis.document || typeof globalThis.document.addEventListener !== 'function') return;
+  visHandler = () => {
+    if (!main.isConnected) {
+      cleanupVisibility();
+      return;
+    }
+    if (globalThis.document.visibilityState !== 'hidden') monitorView(main);
+  };
+  globalThis.document.addEventListener('visibilitychange', visHandler);
+}
 
 export async function monitorView(main) {
   if (timer) clearTimeout(timer);
+  watchVisibility(main);
   const refresh = button({ label: t('m_mon_refresh'), variant: 'secondary', size: 'sm', on: { click: () => monitorView(main) } });
   const header = pageHeader({ title: t('m_mon_title'), actions: [refresh] });
   if (!main.childElementCount) mount(main, header, skeleton('lines', 6));
@@ -20,17 +57,21 @@ export async function monitorView(main) {
   try {
     m = await api.get('/monitor');
   } catch (e) {
-    mount(main, header, errorState(e, () => monitorView(main)));
+    if (main.isConnected) {
+      mount(main, header, errorState(e, () => monitorView(main)));
+      schedule(main);
+    }
     return;
   }
-  if (!main.isConnected) return;
+  if (!main.isConnected) {
+    cleanupVisibility();
+    return;
+  }
   const now = m.generatedAtMs;
   header.querySelector('.page-sub')?.remove();
   header.querySelector('.page-title')?.after(h('p', { class: 'page-sub', text: t('m_mon_updated', { time: relativeTime(now, Date.now()) }) }));
   mount(main, header, attention(m, now), h('section', { class: 'm-mon-grid', 'aria-label': t('m_mon_master') }, hostCards(m)), orgSection(m, now));
-  timer = setTimeout(() => {
-    if (main.isConnected && globalThis.document.visibilityState !== 'hidden') monitorView(main);
-  }, REFRESH_MS);
+  schedule(main);
 }
 
 function attention(m, now) {
