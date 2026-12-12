@@ -1,5 +1,46 @@
 # Progress Log
 
+## 2026-12-12 — Stream C (C1 + C2) host build & test verification on `feature/internet-calls`
+
+### Worked on
+Ran the full owed C1/C2 build and test list from `logs/handoff.md` on `feature/internet-calls` (`5688323c`) after the branch was originally written without a build.
+
+### Changed
+- Fixed a missing DOM `proto.remove` mock in `server/master/master-ui-tests/cloudflare.test.mjs` so delayed toast auto-dismiss (`toast.js`) does not throw `TypeError: node.remove is not a function` after test completion (matching `actions.test.mjs`).
+- Updated `logs/progress.md`, `logs/handoff.md`, and `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` §8 with verified counts.
+
+### Why
+Every C1/C2 Kotlin module and UI test needed compile and execution verification before moving to the test-server gate (D-16) and C0 credentials.
+
+### Verification
+- **Zero Kotlin compile errors** across all C1/C2 modules on the first build.
+- **Node UI tests:**
+  - `node --no-warnings --test server/master/master-ui-tests/*.test.mjs`: **33/33 passed** (0 fail, 0 skip).
+  - `node --no-warnings --test server/admin/admin-ui-tests/*.test.mjs`: **146/146 passed** (0 fail, 0 skip).
+- **Gradle suites (Linux host, Temurin 21 + Gradle 9.5.0 / EmbeddedPostgres 18.7):**
+  - `:server:calls:test`: **10 suites, 51/51 passed** (0 fail, 0 skip) — includes `CoturnProviderGoldenTest` (3), `CloudflareTurnProviderTest` (9), `CloudflareJsonTest` (4), `TurnIssueCacheTest` (4), `CallIceServiceProviderTest` (7), `IceConfigRateLimitTest` (2), `PooledTurnProviderTest` (7), `TurnProvidersTest` (4), `CloudflareIsolationTest` (2).
+  - `:server:foundation:test`: **10 suites, 51/51 passed**.
+  - `:server:mail:test`: **4 suites, 21/21 passed** (includes `MailTemplatesTest` 4/4).
+  - `:server:messaging:test`: **10 suites, 119/119 passed** (includes `CallSignalingAndIceConfigTest` 5/5).
+  - `:server:identity:test`: **12 suites, 70/70 passed**.
+  - `:server:directory:test`: **9 suites, 85/85 passed**.
+  - `:server:announcements:test`: **6 suites, 55/55 passed**.
+  - `:server:files:test`: **3 suites, 43/43 passed**.
+  - `:server:admin:test`: **15 suites, 221/221 passed**.
+  - `:server:master:test`: **22 suites, 162/162 passed** (includes `CloudflarePoolTest` 7/7, `CloudflareUsageTest` 7/7).
+  - `:server:test`: **48 suites, 327/327 passed** after re-running `OperationsAndRolloutDrillsTest` isolated (`--max-workers=1`, 4/4 passed; its synthetic 30 s latency benchmark timed out once under `--max-workers=4` parallel contention). Includes `RouteTableContractTest` (3/3), `ServerModuleGraphTest` (5/5), `MasterCliTest` (5/5), `HubTenantRuntimeFactoryTest` (3/3).
+  - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (includes `LanCallNeverTouchesTurnTest` 2/2, CFTURN-05 client half).
+  - `:core:calling:jvmTest`: **24 suites, 305/309 passed** (`LanCallNeverTouchesTurnTest[jvm]` 2/2 passed). The 4 failures are all pre-existing hardware webcam-capture smoke tests in `DesktopMediaStackSmokeTest` (`VideoDeviceSource.start(Native Method)` throwing `java.lang.Error: Unhandled Exception` on Linux V4L2 camera capture — unrelated to Stream C).
+- **Combined Gradle totals:** 209 suites, 1,953 tests — **1,949 passed**, 0 errors, 0 skipped, 4 pre-existing Linux webcam failures in `DesktopMediaStackSmokeTest` (0 Stream C or server failures).
+
+### Remaining
+- Not pushed, not deployed.
+- Rebase/merge decision: `feature/internet-calls` still branches from `feature/master-server` `03a406fe` (does not yet contain the 34 multi-tenant audit fixes on `feature/master-server` `7a41fb6a`).
+- Test-server gate (D-16): C0 Cloudflare credentials from owner, then CFTURN-01..08 and CFACC-01..08 on `myserver`.
+
+### Next AI
+Coordinate with the owner on whether to merge/rebase `feature/master-server` (`7a41fb6a`) into `feature/internet-calls` before deploying to `myserver`, and wait for C0 Cloudflare credentials before starting the test-server gate.
+
 ## 2026-12-11 — Stream C: Cloudflare TURN provider, master account pool and monthly usage (C1, C2), written without a build
 
 ### Worked on

@@ -1,6 +1,17 @@
 # Current Handoff
 
-> **2026-12-11 (latest) — Stream C (C1 + C2) on `feature/internet-calls`, committed locally, written WITHOUT A BUILD: nothing
+> **2026-12-12 (latest) — Stream C (C1 + C2) on `feature/internet-calls`: compiled and host-verified locally. NOT deployed, NOT pushed.**
+> - Every C1/C2 Kotlin module compiled on the first try with **zero compile errors**.
+> - One test fix applied: added missing `proto.remove` mock to `server/master/master-ui-tests/cloudflare.test.mjs` for `toast.js` auto-dismiss.
+> - **Verified host suites:**
+>   - Master UI Node: **33/33 passed**; Admin UI Node: **146/146 passed**.
+>   - Server suites: `:server:calls:test` (10/51), `:server:foundation:test` (10/51), `:server:mail:test` (4/21), `:server:messaging:test` (10/119), `:server:identity:test` (12/70), `:server:directory:test` (9/85), `:server:announcements:test` (6/55), `:server:files:test` (3/43), `:server:admin:test` (15/221), `:server:master:test` (22/162), `:server:test` (48/327 — `OperationsAndRolloutDrillsTest` passed 4/4 on `--max-workers=1` after timing out once under `--max-workers=4`). **All 149 server suites / 1,205 server tests passed (0 failures).**
+>   - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (`LanCallNeverTouchesTurnTest` 2/2).
+>   - `:core:calling:jvmTest`: **24 suites, 305/309 passed** (`LanCallNeverTouchesTurnTest[jvm]` 2/2). Only 4 pre-existing Linux webcam-capture failures in `DesktopMediaStackSmokeTest` (`VideoDeviceSource.start` native V4L2 error, unrelated to Stream C).
+> - Note: `feature/internet-calls` is still branched from `03a406fe` (before the `feature/master-server` audit fixes `8d87ab2f..7a41fb6a`). Confirm with owner before merging/rebasing or deploying to `myserver`.
+> - Next: test-server gate (D-16) — CFTURN-01..08 and CFACC-01..08 in `docs/testing/TEST-BACKLOG.md` once the owner supplies C0 Cloudflare credentials and answers the open questions below.
+
+> **2026-12-11 — Stream C (C1 + C2) on `feature/internet-calls`, committed locally, written WITHOUT A BUILD: nothing
 > compiled or run, NOT deployed, NOT pushed.**
 > - Branch from `feature/master-server` `03a406fe`; worktree `C:\Users\KaliOxygen\Downloads\Flash.worktrees\internet-calls`.
 > - Built in code: Cloudflare TURN provider for a standalone hub (`FLASH_TURN_PROVIDER=cloudflare` + two secret files), the master's

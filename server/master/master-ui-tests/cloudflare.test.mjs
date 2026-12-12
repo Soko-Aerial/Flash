@@ -16,6 +16,9 @@ proto.querySelector = function (sel) {
   return walk(this).find((el) => el !== this && sel.startsWith('.') && String(el.className).split(' ').includes(sel.slice(1))) ?? null;
 };
 proto.focus = function () {};
+proto.remove = function () {
+  if (this.parentNode) this.parentNode.removeChild(this);
+};
 proto.removeAttribute = function (k) {
   this.attributes.delete(k);
 };

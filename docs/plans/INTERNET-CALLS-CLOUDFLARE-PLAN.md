@@ -419,3 +419,13 @@ failing a tenant gets no TURN rather than coturn; the GraphQL usage response is 
 live answer (record one in CFTURN-07).
 
 **Next:** a build session runs the tasks in `logs/handoff.md`, fixes what does not compile, then the test-server gate (§7a, D-16).
+
+### C1/C2 host build verification 2026-12-12
+- Compiled with **0 Kotlin compile errors** across all Stream C modules on the first build (Linux host, Temurin 21, Gradle 9.5.0, EmbeddedPostgres 18.7).
+- Fixed one Node UI test mock (`proto.remove` in `server/master/master-ui-tests/cloudflare.test.mjs`).
+- Verified:
+  - Node UI: Master **33/33**, Admin **146/146**.
+  - All 11 server Gradle test tasks (`:server:calls`, `:server:foundation`, `:server:mail`, `:server:messaging`, `:server:identity`, `:server:directory`, `:server:announcements`, `:server:files`, `:server:admin`, `:server:master`, `:server`): **149 suites, 1,205/1,205 tests passed** (`OperationsAndRolloutDrillsTest` passed 4/4 isolated with `--max-workers=1` after a parallel-load timeout under `--max-workers=4`).
+  - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (`LanCallNeverTouchesTurnTest` 2/2).
+  - `:core:calling:jvmTest`: **24 suites, 305/309 passed** (`LanCallNeverTouchesTurnTest[jvm]` 2/2); the 4 failures are pre-existing Linux V4L2 camera capture failures in `DesktopMediaStackSmokeTest` (`VideoDeviceSource.start`), unrelated to Stream C.
+- **Next:** test-server gate (§7a, D-16) once C0 Cloudflare credentials are ready (and align with `feature/master-server` audit fixes `7a41fb6a` before deploying).
