@@ -1,5 +1,56 @@
 # Progress Log
 
+## 2026-12-12 (later) — Fixed all remaining P2 multi-tenant audit findings (`#9`–`#22`, `J5`–`J7`, `J9`)
+
+### Worked on
+Resolved every remaining P2 item from `docs/audit/2026-12-10-multitenant-review.md` (`J8`, `J10`, `J11`, `J12` were already
+fixed in `8edd511d`), so **all 34 audit findings (1 P0, 11 P1, 22 P2)** are now resolved and host-verified on `feature/master-server`.
+
+### Changed
+- **#9 (Membership disclosure):** `OrgJoinRequests.create` now only returns `409 AlreadyMember` when the proof key matches
+  the active member's stored `subject_public_key`.
+- **#10 (Revoked key re-entry):** `OrgJoinRequests.create` refuses a `REVOKED` key (`403 ERR_FORBIDDEN`, after proof verification
+  so outsiders learn nothing), and `IdentityStore.enroll` refuses any `subject_public_key` belonging to a `REVOKED` device even
+  under a fresh `deviceId`.
+- **#11 (Bulk reject):** added `OrgJoinRequests.rejectAllPending`, `POST /admin/api/v1/org-join-requests/reject-all`
+  (`ConsoleScope`, `docs/protocol-routes.txt`, `docs/protocol.md`), and a "Reject all waiting" dialog in `views/joins.js`
+  (`en.js` + `MASTER-MULTITENANT-PLAN.md` `Added in M6-5`).
+- **#12 (Lifecycle race):** added per-org `Mutex` around `changeMaxDevices`, `suspend`, `resume` and `restart` in
+  `OrgOperations.kt`, plus a post-start status check so a suspended org never stays running.
+- **#13 (Master login enumeration):** added bounded in-memory lockout tracking for unknown usernames in `MasterAuth.kt`
+  matching real accounts' 5-failure / 15-min lockout.
+- **#14 (Department check race):** re-checked `dir_departments` inside `OrgJoinRequests.accept`'s `db.immediate` transaction
+  via callback (`OrgJoinDecision.DepartmentNotFound`).
+- **#15 (Audit re-hash per page):** added incremental `MasterAudit.verifyCached()` (used by `MasterConsoleWeb.auditPage`,
+  with `?verify=full` still available; `audit.verify()` unchanged).
+- **#16 (Deleted slug doc):** corrected `MASTER-MULTITENANT-PLAN.md`, `DelegationRenewerTest.kt` comment, and amended ADR-395
+  in `docs/decisions.md` confirming slugs stay permanently reserved.
+- **#17/#18/#19 (Client join flow & poll budget):** `OrgJoinFlow` now persists updated `expiresAtMs`, locally expires stale
+  requests past `expiresAtMs + 24 h`, enforces D-2 `currentOrgName()` before enrolling on `ACCEPTED`, stops retrying permanent
+  `EnrollFailureReason`s, and polls foreground at 30 s (`120/h`); server gives `DELETE /api/v1/org-join-requests/{id}` its own
+  `orgJoinCancel` (30/h) bucket in `RateLimiter.kt` / `OrgJoinRoutes.kt`.
+- **#20/#21/#22 (Mail hardening):** bound `to_address` and `template` into `MailOutbox` AES-GCM AAD context, added
+  `ConsoleEmail.redactAddresses` applied before storing `last_error`, and wrapped `MailWorker.sendDue` in PostgreSQL advisory
+  lock `MailOutbox.withSendLock`.
+- **J5/J6/J7/J9 (Console JS & ops):** hid "Head of department" from department heads in `simpleinvite.js`; re-armed `monitor.js`
+  refresh timer on error/hidden and refreshed on `visibilitychange`; preserved `body` on `ApiError` (`api.js`) and navigated
+  to `#/orgs/<id>` on 409 stopped in `orgs.js`; enforced the 180 s deadline with `select.select` + `SIGTERM` in `admin_add.py`.
+
+### Verification
+- Full 13-module Gradle suite (`:server:foundation:test` .. `:server:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`):
+  **320 suites, 2,693 tests — 2,693 passed, 0 failed, 0 errors, 0 skipped**.
+- Node UI tests: `server/admin` **149/149 passed**, `server/master` **26/26 passed**.
+- `python3 -m py_compile tools/master-test-server/admin_add.py`: clean.
+
+### Remaining
+- `myserver` still runs `03a406fe` (plus updated `backup.sh`/`restore-drill.sh`/`init-master-db.sh`); the P1 + P2 server/UI
+  commits are verified locally on `feature/master-server` and ready to deploy to `myserver` whenever requested.
+- Unbuilt sibling worktrees still owed: `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
+
+### Next AI
+Deploy the combined P1+P2 server build (and updated `admin_add.py`) to `myserver`, or move on to compiling/verifying
+`feature/internet-calls` and `feature/test-infrastructure`.
+
 ## 2026-12-12 — Deployed ADR-402 to test master on `myserver` and fixed all P0 + P1 multi-tenant audit findings
 
 ### Worked on

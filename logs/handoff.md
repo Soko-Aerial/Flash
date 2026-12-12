@@ -1,5 +1,10 @@
 # Current Handoff
 
+> **2026-12-12 (latest) — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed & verified on `feature/master-server` (local commits, not pushed); `03a406fe` + encrypted `backup.sh`/`restore-drill.sh` live on `myserver`.**
+> - **Host gate (post-P2):** **320 Gradle suites, 2,693/2,693 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **149/149** admin + **26/26** master, `py_compile` clean on `admin_add.py`.
+> - **Live test server (`myserver`):** running `03a406fe` (`adcd9303…2104`) + live-drilled `J1` encrypted backups (`backups/20261212T095102Z`, `DRILL PASSED`); quick tunnel URL `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; `flash-master-console-tunnel` still up. The P1+P2 server/console commits are verified locally and not yet rolled out to `myserver`.
+> - **Next:** deploy the P1+P2 server build (and `admin_add.py`) to `myserver` when ready, or compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
+
 > **2026-12-12 (latest) — `03a406fe` (ADR-402) deployed & verified on `myserver`; all P0 + P1 findings from `docs/audit/2026-12-10-multitenant-review.md` fixed & verified on Linux (`feature/master-server`, local commits, not pushed).**
 > - **Linux build lock verified:** `tools/flash-gradle.sh` + Temurin 21 / daemon JDK 25 + EmbeddedPostgres all work cleanly on Linux.
 > - **Live test server (`myserver`):** upgraded to `03a406fe` (`adcd9303…2104`, `-PflashServerDebugCommands=true`); pre-upgrade backup `backups/20261212T093324Z`; live quick tunnel rotated on host reboot to `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com` (synced in `.env`); `smoke.py` **54/0**; `GET /master/api/v1/monitor` **200 OK** (3 orgs running, 3–6 ms). Updated `backup.sh`/`restore-drill.sh`/`init-master-db.sh` (P0 `J1` encrypted `data.tar.gz.enc`) deployed and live-drilled on `myserver`: `backups/20261212T095102Z` -> **DRILL PASSED** (3 active orgs). `flash-master-console-tunnel` was left running.

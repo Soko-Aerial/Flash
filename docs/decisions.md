@@ -9304,6 +9304,11 @@ Self-hosted hubs keep the offline-root model.
 - **Hub group invites are wrapped with the master host only.** The "different Hub" message cannot tell organisations on one master
   apart; a foreign token fails as "not found" on the device's own hub.
 
+### Amendment 2026-12-12 (multi-tenant review finding #16)
+- **Organisation slugs are permanently reserved and never reused.** `master_orgs.slug` stays `UNIQUE` across every status,
+  including `DELETED`. Because apps pin `hubUrl = https://<master>/o/<slug>` together with the organisation's root fingerprint,
+  reusing a deleted slug with a new root key would break or confuse existing devices and cross-contaminate path-scoped cookies.
+
 ### Revisit when
 M8's 50-tenant load test does not fit the chosen server. The fallback is lazy start and stop of idle tenants, as an amendment.
 
