@@ -39,7 +39,7 @@ From the repository root on the PC:
 tools\flash-gradle.cmd :server:installDist --no-daemon --no-configuration-cache
 tar -C server/build/install -czf %TEMP%\flash-master-app.tgz server
 ssh myserver "mkdir -p ~/flash-master"
-scp tools/master-test-server/{docker-compose.yml,init-master-db.sh,up.sh,status.sh,down.sh,admin-add.sh,admin_add.py,smoke.py,README.md} myserver:~/flash-master/
+scp tools/master-test-server/{docker-compose.yml,init-master-db.sh,up.sh,status.sh,down.sh,admin-add.sh,admin_add.py,smoke.py,backup.sh,restore-drill.sh,checks.py,join_checks.py,README.md} myserver:~/flash-master/
 scp %TEMP%\flash-master-app.tgz myserver:~/flash-master/
 ```
 
@@ -151,9 +151,13 @@ REVOKE CONNECT, TEMPORARY ON DATABASE flash_master FROM PUBLIC;
 
 ## Backups (M8)
 
-**The master key is the single most important secret.** `data/master.kek` seals every organisation's root key and database
-password: without it no organisation in any backup can be opened, and with it any backup opens. So `backup.sh` never copies
-it. Keep one copy of `master.kek` apart from the backups, offline, made once after `master-init` (it never changes).
+**The master key is the single most important secret.** `data/master.kek` seals every organisation's root key, database
+password, and the encrypted `data.tar.gz.enc` archive (which holds `master-listing.pk8`, every hub's delegate key
+`server-identity.pk8`, `data.key`, `join-links.key`, and logos). So `backup.sh` never copies `master.kek` itself. Keep one
+copy of `master.kek` apart from the backups, offline, made once after `master-init` (it never changes). Without `master.kek`,
+no private key, organisation root key, tenant database password, mailbox payload or admin TOTP seed in the backup can be
+opened; non-sealed metadata (organisation slugs, device ids/names, audit rows) and role password hashes still reside in the
+`.dump` files and `globals.sql`, so backups must stay private and owner-only.
 
 ```text
 cd ~/flash-master && ./backup.sh        # prints backups/<UTC>/
@@ -164,12 +168,12 @@ cd ~/flash-master && ./backup.sh        # prints backups/<UTC>/
 | `globals.sql` | `pg_dumpall --globals-only`: `flash_master` and every `flash_org_<id>` role with its password hash |
 | `<db>.dump` | `pg_dump -Fc` of `flash_master` and every `flash_org_<id>` |
 | `orgs.txt` | slug, status and database of every organisation |
-| `data.tar.gz` | the data directory without `master.kek`: each organisation's hub directory, the listing key, logos |
+| `data.tar.gz.enc` | the data directory without `master.kek` (hub directories, `master-listing.pk8`, `server-identity.pk8`, `data.key`, `join-links.key`, logos), encrypted under `master.kek` (AES-256-CBC, PBKDF2 600k) |
 | `kek.txt` | where the master key is and its SHA-256, so a restore can check it has the right key |
 | `SHA256SUMS` | a checksum of each file above |
 
-Everything is owner-only (umask 077). `globals.sql` and `data.tar.gz` hold password hashes and the listing key, so a backup
-must stay on the server or on storage as private as it. The databases are dumped while the master runs; each `pg_dump` is one
+Everything is owner-only (umask 077). `globals.sql` and `<db>.dump` hold password hashes and organisation metadata, so a
+backup must stay on the server or on storage as private as it. The databases are dumped while the master runs; each `pg_dump` is one
 consistent snapshot of its database, and the data directory is read after them. A file an organisation writes between the two
 (an upload in progress) can be in the tar and not in the database, or the reverse; the hub's own startup reconcile drops
 both kinds. For a backup with nothing in flight, stop the master first (`docker compose stop master`) and start it after.
@@ -205,12 +209,27 @@ removes it.
 On a new server: install the deployment as under "First deployment" but **before `./up.sh`** put the backup and the offline
 copy of `master.kek` in place, then:
 
+0. Create the password files and directories before starting PostgreSQL (otherwise Docker creates root-owned directories on
+   the bind mounts):
+   ```text
+   umask 077
+   mkdir -p secrets data pgdata && chmod 700 secrets data && chmod 755 pgdata
+   head -c 32 /dev/urandom | base64 | tr -d '\n=/+' > secrets/postgres.password
+   head -c 32 /dev/urandom | base64 | tr -d '\n=/+' > secrets/master-db.password
+   cp secrets/master-db.password secrets/master-db.password.pg
+   sudo chown 70:70 secrets/postgres.password secrets/master-db.password.pg
+   ```
 1. `./up.sh` would run `master-init` and make a new key: instead start only PostgreSQL (`docker compose up -d postgres`),
-   copy `master.kek` to `data/` (owner root, mode 600) and unpack `data.tar.gz` into `data/`.
-2. Restore the roles and databases as the drill does: `psql -U postgres -f globals.sql` (one error, `role "postgres" already
-   exists`, is expected), then `pg_restore -U postgres -C -d postgres <db>.dump` for each dump.
-3. Write the master role's password into `secrets/master-db.password` (and `.pg`): `globals.sql` holds only its hash, so set
-   a new one with `ALTER ROLE flash_master PASSWORD '...'` and put the same in both files.
+   copy `master.kek` to `data/` (owner root, mode 600) and decrypt `data.tar.gz.enc` into `data/`:
+   ```text
+   sudo bash -c 'openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass fd:3 -in "$1" 3< <(base64 "$2" | tr -d "\n") | tar -C data -xzf -' _ backups/<UTC>/data.tar.gz.enc data/master.kek
+   ```
+2. Restore the roles and databases: `psql -U postgres -f globals.sql` (expected errors: `role "postgres" already exists` and
+   `role "flash_master" already exists`, because `init-master-db.sh` created `flash_master`). Restore `flash_master` into the
+   database `init-master-db.sh` already created (`pg_restore -U postgres --clean --if-exists -d flash_master flash_master.dump`,
+   no `-C`), then restore each organisation database with `pg_restore -U postgres -C -d postgres flash_org_<id>.dump`.
+3. Update the `flash_master` role's password to match `secrets/master-db.password` created in step 0 (since `globals.sql`
+   restores the old hash): `ALTER ROLE flash_master PASSWORD '<new password from secrets/master-db.password>';`.
 4. Start the tunnel and the master (`./up.sh`; it skips `master-init` because `master.kek` exists) and check every organisation
    as the drill does.
 
@@ -250,6 +269,26 @@ The organisations' own database passwords are sealed in `flash_master` with the 
   `admin_audit` and revoked the accepted one's invite. The drill was removed, the live waiting request withdrawn, and the file
   with their poll tokens deleted.
 - Rollback: `rm -rf app && mv app.prev app` (the M6 build), recreate `master`. No schema changed, so no dump is needed.
+
+## Test deployment record (ADR-402, 2026-12-12)
+
+- Build `03a406fe` (HEAD `8d87ab2f`, `-PflashServerDebugCommands=true`, `debugCommands=true`); tarball SHA-256
+  `adcd9303…2104`, matching on both ends. Full 11-module server suite (138 suites, 1,149/1,149 passed) and Node UI suites
+  (146/146 admin, 25/25 master) passed on Linux before deploy. No schema changes.
+- Before: `deployments/preflight-adr402-20261212T093306Z.txt` and `./backup.sh` (`backups/20261212T093324Z`, 4 databases /
+  3 organisations, 1.4 MiB). `app.prev` holds the M8 build `c645359f`.
+- Upgrade: `master` only; healthy in 6 s, all 3 organisations (`alpha-test`, `beta-test`, `soko`) `running`.
+- Tunnel URL sync: the host had rebooted ~26 h earlier, rotating `flash-master-tunnel-1` to
+  `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; `.env` was synced to that live URL and `master` recreated
+  (healthy).
+- Live verification: `smoke.py operator alpha-test beta-test` -> **54 PASS, 0 failures**; authenticated
+  `GET /master/api/v1/monitor` -> **200 OK** (3 orgs running & answering in 3–6 ms, `pg_conns: 16/100`).
+- After: `deployments/postflight-adr402-20261212T093306Z.txt`; `flash-hub` compose/env SHA-256 unchanged.
+- Encrypted backup drill (audit P0 `J1`, 2026-12-12): updated `backup.sh`, `restore-drill.sh` and `init-master-db.sh` deployed
+  to `~/flash-master/`. `./backup.sh` created `backups/20261212T095102Z` with `data.tar.gz.enc` (mode 600, no plaintext
+  `*.pk8`/`data.key`); `./restore-drill.sh backups/20261212T095102Z` verified key sealing, refused without `master.kek`,
+  restored all 3 active organisations (`alpha-test`, `beta-test`, `soko`), and cleaned itself up (`DRILL PASSED`).
+- Rollback: `rm -rf app && mv app.prev app`, recreate `master`.
 
 ## Upgrading the master
 

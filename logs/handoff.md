@@ -1,5 +1,11 @@
 # Current Handoff
 
+> **2026-12-12 (latest) — `03a406fe` (ADR-402) deployed & verified on `myserver`; all P0 + P1 findings from `docs/audit/2026-12-10-multitenant-review.md` fixed & verified on Linux (`feature/master-server`, local commits, not pushed).**
+> - **Linux build lock verified:** `tools/flash-gradle.sh` + Temurin 21 / daemon JDK 25 + EmbeddedPostgres all work cleanly on Linux.
+> - **Live test server (`myserver`):** upgraded to `03a406fe` (`adcd9303…2104`, `-PflashServerDebugCommands=true`); pre-upgrade backup `backups/20261212T093324Z`; live quick tunnel rotated on host reboot to `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com` (synced in `.env`); `smoke.py` **54/0**; `GET /master/api/v1/monitor` **200 OK** (3 orgs running, 3–6 ms). Updated `backup.sh`/`restore-drill.sh`/`init-master-db.sh` (P0 `J1` encrypted `data.tar.gz.enc`) deployed and live-drilled on `myserver`: `backups/20261212T095102Z` -> **DRILL PASSED** (3 active orgs). `flash-master-console-tunnel` was left running.
+> - **Audit fixes (`#1`–`#8`, `J1`–`J4`, plus `J8`/`J10`/`J11`/`J12`):** all fixed with targeted tests. Full gate passed: **320 Gradle suites, 2,685/2,685 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **148/148** admin + **25/25** master.
+> - **Next:** deploy the P1 fix build to `myserver` if desired, tackle P2 findings in `docs/audit/2026-12-10-multitenant-review.md`, or compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
+
 > **2026-12-11 (latest) — Session record; the owner is moving to a Linux laptop.** Read `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md` first.
 > - Four active branches, all local commits, none fully built: `feature/master-server` (`03a406fe` + record),
 >   `feature/test-infrastructure` (`d9a3327b`, 156 business rules, 8 tests WRITTEN), `feature/internet-calls` (`5688323c`, Cloudflare C1/C2, not built),

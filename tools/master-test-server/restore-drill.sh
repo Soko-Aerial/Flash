@@ -22,10 +22,29 @@ BACKUP="$(cd "$BACKUP" && pwd)"
 LIVE="$(pwd)"
 DRILL="$HOME/flash-master-drill"
 PROJECT=flash-master-drill
+DRILL_CREATED=""
+DRILL_PASSED=""
 fail() { echo "DRILL FAILED: $*" >&2; exit 1; }
+cleanup() {
+  if [ -n "$DRILL_CREATED" ] && { [ -z "$DRILL_PASSED" ] || [ "$KEEP" != "--keep" ]; }; then
+    (cd "$DRILL" && docker compose down -v) >/dev/null 2>&1 || true
+    cd "$LIVE"
+    sudo rm -rf "${DRILL:?}" >/dev/null 2>&1 || true
+    [ -n "$DRILL_PASSED" ] && echo "drill removed" || echo "drill cleaned up after failure" >&2
+  fi
+}
+trap cleanup EXIT
 
-echo "== checksums =="
+echo "== checksums & key sealing =="
 (cd "$BACKUP" && sha256sum -c --quiet SHA256SUMS) || fail "a checksum does not match"
+[ ! -e "$BACKUP/data.tar.gz" ] || fail "backup contains unencrypted data.tar.gz (J1)"
+[ -f "$BACKUP/data.tar.gz.enc" ] || fail "backup is missing encrypted data.tar.gz.enc"
+if gzip -t "$BACKUP/data.tar.gz.enc" 2>/dev/null; then
+  fail "data.tar.gz.enc is plaintext gzip, not encrypted"
+fi
+if find "$BACKUP" -type f \( -name '*.pk8' -o -name 'data.key' -o -name 'join-links.key' \) | grep -q .; then
+  fail "backup contains plaintext private key or data.key files"
+fi
 want="$(sed -n 's/^sha256: //p' "$BACKUP/kek.txt")"
 have="$(sudo sha256sum "$LIVE/data/master.kek" | cut -d' ' -f1)"
 [ "$want" = "$have" ] || fail "data/master.kek is not the key this backup was made with"
@@ -34,12 +53,17 @@ echo "ok"
 [ ! -e "$DRILL" ] || fail "$DRILL already exists: remove the earlier drill first (see the end of this script)"
 umask 077
 mkdir -p "$DRILL/data" "$DRILL/pgdata" "$DRILL/secrets"
+DRILL_CREATED=yes
 # PostgreSQL runs as uid 70 and must get into its volume (the live pgdata is 775 for the same reason); what it writes
 # inside is its own and 700.
 chmod 755 "$DRILL/pgdata"
 head -c 32 /dev/urandom | base64 | tr -d '\n=/+' > "$DRILL/secrets/postgres.password"
 sudo chown 70:70 "$DRILL/secrets/postgres.password"
-sudo tar -C "$DRILL/data" -xzf "$BACKUP/data.tar.gz"
+sudo bash -c '
+  set -euo pipefail
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass fd:3 -in "$1" 3< <(base64 "$2" | tr -d "\n") | \
+    tar -C "$3" -xzf -
+' _ "$BACKUP/data.tar.gz.enc" "$LIVE/data/master.kek" "$DRILL/data"
 
 cat > "$DRILL/docker-compose.yml" <<YML
 name: $PROJECT
@@ -135,13 +159,9 @@ while read -r slug status _; do
   echo "  $slug answers"
   answered=$((answered + 1))
 done < orgs.restored
+DRILL_PASSED=yes
 echo "DRILL PASSED: $answered active organisation(s) answer from the restored backup $(basename "$BACKUP")"
 
 if [ "$KEEP" = "--keep" ]; then
   echo "kept; remove it with: (cd $DRILL && docker compose down -v) && sudo rm -rf $DRILL"
-else
-  docker compose down -v
-  cd "$LIVE"
-  sudo rm -rf "${DRILL:?}"
-  echo "drill removed"
 fi

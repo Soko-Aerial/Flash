@@ -1,5 +1,68 @@
 # Progress Log
 
+## 2026-12-12 — Deployed ADR-402 to test master on `myserver` and fixed all P0 + P1 multi-tenant audit findings
+
+### Worked on
+1. Verified the Linux workstation setup (`tools/flash-gradle.sh`, Temurin 21 / daemon JDK 25, EmbeddedPostgres) and ran the
+   owed full 11-module server suite for `03a406fe` (ADR-402).
+2. Deployed `03a406fe` (`-PflashServerDebugCommands=true`) to `myserver:~/flash-master` and verified live.
+3. Fixed every P0 (`J1`) and P1 (`#1`–`#8`, `J2`–`J4`) finding (plus ops P2s `J8`, `J10`, `J11`, `J12`) from
+   `docs/audit/2026-12-10-multitenant-review.md`, with targeted tests and a live encrypted backup/restore drill on `myserver`.
+
+### Changed
+- **#1 (P1) Join poll/cancel flood & write lock:** added per-IP `orgJoinPollIp` (600/hour) in `RateLimiter.kt`, enforced before
+  per-id limit on GET and DELETE in `OrgJoinRoutes.kt`, and changed `OrgJoinRequests.poll` from `db.immediate` to read-only
+  `db.withConnection`.
+- **#2 (P1) Logo upload OOM:** capped `LogoImage.MAX_CONCURRENT_DECODES = 1` and decoded the centred square with
+  `sourceRegion` + `setSourceSubsampling` (`MAX_DECODE_SIDE_PIXELS = 1024`), cutting a 4096×4096 16-bit RGBA decode from
+  ~128 MiB to ~8 MiB.
+- **#3 (P1) Stale-restore DB/dir adoption:** added `TenantDatabases.requireAbsent` checked in `OrgProvisioner.roleAndDatabase`
+  before inserting secrets, and refused non-empty pre-existing org directories in `OrgProvisioner.makeDataDir`.
+- **#4 (P1) Admin change-email reservation drop:** checked same-org collision before reserving in `OrgAdmins.changeEmail`, never
+  released an index row on `AdminEmailChange.Taken`, and guarded the same release race in `SimpleConsoleLinks.kt`.
+- **#5 (P1) Delegation renewal stale device limit:** moved secrets/org read, serial computation, signing and write inside one
+  `store.db.immediate` lock in `OrgDelegations.issue`, with `DelegationRenewer.renew` passing `maxDevices = null` so the
+  current `max_devices` is always read inside the lock.
+- **#6 (P1) Monitoring hanging hub timeout:** switched `AdminTenantPort.stats` and `HubTenantRuntimeFactory.probe` to
+  `runInterruptible(Dispatchers.IO)` and ran timed probes/stats on a detached `SupervisorJob` scope in `MasterMonitor` so a
+  wedged hub returns `answers=false` at 3 s instead of holding up `GET /monitor`.
+- **#7 (P1) Mail outbox poison pill:** rejected RFC 5322 special chars `,;()"<>[]\` in `ConsoleEmail.normalize`, validated
+  `InternetAddress(addr, true)` in `MailOutbox.queue`, moved `MimeMessage` creation inside `try` in `AngusMailTransport.send`
+  (`AddressException` -> permanent 501), and handled unknown templates/exceptions as failed rows in `MailOutbox`/`MailWorker`.
+- **#8 (P1) Lost enrolment answer shown as expired:** added `OrgJoinFailure.ENROLL_LOST` and `ojr_enroll_lost`
+  (`OrgJoinFlow.kt`, `FlashOrgJoinCopy.kt`, `FlashOrgJoinMath.kt`, `MASTER-MULTITENANT-PLAN.md` §11.4), clearing the pending
+  request with no false `Expired` notification.
+- **J1 (P0) & J2/J8/J10/J11/J12:** `backup.sh` now encrypts `data/` into `data.tar.gz.enc` under `master.kek` (AES-256-CBC,
+  PBKDF2 600k, atomic `.partial` staging); `restore-drill.sh` fails if any plaintext `*.pk8`/`data.key`/`data.tar.gz` exists,
+  decrypts with `master.kek`, and cleans up on exit via `trap`; `init-master-db.sh` reads the password inside `psql` instead of
+  argv; `MASTER-SERVER-DEPLOYMENT.md` updated for honest backup claims, step 0 `secrets/` + `--clean -d flash_master` restore,
+  complete `scp` list, and the 2026-12-12 deployment record.
+- **J3/J4 (P1) Console UI:** filtered `BOTTOM` through `canOpenConsoleRoute` in `shell.js` so SIMPLE department heads never see
+  "Requests" in the phone bar; dropped redundant stale `PUT` in `organization.js` `removePerson` and refreshed department state
+  before `setHead`.
+
+### Verification
+- Pre-deploy full 11-module server suite on `03a406fe`: **138 suites, 1,149/1,149 passed**; Node UI **146/146** admin, **25/25** master.
+- Live deploy of `03a406fe` to `myserver`: tarball SHA-256 `adcd9303…2104`, healthy in 6 s, `smoke.py` **54 PASS / 0 failures**,
+  `GET /master/api/v1/monitor` **200 OK** (3 orgs running, 3–6 ms probes).
+- Post-fix full suite (`:server:foundation:test` .. `:server:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`):
+  **320 suites, 2,685 tests — 2,685 passed, 0 failed, 0 errors, 0 skipped**; Node UI **148/148** admin, **25/25** master;
+  `bash -n` / `sh -n` clean.
+- Live `J1` backup & restore drill on `myserver`: `backups/20261212T095102Z` (`data.tar.gz.enc` mode 600) -> `DRILL PASSED`
+  (3 active orgs answered, drill removed).
+
+### Remaining
+- Server binary on `myserver` currently runs `03a406fe` (plus updated `backup.sh`/`restore-drill.sh`/`init-master-db.sh`);
+  the new P1 server/UI fixes are verified locally and committed on `feature/master-server` — deploy again when ready (or after
+  any desired P2 fixes from `docs/audit/2026-12-10-multitenant-review.md`).
+- Note: `myserver`'s quick tunnel rotated on reboot to `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com` (synced
+  in `.env`); phones running the old hardcoded debug APK URL will need a rebuild/override to reach the new quick tunnel.
+- Unbuilt sibling worktrees still owed: `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
+
+### Next AI
+Either deploy the new P1 audit-fix commit to `myserver`, address remaining P2 items in `docs/audit/2026-12-10-multitenant-review.md`,
+or build/verify `feature/internet-calls` and `feature/test-infrastructure`.
+
 ## 2026-12-11 — Session record before the owner moves to a Linux laptop (all streams of the 2026-12-09..11 session)
 
 ### Worked on
