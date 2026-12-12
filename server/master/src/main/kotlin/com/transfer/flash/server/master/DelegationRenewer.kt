@@ -46,7 +46,7 @@ class DelegationRenewer(
      */
     fun renew(org: OrgRecord, actor: String): com.transfer.flash.core.hubprotocol.certs.DelegationCert {
         val cert = delegations.issue(
-            org, delegations.hubPublicKey(org), org.maxDevices,
+            org, delegations.hubPublicKey(org), maxDevices = null,
             validToMs = clock() + OrgDelegations.VALID_DAYS * OrgDelegations.DAY_MS,
             actor = actor, action = "org.delegation.renew",
         )

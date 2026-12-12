@@ -1,15 +1,25 @@
 # Current Handoff
 
-> **2026-12-12 (latest) — Stream C (C1 + C2) on `feature/internet-calls`: compiled and host-verified locally. NOT deployed, NOT pushed.**
+> **2026-12-12 (latest) — Stream C (C1 + C2) on `feature/internet-calls`: compiled, host-verified, and synced with `dev` (`d1350707`, which includes `feature/telegram-audit-p1w2-p2` `0bdc76ae` and all 34 `feature/master-server` audit fixes `7a41fb6a`). NOT deployed, NOT pushed.**
 > - Every C1/C2 Kotlin module compiled on the first try with **zero compile errors**.
 > - One test fix applied: added missing `proto.remove` mock to `server/master/master-ui-tests/cloudflare.test.mjs` for `toast.js` auto-dismiss.
-> - **Verified host suites:**
+> - **Verified host suites (pre-merge):**
 >   - Master UI Node: **33/33 passed**; Admin UI Node: **146/146 passed**.
 >   - Server suites: `:server:calls:test` (10/51), `:server:foundation:test` (10/51), `:server:mail:test` (4/21), `:server:messaging:test` (10/119), `:server:identity:test` (12/70), `:server:directory:test` (9/85), `:server:announcements:test` (6/55), `:server:files:test` (3/43), `:server:admin:test` (15/221), `:server:master:test` (22/162), `:server:test` (48/327 — `OperationsAndRolloutDrillsTest` passed 4/4 on `--max-workers=1` after timing out once under `--max-workers=4`). **All 149 server suites / 1,205 server tests passed (0 failures).**
 >   - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (`LanCallNeverTouchesTurnTest` 2/2).
 >   - `:core:calling:jvmTest`: **24 suites, 305/309 passed** (`LanCallNeverTouchesTurnTest[jvm]` 2/2). Only 4 pre-existing Linux webcam-capture failures in `DesktopMediaStackSmokeTest` (`VideoDeviceSource.start` native V4L2 error, unrelated to Stream C).
-> - Note: `feature/internet-calls` is still branched from `03a406fe` (before the `feature/master-server` audit fixes `8d87ab2f..7a41fb6a`). Confirm with owner before merging/rebasing or deploying to `myserver`.
-> - Next: test-server gate (D-16) — CFTURN-01..08 and CFACC-01..08 in `docs/testing/TEST-BACKLOG.md` once the owner supplies C0 Cloudflare credentials and answers the open questions below.
+> - Next: post-merge verification on `feature/internet-calls`, then test-server gate (D-16) — CFTURN-01..08 and CFACC-01..08 in `docs/testing/TEST-BACKLOG.md` once the owner supplies C0 Cloudflare credentials and answers the open questions below.
+
+> **2026-12-12 — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed, verified, and deployed live to `myserver` (`feature/master-server`, pushed at `7a41fb6a`, merged into `dev`).**
+> - **Host gate (post-P2):** **320 Gradle suites, 2,693/2,693 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **149/149** admin + **26/26** master, `py_compile` clean on `admin_add.py`.
+> - **Live test server (`myserver`):** upgraded to `8c8e8f4d` (`a4a7f1d2…04f`, `-PflashServerDebugCommands=true`); pre-upgrade encrypted backup `backups/20261212T111818Z`; `smoke.py` **54/0**; `backup.sh`/`restore-drill.sh`/`init-master-db.sh`/`admin_add.py` all synced (`backups/20261212T095102Z` live drill `DRILL PASSED`); quick tunnel URL `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; `flash-master-console-tunnel` still up; `app.prev` holds `03a406fe`.
+> - **Next:** compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1), or run the owed M8 device session.
+
+> **2026-12-12 — `03a406fe` (ADR-402) deployed & verified on `myserver`; all P0 + P1 findings from `docs/audit/2026-12-10-multitenant-review.md` fixed & verified on Linux (`feature/master-server`).**
+> - **Linux build lock verified:** `tools/flash-gradle.sh` + Temurin 21 / daemon JDK 25 + EmbeddedPostgres all work cleanly on Linux.
+> - **Live test server (`myserver`):** upgraded to `03a406fe` (`adcd9303…2104`, `-PflashServerDebugCommands=true`); pre-upgrade backup `backups/20261212T093324Z`; live quick tunnel rotated on host reboot to `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com` (synced in `.env`); `smoke.py` **54/0**; `GET /master/api/v1/monitor` **200 OK** (3 orgs running, 3–6 ms). Updated `backup.sh`/`restore-drill.sh`/`init-master-db.sh` (P0 `J1` encrypted `data.tar.gz.enc`) deployed and live-drilled on `myserver`: `backups/20261212T095102Z` -> **DRILL PASSED** (3 active orgs). `flash-master-console-tunnel` was left running.
+> - **Audit fixes (`#1`–`#8`, `J1`–`J4`, plus `J8`/`J10`/`J11`/`J12`):** all fixed with targeted tests. Full gate passed: **320 Gradle suites, 2,685/2,685 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **148/148** admin + **25/25** master.
+> - **Next:** deploy the P1 fix build to `myserver` if desired, tackle P2 findings in `docs/audit/2026-12-10-multitenant-review.md`, or compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
 
 > **2026-12-11 — Stream C (C1 + C2) on `feature/internet-calls`, committed locally, written WITHOUT A BUILD: nothing
 > compiled or run, NOT deployed, NOT pushed.**
@@ -26,6 +36,14 @@
 >   (the owner's Cloudflare account, TURN key and API token).
 > - Owner questions: alert addresses (`FLASH_MASTER_ALERT_EMAILS`), usage of replaced keys ("Other keys"), whether a failing
 >   primary key should show in the console, coturn as a last resort when both pool accounts fail.
+
+> **2026-12-11 — Session record; the owner is moving to a Linux laptop.** Read `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md` first.
+> - Four active branches, all local commits, none fully built: `feature/master-server` (`03a406fe` + record),
+>   `feature/test-infrastructure` (`d9a3327b`, 156 business rules, 8 tests WRITTEN), `feature/internet-calls` (`5688323c`, Cloudflare C1/C2, not built),
+>   `feature/telegram-audit-p1w2-p2` (`0bdc76ae`). The index table is in `logs/progress.md` 2026-12-11.
+> - Multi-tenant review committed: `docs/audit/2026-12-10-multitenant-review.md` (1 P0 backups, 11 P1). Write failing tests before fixing.
+> - Test server: the master runs M8, **not** `03a406fe`; the temporary console tunnel `flash-master-console-tunnel` is still up.
+> - Signing key: only copy is `E:\FlashSigningBackup\` (the path in `keystore.properties` is gone). Linux build lock: `tools/flash-gradle.sh` (not yet run).
 
 > **2026-12-10 (latest) — Tenant console and master Monitoring (ADR-402) on `feature/master-server`, committed locally, NOT fully tested, NOT deployed.**
 > - Built: accept a join request as department head; department panel (add person, make/remove head, remove, invite here);
@@ -161,6 +179,8 @@
 > - Owed: MTEN-01..03 (device and a real proxy). Left for M3/M7: `HubStatus.hubHost` drops the path, `linkNeedsConfirmation` compares hosts only.
 > - Next: M2b (server modules, plan §6b), only when the owner says go.
 
+> **2026-12-08 — Source-verified fixes applied for all actionable code defects from the four 2026-12-05 reviews (`ERROR-1108` Findings 1–5 incl. `XFERNOTE-04`, `ERROR-1110`, `1113`, `1114`, `1116..1129`, `834`, `1092`), NOT built or tested yet (no build run per owner instruction).** Four capture-required field findings (`ERROR-1109`, `1111`, `1112`, `1115`) were intentionally left untouched pending two-endpoint/system captures. Next: run Gradle compilation and host unit tests across `:app`, `:desktop`, `:ui:chat`, `:core:*`, and `:webrtc-kmp`, then mark verified errors resolved and commit.
+
 > **2026-12-07 (latest) — The test hub on `myserver` now runs the M1 build on PostgreSQL. No device has reconnected yet.**
 > - Backup: `~/flash-hub/deployments/pre-m1-20261207T203325Z/` holds the old `docker-compose.yml`, `up.sh`, `.env`, `app/`, and `data/` copied after the hub stopped. The `flash-hub.db` SHA-256 `9d5b5172…bd84` matches the live file.
 > - The old distribution is also at `~/flash-hub/app.pre-m1`.
@@ -220,11 +240,22 @@
 > - The V760 runs the earlier debug build of `bb12b9b5`. It had no crash after the first launch, and the phone was disconnected at the end of the session.
 > - Next: install the new debug APK in place, then `DBRACE-01` (fresh install) and `HUBV3-09..16`. The device needs re-enrolment in the org before the Hub tab shows.
 
+> **2026-12-05 — Group and offline sync reviewed at `bb12b9b5` on `feature/telegram-audit-p1w2-p2`.** [Report](../docs/audit/2026-12-05-group-and-offline-sync-review.md) and ERROR-1122–1129 cover failed sends consuming safe history retries, lost paged chains discarding other holders, missing offline group deletes, the delayed join choice cutoff, stale Hub membership/title and invisible or misdirected history requests. Existing host gate 5,033 passed, three skipped, zero failed, and Android debug APK assembled. Start with requester/failover fixes and recovery probes. GSO-01–09 and the previous HGUNK-05 remain pending. Audit only.
+
+> **2026-12-05 — Ordinary-use module bounty at `bb12b9b5` on `feature/telegram-audit-p1w2-p2`.** [27-module audit](../docs/audit/2026-12-05-module-bug-bounty.md) records the host evidence and nine device acceptance checks. `ERROR-1116..1121` are open. First fix `ERROR-1116`: bind a system-share note to the same explicit recipient as its files in both Android Share paths. Host probes also reproduce cleared external history returning, forgetting undeleted Windows files and the legacy false Verified label. Gradle: 7,523 passed, 11 skipped, 15 vendored WebRTC fixture failures. Android lint: zero errors, 190 warnings and one hint. Admin Console: 97/97. The desktop SDK compiles from scratch artifacts in an offline diagnostic run. Strict verification remains blocked by `ERROR-1040`. Audit and logs only. `UXB-01..09` remain TODO.
+
+> **2026-12-05 — FLOG-01–07 host follow-up at `bb12b9b5`.** Owner requested host-only. Android debug assembly and 328 tests passed. Standalone host probes reproduced the missing/null source identity bypass (`ERROR-1110`) and 466 ms thermal state oscillation (`ERROR-1113`). Product code was unchanged and no device was used. [Per-check evidence](../docs/audit/2026-12-05-android-full-log-review.md#host-follow-up--2026-12-05). All physical FLOG checks remain TODO.
+
+> **2026-12-05 — Full Android field log reviewed on `feature/telegram-audit-p1w2-p2`.** [Review and inventory](../docs/audit/2026-12-05-android-full-log-review.md) accounts for all 46,026 timestamped events in the 1–5 Dec Infinix export. New open issues `ERROR-1109..1115` cover LAN send stalls, the app host's missing source identity provider, dial and restart churn, thermal oscillation, diagnostic noise and the Hub directory outage. The export lacks system notification events, and contains no live swarm transfer sequence. No product change. Follow up with `FLOG-01..07`, beginning with app sender source identity and a two-endpoint transfer capture.
+
 > **2026-12-05 — Hub v3 front page (Compose port, phases 1–2) on `feature/telegram-audit-p1w2-p2`, host-verified, committed (`9e24ba4b`, `ec5fa1bc`, docs commit), not pushed.**
 > - Shipped: the Hub tab lands on a front page with the masthead, "the Line", news lead, department faces and groups. `FlashHubSegment.HOME`; lists are pushed with a back bar. Recorded in ADR-391 and `docs/ui/hub-v3-redesign.md` "Implementation log".
 > - Open questions: not answered by the owner. The mock's defaults were used (`HUBV3-08`).
 > - Gate: theme 117, chat JVM 236 and Android-host 226 (`*FlashHub*`), APK, desktop compile. Render fixture inspected.
 > - Next: design note 6 (restyle the reader, lists, person and status), note 8 (440dp desktop pane), device checks `HUBV3-09..16`.
+
+> **2026-12-05 — Transfer notifications reviewed on `feature/telegram-audit-p1w2-p2` at `9e24ba4b`.** [Review](../docs/audit/2026-12-05-transfer-notification-review.md) and `ERROR-1108` record possible stale Android notification updates, asynchronous swarm history that can trigger new alerts, origin rows that show local bytes as send progress, Windows focus replay, and gaps in the shared Transfers tab. Review only. Device checks `XFERNOTE-01..04` are TODO. First follow-up is to compare the Android shade and the matching Transfers row at terminal state and after restart.
+> Focused host verification passed 81 tests across Android and Windows notification suites and shared Transfers logic.
 
 > **2026-12-05 (latest) — Review fixes on `feature/telegram-audit-p1w2-p2`, host-verified, committed, not pushed:** `05617fb5` ERROR-1106 (link host), `a8443b8c` ERROR-1105 (sealing identity survives restart), `999d4f5e` ERROR-1104 (admin-locked name kept on re-enrol), `10388841` ERROR-1103 fixes 1–3 (hub group stays a named group; damaged rows repaired). ERROR-1103 stays OPEN for `HGUNK-01` and fixes 4–6 (startup roster-offer race, raw-id member names, `FlashLogContext` kinds). Owed device checks: `XDEPT-11`, `NAME-11`, `HGUNK-01..04/06`, `BUB-*` link steps. Owner decisions still pending: Hub v3 questions (`docs/ui/hub-v3-redesign.md`), OpenH264 and webrtc-java 1.0.2 (`docs/plans/CALL-HARDWARE-VIDEO.md` §3). `design/hub-v3/shots/` is intentionally untracked.
 

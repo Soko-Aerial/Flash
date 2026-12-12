@@ -9,6 +9,8 @@ import com.transfer.flash.server.storage.query
 import com.transfer.flash.server.storage.update
 import com.transfer.flash.server.tenancy.MailTemplateId
 import com.transfer.flash.server.text.ConsoleEmail
+import jakarta.mail.internet.AddressException
+import jakarta.mail.internet.InternetAddress
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -34,7 +36,8 @@ class DueMail internal constructor(
     val id: Long,
     val mailUuid: String,
     val to: String,
-    val template: MailTemplateId,
+    val template: MailTemplateId?,
+    val rawTemplate: String,
     val attempts: Int,
     internal val sealedParams: ByteArray,
 )
@@ -63,10 +66,15 @@ class MailOutbox(
      */
     fun queue(conn: Connection, orgId: Long?, to: String, template: MailTemplateId, params: Map<String, String>): Long {
         val address = requireNotNull(ConsoleEmail.normalize(to)) { "not an email address" }
+        try {
+            InternetAddress(address, true)
+        } catch (e: AddressException) {
+            throw IllegalArgumentException("not an email address", e)
+        }
         templates.render(template, params)
         val uuid = UUID.randomUUID().toString()
         val now = clock()
-        val sealed = kek.sealBytes(Json.encodeToString(PARAMS, params).toByteArray(Charsets.UTF_8), context(uuid))
+        val sealed = kek.sealBytes(Json.encodeToString(PARAMS, params).toByteArray(Charsets.UTF_8), context(uuid, address, template.id))
         return conn.prepareStatement(
             "INSERT INTO master_mail_outbox (org_id, to_address, template, mail_uuid, params_sealed, status, attempts, next_attempt_at_ms, created_at_ms) " +
                 "VALUES (?, ?, ?, ?, ?, 'queued', 0, ?, ?) RETURNING id",
@@ -89,9 +97,10 @@ class MailOutbox(
                 "WHERE status = 'queued' AND next_attempt_at_ms <= ? ORDER BY next_attempt_at_ms, id LIMIT ?",
             clock(), limit,
         ) { rs ->
+            val rawTemplate = rs.getString("template")
             DueMail(
                 rs.getLong("id"), rs.getString("mail_uuid"), rs.getString("to_address"),
-                MailTemplateId.of(rs.getString("template")) ?: error("unknown mail template ${rs.getString("template")}"),
+                MailTemplateId.of(rawTemplate), rawTemplate,
                 rs.getLong("attempts").toInt(), rs.getBytes("params_sealed"),
             )
         }
@@ -99,7 +108,34 @@ class MailOutbox(
 
     /** The opened parameters of [mail]. Throws [SecurityException] when they do not authenticate under the KEK. */
     fun params(mail: DueMail): Map<String, String> =
-        Json.decodeFromString(PARAMS, String(kek.openBytes(mail.sealedParams, context(mail.mailUuid)), Charsets.UTF_8))
+        Json.decodeFromString(PARAMS, String(kek.openBytes(mail.sealedParams, context(mail.mailUuid, mail.to, mail.rawTemplate)), Charsets.UTF_8))
+
+    /**
+     * Runs [block] while holding a PostgreSQL session advisory lock for mail delivery, so two overlapping master processes
+     * cannot send the same queued row twice. Returns null without running [block] when another process holds the lock.
+     */
+    suspend fun <T> withSendLock(block: suspend () -> T): T? {
+        val conn = db.dataSource.connection
+        var locked = false
+        return try {
+            locked = conn.prepareStatement("SELECT pg_try_advisory_lock(?)").use { st ->
+                st.setLong(1, MAIL_SEND_LOCK_KEY)
+                st.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+            }
+            if (!locked) return null
+            block()
+        } finally {
+            if (locked) {
+                runCatching {
+                    conn.prepareStatement("SELECT pg_advisory_unlock(?)").use { st ->
+                        st.setLong(1, MAIL_SEND_LOCK_KEY)
+                        st.execute()
+                    }
+                }
+            }
+            runCatching { conn.close() }
+        }
+    }
 
     /** [mail] went out: its parameters are wiped. */
     fun markSent(mail: DueMail) {
@@ -113,20 +149,22 @@ class MailOutbox(
 
     /** A temporary failure: [mail] is tried again at [nextAttemptAtMs]. */
     fun markRetry(mail: DueMail, nextAttemptAtMs: Long, error: String) {
+        val safeError = ConsoleEmail.redactAddresses(error).take(ERROR_CHARS)
         db.immediate { conn ->
             conn.update(
                 "UPDATE master_mail_outbox SET attempts = attempts + 1, next_attempt_at_ms = ?, last_error = ? WHERE id = ?",
-                nextAttemptAtMs, error.take(ERROR_CHARS), mail.id,
+                nextAttemptAtMs, safeError, mail.id,
             )
         }
     }
 
     /** [mail] failed for good: its parameters are wiped, as nobody will send it any more. */
     fun markFailed(mail: DueMail, error: String) {
+        val safeError = ConsoleEmail.redactAddresses(error).take(ERROR_CHARS)
         db.immediate { conn ->
             conn.update(
                 "UPDATE master_mail_outbox SET status = 'failed', attempts = attempts + 1, last_error = ?, params_sealed = ? WHERE id = ?",
-                error.take(ERROR_CHARS), wiped(mail), mail.id,
+                safeError, wiped(mail), mail.id,
             )
         }
     }
@@ -167,7 +205,7 @@ class MailOutbox(
     /** Deletes rows created more than 30 days ago, whatever their state; returns how many. */
     fun purge(): Int = db.immediate { conn -> conn.update("DELETE FROM master_mail_outbox WHERE created_at_ms < ?", clock() - RETENTION_MS) }
 
-    private fun wiped(mail: DueMail): ByteArray = kek.sealBytes(ByteArray(0), context(mail.mailUuid))
+    private fun wiped(mail: DueMail): ByteArray = kek.sealBytes(ByteArray(0), context(mail.mailUuid, mail.to, mail.rawTemplate))
 
     companion object {
         const val COMPONENT: String = "mail"
@@ -175,9 +213,11 @@ class MailOutbox(
         private const val ERROR_CHARS = 160
         const val MAX_RECENT: Int = 100
         private const val CONTEXT_PREFIX = "flash-master-mail-v1|"
+        private const val MAIL_SEND_LOCK_KEY: Long = 73918271L
         private val PARAMS = MapSerializer(String.serializer(), String.serializer())
 
-        private fun context(mailUuid: String): String = CONTEXT_PREFIX + mailUuid
+        private fun context(mailUuid: String, toAddress: String, template: String): String =
+            "$CONTEXT_PREFIX$mailUuid|$template|$toAddress"
 
         val MIGRATIONS: List<Migration> = listOf(
             Migration(1, "mail: the master's outbox") { conn ->

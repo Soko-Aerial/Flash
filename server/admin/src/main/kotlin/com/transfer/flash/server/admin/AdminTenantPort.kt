@@ -9,6 +9,7 @@ import com.transfer.flash.server.tenancy.TenantAdminPort
 import com.transfer.flash.server.tenancy.TenantStats
 import com.transfer.flash.server.text.ConsoleEmail
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /**
@@ -25,7 +26,7 @@ class AdminTenantPort(
     private val readStats: (() -> TenantStats)? = null,
 ) : TenantAdminPort {
 
-    override suspend fun stats(): TenantStats? = readStats?.let { read -> withContext(Dispatchers.IO) { read() } }
+    override suspend fun stats(): TenantStats? = readStats?.let { read -> runInterruptible(Dispatchers.IO) { read() } }
 
     override suspend fun listAdmins(): List<AdminSummary> = withContext(Dispatchers.IO) { admins.listAdmins().map(::summary) }
 

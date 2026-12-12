@@ -78,6 +78,7 @@ public object FlashOrgJoinMath {
         OrgJoinFailure.TOO_MANY -> FlashOrgJoinCopy.OJR_TOO_MANY
         OrgJoinFailure.ALREADY_IN_ORG -> FlashOrgJoinCopy.alreadyInOrg(currentOrg ?: org)
         OrgJoinFailure.ENROLL_FAILED -> FlashOrgJoinCopy.withOrg(FlashOrgJoinCopy.OJR_ENROLL_FAILED, org)
+        OrgJoinFailure.ENROLL_LOST -> FlashOrgJoinCopy.OJR_ENROLL_LOST
         OrgJoinFailure.STORAGE_FAILED -> FlashOrgJoinCopy.OJR_STORAGE_FAILED
     }
 
@@ -85,14 +86,20 @@ public object FlashOrgJoinMath {
     public fun card(state: OrgJoinState, nowMs: Long): FlashOrgCardUi? = when (state) {
         is OrgJoinState.Pending -> waiting(state.join.orgName, state.join.slug, state.join.logoSha256, state.join.createdAtMs, nowMs, true)
         is OrgJoinState.Enrolling -> waiting(state.join.orgName, state.join.slug, state.join.logoSha256, state.join.createdAtMs, nowMs, false)
-        is OrgJoinState.Failed -> state.join?.let { join ->
-            if (state.failure == OrgJoinFailure.ENROLL_FAILED) {
-                FlashOrgCardUi(
-                    FlashOrgCardUi.Kind.WAITING, FlashOrgJoinCopy.withOrg(FlashOrgJoinCopy.OJR_ENROLL_FAILED, join.orgName), null,
-                    join.slug, join.logoSha256, FlashOrgJoinCopy.OJR_CANCEL,
-                )
-            } else {
-                waiting(join.orgName, join.slug, join.logoSha256, join.createdAtMs, nowMs, true)
+        is OrgJoinState.Failed -> if (state.failure == OrgJoinFailure.ENROLL_LOST) {
+            FlashOrgCardUi(
+                FlashOrgCardUi.Kind.OUTCOME, FlashOrgJoinCopy.OJR_ENROLL_LOST, null, "", null, FlashOrgJoinCopy.OJR_DISMISS,
+            )
+        } else {
+            state.join?.let { join ->
+                if (state.failure == OrgJoinFailure.ENROLL_FAILED) {
+                    FlashOrgCardUi(
+                        FlashOrgCardUi.Kind.WAITING, FlashOrgJoinCopy.withOrg(FlashOrgJoinCopy.OJR_ENROLL_FAILED, join.orgName), null,
+                        join.slug, join.logoSha256, FlashOrgJoinCopy.OJR_CANCEL,
+                    )
+                } else {
+                    waiting(join.orgName, join.slug, join.logoSha256, join.createdAtMs, nowMs, true)
+                }
             }
         }
         is OrgJoinState.Rejected -> FlashOrgCardUi(

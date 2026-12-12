@@ -145,6 +145,7 @@ object AdminRoutePolicies {
         "PUT /admin/api/v1/org/logo" to AdminRoutePolicy.ORG,
         "DELETE /admin/api/v1/org/logo" to AdminRoutePolicy.ORG,
         "GET /admin/api/v1/org-join-requests" to AdminRoutePolicy.ORG,
+        "POST /admin/api/v1/org-join-requests/reject-all" to AdminRoutePolicy.ORG,
         "POST /admin/api/v1/org-join-requests/{id}/accept" to AdminRoutePolicy.ORG,
         "POST /admin/api/v1/org-join-requests/{id}/reject" to AdminRoutePolicy.ORG,
         "GET /admin/api/v1/setup/status" to AdminRoutePolicy.SELF,

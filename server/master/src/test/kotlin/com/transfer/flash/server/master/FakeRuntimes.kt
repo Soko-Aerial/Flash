@@ -12,11 +12,13 @@ internal class FakeRuntimes : TenantRuntimes {
     val stopped = ArrayList<Long>()
     val runtimes = HashMap<Long, FakeRuntime>()
     var failStart: String? = null
+    var startHook: (suspend (OrgRecord) -> Unit)? = null
     var devices: Long = 0
 
     override fun running(orgId: Long): TenantRuntime? = runtimes[orgId]
 
     override suspend fun start(org: OrgRecord): TenantRuntime {
+        startHook?.invoke(org)
         failStart?.let { throw IllegalStateException(it) }
         return runtimes.getOrPut(org.orgId) { started += org.orgId; FakeRuntime(org.orgId, this) }
     }
@@ -47,8 +49,11 @@ internal class FakeAdminPort(private val orgId: Long, private val devices: () ->
     var links = 0
     /** What [stats] answers; null like a hub that cannot tell. */
     var statsAnswer: com.transfer.flash.server.tenancy.TenantStats? = null
+    /** Optional override for [stats] (e.g. a blocking call to test monitoring timeouts). */
+    var statsHook: (suspend () -> com.transfer.flash.server.tenancy.TenantStats?)? = null
 
-    override suspend fun stats(): com.transfer.flash.server.tenancy.TenantStats? = statsAnswer
+    override suspend fun stats(): com.transfer.flash.server.tenancy.TenantStats? =
+        statsHook?.invoke() ?: statsAnswer
 
     private fun link(admin: AdminSummary, page: String) = AdminLink(
         admin.username, admin.email!!, "https://flash.example/o/org$orgId/console/#/$page/token-${++links}", 1_900_000_000_000L,

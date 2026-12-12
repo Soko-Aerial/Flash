@@ -3,6 +3,9 @@ package com.transfer.flash.server.master
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.tenancy.ListingState
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -86,5 +89,24 @@ class OrgLifecycleTest {
         assertEquals("org.listing.org", audit.page(10, 0).first { it.actor == "org:${org.orgId}" }.action)
         assertFalse(operations.setListingAllowed(424242, true, "ops"))
         assertEquals(ListingState(false, false, false), runBlocking { OrgHooks(store, audit, 424242).listingState() })
+    }
+
+    @Test
+    fun concurrentRestartAndSuspendNeverLeavesASuspendedHubRunning() = runBlocking {
+        val org = org()
+        val enteredStart = CompletableDeferred<Unit>()
+        val releaseStart = CompletableDeferred<Unit>()
+        runtimes.startHook = {
+            enteredStart.complete(Unit)
+            releaseStart.await()
+        }
+        val restartJob = async(Dispatchers.Default) { operations.restart(org.orgId, "ops") }
+        enteredStart.await()
+        val suspendJob = async(Dispatchers.Default) { operations.suspend(org.orgId, "unpaid", "ops") }
+        releaseStart.complete(Unit)
+        restartJob.await()
+        assertTrue(suspendJob.await())
+        assertEquals(OrgStatus.SUSPENDED, store.org(org.orgId)!!.status)
+        assertNull(runtimes.running(org.orgId), "a suspended organisation must not stay running")
     }
 }

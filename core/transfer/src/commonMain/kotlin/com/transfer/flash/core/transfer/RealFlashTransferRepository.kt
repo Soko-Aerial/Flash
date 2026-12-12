@@ -181,7 +181,10 @@ public class RealFlashTransferRepository(
         }
         if (dismissed.isNotEmpty()) {
             val revived = merged.filter { !it.state.isFinished() && it.id.value in dismissed }.mapTo(HashSet()) { it.id.value }
-            if (revived.isNotEmpty()) dismissedFinishedIds.update { it - revived }
+            if (revived.isNotEmpty()) {
+                dismissedFinishedIds.update { it - revived }
+                persistUndismissed(revived.toList())
+            }
         }
     }
 
@@ -2560,6 +2563,12 @@ public class RealFlashTransferRepository(
         repositoryScope.launch { runSuspendCatching { activeStore.dismissStored(ids) } }
     }
 
+    private fun persistUndismissed(ids: List<String>) {
+        val activeStore = store ?: return
+        if (ids.isEmpty()) return
+        repositoryScope.launch { runSuspendCatching { activeStore.undismissStored(ids) } }
+    }
+
     /** Waits for durable rows to be indexed before the host accepts inbound re-offers. */
     public suspend fun awaitRestoredTransfers() {
         identityPersistenceJob?.let { job ->
@@ -2620,6 +2629,13 @@ public class RealFlashTransferRepository(
     private suspend fun restoreStoredTransfers(activeStore: TransferStore) {
         val since = SystemTimeSource.nowMs() - HISTORY_RETENTION_MS
         activeStore.deleteStoredBefore(since)
+        // ERROR-1118: restore dismissed transfer IDs (including external swarm/Hub rows) so cleared
+        // history stays hidden when external bindings republish their persisted rows after restart.
+        val storedDismissed = activeStore.dismissedTransferIds(since)
+        if (storedDismissed.isNotEmpty()) {
+            dismissedFinishedIds.update { it + storedDismissed }
+            updateMergedTransfers()
+        }
         val restored = activeStore.restorableTransfers(since).mapNotNull { stored ->
             val state = FlashTransferState.entries.firstOrNull { it.name == stored.state } ?: return@mapNotNull null
             val direction = FlashTransferDirection.entries.firstOrNull { it.name == stored.direction } ?: return@mapNotNull null

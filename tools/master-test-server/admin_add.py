@@ -8,7 +8,7 @@ the owner reads them there (or imports secrets/master-admin-<name>.otpauth into 
 
     python3 admin_add.py <username>
 """
-import base64, hashlib, hmac, os, pty, re, secrets, struct, sys, time
+import base64, hashlib, hmac, os, pty, re, secrets, select, signal, struct, sys, time
 
 def totp(secret_b32, at=None):
     key = base64.b32decode(secret_b32.upper() + "=" * (-len(secret_b32) % 8))
@@ -36,7 +36,16 @@ def main():
         os.chdir(here)
         os.execvp(cmd[0], cmd)
     out, secret, uri, sent_code, deadline = "", None, None, False, time.time() + 180
-    while time.time() < deadline:
+    timed_out = False
+    while True:
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            timed_out = True
+            break
+        ready, _, _ = select.select([fd], [], [], remaining)
+        if not ready:
+            timed_out = True
+            break
         try:
             chunk = os.read(fd, 4096).decode("utf-8", "replace")
         except OSError:
@@ -56,6 +65,11 @@ def main():
             os.write(fd, (totp(secret) + "\n").encode())
             sent_code = True
             out += "\n"
+    if timed_out:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
     _, status = os.waitpid(pid, 0)
     created = "Master administrator %s created." % user in out
     if created:

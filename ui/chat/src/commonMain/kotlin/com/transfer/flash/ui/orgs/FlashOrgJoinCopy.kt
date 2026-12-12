@@ -44,6 +44,7 @@ public object FlashOrgJoinCopy {
     public const val OJR_REFUSED: String = "{org} couldn't accept this request. Check that this device's date and time are right, then try again."
     public const val OJR_STORAGE_FAILED: String = "Couldn't save your request on this device. Try again."
     public const val OJR_ENROLL_FAILED: String = "{org} accepted you, but joining didn't finish. Flash will try again."
+    public const val OJR_ENROLL_LOST: String = "You were let in, but this device did not finish joining. Ask your admin to remove this device and accept you again."
     public const val OJR_CANCEL_FAILED: String = "Couldn't cancel your request. Check your connection and try again."
     public const val OJR_SENDING: String = "Sending…"
     public const val OJR_DISMISS: String = "Dismiss"
@@ -106,6 +107,7 @@ public object FlashOrgJoinCopy {
         "ojr_refused" to OJR_REFUSED,
         "ojr_storage_failed" to OJR_STORAGE_FAILED,
         "ojr_enroll_failed" to OJR_ENROLL_FAILED,
+        "ojr_enroll_lost" to OJR_ENROLL_LOST,
         "ojr_cancel_failed" to OJR_CANCEL_FAILED,
         "ojr_sending" to OJR_SENDING,
         "ojr_dismiss" to OJR_DISMISS,

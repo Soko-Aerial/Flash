@@ -1211,6 +1211,19 @@ class AdminApiTest {
     }
 
     @Test
+    fun bulkRejectClearsEveryWaitingRequestForOrgAdminsOnly() = testApplication {
+        val r = Realm(hooks = RecordingHooks())
+        mount(r)
+        val s = client.signIn(r)
+        repeat(4) { i -> r.ask("dev-bulk-$i") }
+        val res = client.postJson("/org-join-requests/reject-all", s, OrgJoinRejectBody("Closed"))
+        assertEquals(HttpStatusCode.OK, res.status, res.bodyAsText())
+        assertEquals(4, HubRestCodec.decode<OrgJoinBulkRejectDto>(res.bodyAsText()).rejected)
+        val pending = HubRestCodec.decode<OrgJoinRequestPageDto>(client.getA("/org-join-requests", s).bodyAsText())
+        assertTrue(pending.items.isEmpty())
+    }
+
+    @Test
     fun aStandaloneHubCountsNoOneWaitingToJoin() = testApplication {
         val r = Realm()
         mount(r)

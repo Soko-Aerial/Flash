@@ -28,33 +28,43 @@ class MailWorker(
 ) {
     private val log = LoggerFactory.getLogger(MailWorker::class.java)
 
-    /** Sends every email due now, each at most once per pass; returns how many it tried. */
-    suspend fun sendDue(): Int {
+    /** Sends every email due now, each at most once per pass; returns how many it tried (0 if another process holds the lock). */
+    suspend fun sendDue(): Int = outbox.withSendLock {
         var tried = 0
         val seen = HashSet<Long>()
         while (true) {
             val batch = withContext(Dispatchers.IO) { outbox.due(BATCH) }.filter { seen.add(it.id) }
-            if (batch.isEmpty()) return tried
+            if (batch.isEmpty()) return@withSendLock tried
             for (mail in batch) {
                 if (tried > 0) pace()
                 withContext(Dispatchers.IO) { send(mail) }
                 tried++
             }
         }
-    }
+        @Suppress("UNREACHABLE_CODE")
+        tried
+    } ?: 0
 
     private fun send(mail: DueMail) {
+        val template = mail.template ?: return fail(mail, 0, "unknown mail template")
         val rendered = try {
-            templates.render(mail.template, outbox.params(mail))
+            templates.render(template, outbox.params(mail))
         } catch (e: SecurityException) {
             return fail(mail, 0, "the parameters do not open under the master key")
         } catch (e: IllegalArgumentException) {
             return fail(mail, 0, "the parameters do not fit the template")
+        } catch (e: Exception) {
+            return fail(mail, 0, "the email could not be prepared")
         }
-        when (val outcome = transport.send(OutgoingMail(mail.to, rendered))) {
+        val outcome = try {
+            transport.send(OutgoingMail(mail.to, rendered))
+        } catch (e: Exception) {
+            return fail(mail, 0, "unexpected send failure: ${e.javaClass.simpleName}")
+        }
+        when (outcome) {
             SendOutcome.Sent -> {
                 outbox.markSent(mail)
-                probe(mail.template, "sent", 250)
+                probe(mail.rawTemplate, "sent", 250)
             }
             is SendOutcome.Permanent -> fail(mail, outcome.code, "${outcome.code} ${outcome.detail}")
             is SendOutcome.Temporary -> {
@@ -63,7 +73,7 @@ class MailWorker(
                     fail(mail, outcome.code, "${outcome.code} ${outcome.detail}")
                 } else {
                     outbox.markRetry(mail, clock() + RETRY_MINUTES[attempt - 1] * MINUTE_MS, "${outcome.code} ${outcome.detail}")
-                    probe(mail.template, "retry", outcome.code)
+                    probe(mail.rawTemplate, "retry", outcome.code)
                 }
             }
         }
@@ -71,11 +81,11 @@ class MailWorker(
 
     private fun fail(mail: DueMail, code: Int, error: String) {
         outbox.markFailed(mail, error)
-        probe(mail.template, "failed", code)
+        probe(mail.rawTemplate, "failed", code)
     }
 
-    private fun probe(template: MailTemplateId, status: String, code: Int) {
-        log.info("PROBE: mail.send template={} status={} code={}", template.id, status, code)
+    private fun probe(templateId: String, status: String, code: Int) {
+        log.info("PROBE: mail.send template={} status={} code={}", templateId, status, code)
     }
 
     /** Runs until [scope] ends: a send pass every 10 s and a purge every day. A failing pass is logged and the loop goes on. */

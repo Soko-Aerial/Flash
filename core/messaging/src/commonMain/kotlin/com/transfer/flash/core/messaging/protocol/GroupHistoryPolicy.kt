@@ -125,6 +125,11 @@ public object GroupHistoryPolicy {
         val includeFiles: Boolean,
         val decidedAtMs: Long,
         val lastContactAtMs: Long,
+        /**
+         * Earliest authorized membership boundary (e.g. join-card creation timestamp). Kept separate from
+         * [decidedAtMs] so deferring "Not now" does not cut off messages sent after joining (ERROR-1125).
+         */
+        val joinBoundaryAtMs: Long = decidedAtMs,
     )
 
     /**
@@ -143,8 +148,9 @@ public object GroupHistoryPolicy {
             return GroupHistoryChoice(window, includeFiles = true).takeIf { window > 0L }
         }
         if (state.pending) return null
-        val sinceDecision = (nowMs - state.decidedAtMs).coerceAtLeast(0L)
-        val reachBack = if (state.chosenWindowMs > Long.MAX_VALUE - sinceDecision) Long.MAX_VALUE else state.chosenWindowMs + sinceDecision
+        val boundaryAtMs = if (state.joinBoundaryAtMs > 0L) minOf(state.decidedAtMs, state.joinBoundaryAtMs) else state.decidedAtMs
+        val sinceBoundary = (nowMs - boundaryAtMs).coerceAtLeast(0L)
+        val reachBack = if (state.chosenWindowMs > Long.MAX_VALUE - sinceBoundary) Long.MAX_VALUE else state.chosenWindowMs + sinceBoundary
         val wanted = if (state.lastContactAtMs <= 0L) reachBack else minOf(reachBack, returningWindowMs(ceiling, state.lastContactAtMs, nowMs))
         val choice = clamp(GroupHistoryChoice(wanted, state.includeFiles), ceiling)
         return choice.takeIf { it.messageWindowMs > 0L }

@@ -286,17 +286,24 @@ export function mountOrganization(container, ctx) {
       }
     }
 
+    async function refreshDepartment() {
+      const list = await api.get('/departments');
+      const fresh = Array.isArray(list) ? list.find((x) => x.id === dept.id) : null;
+      if (fresh) dept.adminDeviceIds = fresh.adminDeviceIds || [];
+      return fresh;
+    }
+
     async function removePerson(d, btn) {
       await withBusy(btn, async () => {
         mount(peopleMessage);
         try {
           if (!(await moveDevice(d.deviceId, null))) return;
           rows = rows.filter((x) => x.deviceId !== d.deviceId);
-          if (dept.adminDeviceIds.includes(d.deviceId)) {
-            const next = dept.adminDeviceIds.filter((id) => id !== d.deviceId);
-            await api.put('/departments/' + encodeURIComponent(dept.id), { adminDeviceIds: next });
-            dept.adminDeviceIds = next;
-          }
+          // Moving the device out of the department already clears it from adminDeviceIds on the hub;
+          // re-read the department instead of sending a stale PUT that could overwrite concurrent head changes.
+          await refreshDepartment().catch(() => {
+            dept.adminDeviceIds = dept.adminDeviceIds.filter((id) => id !== d.deviceId);
+          });
           drawPeople();
           syncRow();
           toast(t('org.dept.memberRemoved', { name: d.name || shortId(d.deviceId) }), { kind: 'success' });
@@ -309,8 +316,9 @@ export function mountOrganization(container, ctx) {
     async function setHead(d, makeHead, btn) {
       await withBusy(btn, async () => {
         mount(peopleMessage);
-        const next = makeHead ? [...new Set([...dept.adminDeviceIds, d.deviceId])] : dept.adminDeviceIds.filter((id) => id !== d.deviceId);
         try {
+          await refreshDepartment();
+          const next = makeHead ? [...new Set([...dept.adminDeviceIds, d.deviceId])] : dept.adminDeviceIds.filter((id) => id !== d.deviceId);
           const updated = await api.put('/departments/' + encodeURIComponent(dept.id), { adminDeviceIds: next });
           dept.adminDeviceIds = (updated && updated.adminDeviceIds) || next;
           drawPeople();

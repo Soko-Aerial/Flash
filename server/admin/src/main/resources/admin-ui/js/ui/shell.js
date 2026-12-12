@@ -148,7 +148,8 @@ export function createShell({ onLogout, onHelp }) {
     main.focus();
   });
 
-  const bottomItems = BOTTOM.map((id) => navLink(byId(id), { bottom: true }));
+  const bottomIds = BOTTOM.filter(canOpenConsoleRoute);
+  const bottomItems = bottomIds.map((id) => navLink(byId(id), { bottom: true }));
   const moreBtn = h(
     'button',
     { class: 'fx-bottom-item', type: 'button', on: { click: openMore } },
@@ -220,7 +221,7 @@ export function createShell({ onLogout, onHelp }) {
           else a.removeAttribute('aria-current');
         }
       }
-      if (id && !BOTTOM.includes(id)) moreBtn.setAttribute('aria-current', 'page');
+      if (id && !bottomIds.includes(id)) moreBtn.setAttribute('aria-current', 'page');
       else moreBtn.removeAttribute('aria-current');
       crumb.replaceChildren(h('span', { text: id ? label(id) : t('app.name') }));
     },

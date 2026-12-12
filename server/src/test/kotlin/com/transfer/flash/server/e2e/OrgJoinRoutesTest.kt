@@ -134,12 +134,16 @@ class OrgJoinRoutesTest {
         assertEquals(409, otherKey.statusCode())
         assertEquals(HubErrorCodes.ERR_CONFLICT to "A request from this device is already waiting.", error(otherKey))
 
+        val memberKey = FlashCrypto.generateEcKeyPair()
         hub.invite().let { invite ->
-            assertEquals(200, enrol(hub, invite.token, "dev-member", FlashCrypto.generateEcKeyPair()).statusCode())
+            assertEquals(200, enrol(hub, invite.token, "dev-member", memberKey).statusCode())
         }
-        val member = create(hub, dto(hub, "dev-member", FlashCrypto.generateEcKeyPair()))
+        val member = create(hub, dto(hub, "dev-member", memberKey))
         assertEquals(409, member.statusCode())
         assertEquals(HubErrorCodes.ERR_CONFLICT to "This device is already a member.", error(member))
+        // Finding #9: a different key probing an active member's deviceId must NOT be told 409 already_member.
+        val probeOtherKey = create(hub, dto(hub, "dev-member", FlashCrypto.generateEcKeyPair(), hub.clock.now() + 2))
+        assertEquals(201, probeOtherKey.statusCode())
     }
 
     @Test
@@ -252,7 +256,25 @@ class OrgJoinRoutesTest {
         val other = created(create(hub, dto(hub, "dev-other")))
         repeat(120) { assertEquals(200, poll(hub, made.requestId, made.pollToken).statusCode()) }
         assertEquals(429, poll(hub, made.requestId, made.pollToken).statusCode())
-        assertEquals(429, poll(hub, made.requestId, made.pollToken, method = "DELETE").statusCode(), "withdrawing shares the budget")
+        // Finding #19: DELETE has its own budget so polling cannot starve Cancel.
+        assertEquals(204, poll(hub, made.requestId, made.pollToken, method = "DELETE").statusCode(), "withdrawing has its own budget")
         assertEquals(200, poll(hub, other.requestId, other.pollToken).statusCode(), "each request has its own budget")
+    }
+
+    @Test
+    fun pollingAndCancelAreLimitedPerAddressAcrossDistinctIds() {
+        val hub = hub(
+            limits = {
+                HubRateLimits(
+                    orgJoinCreateIp = TokenBucketLimiter(1_000, 1_000.0),
+                    orgJoinPollIp = TokenBucketLimiter(5, 5.0 / 3_600.0),
+                )
+            },
+        )
+        repeat(5) { i ->
+            assertEquals(404, poll(hub, "random-id-$i", "bad-token").statusCode(), "request $i spends per-IP poll budget")
+        }
+        assertEquals(429, poll(hub, "random-id-5", "bad-token").statusCode(), "6th distinct id from same IP is 429")
+        assertEquals(429, poll(hub, "random-id-6", "bad-token", method = "DELETE").statusCode(), "DELETE shares per-IP budget")
     }
 }

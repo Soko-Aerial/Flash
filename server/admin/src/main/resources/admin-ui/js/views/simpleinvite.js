@@ -26,13 +26,17 @@ export function mountSimpleInvite(container, ctx) {
   const role = selectInput([{ value: 'member', label: t('simple.role.member') }, { value: 'head', label: t('simple.role.head') }], 'member', { ariaLabel: t('simple.role.label') });
   const roleField = field({ label: t('simple.role.label'), control: role, hint: t('simple.role.hint') });
   const syncRole = () => {
+    if (!orgAdmin) {
+      role.value = 'member';
+      return;
+    }
     role.querySelector('option[value="head"]').disabled = !dept.value;
     if (!dept.value) role.value = 'member';
   };
   dept.addEventListener('change', syncRole);
   const usesField = field({ label: t('invites.create.uses'), control: uses, hint: t('simple.invite.uses.hint') });
   const expiryField = field({ label: t('invites.create.expiry'), control: expiry, hint: t('simple.invite.expiry.hint') });
-  const options = h('details', { class: 'disclosure' }, h('summary', { text: t('simple.invite.options') }), h('div', { class: 'stack' }, deptField.el, roleField.el, h('div', { class: 'two-col' }, usesField.el, expiryField.el)));
+  const options = h('details', { class: 'disclosure' }, h('summary', { text: t('simple.invite.options') }), h('div', { class: 'stack' }, deptField.el, orgAdmin ? roleField.el : null, h('div', { class: 'two-col' }, usesField.el, expiryField.el)));
   const create = button({ label: t('simple.invite.button'), variant: 'primary', icon: 'plus' });
 
   api.get('/departments').then(
@@ -55,7 +59,7 @@ export function mountSimpleInvite(container, ctx) {
       mount(message);
       usesField.clearError();
       roleField.clearError();
-      const { body, problem } = simpleInviteBody({ department: dept.value, uses: Number(uses.value), ttlMinutes: Number(expiry.value), head: role.value === 'head' });
+      const { body, problem } = simpleInviteBody({ department: dept.value, uses: Number(uses.value), ttlMinutes: Number(expiry.value), head: orgAdmin && role.value === 'head' });
       if (problem) {
         options.open = true;
         (problem === 'simple.joins.headNeedsDepartment' ? roleField : usesField).setError(t(problem));

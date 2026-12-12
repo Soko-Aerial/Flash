@@ -28,7 +28,11 @@ public class AndroidThermalGovernor(
     private val listeners = LinkedHashSet<(FlashThermalStatus) -> Unit>()
 
     private var _status: FlashThermalStatus = FlashThermalStatus.NONE
-    private var lastStatusChangeAtMs: Long = 0L
+    // ERROR-1113: track OS PowerManager status and battery-temperature heuristic independently so an
+    // OS NONE callback cannot clear an active hot-battery escalation and bypass its dwell/cooling rule.
+    private var osStatus: FlashThermalStatus = FlashThermalStatus.NONE
+    private var batteryStatus: FlashThermalStatus = FlashThermalStatus.NONE
+    private var lastBatteryChangeAtMs: Long = 0L
 
     override val status: FlashThermalStatus
         get() = lock.withLock { _status }
@@ -91,19 +95,30 @@ public class AndroidThermalGovernor(
      * Updates thermal status using battery temperature heuristics with 2.0°C and 15-second hysteresis.
      */
     internal fun onBatteryTemperatureSample(tempC: Double, isQListenerActive: Boolean) {
-        // If API 29+ listener is active and not in battery-critical state, respect SoC sensor
-        if (isQListenerActive && tempC < 45.0) return
-
         val nowMs = SystemTimeSource.nowMs()
-        lock.withLock {
-            val current = _status
-            val nextStatus = calculateHysteresisStatus(tempC, current, nowMs)
-            if (nextStatus != current) {
-                _status = nextStatus
-                lastStatusChangeAtMs = nowMs
-                FlashLog.i("PERFORMANCE", "Battery thermal update: ${tempC}°C -> $nextStatus (was $current)")
-                dispatchListeners(nextStatus)
+        val dispatched: FlashThermalStatus? = lock.withLock {
+            // If API 29+ listener is active and battery is not currently escalated or hot, defer to SoC sensor.
+            // Once batteryStatus is elevated, keep updating so the 2.0°C / 15 s cooling hysteresis can step it back down.
+            if (isQListenerActive && batteryStatus == FlashThermalStatus.NONE && tempC < 45.0) {
+                return@withLock null
             }
+            val nextBattery = calculateHysteresisStatus(tempC, batteryStatus, nowMs)
+            if (nextBattery != batteryStatus) {
+                val oldBattery = batteryStatus
+                batteryStatus = nextBattery
+                lastBatteryChangeAtMs = nowMs
+                FlashLog.i("PERFORMANCE", "Battery thermal update: ${tempC}°C -> $nextBattery (was $oldBattery)")
+            }
+            val effective = maxOf(osStatus, batteryStatus)
+            if (effective != _status) {
+                val old = _status
+                _status = effective
+                FlashLog.i("PERFORMANCE", "Thermal status transition: $old -> $effective (os=$osStatus battery=$batteryStatus)")
+                effective
+            } else null
+        }
+        if (dispatched != null) {
+            dispatchListeners(dispatched)
         }
     }
 
@@ -119,8 +134,8 @@ public class AndroidThermalGovernor(
         if (tempC >= 38.0 && current < FlashThermalStatus.LIGHT) return FlashThermalStatus.LIGHT
 
         // Downward transitions enforce 15s minimum dwell time and 2.0°C delta hysteresis
-        val timeSinceChange = nowMs - lastStatusChangeAtMs
-        if (timeSinceChange < HYSTERESIS_DWELL_MS && lastStatusChangeAtMs > 0L) {
+        val timeSinceChange = nowMs - lastBatteryChangeAtMs
+        if (timeSinceChange < HYSTERESIS_DWELL_MS && lastBatteryChangeAtMs > 0L) {
             return current
         }
 
@@ -134,17 +149,18 @@ public class AndroidThermalGovernor(
     }
 
     private fun updateStatus(newStatus: FlashThermalStatus) {
-        val changed = lock.withLock {
-            if (_status != newStatus) {
+        val dispatched: FlashThermalStatus? = lock.withLock {
+            osStatus = newStatus
+            val effective = maxOf(osStatus, batteryStatus)
+            if (_status != effective) {
                 val old = _status
-                _status = newStatus
-                lastStatusChangeAtMs = SystemTimeSource.nowMs()
-                FlashLog.i("PERFORMANCE", "Thermal status transition: $old -> $newStatus")
-                true
-            } else false
+                _status = effective
+                FlashLog.i("PERFORMANCE", "Thermal status transition: $old -> $effective (os=$osStatus battery=$batteryStatus)")
+                effective
+            } else null
         }
-        if (changed) {
-            dispatchListeners(newStatus)
+        if (dispatched != null) {
+            dispatchListeners(dispatched)
         }
     }
 
