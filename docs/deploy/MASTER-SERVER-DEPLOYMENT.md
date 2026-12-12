@@ -290,6 +290,19 @@ The organisations' own database passwords are sealed in `flash_master` with the 
   restored all 3 active organisations (`alpha-test`, `beta-test`, `soko`), and cleaned itself up (`DRILL PASSED`).
 - Rollback: `rm -rf app && mv app.prev app`, recreate `master`.
 
+## Test deployment record (Multi-tenant audit fixes P0+P1+P2, 2026-12-12)
+
+- Build `8c8e8f4d` (`-PflashServerDebugCommands=true`, `debugCommands=true`); tarball SHA-256 `a4a7f1d2…04f` matching on both
+  ends, plus updated `admin_add.py` (J9 `select` timeout). Full 13-module host suite passed before deploy (320 suites,
+  2,693/2,693 passed; Node UI 149/149 admin, 26/26 master). No schema changes.
+- Before: `deployments/preflight-auditfixes-20261212T111817Z.txt` and encrypted `./backup.sh`
+  (`backups/20261212T111818Z`, 4 databases / 3 organisations, 1.4 MiB). `app.prev` holds `03a406fe`.
+- Upgrade: `master` only; healthy in 6 s, all 3 organisations (`alpha-test`, `beta-test`, `soko`) `running`.
+- Live verification: `smoke.py operator alpha-test beta-test` -> **54 PASS, 0 failures**; `./status.sh` loopback & tunnel
+  `{"status":"ok"}` at `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`.
+- After: `deployments/postflight-auditfixes-20261212T111817Z.txt`; `flash-hub` compose/env SHA-256 unchanged.
+- Rollback: `rm -rf app && mv app.prev app`, recreate `master`.
+
 ## Upgrading the master
 
 ```text

@@ -1,9 +1,9 @@
 # Current Handoff
 
-> **2026-12-12 (latest) — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed & verified on `feature/master-server` (local commits, not pushed); `03a406fe` + encrypted `backup.sh`/`restore-drill.sh` live on `myserver`.**
+> **2026-12-12 (latest) — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed, verified, and deployed live to `myserver` (`feature/master-server`, local commits, not pushed).**
 > - **Host gate (post-P2):** **320 Gradle suites, 2,693/2,693 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **149/149** admin + **26/26** master, `py_compile` clean on `admin_add.py`.
-> - **Live test server (`myserver`):** running `03a406fe` (`adcd9303…2104`) + live-drilled `J1` encrypted backups (`backups/20261212T095102Z`, `DRILL PASSED`); quick tunnel URL `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; `flash-master-console-tunnel` still up. The P1+P2 server/console commits are verified locally and not yet rolled out to `myserver`.
-> - **Next:** deploy the P1+P2 server build (and `admin_add.py`) to `myserver` when ready, or compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
+> - **Live test server (`myserver`):** upgraded to `8c8e8f4d` (`a4a7f1d2…04f`, `-PflashServerDebugCommands=true`); pre-upgrade encrypted backup `backups/20261212T111818Z`; `smoke.py` **54/0**; `backup.sh`/`restore-drill.sh`/`init-master-db.sh`/`admin_add.py` all synced (`backups/20261212T095102Z` live drill `DRILL PASSED`); quick tunnel URL `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; `flash-master-console-tunnel` still up; `app.prev` holds `03a406fe`.
+> - **Next:** compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1), or run the owed M8 device session.
 
 > **2026-12-12 (latest) — `03a406fe` (ADR-402) deployed & verified on `myserver`; all P0 + P1 findings from `docs/audit/2026-12-10-multitenant-review.md` fixed & verified on Linux (`feature/master-server`, local commits, not pushed).**
 > - **Linux build lock verified:** `tools/flash-gradle.sh` + Temurin 21 / daemon JDK 25 + EmbeddedPostgres all work cleanly on Linux.

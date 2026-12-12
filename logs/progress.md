@@ -43,13 +43,14 @@ fixed in `8edd511d`), so **all 34 audit findings (1 P0, 11 P1, 22 P2)** are now 
 - `python3 -m py_compile tools/master-test-server/admin_add.py`: clean.
 
 ### Remaining
-- `myserver` still runs `03a406fe` (plus updated `backup.sh`/`restore-drill.sh`/`init-master-db.sh`); the P1 + P2 server/UI
-  commits are verified locally on `feature/master-server` and ready to deploy to `myserver` whenever requested.
+- `myserver` now runs the full P0+P1+P2 audit-fix build `8c8e8f4d` (tarball SHA-256 `a4a7f1d2…04f`, pre-upgrade encrypted
+  backup `backups/20261212T111818Z`, `smoke.py` **54 PASS / 0 failures**, `admin_add.py` + `backup.sh` + `restore-drill.sh` +
+  `init-master-db.sh` all synced to `~/flash-master/`).
 - Unbuilt sibling worktrees still owed: `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
 
 ### Next AI
-Deploy the combined P1+P2 server build (and updated `admin_add.py`) to `myserver`, or move on to compiling/verifying
-`feature/internet-calls` and `feature/test-infrastructure`.
+Compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1), or run the owed device session
+for Stream M (M8).
 
 ## 2026-12-12 — Deployed ADR-402 to test master on `myserver` and fixed all P0 + P1 multi-tenant audit findings
 
