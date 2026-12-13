@@ -86,6 +86,19 @@ class FlashPopupMenuWiringTest {
     }
 
     @Test
+    fun conversationHeaderProvidesItsMoreButtonForPopupFocusReturn() {
+        val chat = File(findRepoRoot(), "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat")
+        val header = stripKotlinComments(File(chat, "FlashChatHeader.kt").readText())
+        val popup = stripKotlinComments(File(chat, "FlashPopupMenu.kt").readText())
+
+        assertTrue(header.contains(".focusRequester(menuAnchorFocusRequester)"))
+        assertTrue(header.contains("LocalFlashPopupAnchorFocusRequester provides menuAnchorFocusRequester"))
+        assertTrue(popup.contains("LocalFlashPopupAnchorFocusRequester.current"))
+        assertTrue(popup.contains("FlashPopupMenuMath.place("))
+        assertTrue(popup.contains("layoutDirection = layoutDirection"))
+    }
+
+    @Test
     fun flashPopupMenuDrivesSingleAnimatableInGraphicsAndDrawPhases() {
         val root = findRepoRoot()
         val file = File(root, "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashPopupMenu.kt")

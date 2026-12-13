@@ -9053,6 +9053,14 @@ No physical Android phone (`adb devices -l` empty) or `ffmpeg` binary is availab
 
 Device/host checks owed (`TODO` in `docs/testing/TEST-BACKLOG.md`): `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF`.
 
+### Amendment 2026-12-13 — Phase 10 implementation waiver
+
+The owner explicitly authorized all five migrations before M1 sign-off and before the separate row recording.
+This supersedes both sequencing constraints for implementation only. Keep `PARITY-OVF-SIGNOFF` and the
+comparison checks open. The [UI-079 addendum](ui/conversation-overflow-menu.md) records the existing
+row-relative start inset and the four button anchors. Preserve the Nearby verification hint in its action's
+single semantic node. Use one popup and one motion policy across all five sites.
+
 ## ADR-390 — Call video CPU: hardware H.264 between phones (`hwv1`), desktop MEDIUM camera, 1:1 load governor (2026-12-05)
 
 ### Status
