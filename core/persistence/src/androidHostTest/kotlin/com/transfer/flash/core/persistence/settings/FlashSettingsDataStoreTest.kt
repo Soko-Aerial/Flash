@@ -380,11 +380,24 @@ class FlashSettingsDataStoreTest {
             it[intPreferencesKey("double_tap_react")] = 0
             it[intPreferencesKey("quick_reactions")] = 1
             it[intPreferencesKey("send_by_enter")] = 2
+            it[intPreferencesKey("chat_text_scale")] = 3
         }
         job.cancelAndJoin()
         val store = FlashSettingsDataStore(produceFile = { file }, scope = backgroundScope)
         assertTrue(store.doubleTapReact.first())
         assertEquals("", store.quickReactions.first())
         assertEquals("platform", store.sendByEnter.first())
+        assertEquals("100", store.chatTextScale.first())
+    }
+
+    @Test
+    fun messageTextScaleRoundTrip() = runTest {
+        val store = newSettings()
+        assertEquals("chat_text_scale", FlashSettingsDataStore.Keys.chatTextScale.name)
+        assertEquals("100", store.chatTextScale.first())
+        for (value in listOf("85", "115", "130", "150", "100")) {
+            store.setChatTextScale(value)
+            assertEquals(value, store.chatTextScale.first())
+        }
     }
 }

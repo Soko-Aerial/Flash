@@ -1,5 +1,6 @@
 package com.transfer.flash.ui.chat
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -110,6 +111,8 @@ fun FlashMessageFocusOverlay(
     onSaveFile: (() -> Unit)? = null,
     /** User-selected quick bar in display order. */
     quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
+    /** Keep the focused message at its conversation size. */
+    chatTextScale: FlashChatTextScale = FlashChatTextScale.Normal,
 ) {
     val colors = FlashTheme.colors
 
@@ -187,10 +190,12 @@ fun FlashMessageFocusOverlay(
                 )
 
                 // Elevated Focus Bubble Mirror (capped height + internal scroll for long messages)
-                FlashFocusedBubblePreview(
-                    message = message,
-                    modifier = Modifier.padding(bottom = FlashSpacing.space12),
-                )
+                CompositionLocalProvider(LocalFlashChatTextScale provides chatTextScale) {
+                    FlashFocusedBubblePreview(
+                        message = message,
+                        modifier = Modifier.padding(bottom = FlashSpacing.space12),
+                    )
+                }
 
                 // Sculpted Contextual Action Menu Card
                 FlashContextMenuCard(
@@ -445,7 +450,7 @@ fun FlashFocusedBubblePreview(
             if (contentText.isNotBlank()) {
                 Text(
                     text = contentText,
-                    style = typography.bodyDefault,
+                    style = typography.bodyDefault.chatContentStyle(),
                     color = textColor,
                 )
             }

@@ -2,6 +2,7 @@
 
 package com.transfer.flash
 
+import com.transfer.flash.ui.chat.FlashChatTextScale
 import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import com.transfer.flash.ui.settings.FlashEnterMode
 import android.annotation.SuppressLint
@@ -1290,6 +1291,8 @@ private fun FlashShell(
     val store = engine.settingsStore
     val storedSendByEnter by store.sendByEnter.collectAsStateWithLifecycle(initialValue = "platform")
     val sendByEnter = remember(storedSendByEnter) { FlashEnterMode.fromToken(storedSendByEnter) }
+    val storedChatTextScale by store.chatTextScale.collectAsStateWithLifecycle(initialValue = "100")
+    val chatTextScale = remember(storedChatTextScale) { FlashChatTextScale.fromToken(storedChatTextScale) }
     val doubleTapReact by store.doubleTapReact.collectAsStateWithLifecycle(initialValue = true)
     val storedQuickReactions by store.quickReactions.collectAsStateWithLifecycle(initialValue = "")
     val quickReactions = remember(storedQuickReactions) { FlashQuickReactionsCodec.decode(storedQuickReactions) }
@@ -2401,6 +2404,7 @@ private fun FlashShell(
             progressiveFor = progressiveVideoFor,
             progressiveForTransfer = progressiveVideoForTransfer,
             chatWallpaper = chatWallpaper,
+            chatTextScale = chatTextScale,
             doubleTapReact = doubleTapReact,
             quickReactions = quickReactions,
             sendByEnter = sendByEnter,
@@ -3431,6 +3435,7 @@ private fun FlashShell(
             launchAnimation = launchAnimation,
             chromeGlass = settingsChromeGlass,
             motionPreference = FlashMotionPreference.fromToken(motionOverrideToken),
+            chatTextScale = chatTextScale,
             doubleTapReact = doubleTapReact,
             quickReactions = quickReactions,
             sendByEnter = sendByEnter,
@@ -3521,6 +3526,7 @@ private fun FlashShell(
             onSendByEnterChanged = { onSettingsChange(settings.copy(sendByEnter = it)) },
             onQuickReactionsChanged = { onSettingsChange(settings.copy(quickReactions = it)) },
             onDoubleTapReactChanged = { onSettingsChange(settings.copy(doubleTapReact = it)) },
+            onChatTextScaleChanged = { onSettingsChange(settings.copy(chatTextScale = it)) },
             onMotionPreferenceSelected = {
                 onSettingsChange(settings.copy(motionPreference = it))
             },
@@ -4712,6 +4718,9 @@ private suspend fun persistSettingsChange(
     }
     if (updated.doubleTapReact != previous.doubleTapReact) {
         store.setDoubleTapReact(updated.doubleTapReact)
+    }
+    if (updated.chatTextScale != previous.chatTextScale) {
+        store.setChatTextScale(updated.chatTextScale.token)
     }
     // C2: the same token the desktop stores (FlashMotionPreference.token == MOTION_OVERRIDE_*).
     if (updated.motionPreference != previous.motionPreference) {

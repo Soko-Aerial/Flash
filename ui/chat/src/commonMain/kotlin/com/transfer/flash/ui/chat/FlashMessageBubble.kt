@@ -594,7 +594,7 @@ private fun FlashMessageBubbleUltraLow(
                 FlashBubbleBodyText(
                     text = message.text,
                     searchQuery = searchQuery,
-                    style = typography.bodyDefault,
+                    style = typography.bodyDefault.chatContentStyle(),
                     color = bodyColor,
                     linkColor = linkColor,
                     highlightColor = colors.accentPrimary.copy(alpha = 0.35f),
@@ -893,7 +893,7 @@ private fun FlashBubbleSurface(
             ) {
                 FlashText(
                     text = remember(message.text) { message.text.trim() },
-                    style = FlashEmojiTokens.styleForCount(jumboEmojiCount),
+                    style = FlashEmojiTokens.styleForCount(jumboEmojiCount).chatContentStyle(),
                     color = colors.textPrimary,
                     modifier = Modifier.padding(
                         horizontal = FlashSpacing.space4,
@@ -1027,7 +1027,7 @@ private fun FlashBubbleSurface(
                 FlashInlineTextAndMeta(
                     text = message.text,
                     searchQuery = searchQuery,
-                    bodyStyle = typography.bodyDefault,
+                    bodyStyle = typography.bodyDefault.chatContentStyle(),
                     bodyColor = bodyColor,
                     linkColor = linkColor,
                     stretchToLimit = hasWideSibling,
@@ -1057,7 +1057,7 @@ private fun FlashBubbleSurface(
                     FlashBubbleBodyText(
                         text = message.text,
                         searchQuery = searchQuery,
-                        style = typography.bodyDefault,
+                        style = typography.bodyDefault.chatContentStyle(),
                         color = bodyColor,
                         linkColor = linkColor,
                         highlightColor = colors.accentPrimary.copy(alpha = 0.35f),

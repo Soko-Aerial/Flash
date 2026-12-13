@@ -76,4 +76,17 @@ class CustomizationHostWiringTest {
         assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
             .contains("doubleTapReact = doubleTapReact,"))
     }
+
+    @Test
+    fun chatTextScaleConnectsSettingsToConversation() {
+        val host = mainActivity()
+        assertTrue(host.contains("store.chatTextScale.collectAsStateWithLifecycle"))
+        assertTrue(host.contains("store.setChatTextScale(updated.chatTextScale.token)"))
+        assertTrue(host.contains("settings.copy(chatTextScale = it)"))
+        assertTrue(host.contains("onChatTextScaleChanged ="))
+        assertTrue(host.substringAfter("FlashConversationScreen(").substringBefore("chatWallpaperCustom =")
+            .contains("chatTextScale = chatTextScale,"))
+        assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
+            .contains("chatTextScale = chatTextScale,"))
+    }
 }

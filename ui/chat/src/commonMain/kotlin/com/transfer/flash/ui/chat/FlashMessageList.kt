@@ -1,5 +1,6 @@
 package com.transfer.flash.ui.chat
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -137,6 +138,8 @@ fun FlashMessageList(
     reactionsAllowed: Boolean = true,
     /** Disable the B5 gesture without changing manual reactions. */
     doubleTapReact: Boolean = true,
+    /** Size of message content in this conversation. */
+    chatTextScale: FlashChatTextScale = FlashChatTextScale.Normal,
     /**
      * Task 7b: the optional per-conversation accent, already resolved for the active theme (see
      * [FlashConversationAccentMath]). It tints the group sender names and the incoming quoted-reply
@@ -414,7 +417,8 @@ fun FlashMessageList(
     val currentOnLinkClick by rememberUpdatedState(onLinkClick)
     val messageInfoOffered = onOpenMessageInfo != null
 
-    Box(modifier = modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalFlashChatTextScale provides chatTextScale) {
+        Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -674,6 +678,7 @@ fun FlashMessageList(
                     }
                 },
             )
+        }
         }
     }
 }

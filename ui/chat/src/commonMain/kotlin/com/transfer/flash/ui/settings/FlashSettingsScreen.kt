@@ -2,6 +2,7 @@
 
 package com.transfer.flash.ui.settings
 
+import com.transfer.flash.ui.chat.FlashChatTextScale
 import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -229,6 +230,8 @@ data class FlashSettingsModel(
     val uiScale: Float = FlashInterfaceScale.DEFAULT,
     /** C2: "Animations", persisted as `reduce_motion_override` on both hosts. */
     val motionPreference: FlashMotionPreference = FlashMotionPreference.System,
+    /** Local chat_text_scale preference. */
+    val chatTextScale: FlashChatTextScale = FlashChatTextScale.Normal,
     /** Local double_tap_react preference. */
     val doubleTapReact: Boolean = true,
     /** Local quick_reactions preference. */
@@ -442,7 +445,7 @@ object FlashSettingsMath {
                 "Theme presets", "Import theme", "Export theme", ".flashtheme",
             ),
         ),
-        CHATS("Chats", "Message preferences", listOf("Enter key", "Quick reactions", "Double-tap to react 👍")),
+        CHATS("Chats", "Message preferences", listOf("Enter key", "Quick reactions", "Double-tap to react 👍", "Message text size")),
         STORAGE(
             "Storage & Downloads",
             "Received files and auto-download rules",
@@ -537,6 +540,7 @@ object FlashSettingsMath {
     )
     internal val quickRowTerms = listOf("Quick reactions", "emoji", "reorder")
     internal val doubleTapRowTerms = listOf("Double-tap to react 👍", "double tap", "thumbs up")
+    internal val chatTextRowTerms = listOf("Message text size", "font", "bubbles", "zoom text")
     internal val enterRowTerms = listOf("Enter key", "keyboard", "Ctrl+Enter", "send", "new line", "platform default")
     internal val animationsRowTerms = listOf(
         FlashCustomizationCopy.ANIMATIONS_TITLE,
@@ -656,6 +660,7 @@ object FlashSettingsMath {
         showInterfaceSize: Boolean = false,
         showAnimations: Boolean = false,
         showEnter: Boolean = true,
+        showChatText: Boolean = false,
         showQuick: Boolean = false,
         showDoubleTap: Boolean = false,
         showBattery: Boolean = true,
@@ -695,6 +700,7 @@ object FlashSettingsMath {
             }
             Section.CHATS -> buildList {
                 if (showEnter) add(enterRowTerms)
+                if (showChatText) add(chatTextRowTerms)
                 if (showQuick) add(quickRowTerms)
                 if (showDoubleTap) add(doubleTapRowTerms)
             }
@@ -775,6 +781,7 @@ object FlashSettingsMath {
             model.chromeGlass == d.chromeGlass &&
             FlashInterfaceScale.nearestStep(model.uiScale) == d.uiScale &&
             model.motionPreference == d.motionPreference &&
+            model.chatTextScale == d.chatTextScale &&
             model.doubleTapReact == d.doubleTapReact &&
             model.quickReactions == d.quickReactions &&
             model.sendByEnter == d.sendByEnter &&
@@ -857,6 +864,8 @@ fun FlashSettingsScreen(
     onUiScaleSelected: ((Float) -> Unit)? = null,
     /** C2: Settings → Appearance → "Animations". Null hides the row. */
     onMotionPreferenceSelected: ((FlashMotionPreference) -> Unit)? = null,
+    /** Update message text size on selection. */
+    onChatTextScaleChanged: ((FlashChatTextScale) -> Unit)? = null,
     /** Toggle double-tap on message bubbles. */
     onDoubleTapReactChanged: ((Boolean) -> Unit)? = null,
     /** Persist the six ordered quick reactions. */
@@ -1030,6 +1039,7 @@ fun FlashSettingsScreen(
                 if (model.chromeGlass != d.chromeGlass) onChromeGlassChanged?.invoke(d.chromeGlass)
                 if (FlashInterfaceScale.nearestStep(model.uiScale) != d.uiScale) onUiScaleSelected?.invoke(d.uiScale)
                 if (model.motionPreference != d.motionPreference) onMotionPreferenceSelected?.invoke(d.motionPreference)
+                if (model.chatTextScale != d.chatTextScale) onChatTextScaleChanged?.invoke(d.chatTextScale)
                 if (model.doubleTapReact != d.doubleTapReact) onDoubleTapReactChanged?.invoke(d.doubleTapReact)
                 if (model.quickReactions != d.quickReactions) onQuickReactionsChanged?.invoke(d.quickReactions)
                 if (model.sendByEnter != d.sendByEnter) onSendByEnterChanged?.invoke(d.sendByEnter)
@@ -1184,6 +1194,7 @@ fun FlashSettingsScreen(
     val showChatsSection = FlashSettingsMath.sectionVisible(
         query, FlashSettingsMath.Section.CHATS,
         showEnter = onSendByEnterChanged != null,
+        showChatText = onChatTextScaleChanged != null,
         showQuick = onQuickReactionsChanged != null,
         showDoubleTap = onDoubleTapReactChanged != null,
     )
@@ -1434,6 +1445,21 @@ fun FlashSettingsScreen(
                     checked = model.doubleTapReact,
                     onCheckedChange = onDoubleTapReactChanged,
                 )
+                if (onChatTextScaleChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.chatTextRowTerms.toTypedArray())
+                ) SettingsCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space12)) {
+                        SettingsModeOptions(
+                            title = "Message text size",
+                            options = FlashChatTextScale.entries,
+                            selected = model.chatTextScale,
+                            labelFor = { it.token + "%" },
+                            subtitle = "Applies to messages, captions and replies.",
+                            onSelected = onChatTextScaleChanged,
+                        )
+                        FlashMessageTextPreview(model.chatTextScale)
+                    }
+                }
             }
         }
 

@@ -46,4 +46,32 @@ class FlashCustomizationWiringTest {
         assertTrue(bubble.split("onQuickReact = effectiveQuickReact").size == 3)
         assertTrue(bubble.split("onDoubleClick = onQuickReact?.let").size == 3)
     }
+
+    @Test
+    fun onlyMessageContentReadsTheSize() {
+        val settings = source("settings/FlashSettingsScreen")
+        val preview = source("settings/FlashMessageTextPreview")
+        val screen = source("chat/FlashConversationScreen")
+        val bubble = source("chat/FlashMessageBubble")
+        val quote = source("chat/FlashQuotedReplyCard")
+        assertTrue(source("chat/FlashChatTextScale").contains("textDirection = TextDirection.Content"))
+        assertTrue(settings.contains("FlashMessageTextPreview(model.chatTextScale)"))
+        assertTrue(settings.contains("onSelected = onChatTextScaleChanged"))
+        assertTrue(preview.split("FlashMessageBubble(").size == 3 && preview.contains("FlashQuotedReplyUi("))
+        assertTrue(screen.split("chatTextScale = chatTextScale").size == 3)
+        for (path in listOf("chat/FlashMessageList", "chat/FlashMessageContextMenu")) {
+            assertTrue(source(path).contains("LocalFlashChatTextScale provides chatTextScale"))
+        }
+        assertTrue(bubble.split("typography.bodyDefault.chatContentStyle()").size == 4)
+        assertTrue(bubble.contains("FlashEmojiTokens.styleForCount(jumboEmojiCount).chatContentStyle()"))
+        assertTrue(bubble.split(".chatContentStyle()").size == 5)
+        assertTrue(quote.contains("captionEmphasis.chatContentStyle()"))
+        assertTrue(quote.contains("captionDefault.chatContentStyle()"))
+        assertTrue(quote.contains("layoutDirection == LayoutDirection.Rtl) size.width - barWidthPx"))
+        for (path in listOf("chat/FlashChatListRow", "chat/FlashChatListScreen", "chat/FlashChatHeader",
+            "chat/FlashComposer", "settings/FlashSettingsScreen")) {
+            val code = source(path)
+            assertTrue("LocalFlashChatTextScale" !in code && ".chatContentStyle()" !in code, path)
+        }
+    }
 }

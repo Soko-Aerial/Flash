@@ -1,10 +1,39 @@
 # Progress Log
 
+## 2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending)
+
+Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.
+
+Local commit on feature/chat-customization-c3-c12 immediately after 49f1431b.
+Ran one module at a time from the worktree root after free -h and a 4 GiB available check.
+Ran `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+Task arguments (one invocation per line)
+
+    :ui:theme:jvmTest
+    :core:persistence:testAndroidHostTest
+    :ui:chat:jvmTest
+    :ui:chat:testAndroidHostTest
+    :desktop:jvmTest :desktop:compileKotlinJvm
+    :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/71/0/0 · :ui:chat:jvmTest 141/1161/0/0 · :ui:chat:testAndroidHostTest 113/1079/0/0 · :desktop:jvmTest 63/398/0/5 · :app:testDebugUnitTest 36/247/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+
+### Triple check
+1. AX.1 message-bubble.md C5 DESIGNED using T14/T15 and Q3. AX.2 messageTextScaleRoundTrip, messageTextScaleRoundTripAndFallback, wrongPreferenceTypesUseChatDefaults and tokensAreExactAndInvalidValuesFallBackToNormal. AX.3 chatTextScaleConnectsSettingsToConversation on both hosts and onlyMessageContentReadsTheSize. C5.1 FlashChatTextScaleTest covers the clamp, line height and inline placement. DesktopChatTextScaleTest renders all five sizes. Existing FlashAlbumFixesTest, FlashAlbumMathTest, FlashAlbumRowContentTypeTest, FlashInlineMetaMathTest, FlashChatPagingAndAnchorTest (including both DT-05 cases) and FlashViewportAnchorTest passed on both targets, plus FlashAlbumWiringSourceTest on JVM. No expectation changes.
+   AX.4 maps to CUST-05. AX.5 requires no new ADR here. AX.6 see results above.
+2. CUST-05 covers links and search, grouping, wash, captions, emoji, process death, keyboard, TalkBack and both low tiers. Real desktop Compose renders exercise 320 dp, RTL, dark mode and OS 100% and 200%. At 200%, 130% and 150% have the same measured height. CUST-PERF-01 and CUST-05-SIGNOFF pending.
+3. Reviewed staged diff against 49f1431b and ran git diff --check. Independent reviewer review_c5 caught the quote accent on the wrong edge in RTL and a missing 16 dp list inset on either side of the render fixture. Mirrored the bar, matched the card width to 264 dp and repeated chat tests. Visual inspection then caught reversed punctuation (ERROR-1144). Repeated chat and desktop checks after the paragraph fix. One desktop retry terminated with exit 143 (ERROR-1145). The identical locked rerun passed and produced fresh XML. Desktop renders are under desktop/build/reports/chat-text-size.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review.
+
 ## 2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending)
 
 Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.
 
-Local commit on feature/chat-customization-c3-c12 immediately after 0e064bd5.
+Local commit 49f1431b on feature/chat-customization-c3-c12 after 0e064bd5.
 Ran one module at a time from the worktree root after free -h and a 4 GiB available check.
 Ran `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
 Task arguments (one invocation per line)
@@ -33,7 +62,7 @@ No device, visual parity or performance claims. Next implement C5, then stop for
 
 Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
 
-Local commit on feature/chat-customization-c3-c12 immediately after d1350707.
+Local commit 0e064bd5 on feature/chat-customization-c3-c12 after d1350707.
 Ran each task below separately from the worktree root after free -h and a 4 GiB available check.
 Command per task was `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <task>`.
 JUnit suites/tests/failed/skipped from XML (zero errors).

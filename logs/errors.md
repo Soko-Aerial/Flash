@@ -1,5 +1,35 @@
 # Error Log
 
+## ERROR-1145 — C5 desktop verification interrupted (2026-12-13)
+
+Linux, Temurin 21 launcher, Gradle JVM 25. The repeat desktop gate ended with exit 143
+during DesktopEngineTlsBindingTest without a Gradle summary. No failing assertion was
+reported. The sender of the termination signal is unknown. Discard the stale XML in this
+situation. After checking available RAM, repeated :desktop:jvmTest :desktop:compileKotlinJvm
+through the same locked command in logs/progress.md, without changes or filters.
+Completed in 193s, 63 suites, 398 tests, zero errors or failures, five skips.
+Status: RESOLVED (verification recovered)
+
+## ERROR-1144 — English punctuation on the wrong end of RTL message lines
+
+### Date, environment and symptom
+2026-12-13, Linux desktop Compose ImageComposeScene, 320 dp window, 200% system font,
+RTL, dark palette. The C5 preview displayed “?library” and “.noon” in English paragraphs.
+The quote marker also used absolute left while its padding used logical start.
+
+### Cause and fix
+Scaling the existing styles alone preserved the interface's paragraph direction for mixed
+scripts. FlashChatTextScale.kt now sets TextDirection.Content for body and quote text.
+FlashQuotedReplyCard.kt draws the bar at logical start. The first render fixture left out
+the Settings list inset. DesktopChatTextScaleTest.kt now allows 264 dp inside the 320 dp window.
+
+### Verification
+Inspected both desktop renders after the change. Full English sentences end with the intended
+punctuation, the two-line quote ellipsis follows the text and the accent stays on the right in RTL.
+CUST-05 still covers mixed scripts on physical hardware.
+
+Status: RESOLVED (desktop render)
+
 ## ERROR-1133 — Macrobenchmark taps through the Android launch overlay too early
 
 ### Date and area

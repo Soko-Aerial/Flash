@@ -378,6 +378,8 @@ fun FlashConversationScreen(
      * value and passes it here. Default keeps every preview and older caller on the shipped surface.
      */
     chatWallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
+    /** Local chat_text_scale preference. */
+    chatTextScale: FlashChatTextScale = FlashChatTextScale.Normal,
     /** Local double_tap_react preference. */
     doubleTapReact: Boolean = true,
     /** Local quick_reactions preference. */
@@ -1359,6 +1361,7 @@ fun FlashConversationScreen(
                 .onGloballyPositioned { contentOrigin = it.boundsInWindow().topLeft },
         ) {
             FlashMessageList(
+                chatTextScale = chatTextScale,
                 messages = displayedMessages,
                 onOpenMessageActions = { msg -> focusedMessage = msg },
                 selectedMessageIds = selectedMessageIds,
@@ -1664,6 +1667,7 @@ fun FlashConversationScreen(
                 .orEmpty()
         }
         FlashMessageFocusOverlay(
+            chatTextScale = chatTextScale,
             quickReactions = quickReactions,
             message = localMessages.firstOrNull { it.id == msg.id } ?: msg,
             onDismiss = { focusedMessage = null },

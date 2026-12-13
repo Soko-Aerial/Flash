@@ -2,6 +2,7 @@
 
 package com.transfer.flash.ui.settings
 
+import com.transfer.flash.ui.chat.FlashChatTextScale
 import com.transfer.flash.core.common.perf.FlashMotionPolicy
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import kotlin.test.Test
@@ -241,5 +242,15 @@ class FlashCustomizationSettingsTest {
         assertTrue(model.doubleTapReact)
         assertFalse(FlashSettingsMath.isAtDefaults(model.copy(doubleTapReact = false)))
         assertFalse(FlashSettingsMath.isAtDefaults(model.copy(quickReactions = model.quickReactions.reversed())))
+    }
+
+    @Test
+    fun chatTextSearchAndReset() {
+        val chats = FlashSettingsMath.Section.CHATS
+        assertTrue(FlashSettingsMath.sectionVisible("font", chats, showChatText = true))
+        assertFalse(FlashSettingsMath.sectionVisible("font", chats, showChatText = false))
+        val model = FlashSettingsModel()
+        assertEquals(FlashChatTextScale.Normal, model.chatTextScale)
+        assertFalse(FlashSettingsMath.isAtDefaults(model.copy(chatTextScale = FlashChatTextScale.Small)))
     }
 }

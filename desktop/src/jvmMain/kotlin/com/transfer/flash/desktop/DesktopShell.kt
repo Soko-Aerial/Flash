@@ -3253,9 +3253,13 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     val doubleTapReact by remember(engine) {
         engine.settings.map { it.doubleTapReact }.distinctUntilChanged()
     }.collectAsState(initial = engine.settings.value.doubleTapReact)
+    val chatTextScale by remember(engine) {
+        engine.settings.map { it.chatTextScale }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.chatTextScale)
     FlashConversationScreen(
         state = conversationState,
         chatWallpaper = chatAppearance.first,
+        chatTextScale = chatTextScale,
         doubleTapReact = doubleTapReact,
         quickReactions = quickReactions,
         sendByEnter = sendByEnter,
@@ -4918,6 +4922,7 @@ private fun DesktopSettingsDestination(
             chromeGlass = desktopSettings.chromeGlass,
             uiScale = desktopSettings.uiScale,
             motionPreference = FlashMotionPreference.fromToken(desktopSettings.reduceMotionOverride),
+            chatTextScale = desktopSettings.chatTextScale,
             doubleTapReact = desktopSettings.doubleTapReact,
             quickReactions = desktopSettings.quickReactions,
             sendByEnter = desktopSettings.sendByEnter,
@@ -5071,6 +5076,9 @@ private fun DesktopSettingsDestination(
         },
         onDoubleTapReactChanged = { choice ->
             scope.launch { engine.updateSettings { it.copy(doubleTapReact = choice) } }
+        },
+        onChatTextScaleChanged = { choice ->
+            scope.launch { engine.updateSettings { it.copy(chatTextScale = choice) } }
         },
         onMotionPreferenceSelected = { preference ->
             scope.launch { engine.updateSettings { it.copy(reduceMotionOverride = preference.token) } }

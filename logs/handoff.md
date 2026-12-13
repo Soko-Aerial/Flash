@@ -1,11 +1,17 @@
 # Current Handoff
 
-> **2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending).** Local feature/chat-customization-c3-c12 after 0e064bd5, unpushed.
+> **2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending).** Local feature/chat-customization-c3-c12 after 49f1431b, unpushed.
+> Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.
+> Suites/tests/failed/skipped (zero errors) — :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/71/0/0 · :ui:chat:jvmTest 141/1161/0/0 · :ui:chat:testAndroidHostTest 113/1079/0/0 · :desktop:jvmTest 63/398/0/5 · :app:testDebugUnitTest 36/247/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+> Desktop review files in desktop/build/reports/chat-text-size/preview-{100,200}.png. See ERROR-1144 (RTL) and ERROR-1145 (desktop rerun).
+> Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review. See CHAT-CUSTOMIZATION-PORT §13 and logs/progress.md. No phones touched.
+
+> **2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending).** Local feature/chat-customization-c3-c12 at 49f1431b, unpushed.
 > Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.
 > Suites/tests/failed/skipped (zero errors) — :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/70/0/0 · :ui:chat:jvmTest 140/1156/0/0 · :ui:chat:testAndroidHostTest 112/1075/0/0 · :desktop:jvmTest 62/395/0/5 · :app:testDebugUnitTest 36/246/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
 > Next implement C5, then stop for CUST-05-SIGNOFF. See CHAT-CUSTOMIZATION-PORT §13 and logs/progress.md. No phones touched.
 
-> **2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending).** Local feature/chat-customization-c3-c12 after d1350707, unpushed.
+> **2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending).** Local feature/chat-customization-c3-c12 at 0e064bd5, unpushed.
 > Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
 > Suites/tests/failed/skipped (zero errors) — :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/68/0/0 · :ui:chat:jvmTest 139/1150/0/0 · :ui:chat:testAndroidHostTest 111/1070/0/0 · :desktop:jvmTest 62/392/0/5 · :app:testDebugUnitTest 36/244/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed
 > Next implement C4 using reaction-system.md (UI-009). See CHAT-CUSTOMIZATION-PORT §13 and logs/progress.md. No phones touched.

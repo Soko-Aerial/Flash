@@ -927,6 +927,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending).** Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×. Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review.
+
 **2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending).** Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device. Next implement C5, then stop for CUST-05-SIGNOFF.
 
 **2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending).** Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default. Next implement C4 using reaction-system.md (UI-009).

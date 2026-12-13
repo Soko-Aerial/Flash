@@ -10604,3 +10604,24 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Steps: choose six emoji including a duplicate, reorder by long-press drag and arrows, cancel a drag, kill and relaunch. Check an unsupported glyph. In landscape with a long outgoing message, Close must stay clear of every action. Open a chat, change the double-tap switch both ways and reopen the context menu. Try single tap, double tap and manual reactions, then Reset.
 - Pass: all six choices remain reachable and ordered, duplicates swap, cancelled drags discard, unsupported glyph stays stored. Off removes single-tap delay and quick action. On toggles 👍 once. Manual reactions always work where permitted. Reset restores the original six and page reset enables double-tap.
 - Status: TODO
+
+### CUST-05 — Message text size (CHAT-CUSTOMIZATION-PORT §4 C5, Q3)
+
+- Setup: Android and desktop. Use 320 dp, both directions, light/dark, LOW/ULTRA_LOW, keyboard and TalkBack. Prepare mixed Arabic and English text with punctuation, a long highlighted link, reply, captioned album, emoji-only message and a grouped outgoing sequence with wash.
+- Steps: compare all five choices at OS font 100% and 200%. Check the preview against a conversation, search, long-press focus, page back, add a reaction, switch chats and relaunch after a process kill. Reset.
+- Pass: only message content and quoted replies change size. Inline time wraps cleanly. No clipped glyphs or overlap, broken grouped corners or lost wash. Search, link hit boxes, paging and DT-05 anchors work. Settings labels remain readable, size and selection announced. At OS 200%, 130% and 150% reach the same ceiling. Reset returns to 100%.
+- Status: TODO
+
+### CUST-05-SIGNOFF — Owner look review (CHAT-CUSTOMIZATION-PORT §5.5, §10)
+
+- Setup: owner, Telegram references T14/T15, CUST-05 on both hosts and desktop/build/reports/chat-text-size/preview-{100,200}.png from DesktopChatTextScaleTest.
+- Steps: compare readability, reflow, size control and preview with the references, allowing the deviations in message-bubble.md.
+- Pass: owner explicitly accepts the C5 appearance on both hosts. Record date, build and devices before continuing to C6.
+- Status: TODO
+
+### CUST-PERF-01 — Seeded conversation scroll (CHAT-CUSTOMIZATION-PORT §5.4)
+
+- Setup: slowest Android phone, benchmark seeded conversation journey, baseline and C5 at 150%. Repeat after C6/C9 photo wallpaper and C7 Comfortable become available.
+- Steps: run identical scrolling journeys at each setting and capture frame timings and allocations.
+- Pass: meets CHAT-BUBBLES-TELEGRAM-UPGRADE §5.4 scroll budget, with no new per-frame allocations. Log measurements in logs/experiments.md.
+- Status: TODO

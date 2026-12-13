@@ -1,5 +1,6 @@
 package com.transfer.flash.desktop
 
+import com.transfer.flash.ui.chat.FlashChatTextScale
 import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import com.transfer.flash.ui.settings.FlashEnterMode
 import androidx.compose.ui.input.key.Key
@@ -213,5 +214,29 @@ class DesktopCustomizationTest {
         File(dir, "settings.properties").writeText("quick_reactions=bad\ndouble_tap_react=broken")
         assertEquals(FlashQuickReactionsCodec.defaults, store.loadSettings().quickReactions)
         assertTrue(store.loadSettings().doubleTapReact)
+    }
+
+    @Test
+    fun chatTextScaleConnectsSettingsToConversation() {
+        val host = source("DesktopShell")
+        assertTrue(host.contains("engine.settings.map { it.chatTextScale }"))
+        assertTrue(host.contains("chatTextScale = desktopSettings.chatTextScale"))
+        assertTrue(host.contains("it.copy(chatTextScale = choice)"))
+        assertTrue(host.contains("onChatTextScaleChanged ="))
+        assertTrue(host.contains("chatTextScale = chatTextScale,"))
+    }
+
+    @Test
+    fun messageTextScaleRoundTripAndFallback() {
+        val dir = newDir()
+        val store = DesktopSettingsStore(dir)
+        assertEquals("chat_text_scale", DesktopSettingsStore.KEY_CHAT_TEXT_SCALE)
+        assertEquals(FlashChatTextScale.Normal, store.loadSettings().chatTextScale)
+        for (scale in FlashChatTextScale.entries) {
+            store.saveSettings(store.loadSettings().copy(chatTextScale = scale))
+            assertEquals(scale, DesktopSettingsStore(dir).loadSettings().chatTextScale)
+        }
+        File(dir, "settings.properties").writeText("chat_text_scale=125")
+        assertEquals(FlashChatTextScale.Normal, store.loadSettings().chatTextScale)
     }
 }

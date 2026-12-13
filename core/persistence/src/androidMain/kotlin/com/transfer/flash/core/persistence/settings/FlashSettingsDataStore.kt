@@ -57,6 +57,8 @@ public class FlashSettingsDataStore(
 ) {
     public object Keys {
         /** Local chat preference shared with the desktop. */
+        public val chatTextScale: Preferences.Key<String> = stringPreferencesKey("chat_text_scale")
+        /** Local chat preference shared with the desktop. */
         public val doubleTapReact: Preferences.Key<Boolean> = booleanPreferencesKey("double_tap_react")
         /** Local chat preference shared with the desktop. */
         public val quickReactions: Preferences.Key<String> = stringPreferencesKey("quick_reactions")
@@ -175,6 +177,14 @@ public class FlashSettingsDataStore(
 
     public val reduceMotionOverride: Flow<String> =
         preferences.map { it[Keys.reduceMotionOverride] ?: MOTION_OVERRIDE_SYSTEM }
+
+    /** Stored chat_text_scale preference, decoded by the chat UI. */
+    public val chatTextScale: Flow<String> = preferences.map { it.asMap()[Keys.chatTextScale] as? String ?: "100" }
+
+    /** Persist the local chat_text_scale choice. */
+    public suspend fun setChatTextScale(value: String) {
+        dataStore.edit { it[Keys.chatTextScale] = value }
+    }
 
     /** Stored double_tap_react preference, decoded by the chat UI. */
     public val doubleTapReact: Flow<Boolean> = preferences.map { it.asMap()[Keys.doubleTapReact] as? Boolean ?: true }

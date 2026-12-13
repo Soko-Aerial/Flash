@@ -1,5 +1,6 @@
 package com.transfer.flash.ui.chat
 
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -123,7 +124,10 @@ fun FlashQuotedReplyCard(
                     val barRadiusPx = 1.5.dp.toPx()
                     drawRoundRect(
                         color = barColor,
-                        topLeft = Offset(0f, 0f),
+                        topLeft = Offset(
+                            if (layoutDirection == LayoutDirection.Rtl) size.width - barWidthPx else 0f,
+                            0f,
+                        ),
                         size = Size(barWidthPx, size.height),
                         cornerRadius = CornerRadius(barRadiusPx, barRadiusPx),
                     )
@@ -133,14 +137,14 @@ fun FlashQuotedReplyCard(
         ) {
             FlashText(
                 text = quotedReply.senderName,
-                style = typography.captionEmphasis.copy(fontWeight = FontWeight.SemiBold),
+                style = typography.captionEmphasis.chatContentStyle().copy(fontWeight = FontWeight.SemiBold),
                 color = senderColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             FlashText(
                 text = quotedReply.textSnippet,
-                style = typography.captionDefault,
+                style = typography.captionDefault.chatContentStyle(),
                 color = snippetColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
