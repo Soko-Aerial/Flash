@@ -110,6 +110,78 @@ internal object FlashBenchmarkJourneys {
     }
 
     /**
+     * ADR-403 / Phase 4 (`BLUR-02`): opens the seeded conversation and scrolls up and down for
+     * [durationMs] (default 20 s) so Macrobenchmark captures sustained scroll frame timings with
+     * live backdrop blur active.
+     */
+    fun MacrobenchmarkScope.scrollSeededConversationForDuration(
+        conversationTitle: String,
+        durationMs: Long = 20_000L,
+    ) {
+        val row = device.wait(Until.findObject(By.text(conversationTitle)), CONVERSATION_OPEN_TIMEOUT_MS)
+        checkNotNull(row) {
+            "Seeded conversation '$conversationTitle' was not found on the Chats tab"
+        }
+        row.click()
+        check(device.wait(Until.hasObject(By.desc("View conversation info")), CONVERSATION_OPEN_TIMEOUT_MS)) {
+            "Conversation '$conversationTitle' did not open (header 'View conversation info' not visible)"
+        }
+        device.waitForIdle()
+
+        val messageList = device.findObject(By.scrollable(true))
+        checkNotNull(messageList) {
+            "Expected scrollable message list inside seeded conversation '$conversationTitle'"
+        }
+        messageList.setGestureMargin(device.displayWidth / 5)
+
+        val deadlineNs = System.nanoTime() + durationMs * 1_000_000L
+        var scrollUp = true
+        while (System.nanoTime() < deadlineNs) {
+            messageList.fling(if (scrollUp) Direction.UP else Direction.DOWN)
+            device.waitForIdle(500L)
+            scrollUp = !scrollUp
+        }
+
+        device.pressBack()
+        check(device.wait(Until.hasObject(By.descStartsWith("Chats tab")), TAB_SWITCH_TIMEOUT_MS)) {
+            "Failed to return to Chats tab from seeded conversation '$conversationTitle'"
+        }
+        device.waitForIdle()
+    }
+
+    /**
+     * ADR-403 / Phase 4 (`BLUR-03`): opens the seeded conversation, settles, and remains idle for
+     * [durationMs] (default 20 s) to confirm zero idle blur/record churn.
+     */
+    fun MacrobenchmarkScope.holdSeededConversationIdle(
+        conversationTitle: String,
+        durationMs: Long = 20_000L,
+    ) {
+        val row = device.wait(Until.findObject(By.text(conversationTitle)), CONVERSATION_OPEN_TIMEOUT_MS)
+        checkNotNull(row) {
+            "Seeded conversation '$conversationTitle' was not found on the Chats tab"
+        }
+        row.click()
+        check(device.wait(Until.hasObject(By.desc("View conversation info")), CONVERSATION_OPEN_TIMEOUT_MS)) {
+            "Conversation '$conversationTitle' did not open (header 'View conversation info' not visible)"
+        }
+        device.waitForIdle()
+
+        val deadlineNs = System.nanoTime() + durationMs * 1_000_000L
+        while (System.nanoTime() < deadlineNs) {
+            val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceIn(100L, 1_000L)
+            device.waitForIdle(remainingMs)
+            Thread.sleep(minOf(250L, remainingMs))
+        }
+
+        device.pressBack()
+        check(device.wait(Until.hasObject(By.descStartsWith("Chats tab")), TAB_SWITCH_TIMEOUT_MS)) {
+            "Failed to return to Chats tab from seeded conversation '$conversationTitle'"
+        }
+        device.waitForIdle()
+    }
+
+    /**
      * Optional M1 overflow-menu open/close frame-timing journey (`PARITY-OVF-120HZ`): opens the
      * seeded conversation matching `flash.benchmark.conversationTitle` and cycles opening and
      * dismissing the top-right overflow menu (`Conversation menu`) [cycles] times.
