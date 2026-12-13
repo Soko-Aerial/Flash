@@ -1,5 +1,10 @@
 # Current Handoff
 
+> **2026-12-13 — C5 timestamp height follow-up on feature/chat-customization-c3-c12 after 0cbc7576.**
+> Standard text and caption clocks open options. Short replies keep time and delivery ticks inline. See ERROR-1146 and desktop/build/reports/chat-text-size/preview-{100,200}.png.
+> Final JUnit suites/tests/failed/skipped (zero errors) — :ui:chat:jvmTest 141/1163/0/0 · :desktop:jvmTest 63/399/0/5 with :desktop:compileKotlinJvm passed · :ui:chat:testAndroidHostTest 113/1080/0/0 · :app:testDebugUnitTest 36/247/0/0 with :app:assembleDebug and :app:lintDebug passed (0 errors, 195 warnings, 1 hint). In total 2,884 passed and 5 skipped. Both preview files matched the inspected renders after the resize correction.
+> Next, check timestamps on the installed builds and review the preview at 100% and 200% OS font size. No phones touched or push. Pending CUST-05, CUST-05-TIME, CUST-PERF-01 and owner CUST-05-SIGNOFF before C6. See CHAT-CUSTOMIZATION-PORT §13.
+
 > **2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending).** Local feature/chat-customization-c3-c12 after 49f1431b, unpushed.
 > Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.
 > Suites/tests/failed/skipped (zero errors) — :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/71/0/0 · :ui:chat:jvmTest 141/1161/0/0 · :ui:chat:testAndroidHostTest 113/1079/0/0 · :desktop:jvmTest 63/398/0/5 · :app:testDebugUnitTest 36/247/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)

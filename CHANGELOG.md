@@ -7,6 +7,8 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Chat timestamps and delivery ticks stay beside short messages in narrow chats. In standard text bubbles and captions, tap the time for message options or the delivery badge for Message Info when available.
+
 - Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.
 
 - Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.

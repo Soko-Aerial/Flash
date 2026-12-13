@@ -71,6 +71,7 @@ class DesktopChatTextScaleTest {
                     scene.close()
                 }
             }
+            println("C5 preview heights at OS $os = " + heights.contentToString())
             assertTrue(heights.all { it in 1 until height - 60 }, heights.contentToString())
             assertTrue(heights.first() < heights.last(), heights.contentToString())
             if (os == 2f) assertTrue(heights[3] == heights[4], "130% and 150% should both reach the cap")

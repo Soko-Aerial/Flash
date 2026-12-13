@@ -535,3 +535,11 @@ Combine with the OS setting up to 2.5. Rerun B2, album, anchor and paging tests.
 for the owner's CUST-05-SIGNOFF per §5.5.
 
 Host checks passed. See logs/progress.md for the C5 trace, independent review and JUnit counts. CUST-05 deferred. Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review.
+
+### 2026-12-13 — C5 visual feedback after 0cbc7576
+
+The owner flagged excess height from a separate timestamp row. Keep the body scale and B2
+single-pass measurement. Let a text bubble use a small part of its gutter for the time, measure
+the last paragraph in its own direction and make the clock open actions instead of reserving a
+second options control. Preserve a footer if space runs out. Recheck CUST-05-TIME and retain the
+owner review hold before C6.

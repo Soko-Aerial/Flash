@@ -1,5 +1,29 @@
 # Error Log
 
+## ERROR-1146 — Short replies had an extra timestamp row (2026-12-13)
+
+### Symptoms and cause
+The owner flagged excess height in C5 at 0cbc7576. Reproduced on the Linux desktop
+in a 320 dp preview at default size. The time and ticks had to fit inside the text
+width alongside another 28 dp for the options button and spacer. Using the interface
+direction for the last line could also misidentify the free edge of a paragraph.
+
+### Fix
+Keep the single body measurement. Allow text bubbles up to 32 dp extra for the time,
+bounded by 92% of the pane and 580 dp. Use the last paragraph direction, a 4 dp gap
+without reactions and a tappable time in place of the extra menu button. Delivery
+ticks retain Message Info. An explicit line break or a crowded line can keep a footer.
+
+### Verification
+Compared DesktopChatTextScaleTest renders against 0cbc7576. At 100% system and
+message size, the two visible bubbles together shrank from 199 to 157 px. In
+DesktopBubbleShapeTest the first Arabic assertion used an English reference line
+(34 px). The Arabic fallback font alone needed 37 px. Comparing the same script
+with identical padding confirmed a single line in both window directions.
+The chat JVM and desktop suites passed. See CUST-05-TIME for device checks.
+
+Status: RESOLVED on desktop host. Physical review pending.
+
 ## ERROR-1145 — C5 desktop verification interrupted (2026-12-13)
 
 Linux, Temurin 21 launcher, Gradle JVM 25. The repeat desktop gate ended with exit 143

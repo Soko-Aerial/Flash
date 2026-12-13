@@ -500,3 +500,20 @@ Desktop review of the 200% RTL fixture exposed punctuation on the wrong side of 
 messages. Resolve each message paragraph from its content, keeping the bubble and quote
 bar aligned with the interface. Verified [TextDirection.Content](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/style/TextDirection)
 on 2026-12-13. Compare mixed scripts in CUST-05.
+
+### C5 review — compact time and status · DESIGNED 2026-12-13
+
+Owner feedback on the first previews: the extra line for time makes messages too tall.
+Follow B2's Telegram last-line placement. Keep the 78% reading width and permit text
+bubbles to grow up to 32 dp for metadata, bounded by 92% and the 580 dp desktop cap.
+Near the desktop cap,
+take at most half the remaining width for the time so resizing stays smooth.
+Use the clock itself for Message options in the inline layout. Keep long press, secondary
+click and the independent Message Info badge. This recovers the 28 dp previously spent
+on the extra button and its spacer. Keep the original menu button in dedicated footers.
+Use the last paragraph's direction when measuring its trailing edge, even when different
+from the UI direction. Preserve a footer when time would collide with text, after an
+explicit trailing newline and on ultra-low UI. Test by rendering both directions at
+narrow width, including quotes, and comparing the same previews against 0cbc7576.
+Verified [TextLayoutResult.getParagraphDirection](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/TextLayoutResult)
+on 2026-12-13.

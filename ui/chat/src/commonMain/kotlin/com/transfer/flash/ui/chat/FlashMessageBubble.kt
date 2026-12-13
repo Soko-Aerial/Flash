@@ -1,5 +1,6 @@
 package com.transfer.flash.ui.chat
 
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -123,14 +124,16 @@ private fun onVoiceTransferAction(
  * Identical geometry at every performance tier, to within the sub-pixel rounding difference between
  * scaling a `Dp` and scaling the pixel constraint directly.
  */
-private fun Modifier.bubbleWidthCap(): Modifier = layout { measurable, constraints ->
+private fun Modifier.bubbleWidthCap(allowTime: Boolean = false): Modifier = layout { measurable, constraints ->
     // AD-5 / Wide-screen reading measure: on standard phones (<600dp), bubbleMaxWidthFraction (0.78f)
     // bounds width comfortably to <= 320dp. On tablets, foldables, and desktop, allows reading
     // widths up to 580dp (matching WhatsApp and Telegram desktop) while preventing text from
     // stretching across ultrawide displays.
     val maxCapPx = with(density) { FlashDimensions.bubbleMaxWidth.roundToPx() }
     val ceiling = if (constraints.hasBoundedWidth) {
-        minOf((constraints.maxWidth * FlashDimensions.bubbleMaxWidthFraction).toInt(), maxCapPx)
+        if (allowTime) {
+            FlashInlineMetaMath.withTimeLimit(constraints.maxWidth, FlashSpacing.space32.roundToPx(), maxCapPx)
+        } else minOf((constraints.maxWidth * FlashDimensions.bubbleMaxWidthFraction).toInt(), maxCapPx)
     } else {
         maxCapPx
     }
@@ -377,6 +380,7 @@ fun FlashMessageBubble(
                 isMine = message.isMine,
             ) {
                 FlashBubbleSurface(
+                    inviteUrl = inviteUrl,
                     message = message,
                     onOpenActions = onOpenActions,
                     onQuickReact = effectiveQuickReact,
@@ -674,6 +678,7 @@ private fun FlashMessageTimestampRowUltraLow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FlashBubbleSurface(
+    inviteUrl: String?,
     message: FlashMessageUi,
     onOpenActions: () -> Unit,
     onQuickReact: (() -> Unit)? = null,
@@ -756,6 +761,9 @@ private fun FlashBubbleSurface(
         ultraLowUi = FlashTheme.ultraLowUi,
     )
     val isJumboEmoji = jumboEmojiCount != null
+    val hasInlineBody = message.text.isNotBlank() && inviteUrl == null && !isJumboEmoji
+    val allowTime = hasInlineBody && message.images.isEmpty() && message.fileAttachments.isEmpty() &&
+        message.voiceAttachments.isEmpty() && message.callEvent == null
     val shape = if (isJumboEmoji) FlashShapes.bubbleGrouped else bubbleShapeFor(message, FlashTheme.minimalChrome, FlashTheme.ultraLowUi)
     // OPT-O03-13: Hoist and memoize BorderStroke instances to avoid allocation on every recomposition.
     val highlightBorder = remember(colors.accentPrimary) {
@@ -809,7 +817,7 @@ private fun FlashBubbleSurface(
     // optional border stroke draw the bubble outline directly without an offscreen layer.
     Box(
         modifier = Modifier
-            .bubbleWidthCap()
+            .bubbleWidthCap(allowTime)
             .then(
                 if (isPressAnimating && pressScale != null) {
                     Modifier.graphicsLayer {
@@ -1008,12 +1016,7 @@ private fun FlashBubbleSurface(
                 )
                 Spacer(modifier = Modifier.height(FlashSpacing.space4))
             }
-            val inviteUrl = if (message.text.isNotBlank()) {
-                remember(message.text) { FlashGroupInviteJoinMath.extractInviteUrl(message.text) }
-            } else {
-                null
-            }
-            if (message.text.isNotBlank() && inviteUrl == null) {
+            if (hasInlineBody) {
                 val bodyColor = if (message.isMine) colors.chatTextOutgoing else colors.chatTextIncoming
                 val linkColor = FlashLinkConfirmMath.resolveLinkColor(
                     colors = colors,
@@ -1025,6 +1028,7 @@ private fun FlashBubbleSurface(
                     message.fileAttachments.isNotEmpty() ||
                     message.voiceAttachments.isNotEmpty()
                 FlashInlineTextAndMeta(
+                    allowTime = allowTime,
                     text = message.text,
                     searchQuery = searchQuery,
                     bodyStyle = typography.bodyDefault.chatContentStyle(),
@@ -1039,6 +1043,7 @@ private fun FlashBubbleSurface(
                     onOpenReactionDetails = onOpenReactionDetails,
                 ) {
                     FlashMessageTimestampRow(
+                        compact = true,
                         message = message,
                         deliveryStatus = deliveryStatus,
                         onOpenActions = onOpenActions,
@@ -1145,6 +1150,7 @@ private class TextLayoutRef {
  */
 @Composable
 private fun FlashInlineTextAndMeta(
+    allowTime: Boolean,
     text: String,
     searchQuery: String?,
     bodyStyle: TextStyle,
@@ -1203,18 +1209,32 @@ private fun FlashInlineTextAndMeta(
         val availableWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
         val childConstraints = constraints.copy(minWidth = 0, maxWidth = availableWidth)
 
-        val textPlaceable = textMeasurable.measure(childConstraints)
+        // Measure the body once at its original reading width. The clock can borrow a little
+        // space from the gutter without changing the line breaks or the user's font size.
+        val textConstraints = if (allowTime && constraints.hasBoundedWidth) {
+            val padding = 2 * FlashSpacing.space12.roundToPx()
+            val readingWidth = FlashInlineMetaMath.readingLimit(
+                availableWidth + padding,
+                FlashSpacing.space32.roundToPx(),
+                FlashDimensions.bubbleMaxWidth.roundToPx(),
+            )
+            childConstraints.copy(maxWidth = (readingWidth - padding).coerceIn(0, availableWidth))
+        } else childConstraints
+        val textPlaceable = textMeasurable.measure(textConstraints)
         val metaPlaceable = metaMeasurable.measure(childConstraints)
         val reactionsPlaceable = reactionsMeasurable?.measure(childConstraints)
 
-        val isRtl = layoutDirection == LayoutDirection.Rtl
-        val gapPx = with(this) { FlashSpacing.space8.roundToPx() }
+        val gapPx = if (reactionsPlaceable == null) FlashSpacing.space4.roundToPx() else FlashSpacing.space8.roundToPx()
         val newLineGapPx = with(this) { FlashSpacing.space2.roundToPx() }
         val reactionsGapPx = with(this) { FlashSpacing.space4.roundToPx() }
 
         val textLayout = layoutRef.value?.takeIf {
             it.lineCount > 0 && it.layoutInput.text.text == text
         }
+        val isRtl = if (textLayout != null && !endsWithNewline) {
+            val start = textLayout.getLineStart(textLayout.lineCount - 1)
+            textLayout.getParagraphDirection(start) == ResolvedTextDirection.Rtl
+        } else layoutDirection == LayoutDirection.Rtl
         val limitForMath = if (constraints.hasBoundedWidth) {
             availableWidth
         } else {
@@ -1295,7 +1315,7 @@ private fun FlashInlineTextAndMeta(
         }
 
         layout(resolvedWidth, resolvedHeight) {
-            textPlaceable.placeRelative(0, 0)
+            textPlaceable.place(if (isRtl) resolvedWidth - textPlaceable.width else 0, 0)
             reactionsPlaceable?.place(reactionsX, fallbackReactionsY)
             metaPlaceable.place(metaX, fallbackMetaY)
         }
@@ -1391,6 +1411,7 @@ internal fun FlashMessageSenderHeader(
 
 @Composable
 private fun FlashMessageTimestampRow(
+    compact: Boolean = false,
     message: FlashMessageUi,
     modifier: Modifier = Modifier,
     deliveryStatus: (@Composable () -> Unit)? = null,
@@ -1413,8 +1434,19 @@ private fun FlashMessageTimestampRow(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val clock = if (compact && onOpenActions != null) {
+            Modifier.clickable(
+                role = Role.Button,
+                onClickLabel = "Message options",
+                onClick = {
+                    haptics(FlashHaptic.Confirm)
+                    onOpenActions()
+                },
+            )
+        } else Modifier
         FlashText(
             text = message.timeLabel,
+            modifier = clock,
             style = typography.numericDefault.copy(
                 fontSize = 11.sp,
                 lineHeight = 14.sp,
@@ -1470,7 +1502,7 @@ private fun FlashMessageTimestampRow(
                 }
             }
         }
-        if (onOpenActions != null) {
+        if (!compact && onOpenActions != null) {
             Spacer(modifier = Modifier.width(FlashSpacing.space4))
             Box(
                 modifier = Modifier

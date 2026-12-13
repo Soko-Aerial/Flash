@@ -1,5 +1,34 @@
 # Progress Log
 
+## 2026-12-13 — C5 timestamp height follow-up after 0cbc7576 (ERROR-1146)
+
+The owner noticed a separate time row on short messages. In standard text bubbles the
+clock can use up to 32 dp of the gutter. Tapping it opens options. The badge keeps its
+own action. The 320 dp preview at default settings shrank by 42 px across two bubbles.
+At 130% in this pane the outgoing time still needs a row to avoid overlap.
+
+- Trace — FlashInlineMetaMathTest.timeBorrowsOnlyTheGutterAndPreservesTheBodyMeasure
+  covers width and height. FlashInlineMetaWiringTest.clockOpensActionsAndDirectionComesFromTheLastParagraph
+  covers the action and paragraph direction. DesktopBubbleShapeTest.narrowTextAndItsTimeUseOneLineEvenInAMirroredWindow
+  compares short and medium replies, Arabic and an explicit newline in both directions.
+- Edge cases — inspected DesktopChatTextScaleTest at 85–150% with 100% OS light LTR
+  and 200% OS dark RTL. CUST-05-TIME covers captions, reactions, the fallback footer,
+  invites, ULTRA_LOW, assistive technology, badge and menu interaction.
+- Review — no persistence, host token, schema or wire changes. The second reviewer
+  identified a 33 px jump in reading width from 702 to 703 px and ambiguous menu
+  instructions for invites and ULTRA_LOW. Clarified those checks and tapered the
+  allowance near the desktop cap. A separate float32 arithmetic sweep of 36,011 widths
+  across 11 densities found a maximum deviation of 1 px from the original body width,
+  and no step over 2 px. The final test covers every width from 160 through 960.
+
+One module per invocation after free -h and at least 4 GiB available, using
+`./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+
+Final JUnit suites/tests/failed/skipped (zero errors) — :ui:chat:jvmTest 141/1163/0/0 · :desktop:jvmTest 63/399/0/5 with :desktop:compileKotlinJvm passed · :ui:chat:testAndroidHostTest 113/1080/0/0 · :app:testDebugUnitTest 36/247/0/0 with :app:assembleDebug and :app:lintDebug passed (0 errors, 195 warnings, 1 hint). In total 2,884 passed and 5 skipped. Both preview files matched the inspected renders after the resize correction.
+
+Next, check timestamps on the installed builds and review the preview at 100% and 200% OS font size. No phone access or push. CUST-05, CUST-05-TIME, CUST-PERF-01 and
+CUST-05-SIGNOFF remain pending. Hold C6–C12 for the owner.
+
 ## 2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending)
 
 Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.

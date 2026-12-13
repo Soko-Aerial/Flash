@@ -10625,3 +10625,10 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Steps: run identical scrolling journeys at each setting and capture frame timings and allocations.
 - Pass: meets CHAT-BUBBLES-TELEGRAM-UPGRADE §5.4 scroll budget, with no new per-frame allocations. Log measurements in logs/experiments.md.
 - Status: TODO
+
+### CUST-05-TIME — Compact message timestamps (C5 review, ERROR-1146)
+
+- Setup: Android and desktop, narrow and wide chats. Include LTR and RTL interfaces, mixed paragraphs, 85–150% message size and 100–200% system size.
+- Steps: compare "ok" and "See you at noon." in outgoing bubbles. Reply to "Meet me by the library?" and check both times. Test a trailing newline, a long last line, a group count, reactions, an invite, a caption and ULTRA_LOW. Tap time and delivery ticks separately, long-press, right-click and try TalkBack.
+- Pass: at default size no extra time row on the sample reply. Body text keeps its size, the clock and ticks never overlap the text, and a crowded line or explicit break can still use a footer. In standard text bubbles and captions, time opens Message options and the badge opens Message Info when offered. Invites retain the menu button. ULTRA_LOW keeps its plain clock. Verify long press and secondary click. Resize the desktop pane through 700–745 dp and check for abrupt changes in line length.
+- Status: TODO
