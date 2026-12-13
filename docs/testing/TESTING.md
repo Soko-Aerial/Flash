@@ -2,12 +2,17 @@
 
 > **Status:** Skeleton created in Stage 0 (stream TQ, `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`). Sections beyond the measured baseline will be filled as Stages 1–11 complete.
 
-## 1. Architecture & Frameworks (to be filled in Stage 2 / Stage 11)
+## 1. Architecture & Frameworks (Stage 2 Task 1 research done 2026-12-13; no new deps added pending `T-1`)
 
 - Test runner: JUnit 4 (`4.13.2`) + `kotlin.test`
 - Coroutines: `kotlinx-coroutines-test` (`1.10.2`)
 - Android host tests: Robolectric (`4.16.1`)
-- Server integration: Ktor `testApplication` + embedded PostgreSQL
+- Server integration: Ktor `testApplication` + embedded PostgreSQL (`18.7.0`)
+- Candidate Stage 2 additions (researched 2026-12-13 for Kotlin `2.2.10`, AGP `9.3.1`, Gradle `9.5.0`, coroutines `1.10.2`; **not added yet, awaiting `T-1`**):
+  - Kover Gradle plugin `0.9.9` (`org.jetbrains.kotlinx.kover`, *reported* compatible with Gradle 9 + AGP 9 + Android multiplatform library plugin; source: `https://github.com/Kotlin/kotlinx-kover/releases`, checked 2026-12-13)
+  - Kotest Property `5.9.1` (Kotlin 1.9–2.1 metadata, safe below frozen `2.2.10`) or `6.0.x` (requires `kotlin-stdlib >= 2.2.0`; verify exact patch stdlib `<= 2.2.10` before adding; source: `https://github.com/kotest/kotest/releases`, checked 2026-12-13, *reported*)
+  - Turbine `1.2.1` (`app.cash.turbine:turbine`, Apache-2.0, KMP + coroutines 1.10; source: `https://github.com/cashapp/turbine/releases`, checked 2026-12-13, *reported*)
+  - PIT Gradle plugin `1.19.0+` (`info.solidsoft.pitest`, Gradle 9 + Java 17+ + built-in JUnit 4 support; server JVM modules only; source: `https://github.com/szpak/gradle-pitest-plugin/releases`, checked 2026-12-13, *reported*)
 
 ## 2. Source-Set Rules (to be filled in Stage 11)
 
@@ -17,13 +22,21 @@
 - `sharedTest`: shared between JVM and Android host (e.g., `:core:enterprise`)
 - `src/test`: `:app:testDebugUnitTest`, `:server:test`, `:server:<module>:test`
 
-## 3. Running Tests (`tools\flash-gradle.cmd`)
+## 3. Running Tests (`tools\flash-gradle.cmd` / `tools/flash-gradle.sh`)
 
 Every Gradle invocation must go through the machine-wide build lock (`AGENTS.md` §36):
+
+On Windows (PowerShell):
 
 ```powershell
 $env:FLASH_JDK='E:\AndroidDev\Gradle\jdks\jetbrains_s_r_o_-21-amd64-windows.2'
 tools\flash-gradle.cmd --no-daemon --no-configuration-cache --max-workers=1 --continue <tasks...>
+```
+
+On Linux (check `free -h` first and require >= 4.0 GiB available RAM; run one module at a time):
+
+```bash
+./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process <task> --rerun
 ```
 
 Gradle 9.5 does not expand wildcard project paths such as `:core:*:jvmTest`; invoke explicit module task paths:

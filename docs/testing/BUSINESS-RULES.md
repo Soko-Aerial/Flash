@@ -20,15 +20,11 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Mutation:** the result of breaking the enforcing line and running the named test. `not run` means no mutation was done.
 - **Last verified:** the commit and date of the last run that executed the cited tests, with its result.
 
-## Not run (read this first)
+## Verification note (updated 2026-12-13)
 
-The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memory and no Gradle build could run. So:
-
-- **Every `COVERED` verdict comes from reading the test, not from a mutation run.** Every `Mutation:` field says `not run`. The plan's
-  Stage 1 gate ("every WEAK verdict for a P0 rule has a recorded mutation result") is **not met** until a later session runs them.
-- Existing tests last ran in the Stage 0 baseline: `7e7c9b9c`, 2026-12-10, 11,357 tests, 0 failures (`docs/testing/TESTING.md`). That is
-  what "Last verified" quotes for them.
-- Tests marked `WRITTEN` were added on this branch afterwards and have **never compiled or run**.
+- **Stage 1 build & mutation gate passed (2026-12-13, after merging `dev` `d1350707`):** all 8 previously `WRITTEN` tests compiled, passed on their module suites, and caught their recorded mutations (`0` `WRITTEN` and `0` `WEAK` rules remain). `FlashPathSanitizerPropertyTest` uncovered and fixed `ERROR-1144`.
+- **Reconciled `dev` (`d1350707`) multi-tenant fixes:** `MTEN-R-015..017`, `OJR-R-014`, and `LOGO-R-005` were fixed and tested on `dev` (`8c8e8f4d`, 2026-12-12); their code/test references are updated below (`MTEN-R-014` was fixed in `backup.sh`/`restore-drill.sh` and live-drilled on `myserver`, while an automated Gradle contract test remains owed once available RAM is >= 4.0 GiB).
+- **Existing Stage 0 rules:** tests not re-run in the 2026-12-13 session still quote the Stage 0 baseline (`7e7c9b9c`, 2026-12-10, 11,357 tests, 0 failures) and `Mutation: not run`.
 
 ## Priority
 
@@ -50,12 +46,11 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Prohibited:** a reused nonce; a frame without the AAD
 - **Failure conditions:** a key that is not 32 bytes is refused by `require`
 - **Boundaries:** empty plaintext gives exactly 28 bytes
-- **Tests:** `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#nonces are random per encryption - same plaintext yields different frames`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#frame layout is nonce followed by ciphertext`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#oversized session keys are rejected`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecEmptyPlaintextTest.kt#an empty plaintext round-trips in exactly nonce plus tag bytes`
+- **Tests:** `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#nonces are random per encryption - same plaintext yields different frames`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#frame layout is nonce followed by ciphertext`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#oversized session keys are rejected`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecEmptyPlaintextTest.kt#an empty plaintext round-trips in exactly nonce plus tag bytes`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#a frame sealed under the documented AAD opens`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#a frame sealed with no AAD does not open`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#two encryptions of the same payload use different nonces on every target`
 - **Category:** unit, security
-- **Status:** WEAK
-- **Why weak:** no test proves the AAD is bound: an encryption with AAD removed on both sides still round-trips, and every test would still pass. Only the androidHost suite checks nonces and layout.
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`E2eFrameCodec.aad()` returning `ByteArray(0)` failed 2/5 in `E2eFrameCodecTagBindingTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:security:jvmTest` 199/0/0, 2 Windows-only DPAPI skips; `:core:security:testAndroidHostTest` 286/0/0)
 
 ### SEC-R-002 — A tampered, truncated or wrong-key E2E frame never decrypts; the wire form fails closed with null
 
@@ -69,12 +64,11 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Prohibited:** returning any plaintext, even partial
 - **Failure conditions:** a frame shorter than nonce + tag is refused by the length guard
 - **Boundaries:** a frame of exactly 28 bytes reaches authentication
-- **Tests:** `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#tampered ciphertext throws AEADBadTagException`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#tampered nonce throws AEADBadTagException`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#wire frame decrypt on tampered frame fails closed returning null`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#wire frame decrypt with wrong key fails closed returning null`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecEmptyPlaintextTest.kt#a frame below nonce plus tag is rejected as too short`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#a frame sealed under another protocol version AAD does not open`
+- **Tests:** `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#tampered ciphertext throws AEADBadTagException`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#tampered nonce throws AEADBadTagException`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#wire frame decrypt on tampered frame fails closed returning null`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#wire frame decrypt with wrong key fails closed returning null`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecEmptyPlaintextTest.kt#a frame below nonce plus tag is rejected as too short`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#a frame sealed under another protocol version AAD does not open`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#the wire form of a frame with the wrong AAD fails closed with null`
 - **Category:** unit, security
-- **Status:** WRITTEN
-- **Note:** the existing tests are COVERED on androidHost only; `E2eFrameCodecTagBindingTest` (new, commonTest) adds the AAD binding on both targets and closes SEC-R-001's gap.
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0) for the existing tests; the new test has not run
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`E2eFrameCodec.aad()` returning `ByteArray(0)` failed 2/5 in `E2eFrameCodecTagBindingTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:security:jvmTest` 199/0/0, 2 Windows-only DPAPI skips; `:core:security:testAndroidHostTest` 286/0/0)
 
 ### SEC-R-003 — A hub file chunk is sealed with a nonce of prefix‖index and an AAD binding file id, index, chunk count and length
 
@@ -106,12 +100,11 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Prohibited:** key bytes in logs or exceptions
 - **Failure conditions:** none
 - **Boundaries:** wrong prefix, wrong length, bad Base64
-- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealingTest.kt#malformedKeyTextsAreNullNeverAThrow`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileKeyRedactionTest.kt#the key text never appears in toString`
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealingTest.kt#malformedKeyTextsAreNullNeverAThrow`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileKeyRedactionTest.kt#the key text never appears in toString`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileKeyRedactionTest.kt#a decoded key is redacted the same way`
 - **Category:** unit, security
-- **Status:** WRITTEN
-- **Note:** the decode half was COVERED; the redaction half had no test until `HubFileKeyRedactionTest` (new, not run).
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0) for the decode half
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`HubFileKey.toString()` returning `encode()` failed 2/2 in `HubFileKeyRedactionTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:security:jvmTest` 199/0/0, 2 Windows-only DPAPI skips; `:core:security:testAndroidHostTest` 286/0/0)
 
 ### SEC-R-005 — The pairing v2 code is commit-then-reveal, role-ordered and covers both TLS identities and both ephemeral keys
 
@@ -382,12 +375,12 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Prohibited:** a proof result persisted; a bare OK without an outstanding proof marking the peer proved
 - **Failure conditions:** TIMEOUT, FAILED, UNSUPPORTED
 - **Boundaries:** session down clears proved groups
-- **Tests:** `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_two_simultaneous_initiations_share_one_proof`, `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_timeout_after_20_seconds`, `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_rate_limiter_blocks_excessive_failures`, `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_session_down_clears_proved_groups`, `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#r03_a_bare_ok_result_with_no_outstanding_proof_does_not_mark_the_peer_proved`, `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_relay_attack_mitm_tls_mismatch_fails`
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_two_simultaneous_initiations_share_one_proof`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_timeout_after_20_seconds`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_rate_limiter_blocks_excessive_failures`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_session_down_clears_proved_groups`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#r03_a_bare_ok_result_with_no_outstanding_proof_does_not_mark_the_peer_proved`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_relay_attack_mitm_tls_mismatch_fails`
 - **Category:** state-machine, concurrency, security
 - **Status:** COVERED
-- **Note:** jvmTest only; the class is common code, so the android host target does not run these.
+- **Note:** moved to `commonTest` (2026-12-13), so both JVM/desktop and Android host targets now execute all 13 `GroupProofSessionsTest` cases.
 - **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+- **Last verified:** 2026-12-13, PASS (`:core:messaging:jvmTest` 477/0/0; `:core:messaging:testAndroidHostTest` 766/0/0)
 
 ### TRUST-R-010 — A stranger asking about an unknown group gets the same answer as for a known one (no group-existence oracle)
 
@@ -401,11 +394,11 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Prohibited:** an immediate "unknown group" answer
 - **Failure conditions:** FAILED after the dummy exchange
 - **Boundaries:** none
-- **Tests:** `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_stranger_unknown_group_dummy_responder_privacy`
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_stranger_unknown_group_dummy_responder_privacy`
 - **Category:** security
 - **Status:** COVERED
 - **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+- **Last verified:** 2026-12-13, PASS (`:core:messaging:jvmTest` 477/0/0; `:core:messaging:testAndroidHostTest` 766/0/0)
 
 ---
 
@@ -478,12 +471,12 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Prohibited:** a damaged file shown as Completed; a mismatch for "nothing to compare"
 - **Failure conditions:** a read failure with a promised digest also fails and removes the file
 - **Boundaries:** hex case of the digest is ignored
-- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#a damaged file fails the transfer, is deleted, and its confirmed chunks are forgotten`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#one flipped byte is a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#a truncated or extended file is a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#nothing to compare against, or nothing to read, is unverifiable and never a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#read failure with a promised digest fails and removes the partial file`
+- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#a damaged file fails the transfer, is deleted, and its confirmed chunks are forgotten`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#one flipped byte is a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#a truncated or extended file is a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#nothing to compare against, or nothing to read, is unverifiable and never a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#read failure with a promised digest fails and removes the partial file`, `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopWholeFileIntegrityTest.kt#desktop receive fails deletes damaged file forgets chunks and sends verified false on whole-file mismatch`, `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopWholeFileIntegrityTest.kt#desktop receive completes verified and keeps file when whole-file digest matches`
 - **Category:** integration, security
 - **Status:** COVERED
-- **Note:** android host only; the desktop receive path has the same rule (FA-1 "every host") but its own test is not cited here. Stage 4 should check `desktop` for one.
+- **Note:** `DesktopWholeFileIntegrityTest` (added 2026-12-13) covers the desktop receive path end-to-end (`ReceivePipeline` + `OkioRandomAccessSinkHandle` + `FlashInboundRouter` + `RealFlashTransferRepository`) and passed 2/2 in isolation; full `:desktop:jvmTest` rerun and mutation check remain owed once available RAM >= 4.0 GiB.
 - **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+- **Last verified:** 2026-12-13, PASS (`:desktop:jvmTest --tests *DesktopWholeFileIntegrityTest*` 2/0/0; Android host `IncomingIntegrityTest` passed in Stage 0 `7e7c9b9c` and `:core:transfer:testAndroidHostTest` 2026-12-13)
 
 ### XFER-R-005 — A resumed send whose source changed (size, first-64-KiB SHA-256, or mtime without a prefix) is refused
 
@@ -498,31 +491,30 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Prohibited:** resuming into a different file
 - **Failure conditions:** unverifiable when nothing is stored
 - **Boundaries:** no prefix stored
-- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a prefix mismatch is a change even when size and mtime match`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a touch with the same prefix is conservatively refused`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a size change is always a change`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#no stored identity is unverifiable`
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a prefix mismatch is a change even when size and mtime match`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a touch with the same prefix is conservatively refused`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a size change is always a change`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#no stored identity is unverifiable`
 - **Category:** unit
 - **Status:** COVERED
-- **Note:** `checkSourceIdentity` is common code tested only on the android host target, so the desktop's JVM build of it never runs these. Moving the test to commonTest is a Stage 4 task (no behaviour change).
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+- **Note:** moved to `commonTest` (2026-12-13), so both JVM/desktop and Android host targets run all 7 `SourceIdentityTest` cases.
+- **Mutation:** CAUGHT (`!storedPrefix.equals(...) -> false` in `SourceIdentity.kt:61` failed 1/7 in `SourceIdentityTest` on `:core:transfer:jvmTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:transfer:jvmTest` 186/0/0; Android host `SourceIdentityTest` passed in `:core:transfer:testAndroidHostTest`, unrelated flake `ERROR-1145`)
 
 ### XFER-R-006 — A received name cannot escape the destination: `..`, leading slashes, drive letters and backslashes are neutralised
 
 - **Priority:** P0
 - **Area / module:** storage / `:core:engine`
 - **Source of the requirement:** AGENTS.md §19 (path traversal)
-- **Enforced at:** `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt:49`, `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt:53`
+- **Enforced at:** `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt:49`, `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt:98`
 - **Preconditions:** none
 - **Input:** `../../etc/passwd`, `/abs`, `C:\x`, `..\\..`, `.`, empty
 - **Expected output / state change:** a relative name inside the destination; empty or dot-only names become `unnamed`
 - **Prohibited:** any output containing a `..` segment or starting with a separator
 - **Failure conditions:** none (always a safe name)
 - **Boundaries:** nested relative paths keep their sub-directories
-- **Tests:** `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#pathTraversal_dotDotSegmentsStripped`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#pathTraversal_complexEscapeAttemptsStripped`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#leadingSlashes_trimmed`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#driveLetter_colonReplaced`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#emptyOrDotOnly_fallsBackToUnnamed`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerPropertyTest.kt#no sanitized path ever contains a parent segment or an absolute root`
-- **Category:** unit, security, property
-- **Status:** WRITTEN
-- **Note:** the example tests were COVERED; `FlashPathSanitizerPropertyTest` (new, seeded generator, not run) checks the invariant over 2,000 generated hostile names.
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0) for the example tests
+- **Tests:** `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#pathTraversal_dotDotSegmentsStripped`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#pathTraversal_complexEscapeAttemptsStripped`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#leadingSlashes_trimmed`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#driveLetter_colonReplaced`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#emptyOrDotOnly_fallsBackToUnnamed`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#error1144_leadingWhitespaceAfterSlashOrDotDotIsTrimmedIdempotently`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerPropertyTest.kt#no sanitized path ever contains a parent segment or an absolute root`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerPropertyTest.kt#sanitizing is idempotent`
+- **Category:** unit, security, property, regression(ERROR-1144)
+- **Status:** COVERED
+- **Mutation:** CAUGHT (dropping `:` from `ILLEGAL_CHARS_REGEX` failed 2/3 in `FlashPathSanitizerPropertyTest`; property test also uncovered real bug `ERROR-1144`, fixed red → green)
+- **Last verified:** 2026-12-13, PASS (`:core:engine:jvmTest` 201/0/0, 1 Windows-only skip; `:core:engine:testAndroidHostTest` 141/0/0)
 
 ### XFER-R-007 — Windows reserved device names, illegal characters, trailing dots and over-long names are made safe, keeping the extension
 
@@ -629,10 +621,10 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Boundaries:** a direct Completed row (characterised, A-1)
 - **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a cancelled transfer never offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a hub transfer offers Retry only when Failed`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a direct failed transfer offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a direct completed transfer reports canRetry_characterised`
 - **Category:** unit
-- **Status:** WRITTEN
-- **Note:** before this branch the predicate was exercised only through repository tests; no test pinned its truth table.
-- **Mutation:** not run
-- **Last verified:** not run
+- **Status:** COVERED
+- **Note:** direct non-failed behaviour remains characterised pending owner decision A-1 (`_characterised` test).
+- **Mutation:** CAUGHT (dropping `state != FlashTransferState.Cancelled &&` failed 2/4 in `FlashTransferCanRetryTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:transfer:jvmTest` 186/0/0; `:core:transfer:testAndroidHostTest` 304/0/0)
 
 ### XFER-R-013 — Failure reasons reach people as sentences; raw exception text and control tokens never do
 
@@ -815,10 +807,9 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Boundaries:** IPv6 counted by /64, mapped IPv4 by its IPv4
 - **Tests:** `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#forwardedHeadersAreIgnoredFromAnUntrustedPeer`, `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#theRightmostUntrustedEntryWinsSoPrependedEntriesDoNotForge`, `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#withNoTrustedProxyNothingIsBelievedAndMalformedEntriesFailFast`, `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#httpsIsBelievedOnlyFromATrustedProxy`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#anUntrustedPeerCannotEscapeTheCapByForgingXForwardedFor`, `server/foundation/src/test/kotlin/com/transfer/flash/server/http/ClientAddressPropertyTest.kt#the resolved client is never a trusted proxy when an untrusted hop exists`
 - **Category:** unit, security, property
-- **Status:** WRITTEN
-- **Note:** the example tests were COVERED; `ClientAddressPropertyTest` (new, not run) checks the rule over generated chains.
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0) for the example tests
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`chain.asReversed()` -> `chain` in `ClientAddress.kt:48` failed 2/3 in `ClientAddressPropertyTest`)
+- **Last verified:** 2026-12-13, PASS (`:server:foundation:test` 57/0/0)
 
 ### HUB-R-007 — Request paths are canonicalised before routing and authorisation; a path with no honest reading is refused
 
@@ -834,10 +825,10 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Boundaries:** `/`
 - **Tests:** `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathTest.kt#encodedLettersAndDuplicateSlashesFoldToTheSamePathTheRouterMatches`, `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathTest.kt#aPathWithNoHonestReadingIsRefused`, `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathPropertyTest.kt#a canonical path is a fixed point and never holds a dot segment, an empty segment or an escape`
 - **Category:** unit, security, property
-- **Status:** WRITTEN
-- **Note:** the example tests were COVERED; `CanonicalPathPropertyTest` (new, not run) adds idempotence and output invariants.
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0) for the example tests
+- **Status:** COVERED
+- **Note:** `%3F`/`%23` decoding remains characterised pending owner decision A-3 (`_characterised` test).
+- **Mutation:** CAUGHT (`".." -> out += decoded` in `RequestPathGuard.kt:47` failed 2/3 in `CanonicalPathPropertyTest`)
+- **Last verified:** 2026-12-13, PASS (`:server:foundation:test` 57/0/0)
 
 ### HUB-R-008 — Mailbox rows that cannot be opened are quarantined, skipped, and do not count against either quota
 
@@ -1827,10 +1818,9 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Boundaries:** 20
 - **Tests:** `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/group/GroupSizeBudgetTest.kt#the number the plan states is the number the code has`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/group/GroupSizeBudgetTest.kt#every other member of a full group fits the dial budget`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodecTest.kt#policyRequiresLocalMemberAndSixDeviceMaximum`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicyMemberLimitTest.kt#a v2 roster of exactly 20 is valid and 21 is not`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicyMemberLimitTest.kt#a roster with a duplicate, a blank id, or without this device is invalid at any size`
 - **Category:** unit
-- **Status:** WRITTEN
-- **Note:** the legacy limit of 6 was COVERED (`policyRequiresLocalMemberAndSixDeviceMaximum`); the v2 boundary had no test until `GroupPolicyMemberLimitTest` (new, not run).
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`members.size in minMembers..(maxMembers + 1)` in `GroupPolicy.kt:100` failed 1/3 in `GroupPolicyMemberLimitTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:messaging:jvmTest` 477/0/0; `:core:messaging:testAndroidHostTest` 766/0/0)
 
 ### GRP-R-014 — A group's history ceiling is signed by the owner, cannot be moved onto another settings object, and older builds still apply every other setting
 
@@ -2525,10 +2515,9 @@ The catalogue was written on 2026-12-10, when the PC had about 4 GB of free memo
 - **Boundaries:** device-transfer on OEMs that ignore allowBackup
 - **Tests:** `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#cloud backup on Android 12 and later excludes keys, database, received files and logs`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#device transfer on Android 12 and later excludes keys and database`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#Auto Backup on Android 11 and lower excludes keys, database and received files`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#the manifest points at both rule files`
 - **Category:** contract, security
-- **Status:** WRITTEN
-- **Note:** no test guarded these files before; a deleted `<exclude>` line would have passed every suite.
-- **Mutation:** not run
-- **Last verified:** not run
+- **Status:** COVERED
+- **Mutation:** CAUGHT (removing `<exclude domain="sharedpref" path="." />` from `<device-transfer>` failed 1/4 in `BackupExclusionRulesTest`)
+- **Last verified:** 2026-12-13, PASS (`:app:testDebugUnitTest` 247/0/0)
 
 ### PERS-R-007 — Hub file rows: a finished upload stores its ticket once, a winning cancel is not undone, a replayed ticket is ignored, and pruning keeps rows a visible message still shows
 
@@ -2800,134 +2789,134 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 
 - **Priority:** P0
 - **Area / module:** master / ops `tools/master-test-server`
-- **Source of the requirement:** ADR-401 (backups); review finding 1
-- **Enforced at:** `tools/master-test-server/backup.sh:16`
+- **Source of the requirement:** ADR-401 (backups); review finding J1
+- **Enforced at:** `tools/master-test-server/backup.sh:50`, `tools/master-test-server/backup.sh:51`, `tools/master-test-server/restore-drill.sh:40`
 - **Preconditions:** a master with organisations
-- **Input:** take a backup; read `data.tar.gz` without `master.kek`
-- **Expected output / state change:** nothing in the archive lets anyone sign listings, run a trusted hub or unseal mailboxes
+- **Input:** take a backup; read `data.tar.gz.enc` without `master.kek`
+- **Expected output / state change:** `./master.kek` is excluded; `data.tar.gz.enc` is encrypted with AES-256-CBC + PBKDF2 (600,000 iter) using `master.kek` on fd 3 (`chmod 600`); `restore-drill.sh` refuses plaintext `data.tar.gz` or exposed key files
 - **Prohibited:** a stolen backup equal to a stolen server
-- **Failure conditions:** n/a
-- **Boundaries:** each key file in the data directory
-- **Tests:** TEST-BACKLOG:MTEN-13
+- **Failure conditions:** `restore-drill.sh` fails if `data.tar.gz` exists or `data.tar.gz.enc` is plaintext gzip
+- **Boundaries:** each key file in the data directory (`*.pk8`, `data.key`, `join-links.key`)
+- **Tests:** `TEST-BACKLOG:MTEN-13`
 - **Category:** resilience, security
 - **Status:** NONE
-- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). The script's comment says the archive is useless without `master.kek`; the reviewer lists plaintext `server-identity.pk8`, `delegation.cert`, `data.key`, `join-links.key` and the listing private key in it. A host test can assert the archive list contains no file that the master seals. Owner decision needed: seal them or change the promise.
+- **Note:** finding J1 was fixed in `backup.sh`/`restore-drill.sh` on `dev` (`d1350707`, 2026-12-12) and live-drilled on `myserver` (`backups/20261212T095102Z` -> `DRILL PASSED`). Kept `NONE` here until an automated host contract test (`MasterBackupScriptContractTest`) is compiled, run, and mutation-checked in `:server:master:test` once available RAM >= 4.0 GiB.
 - **Mutation:** not run
-- **Last verified:** —
+- **Last verified:** live drill on `myserver` (`backups/20261212T095102Z`, 2026-12-12); no Gradle host test yet
 
 ### MTEN-R-015 — Provisioning never adopts an existing tenant database, data directory or hub key: a reused organisation id after a master restore is refused
 
 - **Priority:** P1
 - **Area / module:** master / `:server:master`
-- **Source of the requirement:** ADR-394 (tenant databases); review finding 4
-- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:59`
+- **Source of the requirement:** ADR-394 (tenant databases); review finding 3
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:70`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgProvisioner.kt:188`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgProvisioner.kt:198`
 - **Preconditions:** a restored, older `flash_master` whose id sequence is behind
 - **Input:** create an organisation
-- **Expected output / state change:** refused, or a fresh id that maps to no existing `flash_org_N`
+- **Expected output / state change:** refused at `DIR` (non-empty directory) or `ROLE_DB` (`requireAbsent` refuses pre-existing role/database) without touching existing files or database
 - **Prohibited:** silently taking over an old organisation's data (cross-tenant exposure)
-- **Failure conditions:** provisioning fails with a clear reason
-- **Boundaries:** the first id after a restore
-- **Tests:** none
+- **Failure conditions:** provisioning stops at `DIR` or `ROLE_DB` with a clear reason
+- **Boundaries:** the first id after a restore; crash-retry after secrets row was inserted still succeeds
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgProvisionerTest.kt#createRefusesPreExistingNonEmptyDirectoryAndTouchesNothing`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgProvisionerTest.kt#createRefusesPreExistingRoleOrDatabaseFromAnotherMaster`
 - **Category:** integration, security
-- **Status:** NONE
-- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). `CREATE DATABASE` runs only when the database is missing, so an existing one is adopted.
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #3).
 - **Mutation:** not run
-- **Last verified:** —
+- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
 
 ### MTEN-R-016 — Changing an admin's email to an address another admin of the same organisation already holds is refused without removing that admin's console-email entry
 
 - **Priority:** P1
 - **Area / module:** master / `:server:master`
-- **Source of the requirement:** D-11 (email sign-in); review finding 5
-- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgAdmins.kt:81`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgAdmins.kt:86`
+- **Source of the requirement:** D-11 (email sign-in); review finding 4
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgAdmins.kt:81`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgAdmins.kt:89`
 - **Preconditions:** admins A and B in one organisation
 - **Input:** operator changes A's email to B's address
-- **Expected output / state change:** refused as taken; B still signs in at `/console`
+- **Expected output / state change:** refused as taken (409); B's `master_console_logins` entry stays intact so B still signs in at `/console`
 - **Prohibited:** breaking another admin's sign-in; letting another organisation take the address
 - **Failure conditions:** refused
 - **Boundaries:** same organisation vs another
-- **Tests:** none
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterConsoleWebTest.kt#changingAnAdminsEmailToAnotherAdminInTheSameOrgKeepsTheirReservation`
 - **Category:** integration
-- **Status:** NONE
-- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). `reserveConsoleEmail` succeeds for the same organisation, the hub answers taken, and the `finally` releases the address that belongs to B.
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #4).
 - **Mutation:** not run
-- **Last verified:** —
+- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
 
 ### MTEN-R-017 — A delegation renewal uses the organisation's current device limit, never a copy read before an operator change
 
 - **Priority:** P1
 - **Area / module:** master / `:server:master`
-- **Source of the requirement:** ADR-396 (renewal); review
-- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:25`, `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:49`
+- **Source of the requirement:** ADR-396 (renewal); review finding 5
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:49`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgDelegations.kt:50`
 - **Preconditions:** an organisation due for renewal
 - **Input:** operator changes the device limit while the daily run is in progress
-- **Expected output / state change:** the renewed delegation carries the new limit
+- **Expected output / state change:** `renew` passes `maxDevices = null` and `OrgDelegations.issue` reads current `max_devices` inside the write lock, so the renewed delegation carries the new limit
 - **Prohibited:** re-issuing the old limit
-- **Failure conditions:** renewal re-reads the row
+- **Failure conditions:** renewal re-reads the row inside `db.immediate`
 - **Boundaries:** a change during the loop
-- **Tests:** none
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#renewUsesTheCurrentMaxDevicesEvenWhenGivenAStaleOrgSnapshot`
 - **Category:** concurrency
-- **Status:** NONE
-- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). `renewDue` iterates a snapshot from `store.orgs()`; `renew` uses `org.maxDevices` from it.
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #5).
 - **Mutation:** not run
-- **Last verified:** —
+- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
 
 ### OJR-R-014 — Join-request poll and cancel cannot be multiplied by random ids into a hub-wide load, and a poll never takes the hub's write lock
 
 - **Priority:** P1
 - **Area / module:** org join / `:server:identity`
-- **Source of the requirement:** D-6 (join requests); review finding 2
-- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:124`
+- **Source of the requirement:** D-6 (join requests); review finding 1
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:92`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:105`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:175`
 - **Preconditions:** a hub with join requests open
 - **Input:** many polls with random request ids
-- **Expected output / state change:** bounded by a per-address limit too; polls read without the write lock; real applicants unaffected
+- **Expected output / state change:** bounded by a per-address limit (`orgJoinPollIp`) across distinct ids; `poll` uses `db.withConnection` (no advisory write lock); real applicants unaffected
 - **Prohibited:** an unauthenticated caller stalling hub writes or exhausting the limiter table
 - **Failure conditions:** 429
-- **Boundaries:** limiter table full
-- **Tests:** none
+- **Boundaries:** limiter table full; DELETE shares per-IP budget while having its own per-id budget
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#pollingAndCancelAreLimitedPerAddressAcrossDistinctIds`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#pollDoesNotTakeTheAdvisoryWriteLock`
 - **Category:** security, resilience
-- **Status:** NONE
-- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). The limiter key is only the request id taken from the path.
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #1).
 - **Mutation:** not run
-- **Last verified:** —
+- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
 
 ### LOGO-R-005 — A logo's decoded size is bounded, not only its file size and side length, so one upload cannot exhaust the master's memory
 
 - **Priority:** P1
 - **Area / module:** logos / `:server:admin`
-- **Source of the requirement:** ADR-398 (logos); review finding 3
-- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:26`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:27`
+- **Source of the requirement:** ADR-398 (logos); review finding 2
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:27`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:80`
 - **Preconditions:** a master running every tenant in one JVM
 - **Input:** a 4096×4096 16-bit PNG under 1 MiB; two at once
-- **Expected output / state change:** refused before full decode, or decoded within a fixed pixel budget
+- **Expected output / state change:** centred square is cropped and subsampled before inflating pixels (at most 1024×1024 raster, `MAX_CONCURRENT_DECODES = 1`), normalizing to 256×256 PNG within bounded memory
 - **Prohibited:** one organisation crashing every organisation (OOM exit)
-- **Failure conditions:** refused with the logo sentence
-- **Boundaries:** exactly 4096 px; 8 vs 16 bits
-- **Tests:** none
+- **Failure conditions:** > 4096 px refused with the logo sentence
+- **Boundaries:** exactly 4096 px; 8 vs 16 bits; subsampling factor 1/2/4
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#a4096Square16BitRgbaPngIsSubsampledAndNormalizedWithoutHighMemory`
 - **Category:** security, performance
-- **Status:** NONE
-- **Note:** source: docs/audit/2026-12-10-multitenant-review.md on `feature/master-server` (read-only review, nothing run). The reviewer estimates ~128 MiB per decode; not measured.
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #2).
 - **Mutation:** not run
-- **Last verified:** —
+- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
 
-### OJR-R-015 — A request the hub reports ENROLLED while this device has no credentials is shown as expired
+### OJR-R-015 — A request the hub reports ENROLLED while this device has no credentials finishes as ENROLL_LOST (not Expired)
 
 - **Priority:** P1
 - **Area / module:** org join / `:core:enterprise`
-- **Source of the requirement:** OJR plan; review
-- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:319`
+- **Source of the requirement:** OJR plan; review finding 8
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:347`
 - **Preconditions:** a waiting request; the app lost the enrol answer
 - **Input:** poll answers ENROLLED
-- **Expected output / state change:** current: Expired + notification
-- **Prohibited:** —
+- **Expected output / state change:** current (`dev` `d1350707`): `OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null)`, clears pending request, no `Expired` notification
+- **Prohibited:** misleadingly telling the person the request expired
 - **Failure conditions:** —
 - **Boundaries:** credentials present → Enrolled
-- **Tests:** `core/enterprise/src/sharedTest/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlowTest.kt#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow`
+- **Tests:** `core/enterprise/src/sharedTest/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlowTest.kt#aLostEnrolmentAnswerFinishesAsEnrollLostInsteadOfExpired`, `core/enterprise/src/sharedTest/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlowTest.kt#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow`
 - **Category:** state-machine
 - **Status:** AMBIGUOUS
-- **Note:** see §Ambiguities A-4. The test asserts today's result; the reviewer calls it wrong. Do not change the expectation without the owner's answer.
+- **Note:** see §Ambiguities A-4. `dev` (`d1350707`, finding #8) changed this from `Expired` to `ENROLL_LOST`; kept `AMBIGUOUS` pending owner confirmation of A-4.
 - **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
 
 ---
 
@@ -2941,7 +2930,7 @@ today's behaviour stays and any test that pins it is named `_characterised`: it 
 - **Code:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/model/FlashTransfer.kt:99`.
   `canRetry` is true for every direct row that is not Cancelled, including Completed, Queued and Active.
 - **Docs:** ADR-219 / ADR-220 call it "the one Retry predicate". The KDoc above it explains only the hub case.
-- **Tests:** `FlashTransferCanRetryTest#a direct completed transfer reports canRetry_characterised` (new, not run) pins today's result.
+- **Tests:** `FlashTransferCanRetryTest#a direct completed transfer reports canRetry_characterised` (verified 2026-12-13) pins today's result.
   `TransfersUiMapperTest` only compares the UI flag to `canRetry`.
 - **Why it matters:** every caller seen so far also checks for Failed, so nothing is wrong on screen today. A new caller
   that trusts the name would offer Retry on a finished file.
@@ -2963,17 +2952,20 @@ today's behaviour stays and any test that pins it is named `_characterised`: it 
 - **Code:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RequestPathGuard.kt:34` (`CanonicalPath.of`).
   `/a%3fb` becomes `/a?b`, so the canonical path is not a fixed point for those inputs.
 - **Docs:** ADR-127 REV-03 says "canonical request paths" and does not cover encoded query or fragment characters.
-- **Tests:** `CanonicalPathPropertyTest#an encoded question mark becomes part of the segment_characterised` (new, not run).
+- **Tests:** `CanonicalPathPropertyTest#an encoded question mark becomes part of the segment_characterised` (verified 2026-12-13).
 - **Why it matters:** if a later layer re-parses the canonical path as a URL, `?` would split it there. No such layer was
   found, so this is a latent risk, not a known bug.
 - **Question for the owner:** keep the decoded character, refuse the path, or re-encode `?` and `#`?
 
-### A-4 — ENROLLED with no local credentials: expired or enrolled? (OJR-R-015)
+### A-4 — ENROLLED with no local credentials: ENROLL_LOST vs retry? (OJR-R-015)
 
-- **Code:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:319`.
-  When the hub reports ENROLLED but this device holds no credentials, the request ends as Expired, with a notification.
-- **Docs:** the OJR plan says a used request is over. The 2026-12-10 multi-tenant review calls this result wrong: an
-  enrolment whose answer the app lost looks expired to the person.
-- **Tests:** `OrgJoinFlowTest#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow` asserts Expired for this case.
-- **Question for the owner:** should this case say "already used, ask the admin for an invite" instead of "expired", or
-  should the app retry the enrolment? Until answered, the existing test must not be changed.
+- **Code:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:347`.
+  Updated on `dev` (`d1350707`, multi-tenant review finding #8): when the hub reports `ENROLLED` but this device holds no
+  credentials, the flow now ends as `OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null)` with no `Expired` notification
+  (previously it ended as `Expired`).
+- **Docs:** the OJR plan says a used request is over; `docs/audit/2026-12-10-multitenant-review.md` finding #8 proposed
+  the `ENROLL_LOST` failure message ("Ask your admin to remove this device and accept you again").
+- **Tests:** `OrgJoinFlowTest#aLostEnrolmentAnswerFinishesAsEnrollLostInsteadOfExpired` and
+  `OrgJoinFlowTest#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow` pin `ENROLL_LOST`.
+- **Question for the owner:** confirm whether `dev`'s `ENROLL_LOST` behaviour closes A-4, or whether the app should behave
+  differently. Kept `AMBIGUOUS` until owner confirms.

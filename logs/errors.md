@@ -19700,3 +19700,77 @@ None.
 ### Status
 RESOLVED (host); device behaviour is part of OJR-09..16.
 
+## ERROR-1144 — `FlashPathSanitizer.sanitizeRelativePath` was not idempotent when leading whitespace followed `/` or `..`
+
+### Date
+2026-12-13
+
+### Area
+Path sanitization (`:core:engine`, `FlashPathSanitizer.sanitizeRelativePath`, XFER-R-006), discovered by TQ Stage-1 property test `FlashPathSanitizerPropertyTest.sanitizing is idempotent`
+
+### Symptoms
+Running `:core:engine:jvmTest` failed `FlashPathSanitizerPropertyTest.sanitizing is idempotent`:
+```text
+java.lang.AssertionError: not idempotent: " ___é_aux"
+```
+
+### Environment
+Linux workstation (22 GiB RAM), Temurin JDK 21, branch `feature/test-infrastructure` (after merging `dev` `d1350707`).
+
+### Root cause
+`FlashPathSanitizer.sanitizeRelativePath` called `raw.replace('\\', '/').trim().trimStart('/')` once before splitting on `/` and skipping `.` / `..` segments. Any input whose first surviving segment began with whitespace after a leading slash or `..` (for example `"/ ___é_aux"` or `"../  report.txt"`) kept that leading space in pass 1 because `sanitizeComponent` only trims trailing dots/spaces (`trimEnd('.', ' ')`), and then pass 2's initial `.trim()` stripped it.
+
+### Failed attempts
+None.
+
+### Working fix
+In `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt`, trim each split segment (`val trimmed = seg.trim()`) before checking `trimmed.isEmpty() || trimmed == "." || trimmed == ".."` and calling `sanitize(trimmed)`. Added regression test `error1144_leadingWhitespaceAfterSlashOrDotDotIsTrimmedIdempotently` in `FlashPathSanitizerTest.kt`.
+
+### Verification
+- Red: `:core:engine:jvmTest` failed `FlashPathSanitizerPropertyTest.sanitizing is idempotent` on `" ___é_aux"`.
+- Green: `:core:engine:jvmTest` 201 tests, 0 failed, 0 errors, 1 Windows-only skip; `:core:engine:testAndroidHostTest` 141 tests, 0 failed, 0 errors, 0 skipped.
+- Mutation check: removing `:` from `ILLEGAL_CHARS_REGEX` failed 2/3 tests in `FlashPathSanitizerPropertyTest`.
+
+### Related files
+- `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt`
+- `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt`
+- `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerPropertyTest.kt`
+
+### Status
+RESOLVED
+
+## ERROR-1145 — Flake in `ExternalSourcesAndInterceptorTest` ("attaching a source again replaces only that source and the old flow stops counting")
+
+### Date
+2026-12-13
+
+### Area
+Transfer repository external row sources (`:core:transfer`, `ExternalSourcesAndInterceptorTest`)
+
+### Symptoms
+During `:core:transfer:testAndroidHostTest --rerun`, `ExternalSourcesAndInterceptorTest` timed out after 10 s waiting for `activeTransfers.value.size == 2` (only `b-1` was present; `a-1` was missing):
+```text
+java.lang.IllegalStateException: timed out: [FlashTransfer(id=FlashTransferId(value=b-1), ...)]
+    at com.transfer.flash.core.transfer.ExternalSourcesAndInterceptorTest.awaitUntil(ExternalSourcesAndInterceptorTest.kt:91)
+```
+
+### Environment
+Linux workstation (22 GiB RAM), Temurin JDK 21, branch `feature/test-infrastructure`.
+
+### Root cause
+Unresolved (pre-existing flake). Two back-to-back `attachExternalRows` calls launch collectors concurrently; under load the initial emission of `first` (`a-1`) can be missed or overwritten before `awaitUntil` observes both rows. Passes when run in isolation (`:core:transfer:testAndroidHostTest --tests "*ExternalSourcesAndInterceptorTest*" --rerun`).
+
+### Failed attempts
+None (recorded per TQ plan §5 / §7.1 without adding retries or raising timeouts).
+
+### Working fix
+Pending deterministic synchronization fix (Stage 6 flaky-test audit).
+
+### Verification
+Passed in isolation (1/1 class green in 20 s). Kept OPEN until fixed deterministically and verified across 10 consecutive full-group runs.
+
+### Related files
+- `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/ExternalSourcesAndInterceptorTest.kt`
+
+### Status
+OPEN

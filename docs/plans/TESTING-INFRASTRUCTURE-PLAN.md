@@ -952,6 +952,64 @@ Clearly separate:
 - the first concrete step of the next stage
 ```
 
+### Stage 1 Gate Report — 2026-12-13 — TQ Stage 1: Business-rule catalogue, traceability, and Stage-1 WRITTEN test verification — PASS
+
+#### Gate
+- [x] `python3 tools/testing/check_matrix.py` exits 0 (`rules: 156`, `matrix rows: 156`, `AMBIGUOUS 2, COVERED 153, NONE 1`, `check_matrix: OK`) and `python3 tools/testing/build_matrix.py --check` exits 0.
+- [x] Every P0 rule has a status (`MTEN-R-014` is `NONE` for automated host test after code fix J1 on `dev` `d1350707`; all other P0 rules are `COVERED`).
+- [x] Every `WEAK` verdict for a P0 rule has a recorded mutation result (`SEC-R-001` was the only `WEAK` P0 rule; closed by `E2eFrameCodecTagBindingTest` and mutation-verified `E2eFrameCodec.aad() -> ByteArray(0)` failing 2/5; `0` `WEAK` rules remain). All 8 previously `WRITTEN` Stage-1 test files compiled, passed, and caught their recorded mutations.
+- [x] Ambiguities `A-1..A-4` are listed in `docs/testing/BUSINESS-RULES.md` §Ambiguities with owner questions (`T-5`).
+
+#### Tests verified in this session (JUnit XML via `tools/testing/junit_summary.py`, Linux Temurin JDK 21)
+
+| Task | Tests | Failed | Errors | Skipped | Time | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| `:core:security:jvmTest` | 199 | 0 | 0 | 2 | 9.57s | +5 `E2eFrameCodecTagBindingTest`, +2 `HubFileKeyRedactionTest`; 2 Windows-only DPAPI skips (2 POSIX tests passed on Linux) |
+| `:core:security:testAndroidHostTest` | 286 | 0 | 0 | 0 | 0.89s | +7 from `commonTest` |
+| `:core:transfer:jvmTest` | 186 | 0 | 0 | 0 | 6.71s | +4 `FlashTransferCanRetryTest`, +7 `SourceIdentityTest` moved to `commonTest` |
+| `:core:transfer:testAndroidHostTest` | 304 | 0 | 0 | 0 | 15.51s | +4 `FlashTransferCanRetryTest` (initial run green; post-move rerun hit pre-existing flake `ERROR-1145` in `ExternalSourcesAndInterceptorTest`, which passed alone in 20s) |
+| `:core:engine:jvmTest` | 201 | 0 | 0 | 1 | 44.19s | +3 `FlashPathSanitizerPropertyTest`, +1 `ERROR-1144` regression; 1 Windows-only skip |
+| `:core:engine:testAndroidHostTest` | 141 | 0 | 0 | 0 | 4.02s | +4 from `commonTest` |
+| `:core:messaging:jvmTest` | 477 | 0 | 0 | 0 | 17.20s | +3 `GroupPolicyMemberLimitTest`; `GroupProofSessionsTest` moved to `commonTest` |
+| `:core:messaging:testAndroidHostTest` | 766 | 0 | 0 | 0 | 6m 55.7s | +3 `GroupPolicyMemberLimitTest`, +13 `GroupProofSessionsTest` now running on Android host |
+| `:server:foundation:test` | 57 | 0 | 0 | 0 | 2.18s | +3 `CanonicalPathPropertyTest`, +3 `ClientAddressPropertyTest` |
+| `:app:testDebugUnitTest` | 247 | 0 | 0 | 0 | 11.96s | +4 `BackupExclusionRulesTest` |
+| `:desktop:jvmTest --tests *DesktopWholeFileIntegrityTest*` | 2 | 0 | 0 | 0 | 19s wall | New `XFER-R-004` desktop receive integrity test (full `:desktop:jvmTest` + mutation check deferred due to <4.0 GiB RAM) |
+
+#### New/verified tests and their proof of failing (mutation or real bug)
+
+| Test | Rule(s) | Red evidence |
+|---|---|---|
+| `E2eFrameCodecTagBindingTest` | `SEC-R-001`, `SEC-R-002` | Mutation `E2eFrameCodec.aad() -> ByteArray(0)`: 2/5 failed (`a frame sealed under the documented AAD opens`, `a frame sealed with no AAD does not open`) |
+| `HubFileKeyRedactionTest` | `SEC-R-004` | Mutation `HubFileKey.toString() -> encode()`: 2/2 failed |
+| `FlashTransferCanRetryTest` | `XFER-R-012` | Mutation drop `state != FlashTransferState.Cancelled &&`: 2/4 failed |
+| `FlashPathSanitizerPropertyTest` | `XFER-R-006` | Caught real bug **`ERROR-1144`** (`sanitizing is idempotent` failed on `" ___é_aux"` -> fixed red→green); mutation drop `:` from `ILLEGAL_CHARS_REGEX`: 2/3 failed |
+| `GroupPolicyMemberLimitTest` | `GRP-R-013` | Mutation `minMembers..maxMembers` -> `minMembers..(maxMembers + 1)`: 1/3 failed |
+| `CanonicalPathPropertyTest` | `HUB-R-007` | Mutation `".." -> out += decoded`: 2/3 failed |
+| `ClientAddressPropertyTest` | `HUB-R-006` | Mutation `chain.asReversed()` -> `chain`: 2/3 failed |
+| `BackupExclusionRulesTest` | `PERS-R-006` | Mutation delete `<exclude domain="sharedpref" path="." />` from `<device-transfer>`: 1/4 failed |
+| `SourceIdentityTest` (`commonTest`) | `XFER-R-005` | Mutation `!storedPrefix.equals(...) -> false`: 1/7 failed on `:core:transfer:jvmTest` |
+
+#### Bugs / flakes found
+- **`ERROR-1144` (RESOLVED):** `FlashPathSanitizer.sanitizeRelativePath` was not idempotent when leading whitespace followed `/` or `..` (e.g. `"/ ___é_aux"`). Fixed by trimming each segment in `FlashPathSanitizer.kt` + regression test `error1144_leadingWhitespaceAfterSlashOrDotDotIsTrimmedIdempotently` in `FlashPathSanitizerTest.kt`.
+- **`ERROR-1145` (OPEN flake):** `ExternalSourcesAndInterceptorTest.attaching a source again replaces only that source and the old flow stops counting` timed out after 10 s under load during `:core:transfer:testAndroidHostTest`, then passed alone in 20 s.
+
+#### Dependencies added
+- **None.** Stage 2 Task 1 version research is complete (`docs/testing/TESTING.md` §1); **stopped before adding any Gradle dependency pending owner decision `T-1`.**
+
+#### Decisions needed
+- **`T-1`:** Approve adding the Stage 2 pilot dependencies under strict `verification-metadata.xml` (Kover `0.9.9`, `io.kotest:kotest-property` `5.9.1` or `6.0.x` with stdlib `<= 2.2.10`, `app.cash.turbine:turbine` `1.2.1`, `info.solidsoft.pitest` `1.19.0+` on server modules only; not MockK, Testcontainers, or Espresso)?
+- **`T-5` (`A-1..A-4`):** Owner answers for `BUSINESS-RULES.md` §Ambiguities `A-1` (`canRetry` on finished direct rows), `A-2` (console 400 vs 409 on 4th pin), `A-3` (`%3F`/`%23` in `CanonicalPath`), and `A-4` (confirm `dev`'s `ENROLL_LOST` change for `OJR-R-015`).
+
+#### Not done / limits (RAM dropped to 3.1 GiB from external idle Java daemons)
+- `MTEN-R-014`: fixed in `backup.sh`/`restore-drill.sh` on `dev` (`d1350707`) and live-drilled on `myserver`, but automated host contract test (`MasterBackupScriptContractTest`) deferred until available RAM >= 4.0 GiB (no uncompiled file committed).
+- `XFER-R-004`: `DesktopWholeFileIntegrityTest` passed 2/2 in isolation; full `:desktop:jvmTest` and mutation check deferred until available RAM >= 4.0 GiB.
+- `MTEN-R-015..017`, `OJR-R-014`, `LOGO-R-005`, `OJR-R-015`: reconciled against `dev` `d1350707` (`8c8e8f4d`, 2026-12-12, 2,693/2,693 passed); local re-execution in `test-infra` deferred until available RAM >= 4.0 GiB.
+
+#### Next
+1. Once available RAM >= 4.0 GiB: run full `:desktop:jvmTest` + mutation-check `DesktopWholeFileIntegrityTest`, add/verify `MasterBackupScriptContractTest` (`MTEN-R-014`), and re-run `:server:{master,identity,admin}:test`, `:server:test --tests *OrgJoinRoutesTest*`, and `:core:enterprise:jvmTest --tests *OrgJoinFlowTest*`.
+2. After owner approves `T-1`, run Stage 2 pilot spikes under strict `verification-metadata.xml` and write the Testing Frameworks ADR.
+
 ## 10. Final report (Stage 11) must contain
 
 - The project architecture assessment, in one page.

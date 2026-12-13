@@ -1,5 +1,63 @@
 # Progress Log
 
+## 2026-12-13 — TQ Stage 1 gate PASS (all 8 WRITTEN tests verified & mutation-checked), `dev` reconciled, host-only gaps closed, Stage 2 Task 1 version research
+
+### Gate
+- [x] `python3 tools/testing/check_matrix.py` exits 0 (`156` rules, `156` matrix rows: `COVERED 153`, `AMBIGUOUS 2`, `NONE 1`, `WRITTEN 0`, `WEAK 0`).
+- [x] `python3 tools/testing/build_matrix.py --check` exits 0.
+- [x] All 8 previously `WRITTEN` Stage-1 tests compiled, passed on their modules, and caught their recorded mutations (`SEC-R-001` `WEAK` -> `COVERED`).
+- [x] Ambiguities `A-1..A-4` remain explicitly flagged in `docs/testing/BUSINESS-RULES.md` §Ambiguities pending `T-5`.
+
+### Changed
+- Merged `dev` (`d1350707`) into `feature/test-infrastructure` (`53f1c891`), bringing `tools/flash-gradle.sh`, the 34 multi-tenant audit fixes, and `0bdc76ae` client fixes.
+- `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt` & `FlashPathSanitizerTest.kt`: fixed `ERROR-1144` (trim each segment in `sanitizeRelativePath` so leading whitespace after `/` or `..` is idempotent) + regression test.
+- `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt`: moved from `androidHostTest` to `commonTest` (`XFER-R-005`), verified on JVM + mutation-checked.
+- `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt`: moved from `jvmTest` to `commonTest` (`TRUST-R-009`, `TRUST-R-010`), converted to `kotlin.test` + `FlashFingerprint.fingerprint`, verified on both JVM and Android host.
+- `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopWholeFileIntegrityTest.kt`: added desktop receive whole-file digest verification test (`XFER-R-004`, 2/2 passed in isolated run).
+- `docs/testing/BUSINESS-RULES.md`, `TEST-MATRIX.md`, `TESTING-GAPS.md`, `TESTING.md`, `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`: updated all 8 verified rules + reconciled `MTEN-R-014..017`, `OJR-R-014`, `LOGO-R-005`, `OJR-R-015` (A-4) against `dev` `d1350707`; recorded Stage 1 gate report in plan §9 and Stage 2 Task 1 version research (Kover `0.9.9`, Kotest-property `5.9.1`/`6.0.x`, Turbine `1.2.1`, PIT `1.19.0+`; no Gradle dependencies added pending `T-1`).
+- `logs/errors.md`: added `ERROR-1144` (RESOLVED) and `ERROR-1145` (OPEN flake in `ExternalSourcesAndInterceptorTest`).
+
+### Tests (JUnit XML via `tools/testing/junit_summary.py`, Linux Temurin JDK 21)
+| Task | Tests | Failed | Errors | Skipped | Time |
+|---|---:|---:|---:|---:|---:|
+| `:core:security:jvmTest` | 199 | 0 | 0 | 2 | 9.57s |
+| `:core:security:testAndroidHostTest` | 286 | 0 | 0 | 0 | 0.89s |
+| `:core:transfer:jvmTest` | 186 | 0 | 0 | 0 | 6.71s |
+| `:core:transfer:testAndroidHostTest` | 304 | 0 | 0 | 0 | 15.51s |
+| `:core:engine:jvmTest` | 201 | 0 | 0 | 1 | 44.19s |
+| `:core:engine:testAndroidHostTest` | 141 | 0 | 0 | 0 | 4.02s |
+| `:core:messaging:jvmTest` | 477 | 0 | 0 | 0 | 17.20s |
+| `:core:messaging:testAndroidHostTest` | 766 | 0 | 0 | 0 | 6m 55.7s |
+| `:server:foundation:test` | 57 | 0 | 0 | 0 | 2.18s |
+| `:app:testDebugUnitTest` | 247 | 0 | 0 | 0 | 11.96s |
+| `:desktop:jvmTest --tests *DesktopWholeFileIntegrityTest*` | 2 | 0 | 0 | 0 | 19s wall |
+
+### New tests and their proof of failing
+| Test | Rule(s) | Red evidence |
+|---|---|---|
+| `E2eFrameCodecTagBindingTest` | `SEC-R-001`, `SEC-R-002` | `E2eFrameCodec.aad() -> ByteArray(0)`: 2/5 failed |
+| `HubFileKeyRedactionTest` | `SEC-R-004` | `HubFileKey.toString() -> encode()`: 2/2 failed |
+| `FlashTransferCanRetryTest` | `XFER-R-012` | drop `state != Cancelled &&`: 2/4 failed |
+| `FlashPathSanitizerPropertyTest` | `XFER-R-006` | Found real bug `ERROR-1144` (red→green) + drop `:` from `ILLEGAL_CHARS_REGEX`: 2/3 failed |
+| `GroupPolicyMemberLimitTest` | `GRP-R-013` | `minMembers..(maxMembers + 1)`: 1/3 failed |
+| `CanonicalPathPropertyTest` | `HUB-R-007` | `".." -> out += decoded`: 2/3 failed |
+| `ClientAddressPropertyTest` | `HUB-R-006` | `chain.asReversed() -> chain`: 2/3 failed |
+| `BackupExclusionRulesTest` | `PERS-R-006` | remove `<exclude domain="sharedpref" path="." />` from `<device-transfer>`: 1/4 failed |
+| `SourceIdentityTest` (`commonTest`) | `XFER-R-005` | `!storedPrefix.equals(...) -> false`: 1/7 failed on JVM |
+
+### Decisions needed
+- `T-1`: approve Stage 2 pilot dependencies (Kover `0.9.9`, `kotest-property`, Turbine `1.2.1`, PIT `1.19.0+` server-only).
+- `T-5`: owner answers for `A-1..A-4` in `docs/testing/BUSINESS-RULES.md`.
+
+### Remaining / RAM-deferred (available RAM fell to 3.1 GiB from external idle Java daemons)
+- Add and mutation-check `MasterBackupScriptContractTest` (`MTEN-R-014`) in `:server:master:test`.
+- Run full `:desktop:jvmTest` + mutation-check `DesktopWholeFileIntegrityTest` (`XFER-R-004`).
+- Re-run `:server:{master,identity,admin}:test`, `:server:test --tests *OrgJoinRoutesTest*`, and `:core:enterprise:jvmTest --tests *OrgJoinFlowTest*` locally on `feature/test-infrastructure`.
+
+### Next AI
+1. Once available RAM >= 4.0 GiB, finish the three RAM-deferred Gradle checks above.
+2. After owner approves `T-1`, run Stage 2 pilots under strict `verification-metadata.xml` and write the Testing Frameworks ADR.
+
 ## 2026-12-12 (later) — Fixed all remaining P2 multi-tenant audit findings (`#9`–`#22`, `J5`–`J7`, `J9`)
 
 ### Worked on
