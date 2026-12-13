@@ -638,11 +638,16 @@ one, not the set.
 
 ## FO-36 — Desktop hardware video encoding and H.264 (H3–H5 of the call hardware plan)
 
-**2026-12-13 update.** Owner reopened H3 diagnostics. Linux synthetic H.264 decode passed and the observed
-Cloudflare TURN chain verified against both new native jars (EXP-151, plan §4). CALLHW-07..09 remain.
-H4/H5 are still on hold pending both §3 answers. The original scope follows.
+**2026-12-13 — H4/H5 approved and wired (ADR-403).** GPU-only send required. Stock webrtc-java 1.0.2
+has a software fallback even when the GPU reports H.264. The desktop therefore sends VP8. The remaining
+optimization needs a strict encoder API or a verified native variant without software H.264 encoding.
+See `docs/plans/CALL-HARDWARE-VIDEO.md` §5 and CALLHW-07..12.
 
-**Status:** ON HOLD 2026-12-05 by owner decision. Plan: `docs/plans/CALL-HARDWARE-VIDEO.md` (H3, H4, H5 and its §3
+**Historical H3 update (2026-12-13).** Owner reopened H3 diagnostics. Linux synthetic H.264 decode passed and the observed
+Cloudflare TURN chain verified against both new native jars (EXP-151, plan §4). CALLHW-07..09 remain.
+At the end of H3 the two §3 answers were pending. The following hold and scope are superseded by ADR-403.
+
+**Original status:** ON HOLD 2026-12-05 by owner decision. Plan: `docs/plans/CALL-HARDWARE-VIDEO.md` (H3, H4, H5 and its §3
 questions). ADR-390 (phones prefer hardware H.264 between themselves; desktop legs stay VP8, 540p24, with the load governor) is
 built and stays as it is.
 

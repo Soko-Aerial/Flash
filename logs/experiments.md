@@ -2,6 +2,20 @@
 
 ## EXP-151 — H3 desktop H.264 and Cloudflare TURN trust (2026-12-13)
 
+### H4/H5 follow-up on 1.0.2 (`352b4269`)
+
+Same Linux host, synthetic frames and dummy audio. The GPU list contained H264 and H265. The stock
+default encoder also offered H.264. The production wrapper reported `hwv1=false`, exposed VP8 with
+no H.264 sender, and transmitted both luma levels successfully in `DesktopVp8LoopbackTest`.
+The H.264-capable positive policy case used fake factory lists only.
+
+The isolated H3 loopback on the upgraded binaries reported FFmpeg and eight decoded frames per profile.
+A separate encrypted VP8 test used the C3 transformers and native sender parameters. At least six frames
+grew at encryption and six shrank at decryption. Both transformers reported OK and both patterns arrived.
+This covers local media transforms only. No live SFU, relay allocation, camera, GPU encoding or CPU benchmark.
+
+### H3 baseline on 0.19.0
+
 Fedora 45 x86_64, base `28b0c129`, pinned 0.19.0 API and Linux native jar. Two native peer connections on one
 host, dummy audio, no camera or external ICE service. One send-only synthetic 320 × 240 I420 track with a
 50 ms push interval. Each test limits the sender to one packetization-mode=1 profile. The receiver samples

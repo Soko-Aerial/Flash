@@ -927,6 +927,11 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-13 — Desktop H4/H5 host-verified on `feature/call-hw-video-desktop` (`352b4269`, ADR-403).**
+The owner approved webrtc-java 1.0.2 with GPU-only H.264 encoding. Stock native encoders can silently fall
+back to software H.264, so the desktop keeps VP8 and omits `hwv1`. See `docs/plans/CALL-HARDWARE-VIDEO.md`
+§5, ERROR-1147 and CALLHW-07..12. A nonempty GPU list alone is insufficient to enable H.264.
+
 **2026-12-13 — Desktop H3 host diagnostics (EXP-151).** Linux 0.19.0 decoded both synthetic H.264 profiles.
 The observed Cloudflare TURN certificate validates to GTS Root R4 in both 1.0.2 x86_64 binaries. Desktop stays VP8.
 H4/H5 await both owner answers in `docs/plans/CALL-HARDWARE-VIDEO.md` §3. Checks owed are CALLHW-07..09.

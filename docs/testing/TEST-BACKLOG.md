@@ -9966,6 +9966,7 @@ Host tests only; none of this is device-verified. Record numbers in `logs/experi
 ## 2026-12-13 — Desktop video H3 follow-up (CALLHW-07..09)
 
 Source for all three checks is `docs/plans/CALL-HARDWARE-VIDEO.md` §4, EXP-151 and ADR-390.
+Use H3 commit `61b0836a` for the 0.19.0 baseline in CALLHW-07/08. Use the upgraded build for CALLHW-09.
 
 ### CALLHW-07 — Windows native decode
 
@@ -9992,6 +9993,41 @@ Source for all three checks is `docs/plans/CALL-HARDWARE-VIDEO.md` §4, EXP-151 
 - **Pass** A relay candidate is selected via TLS on both hosts and media bytes increase both ways without certificate failures.
   Direct ICE, a different TURN URL or only an OpenSSL handshake does not qualify.
 - **Status:** TODO.
+
+## 2026-12-13 — Desktop H4/H5 device checks (CALLHW-10..12)
+
+Source for these checks is ADR-403 and `docs/plans/CALL-HARDWARE-VIDEO.md` §5.
+
+### CALLHW-10 — Verify the production VP8 fallback on Linux and Windows
+
+- **Setup** Packaged x86_64 clients with stock 1.0.2 on GPU-capable and software-only hosts, Android and legacy peers.
+- **Steps** Record the startup GPU list and HELLO features. Place and answer video calls, including mixed mesh
+  and C3 encrypted SFU calls where available. Record selected codecs, increasing frame counts and visible motion.
+- **Pass** Desktop omits `hwv1` even if the GPU lists H.264. Desktop sends VP8 throughout, encrypted calls decode
+  correctly and Android-to-Android mesh legs still use their own mutual capability decision.
+- **Status:** TODO.
+
+### CALLHW-11 — Receive-only, camera and screen-share transitions
+
+- **Setup** Linux and Windows desktops with a real peer, a working camera and a screen with moving text.
+- **Steps** Start without a local camera track, restart ICE, add camera video, share the screen and return to
+  camera. Apply CPU pressure during camera use and recover. Repeat in a second call in the same process.
+- **Pass** Remote video plays before local capture. No duplicate media sections appear after restart. Screen detail
+  and camera motion hints follow the source. Governor retunes preserve camera frame-rate priority and screen
+  resolution priority clears when sharing stops. Audio and video still work on the next call.
+- **Status:** TODO.
+
+### CALLHW-12 — Prove GPU-only H.264 under failure before enabling it
+
+- **Setup** A candidate native build with a verified way to exclude software H.264 encoding, supported Linux and
+  Windows GPUs, capable and legacy peers. Record driver versions and use native encoder tracing.
+- **Steps** Verify mutual `hwv1` and actual H.264 hardware encoding. Exhaust GPU sessions before setup and
+  interrupt the GPU encoder mid-call. Repeat with a legacy peer and no GPU. Compare sustained CPU load and
+  frame rate against VP8 with identical content, resolution and frame rate on the same host.
+- **Pass** Successful H.264 sends use the GPU exclusively. Failed starts and mid-call losses never create a
+  software H.264 encoder. Video recovers via VP8 or stops safely. Legacy and GPU-less cases use VP8.
+  Record performance separately from codec eligibility.
+- **Status:** TODO. Stock 1.0.2 cannot guarantee exclusivity.
 
 ## 2026-12-05 — Hub v3 "Front Page" redesign mock, owner review (`HUBV3-01..08`)
 

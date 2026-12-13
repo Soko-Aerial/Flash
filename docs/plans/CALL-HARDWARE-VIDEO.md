@@ -1,15 +1,16 @@
 # Call hardware video: what each platform can encode on the GPU, and the plan
 
-Status: **PARTLY BUILT 2026-12-05** (ADR-390: Android-to-Android H.264 preference). The desktop half is **PROPOSED**:
-it needs the vendored WebRTC fork upgraded. Nothing in this document is device-verified.
+**2026-12-13 — H4 and H5 wired with GPU-only H.264 (ADR-403).** Desktop uses webrtc-java 1.0.2.
+The stock Linux and Windows encoder can fall back to OpenH264, so Flash currently sends VP8.
+The policy and native loopbacks were tested on Linux. No production GPU H.264 or CPU gain is claimed.
 
-**2026-12-13** The owner reopened H3 for host diagnostics. H4/H5 remain on hold under FO-36
-(`docs/FUTURE-OPTIMIZATION.md`, 2026-12-05) pending **both** §3 answers. See §4 for the results.
+The 2026-12-05 hold (FO-36) was lifted for H3 and subsequently H4/H5. See §3 for the owner decisions,
+§4 for the 0.19.0 baseline and TURN roots, and §5 for the implementation.
 
 Source of the facts below: a research pass on 2026-12-05 that inspected the Maven Central jars with `javap` and a
 string scan of the native DLLs. The labels follow the AGENTS.md §13 rule: *verified*, *reported* or *estimate*.
 
-## 1. Where we are
+## 1. Baseline before H4 (2026-12-05)
 
 | Platform | WebRTC | Video encoders available | What Flash negotiates |
 |---|---|---|---|
@@ -42,7 +43,7 @@ string scan of the native DLLs. The labels follow the AGENTS.md §13 rule: *veri
   Windows 0.17.0 (ERROR-065). The 0.19.0 DLL links OpenH264 and dav1d. Reproduction with a phone remains open (§4).
 - **OpenH264 licence.** *Verified* at https://www.openh264.org/BINARY_LICENSE.txt: Cisco's MPEG LA coverage applies only to
   Cisco's own binary, downloaded separately to the user's device. The OpenH264 statically linked into webrtc-java gets **no**
-  Cisco patent cover. That is a question for the owner before the desktop negotiates H.264 by default.
+  Cisco patent cover. See the owner's decision in §3.
 - **Field trials in 0.19.0.** `WebRTC-VP8-*`, `WebRTC-Video-BalancedDegradationSettings` and others are present, but none is a
   documented VP8 speed control. A gain of no more than a few per cent is an *estimate*, not measured.
 
@@ -53,15 +54,20 @@ string scan of the native DLLs. The labels follow the AGENTS.md §13 rule: *veri
 | H1 | Android ↔ Android H.264 first (`hwv1`, `CallSdp.applyCodecPolicy`) | — | **BUILT** (ADR-390), `CALLHW-01/02` owed |
 | H2 | Desktop 540p24 default, 1:1 load governor, renderer and preview fixes, Android capture size | — | **BUILT** (ADR-390), `CALLHW-03..06` owed |
 | H3 | Runtime test: does a 0.19.0 desktop decode a phone's H.264 (the black-video question)? | 0.5 day + devices | Linux synthetic pass (EXP-151), Windows and phone pending (CALLHW-07/08) |
-| H4 | Upgrade the fork to webrtc-java 1.0.2, build the factory with `HardwareVideoEncoderFactory`/`HardwareVideoDecoderFactory`, set `degradationPreference = MAINTAIN_FRAMERATE`/`BALANCED` and `VideoContentHint` | 3–6 days + devices | PROPOSED; needs an owner decision (fork API changes in `MODIFICATIONS.md`, and 1.0.2 removes 17 TLS roots, see §4 for the `turns:` check) |
-| H5 | After H4: the desktop advertises `hwv1` when `getHardwareCodecs()` is not empty, and `enforceVp8Only` becomes the fallback for legs where it is absent | 1 day | PROPOSED |
+| H4 | Upgrade the fork to webrtc-java 1.0.2, build the factory with `HardwareVideoEncoderFactory`/`HardwareVideoDecoderFactory`, set `degradationPreference = MAINTAIN_FRAMERATE`/`BALANCED` and `VideoContentHint` | 3–6 days + devices | BUILT, see §4 for TLS and §5 for checks |
+| H5 | Advertise `hwv1` only for eligible GPU H.264. Otherwise retain `enforceVp8Only` | 1 day | Gate built. Stock 1.0.2 fails GPU exclusivity (§5) |
 | — | Home-made Media Foundation MFT encoder through JNA | 3–6 weeks | **REJECTED**: H4 provides it |
 
-## 3. Owner questions
+## 3. Owner questions and answers (2026-12-13)
 
 1. May the desktop negotiate H.264 using the OpenH264 statically linked into webrtc-java, without Cisco patent cover? If
    not, the desktop's H.264 must come only from the GPU encoders after H4.
 2. Approve H4 (upgrade the vendored webrtc-java from 0.19.0 to 1.0.2)?
+
+**Q1 answered** — GPU-only desktop H.264 encoding. Do not allow the statically linked OpenH264
+fallback in desktop calls. Retain VP8 wherever hardware-only operation cannot be guaranteed.
+
+**Q2 answered** — Approved H4 and H5, including 1.0.2 and its verification metadata.
 
 ## 4. H3 implementation log (2026-12-13, dev base `28b0c129`)
 
@@ -121,7 +127,7 @@ openssl s_client -connect turn.cloudflare.com:443 -servername turn.cloudflare.co
   sources exist in 1.0.2. The public member comparison found `Logging.logThreads(boolean)` removed (unused).
   This inspection does not establish source or runtime compatibility, especially C3 frame transforms.
 
-Next steps
+Original H3 next steps (superseded by §5)
 
 1. Record both §3 answers before H4/H5. Run the remaining H3 device checks in an owner-authorized session.
 2. If approved, align the fork catalog, `core/calling/build.gradle.kts` test classifier and `desktop/build.gradle.kts`
@@ -129,3 +135,35 @@ Next steps
    Preserve ADR-103 publication and document changes in `MODIFICATIONS.md`.
 3. Verify the approved fallback policy, C3 E2EE and TURN relay before enabling desktop `hwv1`. Keep VP8 for
    ineligible legs. Run fork, calling (JVM and Android host) and desktop suites separately under the build lock.
+
+## 5. H4/H5 implementation log (2026-12-13)
+
+**Verified on Linux.** The fork uses the 1.0.2 builder with the existing audio module, audio processing,
+hardware decoder and a restricted hardware encoder factory. Both the application and calling JVM tests
+use matching native classifiers. The verification XML pins both x86_64 jars, the API and both POMs.
+The offline desktop notices now come from the verified jar. Android keeps its M125 notices and dependency.
+
+`WebRtc.supportsHardwareH264` supplies one decision for HELLO and the built-in coordinator. The probe
+does not open capture devices. `DesktopVideoCodecs` requires a nonempty hardware list, a common mode 1
+profile (`42001f` or `42e01f`), and proof the default encoder list contains VP8 and no H.264. It filters
+sender capabilities and rejects disallowed creation requests. VP8 remains available. See ADR-403 for the
+[1.0.2 fallback implementation](https://github.com/devopvoid/webrtc-java/blob/v1.0.2/webrtc-jni/src/main/cpp/src/media/video/codec/HardwareVideoEncoderFactory.cpp)
+and the reason to reject a nonempty list as the sole criterion.
+
+The local GPU probe returned `[H264, H265]` and `hwv1=false`. The production factory had VP8 and no H.264
+sender. Synthetic pictures changed at the receiver over VP8. A separate native loopback exercised the C3
+sender and receiver transformers with a test epoch key. Both reported OK and decoded content matched.
+The H3 diagnostic deliberately uses a separate raw test factory. It does not change application policy.
+
+Camera and share tracks use MOTION and DETAIL. RTP tuning sets camera frame-rate priority, preserves
+it across load retunes, keeps screen resolution when requested and restores BALANCED when a share ends
+without an explicit preference. The new priority fields follow existing audio and video tuning requests.
+Missing receive-only transceivers are now created on the JVM (ERROR-1147). See `third_party/webrtc-kmp/MODIFICATIONS.md`.
+
+### Remaining
+
+1. Run CALLHW-07..11 and UXB-09 with physical peers and the correct builds. Include an authenticated
+   TURN TLS relay on the upgraded stack. H3's OpenSSL checks do not cover allocation.
+2. Evaluate a native backend that prevents software H.264 encoding before enabling that codec on desktop.
+   Verify the exact published binaries, platform notices and TLS trust again for any replacement.
+3. Run CALLHW-12, including forced hardware failure, before claiming GPU-only H.264 or measuring its gains.

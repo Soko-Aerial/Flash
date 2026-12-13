@@ -1,5 +1,12 @@
 # Current Handoff
 
+> **2026-12-13 — Desktop H4/H5 verified locally, `feature/call-hw-video-desktop` from dev `28b0c129`.**
+> - The owner approved both phases and GPU-only H.264 encoding. This supersedes the H3 stop below.
+> - Code `352b4269` upgrades webrtc-java to 1.0.2. The Linux GPU listed H.264 and H.265. The stock encoder can still switch to OpenH264, so Flash omits `hwv1` and sends VP8. See ADR-403 and FO-36.
+> - Final Linux results across fork JVM, calling JVM (filtered), calling Android host, desktop JVM and call UI JVM were 1,340 passed, 10 skipped, zero failures. See progress for filters. Native VP8 and C3 encrypted loopbacks passed. ERROR-1147 fixed receive-only offers.
+> - **Next** Run CALLHW-09 with an authenticated TLS-only TURN relay on Linux and Windows. Track other device work in CALLHW-07/08/10/11 and UXB-09. A strict native encoder and CALLHW-12 are needed before enabling GPU H.264. See `docs/plans/CALL-HARDWARE-VIDEO.md` §§4–5.
+> - No push, deployment or physical device run.
+
 > **2026-12-13 — Desktop H3 host investigation, local branch `feature/call-hw-video-desktop` from `28b0c129`.**
 > - Verified code `61b0836a`. Calling JVM 52/52 focused tests twice and Android host 466/466. Desktop production stays on 0.19.0 and VP8.
 > - Linux synthetic H.264 decode passed both mode 1 profiles. The observed Cloudflare TURN TLS chain validates to GTS Root R4 from both 1.0.2 x86_64 jars. See EXP-151 and `docs/plans/CALL-HARDWARE-VIDEO.md` §4.

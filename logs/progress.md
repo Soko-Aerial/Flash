@@ -1,5 +1,45 @@
 # Progress Log
 
+## 2026-12-13 — Desktop H4/H5 host verification (ADR-403, EXP-151)
+
+The owner approved GPU-only H.264 and webrtc-java 1.0.2 after H3. Implementation `352b4269` on
+`feature/call-hw-video-desktop` upgrades the JVM fork, its consumers, five SHA-256 pins and native notices.
+It preserves the audio setup and adds the hardware factories, shared capability check, camera and screen
+content hints, sender degradation and voice priority settings. Fixed missing JVM receive-only offers
+after five fork failures (ERROR-1147). Android codec behavior and wire formats are unchanged.
+
+The Linux GPU reported H.264 and H.265. Stock 1.0.2 can switch to software H.264, so the encoder wrapper
+allows VP8 only and the desktop withholds `hwv1`. A production-factory VP8 loopback and a separate
+encrypted C3 VP8 loopback both delivered changing pictures. The isolated H3 H.264 tests still pass.
+Verified five artifact digests against Gradle metadata, both platform notice sets against the generated
+offline content, and the H3 chain against each jar's retained GTS Root R4. No CPU benefit measured.
+
+### Final verification
+
+Ran each task separately after checking at least 4 GiB available with `free -h`, under
+`./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`.
+JUnit XML totals exclude earlier attempts. No failures or errors.
+
+| Task | Suites | Passed | Skipped |
+|---|---:|---:|---:|
+| `:webrtc-kmp:webrtc-kmp:jvmTest` | 9 | 28 | 5 |
+| `:core:calling:jvmTest` (selected) | 30 | 335 | 0 |
+| `:core:calling:testAndroidHostTest` | 40 | 466 | 0 |
+| `:desktop:jvmTest` | 63 | 394 | 5 |
+| `:ui:callui:jvmTest` | 16 | 117 | 0 |
+| **Total** | **158** | **1,340** | **10** |
+
+Calling JVM ran the common and JVM `*Test.kt` classes with only the `jvm peer*` and `jvm MediaDevices*`
+cases from `DesktopMediaStackSmokeTest`. Four V4L2 camera cases and the default-ADM capabilities diagnostic
+were excluded from selection, separate from JUnit skips. Native codec tests used dummy audio and synthetic
+video. Build warnings included Kotlin expect/actual beta, deprecated Gradle features and restricted JNI access.
+
+### Remaining
+
+Run authenticated TURN TLS checks (CALLHW-09), Windows and physical call checks (CALLHW-07/08/10/11,
+UXB-09). Investigate a strict native GPU encoder before CALLHW-12. Keep VP8 until the failure cases are
+proven safe. See `docs/plans/CALL-HARDWARE-VIDEO.md` §5. Local only, no push or deployment.
+
 ## 2026-12-13 — Desktop H3 codec and TURN diagnostics (EXP-151)
 
 On `feature/call-hw-video-desktop`, owner-selected dev base `28b0c129` includes C3. Added a JVM H.264
