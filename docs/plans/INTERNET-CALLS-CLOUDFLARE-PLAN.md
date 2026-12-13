@@ -9,7 +9,7 @@
 - D-16: test-server gate.
 - D-17: a pool of Cloudflare accounts in the master dashboard, one assigned per organisation plus an optional backup, with monthly usage shown there.
 
-**Open:** OD-2 (SFU encryption and online cap; the cost facts are in §6.0) and OD-4 (budget).
+**Open:** OD-4 (budget). **OD-2 answered 2026-12-13:** end-to-end encrypted (FrameCryptor / C3-E2EE required) and keep the online group cap at **8** (matching LAN).
 
 **Required reading:** [`IMPLEMENTER-EXPECTATIONS.md`](IMPLEMENTER-EXPECTATIONS.md).
 **ADR:** ADR-398.
@@ -264,7 +264,7 @@ There are no client-reported numbers: Cloudflare's own analytics are the source 
    | CFACC-07 | Set `warn_percent` to 1 on a test account and make a call | Banner, audit entry and email, once |
    | CFACC-08 | Restart the master | Accounts, assignments and usage history are intact |
 
-## 6. Phase C3: Cloudflare SFU for internet group calls (blocked on OD-2)
+## 6. Phase C3: Cloudflare SFU for internet group calls (OD-2 answered 2026-12-13: E2EE + cap 8)
 
 ### 6.0 What end-to-end encryption would cost (answer to the owner's question, 2026-12-07)
 
@@ -282,13 +282,9 @@ Every call is **already encrypted**: WebRTC always uses DTLS-SRTP. On the LAN an
 
 **Recommendation for OD-2:** end-to-end, because the CPU and network cost is small. It adds one phase (C3-E2EE) before the SFU goes live. The owner still decides.
 
-**Do not start until the owner answers OD-2:**
-
-- **(a)** Can Cloudflare see call media in transit?
-- **(b)** If not, is frame encryption required?
-- **(c)** What is the online participant cap?
-
-The design below assumes answer (a) = "yes, normal SFU" and cap = 8. If the owner chooses end-to-end, add a C3-E2EE phase first: WebRTC frame encryption (insertable streams) with the group key from `GROUP_SEALED_V1`. Verify that the webrtc-sdk Android build exposes `FrameCryptor` before planning it.
+**OD-2 answered by owner (2026-12-13):**
+- **(a)/(b) End-to-end encrypted (E2EE required):** Cloudflare must never see decrypted call media. Add **C3-E2EE** (WebRTC frame encryption using `FrameCryptor` on Android + matching `RTCEncodedFrameTransformer` frame format on desktop, keyed from `GROUP_SEALED_V1` epochs with cross-platform golden-vector tests) before/with the SFU.
+- **(c) Online participant cap:** keep at **8** (matching LAN `FlashGroupCallLimits`: 8 video / 12 voice).
 
 ### 6.1 Shape
 
