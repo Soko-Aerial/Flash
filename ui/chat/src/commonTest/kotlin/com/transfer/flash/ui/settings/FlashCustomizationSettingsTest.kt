@@ -202,6 +202,27 @@ class FlashCustomizationSettingsTest {
     }
 
     @Test
+    fun `the chat bars subtitle names what this device does`() {
+        assertEquals(
+            "Blurred behind the chat header and composer",
+            FlashSettingsMath.chromeGlassSubtitle(available = true, mode = com.transfer.flash.ui.theme.FlashChromeGlassMode.Blur),
+        )
+        assertEquals(
+            "Tinted on this device",
+            FlashSettingsMath.chromeGlassSubtitle(available = true, mode = com.transfer.flash.ui.theme.FlashChromeGlassMode.Tint),
+        )
+        // The OS switch and the tier gates still win over a mode.
+        assertEquals(
+            "Solid while Windows transparency effects are off",
+            FlashSettingsMath.chromeGlassSubtitle(available = false, systemTransparency = false, mode = com.transfer.flash.ui.theme.FlashChromeGlassMode.Blur),
+        )
+        assertEquals(
+            "Off while reduced motion or a power-saving performance mode is on",
+            FlashSettingsMath.chromeGlassSubtitle(available = false, mode = com.transfer.flash.ui.theme.FlashChromeGlassMode.None),
+        )
+    }
+
+    @Test
     fun enterTokensSearchAndReset() {
         assertEquals(listOf("platform", "enter", "ctrl_enter"), FlashEnterMode.entries.map { it.token })
         for (mode in FlashEnterMode.entries) assertEquals(mode, FlashEnterMode.fromToken(mode.token))

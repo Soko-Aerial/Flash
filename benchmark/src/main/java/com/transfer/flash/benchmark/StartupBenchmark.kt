@@ -10,9 +10,11 @@ import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.PACKAGE_NAME
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.cycleConversationOverflowMenuIfConfigured
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.holdSeededConversationIdle
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.navigateAllTabs
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.openAndScrollSeededConversation
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.openAndScrollSeededConversationIfConfigured
+import com.transfer.flash.benchmark.FlashBenchmarkJourneys.scrollSeededConversationForDuration
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.seededConversationTitle
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.selectTabAndAssert
 import com.transfer.flash.benchmark.FlashBenchmarkJourneys.waitForShellReady
@@ -58,6 +60,28 @@ class StartupBenchmark {
         checkNotNull(title)
         measureFullyCompiledFrames(setup = { selectTabAndAssert("Chats") }) {
             openAndScrollSeededConversation(title)
+        }
+    }
+
+    /** ADR-403 Phase 4 (`BLUR-02`): 20 s sustained chat scroll with live backdrop blur. */
+    @Test
+    fun conversationBackdropBlurScroll20s() {
+        val title = seededConversationTitle()
+        assumeTrue("Supply flash.benchmark.conversationTitle for the blur scroll journey", title != null)
+        checkNotNull(title)
+        measureFullyCompiledFrames(setup = { selectTabAndAssert("Chats") }) {
+            scrollSeededConversationForDuration(title, durationMs = 20_000L)
+        }
+    }
+
+    /** ADR-403 Phase 4 (`BLUR-03`): 20 s idle chat window with live backdrop blur. */
+    @Test
+    fun conversationBackdropBlurIdle20s() {
+        val title = seededConversationTitle()
+        assumeTrue("Supply flash.benchmark.conversationTitle for the blur idle journey", title != null)
+        checkNotNull(title)
+        measureFullyCompiledFrames(setup = { selectTabAndAssert("Chats") }) {
+            holdSeededConversationIdle(title, durationMs = 20_000L)
         }
     }
 

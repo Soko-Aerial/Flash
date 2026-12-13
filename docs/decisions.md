@@ -8974,6 +8974,8 @@ The policy already returns `Blur` for API 31+ and reports AGSL at 33+, so adopti
 
 Not changed: blur stays HIGH-tier only when it lands (Q1), no blur library unless Phase 0 shows the built-in approach fails and the library meets the same budget (Q3), and the vibrancy pass is built only if the owner's Phase 4 review finds the plain blur flat (Q4). Device checks: `CHROME-OS-01`, `CHROME-AND-01`.
 
+**Amendment 2026-12-13 (D11, backdrop blur Phase 0).** The first paragraph's `Blur` mode and `supportsAgsl(apiLevel)` no longer exist (removed 2026-12-01); the base blur is NOT AGSL, AGSL is only the optional Phase 5. The deferral of the backdrop is closed by **ADR-403**: Compose `GraphicsLayer` + `BlurEffect`, no new dependency, `Blur` returns to `FlashChromeGlassMode` only when the renderer ships. The original deferral reasons were: (1) no validated capture path (now measured, EXP-148); (2) no Settings toggle (built 2026-12-05).
+
 ## ADR-386 — Cross-department relay reachability, anchored sealing-key rotation, and hidden-department contactability
 
 2026-12-03. Owner decision (2026-12-01, Q1–Q3) for `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` (D1–D7; `ADR-381..385` are reserved in `logs/streams/telegram-fix/`). When a device leaves an organisation and re-enrols into another department under the same `deviceId`, cross-department Hub relay messaging must recover within 60 s without weakening `HubSealingPins` protection or bypassing hidden-department privacy.
@@ -9702,3 +9704,30 @@ in the bottom bar, and the master console showed no live health.
 The owner wants history or alerts (the page shows only now), M9 sizes production, or MMON-03 shows the page is slow at 50
 organisations.
 
+
+## ADR-403 — Live backdrop blur for the chat header and composer: Compose GraphicsLayer capture, no dependency (2026-12-13)
+
+### Status
+PROPOSED (built in phases on `feature/chrome-backdrop-blur`; host-tested; not device-verified; `BLUR-*` owed). Closes the deferral in ADR-380. Plan: `docs/plans/CHROME-BACKDROP-BLUR.md` §14. Numbering: ADR-403 was the next free number on `dev` at `28b0c129`; another branch may have taken it — renumber on merge if so.
+
+### Context
+ADR-380 shipped a tint and deferred the live blur until a capture path was validated and measured. Owner answers Q1–Q5 (2026-12-01) fixed the product rules: HIGH tier only, one switch, no library unless the built-in approach fails, vibrancy only after sign-off, solid bars when Windows transparency is off.
+
+### Decision
+1. **Approach A (plan D1):** the conversation content `Box` is recorded into a `GraphicsLayer` inside its own draw pass (`flashBackdropSource`); each chrome bar draws the region of a downsampled (1/4), `BlurEffect` (16 dp) copy of it under its bounds (`flashBackdropBlur`), then the `blurSurfaceAlpha` tint, rim and hairline. Common code in `:ui:chat`; no `expect/actual`; no new dependency (G4: none added).
+2. **Layer boundaries are part of the design** (EXP-148): the source and each bar are their own `graphicsLayer`, otherwise idle invalidations re-record the source every frame.
+3. **Policy:** `FlashChromeGlassMode { None, Tint, Blur }`; `Blur` needs the user switch, HIGH tier, `FlashBlurCapability.canBlur` (Android API ≥ 31; desktop `GraphicsApi` GPU renderer) and no reduce-motion/minimal/ultra-low gate; otherwise Tint. A `BLUR_RENDERER_SHIPPED` constant keeps the policy from returning `Blur` before the renderer lands.
+4. **Tokens:** `blurSurfaceAlpha` Header 0.84, Composer 0.88; contrast pinned by test at worst-case grounds.
+5. **Security/scope:** only the header and composer; the source never includes sheets, menus, bubbles overlays or floating controls; the layer is released on dispose; nothing is stored or logged.
+
+### Alternatives considered
+- Haze or another KMP blur library: not needed — approach A has zero idle cost and small memory in EXP-148. Not proposed.
+- AGSL/SkSL for the base blur: rejected (API 33+, no benefit for a plain blur); only Phase 5 may use it.
+- Blur only the wallpaper (plan E): rejected, not a backdrop blur.
+- `Modifier.blur` on the bar: would blur its own text.
+
+### Measured (EXP-148, software raster only)
+Tint 0.92 ms mean; blur 10.7–15.2 ms mean; idle 0 records / 0 blur passes with layer boundaries (120/120 without). Hence software renderers use Tint. Device and GPU numbers are owed (`BLUR-02`, `BLUR-06`).
+
+### Revisit when
+`BLUR-02` shows the slowest phone misses the section 5.4 budget (then that tier stays Tint), or `BLUR-SIGNOFF` asks for vibrancy (Phase 5).
