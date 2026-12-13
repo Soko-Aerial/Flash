@@ -1,5 +1,32 @@
 # Progress Log
 
+## 2026-12-13 (later) — Pushed `dev` (`d1350707`) and deployed `feature/internet-calls` (`f13521dd`) to `myserver`
+
+### Worked on
+Pushed `dev` (`42d6403a..d1350707`) to `origin` (keeping `feature/internet-calls` local as requested), built `:server:installDist -PflashServerDebugCommands=true` on `feature/internet-calls` (`f13521dd`), took a pre-upgrade encrypted backup on `myserver`, and deployed the new distribution to `~/flash-master`.
+
+### Changed
+- **Remote (`origin`):** pushed `dev` to `d1350707` (`feature/internet-calls` intentionally left unpushed).
+- **Test master (`myserver` `~/flash-master`):**
+  - Pre-upgrade encrypted backup: `~/flash-master/backups/20261213T065251Z` (4 databases, 3 organisations, 1.4 MB).
+  - Swapped `app/` → `app.prev` (previous `8c8e8f4d` build) and installed `f13521dd` (`server-2.3.0-beta.1.jar` SHA-256 `30a18850…3ba4`, `server-master` `d3fb4ad3…bff0`, `server-calls` `d7f857da…08c0`, all 11 jar checksums matched).
+  - Recreated only `flash-master-master-1` (Postgres and both tunnels untouched).
+- Updated `logs/progress.md` and `logs/handoff.md` locally on `feature/internet-calls`.
+
+### Verification
+- `flash-master-master-1`: `healthy`, all 3 organisations (`org=1`, `org=2`, `org=3`) running.
+- `python3 smoke.py operator alpha-test beta-test`: **54 PASS, 0 failure(s)**.
+- `flash_master` Postgres tables verified: `master_cf_accounts`, `master_org_cloudflare`, `master_cf_usage`.
+- Master console Cloudflare UI & routes verified: `/master/ui/js/views/cloudflare.js` HTTP `200`; unauthenticated `GET /master/api/v1/cloudflare` and `GET /master/api/v1/orgs/1/cloudflare` HTTP `401`.
+- Public front-door URL unchanged: `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; master console tunnel: `https://clusters-boards-photographers-revolution.trycloudflare.com/master/`.
+
+### Remaining
+- Owner C0 Cloudflare account entry in Master Console → Cloudflare (`#/cloudflare`) and org assignment, followed by CFTURN-01..08 and CFACC-01..08.
+- Clarify with owner whether tenant org admins should also be allowed to paste their own Cloudflare API key inside their tenant console (currently operator-only in Master Console per plan §4.5/§5).
+
+### Next AI
+Await owner testing on the live Cloudflare page in Master Console (`CFTURN-01..08`, `CFACC-01..08`) and decision on whether tenant-console self-service TURN key entry is wanted.
+
 ## 2026-12-13 — Post-merge verification of `feature/internet-calls` (`cbca8f2f`, synced with `dev` `d1350707`)
 
 ### Worked on

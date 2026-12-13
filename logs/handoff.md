@@ -1,6 +1,12 @@
 # Current Handoff
 
-> **2026-12-13 (latest) — `feature/internet-calls` synced with `dev` (`d1350707`: `feature/telegram-audit-p1w2-p2` `0bdc76ae` + `feature/master-server` `7a41fb6a`) and fully host-verified locally. NOT deployed, NOT pushed.**
+> **2026-12-13 (latest) — `dev` (`d1350707`) pushed to `origin`; `feature/internet-calls` (`f13521dd`, local, NOT pushed) deployed live to `myserver` (`~/flash-master`).**
+> - **Live test server (`myserver`):** upgraded to `f13521dd` (`-PflashServerDebugCommands=true`; `server-2.3.0-beta.1.jar` `30a18850…3ba4`, `server-master` `d3fb4ad3…bff0`, `server-calls` `d7f857da…08c0`); pre-upgrade encrypted backup `backups/20261213T065251Z`; `app.prev` holds `8c8e8f4d`.
+> - **Live verification:** `flash-master-master-1` `healthy` (3 orgs running), `smoke.py` **54/0**, new Postgres tables `master_cf_accounts`/`master_org_cloudflare`/`master_cf_usage` present, `/master/ui/js/views/cloudflare.js` HTTP 200, `/master/api/v1/cloudflare` & `/master/api/v1/orgs/1/cloudflare` HTTP 401 unauthenticated.
+> - **URLs:** front door `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; master console tunnel `https://clusters-boards-photographers-revolution.trycloudflare.com/master/` (or SSH tunnel `ssh -N -L 28444:127.0.0.1:28444 myserver` → `http://127.0.0.1:28444/master/`).
+> - **Next:** owner adds Cloudflare account(s) in Master Console → Cloudflare (`#/cloudflare`) and runs CFTURN-01..08 & CFACC-01..08; confirm whether tenant-console self-service Cloudflare key entry is wanted.
+
+> **2026-12-13 — `feature/internet-calls` synced with `dev` (`d1350707`: `feature/telegram-audit-p1w2-p2` `0bdc76ae` + `feature/master-server` `7a41fb6a`) and fully host-verified locally. NOT deployed, NOT pushed.**
 > - **Zero compile errors** across all merged server, core, UI, desktop, and Android modules (including all `0bdc76ae` fixes previously written without a build).
 > - **Post-merge verified suites (low-RAM single-worker with in-process Kotlin compiler):**
 >   - Node UI: Master **34/34**, Admin **149/149**.
