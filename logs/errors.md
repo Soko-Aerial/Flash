@@ -19774,3 +19774,38 @@ Passed in isolation (1/1 class green in 20 s). Kept OPEN until fixed determinist
 
 ### Status
 OPEN
+
+## ERROR-1146 — Flake in `FlashDesktopEngineTest` ("a close that lands before the server binds does not leave the late bind behind")
+
+### Date
+2026-12-13
+
+### Area
+Desktop engine lifecycle (`:desktop`, `FlashDesktopEngineTest`)
+
+### Symptoms
+During full `:desktop:jvmTest --rerun`, `FlashDesktopEngineTest.a close that lands before the server binds does not leave the late bind behind` failed with:
+```text
+java.lang.AssertionError: the late bind is released by the boot's tail
+```
+
+### Environment
+Linux workstation (22 GiB RAM, 18 GiB available), Temurin JDK 21, branch `feature/test-infrastructure`.
+
+### Root cause
+Unresolved (pre-existing timing flake). Passes when `FlashDesktopEngineTest` runs in isolation (`:desktop:jvmTest --tests "*FlashDesktopEngineTest*" --rerun`, 63 s).
+
+### Failed attempts
+None (recorded per TQ plan §5 / §7.1 without adding retries or raising timeouts).
+
+### Working fix
+Pending deterministic synchronization fix (Stage 6 flaky-test audit).
+
+### Verification
+Passed in isolation (green in 63 s). Kept OPEN until fixed deterministically and verified across 10 consecutive runs.
+
+### Related files
+- `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/FlashDesktopEngineTest.kt`
+
+### Status
+OPEN

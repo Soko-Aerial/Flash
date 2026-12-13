@@ -1,5 +1,13 @@
 # Current Handoff
 
+> ## 2026-12-13 (later, stream TQ) — Stage 1 gate PASS + ALL 156 rules reconciled & locally verified (`NONE 0`, `WEAK 0`, `WRITTEN 0`) (`feature/test-infrastructure`)
+>
+> - **Branch / worktree:** `feature/test-infrastructure` in `/home/kalioxygen/Downloads/Flash.worktrees/test-infra`; local commits only, NOT pushed.
+> - **Done:** added & mutation-checked `MasterBackupScriptContractTest` (`MTEN-R-014`); completed full local runs & mutation checks for `:desktop:jvmTest` (392 tests, 5 Linux skips, `DesktopWholeFileIntegrityTest` 2/2 + mutation caught, unrelated flake `ERROR-1146` passed alone), `:server:master:test` (158/0/0), `:server:identity:test` (73/0/0), `:server:admin:test` (223/0/0), `:server:test --tests *OrgJoinRoutesTest*` (12/0/0), `:core:enterprise:jvmTest` (381/0/0), and `GroupProofSessionsTest` Android-host mutation check (1/13 failed).
+> - **Matrix (`check_matrix.py` OK):** 156 rules / 156 rows — `COVERED 154`, `AMBIGUOUS 2`, `NONE 0`, `WEAK 0`, `WRITTEN 0`.
+> - **Stage 2 status:** Task 1 version research complete (`TESTING.md` §1); **stopped before adding any Gradle dependency pending `T-1`.**
+> - **Owner decisions needed:** `T-1` (Stage 2 pilot deps: Kover `0.9.9`, `kotest-property`, Turbine `1.2.1`, PIT `1.19.0+` server-only) and `T-5` (`A-1..A-4` in `BUSINESS-RULES.md`).
+
 > ## 2026-12-13 (stream TQ) — Stage 1 gate PASS, all 8 WRITTEN tests verified & mutation-checked, `dev` (`d1350707`) merged (`feature/test-infrastructure`)
 >
 > - **Branch / worktree:** `feature/test-infrastructure` in `/home/kalioxygen/Downloads/Flash.worktrees/test-infra`; local commits only, NOT pushed.

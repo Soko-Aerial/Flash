@@ -22,8 +22,8 @@ Each rule says what the application must do, where the code enforces it, and whi
 
 ## Verification note (updated 2026-12-13)
 
-- **Stage 1 build & mutation gate passed (2026-12-13, after merging `dev` `d1350707`):** all 8 previously `WRITTEN` tests compiled, passed on their module suites, and caught their recorded mutations (`0` `WRITTEN` and `0` `WEAK` rules remain). `FlashPathSanitizerPropertyTest` uncovered and fixed `ERROR-1144`.
-- **Reconciled `dev` (`d1350707`) multi-tenant fixes:** `MTEN-R-015..017`, `OJR-R-014`, and `LOGO-R-005` were fixed and tested on `dev` (`8c8e8f4d`, 2026-12-12); their code/test references are updated below (`MTEN-R-014` was fixed in `backup.sh`/`restore-drill.sh` and live-drilled on `myserver`, while an automated Gradle contract test remains owed once available RAM is >= 4.0 GiB).
+- **Stage 1 build & mutation gate passed (2026-12-13, after merging `dev` `d1350707`):** all 8 previously `WRITTEN` tests + `MasterBackupScriptContractTest` (`MTEN-R-014`) + moved `SourceIdentityTest` (`XFER-R-005`) + moved `GroupProofSessionsTest` (`TRUST-R-009`) + `DesktopWholeFileIntegrityTest` (`XFER-R-004`) compiled, passed, and caught their recorded mutations (`0` `NONE`, `0` `WEAK`, `0` `WRITTEN` rules remain across all 156 rules). `FlashPathSanitizerPropertyTest` uncovered and fixed `ERROR-1144`.
+- **Reconciled & locally verified `dev` (`d1350707`) multi-tenant fixes:** `MTEN-R-014..017`, `OJR-R-014`, `LOGO-R-005`, and `OJR-R-015` (kept `AMBIGUOUS` pending A-4 confirmation) all ran and passed locally on `feature/test-infrastructure` (`:server:master:test` 158/0/0, `:server:identity:test` 73/0/0, `:server:admin:test` 223/0/0, `:server:test --tests *OrgJoinRoutesTest*` 12/0/0, `:core:enterprise:jvmTest` 381/0/0).
 - **Existing Stage 0 rules:** tests not re-run in the 2026-12-13 session still quote the Stage 0 baseline (`7e7c9b9c`, 2026-12-10, 11,357 tests, 0 failures) and `Mutation: not run`.
 
 ## Priority
@@ -379,7 +379,7 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Category:** state-machine, concurrency, security
 - **Status:** COVERED
 - **Note:** moved to `commonTest` (2026-12-13), so both JVM/desktop and Android host targets now execute all 13 `GroupProofSessionsTest` cases.
-- **Mutation:** not run
+- **Mutation:** CAUGHT (`(current?.failures ?: 0) < maxFailures -> true` in `GroupProofSessions.kt:49` failed 1/13 in `GroupProofSessionsTest` on `:core:messaging:testAndroidHostTest`)
 - **Last verified:** 2026-12-13, PASS (`:core:messaging:jvmTest` 477/0/0; `:core:messaging:testAndroidHostTest` 766/0/0)
 
 ### TRUST-R-010 — A stranger asking about an unknown group gets the same answer as for a known one (no group-existence oracle)
@@ -474,9 +474,9 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#a damaged file fails the transfer, is deleted, and its confirmed chunks are forgotten`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#one flipped byte is a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#a truncated or extended file is a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#nothing to compare against, or nothing to read, is unverifiable and never a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#read failure with a promised digest fails and removes the partial file`, `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopWholeFileIntegrityTest.kt#desktop receive fails deletes damaged file forgets chunks and sends verified false on whole-file mismatch`, `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopWholeFileIntegrityTest.kt#desktop receive completes verified and keeps file when whole-file digest matches`
 - **Category:** integration, security
 - **Status:** COVERED
-- **Note:** `DesktopWholeFileIntegrityTest` (added 2026-12-13) covers the desktop receive path end-to-end (`ReceivePipeline` + `OkioRandomAccessSinkHandle` + `FlashInboundRouter` + `RealFlashTransferRepository`) and passed 2/2 in isolation; full `:desktop:jvmTest` rerun and mutation check remain owed once available RAM >= 4.0 GiB.
-- **Mutation:** not run
-- **Last verified:** 2026-12-13, PASS (`:desktop:jvmTest --tests *DesktopWholeFileIntegrityTest*` 2/0/0; Android host `IncomingIntegrityTest` passed in Stage 0 `7e7c9b9c` and `:core:transfer:testAndroidHostTest` 2026-12-13)
+- **Note:** `DesktopWholeFileIntegrityTest` (added 2026-12-13) covers the desktop receive path end-to-end (`ReceivePipeline` + `OkioRandomAccessSinkHandle` + `FlashInboundRouter` + `RealFlashTransferRepository`) on JVM alongside Android host `IncomingIntegrityTest`.
+- **Mutation:** CAUGHT (`wholeFile == WholeFileCheck.MISMATCH -> false` in `FlashInboundRouter.kt:741` failed 1/2 in `DesktopWholeFileIntegrityTest`)
+- **Last verified:** 2026-12-13, PASS (`:desktop:jvmTest` 392 tests, 5 Linux skips, `DesktopWholeFileIntegrityTest` 2/2 passed, unrelated flake `ERROR-1146` passed alone; `:core:transfer:testAndroidHostTest` 304/0/0)
 
 ### XFER-R-005 — A resumed send whose source changed (size, first-64-KiB SHA-256, or mtime without a prefix) is refused
 
@@ -2797,12 +2797,12 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 - **Prohibited:** a stolen backup equal to a stolen server
 - **Failure conditions:** `restore-drill.sh` fails if `data.tar.gz` exists or `data.tar.gz.enc` is plaintext gzip
 - **Boundaries:** each key file in the data directory (`*.pk8`, `data.key`, `join-links.key`)
-- **Tests:** `TEST-BACKLOG:MTEN-13`
-- **Category:** resilience, security
-- **Status:** NONE
-- **Note:** finding J1 was fixed in `backup.sh`/`restore-drill.sh` on `dev` (`d1350707`, 2026-12-12) and live-drilled on `myserver` (`backups/20261212T095102Z` -> `DRILL PASSED`). Kept `NONE` here until an automated host contract test (`MasterBackupScriptContractTest`) is compiled, run, and mutation-checked in `:server:master:test` once available RAM >= 4.0 GiB.
-- **Mutation:** not run
-- **Last verified:** live drill on `myserver` (`backups/20261212T095102Z`, 2026-12-12); no Gradle host test yet
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterBackupScriptContractTest.kt#backupScriptExcludesMasterKekAndEncryptsDataArchiveWithPbkdf2`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterBackupScriptContractTest.kt#restoreDrillRefusesPlaintextDataTarGzOrExposedKeysAndDecryptsWithMasterKek`, `TEST-BACKLOG:MTEN-13`
+- **Category:** contract, resilience, security
+- **Status:** COVERED
+- **Note:** finding J1 fixed in `backup.sh`/`restore-drill.sh` on `dev` (`d1350707`) and live-drilled on `myserver` (`backups/20261212T095102Z` -> `DRILL PASSED`); guarded on host by `MasterBackupScriptContractTest` (added 2026-12-13).
+- **Mutation:** CAUGHT (removing `--exclude=./master.kek` from `tools/master-test-server/backup.sh` failed 1/2 in `MasterBackupScriptContractTest`)
+- **Last verified:** 2026-12-13, PASS (`:server:master:test` 158/0/0)
 
 ### MTEN-R-015 — Provisioning never adopts an existing tenant database, data directory or hub key: a reused organisation id after a master restore is refused
 
@@ -2819,9 +2819,9 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 - **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgProvisionerTest.kt#createRefusesPreExistingNonEmptyDirectoryAndTouchesNothing`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgProvisionerTest.kt#createRefusesPreExistingRoleOrDatabaseFromAnotherMaster`
 - **Category:** integration, security
 - **Status:** COVERED
-- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #3).
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #3) and verified locally on `feature/test-infrastructure`.
 - **Mutation:** not run
-- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
+- **Last verified:** 2026-12-13, PASS (`:server:master:test` 158/0/0)
 
 ### MTEN-R-016 — Changing an admin's email to an address another admin of the same organisation already holds is refused without removing that admin's console-email entry
 
@@ -2838,9 +2838,9 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 - **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterConsoleWebTest.kt#changingAnAdminsEmailToAnotherAdminInTheSameOrgKeepsTheirReservation`
 - **Category:** integration
 - **Status:** COVERED
-- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #4).
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #4) and verified locally on `feature/test-infrastructure`.
 - **Mutation:** not run
-- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
+- **Last verified:** 2026-12-13, PASS (`:server:master:test` 158/0/0)
 
 ### MTEN-R-017 — A delegation renewal uses the organisation's current device limit, never a copy read before an operator change
 
@@ -2857,9 +2857,9 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 - **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#renewUsesTheCurrentMaxDevicesEvenWhenGivenAStaleOrgSnapshot`
 - **Category:** concurrency
 - **Status:** COVERED
-- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #5).
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #5) and verified locally on `feature/test-infrastructure`.
 - **Mutation:** not run
-- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
+- **Last verified:** 2026-12-13, PASS (`:server:master:test` 158/0/0)
 
 ### OJR-R-014 — Join-request poll and cancel cannot be multiplied by random ids into a hub-wide load, and a poll never takes the hub's write lock
 
@@ -2876,9 +2876,9 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 - **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#pollingAndCancelAreLimitedPerAddressAcrossDistinctIds`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#pollDoesNotTakeTheAdvisoryWriteLock`
 - **Category:** security, resilience
 - **Status:** COVERED
-- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #1).
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #1) and verified locally on `feature/test-infrastructure`.
 - **Mutation:** not run
-- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
+- **Last verified:** 2026-12-13, PASS (`:server:identity:test` 73/0/0; `:server:test --tests *OrgJoinRoutesTest*` 12/0/0)
 
 ### LOGO-R-005 — A logo's decoded size is bounded, not only its file size and side length, so one upload cannot exhaust the master's memory
 
@@ -2895,9 +2895,9 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 - **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#a4096Square16BitRgbaPngIsSubsampledAndNormalizedWithoutHighMemory`
 - **Category:** security, performance
 - **Status:** COVERED
-- **Note:** fixed and tested on `dev` (`d1350707` / `8c8e8f4d`, 2026-12-12, finding #2).
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #2) and verified locally on `feature/test-infrastructure`.
 - **Mutation:** not run
-- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
+- **Last verified:** 2026-12-13, PASS (`:server:admin:test` 223/0/0)
 
 ### OJR-R-015 — A request the hub reports ENROLLED while this device has no credentials finishes as ENROLL_LOST (not Expired)
 
@@ -2916,7 +2916,7 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 - **Status:** AMBIGUOUS
 - **Note:** see §Ambiguities A-4. `dev` (`d1350707`, finding #8) changed this from `Expired` to `ENROLL_LOST`; kept `AMBIGUOUS` pending owner confirmation of A-4.
 - **Mutation:** not run
-- **Last verified:** dev `d1350707` (`8c8e8f4d`, 2026-12-12, PASS; not re-run in `test-infra` because available RAM < 4.0 GiB)
+- **Last verified:** 2026-12-13, PASS (`:core:enterprise:jvmTest` 381/0/0)
 
 ---
 

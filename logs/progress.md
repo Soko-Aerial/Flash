@@ -1,5 +1,40 @@
 # Progress Log
 
+## 2026-12-13 (later) — TQ Stage 1 follow-up: closed `MTEN-R-014` (`NONE 0`) and completed all local server/desktop/mutation runs
+
+### Worked on
+Completed all Gradle builds and mutation checks that were deferred when available RAM was < 4.0 GiB (now 15–18 GiB available).
+
+### Changed
+- `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterBackupScriptContractTest.kt`: added host contract test for `MTEN-R-014` guarding `tools/master-test-server/backup.sh` and `restore-drill.sh`.
+- `docs/testing/BUSINESS-RULES.md`, `TEST-MATRIX.md`, `TESTING-GAPS.md`, `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md` §9: upgraded `MTEN-R-014` from `NONE` to `COVERED` (`0` `NONE`, `0` `WEAK`, `0` `WRITTEN`, `2` `AMBIGUOUS`, `154` `COVERED`); updated `MTEN-R-015..017`, `OJR-R-014`, `LOGO-R-005`, `OJR-R-015`, `XFER-R-004`, and `TRUST-R-009` with local JUnit XML results and mutation proofs.
+- `logs/errors.md`: recorded pre-existing flake `ERROR-1146` (OPEN, `FlashDesktopEngineTest`).
+
+### Tests (JUnit XML via `tools/testing/junit_summary.py`, Linux Temurin JDK 21)
+| Task | Tests | Failed | Errors | Skipped | Time |
+|---|---:|---:|---:|---:|---:|
+| `:desktop:jvmTest` | 392 | 1* | 0 | 5 | 3m 7.0s |
+| `:server:master:test` | 158 | 0 | 0 | 0 | 40.47s |
+| `:server:identity:test` | 73 | 0 | 0 | 0 | 7.71s |
+| `:server:admin:test` | 223 | 0 | 0 | 0 | 38.22s |
+| `:server:test --tests *OrgJoinRoutesTest*` | 12 | 0 | 0 | 0 | 31.02s |
+| `:core:enterprise:jvmTest` | 381 | 0 | 0 | 0 | 11.49s |
+
+*`:desktop:jvmTest` 1 failure was pre-existing flake `ERROR-1146` (`FlashDesktopEngineTest.a close that lands before the server binds does not leave the late bind behind`), which passed in isolation in 63 s; `DesktopWholeFileIntegrityTest` passed 2/2.
+
+### Mutation checks completed
+- `MTEN-R-014` (`MasterBackupScriptContractTest`): removing `--exclude=./master.kek` from `tools/master-test-server/backup.sh` failed 1/2 (`:server:master:test`), restored cleanly.
+- `XFER-R-004` (`DesktopWholeFileIntegrityTest`): mutating `wholeFile == WholeFileCheck.MISMATCH` to `false` in `FlashInboundRouter.kt:741` failed 1/2 (`:desktop:jvmTest`), restored cleanly.
+- `TRUST-R-009` (`GroupProofSessionsTest` in `commonTest`): mutating `(current?.failures ?: 0) < maxFailures` to `true` in `GroupProofSessions.kt:49` failed 1/13 on `:core:messaging:testAndroidHostTest`, restored cleanly.
+
+### Verification
+- `python3 tools/testing/check_matrix.py`: `156 rules / 156 matrix rows (AMBIGUOUS 2, COVERED 154)`, `check_matrix: OK`.
+- `python3 tools/testing/build_matrix.py --check`: `TEST-MATRIX.md is current`.
+- Zero Gradle dependencies added (waiting on owner decision `T-1`).
+
+### Next AI
+Await owner approval of `T-1` (Stage 2 pilot dependencies) and `T-5` (`A-1..A-4`), then execute Stage 2 pilots under strict `verification-metadata.xml` and write the Testing Frameworks ADR.
+
 ## 2026-12-13 — TQ Stage 1 gate PASS (all 8 WRITTEN tests verified & mutation-checked), `dev` reconciled, host-only gaps closed, Stage 2 Task 1 version research
 
 ### Gate
