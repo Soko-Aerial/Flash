@@ -9835,7 +9835,9 @@ Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). 
 
 ## 2026-12-04 — Overflow menu Telegram parity captures & `M2` gate (`PARITY-OVF-*`)
 
-> **Phase 10 (`M2` — migrating the remaining 5 `F22` `DropdownMenu` sites) is HELD until `PARITY-OVF-SIGNOFF` passes (`ADR-389` / `A9.10`).**
+> **Updated 2026-12-13.** The owner waived the implementation hold on all five M2 sites, including the separate
+> context recording prerequisite (ADR-389). The original evidence requirements still apply to parity claims.
+> Linux host scenes do not satisfy the phone, native desktop or owner review checks below.
 
 ### PARITY-OVF-01 — Reference vs Flash static geometry & anchor `screencap` (`T1–T2`)
 - **Setup:** Capture Telegram Android and Flash (`M1` `FlashConversationMenu`) on a physical Android phone in LTR & RTL plus near bottom anchor; measure popup width, corner radius, paddings, icon size, row height, and `⋮` anchor offset (`±1 dp` / `±2 dp`).
@@ -9877,11 +9879,56 @@ Source: `docs/plans/NAME-CHANGE-INTEGRATION.md` §10 (`ADR-387`, `ERROR-1101`). 
 - **Pass:** Pointer, keyboard, and DPI behavior match Desktop parity checklist in `docs/ui/conversation-overflow-menu.md` with zero clipping.
 - **Status:** TODO.
 
-### PARITY-OVF-SIGNOFF — Owner side-by-side 1× & 0.25× sign-off (unlocks Phase 10 `M2`)
+### PARITY-OVF-SIGNOFF — Owner side-by-side 1× & 0.25× sign-off (implementation hold waived 2026-12-13)
 - **Setup:** Produce 1× & 0.25× side-by-side comparison videos (`Android` + `Desktop`) from `PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, and `PARITY-OVF-DESK` for owner review.
-- **Pass:** Owner explicitly marks `PARITY-OVF-SIGNOFF` PASS before starting Phase 10 (`M2` migration of the 5 `F22` `DropdownMenu` sites).
-- **Status:** TODO (GATE FOR PHASE 10 `M2`).
-- **Note (owner Q4, restated 2026-12-05):** after sign-off, only the menus that open from a button (anchored, like `⋮`) move straight to `FlashPopupMenu`. Menus that open where you long-press or right-click (for example the chat-list row) each need their own Telegram recording and parity addendum first (`CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 10 step 3). Flash keeps its Tick on menu items (Q5).
+- **Pass:** Owner explicitly marks `PARITY-OVF-SIGNOFF` PASS after reviewing both platforms.
+- **Status:** TODO (implementation hold waived, sign-off still owed).
+- **Original sequencing (owner Q4, restated 2026-12-05, superseded 2026-12-13):** after sign-off, only the menus that open from a button (anchored, like `⋮`) move straight to `FlashPopupMenu`. Menus that open where you long-press or right-click (for example the chat-list row) each need their own Telegram recording and parity addendum first (`CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 10 step 3). Flash keeps its Tick on menu items (Q5).
+
+## 2026-12-13 — Remaining overflow menus (OVF-M2)
+
+All five checks follow ADR-389, UI-079 and `CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 10.
+On each supported host try light and dark, RTL, 200% text, reduced motion and ultra-low UI. Check an
+edge anchor, keyboard traversal, Escape or outside cancellation, and Back and TalkBack on Android.
+Each action must be one labelled button, at least 48 dp tall, with one Tick when enabled and none with
+haptics off. Cancellation returns focus without dispatch. No clipping, duplicate action or stuck popup.
+
+### OVF-M2-ROW — Chat context menu
+- **Setup:** Desktop chat list and search results with pinned, muted, read, unread and archived chats. Also check Android long-press.
+- **Steps:** Right-click near opposite ends of a row, including the last row. Try Pin, Mute, Mark as read, Archive, Select and Delete. Cancel Delete. Repeat during selection. Record Telegram and Flash context gestures per the parity standard and update the UI-079 addendum.
+- **Pass:** Start inset is 16 dp where space permits and the bottom row flips above. Labels and availability follow the chat, only unread chats offer Mark as read, Delete is separated and red, and no other chat changes. Long-press selects. Selection mode suppresses the popup. Attach the comparison and document deviations.
+- **Status:** TODO.
+
+### OVF-M2-SELECT — Compact selection bar
+- **Setup:** Select chats in normal and archived views at 390 dp and 408 dp.
+- **Steps:** Use More to mark as read and archive or unarchive, then widen while open and shrink again.
+- **Pass:** The two actions target only selected chats. At 408 dp actions are inline, Delete stays separate and the popup does not reopen on shrink.
+- **Status:** TODO.
+
+### OVF-M2-NEW — Chat-list New button
+- **Setup:** Enrolled and unenrolled devices, with and without department group access.
+- **Steps:** Open + and try New chat, New group, Join with link and Department groups where available. Traverse with Home, End and arrows.
+- **Pass:** Each visible entry opens the correct destination once. There are no focus stops for missing callbacks, and no + when none are enabled.
+- **Status:** TODO.
+
+### OVF-M2-MEMBER — Member row inside Group Info
+- **Setup:** View introduced peers, members, admins and the owner from accounts with different roles.
+- **Steps:** Try Verify, Make admin, Dismiss admin and Remove. Cancel confirmation and repeat after a member reorder.
+- **Pass:** Only permitted actions appear. Remove is red, confirmations name the intended member, and cancellation keeps the sheet and membership intact. A reordered row never acts on a different member.
+- **Status:** TODO.
+
+### OVF-M2-PEER — Nearby paired device
+- **Setup:** Verified and unverified paired devices with distinct IDs. Try one- and two-column layouts.
+- **Steps:** Open More, inspect details where available, copy the ID, verify pairing, cancel Unpair and try the separate Chat button.
+- **Pass:** Copy yields the chosen ID. Only eligible unverified devices show Verify pairing with “Confirm 6-digit code again” in the same button. Unpair is red and separated. Only confirmation unpairs. Changing tiles never retargets an open action.
+- **Status:** TODO.
+
+### OVF-MOTION-01 — Shared control rebound and the Animations setting
+- **Source:** UI-037, UI-041 and UI-079, owner request 2026-12-13.
+- **Setup:** HIGH Android and desktop, then lower performance tiers. Use Settings → Appearance → Animations.
+- **Steps:** In Full, press and release rows in Chats, Hub, Transfers, Nearby and Settings. Try an attachment, a reaction and a voice card. Switch tabs, open each popup and interrupt an animation. Repeat in Reduced, then in System with OS animations disabled. Change to Reduced while a control is settling.
+- **Pass:** Full gives one small rebound without shifting layout, clipping text or repeating at rest. The desktop rail icon responds to selection. Menu text settles without moving the panel. Reduced and a resolved system reduction stop movement immediately. Ultra-low shows no bounce, minimal chrome retains its simpler feedback, and the Haptics switch remains independent.
+- **Status:** TODO.
 
 ## 2026-12-05 — Customization port C1/C2 and chat-bar transparency (`CUST-01`, `CUST-02`, `CHROME-OS-01`, `CHROME-AND-01`)
 

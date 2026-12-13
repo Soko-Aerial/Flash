@@ -927,6 +927,12 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-13 — UI-079 Phase 10 (M2) implemented on `feature/overflow-menu-m2` from `d1350707`.**
+The owner waived both sequencing gates for implementation. The five remaining menus use FlashPopupMenu.
+The shared spring response and popup rebound follow Settings → Appearance → Animations (UI-037/UI-041).
+Parity is unproven. See ADR-389, `docs/ui/conversation-overflow-menu.md`, `PARITY-OVF-*`,
+`OVF-M2-*` and `OVF-MOTION-01`. The older M2 hold below is historical.
+
 **2026-12-10 — Stream M Phase M8 (host and test-server half) on `feature/master-server`.** `master-debug-renew` (debug server builds only, `-PflashServerDebugCommands=true`), the 50-organisation load harness (`-PincludeLoad`; PC numbers EXP-150: 49 MiB heap and 5.4 threads per organisation, hub info p95 24.7 ms, 200 devices in 63 s), and `backup.sh`/`restore-drill.sh` with a backups runbook. On `myserver`: backup taken, restore drill PASSED (including "refuses without `master.kek`"), master upgraded, smoke 0 failures, live renewal reloaded in 36 s. Report: plan "M8 report". Owed: the device session with the owner; M9 blocked on OD-3 and the M8 sign-off.
 
 **2026-12-10 — Stream M Phase M7 built on `feature/master-server`: the app finds an organisation and asks to join (UI-080).** A device in no organisation sees a first-run chooser, searches the master's signed list (each entry verified: signature, exact `hubUrl`, 24 h freshness, logo hash), and sends a signed join request. The request is kept sealed (Android Keystore, desktop `IdentityKeyVault`) and polled (20 s on screen, 60 s while running, 15 min WorkManager in the Android background); on acceptance the device enrols through the ordinary `EnterpriseHub.enroll`, and acceptance, rejection and expiry are notified. One organisation at a time (D-2); an invite link while a request waits asks first. A build with no `flashMasterUrl` shows no list. Host gate in the plan's "M7 report" (ERROR-1143 fixed before commit); nothing device-verified: OJR-09..18. Next: M8.

@@ -1,5 +1,49 @@
 # Progress Log
 
+## 2026-12-13 — Five overflow menus and shared spring feedback (UI-079, UI-037, UI-041)
+
+### Scope and decisions
+- Worked on `feature/overflow-menu-m2` from the requested `d1350707` in the isolated Linux worktree. The local `dev` had reached `36a748a0` at setup. No merge, push or phone work.
+- The backlog still showed all M1 capture and approval cases TODO. After the five-site review and M1 harness, the owner explicitly authorized all five migrations, waiving both the M1 sign-off and row-capture prerequisites. ADR-389 and the Phase 10 amendment record the change. Approval to implement does not establish parity.
+- Follow-up owner request for subtle movement across the UI. The existing System / Reduced / Full preference drives the response through the shared theme. A 65 ms press recovers on a scale-only spring. Shared rows and cards, search, attachments, image/file/voice controls and rail selection use the response. The phone tab bar keeps its existing motion. No idle loop, gesture delay or new setting.
+- The five M2 sites use a shared action list with compact keyboard indices, per-trigger focus and a single activation guard during exit. The row stays at its existing 16 dp start inset, mirrored and clamped. The paired-device hint stays inside Verify. Unpair now gives Tick on selection and Confirm at confirmation. The same popup item clock adds a single rebound up to 1.46 dp. Fade-only and reduced paths bypass it.
+
+### Triple check
+1. Requirements (A10.1–3, Q4/Q5). UI-079 classifies four button menus and one context menu. `FlashPopupMenuWiringTest` checks every host file for zero Material dropdowns, focus wiring, callback order and conditions. `FlashPopupMenuMathTest` covers placement, sparse actions and mirrored rebound. The row addendum records the owner waiver and the comparison still owed.
+2. Edge cases. `DesktopConversationMenuSceneTest` exercises the actual header at 100% and 150% simulated density, RTL, flipped placement, 200% group text, hover, Escape, focus return and synchronous dispatch. The first large-font probe started already hovered because the menu covered the button. Moving outside before sampling idle fixed the fixture. `DesktopOverflowActionsTest` exercises sparse callbacks, secondary click with zero unread, archived selection, a nested sheet, a two-line Verify action, cancellation and repeated Enter. See ERROR-1144 for the dialog feedback issue. `DesktopControlMotionTest` covers release and a mid-flight preference change.
+3. Diff review. The existing header API and menu clock remain intact. No new dependencies or reference assets. The scope refreshes its fade-only policy on settings changes. No edits to `FlashSettingsScreen.kt` or `FlashChromeGlass.kt`. The named frontend critique skills were unavailable here. Inspected the five rendered scenes directly.
+
+### PARITY overflow menu — 2026-12-13
+
+Flash `495d816d`, Linux host only. No reference app, phone or native OS capture. The 60 Hz synthetic
+frame export from `DesktopOverflowActionsTest` is a Flash-only preview under
+`build/m1-host/menu-motion.mp4` (SHA-256 `756e91fa9284ca01237a111637c466f01e2fbf2e04fd6ea2fc0dd7d1ee06d290`).
+The M1/M2 host instructions are in `docs/ui/parity/overflow-menu/README.md`.
+Geometry remains provisional in `geometry.md`. There is no physical `frames.csv`, reference curve fit or owner comparison.
+See UI-079's deviation register for the owner-requested item rebound and existing accessibility and identity choices.
+
+| Standard | Status | Evidence still owed |
+|---|---|---|
+| T1 geometry | NOT MEASURED | PARITY-OVF-01 |
+| T2 anchoring | NOT MEASURED | PARITY-OVF-01 |
+| T3 latency | NOT MEASURED | PARITY-OVF-02 |
+| T4 timing | NOT MEASURED | PARITY-OVF-02 |
+| T5 overshoot | NOT MEASURED | PARITY-OVF-02 |
+| T6 curve fit | NOT MEASURED | PARITY-OVF-02 |
+| T7 cascade | NOT MEASURED | PARITY-OVF-02 |
+| T8 exit | NOT MEASURED | PARITY-OVF-03 |
+| T9 reversal | NOT MEASURED | PARITY-OVF-04 |
+| T10 frame stability | NOT MEASURED | PARITY-OVF-05, PARITY-OVF-120HZ |
+| T11 allocations | NOT MEASURED | PARITY-OVF-05 |
+| T12 owner review | NOT MEASURED | PARITY-OVF-DESK, PARITY-OVF-SIGNOFF |
+
+### Verification and next task
+- The Linux wrapper held the build lock. Each command followed `free -h` and a 4 GiB minimum availability check with `--no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process`. Two shell sessions ended with exit 143 during verification. The interrupted task was retried through the same wrapper.
+- The frame sampler exposed the default Compose cutoff hiding the return spring (ERROR-1145). After fixing it, all 12 focused desktop tests passed, including cancellation during the return to rest. `git diff --check` passed.
+- Verified code through `495d816d`. The M1 fixture and waiver are in `8ead1275`, shared actions in `31ffccc2`, the five migrations in `d1e6ee65`, `86e02559`, `fe48ce00`, `0c7db31f`, `df764892`, and M2 desktop coverage in `988bb829`.
+- Sequential host results from Gradle XML total 366 suites, 2,988 tests, 2,983 passed, zero failures or errors and five skips. `:ui:theme:jvmTest` 119/119, `:ui:chat:jvmTest` 1,157/1,157, `:ui:chat:testAndroidHostTest` 1,071/1,071, `:desktop:jvmTest` 393/398 (two Windows-only and three opt-in render checks skipped), `:app:testDebugUnitTest` 243/243. The focused desktop rerun is excluded from the total.
+- Remaining work is physical and native desktop review, including TalkBack (`PARITY-OVF-06`), all five `OVF-M2-*` checks and `OVF-MOTION-01`. Start with the row context recording and the native desktop matrix. Do not claim Telegram parity from host frames.
+
 ## 2026-12-12 (later) — Fixed all remaining P2 multi-tenant audit findings (`#9`–`#22`, `J5`–`J7`, `J9`)
 
 ### Worked on

@@ -2,8 +2,8 @@
 
 **Status:** IMPLEMENTED (2026-12-04 — **built, parity unproven** under `A9.10`: `M1` code + unit/Desktop tests shipped in `9bfa8a05`; physical 240 fps Android + Desktop 60 Hz captures per `TELEGRAM-PARITY-STANDARD.md` remain `NOT MEASURED` / `TODO`)  
 **Component ID:** UI-079  
-**Last updated:** 2026-12-04  
-**Owner phase:** `CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 9 (`M1`) + Phase 10 (`M2` gated by `PARITY-OVF-SIGNOFF`)  
+**Last updated:** 2026-12-13<br>
+**Owner phase:** `CHAT-BUBBLES-TELEGRAM-UPGRADE.md` Phase 9 (`M1`) + Phase 10 (`M2`, implementation waiver 2026-12-13)<br>
 **ADR:** **ADR-389** in [decisions.md](../decisions.md)  
 **Parity baseline:** [geometry.md](parity/overflow-menu/geometry.md) · [README](parity/overflow-menu/README.md) · `EXP-145` (`logs/experiments.md`)
 
@@ -47,7 +47,7 @@ All numeric values live in `FlashPopupMenuTokens` (`ui/theme/.../FlashPopupMenuT
 - **Single clock (`Animatable(0f)`):**
   - Open: `0f -> 1f` over `min(360, 150 + 16 * itemCount)` ms using quadratic decelerate (`1 - (1 - t)^2`).
   - Container draws a vertical clip reveal (`0..1` height factor from top in normal drop, bottom when flipped above anchor) + fade (`0..1`), with **zero text stretching**.
-  - Items cascade via `cascade(t, index, count, waveLength = 4f)` with `alpha = at` and `translationY = (1 - at) * (-6.dp)` (reversed order & `+6.dp` when shown above anchor).
+  - Items cascade via `cascade(t, index, count, waveLength = 4f)` with `alpha = at` and `translationY = (1 - at) * (1 - 5 * at⁴) * (-6.dp)` (reversed order & `+6.dp` when shown above anchor).
   - Close (G2–G5): `1f -> 0f` over `150 ms` quadratic decelerate, fading alpha to `0` while translating container `-5.dp` (`+5.dp` if shown above anchor). Popup remains composed until `progress == 0f` settles.
   - Interruption (G6): flipping `expanded` mid-flight immediately calls `animateTo(target)` on the single `Animatable`, preserving velocity cleanly without jumps (`max delta <= 2%`).
   - Immediate action dispatch: tapping an item fires `haptics(FlashHaptic.Tick)` and `onItemSelected(item)` synchronously in the same click frame while triggering `onDismiss()` (`action never waits for close animation`).
@@ -60,21 +60,46 @@ All numeric values live in `FlashPopupMenuTokens` (`ui/theme/.../FlashPopupMenuT
 | Flash colors, `FlashIcons`, `FlashTheme.typography`, and item list (`FlashConversationMenuItem`) | Brand **Identity** (`Standard` §6) | Owner / `AGENTS.md` §34 | `FlashConversationMenuMathTest`, visual inspection |
 | `FlashHaptic.Tick` kept on menu item tap | **Owner decision Q5** (2026-12-01) | Owner | `FlashPopupMenuWiringTest` |
 | Touch target `>= 48.dp` minimum height, high contrast, singleTalkBack node per row (`Role.Button`), TalkBack pane title | **Accessibility** (`Standard` §6) | `Standard` §6 | `FlashPopupMenuTokensTest`, `PARITY-OVF-06` |
-| Reduced motion (`FlashMotion.reduceMotion`), `ultraLowUi`, `minimalChrome`, LOW tier use fast fade-only open (`FlashMotion.fastMs`, no clip/translate cascade) | **Reduced motion & low tiers** (`Standard` §6) | `Standard` §6 + `ADR-388` | `FlashPopupMenuMathTest` (`reducedMotion` cases) |
+| Reduced motion snaps. Otherwise `ultraLowUi` and `minimalChrome` use the 80 ms fade without stagger. | **Reduced motion & low tiers** (`Standard` §6) | `Standard` §6 + `ADR-388` | `FlashPopupMenuMathTest` (`reducedMotion` cases) |
 | Menu container stays opaque (`colors.backgroundSurface`), no live blur | **Deferred backdrop blur** (`CHROME-BACKDROP-BLUR.md`) | `CHAT-BUBBLES-TELEGRAM-UPGRADE.md` §D10 | `FlashPopupMenu` |
 | Source-derived tokens used provisionally prior to 240 fps phone captures | Missing `ffmpeg` & unattached Android device at implementation time (`EXP-145`) | Owner (2026-12-04 Q-approval) | `PARITY-OVF-01..06`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF` |
+| Item labels and icons settle up to 1.46 dp past rest on the existing cascade clock. The panel keeps its original clip and easing. | Subtle bounce on interaction | Owner, 2026-12-13 | `FlashPopupMenuMathTest.cascadeReboundsOnceWithinOneAndAHalfDpAndNeverMovesInFadeOnlyMode`, `OVF-MOTION-01` |
 
-## `F22` Other `DropdownMenu` classification (Phase 10 `M2` preparation, `A10.1`)
+## Phase 10 M2 menu inventory (F22, A10.1)
 
-| Existing File | Classification | Anchor / Trigger | Phase 10 Action (after `PARITY-OVF-SIGNOFF`) |
+Reviewed against `d1350707` on 2026-12-13. The four buttons can reuse M1 positioning.
+The row is a context interaction under Q4 even though the current implementation ignores the pointer coordinates.
+On 2026-12-13 the owner explicitly waived both implementation gates for all five sites. The measurements and sign-off remain outstanding.
+
+| Site | Trigger | Behavior to preserve | Device check |
 |---|---|---|---|
-| `FlashChatListTopBar.kt:159` | **Anchored overflow** | Top-bar New Chat / `+` / overflow button | Switch directly to `FlashPopupMenu` (`M2`) |
-| `FlashChatListSelectionBar.kt:159` | **Anchored overflow** | Selection bar trailing `⋮` button | Switch directly to `FlashPopupMenu` (`M2`) |
-| `FlashGroupMembersSheet.kt:552` | **Anchored overflow** | Member row trailing `⋮` action button | Switch directly to `FlashPopupMenu` (`M2`) |
-| `FlashNearbyScreen.kt:1188` | **Anchored overflow** | Trusted peer row trailing `⋮` button | Switch directly to `FlashPopupMenu` (`M2`) |
-| `FlashChatListRow.kt:176` | **Context menu** | Desktop secondary right-click at pointer offset (`offset = DpOffset(...)`) | Capture Telegram Desktop/Android chat-list right-click/long-press addendum BEFORE migrating |
+| `FlashChatListRow.kt:176` | **Context**. Secondary press when enabled and outside selection mode. The offset is fixed at (16, 0) dp relative to the row. | Optional Pin/Unpin and Mute/Unmute, Mark as read only for unread chats with a handler, archive using the supplied swipe label and row ID, Select via the long-click callback, then optional separated destructive Delete. Long-press still selects. Restore focus to the row. | `OVF-M2-ROW` |
+| `FlashChatListSelectionBar.kt:159` | **Anchored**. More selection actions below 408 dp. | Mark as read, then Archive or Unarchive for the current view. Keep Delete outside the menu and the wide bar's inline actions intact. | `OVF-M2-SELECT` |
+| `FlashChatListTopBar.kt:159` | **Anchored**. New button only when an action exists. | New chat (fall back to LAN), New group, Join with link, Department groups. Omit unavailable callbacks without leaving gaps. | `OVF-M2-NEW` |
+| `FlashGroupMembersSheet.kt:552` | **Anchored**. Actions for the named member only when allowed. | Keep Verify for introduced peers, owner-only Make admin or Dismiss admin, and destructive Remove under the existing role rules. Preserve the selected member and confirmation flow. | `OVF-M2-MEMBER` |
+| `FlashNearbyScreen.kt:1192` | **Anchored**. More actions for the named trusted peer. | Optional Device details, Copy device ID, optional Verify pairing for unverified devices with “Confirm 6-digit code again”, then separated destructive Unpair device. Keep state keyed by peer ID and Chat separate. | `OVF-M2-PEER` |
+
+**Implementation constraints.** Keep the popup composed through exit, with a named pane, one button per action,
+the original icons and callback gates, and consecutive indices counting only visible actions. Tick once on
+activation, close and dispatch synchronously. Attach a focus requester to each trigger for Escape or cancellation.
+Use the existing motion policy and test each file for removal of Material menu imports when it migrates.
+
+### Context menu addendum (Phase 10 step 3, provisional)
+
+Retain the existing 16 dp start inset and zero vertical gap on the whole row, mirror the inset for RTL,
+flip above the row when necessary and clamp to the viewport. The secondary press identifies the row.
+It supplies no placement coordinate. Keep selection and swipe gestures independent. This is the Flash
+baseline only. `OVF-M2-ROW` still owes the Telegram comparison, including whether placement should follow
+the pointer. The owner waived that capture as a prerequisite to implementation on 2026-12-13.
+
+Nearby keeps supporting text inside the same accessible item. Verify uses the shared Tick once.
+Unpair plays Tick on menu selection and Confirm when the confirmation button is pressed.
+The desktop sheet forwards the host haptic provider across its dialog layer.
 
 ## Implementation targets & Verification checklist
+
+- [x] Five F22 callers use the shared popup with named panes, explicit trigger focus, sparse action lists and a single activation guard.
+- [ ] Compare the row gestures against Telegram and run the five `OVF-M2-*` checks plus `OVF-MOTION-01`.
 
 - [x] `docs/ui/parity/overflow-menu/geometry.md` & `README.md` (source tokens + T1–T12 tracker)
 - [x] `ui/theme/.../FlashPopupMenuTokens.kt` (`Parity: source-derived in EXP-145`; physical captures `PARITY-OVF-01..05` pending)
@@ -83,4 +108,4 @@ All numeric values live in `FlashPopupMenuTokens` (`ui/theme/.../FlashPopupMenuT
 - [x] `ui/chat/.../FlashConversationMenu.kt` (removed M3 `DropdownMenu`, `DropdownMenuItem`, `HorizontalDivider`, and `252.dp`)
 - [x] `benchmark/.../FlashBenchmarkJourneys.kt` + `StartupBenchmark.kt` overflow 20-cycle journey (`compileDebugKotlin` & `compileBenchmarkKotlin` green)
 - [x] Unit, token, wiring, recomposition-count, immediate-dispatch, and desktop keyboard tests (`363` suites, `2,928` passed across cross-module gate)
-- [ ] Physical device captures & side-by-side owner sign-off (`PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF` — holds Phase 10 `M2`)
+- [ ] Physical device captures & side-by-side owner sign-off (`PARITY-OVF-01..06`, `PARITY-OVF-120HZ`, `PARITY-OVF-DESK`, `PARITY-OVF-SIGNOFF` — implementation hold waived 2026-12-13)

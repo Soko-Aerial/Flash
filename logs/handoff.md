@@ -1,5 +1,15 @@
 # Current Handoff
 
+> **2026-12-13 — UI-079 M2 and shared spring feedback, host verified through `495d816d`.** Local `feature/overflow-menu-m2` from the requested `d1350707` (local dev had advanced to `36a748a0`). No merge or push.
+>
+> The owner waived the M1 sign-off and Q4 row-capture prerequisites for implementation. The chat list top bar, selection bar, row context menu, member sheet and Nearby menu all use FlashPopupMenu. The original M2 hold below is historical. Physical and native desktop parity remain unproven.
+>
+> UI-037/041 shared controls and rail selections spring back, and popup items settle with a small rebound. Settings → Appearance → Animations → Reduced disables the added movement, including an active return. See ERROR-1144/1145 for the desktop sheet and scale cutoff fixes.
+>
+> All five requested host tasks passed sequentially. Theme JVM 119, chat JVM 1,157, chat Android host 1,071, desktop JVM 393 and app debug unit 243 passed. Zero failures, five desktop skips (two Windows-only, three optional renders). Full results in `logs/progress.md`.
+>
+> **Next** — Capture the native desktop comparison at 100% and 150%, including the row context menu. Follow `docs/ui/parity/overflow-menu/README.md` and UI-079. All `PARITY-OVF-*`, `OVF-M2-*` and `OVF-MOTION-01` field checks remain open in `docs/testing/TEST-BACKLOG.md`. The local `build/m1-host/menu-motion.mp4` is a synthetic Flash preview. No connected phone was used.
+
 > **2026-12-12 (latest) — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed, verified, and deployed live to `myserver` (`feature/master-server`, local commits, not pushed).**
 > - **Host gate (post-P2):** **320 Gradle suites, 2,693/2,693 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **149/149** admin + **26/26** master, `py_compile` clean on `admin_add.py`.
 > - **Live test server (`myserver`):** upgraded to `8c8e8f4d` (`a4a7f1d2…04f`, `-PflashServerDebugCommands=true`); pre-upgrade encrypted backup `backups/20261212T111818Z`; `smoke.py` **54/0**; `backup.sh`/`restore-drill.sh`/`init-master-db.sh`/`admin_add.py` all synced (`backups/20261212T095102Z` live drill `DRILL PASSED`); quick tunnel URL `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; `flash-master-console-tunnel` still up; `app.prev` holds `03a406fe`.
