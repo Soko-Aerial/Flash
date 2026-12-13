@@ -143,6 +143,11 @@ class FlashPopupMenuWiringTest {
     )
 
     @Test
+    fun selectionMenuUsesCurrentArchiveDirection() = checkOwnedMenu(
+        "chat/FlashChatListSelectionBar", "onMarkRead", "if (isArchivedView) onUnarchive else onArchive",
+    )
+
+    @Test
     fun tokensMatchGeometryDocOneToOne() {
         val root = findRepoRoot()
         val tokensFile = File(root, "ui/theme/src/commonMain/kotlin/com/transfer/flash/ui/theme/FlashPopupMenuTokens.kt")
