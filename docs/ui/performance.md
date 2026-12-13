@@ -311,3 +311,17 @@ The V760 did not acknowledge the shader-cache reset broadcast sent by Macrobench
 The updated profileable build on the V760 at 60 Hz recorded median time to initial display of **378.4 ms** and time to full display of **3,762.9 ms** over five process-cold launches. The separate tab test passed its navigation assertions, but the phone’s Perfetto trace had no usable RenderThread slices. Android graphics counters across 12 checked tab selections recorded P95 **36 ms** and **73 of 941 frames classified as janky (7.76%)**. These are one-build samples. Matching pre-change runs are still due. [EXP-147](../../logs/experiments.md#exp-147--v760-launch-and-tab-frame-baseline-2026-12-05)
 
 Use a device trace to decide whether to tune lazy prefetch, split additional state collection, reduce camera/media effects, or alter startup work. Those choices can change memory, retained UI state, or resource use on weaker devices. The stress harness’s procedural images cannot establish real bitmap decode, cache, or GPU costs. See `UIPERF-01`–`03` in the [test backlog](../testing/TEST-BACKLOG.md).
+
+---
+
+## Chrome backdrop blur (ADR-403, 2026-12-13) — Host Baseline, Spike & Render Verification
+
+Measured on Linux workstation (22 GiB RAM, Temurin 21, CMP 1.9.3, Skiko 0.9.22.2) in `EXP-148` (`ImageComposeScene` **software raster** — NOT GPU and NOT a phone measurement):
+
+| Metric | Tint baseline (Skia CPU) | Blur `16 dp`, `1/4` (chosen design point) | Notes |
+|---|---|---|---|
+| Scroll frame time (mean / P50 / P90 / P95) | `0.92 / 0.90 / 1.07 / 1.12 ms` | `10.95 / 10.88 / 11.45 / 11.90 ms` | Software raster cost (+10 ms/frame) proves why desktop software renderers (`SOFTWARE_*`, `UNKNOWN`) stay on `Tint` |
+| Idle capture cost (120 frames, blinking cursor + header dot) | `0` records / `0` blurs | `0` records / `0` blurs | Proven by `FlashBackdropRenderTest`; requires `.graphicsLayer()` boundaries on source and chrome bars |
+| Offscreen blur layer memory (Header + Composer, RGBA8888) | `0 KiB` | `129.7 KiB` (phone 1080×2400 @3x) / `57.7 KiB` (desktop 1440×900 @1x) | Downsampled `1/4`; `sourceLayer` is lazily allocated only when blur is active and released on dispose |
+| Per-frame allocations in draw path | `0` | `0` | Reusable `FlashBackdropRect`/`FlashBackdropIntSize` holders, cached `BlurEffect`, member `recordBlock`/`recordBlurBlock` lambdas |
+| Physical Android & GPU Desktop scroll/idle benchmarks (`BLUR-02`, `BLUR-03`, `BLUR-06`) | NOT MEASURED | NOT MEASURED | Macrobenchmark journeys `StartupBenchmark#conversationBackdropBlurScroll20s` and `conversationBackdropBlurIdle20s` added and compiled; hardware runs owed (`TEST-BACKLOG.md`) |

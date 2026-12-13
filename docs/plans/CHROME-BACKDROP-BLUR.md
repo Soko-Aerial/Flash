@@ -1,6 +1,6 @@
 # Chrome Backdrop Blur Plan (live blur behind the chat header and composer)
 
-Status: **PHASE 0 DESIGNED 2026-12-13 (section 14); Phases 1-3 in progress on `feature/chrome-backdrop-blur`** (written 2026-12-01). Two owner-answer pieces that do not need the blur are **BUILT ahead of Phase 1, host-tested, not device-verified** (2026-12-05): Android's `chrome_glass` switch (D9 / Q2, Phase 1 step 3) and solid bars when Windows "Transparency effects" is off (Q5). No blur rendering exists; Phase 0 is next. Authored read-only from the current code.
+Status: **BUILT & HOST-VERIFIED (Phases 0–4 & 6 on `feature/chrome-backdrop-blur`, 2026-12-13; NOT device-verified; Phase 5 vibrancy skipped pending `BLUR-SIGNOFF`)** (written 2026-12-01). Two owner-answer pieces that do not need the blur were built ahead of Phase 1 on 2026-12-05: Android's `chrome_glass` switch (D9 / Q2) and solid bars when Windows "Transparency effects" is off (Q5). Phases 0–4 and 6 are now implemented and host-verified; physical Android & GPU Desktop checks (`BLUR-01..10`, `BLUR-SIGNOFF`, `P1W2-GLASS-02`) are `Status: TODO` in `docs/testing/TEST-BACKLOG.md`.
 Unblocks: `P1W2-GLASS-02` (BLOCKED on "the deferred backdrop renderer") and closes the deferral in ADR-380.
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
