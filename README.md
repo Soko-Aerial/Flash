@@ -202,7 +202,9 @@ dependencies {
 built and published in the same JitPack build as the other modules, so there is nothing extra to add. A **desktop JVM**
 app that places calls must also choose the native libwebrtc for its operating system, for example
 `runtimeOnly("dev.onvoid.webrtc:webrtc-java:0.19.0:windows-x86_64")` (or `linux-x86_64`, `linux-aarch64`, `macos-*`):
-the natives are an OS-specific classifier that no POM can pick for you. Android needs nothing, the native libraries come
+use the **same version** as the webrtc-java API resolved by your Flash release. The example above matches the
+older release. For builds from this checkout the matching desktop native version is **1.0.2** (ADR-403).
+Android needs nothing, the native libraries come
 from `io.github.webrtc-sdk:android` on Maven Central.
 
 `core-engine` declares `core-calling` as `compileOnly`, so the `FlashCalling` type is in the

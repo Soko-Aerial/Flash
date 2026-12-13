@@ -9702,3 +9702,35 @@ in the bottom bar, and the master console showed no live health.
 The owner wants history or alerts (the page shows only now), M9 sizes production, or MMON-03 shows the page is slow at 50
 organisations.
 
+
+## ADR-403 — Desktop codec factories and GPU-only H.264 (2026-12-13)
+
+### Decision
+The owner approved H4 and H5 with GPU-only H.264 encoding. This extends ADR-390. Use webrtc-java 1.0.2 for the
+published JVM fork and matching runtime classifiers (ADR-103). Android stays on M125. Reuse the existing ADM
+and audio processing configuration. Probe video once per process without opening a microphone or camera.
+
+### Why eligibility is stricter than the original H5 proposal
+Verified against the 1.0.2 sources on 2026-12-13. The
+[factory builder](https://github.com/devopvoid/webrtc-java/blob/v1.0.2/webrtc-jni/src/main/cpp/src/media/video/codec/DefaultVideoCodecFactories.cpp)
+passes its default encoder factory (including OpenH264 on Windows and Linux) to the
+[hardware factory](https://github.com/devopvoid/webrtc-java/blob/v1.0.2/webrtc-jni/src/main/cpp/src/media/video/codec/HardwareVideoEncoderFactory.cpp).
+That factory constructs a software fallback when its default formats match, even for an available GPU.
+A nonempty GPU list could also mean an unrelated codec. Checking RTP stats after encoding starts cannot prevent a
+software frame. No field trial, platform assumption or post-start monitor substitutes for a no-fallback contract.
+
+### Enforcement
+- The fork advertises VP8 as a sender format. To also offer H.264 it requires a known default list with VP8
+  and **no H.264**, plus a common mode 1 Baseline or Constrained Baseline profile in the GPU, sender and decoder
+  lists. The same allowlist guards encoder creation, including the SFU path. This limits sending, not remote decoding.
+- Desktop HELLO and the built-in coordinator share that result. A host-supplied calling engine does not opt in.
+  Mesh legs still need mutual `hwv1`. No token or wire format changed. A failed GPU probe falls back to a
+  restricted VP8 sender. The stock 1.0.2 Linux and Windows path stays VP8 because default H.264 is present.
+- Set camera MOTION and screen DETAIL at track creation. Apply the existing sender payloads for voice priority,
+  camera frame rate and slide resolution. A load adjustment keeps frame-rate priority. BALANCED clears stale
+  screen-share priority if a camera update supplies neither preference.
+
+### Revisit
+A native distribution that excludes the software H.264 encoder while retaining hardware encode and H.264 decode,
+or an upstream strict factory, could make `hwv1` eligible. Repeat CALLHW-09..12 before rollout. Do not substitute
+a different native binary under the pinned Maven checksums. See `docs/plans/CALL-HARDWARE-VIDEO.md` §§4–5.

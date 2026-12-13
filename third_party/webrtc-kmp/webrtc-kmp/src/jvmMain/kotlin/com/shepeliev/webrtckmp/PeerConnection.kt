@@ -25,7 +25,10 @@ import dev.onvoid.webrtc.RTCPeerConnectionIceErrorEvent
 import dev.onvoid.webrtc.RTCPeerConnectionState
 import dev.onvoid.webrtc.RTCRtpReceiver
 import dev.onvoid.webrtc.RTCRtpTransceiver
+import dev.onvoid.webrtc.RTCRtpTransceiverDirection
+import dev.onvoid.webrtc.RTCRtpTransceiverInit
 import dev.onvoid.webrtc.RTCSignalingState
+import dev.onvoid.webrtc.media.MediaType
 import dev.onvoid.webrtc.internal.DisposableNativeObject
 import dev.onvoid.webrtc.media.audio.AudioTrack
 import dev.onvoid.webrtc.media.video.VideoTrack
@@ -92,6 +95,23 @@ actual class PeerConnection actual constructor(rtcConfiguration: RtcConfiguratio
     }
 
     actual suspend fun createOffer(options: OfferAnswerOptions): SessionDescription {
+        // Unified Plan has no offerToReceive flags. Without a local camera/mic, request a
+        // receive-only m-line explicitly. Reoffers and ICE restarts must reuse existing ones.
+        if (options.offerToReceiveAudio == true || options.offerToReceiveVideo == true) {
+            val receivers = native.receivers
+            val kinds = try {
+                receivers.map { it.track?.kind }
+            } finally {
+                receivers.forEach { it.dispose() }
+            }
+            val receiveOnly = RTCRtpTransceiverInit().apply { direction = RTCRtpTransceiverDirection.RECV_ONLY }
+            if (options.offerToReceiveAudio == true && "audio" !in kinds) {
+                own(native.addTransceiver(MediaType.AUDIO, receiveOnly))
+            }
+            if (options.offerToReceiveVideo == true && "video" !in kinds) {
+                own(native.addTransceiver(MediaType.VIDEO, receiveOnly))
+            }
+        }
         return native.createOffer(
             RTCOfferOptions().apply {
                 this.iceRestart = options.iceRestart == true

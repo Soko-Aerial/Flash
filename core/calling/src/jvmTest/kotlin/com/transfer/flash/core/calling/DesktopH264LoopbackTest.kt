@@ -1,5 +1,7 @@
 package com.transfer.flash.core.calling
 
+import com.shepeliev.webrtckmp.MediaStreamTrackKind
+import com.transfer.flash.core.calling.e2ee.PlatformFrameCryptorSession
 import dev.onvoid.webrtc.*
 import dev.onvoid.webrtc.media.MediaStream
 import dev.onvoid.webrtc.media.MediaType
@@ -9,6 +11,7 @@ import dev.onvoid.webrtc.media.video.*
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -20,6 +23,59 @@ class DesktopH264LoopbackTest {
 
     @Test
     fun constrainedBaseline() = loopback("42e01f") // Also used in CallSdpTest.
+
+    /** Exercise the C3 transformer ABI in the upgraded jar, including actual RTP delivery. */
+    @Test
+    fun encryptedVp8WithCameraTuning() {
+        val audio = AudioDeviceModule(AudioLayer.kDummyAudio)
+        val factory = PeerConnectionFactory(audio)
+        val source = CustomVideoSource()
+        val local = factory.createVideoTrack("pattern", source)
+        val cryptor = PlatformFrameCryptorSession("test-call", "test-group")
+        try {
+            cryptor.installEpochKey(1, ByteArray(32) { it.toByte() })
+            val encrypt = cryptor.createSenderTransformer("tx", MediaStreamTrackKind.Video)
+            val decrypt = cryptor.createReceiverTransformer("tx", MediaStreamTrackKind.Video)
+            val encrypted = AtomicInteger()
+            val decrypted = AtomicInteger()
+            Peer(factory).use { sender ->
+                Peer(factory).use { receiver ->
+                    val codecs = factory.getRtpSenderCapabilities(MediaType.VIDEO).codecs.filter { it.name == "VP8" }
+                    sender.sendOnly(local, codecs)
+                    val tx = sender.pc.senders.single()
+                    try {
+                        tx.setTransform { frame ->
+                            val before = frame.size
+                            encrypt.transform(frame)
+                            if (!frame.isDropped && frame.size > before) encrypted.incrementAndGet()
+                        }
+                        sender.signalTo(receiver) { sender.pc.createOffer(RTCOfferOptions(), it) }
+                        val rx = receiver.remote.await()
+                        rx.setTransform { frame ->
+                            val before = frame.size
+                            decrypt.transform(frame)
+                            if (!frame.isDropped && frame.size < before) decrypted.incrementAndGet()
+                        }
+                        receiver.signalTo(sender) { receiver.pc.createAnswer(RTCAnswerOptions(), it) }
+                        tx.setParameters(tx.parameters.apply {
+                            applyDesktopVideoTuning(VideoSendTuning(500_000, maintainFramerate = true, demoteForVoice = true))
+                        })
+                        assertEquals(RTCDegradationPreference.MAINTAIN_FRAMERATE, tx.parameters.degradationPreference)
+                        checkPicture(source, rx.track as VideoTrack)
+                        assertTrue(encrypted.get() >= 6 && decrypted.get() >= 6)
+                    } finally {
+                        tx.dispose()
+                    }
+                }
+            }
+        } finally {
+            cryptor.dispose()
+            local.dispose()
+            source.dispose()
+            factory.dispose()
+            audio.dispose()
+        }
+    }
 
     private fun loopback(profile: String) {
         val audio = AudioDeviceModule(AudioLayer.kDummyAudio)

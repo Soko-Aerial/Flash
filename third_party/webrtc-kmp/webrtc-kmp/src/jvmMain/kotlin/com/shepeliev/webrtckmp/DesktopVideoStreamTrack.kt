@@ -2,6 +2,7 @@
 package com.shepeliev.webrtckmp
 
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
+import dev.onvoid.webrtc.media.video.VideoContentHint
 import dev.onvoid.webrtc.media.video.VideoTrack
 
 internal class DesktopVideoStreamTrack(
@@ -11,6 +12,7 @@ internal class DesktopVideoStreamTrack(
 ) : RenderedVideoStreamTrack(native), VideoStreamTrack {
 
     init {
+        native.contentHint = VideoContentHint.DETAIL
         videoSource.start()
     }
 

@@ -2,26 +2,8 @@ package com.transfer.flash.core.calling
 
 import com.shepeliev.webrtckmp.RtpSender
 
-/**
- * Platform-neutral sender-tuning payloads — the Phase 25 S2e seam.
- *
- * The session classes' quality logic (voice-first ordering, tier ceilings, the concession
- * ladder) is pure policy and lives in commonMain. What it drives, however, is knobs only the
- * native layer exposes, and the two backends expose DIFFERENT knobs:
- *
- * - Android reaches through `RtpSender.android` to `org.webrtc.RTCRtpEncodingParameters`,
- *   which has `networkPriority`, `bitratePriority` and `degradationPreference`.
- * - Desktop reaches through `RtpSender.native` to `dev.onvoid.webrtc.RTCRtpEncodingParameters`
- *   (webrtc-java 0.17.0), which has the bitrate/framerate/scale/active fields but NO pacer
- *   priority and NO degradation preference.
- *
- * So the sessions build these payloads and the `expect` extensions below apply them; each
- * actual maps what its backend supports and logs — never silently drops — what it cannot.
- * A missing knob costs quality tuning, not correctness: every call site is best-effort by
- * design (a tuning failure costs bitrate or priority, not the call).
- */
-
-/** Pacer/allocator weights the Android backend honours. Desktop has no equivalents. */
+// Both native backends now expose pacing and degradation preferences (ADR-403).
+// The session computes one policy and each actual updates the sender's current parameters.
 internal const val AUDIO_BITRATE_PRIORITY = 4.0
 internal const val VIDEO_BITRATE_PRIORITY = 0.5
 
@@ -32,8 +14,8 @@ internal class AudioSendTuning(
 
 /**
  * Video-sender tuning. `maintainFramerate` asks the encoder to shed resolution instead of
- * frame rate under congestion (Android-only knob — desktop logs its absence once). `demote`
- * drops the stream below audio in the pacer ordering (Android-only knob).
+ * frame rate under congestion. `demoteForVoice`
+ * drops the stream below audio in the pacer ordering.
  */
 internal class VideoSendTuning(
     val maxBitrateBps: Int,
@@ -43,7 +25,7 @@ internal class VideoSendTuning(
     val active: Boolean = true,
     val demoteForVoice: Boolean = false,
     val maintainFramerate: Boolean = false,
-    /** ADR-102: a screen share sheds frame rate before resolution (text). Android only; desktop logs the gap. */
+    /** ADR-102: a screen share sheds frame rate before resolution (text). */
     val maintainResolution: Boolean = false,
 )
 

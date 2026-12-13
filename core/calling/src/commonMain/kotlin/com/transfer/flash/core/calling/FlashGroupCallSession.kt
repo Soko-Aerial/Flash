@@ -137,8 +137,7 @@ public class FlashGroupCallSession(
     private val iceConfigForPeer: (suspend (peerId: String) -> CallIceResolution)? = null,
     /**
      * ADR-390: whether the leg to [peerId] may prefer hardware H.264 (both ends advertised
-     * [FEATURE_HW_VIDEO]). Each leg is its own peer connection, so a group with the desktop in it
-     * keeps VP8 on the desktop's legs only.
+     * [FEATURE_HW_VIDEO]). Each mesh leg negotiates independently.
      */
     private val hardwareVideoCodecs: (peerId: String) -> Boolean = { false },
     /** Stream C (C3, ADR-398): when true with [sfuClient] and [groupMediaKeyProvider], routes media over one E2EE Cloudflare SFU connection. */

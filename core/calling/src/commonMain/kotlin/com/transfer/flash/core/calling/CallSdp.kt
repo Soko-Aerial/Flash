@@ -77,7 +77,7 @@ internal object CallSdp {
         rewrite(sdp, mode, force = false)
 
     /**
-     * Keep only VP8 when offered on desktop and legacy legs (ADR-390). This worked around
+     * Keep only VP8 when offered on legs without mutual hwv1 (ADR-390/403). This worked around
      * black video and NullVideoDecoder on Windows with webrtc-java 0.17.0 (ERROR-065).
      *
      * On Linux x86_64, 0.19.0 decodes synthetic H.264 via FFmpeg (DesktopH264LoopbackTest).
@@ -163,10 +163,10 @@ internal object CallSdp {
      * The video codec policy for one call leg (`docs/audit/2026-12-04-webrtc-video-call-cpu-review.md`
      * §3 item 3, ADR-390).
      *
-     * - [hardware] false: [enforceVp8Only], unchanged. Every leg that involves the desktop, or a
-     *   peer too old to advertise [FEATURE_HW_VIDEO], stays on the VP8-only path that fixed the
+     * - [hardware] false: [enforceVp8Only], unchanged. Every leg without mutual
+     *   [FEATURE_HW_VIDEO] stays on the VP8-only path that fixed the
      *   desktop's black video.
-     * - [hardware] true (both ends are Android and advertised [FEATURE_HW_VIDEO]): [preferH264]. Most
+     * - [hardware] true (both ends advertised [FEATURE_HW_VIDEO]): [preferH264]. Most
      *   phones encode and decode H.264 on the media block, which software VP8 cannot. Nothing is
      *   removed, so offer/answer still falls back to VP8 when one phone has no H.264 encoder.
      */

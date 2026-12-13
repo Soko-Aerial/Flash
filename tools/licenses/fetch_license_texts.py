@@ -4,7 +4,7 @@ The AboutLibraries plugin runs with offlineMode = true so a build never depends 
 means every licence TEXT must already be in config/aboutlibraries/licenses/. This script fetches those
 texts from each project's own repository and writes them there, together with the library overrides
 that attach the texts of NATIVE code (libwebrtc, Skia, SQLCipher, SQLite3MultipleCiphers) to the Maven
-artifact that ships it. Those native payloads carry no licence data of their own.
+artifact that ships it. For webrtc-java, extract the native notices from the verified platform jar.
 
 Run it when a dependency changes licence or a native payload changes:
 
@@ -14,12 +14,16 @@ then review the diff like any other change. Every source URL is recorded in the 
 ("url") and in the tables below, so each text is traceable.
 """
 
+import hashlib
 import html
+import io
 import json
 import pathlib
 import re
 import sys
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "config" / "aboutlibraries"
@@ -72,7 +76,6 @@ SINGLE = [
     ("sqlite-blessing", "SQLite (public domain)", GH + "sqlite/sqlite/master/LICENSE.md"),
     ("libtomcrypt", "LibTomCrypt (public domain / Unlicense)", GH + "libtom/libtomcrypt/develop/LICENSE"),
     ("sqlite3mc-mit", "MIT License (SQLite3 Multiple Ciphers)", GH + "utelle/SQLite3MultipleCiphers/main/LICENSE"),
-    ("webrtc-java-notice", "webrtc-java NOTICE", GH + "devopvoid/webrtc-java/main/NOTICE"),
     # Apache-2.0 section 4(d): NOTICE files of redistributed works must travel with them. A scan of every
     # shipped jar/aar (2026-09-23) found exactly one, in jakarta.inject-api 2.0.1; pinned to that tag.
     ("jakarta-inject-notice", "Jakarta Dependency Injection NOTICE", GH + "jakartaee/inject/2.0.1/NOTICE.md"),
@@ -134,6 +137,28 @@ def exact(coordinate: str) -> str:
     return "^" + re.escape(coordinate) + "$::regex"
 
 
+def desktop_webrtc_notices() -> None:
+    # ADR-403: the pinned Linux jar contains the Windows notices plus VA-API and NVDEC.
+    # Do not substitute Android's M125 notices or the upstream main branch for this release.
+    catalog = (ROOT / "third_party/webrtc-kmp/gradle/libs.versions.toml").read_text()
+    version = re.search(r'webrtc-java-sdk = "([^"]+)"', catalog).group(1)
+    jar = f"webrtc-java-{version}-linux-x86_64.jar"
+    url = f"https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/{version}/{jar}"
+    metadata = ET.parse(ROOT / "gradle/verification-metadata.xml")
+    expected = metadata.find(f".//{{*}}artifact[@name='{jar}']/{{*}}sha256").get("value")
+    with urllib.request.urlopen(url, timeout=90) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != expected:
+        sys.exit(f"Unexpected SHA-256 for {jar}")
+    with zipfile.ZipFile(io.BytesIO(data)) as native:
+        parts = [(name, native.read(name).decode("utf-8")) for name in native.namelist()
+                 if name.startswith("META-INF/licenses/") and not name.endswith("/")]
+        write_license("webrtc-java-notice", "webrtc-java NOTICE", url, native.read("META-INF/NOTICE").decode("utf-8"))
+        write_license("webrtc-java-native", "WebRTC desktop and bundled components", url,
+                      join_bundle(f"webrtc-java {version} native licenses", parts))
+    write_override("webrtc-java", exact("dev.onvoid.webrtc:webrtc-java"), ["webrtc-java-native", "webrtc-java-notice"])
+
+
 def main() -> None:
     (OUT / "licenses").mkdir(parents=True, exist_ok=True)
     (OUT / "libraries").mkdir(parents=True, exist_ok=True)
@@ -157,7 +182,7 @@ def main() -> None:
                   fetch(GH + "xerial/sqlite-jdbc/master/LICENSE.zentus"))
 
     write_override("webrtc-sdk-android", exact("io.github.webrtc-sdk:android"), ["webrtc-native"])
-    write_override("webrtc-java", exact("dev.onvoid.webrtc:webrtc-java"), ["webrtc-native", "webrtc-java-notice"])
+    desktop_webrtc_notices()
     write_override("skiko-runtime", "^org\\.jetbrains\\.skiko:skiko-awt-runtime-.*$::regex", ["skia-native"])
     write_override("sqlcipher-android", exact("net.zetetic:sqlcipher-android"), ["sqlite-blessing", "libtomcrypt"])
     write_override("sqlite-jdbc", exact("io.github.willena:sqlite-jdbc"),

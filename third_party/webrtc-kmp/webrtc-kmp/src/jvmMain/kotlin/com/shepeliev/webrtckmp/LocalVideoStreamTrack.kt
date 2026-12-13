@@ -4,6 +4,7 @@ package com.shepeliev.webrtckmp
 import dev.onvoid.webrtc.media.MediaDevices
 import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
+import dev.onvoid.webrtc.media.video.VideoContentHint
 import dev.onvoid.webrtc.media.video.VideoTrack
 
 internal class LocalVideoStreamTrack(
@@ -21,6 +22,7 @@ internal class LocalVideoStreamTrack(
     private var sourceRunning: Boolean = true
 
     init {
+        native.contentHint = VideoContentHint.MOTION
         videoSource.start()
         sourceRunning = true
     }

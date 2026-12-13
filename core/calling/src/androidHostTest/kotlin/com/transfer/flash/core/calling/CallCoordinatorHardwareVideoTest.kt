@@ -26,7 +26,7 @@ class CallCoordinatorHardwareVideoTest {
             localHardwareVideo = true,
         )
         assertTrue(phone.hardwareVideoFor("phone-2"))
-        assertFalse("the desktop never advertises hwv1", phone.hardwareVideoFor("desktop"))
+        assertFalse("a desktop without hwv1 stays VP8-only", phone.hardwareVideoFor("desktop"))
         assertFalse("an unknown or older peer advertises nothing", phone.hardwareVideoFor("old-build"))
 
         val desktop = CallCoordinator(
