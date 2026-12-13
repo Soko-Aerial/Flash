@@ -1,5 +1,44 @@
 # Progress Log
 
+## 2026-12-13 — Post-merge verification of `feature/internet-calls` (`cbca8f2f`, synced with `dev` `d1350707`)
+
+### Worked on
+Merged `feature/telegram-audit-p1w2-p2` (`fae49b67` + `0bdc76ae`) and `feature/master-server` (`7a41fb6a`, all 34 multi-tenant audit fixes) into `dev` (`d1350707`), then merged `dev` into `feature/internet-calls` (`cbca8f2f`) and verified the combined server + client tree under single-worker low-RAM builds (`--no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process`).
+
+### Changed
+- Resolved `sweepAll()` in `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RateLimiter.kt` to retain both `orgJoinCancel`/`orgJoinPollIp` and `callIce`, and preserved all chronological entries in `docs/testing/TEST-BACKLOG.md`, `logs/handoff.md`, and `logs/progress.md`.
+- Updated `logs/progress.md` and `logs/handoff.md` with post-merge verification results.
+
+### Why
+Ensure `feature/internet-calls` carries all 34 multi-tenant audit fixes and the previously unbuilt `0bdc76ae` client review fixes, and prove every touched module compiles and passes host tests before proceeding to C0 / test-server deployment.
+
+### Verification
+- **Zero compile errors** across all server, core, UI, desktop, and Android modules (including all `0bdc76ae` fixes previously written without a build).
+- **Node UI tests:**
+  - `node --no-warnings --test server/master/master-ui-tests/*.test.mjs`: **34/34 passed** (0 fail, 0 skip).
+  - `node --no-warnings --test server/admin/admin-ui-tests/*.test.mjs`: **149/149 passed** (0 fail, 0 skip).
+- **Server Gradle suites (all 11 modules):** **149 suites, 1,221/1,221 passed** (0 fail, 0 err, 0 skip) — `:server:calls` (10/51), `:server:foundation` (10/51), `:server:mail` (4/23), `:server:messaging` (10/119), `:server:identity` (12/73), `:server:directory` (9/85), `:server:announcements` (6/55), `:server:files` (3/43), `:server:admin` (15/223), `:server:master` (22/170), `:server:test` (48/328).
+- **Core & UI Gradle suites:**
+  - `:core:common:testAndroidHostTest`: **23 suites, 155/155 passed**.
+  - `:core:security:jvmTest`: **27 suites, 190/192 passed** (2 pre-existing skips).
+  - `:core:transfer:jvmTest`: **20 suites, 175/175 passed**.
+  - `:core:engine:jvmTest`: **23 suites, 196/197 passed** (1 pre-existing skip).
+  - `:core:enterprise:jvmTest`: **44 suites, 381/381 passed**.
+  - `:core:messaging:jvmTest`: **50 suites, 474/474 passed**.
+  - `:core:swarm:jvmTest`: **44 suites, 192/192 passed**.
+  - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (`LanCallNeverTouchesTurnTest` 2/2).
+  - `:ui:chat:jvmTest`: **138 suites, 1,147/1,147 passed**.
+- **Desktop & Android app suites:**
+  - `:desktop:jvmTest`: **390 tests** (384 passed, 5 pre-existing skips, 1 transient LAN mDNS race in `FlashDesktopEngineTest`; isolated `FlashDesktopEngineTest` rerun passed **22/22**).
+  - `:app:testDebugUnitTest`: **36 suites, 243/243 passed**.
+
+### Remaining
+- Local branches `dev` (`d1350707`) and `feature/internet-calls` are not pushed yet.
+- Test-server gate (D-16): needs C0 Cloudflare account/TURN key/API token from the owner before running CFTURN-01..08 and CFACC-01..08 on `myserver`.
+
+### Next AI
+Await owner direction on pushing `dev` / `feature/internet-calls`, supplying C0 Cloudflare credentials for the `myserver` test-server gate (D-16), or deciding OD-2 for C3.
+
 ## 2026-12-12 — Stream C (C1 + C2) host build & test verification on `feature/internet-calls`
 
 ### Worked on

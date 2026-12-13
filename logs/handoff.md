@@ -1,6 +1,15 @@
 # Current Handoff
 
-> **2026-12-12 (latest) — Stream C (C1 + C2) on `feature/internet-calls`: compiled, host-verified, and synced with `dev` (`d1350707`, which includes `feature/telegram-audit-p1w2-p2` `0bdc76ae` and all 34 `feature/master-server` audit fixes `7a41fb6a`). NOT deployed, NOT pushed.**
+> **2026-12-13 (latest) — `feature/internet-calls` synced with `dev` (`d1350707`: `feature/telegram-audit-p1w2-p2` `0bdc76ae` + `feature/master-server` `7a41fb6a`) and fully host-verified locally. NOT deployed, NOT pushed.**
+> - **Zero compile errors** across all merged server, core, UI, desktop, and Android modules (including all `0bdc76ae` fixes previously written without a build).
+> - **Post-merge verified suites (low-RAM single-worker with in-process Kotlin compiler):**
+>   - Node UI: Master **34/34**, Admin **149/149**.
+>   - Server (all 11 modules): **149 suites, 1,221/1,221 passed** (0 failures).
+>   - Core + UI: `:core:common:testAndroidHostTest` (23/155), `:core:security:jvmTest` (27/190, 2 skips), `:core:transfer:jvmTest` (20/175), `:core:engine:jvmTest` (23/196, 1 skip), `:core:enterprise:jvmTest` (44/381), `:core:messaging:jvmTest` (50/474), `:core:swarm:jvmTest` (44/192), `:core:calling:testAndroidHostTest` (36/439), `:ui:chat:jvmTest` (138/1,147).
+>   - Desktop + Android app: `:desktop:jvmTest` (390 tests: 5 pre-existing skips; 1 LAN mDNS flake in `FlashDesktopEngineTest` passed **22/22** on rerun), `:app:testDebugUnitTest` (36/243).
+> - **Next:** push `dev` / `feature/internet-calls` when asked; test-server gate (D-16: CFTURN-01..08, CFACC-01..08) once the owner provides C0 Cloudflare credentials and answers the open questions below.
+
+> **2026-12-12 — Stream C (C1 + C2) on `feature/internet-calls`: compiled, host-verified, and synced with `dev` (`d1350707`, which includes `feature/telegram-audit-p1w2-p2` `0bdc76ae` and all 34 `feature/master-server` audit fixes `7a41fb6a`). NOT deployed, NOT pushed.**
 > - Every C1/C2 Kotlin module compiled on the first try with **zero compile errors**.
 > - One test fix applied: added missing `proto.remove` mock to `server/master/master-ui-tests/cloudflare.test.mjs` for `toast.js` auto-dismiss.
 > - **Verified host suites (pre-merge):**
