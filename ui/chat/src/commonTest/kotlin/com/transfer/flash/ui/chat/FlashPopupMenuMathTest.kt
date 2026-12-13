@@ -12,6 +12,29 @@ import kotlin.test.assertTrue
 
 class FlashPopupMenuMathTest {
     @Test
+    fun cascadeReboundsOnceWithinOneAndAHalfDpAndNeverMovesInFadeOnlyMode() {
+        val item = FlashPopupMenuMath.ItemState()
+        for (above in listOf(false, true)) {
+            var peak = 0f
+            var previousAlpha = 0f
+            for (frame in 0..100) {
+                val progress = frame / 100f
+                FlashPopupMenuMath.fillItem(progress, 0, 1, above, false, -6f, true, item)
+                assertTrue(item.alpha >= previousAlpha)
+                previousAlpha = item.alpha
+                val offset = if (above) -item.translationYPx else item.translationYPx
+                if (peak > 0f) assertTrue(offset >= 0f)
+                peak = maxOf(peak, offset)
+                if (frame == 100) assertEquals(0f, offset, 0.0001f)
+                FlashPopupMenuMath.fillItem(progress, 0, 1, above, true, -6f, true, item)
+                assertEquals(0f, item.translationYPx)
+                assertEquals(progress, item.alpha)
+            }
+            assertTrue(peak in 1f..1.5f, "rebound = $peak")
+        }
+    }
+
+    @Test
     fun rowStartInsetMirrorsFlipsAndClampsWithoutTheButtonGap() {
         fun place(row: IntRect, direction: LayoutDirection) = FlashPopupMenuMath.place(
             anchorBounds = row, popupSize = IntSize(240, 150), windowSize = IntSize(640, 480),

@@ -44,6 +44,7 @@
 | `closeDurationMs` | `150` | `ActionBarPopupWindow.java:69,1065-1070` (`dismissAnimationDuration = 150`; matches Desktop `150` ms) |
 | `itemStaggerWaveLength` | `4f` | `ActionBarPopupWindow.java:886` + `AndroidUtilities.java:5308` (`cascade(t, idx, count, 4f)`) |
 | `itemEnterOffsetY` | `(-6).dp` | `ActionBarPopupWindow.java:887` (`(1f - at) * dp(-6)` downward settle; flipped `+6.dp` when shown above anchor) |
+| `itemReboundStrength` | `5f` | Flash deviation requested by the owner on 2026-12-13. The local item offset is multiplied by `1 − 5t⁴`, giving a single return of at most 1.46 dp on a 6 dp entrance. The panel has no overshoot. |
 | `closeExitOffsetY` | `(-5).dp` | `ActionBarPopupWindow.java:1068` (`dp(-5)` upward exit drift; flipped `+5.dp` when shown above anchor) |
 | `itemPressedScale` | `0.97f` | Immediate single-frame touch-down micro-feedback preserved across Flash menus |
 | `openCurve` | Quadratic Decelerate | `ActionBarPopupWindow.java:66` (`DecelerateInterpolator`: `1 - (1 - t)^2`) |

@@ -226,7 +226,11 @@ public object FlashPopupMenuMath {
         val signedOffset = if (shownAbove) -enterOffsetYPx else enterOffsetYPx
 
         out.alpha = itemProgress * baseAlpha
-        out.translationYPx = (1f - itemProgress) * signedOffset
+        // The label crosses its resting position once, then settles. Keep opacity and clipping
+        // monotonic and reuse the cascade clock so interruption simply retraces the same curve.
+        val squared = itemProgress * itemProgress
+        val rebound = 1f - FlashPopupMenuTokens.itemReboundStrength * squared * squared
+        out.translationYPx = (1f - itemProgress) * signedOffset * rebound
     }
 
     private fun lerp(start: Float, stop: Float, fraction: Float): Float =

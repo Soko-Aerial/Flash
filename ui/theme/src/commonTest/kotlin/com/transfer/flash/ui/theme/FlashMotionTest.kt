@@ -1,12 +1,25 @@
 package com.transfer.flash.ui.theme
 
 import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class FlashMotionTest {
+
+    @Test
+    fun controlsUseAFastPressAndUnderdampedReleaseOnlyWhenMotionIsAllowed() {
+        val motion = FlashMotion(reduceMotion = false)
+        assertEquals(motion.pressSpec<Float>(), motion.controlScaleSpec(pressed = true))
+        val spring = motion.controlScaleSpec(pressed = false) as SpringSpec<Float>
+        assertEquals(0.50f, spring.dampingRatio)
+        assertEquals(800f, spring.stiffness)
+        for (pressed in listOf(true, false)) {
+            assertTrue(FlashMotion(reduceMotion = true).controlScaleSpec(pressed) is SnapSpec<Float>)
+        }
+    }
 
     @Test
     fun slowMillis_isTightenedTo180ms_andPressIsFasterThanRelease() {

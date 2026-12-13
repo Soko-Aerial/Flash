@@ -228,7 +228,7 @@ public class FlashPopupMenuScope internal constructor(
                     )
                     alpha = itemState.alpha
                     translationY = itemState.translationYPx
-                    val pressScale = if (isPressed && enabled) FlashPopupMenuTokens.itemPressedScale else 1f
+                    val pressScale = if (isPressed && enabled && !fadeOnlyProvider()) FlashPopupMenuTokens.itemPressedScale else 1f
                     scaleX = pressScale
                     scaleY = pressScale
                 }

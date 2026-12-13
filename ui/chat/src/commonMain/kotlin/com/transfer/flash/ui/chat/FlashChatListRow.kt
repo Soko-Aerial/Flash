@@ -2,7 +2,6 @@ package com.transfer.flash.ui.chat
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -60,10 +59,8 @@ import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.rememberFlashPressScale
 import org.jetbrains.compose.ui.tooling.preview.Preview
-
-/** Resting -> pressed scale of a chat-list row; mirrors `Modifier.flashPressScale`'s default. */
-private const val RowPressedScale = 0.98f
 
 // BOLT: replaced stock material3.Text with FlashText (BasicText + draw-phase ColorProducer) and fixed stale closure capture in swipe dismiss callback
 @OptIn(ExperimentalFoundationApi::class)
@@ -85,14 +82,9 @@ fun FlashChatListRow(
     onMarkRead: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
-    val motion = FlashTheme.motion
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val pressScale = animateFloatAsState(
-        targetValue = if (pressed) RowPressedScale else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "flashChatListRowPress",
-    )
+    val pressScale = rememberFlashPressScale(pressed)
     val menu = if (enableRightClickMenu && !selectionMode) {
         remember(item.id) { FlashPopupMenuState() }
     } else null

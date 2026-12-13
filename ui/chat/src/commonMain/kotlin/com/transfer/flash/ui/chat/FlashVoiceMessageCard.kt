@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.isActive
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -82,6 +81,7 @@ import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashHaptics
+import com.transfer.flash.ui.theme.rememberFlashPressScale
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
@@ -468,11 +468,7 @@ fun FlashVoiceMessageCard(
 
     val cardInteraction = remember { MutableInteractionSource() }
     val cardPressed by cardInteraction.collectIsPressedAsState()
-    val cardScale = animateFloatAsState(
-        targetValue = if (cardPressed && !motion.reduceMotion) 0.97f else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "voiceCardPressScale",
-    )
+    val cardScale = rememberFlashPressScale(cardPressed, 0.97f)
 
     val isPlaying = controller.isPlaying
     val failureSentence = FlashVoiceMath.failureSentence(controller.failure)
@@ -674,11 +670,7 @@ internal fun FlashVoiceBadge(
 
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale = animateFloatAsState(
-        targetValue = if (pressed && !motion.reduceMotion) 0.90f else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "voiceBadgePressScale",
-    )
+    val scale = rememberFlashPressScale(pressed, 0.90f)
     val shake = remember { Animatable(0f) }
     LaunchedEffect(failureSerial) {
         if (failureSerial <= 0) return@LaunchedEffect

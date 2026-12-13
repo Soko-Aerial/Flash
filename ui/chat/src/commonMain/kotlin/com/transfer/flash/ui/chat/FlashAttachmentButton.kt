@@ -28,6 +28,7 @@ import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashHaptics
+import com.transfer.flash.ui.theme.rememberFlashPressScale
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
 /**
@@ -56,11 +57,7 @@ fun FlashAttachmentButton(
         label = "attachButtonRotation",
     )
 
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && !motion.reduceMotion) 0.88f else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "attachButtonPressScale",
-    )
+    val pressScale by rememberFlashPressScale(isPressed && enabled, 0.88f)
 
     val iconTint by animateColorAsState(
         targetValue = when {
