@@ -1,6 +1,6 @@
 # Current Handoff
 
-> **2026-12-13 (latest) — Phase C3-E2EE + Phase C3 (Cloudflare SFU with mandatory E2EE) implemented & host-verified locally on `feature/internet-calls` (commits `676c5ad3`, `58b68b92`, `e8b78781` + docs). NOT pushed, NOT deployed.**
+> **2026-12-13 (latest) — Phase C3-E2EE + Phase C3 (Cloudflare SFU with mandatory E2EE) implemented & host-verified locally on `feature/internet-calls` (commits `676c5ad3`, `58b68b92`, `e8b78781` + docs). Merged into `dev` along with Chat Customization C3–C5.**
 > - **OD-2 satisfied:** mandatory end-to-end frame encryption (`GROUP_SEALED_V1` epochs -> Android `org.webrtc.FrameCryptor` + Desktop `RTCEncodedFrameTransformer` byte-for-byte parity verified by cross-platform VP8/H.264+RBSP/Opus golden vectors); online group cap kept at **8** video / **12** voice (`FlashGroupCallLimits`).
 > - **Built across 3 code commits + 1 docs commit:**
 >   1. `676c5ad3` (C3-E2EE): `SfuMediaKeyDerivation`, `FrameCryptorWireCodec`, Android/Desktop `PlatformFrameCryptorSession`, `WebRtc.peerConnectionFactory` visibility (`third_party/webrtc-kmp/MODIFICATIONS.md`), `FrameCryptorWireCodecTest`.
@@ -34,6 +34,27 @@
 >   - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (`LanCallNeverTouchesTurnTest` 2/2).
 >   - `:core:calling:jvmTest`: **24 suites, 305/309 passed** (`LanCallNeverTouchesTurnTest[jvm]` 2/2). Only 4 pre-existing Linux webcam-capture failures in `DesktopMediaStackSmokeTest` (`VideoDeviceSource.start` native V4L2 error, unrelated to Stream C).
 > - Next: post-merge verification on `feature/internet-calls`, then test-server gate (D-16) — CFTURN-01..08 and CFACC-01..08 in `docs/testing/TEST-BACKLOG.md` once the owner supplies C0 Cloudflare credentials and answers the open questions below.
+
+> **2026-12-13 — C5 timestamp height follow-up on feature/chat-customization-c3-c12 after 0cbc7576 (merged into `dev`).**
+> Standard text and caption clocks open options. Short replies keep time and delivery ticks inline. See ERROR-1146 and desktop/build/reports/chat-text-size/preview-{100,200}.png.
+> Final JUnit suites/tests/failed/skipped (zero errors) — :ui:chat:jvmTest 141/1163/0/0 · :desktop:jvmTest 63/399/0/5 with :desktop:compileKotlinJvm passed · :ui:chat:testAndroidHostTest 113/1080/0/0 · :app:testDebugUnitTest 36/247/0/0 with :app:assembleDebug and :app:lintDebug passed (0 errors, 195 warnings, 1 hint). In total 2,884 passed and 5 skipped. Both preview files matched the inspected renders after the resize correction.
+> Next, check timestamps on the installed builds and review the preview at 100% and 200% OS font size. No phones touched or push. Pending CUST-05, CUST-05-TIME, CUST-PERF-01 and owner CUST-05-SIGNOFF before C6. See CHAT-CUSTOMIZATION-PORT §13.
+
+> **2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending).** Local feature/chat-customization-c3-c12 after 49f1431b, unpushed.
+> Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.
+> Suites/tests/failed/skipped (zero errors) — :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/71/0/0 · :ui:chat:jvmTest 141/1161/0/0 · :ui:chat:testAndroidHostTest 113/1079/0/0 · :desktop:jvmTest 63/398/0/5 · :app:testDebugUnitTest 36/247/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+> Desktop review files in desktop/build/reports/chat-text-size/preview-{100,200}.png. See ERROR-1144 (RTL) and ERROR-1145 (desktop rerun).
+> Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review. See CHAT-CUSTOMIZATION-PORT §13 and logs/progress.md. No phones touched.
+
+> **2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending).** Local feature/chat-customization-c3-c12 at 49f1431b, unpushed.
+> Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.
+> Suites/tests/failed/skipped (zero errors) — :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/70/0/0 · :ui:chat:jvmTest 140/1156/0/0 · :ui:chat:testAndroidHostTest 112/1075/0/0 · :desktop:jvmTest 62/395/0/5 · :app:testDebugUnitTest 36/246/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+> Next implement C5, then stop for CUST-05-SIGNOFF. See CHAT-CUSTOMIZATION-PORT §13 and logs/progress.md. No phones touched.
+
+> **2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending).** Local feature/chat-customization-c3-c12 at 0e064bd5, unpushed.
+> Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
+> Suites/tests/failed/skipped (zero errors) — :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/68/0/0 · :ui:chat:jvmTest 139/1150/0/0 · :ui:chat:testAndroidHostTest 111/1070/0/0 · :desktop:jvmTest 62/392/0/5 · :app:testDebugUnitTest 36/244/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed
+> Next implement C4 using reaction-system.md (UI-009). See CHAT-CUSTOMIZATION-PORT §13 and logs/progress.md. No phones touched.
 
 > **2026-12-12 — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed, verified, and deployed live to `myserver` (`feature/master-server`, pushed at `7a41fb6a`, merged into `dev`).**
 > - **Host gate (post-P2):** **320 Gradle suites, 2,693/2,693 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **149/149** admin + **26/26** master, `py_compile` clean on `admin_add.py`.

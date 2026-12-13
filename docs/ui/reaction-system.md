@@ -408,3 +408,19 @@ ui/chat/FlashConversationScreen.kt            — state wiring
 ## What makes this Flash?
 
 Flash's reaction system combines the tactile focus of Telegram's spotlight overlay with Discord's effortless 1-tap chip toggling — a hybrid no major messaging app currently uses. The Flash Pulse teal accent highlights self-reactions with the same identity that defines the entire design system, making reactions feel like an organic extension of the bubble rather than a bolt-on. The chip dock physically overlaps the bubble's bottom corner creating a connected badge aesthetic, while the odometer-style count transitions and staggered spring entrance on the quick bar maintain the "alive without being animated for animation's sake" principle. Zero new dependencies, native emoji rendering, and immutable reaction state keep the implementation lean and fast — exactly what a local-first P2P messenger needs.
+
+## C4 · Quick reactions · DESIGNED 2026-12-13
+
+Telegram customization research T9/T10 reports “Double-tap sends the default reaction, 👍 at launch.”
+Flash keeps six numbered slots in Settings → Chats. Tap a slot to reuse the extended picker.
+Picking an existing emoji swaps it with the selected slot. Drag vertically to reorder, with visible
+up/down buttons for keyboard, TalkBack and precision. A horizontal-only strip would crowd narrow
+screens. Drag alone would omit keyboard input. Use token-sized targets and a wrapping context bar.
+Save once on drop, discard cancelled drags and expose Reset. Leave existing haptics and motion intact.
+Verified [Compose gestures](https://developer.android.com/develop/ui/compose/touch-input/pointer-input/understand-gestures)
+on 2026-12-13. Use the same B5 nullable callback for standard and ultra-low surfaces.
+
+| What differs | Why | Who decided | Test that pins it |
+|---|---|---|---|
+| Fixed 👍, local off switch, no sync | Owner decision | B5 and C4, 2026-12-01 | FlashQuickReactionTest, CUST-04 |
+| Six editable slots with keyboard actions | Flash identity and accessibility | C4 D5 | FlashQuickReactionsCodecTest, CUST-04 |

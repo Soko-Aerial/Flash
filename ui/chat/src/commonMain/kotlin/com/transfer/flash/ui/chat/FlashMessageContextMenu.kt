@@ -1,5 +1,7 @@
 package com.transfer.flash.ui.chat
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -107,6 +109,10 @@ fun FlashMessageFocusOverlay(
     onEmojiBounds: ((String, Rect) -> Unit)? = null,
     /** Copies the message's received file to the device's Downloads. The host passes it only for a file it can save. */
     onSaveFile: (() -> Unit)? = null,
+    /** User-selected quick bar in display order. */
+    quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
+    /** Keep the focused message at its conversation size. */
+    chatTextScale: FlashChatTextScale = FlashChatTextScale.Normal,
 ) {
     val colors = FlashTheme.colors
 
@@ -156,6 +162,9 @@ fun FlashMessageFocusOverlay(
                 // eat the tap; every genuinely empty pixel falls through to the scrim's onDismiss.
                 // Side placement now comes from aligning the column itself, not horizontalAlignment.
                 .align(if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart)
+                // Keep a wrapped bar below Close even with a full-height scrolling message.
+                .statusBarsPadding()
+                .padding(top = FlashDimensions.minTouchTarget)
                 .verticalScroll(rememberScrollState())
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -166,6 +175,7 @@ fun FlashMessageFocusOverlay(
         ) {
                 // Floating Quick Reaction Bar
                 FlashQuickReactionsBar(
+                    reactions = quickReactions,
                     onReactionSelect = { reaction ->
                         onReactionSelect(reaction)
                         onDismiss()
@@ -180,10 +190,12 @@ fun FlashMessageFocusOverlay(
                 )
 
                 // Elevated Focus Bubble Mirror (capped height + internal scroll for long messages)
-                FlashFocusedBubblePreview(
-                    message = message,
-                    modifier = Modifier.padding(bottom = FlashSpacing.space12),
-                )
+                CompositionLocalProvider(LocalFlashChatTextScale provides chatTextScale) {
+                    FlashFocusedBubblePreview(
+                        message = message,
+                        modifier = Modifier.padding(bottom = FlashSpacing.space12),
+                    )
+                }
 
                 // Sculpted Contextual Action Menu Card
                 FlashContextMenuCard(
@@ -250,14 +262,13 @@ fun FlashMessageFocusOverlay(
         }
 }
 
-private val DEFAULT_QUICK_REACTIONS: List<String> = listOf("❤️", "👍", "🔥", "😂", "😮", "🙏")
-
 /**
  * UI-009 Floating quick emoji reaction pill.
  *
  * Staggered spring entrance choreography on appear, tactile micro-press physics,
  * and a trailing react trigger for opening extended reaction options.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FlashQuickReactionsBar(
     onReactionSelect: (String) -> Unit,
@@ -265,11 +276,15 @@ fun FlashQuickReactionsBar(
     onOpenEmojiPicker: () -> Unit = {},
     /** T8: reports each emoji's window bounds so the picker can launch a flight. */
     onEmojiBounds: ((String, Rect) -> Unit)? = null,
+    /** User-selected quick bar in display order. */
+    reactions: List<String> = FlashQuickReactionsCodec.defaults,
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
     val haptics = rememberFlashHaptics()
-    val quickReactions = DEFAULT_QUICK_REACTIONS
+    val quickReactions = remember(reactions) {
+        reactions.takeIf(FlashQuickReactionsCodec::valid) ?: FlashQuickReactionsCodec.defaults
+    }
 
     var visibleCount by remember { mutableStateOf(if (motion.reduceMotion) quickReactions.size + 1 else 0) }
 
@@ -282,14 +297,14 @@ fun FlashQuickReactionsBar(
         }
     }
 
-    Row(
+    FlowRow(
         modifier = modifier
-            .clip(CircleShape)
+            .clip(FlashShapes.button)
             .background(colors.backgroundSurface)
-            .border(FlashDimensions.borderHairline, colors.borderSubtle, CircleShape)
+            .border(FlashDimensions.borderHairline, colors.borderSubtle, FlashShapes.button)
             .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4),
         horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space4),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space4),
     ) {
         quickReactions.forEachIndexed { index, emoji ->
             val isVisible = index < visibleCount
@@ -314,7 +329,7 @@ fun FlashQuickReactionsBar(
 
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .sizeIn(minWidth = FlashDimensions.minTouchTarget, minHeight = FlashDimensions.minTouchTarget)
                     .graphicsLayer {
                         scaleX = scale * pressScale
                         scaleY = scale * pressScale
@@ -367,7 +382,7 @@ fun FlashQuickReactionsBar(
 
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .sizeIn(minWidth = FlashDimensions.minTouchTarget, minHeight = FlashDimensions.minTouchTarget)
                 .graphicsLayer {
                     scaleX = pickerScale
                     scaleY = pickerScale
@@ -435,7 +450,7 @@ fun FlashFocusedBubblePreview(
             if (contentText.isNotBlank()) {
                 Text(
                     text = contentText,
-                    style = typography.bodyDefault,
+                    style = typography.bodyDefault.chatContentStyle(),
                     color = textColor,
                 )
             }
@@ -690,6 +705,8 @@ fun FlashExtendedEmojiPickerSheet(
     onSelectEmoji: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /** One-based slot when opened from Settings. */
+    editingSlot: Int? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -713,7 +730,8 @@ fun FlashExtendedEmojiPickerSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "More reactions",
+                    text = editingSlot?.let { "Choose reaction $it" } ?: "More reactions",
+                    modifier = Modifier.weight(1f),
                     style = typography.headingSmall,
                     color = colors.textPrimary,
                 )
@@ -748,7 +766,7 @@ fun FlashExtendedEmojiPickerSheet(
                 FlashReactionPickerMath.EXTENDED_REACTIONS.forEach { emoji ->
                     Box(
                         modifier = Modifier
-                            .size(FlashDimensions.minTouchTarget)
+                            .sizeIn(minWidth = FlashDimensions.minTouchTarget, minHeight = FlashDimensions.minTouchTarget)
                             .clip(CircleShape)
                             .background(colors.backgroundSurfaceSubtle)
                             .clickable {
@@ -758,7 +776,7 @@ fun FlashExtendedEmojiPickerSheet(
                             }
                             .semantics {
                                 role = Role.Button
-                                contentDescription = "React with $emoji"
+                                contentDescription = if (editingSlot == null) "React with $emoji" else "Choose $emoji"
                             },
                         contentAlignment = Alignment.Center,
                     ) {

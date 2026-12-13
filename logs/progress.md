@@ -151,6 +151,113 @@ Every C1/C2 Kotlin module and UI test needed compile and execution verification 
 ### Next AI
 Coordinate with the owner on whether to merge/rebase `feature/master-server` (`7a41fb6a`) into `feature/internet-calls` before deploying to `myserver`, and wait for C0 Cloudflare credentials before starting the test-server gate.
 
+## 2026-12-13 — C5 timestamp height follow-up after 0cbc7576 (ERROR-1146)
+
+The owner noticed a separate time row on short messages. In standard text bubbles the
+clock can use up to 32 dp of the gutter. Tapping it opens options. The badge keeps its
+own action. The 320 dp preview at default settings shrank by 42 px across two bubbles.
+At 130% in this pane the outgoing time still needs a row to avoid overlap.
+
+- Trace — FlashInlineMetaMathTest.timeBorrowsOnlyTheGutterAndPreservesTheBodyMeasure
+  covers width and height. FlashInlineMetaWiringTest.clockOpensActionsAndDirectionComesFromTheLastParagraph
+  covers the action and paragraph direction. DesktopBubbleShapeTest.narrowTextAndItsTimeUseOneLineEvenInAMirroredWindow
+  compares short and medium replies, Arabic and an explicit newline in both directions.
+- Edge cases — inspected DesktopChatTextScaleTest at 85–150% with 100% OS light LTR
+  and 200% OS dark RTL. CUST-05-TIME covers captions, reactions, the fallback footer,
+  invites, ULTRA_LOW, assistive technology, badge and menu interaction.
+- Review — no persistence, host token, schema or wire changes. The second reviewer
+  identified a 33 px jump in reading width from 702 to 703 px and ambiguous menu
+  instructions for invites and ULTRA_LOW. Clarified those checks and tapered the
+  allowance near the desktop cap. A separate float32 arithmetic sweep of 36,011 widths
+  across 11 densities found a maximum deviation of 1 px from the original body width,
+  and no step over 2 px. The final test covers every width from 160 through 960.
+
+One module per invocation after free -h and at least 4 GiB available, using
+`./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+
+Final JUnit suites/tests/failed/skipped (zero errors) — :ui:chat:jvmTest 141/1163/0/0 · :desktop:jvmTest 63/399/0/5 with :desktop:compileKotlinJvm passed · :ui:chat:testAndroidHostTest 113/1080/0/0 · :app:testDebugUnitTest 36/247/0/0 with :app:assembleDebug and :app:lintDebug passed (0 errors, 195 warnings, 1 hint). In total 2,884 passed and 5 skipped. Both preview files matched the inspected renders after the resize correction.
+
+Next, check timestamps on the installed builds and review the preview at 100% and 200% OS font size. No phone access or push. CUST-05, CUST-05-TIME, CUST-PERF-01 and
+CUST-05-SIGNOFF remain pending. Hold C6–C12 for the owner.
+
+## 2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending)
+
+Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.
+
+Local commit on feature/chat-customization-c3-c12 immediately after 49f1431b.
+Ran one module at a time from the worktree root after free -h and a 4 GiB available check.
+Ran `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+Task arguments (one invocation per line)
+
+    :ui:theme:jvmTest
+    :core:persistence:testAndroidHostTest
+    :ui:chat:jvmTest
+    :ui:chat:testAndroidHostTest
+    :desktop:jvmTest :desktop:compileKotlinJvm
+    :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/71/0/0 · :ui:chat:jvmTest 141/1161/0/0 · :ui:chat:testAndroidHostTest 113/1079/0/0 · :desktop:jvmTest 63/398/0/5 · :app:testDebugUnitTest 36/247/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+
+### Triple check
+1. AX.1 message-bubble.md C5 DESIGNED using T14/T15 and Q3. AX.2 messageTextScaleRoundTrip, messageTextScaleRoundTripAndFallback, wrongPreferenceTypesUseChatDefaults and tokensAreExactAndInvalidValuesFallBackToNormal. AX.3 chatTextScaleConnectsSettingsToConversation on both hosts and onlyMessageContentReadsTheSize. C5.1 FlashChatTextScaleTest covers the clamp, line height and inline placement. DesktopChatTextScaleTest renders all five sizes. Existing FlashAlbumFixesTest, FlashAlbumMathTest, FlashAlbumRowContentTypeTest, FlashInlineMetaMathTest, FlashChatPagingAndAnchorTest (including both DT-05 cases) and FlashViewportAnchorTest passed on both targets, plus FlashAlbumWiringSourceTest on JVM. No expectation changes.
+   AX.4 maps to CUST-05. AX.5 requires no new ADR here. AX.6 see results above.
+2. CUST-05 covers links and search, grouping, wash, captions, emoji, process death, keyboard, TalkBack and both low tiers. Real desktop Compose renders exercise 320 dp, RTL, dark mode and OS 100% and 200%. At 200%, 130% and 150% have the same measured height. CUST-PERF-01 and CUST-05-SIGNOFF pending.
+3. Reviewed staged diff against 49f1431b and ran git diff --check. Independent reviewer review_c5 caught the quote accent on the wrong edge in RTL and a missing 16 dp list inset on either side of the render fixture. Mirrored the bar, matched the card width to 264 dp and repeated chat tests. Visual inspection then caught reversed punctuation (ERROR-1144). Repeated chat and desktop checks after the paragraph fix. One desktop retry terminated with exit 143 (ERROR-1145). The identical locked rerun passed and produced fresh XML. Desktop renders are under desktop/build/reports/chat-text-size.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review.
+
+## 2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending)
+
+Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.
+
+Local commit 49f1431b on feature/chat-customization-c3-c12 after 0e064bd5.
+Ran one module at a time from the worktree root after free -h and a 4 GiB available check.
+Ran `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+Task arguments (one invocation per line)
+
+    :ui:theme:jvmTest
+    :core:persistence:testAndroidHostTest
+    :ui:chat:jvmTest
+    :ui:chat:testAndroidHostTest
+    :desktop:jvmTest :desktop:compileKotlinJvm
+    :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/70/0/0 · :ui:chat:jvmTest 140/1156/0/0 · :ui:chat:testAndroidHostTest 112/1075/0/0 · :desktop:jvmTest 62/395/0/5 · :app:testDebugUnitTest 36/246/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+
+### Triple check
+1. AX.1 reaction-system.md C4 DESIGNED using T9/T10. AX.2 quickReactionsRoundTrip, wrongPreferenceTypesUseChatDefaults, quickReactionsRoundTripAndMalformedPreferences and FlashQuickReactionsCodecTest cover storage, size limits, missing, malformed, duplicate and single-cluster input. AX.3 quickReactionsConnectsSettingsToConversation, doubleTapReactConnectsSettingsToConversation on each host and orderedReactionsAndSwitchReachBothBubblePaths. C4.1 disabledNeverArmsEvenOnDeliveredMessages, FlashQuickReactionWiringTest and singleClustersRoundTripAndEveryPickerChoiceIsUsable.
+   AX.4 maps to CUST-04. AX.5 requires no new ADR here. AX.6 see results above.
+2. FlashQuickReactionsCodecTest covers skin tones, ZWJ and reordering. CUST-04 covers unsupported glyphs, changing the switch with a chat open, cancelled drag, process restore, RTL, 320 dp, long messages, 200% text and TalkBack. quickReactionsSearchAndReset covers discovery and defaults.
+3. Reviewed staged diff against 0e064bd5 and ran git diff --check. Independent reviewer review_c4 identified overlap with Close on short screens and wrong-typed preferences. Reserved space above the scrollable overlay and made the three Android chat reads type-safe. Added wrongPreferenceTypesUseChatDefaults and reran persistence after review.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Next implement C5, then stop for CUST-05-SIGNOFF.
+
+## 2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending)
+
+Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
+
+Local commit 0e064bd5 on feature/chat-customization-c3-c12 after d1350707.
+Ran each task below separately from the worktree root after free -h and a 4 GiB available check.
+Command per task was `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <task>`.
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/68/0/0 · :ui:chat:jvmTest 139/1150/0/0 · :ui:chat:testAndroidHostTest 111/1070/0/0 · :desktop:jvmTest 62/392/0/5 · :app:testDebugUnitTest 36/244/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed
+
+### Triple check
+1. AX.1 composer.md C3 DESIGNED using T15/T17. AX.2 sendByEnterRoundTrip, enterModesRoundTripAndRecoverFromUnknownValues and enterTokensSearchAndReset pin the three tokens, upgrade default and corrupt input. AX.3 sendByEnterConnectsSettingsToConversation on both hosts and enterModeReachesHardwareAndImeHandlers. C3.1 allEnterShortcutsRespectComposition covers all 48 cases alongside unchanged FlashComposerLogicTest.
+   AX.4 maps to CUST-03. AX.5 requires no new ADR here. AX.6 see results above.
+2. CUST-03 covers composing, blank text, files, picker and paste, plus held keys, rapid edits, process death, RTL, 320 dp, 200% text, TalkBack, dark theme and low tiers. Reset and hidden rows are checked by enterTokensSearchAndReset.
+3. Reviewed staged diff against d1350707 and ran git diff --check. Independent reviewer review_c3 flagged stale same-frame edits and auto-repeat after a composition commit in FlashComposer.kt. Compare editor.text before replacement and consume repeats until release or focus loss. Scoped Android assertions separately to the model and conversation, documented parameters.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Next implement C4 using reaction-system.md (UI-009).
+
 ## 2026-12-12 (later) — Fixed all remaining P2 multi-tenant audit findings (`#9`–`#22`, `J5`–`J7`, `J9`)
 
 ### Worked on

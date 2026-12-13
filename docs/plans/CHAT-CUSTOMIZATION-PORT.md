@@ -1,6 +1,6 @@
 # Chat Customization Port Plan (Telegram-inspired settings, Flash identity)
 
-Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3-C12 PLANNED (C12 unblocked by Q6). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
+Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3–C5 host-verified through 2026-12-13, C6-C12 PLANNED (C12 unblocked by Q6). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
 Source research: `docs/ui/telegram-customization-research.md` (ranked list §5, comparison table §4, skip list §6).
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
@@ -508,3 +508,38 @@ decisions; do not re-ask them. The original question is kept so the reason stays
   `CustomizationHostWiringTest` (app), `FlashSettingsDataStoreTest` (token pins). Changed expectation:
   `DesktopCompositionOwnershipTest` now pins `desktopReduceMotion(desktopSettings, osReduceMotion)` twice instead of
   the two inline `|| osReduceMotion` expressions (same intent: both windows observe the OS setting).
+
+### 2026-12-13 — C3 explain-back
+
+Keep today's platform shortcuts by default. Both hosts expose a searchable Chats choice and persist
+`send_by_enter`. Explicit Enter mode uses plain Enter, Ctrl mode uses Ctrl+Enter. Shift inserts a
+line and active IME composition takes priority. Reuse the button's enabled and staged-file rules.
+Test all 48 combinations, storage, reset and wiring. Defer physical IME verification to CUST-03.
+
+Host checks passed. See logs/progress.md for the C3 trace, independent review and JUnit counts. CUST-03 deferred. Next implement C4 using reaction-system.md (UI-009).
+
+### 2026-12-13 — C4 explain-back
+
+After C3 (0e064bd5), reuse B3 to validate six distinct emoji and B5 to gate double-tap 👍.
+Persist quick_reactions and double_tap_react locally. Offer picker, drag, accessible moves and
+Reset on both hosts. Verify malformed input, ordering, defaults and both bubble paths, then CUST-04.
+
+Host checks passed. See logs/progress.md for the C4 trace, independent review and JUnit counts. CUST-04 deferred. Next implement C5, then stop for CUST-05-SIGNOFF.
+
+### 2026-12-13 — C5 explain-back
+
+After C4 (49f1431b), store one of 85/100/115/130/150 under chat_text_scale. Unknown tokens
+restore 100%. Use the same scoped typography in two real preview bubbles, the message list and
+the focus mirror. Scale message body, links, captions, quoted replies and jumbo emoji only.
+Combine with the OS setting up to 2.5. Rerun B2, album, anchor and paging tests. Stop after C5
+for the owner's CUST-05-SIGNOFF per §5.5.
+
+Host checks passed. See logs/progress.md for the C5 trace, independent review and JUnit counts. CUST-05 deferred. Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review.
+
+### 2026-12-13 — C5 visual feedback after 0cbc7576
+
+The owner flagged excess height from a separate timestamp row. Keep the body scale and B2
+single-pass measurement. Let a text bubble use a small part of its gutter for the time, measure
+the last paragraph in its own direction and make the clock open actions instead of reserving a
+second options control. Preserve a footer if space runs out. Recheck CUST-05-TIME and retain the
+owner review hold before C6.

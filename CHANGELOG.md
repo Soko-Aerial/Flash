@@ -7,6 +7,14 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Chat timestamps and delivery ticks stay beside short messages in narrow chats. In standard text bubbles and captions, tap the time for message options or the delivery badge for Message Info when available.
+
+- Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.
+
+- Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.
+
+- Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
+
 - **Conversation overflow menu parity (`M1`, `UI-079`, `ADR-389` — built, parity unproven):** Replaced Material 3 `DropdownMenu` in `FlashConversationMenu` with Flash-owned `FlashPopupMenu` (`FlashPopupMenuMath` + `FlashPopupMenuTokens`), featuring single-clock decelerated vertical clip-reveal, per-item top-down/bottom-up cascade stagger, zero per-frame recompositions, immediate click dispatch, RTL & bottom-flip placement, Desktop hover/keyboard navigation + Esc focus restore, and a `:benchmark` 20-cycle overflow journey; Phase 10 (`M2`) remains held until physical device captures (`PARITY-OVF-*`) pass `PARITY-OVF-SIGNOFF`.
 - **Chat bubbles upgrade (`B1–B7`, `ADR-388`):** Grouped consecutive same-sender bubble corners (`6.dp` inner abutting corners, single tail per run, cached outlines), single-pass inline timestamp and delivery status when trailing line space fits, unframed jumbo emoji (`1–3` pure emoji with translucent timestamp pill), shared-seed group sender header and quoted-reply colors (with per-chat accent precedence per `ADR-375`), double-tap quick reaction (`👍`) preserving multi-reactions and zero-delay selection mode, confirmed link detection (`FlashLinkify`, IDN Punycode warning modal, contextual `Copy link`, and inert links in selection mode/quoted replies), and contrast-verified in-bubble reaction chips when they fit cleanly.
 - Renaming a device now updates your hub and your colleagues' view.

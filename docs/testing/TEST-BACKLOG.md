@@ -10610,3 +10610,45 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | CFSFU-08 | C3 | Brief network hiccup (`IceConnectionState.Disconnected` >= 5 s) on one SFU participant | Client runs ICE restart (`cf.sfu op=ice_restart`) on same generation and media resumes without recreating the session; transient < 5 s drop does not trigger restart. Status: TODO (host-verified by `SfuGroupMediaTransportTest`; live LTE toggle owed) |
 | CFSFU-09 | C3 | Hard transport loss (`PeerConnectionState.Failed`) and repeated failure cap (3 failures in 60 s) | First failure closes old PC, creates `generation + 1` SFU session, re-publishes/re-subscribes, announces `sg=2`, and ignores stale gen-1 events; 3 failures inside 60 s end the call cleanly with `"Internet call lost"`. Status: TODO (host-verified by `SfuGroupMediaTransportTest` & `FlashCallMediaTextTest`; live run owed) |
 | CFSFU-10 | C3 | Security abuse checks against live hub SFU routes | Non-member gets `403`; subscribing to a forged/non-member `publisherDeviceId` gets `403` (`cf.sfu ... reason=forged_or_non_member`); SDP > 64 KiB and > 4 published tracks are rejected (`400`/`413`); secrets never appear in logs. Status: TODO (host-verified by `CallSfuServiceTest` & `CallSfuRoutesTest`; live test-server smoke owed) |
+
+### CUST-03 — Enter key (CHAT-CUSTOMIZATION-PORT §4 C3, §10)
+
+- Setup: Android with hardware and soft keyboards (CJK and predictive IMEs), desktop. Include RTL, dark theme, keyboard-only and TalkBack, 320 dp, 200% text and LOW/ULTRA_LOW.
+- Steps: search Chats for Enter key. Select each mode and relaunch after a process kill. Try Enter and numpad Enter with Shift and Ctrl, hold while composing, quickly type then delete, paste multiline text, open emoji picker and press Enter. Try spaces, one staged file without text and an already sending file. Reset.
+- Pass: shortcuts match chosen mode and reset to platform. Shift adds a line. A composition commits once without sending. Rapid edits persist. Paste and picker selection never submit. Blank text sends only a ready file, once. Android requests Send only for Enter sends. Record actual key displayed by each multiline IME. Labels and selected state remain readable and announced.
+- Status: TODO
+
+### CUST-04 — Quick reactions (CHAT-CUSTOMIZATION-PORT §4 C4, §10)
+
+- Setup: desktop and Android, active chat and Settings. Include 320 dp, RTL, 200% font, keyboard-only, TalkBack, dark mode, LOW and ULTRA_LOW.
+- Steps: choose six emoji including a duplicate, reorder by long-press drag and arrows, cancel a drag, kill and relaunch. Check an unsupported glyph. In landscape with a long outgoing message, Close must stay clear of every action. Open a chat, change the double-tap switch both ways and reopen the context menu. Try single tap, double tap and manual reactions, then Reset.
+- Pass: all six choices remain reachable and ordered, duplicates swap, cancelled drags discard, unsupported glyph stays stored. Off removes single-tap delay and quick action. On toggles 👍 once. Manual reactions always work where permitted. Reset restores the original six and page reset enables double-tap.
+- Status: TODO
+
+### CUST-05 — Message text size (CHAT-CUSTOMIZATION-PORT §4 C5, Q3)
+
+- Setup: Android and desktop. Use 320 dp, both directions, light/dark, LOW/ULTRA_LOW, keyboard and TalkBack. Prepare mixed Arabic and English text with punctuation, a long highlighted link, reply, captioned album, emoji-only message and a grouped outgoing sequence with wash.
+- Steps: compare all five choices at OS font 100% and 200%. Check the preview against a conversation, search, long-press focus, page back, add a reaction, switch chats and relaunch after a process kill. Reset.
+- Pass: only message content and quoted replies change size. Inline time wraps cleanly. No clipped glyphs or overlap, broken grouped corners or lost wash. Search, link hit boxes, paging and DT-05 anchors work. Settings labels remain readable, size and selection announced. At OS 200%, 130% and 150% reach the same ceiling. Reset returns to 100%.
+- Status: TODO
+
+### CUST-05-SIGNOFF — Owner look review (CHAT-CUSTOMIZATION-PORT §5.5, §10)
+
+- Setup: owner, Telegram references T14/T15, CUST-05 on both hosts and desktop/build/reports/chat-text-size/preview-{100,200}.png from DesktopChatTextScaleTest.
+- Steps: compare readability, reflow, size control and preview with the references, allowing the deviations in message-bubble.md.
+- Pass: owner explicitly accepts the C5 appearance on both hosts. Record date, build and devices before continuing to C6.
+- Status: TODO
+
+### CUST-PERF-01 — Seeded conversation scroll (CHAT-CUSTOMIZATION-PORT §5.4)
+
+- Setup: slowest Android phone, benchmark seeded conversation journey, baseline and C5 at 150%. Repeat after C6/C9 photo wallpaper and C7 Comfortable become available.
+- Steps: run identical scrolling journeys at each setting and capture frame timings and allocations.
+- Pass: meets CHAT-BUBBLES-TELEGRAM-UPGRADE §5.4 scroll budget, with no new per-frame allocations. Log measurements in logs/experiments.md.
+- Status: TODO
+
+### CUST-05-TIME — Compact message timestamps (C5 review, ERROR-1146)
+
+- Setup: Android and desktop, narrow and wide chats. Include LTR and RTL interfaces, mixed paragraphs, 85–150% message size and 100–200% system size.
+- Steps: compare "ok" and "See you at noon." in outgoing bubbles. Reply to "Meet me by the library?" and check both times. Test a trailing newline, a long last line, a group count, reactions, an invite, a caption and ULTRA_LOW. Tap time and delivery ticks separately, long-press, right-click and try TalkBack.
+- Pass: at default size no extra time row on the sample reply. Body text keeps its size, the clock and ticks never overlap the text, and a crowded line or explicit break can still use a footer. In standard text bubbles and captions, time opens Message options and the badge opens Message Info when offered. Invites retain the menu button. ULTRA_LOW keeps its plain clock. Verify long press and secondary click. Resize the desktop pane through 700–745 dp and check for abrupt changes in line length.
+- Status: TODO

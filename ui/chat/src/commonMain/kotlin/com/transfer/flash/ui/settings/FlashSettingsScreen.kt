@@ -2,6 +2,8 @@
 
 package com.transfer.flash.ui.settings
 
+import com.transfer.flash.ui.chat.FlashChatTextScale
+import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -228,6 +230,14 @@ data class FlashSettingsModel(
     val uiScale: Float = FlashInterfaceScale.DEFAULT,
     /** C2: "Animations", persisted as `reduce_motion_override` on both hosts. */
     val motionPreference: FlashMotionPreference = FlashMotionPreference.System,
+    /** Local chat_text_scale preference. */
+    val chatTextScale: FlashChatTextScale = FlashChatTextScale.Normal,
+    /** Local double_tap_react preference. */
+    val doubleTapReact: Boolean = true,
+    /** Local quick_reactions preference. */
+    val quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
+    /** Local send_by_enter preference. */
+    val sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
     /** What the OS reduce-motion setting asks for now, so the C2 row can say when Full overrides it. */
     val systemReduceMotion: Boolean = false,
     val isEnterpriseEnrolled: Boolean = false,
@@ -435,6 +445,7 @@ object FlashSettingsMath {
                 "Theme presets", "Import theme", "Export theme", ".flashtheme",
             ),
         ),
+        CHATS("Chats", "Message preferences", listOf("Enter key", "Quick reactions", "Double-tap to react 👍", "Message text size")),
         STORAGE(
             "Storage & Downloads",
             "Received files and auto-download rules",
@@ -527,6 +538,10 @@ object FlashSettingsMath {
         "Scale",
         "Zoom",
     )
+    internal val quickRowTerms = listOf("Quick reactions", "emoji", "reorder")
+    internal val doubleTapRowTerms = listOf("Double-tap to react 👍", "double tap", "thumbs up")
+    internal val chatTextRowTerms = listOf("Message text size", "font", "bubbles", "zoom text")
+    internal val enterRowTerms = listOf("Enter key", "keyboard", "Ctrl+Enter", "send", "new line", "platform default")
     internal val animationsRowTerms = listOf(
         FlashCustomizationCopy.ANIMATIONS_TITLE,
         "Motion",
@@ -644,6 +659,10 @@ object FlashSettingsMath {
         appIconLabels: List<String> = emptyList(),
         showInterfaceSize: Boolean = false,
         showAnimations: Boolean = false,
+        showEnter: Boolean = true,
+        showChatText: Boolean = false,
+        showQuick: Boolean = false,
+        showDoubleTap: Boolean = false,
         showBattery: Boolean = true,
         showSaveLocation: Boolean = true,
         showEncryption: Boolean = true,
@@ -678,6 +697,12 @@ object FlashSettingsMath {
                 add(chromeGlassRowTerms)
                 if (showHaptics) add(hapticsRowTerms)
                 add(launchAnimationRowTerms)
+            }
+            Section.CHATS -> buildList {
+                if (showEnter) add(enterRowTerms)
+                if (showChatText) add(chatTextRowTerms)
+                if (showQuick) add(quickRowTerms)
+                if (showDoubleTap) add(doubleTapRowTerms)
             }
             Section.STORAGE -> buildList {
                 if (showSaveLocation) add(saveLocationRowTerms(saveLocationLabel))
@@ -756,6 +781,10 @@ object FlashSettingsMath {
             model.chromeGlass == d.chromeGlass &&
             FlashInterfaceScale.nearestStep(model.uiScale) == d.uiScale &&
             model.motionPreference == d.motionPreference &&
+            model.chatTextScale == d.chatTextScale &&
+            model.doubleTapReact == d.doubleTapReact &&
+            model.quickReactions == d.quickReactions &&
+            model.sendByEnter == d.sendByEnter &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
             model.backgroundTransfers == d.backgroundTransfers &&
@@ -835,6 +864,14 @@ fun FlashSettingsScreen(
     onUiScaleSelected: ((Float) -> Unit)? = null,
     /** C2: Settings → Appearance → "Animations". Null hides the row. */
     onMotionPreferenceSelected: ((FlashMotionPreference) -> Unit)? = null,
+    /** Update message text size on selection. */
+    onChatTextScaleChanged: ((FlashChatTextScale) -> Unit)? = null,
+    /** Toggle double-tap on message bubbles. */
+    onDoubleTapReactChanged: ((Boolean) -> Unit)? = null,
+    /** Persist the six ordered quick reactions. */
+    onQuickReactionsChanged: ((List<String>) -> Unit)? = null,
+    /** A null callback hides the Enter key selector. */
+    onSendByEnterChanged: ((FlashEnterMode) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
     /** Sets the active discovery presence mode (STANDARD, GHOST, ECO, BOOST). */
@@ -1002,6 +1039,10 @@ fun FlashSettingsScreen(
                 if (model.chromeGlass != d.chromeGlass) onChromeGlassChanged?.invoke(d.chromeGlass)
                 if (FlashInterfaceScale.nearestStep(model.uiScale) != d.uiScale) onUiScaleSelected?.invoke(d.uiScale)
                 if (model.motionPreference != d.motionPreference) onMotionPreferenceSelected?.invoke(d.motionPreference)
+                if (model.chatTextScale != d.chatTextScale) onChatTextScaleChanged?.invoke(d.chatTextScale)
+                if (model.doubleTapReact != d.doubleTapReact) onDoubleTapReactChanged?.invoke(d.doubleTapReact)
+                if (model.quickReactions != d.quickReactions) onQuickReactionsChanged?.invoke(d.quickReactions)
+                if (model.sendByEnter != d.sendByEnter) onSendByEnterChanged?.invoke(d.sendByEnter)
                 if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
                     onHapticsChanged(d.hapticsEnabled)
@@ -1149,6 +1190,13 @@ fun FlashSettingsScreen(
         appIconLabels = appIconLabels,
         showInterfaceSize = onUiScaleSelected != null,
         showAnimations = onMotionPreferenceSelected != null,
+    )
+    val showChatsSection = FlashSettingsMath.sectionVisible(
+        query, FlashSettingsMath.Section.CHATS,
+        showEnter = onSendByEnterChanged != null,
+        showChatText = onChatTextScaleChanged != null,
+        showQuick = onQuickReactionsChanged != null,
+        showDoubleTap = onDoubleTapReactChanged != null,
     )
     val showStorageSection = FlashSettingsMath.sectionVisible(
         query,
@@ -1359,6 +1407,58 @@ fun FlashSettingsScreen(
                         checked = model.launchAnimation,
                         onCheckedChange = onLaunchAnimationChanged,
                     )
+                }
+            }
+        }
+
+        if (showChatsSection) item(key = "section-chats", contentType = "section_chats") {
+            val section = FlashSettingsMath.Section.CHATS
+            ExpandableSettingsSection(
+                title = section.title,
+                subtitle = section.subtitle,
+                iconSpec = FlashIcons.Chat,
+                initiallyExpanded = true,
+                forceExpanded = searching,
+            ) {
+                if (onSendByEnterChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.enterRowTerms.toTypedArray())
+                ) SettingsCard {
+                    SettingsModeOptions(
+                        title = "Enter key",
+                        options = FlashEnterMode.entries,
+                        selected = model.sendByEnter,
+                        labelFor = { it.label },
+                        subtitle = "Shift+Enter always adds a line. When Enter adds a line, Ctrl+Enter sends.",
+                        onSelected = onSendByEnterChanged,
+                    )
+                }
+                if (onQuickReactionsChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.quickRowTerms.toTypedArray())
+                ) SettingsCard {
+                    FlashQuickReactionEditor(model.quickReactions, onQuickReactionsChanged)
+                }
+                if (onDoubleTapReactChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.doubleTapRowTerms.toTypedArray())
+                ) SwitchRow(
+                    title = "Double-tap to react 👍",
+                    subtitle = "Double-tap a message to add or remove a thumbs up",
+                    checked = model.doubleTapReact,
+                    onCheckedChange = onDoubleTapReactChanged,
+                )
+                if (onChatTextScaleChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.chatTextRowTerms.toTypedArray())
+                ) SettingsCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space12)) {
+                        SettingsModeOptions(
+                            title = "Message text size",
+                            options = FlashChatTextScale.entries,
+                            selected = model.chatTextScale,
+                            labelFor = { it.token + "%" },
+                            subtitle = "Applies to messages, captions and replies.",
+                            onSelected = onChatTextScaleChanged,
+                        )
+                        FlashMessageTextPreview(model.chatTextScale)
+                    }
                 }
             }
         }
@@ -1730,7 +1830,7 @@ fun FlashSettingsScreen(
             }
         }
 
-        val anySection = showAppearanceSection || showStorageSection || showNetworkSection ||
+        val anySection = showAppearanceSection || showChatsSection || showStorageSection || showNetworkSection ||
             showCallingSection || showSecuritySection || showAdvancedSection || showEnterpriseSection
         if (searching && !anySection && !showAbout && !showIdentity) {
             item(key = "no-results", contentType = "no_results") {
@@ -2582,7 +2682,6 @@ private fun <T> SettingsModeOptions(
                                 checked -> colors.onAccentFill
                                 else -> colors.textPrimary
                             },
-                            maxLines = 1,
                         )
                     }
                 }

@@ -37,4 +37,56 @@ class CustomizationHostWiringTest {
         assertTrue(source.contains("val chromeGlass by store.chromeGlass.collectAsStateWithLifecycle(initialValue = true)"))
         assertTrue(source.contains("            chromeGlass = chromeGlass,\n"))
     }
+
+    @Test
+    fun sendByEnterConnectsSettingsToConversation() {
+        val host = mainActivity()
+        assertTrue(host.contains("store.sendByEnter.collectAsStateWithLifecycle"))
+        assertTrue(host.contains("store.setSendByEnter(updated.sendByEnter.token)"))
+        assertTrue(host.contains("settings.copy(sendByEnter = it)"))
+        assertTrue(host.contains("onSendByEnterChanged ="))
+        assertTrue(host.substringAfter("FlashConversationScreen(").substringBefore("chatWallpaperCustom =")
+            .contains("sendByEnter = sendByEnter,"))
+        assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
+            .contains("sendByEnter = sendByEnter,"))
+    }
+
+    @Test
+    fun quickReactionsConnectsSettingsToConversation() {
+        val host = mainActivity()
+        assertTrue(host.contains("store.quickReactions.collectAsStateWithLifecycle"))
+        assertTrue(host.contains("store.setQuickReactions(FlashQuickReactionsCodec.encode(updated.quickReactions))"))
+        assertTrue(host.contains("settings.copy(quickReactions = it)"))
+        assertTrue(host.contains("onQuickReactionsChanged ="))
+        assertTrue(host.substringAfter("FlashConversationScreen(").substringBefore("chatWallpaperCustom =")
+            .contains("quickReactions = quickReactions,"))
+        assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
+            .contains("quickReactions = quickReactions,"))
+    }
+
+    @Test
+    fun doubleTapReactConnectsSettingsToConversation() {
+        val host = mainActivity()
+        assertTrue(host.contains("store.doubleTapReact.collectAsStateWithLifecycle"))
+        assertTrue(host.contains("store.setDoubleTapReact(updated.doubleTapReact)"))
+        assertTrue(host.contains("settings.copy(doubleTapReact = it)"))
+        assertTrue(host.contains("onDoubleTapReactChanged ="))
+        assertTrue(host.substringAfter("FlashConversationScreen(").substringBefore("chatWallpaperCustom =")
+            .contains("doubleTapReact = doubleTapReact,"))
+        assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
+            .contains("doubleTapReact = doubleTapReact,"))
+    }
+
+    @Test
+    fun chatTextScaleConnectsSettingsToConversation() {
+        val host = mainActivity()
+        assertTrue(host.contains("store.chatTextScale.collectAsStateWithLifecycle"))
+        assertTrue(host.contains("store.setChatTextScale(updated.chatTextScale.token)"))
+        assertTrue(host.contains("settings.copy(chatTextScale = it)"))
+        assertTrue(host.contains("onChatTextScaleChanged ="))
+        assertTrue(host.substringAfter("FlashConversationScreen(").substringBefore("chatWallpaperCustom =")
+            .contains("chatTextScale = chatTextScale,"))
+        assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
+            .contains("chatTextScale = chatTextScale,"))
+    }
 }

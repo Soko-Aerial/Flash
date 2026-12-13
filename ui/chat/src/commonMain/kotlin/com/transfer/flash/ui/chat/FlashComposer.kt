@@ -1,5 +1,12 @@
 package com.transfer.flash.ui.chat
 
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import com.transfer.flash.ui.settings.FlashEnterMode
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -91,10 +98,16 @@ object FlashComposerMath {
         isDesktop: Boolean,
         isShiftPressed: Boolean,
         isCtrlPressed: Boolean,
-    ): Boolean = if (isDesktop) {
-        !isShiftPressed && !isCtrlPressed
-    } else {
-        isCtrlPressed && !isShiftPressed
+        mode: FlashEnterMode = FlashEnterMode.Platform,
+        composing: Boolean = false,
+    ): Boolean {
+        if (composing || isShiftPressed) return false
+        val plainEnterSends = when (mode) {
+            FlashEnterMode.Platform -> isDesktop
+            FlashEnterMode.Enter -> true
+            FlashEnterMode.CtrlEnter -> false
+        }
+        return plainEnterSends != isCtrlPressed
     }
 }
 
@@ -140,6 +153,8 @@ fun FlashComposer(
     onVoiceRecordPauseChanged: (Boolean) -> Boolean = { true },
     /** T8: the input pill's window bounds, so a single text send can morph into its bubble. */
     onInputBounds: ((Rect) -> Unit)? = null,
+    /** Local hardware shortcut and Android IME action preference. */
+    sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
@@ -150,6 +165,20 @@ fun FlashComposer(
     // make the composer sendable again — a second tap would hand it to onSendFile a second time.
     val canSend = (draft.isNotBlank() || stagedAttachments.any { !it.isSending }) && enabled
     var isComposerFocused by remember { mutableStateOf(false) }
+
+    // Keep IME-only changes local. A restored, cleared or replaced draft starts a fresh selection.
+    var editor by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    val field = if (draft == editor.text) editor else TextFieldValue(draft, TextRange(draft.length))
+    if (field !== editor) SideEffect { editor = field }
+    var consumedEnter by remember { mutableStateOf<Key?>(null) }
+    val imeSend = !isDesktopChatPlatform && sendByEnter == FlashEnterMode.Enter
+    fun submitOrCommit() {
+        if (editor.composition != null) {
+            editor = editor.copy(composition = null)
+        } else if (canSend) {
+            onSend()
+        }
+    }
 
     // --- UI-020 voice recording state (local to the composer) ---
     var recordingPhase by remember { mutableStateOf(FlashRecordingPhase.Idle) }
@@ -371,41 +400,48 @@ fun FlashComposer(
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 BasicTextField(
-                                    value = draft,
-                                    onValueChange = { newDraft ->
-                                        // A paste over the limit is shortened, not dropped (dropping it showed nothing at all).
-                                        onDraftChanged(
-                                            FlashPinnedMessageMath.capLength(
-                                                newDraft,
-                                                com.transfer.flash.core.messaging.protocol.GroupPolicy.MAX_MESSAGE_TEXT_LENGTH,
-                                            ),
+                                    value = field,
+                                    onValueChange = { next ->
+                                        val capped = FlashPinnedMessageMath.capLength(
+                                            next.text,
+                                            com.transfer.flash.core.messaging.protocol.GroupPolicy.MAX_MESSAGE_TEXT_LENGTH,
                                         )
+                                        val textChanged = editor.text != capped
+                                        editor = if (capped == next.text) next else next.copy(text = capped)
+                                        if (textChanged) onDraftChanged(capped)
                                     },
+                                    keyboardOptions = if (imeSend) {
+                                        KeyboardOptions(imeAction = ImeAction.Send)
+                                    } else KeyboardOptions.Default,
+                                    keyboardActions = KeyboardActions(onSend = { if (imeSend) submitOrCommit() }),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 20.dp, max = 120.dp)
-                                        .onFocusChanged { isComposerFocused = it.isFocused }
+                                        .onFocusChanged {
+                                            isComposerFocused = it.isFocused
+                                            if (!it.isFocused) consumedEnter = null
+                                        }
                                         .onPreviewKeyEvent { event ->
-                                            if (event.type == KeyEventType.KeyDown &&
-                                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
-                                            ) {
-                                                if (FlashComposerMath.shouldSendOnEnterKey(
-                                                        isDesktop = isDesktopChatPlatform,
-                                                        isShiftPressed = event.isShiftPressed,
-                                                        isCtrlPressed = event.isCtrlPressed,
-                                                    )
-                                                ) {
-                                                    if (canSend) {
-                                                        onSend()
-                                                    }
-                                                    true
-                                                } else {
-                                                    // Let Shift+Enter (desktop) or soft-keyboard Enter (Android) insert newline
-                                                    false
-                                                }
-                                            } else {
-                                                false
+                                            val key = event.key
+                                            if (key != Key.Enter && key != Key.NumPadEnter) return@onPreviewKeyEvent false
+                                            // A held composition commit must never become a send on auto-repeat.
+                                            if (key == consumedEnter) {
+                                                if (event.type == KeyEventType.KeyUp) consumedEnter = null
+                                                return@onPreviewKeyEvent true
                                             }
+                                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                            val composing = editor.composition != null
+                                            val send = FlashComposerMath.shouldSendOnEnterKey(
+                                                isDesktop = isDesktopChatPlatform,
+                                                isShiftPressed = event.isShiftPressed,
+                                                isCtrlPressed = event.isCtrlPressed,
+                                                mode = sendByEnter,
+                                                composing = composing,
+                                            )
+                                            if (!composing && !send) return@onPreviewKeyEvent false
+                                            consumedEnter = key
+                                            submitOrCommit()
+                                            true
                                         },
                                     enabled = enabled,
                                     textStyle = typography.bodyDefault.copy(

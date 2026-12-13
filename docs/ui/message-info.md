@@ -208,3 +208,9 @@ Nothing is added to the message list's per-item cost except one `clickable` on t
 The third section. Other messengers tell you who has read; a peer-to-peer mesh has to tell you who it could not reach
 *yet*, because in Flash "not delivered" is a normal, recoverable state that resolves when the other device comes back on
 the network — so the sheet says so, in the same tick glyphs and teal accent the bubble already uses.
+
+### 2026-12-13 · C5 time placement
+
+For standard text bubbles, tapping the clock opens message options. The adjacent delivery
+badge remains an independent Message Info action. Long press and desktop secondary click
+still open message options. See CUST-05-TIME.

@@ -89,4 +89,12 @@ class FlashQuickReactionTest {
             reverted.single().reactions,
         )
     }
+
+    @Test
+    fun disabledNeverArmsEvenOnDeliveredMessages() {
+        for (status in FlashMessageStatus.entries + null) {
+            assertFalse(FlashQuickReaction.canQuickReact(false, true, status, doubleTapEnabled = false))
+        }
+        assertTrue(FlashQuickReaction.canQuickReact(false, true, FlashMessageStatus.Delivered, doubleTapEnabled = true))
+    }
 }

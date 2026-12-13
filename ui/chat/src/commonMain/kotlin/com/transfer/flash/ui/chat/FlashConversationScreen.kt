@@ -1,5 +1,6 @@
 package com.transfer.flash.ui.chat
 
+import com.transfer.flash.ui.settings.FlashEnterMode
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -377,6 +378,14 @@ fun FlashConversationScreen(
      * value and passes it here. Default keeps every preview and older caller on the shipped surface.
      */
     chatWallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
+    /** Local chat_text_scale preference. */
+    chatTextScale: FlashChatTextScale = FlashChatTextScale.Normal,
+    /** Local double_tap_react preference. */
+    doubleTapReact: Boolean = true,
+    /** Local quick_reactions preference. */
+    quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
+    /** Local send_by_enter preference. */
+    sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
     /** ADR-355: the "Yours" ground, only read when [chatWallpaper] is Custom. */
     chatWallpaperCustom: String = FlashChatWallpaper.DefaultCustomColour,
     /** Null keeps the row visible but inert for previews. */
@@ -1164,6 +1173,7 @@ fun FlashConversationScreen(
                 if (state.selfMembership != FlashSelfMembership.Active) {
                     FlashGroupSelfNotice(membership = state.selfMembership)
                 } else FlashComposer(
+                sendByEnter = sendByEnter,
                 draft = draftState.text,
                 onDraftChanged = {
                     val capped = FlashPinnedMessageMath.capLength(it, com.transfer.flash.core.messaging.protocol.GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)
@@ -1351,6 +1361,7 @@ fun FlashConversationScreen(
                 .onGloballyPositioned { contentOrigin = it.boundsInWindow().topLeft },
         ) {
             FlashMessageList(
+                chatTextScale = chatTextScale,
                 messages = displayedMessages,
                 onOpenMessageActions = { msg -> focusedMessage = msg },
                 selectedMessageIds = selectedMessageIds,
@@ -1533,6 +1544,7 @@ fun FlashConversationScreen(
                 listState = listState,
                 showSenderHeaders = state.header.isGroup,
                 reactionsAllowed = state.selfMembership == FlashSelfMembership.Active,
+                doubleTapReact = doubleTapReact,
                 senderAccent = accentTokens?.senderName,
                 quoteBarAccent = accentTokens?.bar,
                 quoteSenderAccent = accentTokens?.senderName,
@@ -1655,6 +1667,8 @@ fun FlashConversationScreen(
                 .orEmpty()
         }
         FlashMessageFocusOverlay(
+            chatTextScale = chatTextScale,
+            quickReactions = quickReactions,
             message = localMessages.firstOrNull { it.id == msg.id } ?: msg,
             onDismiss = { focusedMessage = null },
             onReactionSelect = { reaction ->

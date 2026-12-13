@@ -1,5 +1,9 @@
 package com.transfer.flash.desktop
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.style.TextDirection
+import com.transfer.flash.ui.theme.FlashText
+import com.transfer.flash.ui.theme.FlashSpacing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +91,8 @@ class DesktopBubbleShapeTest {
         ultraLowUi: Boolean = false,
         layoutDirection: LayoutDirection = LayoutDirection.Ltr,
         searchQuery: String? = null,
+        paneWidth: Int = 340,
+        bodyOnly: Boolean = false,
     ): Int {
         var measuredHeight = -1
         lateinit var scene: ImageComposeScene
@@ -99,10 +105,18 @@ class DesktopBubbleShapeTest {
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(340.dp)
+                                .width(paneWidth.dp)
                                 .onGloballyPositioned { measuredHeight = it.size.height },
                         ) {
-                            FlashMessageBubble(
+                            if (bodyOnly) {
+                                // Compare with the same script and font. Arabic fallback glyphs can
+                                // have a taller line box even when no clock is present.
+                                FlashText(
+                                    text = message.text,
+                                    style = FlashTheme.typography.bodyDefault.copy(textDirection = TextDirection.Content),
+                                    modifier = Modifier.padding(top = FlashSpacing.space8, bottom = FlashSpacing.space4),
+                                )
+                            } else FlashMessageBubble(
                                 message = message,
                                 onOpenActions = {},
                                 searchQuery = searchQuery,
@@ -219,5 +233,22 @@ class DesktopBubbleShapeTest {
 
         assertTrue(inBubbleHeight in 1 until dockedFourHeight, "1 in-bubble reaction ($inBubbleHeight) should be shorter than docked 4-reaction ($dockedFourHeight)")
         assertTrue(inBubbleHeight < ultraLowHeight, "1 inline reaction ($inBubbleHeight) should be shorter than ultraLow docked ($ultraLowHeight)")
+    }
+
+    @Test
+    fun narrowTextAndItsTimeUseOneLineEvenInAMirroredWindow() {
+        val message = FlashMessageUi("m", "Ama", "A", "10:25", "ok", isMine = true)
+        for (direction in LayoutDirection.entries) {
+            fun height(text: String) = measureBubbleHeight(
+                message.copy(text = text), layoutDirection = direction, paneWidth = 248,
+            )
+            val single = height("ok")
+            assertEquals(single, height("See you at noon."), "extra timestamp row in $direction")
+            val arabicLine = measureBubbleHeight(
+                message.copy(text = "مرحبا"), layoutDirection = direction, paneWidth = 248, bodyOnly = true,
+            )
+            assertEquals(arabicLine, height("مرحبا"), "extra timestamp row for Arabic in $direction")
+            assertTrue(height("See you at noon.\n") > single)
+        }
     }
 }
