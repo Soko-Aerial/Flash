@@ -21,6 +21,9 @@ interface CallSignalPolicy {
     /** Records that the signal was handed to [to]'s session: a hangup, reject or busy ends the call, anything else keeps it. */
     fun onForwarded(callId: String, from: String, to: String, action: String?, now: Long)
 
+    /** True when [deviceId] participates in any non-expired active pair of [callId] (used by SFU authorization when no groupId is bound). */
+    fun isParticipant(callId: String, deviceId: String, now: Long): Boolean = false
+
     companion object {
         /** The `action=` word of a call-signal payload, lower-cased, or null when there is none. */
         fun actionOf(payload: String): String? =
@@ -46,6 +49,18 @@ internal class ActiveCallTracker : CallSignalPolicy {
 
     override fun mayForward(callId: String, from: String, to: String, action: String?, now: Long): Boolean =
         action != "invite" && isActiveCall(callId, from, to, now)
+
+    override fun isParticipant(callId: String, deviceId: String, now: Long): Boolean {
+        for ((key, lastAt) in activeCalls.entries) {
+            if (key.callId != callId) continue
+            if (now - lastAt > ACTIVE_CALL_TTL_MS) {
+                activeCalls.remove(key, lastAt)
+                continue
+            }
+            if (key.peerA == deviceId || key.peerB == deviceId) return true
+        }
+        return false
+    }
 
     override fun onForwarded(callId: String, from: String, to: String, action: String?, now: Long) {
         val key = activeCallKey(callId, from, to)

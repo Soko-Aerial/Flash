@@ -115,6 +115,31 @@ public object HubContract {
     /** `GET`, Bearer (HR9): [com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto] short-lived ICE/TURN credentials and media policy. */
     public const val PATH_CALL_ICE: String = "$PATH_API/calls/ice-config"
 
+    /** Stream C (C3, ADR-398): Cloudflare Realtime SFU control-plane routes under `/api/v1/calls/{callId}/sfu/...`. */
+    public const val PATH_CALLS: String = "$PATH_API/calls"
+    public const val PATH_CALL_SFU_SESSION: String = "$PATH_CALLS/{callId}/sfu/session"
+    public const val PATH_CALL_SFU_PUBLISH: String = "$PATH_CALLS/{callId}/sfu/publish"
+    public const val PATH_CALL_SFU_SUBSCRIBE: String = "$PATH_CALLS/{callId}/sfu/subscribe"
+    public const val PATH_CALL_SFU_RENEGOTIATE: String = "$PATH_CALLS/{callId}/sfu/renegotiate"
+    public const val PATH_CALL_SFU_UNSUBSCRIBE: String = "$PATH_CALLS/{callId}/sfu/unsubscribe"
+    public const val PATH_CALL_SFU_LEAVE: String = "$PATH_CALLS/{callId}/sfu/leave"
+
+    public fun pathCallSfuSession(callId: String): String = "$PATH_CALLS/$callId/sfu/session"
+    public fun pathCallSfuPublish(callId: String): String = "$PATH_CALLS/$callId/sfu/publish"
+    public fun pathCallSfuSubscribe(callId: String): String = "$PATH_CALLS/$callId/sfu/subscribe"
+    public fun pathCallSfuRenegotiate(callId: String): String = "$PATH_CALLS/$callId/sfu/renegotiate"
+    public fun pathCallSfuUnsubscribe(callId: String): String = "$PATH_CALLS/$callId/sfu/unsubscribe"
+    public fun pathCallSfuLeave(callId: String): String = "$PATH_CALLS/$callId/sfu/leave"
+
+    /** Feature token advertised by hubs and clients that support E2EE group calls over Cloudflare Realtime SFU (C3, ADR-398). */
+    public const val FEATURE_CALL_SFU: String = "sfu1"
+
+    /** Maximum SDP string size accepted on SFU publish/renegotiate/unsubscribe requests (64 KiB, plan §6.2). */
+    public const val MAX_SFU_SDP_BYTES: Int = 64 * 1024
+
+    /** Maximum local tracks one member may publish in an SFU call (plan §6.2). */
+    public const val MAX_SFU_PUBLISHED_TRACKS: Int = 4
+
     /** Relay HELLO/WELCOME feature flag advertising short-lived authenticated off-LAN call signaling. */
     public const val FEATURE_HUB_CALLING: String = "hub_calling.v1"
 

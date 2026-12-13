@@ -15,6 +15,7 @@ class MailTemplatesTest {
     private val sample = mapOf(
         "org" to "Acme", "link" to "https://flash.test/l", "inviter" to "Ann", "email" to "bob@example.com",
         "time" to "2026-12-09 10:00", "new_email" to "new@example.com", "new_email_masked" to "n***@example.com",
+        "label" to "Pool A", "percent" to "81", "included" to "1000", "used" to "812.4",
     )
 
     private fun params(id: MailTemplateId) = sample.filterKeys { it in id.params }
@@ -38,6 +39,9 @@ class MailTemplatesTest {
         MailTemplateId.TOTP_REMOVED to ("Authenticator codes turned off for Acme console" to
             "The Flash operator turned off authenticator codes for bob@example.com. You can turn them on again in Settings."),
         MailTemplateId.MASTER_TEST to ("Flash test email" to "This is a test email from your Flash master server, sent 2026-12-09 10:00 (UTC)."),
+        // Stream C §5.3; written without a build, not compiled or run.
+        MailTemplateId.CF_USAGE_WARNING to ("Cloudflare account Pool A is at 81% of its allowance" to
+            "Cloudflare account Pool A has used 81% of its 1000 GB this month (812.4 GB)."),
     )
 
     @Test

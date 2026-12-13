@@ -56,13 +56,13 @@ class CallSignalingAndIceConfigTest {
         }
 
     @Test
-    fun iceServiceMintsValidTimeLimitedTurnCredentialsAndHidesWhenUnconfigured() {
+    fun iceServiceMintsValidTimeLimitedTurnCredentialsAndHidesWhenUnconfigured() = runBlocking {
         val unconfigured = CallIceService(clockMs = { 1_700_000_000_000L })
         assertFalse(unconfigured.isSupported)
         assertFalse(unconfigured.configFor("dev-a").offLanCallingSupported)
         assertTrue(unconfigured.configFor("dev-a").iceServers.isEmpty())
 
-        val relayOnlyMissingTurn = CallIceService(
+        val relayOnlyMissingTurn = CallIceService.coturn(
             stunUrls = listOf("stun:stun.example:3478"),
             turnUrls = emptyList(),
             mediaPolicy = "RELAY_ONLY",
@@ -70,7 +70,7 @@ class CallSignalingAndIceConfigTest {
         assertFalse(relayOnlyMissingTurn.isSupported)
 
         val secret = "super-secret-coturn-key-for-test"
-        val configured = CallIceService(
+        val configured = CallIceService.coturn(
             stunUrls = listOf("stun:stun.flash.local:3478"),
             turnUrls = listOf("turn:turn.flash.local:3478?transport=udp", "turns:turn.flash.local:5349?transport=tcp"),
             turnSharedSecret = secret,
@@ -94,7 +94,7 @@ class CallSignalingAndIceConfigTest {
         val aliceToken = tokens.issue(HubPrincipal("alice", DeviceCert.ROLE_MEMBER, "eng", 10L)).first
         val revokedToken = tokens.issue(HubPrincipal("eve-revoked", DeviceCert.ROLE_MEMBER, "eng", 99L)).first
         val revocations = revocationsFor { serial, id -> serial == 99L || id == "eve-revoked" }
-        val iceService = CallIceService(
+        val iceService = CallIceService.coturn(
             stunUrls = listOf("stun:stun.flash.local:3478"),
             turnUrls = listOf("turn:turn.flash.local:3478"),
             turnSharedSecret = "coturn-test-secret",

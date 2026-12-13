@@ -81,6 +81,8 @@ public sealed interface CallWireFrame {
         public val band: FlashNetworkBand? = null,
         /** The sender understands the G3 video request protocol (`vr=1`); false from a client that predates it. */
         public val videoRequests: Boolean = false,
+        /** Stream C (C3, ADR-398): true when this group call uses the E2EE Cloudflare SFU route (`sfu=1`). */
+        public val sfu: Boolean = false,
     ) : CallWireFrame
 
     /** Group call: peer accepted and joined the call. */
@@ -92,6 +94,10 @@ public sealed interface CallWireFrame {
         public val band: FlashNetworkBand? = null,
         /** The sender understands the G3 video request protocol (`vr=1`); false from a client that predates it. */
         public val videoRequests: Boolean = false,
+        /** Stream C (C3, ADR-398): true when the sender joined on the SFU route (`sfu=1`). */
+        public val sfu: Boolean = false,
+        /** Stream C (C3, ADR-398): sender's current SFU session generation (`sg=<n>`) once published. */
+        public val sfuGeneration: Int? = null,
     ) : CallWireFrame
 
     /** Group call: peer declined the invitation. */
@@ -122,6 +128,10 @@ public sealed interface CallWireFrame {
         public val band: FlashNetworkBand? = null,
         /** The sender understands the G3 video request protocol (`vr=1`); false from a client that predates it. */
         public val videoRequests: Boolean = false,
+        /** Stream C (C3, ADR-398): true when this peer joined on the SFU route (`sfu=1`). */
+        public val sfu: Boolean = false,
+        /** Stream C (C3, ADR-398): sender's current SFU session generation (`sg=<n>`). */
+        public val sfuGeneration: Int? = null,
     ) : CallWireFrame
 
     /** Group call: peer hung up / left the call. */
@@ -148,6 +158,10 @@ public sealed interface CallWireFrame {
          * is off or it is at its send cap; null when not stated (old client, audio call).
          */
         public val videoFree: Int? = null,
+        /** Stream C (C3, ADR-398): true when this active call uses the SFU route (`sfu=1`). */
+        public val sfu: Boolean = false,
+        /** Stream C (C3, ADR-398): sender's current SFU session generation (`sg=<n>`). */
+        public val sfuGeneration: Int? = null,
     ) : CallWireFrame
 
     /**

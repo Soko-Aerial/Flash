@@ -279,6 +279,8 @@ public data class HubInfo(
     public val serverVersion: String? = null,
     /** HR9: True when the hub advertises off-LAN call signaling and ICE/TURN configuration. */
     public val offLanCallingSupported: Boolean = false,
+    /** Stream C (C3, ADR-398): True when the hub advertises `sfu1` (Cloudflare Realtime SFU control plane). */
+    public val sfuSupported: Boolean = false,
     /** When false, clients must not link personal/local groups to this Hub. */
     public val allowPersonalHubLink: Boolean = true,
     /** Group E2EE policy: `E2EE_REQUIRED` (default) or `HUB_INSPECTABLE`. */
@@ -300,7 +302,7 @@ public data class HubIceServerDto(
     public val credential: String = "",
 )
 
-/** `GET /api/v1/calls/ice-config` response (HR9). */
+/** `GET /api/v1/calls/ice-config` response (HR9 + Stream C C3). */
 @FlashInternalApi
 @Serializable
 public data class HubIceConfigDto(
@@ -308,6 +310,8 @@ public data class HubIceConfigDto(
     public val mediaPolicy: String = "DIRECT_PREFERRED_RELAY_FALLBACK",
     public val ttlSeconds: Long = 3600L,
     public val iceServers: List<HubIceServerDto> = emptyList(),
+    /** Stream C (C3, ADR-398): True when this hub serves the `/api/v1/calls/{callId}/sfu/...` control plane (`sfu1`). */
+    public val sfuSupported: Boolean = false,
 )
 
 

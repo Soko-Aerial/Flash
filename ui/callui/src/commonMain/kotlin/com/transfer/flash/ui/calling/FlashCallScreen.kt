@@ -991,6 +991,7 @@ internal fun endReasonText(reason: FlashCallEndReason?): String = when (reason) 
     FlashCallEndReason.MIC_DENIED -> "Microphone permission needed"
     FlashCallEndReason.MIC_UNAVAILABLE -> "Microphone is busy or unavailable"
     FlashCallEndReason.FULL -> "Call is full"
+    FlashCallEndReason.INTERNET_CALL_LOST -> "Internet call lost"
     null -> "Call ended"
 }
 

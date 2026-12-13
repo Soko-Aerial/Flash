@@ -5,12 +5,12 @@
 import { h, mount } from '../../shared/js/dom.js';
 import { t } from '../../shared/js/i18n.js';
 import { formatDate, formatDateTime } from '../../shared/js/format.js';
-import { button, field, textInput, banner, badge, card, pageHeader, errorState, skeleton, switchInput, withBusy, mono, dl } from '../../shared/js/ui/widgets.js';
+import { button, field, textInput, selectInput, banner, badge, card, pageHeader, errorState, skeleton, switchInput, withBusy, mono, dl } from '../../shared/js/ui/widgets.js';
 import { confirmDialog, openDialog } from '../../shared/js/ui/dialog.js';
 import { toast, toastError } from '../../shared/js/ui/toast.js';
 import { api, go } from '../app.js';
 import { statusBadge, devicesText, linkBlock } from './orgs.js';
-import { adminActions } from '../model.js';
+import { adminActions, cfAssignRequest, cfFieldOf, cfGb } from '../model.js';
 
 export async function orgView(main, id) {
   mount(main, skeleton('lines', 6));
@@ -36,6 +36,9 @@ function render(main, detail) {
     sections.push(statusCard(org, detail, reload));
     sections.push(limitsCard(org, detail, reload));
     sections.push(adminsCard(org, detail, reload));
+    const slot = h('div');
+    sections.push(slot);
+    cloudflareCard(slot, org);
   }
   mount(main, pageHeader({ title: org.displayName, subtitle: org.address, actions: statusBadge(org) }), sections);
 }
@@ -287,6 +290,57 @@ function changeEmailDialog(path, who, refresh) {
     }),
   );
   email.input.focus();
+}
+
+/**
+ * "Internet calls" (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5, §5.2): the organisation's primary and backup Cloudflare account and the
+ * last six months it sent. Absent without a pool (the route answers 404) or with no account in it.
+ */
+async function cloudflareCard(slot, org) {
+  let cf;
+  try {
+    cf = await api.get('/orgs/' + org.orgId + '/cloudflare');
+  } catch (e) {
+    return;
+  }
+  if (!cf.accounts.length) return;
+  const options = [{ value: '', label: t('m_cf_org_none') }].concat(
+    cf.accounts.map((a) => ({ value: String(a.cfId), label: a.active ? a.label : a.label + ' (' + t('m_cf_disabled') + ')' })),
+  );
+  const pick = (id) => (id === null || id === undefined ? '' : String(id));
+  const primary = field({ label: t('m_cf_org_primary'), control: selectInput(options, pick(cf.primaryCfId)) });
+  const backup = field({ label: t('m_cf_org_backup'), control: selectInput(options, pick(cf.backupCfId)) });
+  const save = button({ label: t('m_save'), variant: 'secondary', type: 'submit' });
+  const form = h(
+    'form',
+    {
+      class: 'inline-form',
+      novalidate: true,
+      on: {
+        submit: (ev) => {
+          ev.preventDefault();
+          withBusy(save, async () => {
+            primary.clearError();
+            backup.clearError();
+            try {
+              await api.put('/orgs/' + org.orgId + '/cloudflare', cfAssignRequest(primary.input.value, backup.input.value));
+              toast(t('m_cf_org_saved', { org: org.displayName }), { kind: 'success' });
+              await cloudflareCard(slot, org);
+            } catch (e) {
+              const msg = e.message || t('m_error_retry', { error: e.code });
+              if (e.status === 400 || e.status === 409) (cfFieldOf(msg) === 'backup' ? backup : primary).setError(msg);
+              else toastError(e, msg);
+            }
+          });
+        },
+      },
+    },
+    primary.el,
+    backup.el,
+    save,
+  );
+  const months = h('ul', { class: 'm-cf-months' }, cf.months.map((m) => h('li', { text: t('m_cf_org_month', { month: m.month, used: cfGb(m.egressBytes) }) })));
+  mount(slot, card({ title: t('m_cf_org_title') }, org.status === 'active' ? form : null, months));
 }
 
 /** "Add the first admin" (§15 M6 decision 7): one email; the setup link is shown once, and emailed when mail is on. */

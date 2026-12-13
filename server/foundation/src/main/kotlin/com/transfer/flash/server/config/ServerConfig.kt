@@ -119,6 +119,19 @@ public data class ServerConfig(
      * the master. A hub without [masterOrgId] can not be SIMPLE.
      */
     val consoleProfile: ConsoleProfile = ConsoleProfile.FULL,
+    /**
+     * Where TURN credentials come from (`FLASH_TURN_PROVIDER`, INTERNET-CALLS-CLOUDFLARE-PLAN §4.2): [TURN_COTURN], [TURN_CLOUDFLARE]
+     * or [TURN_NONE]. Null keeps the behaviour before C1: coturn when [turnSharedSecret] is set, otherwise none ([effectiveTurnProvider]).
+     */
+    val turnProvider: String? = null,
+    /** A file holding the Cloudflare TURN key id (`FLASH_CF_TURN_KEY_ID_FILE`); required with [TURN_CLOUDFLARE]. */
+    val cfTurnKeyIdFile: String? = null,
+    /** A file holding that key's API token (`FLASH_CF_TURN_API_TOKEN_FILE`, permission-checked); the token is never kept here. */
+    val cfTurnApiTokenFile: String? = null,
+    /** Stream C (C3, ADR-398): a file holding the Cloudflare Realtime SFU app id (`FLASH_CF_SFU_APP_ID_FILE`). */
+    val cfSfuAppIdFile: String? = null,
+    /** Stream C (C3, ADR-398): a file holding the Cloudflare Realtime SFU app secret (`FLASH_CF_SFU_APP_SECRET_FILE`, permission-checked). */
+    val cfSfuAppSecretFile: String? = null,
 ) {
     /** Netty event loop group sizes of one hub ([ServerConfig.nettyThreads]). */
     data class NettyThreads(val connectionGroup: Int, val workerGroup: Int, val callGroup: Int) {
@@ -163,6 +176,22 @@ public data class ServerConfig(
             }
         }
         require(consoleProfile == ConsoleProfile.FULL || masterOrgId != null) { MSG_SIMPLE_NEEDS_MASTER }
+        require(turnProvider == null || turnProvider in TURN_PROVIDERS) {
+            "FLASH_TURN_PROVIDER must be one of $TURN_PROVIDERS, was: '$turnProvider'"
+        }
+        if (turnProvider == TURN_CLOUDFLARE) {
+            require(!cfTurnKeyIdFile.isNullOrBlank()) { "FLASH_TURN_PROVIDER=cloudflare needs FLASH_CF_TURN_KEY_ID_FILE (a file holding the TURN key id)" }
+            require(!cfTurnApiTokenFile.isNullOrBlank()) { "FLASH_TURN_PROVIDER=cloudflare needs FLASH_CF_TURN_API_TOKEN_FILE (a file holding the TURN key's API token)" }
+        }
+        if (turnProvider == TURN_COTURN) {
+            require(turnUrls.isNotEmpty() && !turnSharedSecret.isNullOrBlank()) { "FLASH_TURN_PROVIDER=coturn needs FLASH_TURN_URLS and FLASH_TURN_SECRET" }
+        }
+        val hasSfuId = !cfSfuAppIdFile.isNullOrBlank()
+        val hasSfuSecret = !cfSfuAppSecretFile.isNullOrBlank()
+        if (hasSfuId != hasSfuSecret) {
+            val missing = if (!hasSfuId) "FLASH_CF_SFU_APP_ID_FILE" else "FLASH_CF_SFU_APP_SECRET_FILE"
+            throw IllegalArgumentException("Cloudflare SFU configuration is incomplete; missing $missing")
+        }
         require(port in 1..65535) { "port must be between 1 and 65535, was: $port" }
         require(dbPoolSize in 1..MAX_DB_POOL_SIZE) { "dbPoolSize must be between 1 and $MAX_DB_POOL_SIZE, was: $dbPoolSize" }
         require(adminPort in 1..65535) { "adminPort must be between 1 and 65535, was: $adminPort" }
@@ -220,6 +249,9 @@ public data class ServerConfig(
             null
         }
 
+    /** The TURN provider in force: [turnProvider], or coturn when only `FLASH_TURN_SECRET` is set (the default before C1), or none. */
+    val effectiveTurnProvider: String get() = turnProvider ?: if (!turnSharedSecret.isNullOrBlank()) TURN_COTURN else TURN_NONE
+
     /** True when requests reach the hub over TLS terminated by the hub itself. */
     val directTls: Boolean get() = tlsMode == TLS_SELF
 
@@ -257,6 +289,11 @@ public data class ServerConfig(
             com.transfer.flash.core.hubprotocol.HubContract.GROUP_E2EE_REQUIRED,
             com.transfer.flash.core.hubprotocol.HubContract.GROUP_E2EE_HUB_INSPECTABLE,
         )
+
+        public const val TURN_COTURN: String = "coturn"
+        public const val TURN_CLOUDFLARE: String = "cloudflare"
+        public const val TURN_NONE: String = "none"
+        public val TURN_PROVIDERS: List<String> = listOf(TURN_COTURN, TURN_CLOUDFLARE, TURN_NONE)
 
         public const val TLS_PROXY: String = "proxy"
         public const val TLS_SELF: String = "self"
@@ -360,6 +397,11 @@ public data class ServerConfig(
                 consoleBasePath = text("console-base-path", "consoleBasePath", envName = "FLASH_CONSOLE_BASE_PATH")?.trim()
                     ?.takeIf { it.isNotEmpty() } ?: DEFAULT_CONSOLE_BASE_PATH,
                 consoleProfile = ConsoleProfile.parse(text("console-profile", "consoleProfile", envName = "FLASH_CONSOLE_PROFILE")),
+                turnProvider = text("turn-provider", "turnProvider", envName = "FLASH_TURN_PROVIDER")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
+                cfTurnKeyIdFile = text("cf-turn-key-id-file", "cfTurnKeyIdFile", envName = "FLASH_CF_TURN_KEY_ID_FILE")?.trim(),
+                cfTurnApiTokenFile = text("cf-turn-api-token-file", "cfTurnApiTokenFile", envName = "FLASH_CF_TURN_API_TOKEN_FILE")?.trim(),
+                cfSfuAppIdFile = text("cf-sfu-app-id-file", "cfSfuAppIdFile", envName = "FLASH_CF_SFU_APP_ID_FILE")?.trim(),
+                cfSfuAppSecretFile = text("cf-sfu-app-secret-file", "cfSfuAppSecretFile", envName = "FLASH_CF_SFU_APP_SECRET_FILE")?.trim(),
             )
         }
 

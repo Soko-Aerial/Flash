@@ -91,6 +91,7 @@ public object CallFrameCodec {
                 }
                 frame.band?.let { add("band" to it.wire) }
                 if (frame.videoRequests) add("vr" to "1")
+                if (frame.sfu) add("sfu" to "1")
             }
             is CallWireFrame.GroupAccept -> listOfNotNull(
                 "action" to "gaccept",
@@ -99,6 +100,8 @@ public object CallFrameCodec {
                 "from" to frame.from,
                 frame.band?.let { "band" to it.wire },
                 vr(frame.videoRequests),
+                sfuFlag(frame.sfu),
+                sfuGen(frame.sfuGeneration),
             )
             is CallWireFrame.GroupDecline -> listOf(
                 "action" to "gdecline",
@@ -121,6 +124,8 @@ public object CallFrameCodec {
                 "name" to frame.participantName,
                 frame.band?.let { "band" to it.wire },
                 vr(frame.videoRequests),
+                sfuFlag(frame.sfu),
+                sfuGen(frame.sfuGeneration),
             )
             is CallWireFrame.GroupHangup -> listOf(
                 "action" to "ghangup",
@@ -139,6 +144,8 @@ public object CallFrameCodec {
                 frame.band?.let { "band" to it.wire },
                 vr(frame.videoRequests),
                 frame.videoFree?.let { "vfree" to it.toString() },
+                sfuFlag(frame.sfu),
+                sfuGen(frame.sfuGeneration),
             )
             is CallWireFrame.VideoRequest -> listOf(
                 "action" to "vreq",
@@ -238,6 +245,7 @@ public object CallFrameCodec {
                 members = fields["members"]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
                 band = FlashNetworkBand.fromWire(fields["band"]),
                 videoRequests = fields["vr"] == "1",
+                sfu = fields["sfu"] == "1",
             )
             "gaccept" -> CallWireFrame.GroupAccept(
                 callId = callId,
@@ -245,6 +253,8 @@ public object CallFrameCodec {
                 groupId = fields["groupId"] ?: return null,
                 band = FlashNetworkBand.fromWire(fields["band"]),
                 videoRequests = fields["vr"] == "1",
+                sfu = fields["sfu"] == "1",
+                sfuGeneration = fields["sg"]?.toIntOrNull()?.takeIf { it > 0 },
             )
             "gdecline" -> CallWireFrame.GroupDecline(
                 callId = callId,
@@ -264,6 +274,8 @@ public object CallFrameCodec {
                 participantName = fields["name"] ?: "Group Member",
                 band = FlashNetworkBand.fromWire(fields["band"]),
                 videoRequests = fields["vr"] == "1",
+                sfu = fields["sfu"] == "1",
+                sfuGeneration = fields["sg"]?.toIntOrNull()?.takeIf { it > 0 },
             )
             "ghangup" -> CallWireFrame.GroupHangup(
                 callId = callId,
@@ -280,6 +292,8 @@ public object CallFrameCodec {
                 band = FlashNetworkBand.fromWire(fields["band"]),
                 videoRequests = fields["vr"] == "1",
                 videoFree = fields["vfree"]?.toIntOrNull()?.coerceAtLeast(0),
+                sfu = fields["sfu"] == "1",
+                sfuGeneration = fields["sg"]?.toIntOrNull()?.takeIf { it > 0 },
             )
             "vreq" -> CallWireFrame.VideoRequest(
                 callId = callId,
@@ -340,6 +354,12 @@ public object CallFrameCodec {
 
     /** The G3 capability flag: written only when set, so an old client's frame reads as false. */
     private fun vr(on: Boolean): Pair<String, String>? = if (on) "vr" to "1" else null
+
+    /** Stream C (C3): SFU route flag (`sfu=1`), written only when set so old builds ignore it. */
+    private fun sfuFlag(on: Boolean): Pair<String, String>? = if (on) "sfu" to "1" else null
+
+    /** Stream C (C3): SFU session generation (`sg=<n>`), written only when positive. */
+    private fun sfuGen(gen: Int?): Pair<String, String>? = gen?.takeIf { it > 0 }?.let { "sg" to it.toString() }
 
     /**
      * Decodes a [raw] `sdp` field.

@@ -23,6 +23,14 @@ public const val FEATURE_VIDEO_UPGRADE: String = "cv1"
 public const val FEATURE_HW_VIDEO: String = "hwv1"
 
 /**
+ * Stream C (C3, ADR-398): the HELLO / relay capability token (`sfu1`) a build advertises when it
+ * supports E2EE group calls routed through the Cloudflare Realtime SFU. A group call selects SFU
+ * only when the hub advertises `sfu1`, every member's build advertises `sfu1`, and a `GROUP_SEALED_V1`
+ * epoch key is present; otherwise it falls back to mesh over TURN so a call never splits.
+ */
+public const val FEATURE_CALL_SFU: String = "sfu1"
+
+/**
  * Public voice/video calling contract (ADR-025) — the calling counterpart of `FlashDiscovery`
  * and `FlashNetwork`.
  *

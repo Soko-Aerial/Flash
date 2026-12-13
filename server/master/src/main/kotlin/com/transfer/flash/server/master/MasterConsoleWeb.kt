@@ -28,6 +28,8 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The master console (MASTER-MULTITENANT-PLAN §7.7), on the admin bind only: nothing of it is reachable through the front
@@ -55,6 +57,10 @@ class MasterConsoleWeb(
     private val assets: StaticAssets = StaticAssets("master-ui"),
     /** The Monitoring page's numbers (§7.9); null answers 404, as in tests that build the console without one. */
     private val monitor: MasterMonitor? = null,
+    /** The Cloudflare pool (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5); null answers 404 on its routes. */
+    private val cloudflarePool: CloudflarePool? = null,
+    /** Its usage and the page's numbers (§5); null answers 404 on its routes. */
+    private val cloudflareUsage: CloudflareUsage? = null,
 ) {
     fun install(app: Application) {
         app.installRequestPathGuard()
@@ -83,6 +89,7 @@ class MasterConsoleWeb(
                     val m = monitor ?: return@get call.notFound()
                     call.respondJson(m.snapshot())
                 }
+                cloudflareRoutes()
                 route("{...}") { handle { call.notFound() } }
             }
         }
@@ -267,6 +274,66 @@ class MasterConsoleWeb(
             if (!mail.retryNow(id, session.username)) return@post call.conflict()
             call.respond(HttpStatusCode.NoContent)
         }
+    }
+
+    // ---------------------------------------------------------------------------------------- Cloudflare pool (Stream C §4.5)
+
+    private fun Route.cloudflareRoutes() {
+        get("/cloudflare") {
+            call.signedIn() ?: return@get
+            val usage = cloudflareUsage ?: return@get call.notFound()
+            call.respondJson(withContext(Dispatchers.IO) { usage.overview() })
+        }
+        post("/cloudflare/accounts") {
+            val session = call.signedIn() ?: return@post
+            val pool = cloudflarePool ?: return@post call.notFound()
+            val usage = cloudflareUsage ?: return@post call.notFound()
+            val req = call.body<MasterCfAddRequest>() ?: return@post
+            when (val outcome = pool.addAccount(NewCfAccount(req.label, req.accountId, req.apiToken, req.includedGb), session.username)) {
+                is CfOutcome.Ok -> call.respondJson(withContext(Dispatchers.IO) { usage.overview() }, HttpStatusCode.Created)
+                else -> call.cfRefused(outcome)
+            }
+        }
+        put("/cloudflare/accounts/{cfId}") {
+            val session = call.signedIn() ?: return@put
+            val pool = cloudflarePool ?: return@put call.notFound()
+            val usage = cloudflareUsage ?: return@put call.notFound()
+            val cfId = call.parameters["cfId"]?.toLongOrNull() ?: return@put call.notFound()
+            val req = call.body<MasterCfEditRequest>() ?: return@put
+            val edit = CfAccountEdit(req.label, req.includedGb, req.warnPercent, req.active, req.apiToken)
+            when (val outcome = pool.editAccount(cfId, edit, session.username)) {
+                is CfOutcome.Ok -> call.respondJson(withContext(Dispatchers.IO) { usage.overview() })
+                else -> call.cfRefused(outcome)
+            }
+        }
+        get("/orgs/{id}/cloudflare") {
+            call.signedIn() ?: return@get
+            val usage = cloudflareUsage ?: return@get call.notFound()
+            val org = call.org() ?: return@get
+            call.respondJson(withContext(Dispatchers.IO) { usage.orgView(org.orgId) })
+        }
+        put("/orgs/{id}/cloudflare") {
+            val session = call.signedIn() ?: return@put
+            val pool = cloudflarePool ?: return@put call.notFound()
+            val usage = cloudflareUsage ?: return@put call.notFound()
+            val org = call.org() ?: return@put
+            val req = call.body<MasterOrgCfRequest>() ?: return@put
+            when (val outcome = pool.assign(org.orgId, req.primaryCfId, req.backupCfId, session.username)) {
+                is CfOutcome.Ok -> call.respondJson(withContext(Dispatchers.IO) { usage.orgView(org.orgId) })
+                else -> call.cfRefused(outcome)
+            }
+        }
+    }
+
+    /** A refused or missing pool change: 400 for a malformed field, 409 otherwise, 404 for an unknown account or organisation. */
+    private suspend fun ApplicationCall.cfRefused(outcome: CfOutcome<*>) = when (outcome) {
+        is CfOutcome.Refused -> if (outcome.invalid) {
+            respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, outcome.message)
+        } else {
+            respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, outcome.message)
+        }
+        CfOutcome.NotFound -> notFound()
+        is CfOutcome.Ok<*> -> Unit
     }
 
     private suspend fun ApplicationCall.adminAction(action: AdminAction) = when (action) {

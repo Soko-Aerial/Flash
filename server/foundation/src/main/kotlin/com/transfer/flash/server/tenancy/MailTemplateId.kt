@@ -19,6 +19,8 @@ enum class MailTemplateId(val id: String, val params: Set<String>) {
     EMAIL_CHANGED_NEW("email_changed_new", setOf("org", "new_email")),
     TOTP_REMOVED("totp_removed", setOf("org", "email")),
     MASTER_TEST("master_test", setOf("time")),
+    /** INTERNET-CALLS-CLOUDFLARE-PLAN §5.3: a pool account passed its warn percent; to `FLASH_MASTER_ALERT_EMAILS`. */
+    CF_USAGE_WARNING("cf_usage_warning", setOf("label", "percent", "included", "used")),
     ;
 
     companion object {

@@ -7,6 +7,7 @@ import { formatDate, formatNumber } from '../../shared/js/format.js';
 import { button, field, textInput, banner, badge, pageHeader, emptyState, errorState, skeleton, copyButton, withBusy, mono } from '../../shared/js/ui/widgets.js';
 import { api, go } from '../app.js';
 import { statusOf, isListed, fieldOf, slugPreview } from '../model.js';
+import { cloudflareSummary } from './cloudflare.js';
 
 export function statusBadge(org) {
   const s = statusOf(org);
@@ -26,6 +27,8 @@ export async function orgsView(main) {
   });
   mount(main, header, skeleton('table', 4));
   let list;
+  // The Cloudflare tile and warnings (INTERNET-CALLS-CLOUDFLARE-PLAN §5.2) are extra: without a pool, or when it fails, the list stays.
+  const cloudflare = api.get('/cloudflare').catch(() => null);
   try {
     list = await api.get('/orgs');
   } catch (e) {
@@ -51,6 +54,7 @@ export async function orgsView(main) {
   mount(
     main,
     header,
+    cloudflareSummary(await cloudflare),
     h(
       'div',
       { class: 'table-wrap' },

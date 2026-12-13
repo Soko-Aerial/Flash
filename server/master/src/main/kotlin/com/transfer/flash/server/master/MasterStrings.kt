@@ -31,6 +31,23 @@ object MasterStrings {
     const val CONSOLE_ENTRY_NEXT: String = "Continue"
     const val CONSOLE_EMAIL_UNKNOWN: String = "We don't have a console account for that email. Ask your Flash contact for a setup link."
 
+    // Stream C, Cloudflare pool (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5); the plan's "Added in C1/C2" table.
+    const val CF_LABEL_INVALID: String = "Use 1 to 64 characters for the account's name."
+    const val CF_LABEL_TAKEN: String = "Another account already has that name."
+    const val CF_ACCOUNT_ID_INVALID: String = "A Cloudflare account ID is 32 characters, 0-9 and a-f."
+    const val CF_ACCOUNT_TAKEN: String = "That Cloudflare account is already in the pool."
+    const val CF_TOKEN_INVALID: String = "Paste the API token exactly as Cloudflare showed it."
+    const val CF_INCLUDED_INVALID: String = "Enter a number of GB from 0 to 1000000."
+    const val CF_WARN_INVALID: String = "Enter a percentage from 1 to 100."
+    const val CF_TOKEN_NO_TURN: String = "This token can't create TURN keys (Cloudflare answered {code})."
+    const val CF_TOKEN_NO_ANALYTICS: String = "This token can't read analytics (Cloudflare answered {code})."
+    const val CF_ACCOUNT_REFUSED: String = "Cloudflare didn't accept this account ({code})."
+    const val CF_MOVE_FIRST: String = "Move {n} organisations to another account first."
+    const val CF_BACKUP_SAME: String = "Choose a different account for the backup."
+    const val CF_BACKUP_NEEDS_PRIMARY: String = "Choose a primary account before a backup."
+    const val CF_ACCOUNT_INACTIVE: String = "That account is disabled. Choose an active one."
+    const val CF_KEY_FAILED: String = "Cloudflare didn't create the TURN key ({code}). Nothing was changed."
+
     /** Plan id → sentence, for the test and for nothing else. */
     val BY_ID: Map<String, String> = mapOf(
         "m_login_failed" to LOGIN_FAILED,
@@ -57,6 +74,21 @@ object MasterStrings {
         "console_entry_email" to CONSOLE_ENTRY_EMAIL,
         "console_entry_next" to CONSOLE_ENTRY_NEXT,
         "console_email_unknown" to CONSOLE_EMAIL_UNKNOWN,
+        "m_cf_label_invalid" to CF_LABEL_INVALID,
+        "m_cf_label_taken" to CF_LABEL_TAKEN,
+        "m_cf_account_id_invalid" to CF_ACCOUNT_ID_INVALID,
+        "m_cf_account_taken" to CF_ACCOUNT_TAKEN,
+        "m_cf_token_invalid" to CF_TOKEN_INVALID,
+        "m_cf_included_invalid" to CF_INCLUDED_INVALID,
+        "m_cf_warn_invalid" to CF_WARN_INVALID,
+        "m_cf_token_no_turn" to CF_TOKEN_NO_TURN,
+        "m_cf_token_no_analytics" to CF_TOKEN_NO_ANALYTICS,
+        "m_cf_account_refused" to CF_ACCOUNT_REFUSED,
+        "m_cf_move_first" to CF_MOVE_FIRST,
+        "m_cf_backup_same" to CF_BACKUP_SAME,
+        "m_cf_backup_needs_primary" to CF_BACKUP_NEEDS_PRIMARY,
+        "m_cf_account_inactive" to CF_ACCOUNT_INACTIVE,
+        "m_cf_key_failed" to CF_KEY_FAILED,
     )
 
     /** Fills `{name}` placeholders. */

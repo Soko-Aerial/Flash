@@ -164,6 +164,10 @@ internal fun serveMaster(args: Array<String>, env: Map<String, String> = System.
         val kek = MasterKek.load(config.dataDir)
         val listingKey = ListingKey.load(config.dataDir)
         val shared = ServerConfig.fromEnvironment(args)
+        if (shared.turnProvider == ServerConfig.TURN_CLOUDFLARE) {
+            // INTERNET-CALLS-CLOUDFLARE-PLAN §4.2: a master uses its account pool (console → Cloudflare), never these files.
+            System.err.println("FLASH MASTER: FLASH_TURN_PROVIDER=cloudflare is ignored on a master; add Cloudflare accounts in the master console instead.")
+        }
         val db = openMasterDatabase(env, MasterServer.MASTER_POOL)
         val password = readDbPassword(env["FLASH_DB_PASSWORD_FILE"], env)
         val databases = TenantDatabases(config.dbAdminUrl ?: db.jdbcUrl, env.getValue("FLASH_DB_USER"), password, config.tenantDbHost)

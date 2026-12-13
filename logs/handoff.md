@@ -1,17 +1,68 @@
 # Current Handoff
 
-> **2026-12-12 (latest) — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed, verified, and deployed live to `myserver` (`feature/master-server`, local commits, not pushed).**
+> **2026-12-13 (latest) — Phase C3-E2EE + Phase C3 (Cloudflare SFU with mandatory E2EE) implemented & host-verified locally on `feature/internet-calls` (commits `676c5ad3`, `58b68b92`, `e8b78781` + docs). NOT pushed, NOT deployed.**
+> - **OD-2 satisfied:** mandatory end-to-end frame encryption (`GROUP_SEALED_V1` epochs -> Android `org.webrtc.FrameCryptor` + Desktop `RTCEncodedFrameTransformer` byte-for-byte parity verified by cross-platform VP8/H.264+RBSP/Opus golden vectors); online group cap kept at **8** video / **12** voice (`FlashGroupCallLimits`).
+> - **Built across 3 code commits + 1 docs commit:**
+>   1. `676c5ad3` (C3-E2EE): `SfuMediaKeyDerivation`, `FrameCryptorWireCodec`, Android/Desktop `PlatformFrameCryptorSession`, `WebRtc.peerConnectionFactory` visibility (`third_party/webrtc-kmp/MODIFICATIONS.md`), `FrameCryptorWireCodecTest`.
+>   2. `58b68b92` (C3 server): `:core:hub-protocol` SFU DTOs + `sfu1` + `sfuSupported`, `docs/protocol-routes.txt`, `:server:foundation` SFU secret file config + `callSfu` rate limit, `:server:calls` `CloudflareApi` SFU endpoints (verified against OpenAPI `2024-05-21` on 2026-12-13), `CallSfuService` (per-`cfSessionId` mutex, membership/forged-publisher `403`, 64 KiB SDP cap, 4-track cap, cap 8/12, 10-min expiry), `CallSfuRoutes`, `SfuProviders`, `CloudflareJson.parseSfuUsage` (dataset *reported*, unverified against live introspection).
+>   3. `e8b78781` (C3 client): `SfuGroupMediaTransport` (single PC, E2EE fail-closed, 5 s disconnected ICE restart, `generation + 1` recreate, ignore stale generation, 3 failures in 60 s -> `"Internet call lost"`), `SfuSubscriptionPlanner` (all audio + max 4 visible-tile video), `GroupCallRouteSelector` (LAN vs SFU vs TURN mesh fallback, never splits), `sfu=1`/`sg=<gen>` group frames, `FlashGroupCallSession`/`CallCoordinator`, `:core:enterprise` `sfu1` + 6 hub SFU REST methods, `:ui:callui` `"Internet call lost"`.
+>   4. Docs commit: ADR-398, `docs/protocol.md`, `docs/testing/PROBES.md` (`cf.sfu`, `call.e2ee`, `cf.api` `sfu.*`), `docs/testing/TEST-BACKLOG.md` (`CFSFU-01..10` TODO), plan §8, `logs/progress.md`, `logs/handoff.md`.
+> - **Verified host suites (exact JUnit XML counts, 0 failures, 0 skips):** `:core:hub-protocol:jvmTest` (20/153), `:server:calls:test` (13/61), `:server:foundation:test` (10/51), `:server:identity:test` (12/73), `:server:test` (48/328), `:core:calling:testAndroidHostTest` (40/466), `:core:calling:jvmTest` targeted SFU/E2EE/LAN (6/60), `:core:enterprise:jvmTest` (44/381), `:ui:callui:jvmTest` (16/117).
+> - **Next:** wire thin host adapters in Android `DiscoveryEngineHolder.kt` & Desktop `DesktopEngine.kt` (`CallCoordinator` -> `EnterpriseHub` SFU REST + `HubGroupE2eeCoordinator` epoch keys), provision Cloudflare Realtime SFU app secrets on `myserver`, and run `CFSFU-01..10` (`Status: TODO`).
+
+> **2026-12-13 (later) — `dev` (`d1350707`) pushed to `origin`; `feature/internet-calls` (`f13521dd`, local, NOT pushed) deployed live to `myserver` (`~/flash-master`).**
+> - **Live test server (`myserver`):** upgraded to `f13521dd` (`-PflashServerDebugCommands=true`; `server-2.3.0-beta.1.jar` `30a18850…3ba4`, `server-master` `d3fb4ad3…bff0`, `server-calls` `d7f857da…08c0`); pre-upgrade encrypted backup `backups/20261213T065251Z`; `app.prev` holds `8c8e8f4d`.
+> - **Live verification:** `flash-master-master-1` `healthy` (3 orgs running), `smoke.py` **54/0**, new Postgres tables `master_cf_accounts`/`master_org_cloudflare`/`master_cf_usage` present, `/master/ui/js/views/cloudflare.js` HTTP 200, `/master/api/v1/cloudflare` & `/master/api/v1/orgs/1/cloudflare` HTTP 401 unauthenticated.
+> - **URLs:** front door `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; master console tunnel `https://clusters-boards-photographers-revolution.trycloudflare.com/master/` (or SSH tunnel `ssh -N -L 28444:127.0.0.1:28444 myserver` → `http://127.0.0.1:28444/master/`).
+> - **Next:** owner adds Cloudflare account(s) in Master Console → Cloudflare (`#/cloudflare`) and runs CFTURN-01..08 & CFACC-01..08; confirm whether tenant-console self-service Cloudflare key entry is wanted.
+
+> **2026-12-13 — `feature/internet-calls` synced with `dev` (`d1350707`: `feature/telegram-audit-p1w2-p2` `0bdc76ae` + `feature/master-server` `7a41fb6a`) and fully host-verified locally. NOT deployed, NOT pushed.**
+> - **Zero compile errors** across all merged server, core, UI, desktop, and Android modules (including all `0bdc76ae` fixes previously written without a build).
+> - **Post-merge verified suites (low-RAM single-worker with in-process Kotlin compiler):**
+>   - Node UI: Master **34/34**, Admin **149/149**.
+>   - Server (all 11 modules): **149 suites, 1,221/1,221 passed** (0 failures).
+>   - Core + UI: `:core:common:testAndroidHostTest` (23/155), `:core:security:jvmTest` (27/190, 2 skips), `:core:transfer:jvmTest` (20/175), `:core:engine:jvmTest` (23/196, 1 skip), `:core:enterprise:jvmTest` (44/381), `:core:messaging:jvmTest` (50/474), `:core:swarm:jvmTest` (44/192), `:core:calling:testAndroidHostTest` (36/439), `:ui:chat:jvmTest` (138/1,147).
+>   - Desktop + Android app: `:desktop:jvmTest` (390 tests: 5 pre-existing skips; 1 LAN mDNS flake in `FlashDesktopEngineTest` passed **22/22** on rerun), `:app:testDebugUnitTest` (36/243).
+> - **Next:** push `dev` / `feature/internet-calls` when asked; test-server gate (D-16: CFTURN-01..08, CFACC-01..08) once the owner provides C0 Cloudflare credentials and answers the open questions below.
+
+> **2026-12-12 — Stream C (C1 + C2) on `feature/internet-calls`: compiled, host-verified, and synced with `dev` (`d1350707`, which includes `feature/telegram-audit-p1w2-p2` `0bdc76ae` and all 34 `feature/master-server` audit fixes `7a41fb6a`). NOT deployed, NOT pushed.**
+> - Every C1/C2 Kotlin module compiled on the first try with **zero compile errors**.
+> - One test fix applied: added missing `proto.remove` mock to `server/master/master-ui-tests/cloudflare.test.mjs` for `toast.js` auto-dismiss.
+> - **Verified host suites (pre-merge):**
+>   - Master UI Node: **33/33 passed**; Admin UI Node: **146/146 passed**.
+>   - Server suites: `:server:calls:test` (10/51), `:server:foundation:test` (10/51), `:server:mail:test` (4/21), `:server:messaging:test` (10/119), `:server:identity:test` (12/70), `:server:directory:test` (9/85), `:server:announcements:test` (6/55), `:server:files:test` (3/43), `:server:admin:test` (15/221), `:server:master:test` (22/162), `:server:test` (48/327 — `OperationsAndRolloutDrillsTest` passed 4/4 on `--max-workers=1` after timing out once under `--max-workers=4`). **All 149 server suites / 1,205 server tests passed (0 failures).**
+>   - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (`LanCallNeverTouchesTurnTest` 2/2).
+>   - `:core:calling:jvmTest`: **24 suites, 305/309 passed** (`LanCallNeverTouchesTurnTest[jvm]` 2/2). Only 4 pre-existing Linux webcam-capture failures in `DesktopMediaStackSmokeTest` (`VideoDeviceSource.start` native V4L2 error, unrelated to Stream C).
+> - Next: post-merge verification on `feature/internet-calls`, then test-server gate (D-16) — CFTURN-01..08 and CFACC-01..08 in `docs/testing/TEST-BACKLOG.md` once the owner supplies C0 Cloudflare credentials and answers the open questions below.
+
+> **2026-12-12 — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed, verified, and deployed live to `myserver` (`feature/master-server`, pushed at `7a41fb6a`, merged into `dev`).**
 > - **Host gate (post-P2):** **320 Gradle suites, 2,693/2,693 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **149/149** admin + **26/26** master, `py_compile` clean on `admin_add.py`.
 > - **Live test server (`myserver`):** upgraded to `8c8e8f4d` (`a4a7f1d2…04f`, `-PflashServerDebugCommands=true`); pre-upgrade encrypted backup `backups/20261212T111818Z`; `smoke.py` **54/0**; `backup.sh`/`restore-drill.sh`/`init-master-db.sh`/`admin_add.py` all synced (`backups/20261212T095102Z` live drill `DRILL PASSED`); quick tunnel URL `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; `flash-master-console-tunnel` still up; `app.prev` holds `03a406fe`.
 > - **Next:** compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1), or run the owed M8 device session.
 
-> **2026-12-12 (latest) — `03a406fe` (ADR-402) deployed & verified on `myserver`; all P0 + P1 findings from `docs/audit/2026-12-10-multitenant-review.md` fixed & verified on Linux (`feature/master-server`, local commits, not pushed).**
+> **2026-12-12 — `03a406fe` (ADR-402) deployed & verified on `myserver`; all P0 + P1 findings from `docs/audit/2026-12-10-multitenant-review.md` fixed & verified on Linux (`feature/master-server`).**
 > - **Linux build lock verified:** `tools/flash-gradle.sh` + Temurin 21 / daemon JDK 25 + EmbeddedPostgres all work cleanly on Linux.
 > - **Live test server (`myserver`):** upgraded to `03a406fe` (`adcd9303…2104`, `-PflashServerDebugCommands=true`); pre-upgrade backup `backups/20261212T093324Z`; live quick tunnel rotated on host reboot to `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com` (synced in `.env`); `smoke.py` **54/0**; `GET /master/api/v1/monitor` **200 OK** (3 orgs running, 3–6 ms). Updated `backup.sh`/`restore-drill.sh`/`init-master-db.sh` (P0 `J1` encrypted `data.tar.gz.enc`) deployed and live-drilled on `myserver`: `backups/20261212T095102Z` -> **DRILL PASSED** (3 active orgs). `flash-master-console-tunnel` was left running.
 > - **Audit fixes (`#1`–`#8`, `J1`–`J4`, plus `J8`/`J10`/`J11`/`J12`):** all fixed with targeted tests. Full gate passed: **320 Gradle suites, 2,685/2,685 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **148/148** admin + **25/25** master.
 > - **Next:** deploy the P1 fix build to `myserver` if desired, tackle P2 findings in `docs/audit/2026-12-10-multitenant-review.md`, or compile/verify `feature/internet-calls` (C1/C2) and `feature/test-infrastructure` (TQ Stage 1).
 
-> **2026-12-11 (latest) — Session record; the owner is moving to a Linux laptop.** Read `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md` first.
+> **2026-12-11 — Stream C (C1 + C2) on `feature/internet-calls`, committed locally, written WITHOUT A BUILD: nothing
+> compiled or run, NOT deployed, NOT pushed.**
+> - Branch from `feature/master-server` `03a406fe`; worktree `C:\Users\KaliOxygen\Downloads\Flash.worktrees\internet-calls`.
+> - Built in code: Cloudflare TURN provider for a standalone hub (`FLASH_TURN_PROVIDER=cloudflare` + two secret files), the master's
+>   Cloudflare account pool (one key per organisation, primary + backup), hourly usage from Cloudflare GraphQL with warnings, the
+>   master console Cloudflare page. Details: plan §8 "C1/C2 report", ADR-398 "Built 2026-12-11".
+> - **The next session must build first**, one task at a time through `tools\flash-gradle.cmd`:
+>   `:server:calls:test`, `:server:foundation:test`, `:server:mail:test`, `:server:messaging:test`, `:server:master:test`,
+>   `:server:test` (includes `ServerModuleGraphTest`, `RouteTableContractTest`, `HubTenantRuntimeFactoryTest`, `MasterCliTest`),
+>   `:core:calling:jvmTest` and `:core:calling:testAndroidHostTest` (CFTURN-05 client half), then
+>   `node --test server/master/master-ui-tests/` and `node --test server/admin/admin-ui-tests/`. Expect compile fixes.
+> - Then the test-server gate (D-16): CFTURN-01..08 and CFACC-01..08 in `docs/testing/TEST-BACKLOG.md` (Status: TODO). Needs C0
+>   (the owner's Cloudflare account, TURN key and API token).
+> - Owner questions: alert addresses (`FLASH_MASTER_ALERT_EMAILS`), usage of replaced keys ("Other keys"), whether a failing
+>   primary key should show in the console, coturn as a last resort when both pool accounts fail.
+
+> **2026-12-11 — Session record; the owner is moving to a Linux laptop.** Read `docs/developer-guide/MOVE-TO-LINUX-WORKSTATION.md` first.
 > - Four active branches, all local commits, none fully built: `feature/master-server` (`03a406fe` + record),
 >   `feature/test-infrastructure` (`d9a3327b`, 156 business rules, 8 tests WRITTEN), `feature/internet-calls` (`5688323c`, Cloudflare C1/C2, not built),
 >   `feature/telegram-audit-p1w2-p2` (`0bdc76ae`). The index table is in `logs/progress.md` 2026-12-11.

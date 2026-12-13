@@ -1,5 +1,6 @@
 package com.transfer.flash.server.master
 
+import com.transfer.flash.server.calls.TurnAccount
 import com.transfer.flash.server.security.SecretBox
 import com.transfer.flash.server.tenancy.MasterHooks
 import java.nio.file.Path
@@ -35,6 +36,11 @@ class TenantSpec(
     /** `<master public URL>/o/<slug>`: the address the hub gives its devices. */
     val externalUrl: String,
     val hooks: MasterHooks,
+    /**
+     * The organisation's Cloudflare TURN keys from the master's pool (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5), read on every
+     * credential cache miss; null when the master has no pool. The runtime builds the hub's `PooledTurnProvider` from it.
+     */
+    val turnAccounts: (suspend () -> List<TurnAccount>)? = null,
 ) {
     val publicBasePath: String get() = "/o/$slug"
     val consoleBasePath: String get() = "/o/$slug/console"
@@ -70,7 +76,23 @@ class TenantRuntimeManager(
     private val publicUrl: String,
     private val poolSize: Int,
     private val hooksFor: (Long) -> MasterHooks,
+    /** Each organisation's Cloudflare TURN keys (§4.5 of the internet-calls plan); `{ null }` without a pool. */
+    private val turnAccountsFor: (Long) -> (suspend () -> List<TurnAccount>)?,
 ) : TenantRuntimes {
+    /**
+     * Without a Cloudflare pool: the constructor before Stream C, kept so callers that pass [hooksFor] last (positionally or as a
+     * trailing lambda) still mean [hooksFor]. The primary constructor deliberately has no default for `turnAccountsFor`.
+     */
+    constructor(
+        store: MasterStore,
+        kek: SecretBox,
+        databases: TenantDatabases,
+        factory: TenantRuntimeFactory,
+        publicUrl: String,
+        poolSize: Int,
+        hooksFor: (Long) -> MasterHooks,
+    ) : this(store, kek, databases, factory, publicUrl, poolSize, hooksFor, { null })
+
     private val log = LoggerFactory.getLogger(TenantRuntimeManager::class.java)
     private val runtimes = ConcurrentHashMap<Long, TenantRuntime>()
     private val failures = ConcurrentHashMap<Long, String>()
@@ -148,6 +170,7 @@ class TenantRuntimeManager(
             poolSize = poolSize,
             externalUrl = "${publicUrl.trimEnd('/')}/o/${org.slug}",
             hooks = hooksFor(org.orgId),
+            turnAccounts = turnAccountsFor(org.orgId),
         )
     }
 

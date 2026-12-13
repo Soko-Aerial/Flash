@@ -7,6 +7,7 @@ import com.shepeliev.webrtckmp.IceServer
 import com.shepeliev.webrtckmp.IceTransportPolicy
 import com.shepeliev.webrtckmp.RtcConfiguration
 import com.shepeliev.webrtckmp.RtcpMuxPolicy
+import com.transfer.flash.core.calling.e2ee.GroupMediaKeyProvider
 import com.transfer.flash.core.calling.model.FlashCallDirection
 import com.transfer.flash.core.calling.model.FlashCallEndReason
 import com.transfer.flash.core.calling.model.FlashCallLogEntry
@@ -16,6 +17,10 @@ import com.transfer.flash.core.calling.model.FlashCallUiState
 import com.transfer.flash.core.calling.model.OngoingGroupCallUi
 import com.transfer.flash.core.calling.protocol.CallFrameCodec
 import com.transfer.flash.core.calling.protocol.CallWireFrame
+import com.transfer.flash.core.calling.sfu.GroupCallRoute
+import com.transfer.flash.core.calling.sfu.GroupCallRouteSelector
+import com.transfer.flash.core.calling.sfu.SfuPeerConnectionFactory
+import com.transfer.flash.core.calling.sfu.SfuSignalingClient
 import com.transfer.flash.core.common.concurrent.SyncMap
 import com.transfer.flash.core.common.logging.FlashLog
 import com.transfer.flash.core.common.perf.FlashNetworkBand
@@ -187,6 +192,14 @@ public class CallCoordinator(
      * [callIceResolver] when both are supplied; hosts wire it to [resolvePeerCallIce].
      */
     private val callRouteResolver: (suspend (peerId: String, userRelayOnly: Boolean?) -> CallIceResolution)? = null,
+    /** Stream C (C3, ADR-398): whether the connected hub advertised `sfu1` / `sfuSupported = true`. */
+    private val hubSupportsSfu: () -> Boolean = { false },
+    /** Stream C (C3, ADR-398): client for the 6 hub `/api/v1/calls/{callId}/sfu/...` endpoints. */
+    private val sfuClient: SfuSignalingClient? = null,
+    /** Stream C (C3-E2EE, OD-2): supplies `GROUP_SEALED_V1` epoch keys; required before SFU is ever used. */
+    private val groupMediaKeyProvider: GroupMediaKeyProvider? = null,
+    /** Optional test hook overriding the SFU PeerConnection factory. */
+    private val sfuPcFactory: SfuPeerConnectionFactory? = null,
 ) : FlashCalling {
     /** When each refusal line (see [logRefusal]) was last written. */
     private val refusalLoggedAt = SyncMap<String, Long>()
@@ -429,6 +442,25 @@ public class CallCoordinator(
         _ongoingGroupCalls.value = currentMap
 
         warmRosterNames(groupId)
+        val allLanReachable = reachable.all { peer ->
+            (plan.resolved[peer] as? CallIceResolution.Ready)?.isOffLan == false
+        }
+        val allMembersSupportSfu = reachable.all { peer ->
+            FEATURE_CALL_SFU in peerFeatures(peer)
+        }
+        val hasGroupMediaKey = groupMediaKeyProvider?.currentKey(groupId) != null
+        val route = GroupCallRouteSelector.selectOutgoingRoute(
+            allLanReachable = allLanReachable,
+            userRelayOnly = relayOnly != false,
+            hubSupportsSfu = hubSupportsSfu() && sfuClient != null,
+            allMembersSupportSfu = allMembersSupportSfu,
+            hasGroupMediaKey = hasGroupMediaKey,
+        )
+        val useSfu = route == GroupCallRoute.CLOUDFLARE_SFU
+        FlashLog.i(
+            "GROUP_CALL",
+            "Group call route group=$groupId route=$route allLan=$allLanReachable sfuCap=$allMembersSupportSfu hasKey=$hasGroupMediaKey",
+        )
         val callId = com.transfer.flash.core.common.id.UuidIdGenerator.newId()
         val session = FlashGroupCallSession(
             callId = callId,
@@ -450,6 +482,10 @@ public class CallCoordinator(
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
             hardwareVideoCodecs = ::hardwareVideoFor,
+            sfuEnabled = useSfu,
+            sfuClient = sfuClient,
+            groupMediaKeyProvider = groupMediaKeyProvider,
+            sfuPcFactory = sfuPcFactory,
         )
         currentGroupSession = session
         observeGroupSession(session)
@@ -485,6 +521,16 @@ public class CallCoordinator(
 
         val groupCallUi = _ongoingGroupCalls.value[groupId]
         val groupName = groupCallUi?.groupName ?: "Group Call"
+        val joinRoute = GroupCallRouteSelector.resolveInboundRoute(
+            inviteRequestsSfu = groupCallUi?.sfu == true,
+            localSupportsSfu = sfuClient != null && groupMediaKeyProvider != null,
+            hubSupportsSfu = hubSupportsSfu(),
+            hasGroupMediaKey = groupMediaKeyProvider?.currentKey(groupId) != null,
+        )
+        if (joinRoute == null) {
+            FlashLog.w("GROUP_CALL", "Group call join refused: group=$groupId call=$callId requires SFU E2EE but local/hub/key support is unavailable")
+            return refuse(CallStartRefusal.NoRoute(NO_ROUTE))
+        }
         warmRosterNames(groupId)
 
         val session = FlashGroupCallSession(
@@ -507,6 +553,10 @@ public class CallCoordinator(
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
             hardwareVideoCodecs = ::hardwareVideoFor,
+            sfuEnabled = joinRoute == GroupCallRoute.CLOUDFLARE_SFU,
+            sfuClient = sfuClient,
+            groupMediaKeyProvider = groupMediaKeyProvider,
+            sfuPcFactory = sfuPcFactory,
         )
         currentGroupSession = session
         observeGroupSession(session)
@@ -563,6 +613,7 @@ public class CallCoordinator(
                 video = frame.video,
                 participantCount = frame.participantCount,
                 lastSeenTimestamp = SystemTimeSource.nowMs(),
+                sfu = frame.sfu,
             )
             _ongoingGroupCalls.value = currentMap
             return true
@@ -1223,6 +1274,25 @@ public class CallCoordinator(
             )
             return
         }
+        val inboundRoute = GroupCallRouteSelector.resolveInboundRoute(
+            inviteRequestsSfu = frame.sfu,
+            localSupportsSfu = sfuClient != null && groupMediaKeyProvider != null,
+            hubSupportsSfu = hubSupportsSfu(),
+            hasGroupMediaKey = groupMediaKeyProvider?.currentKey(frame.groupId) != null,
+        )
+        if (inboundRoute == null) {
+            FlashLog.w("GROUP_CALL", "Incoming SFU group call ${frame.callId} from $peerId declined: local/hub SFU or E2EE key unavailable")
+            sendFrame(CallWireFrame.GroupDecline(callId = frame.callId, from = localDeviceId, groupId = frame.groupId), peerId)
+            rememberEndedGroupCall(frame.callId)
+            publishRefusedIncoming(
+                callId = frame.callId,
+                peerId = peerId,
+                peerName = peerNameResolver(peerId)?.ifBlank { null } ?: frame.callerName,
+                video = frame.video,
+                groupId = frame.groupId,
+            )
+            return
+        }
         warmRosterNames(frame.groupId)
         val session = FlashGroupCallSession(
             callId = frame.callId,
@@ -1244,6 +1314,10 @@ public class CallCoordinator(
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
             hardwareVideoCodecs = ::hardwareVideoFor,
+            sfuEnabled = inboundRoute == GroupCallRoute.CLOUDFLARE_SFU,
+            sfuClient = sfuClient,
+            groupMediaKeyProvider = groupMediaKeyProvider,
+            sfuPcFactory = sfuPcFactory,
         )
         currentGroupSession = session
         observeGroupSession(session)
