@@ -1,6 +1,6 @@
 # Chrome Backdrop Blur Plan (live blur behind the chat header and composer)
 
-Status: **PLANNED** (written 2026-12-01). Two owner-answer pieces that do not need the blur are **BUILT ahead of Phase 1, host-tested, not device-verified** (2026-12-05): Android's `chrome_glass` switch (D9 / Q2, Phase 1 step 3) and solid bars when Windows "Transparency effects" is off (Q5). No blur rendering exists; Phase 0 is next. Authored read-only from the current code.
+Status: **PHASE 0 DESIGNED 2026-12-13 (section 14); Phases 1-3 in progress on `feature/chrome-backdrop-blur`** (written 2026-12-01). Two owner-answer pieces that do not need the blur are **BUILT ahead of Phase 1, host-tested, not device-verified** (2026-12-05): Android's `chrome_glass` switch (D9 / Q2, Phase 1 step 3) and solid bars when Windows "Transparency effects" is off (Q5). No blur rendering exists; Phase 0 is next. Authored read-only from the current code.
 Unblocks: `P1W2-GLASS-02` (BLOCKED on "the deferred backdrop renderer") and closes the deferral in ADR-380.
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
@@ -448,3 +448,49 @@ decisions; do not re-ask them. The questions are kept so the reasons stay visibl
   `FlashTheme(chromeGlass = ...)`, with the Settings row (Phase 1 step 3 done).
 - Not done: `Blur`, `FlashBlurCapability`, `blurSurfaceAlpha` and the "Blurred / Tinted on this device" wording
   (they wait for Phase 0's numbers). Device checks: `CHROME-OS-01`, `CHROME-AND-01`.
+
+## 14. Backdrop blur 2026-12 — Phase 0 results and design (status: **DESIGNED**, 2026-12-13)
+
+Spike numbers: `logs/experiments.md` EXP-148. Decision: ADR-403. ADR-380 is amended (D11).
+
+### 14.1 Verified API facts (rule 4)
+
+| # | Fact | Label | Source / date |
+|---|------|-------|---------------|
+| V1 | CMP 1.9.3 desktop (`ui-graphics-desktop-1.9.3.jar`) has `GraphicsLayer.record(Density, LayoutDirection, IntSize, block)`, `renderEffect`, `compositingStrategy`, `isReleased`, `DrawScope.drawLayer(layer)`, `rememberGraphicsLayer()` and `LocalGraphicsContext` (`createGraphicsLayer`/`releaseGraphicsLayer`). | **verified** (`javap` on the jars in the Gradle cache) | 2026-12-13 |
+| V2 | The Android artefact in the cache (`ui-graphics-android`) exposes the same `GraphicsLayer` surface and `BlurEffect` backed by `android.graphics.RenderEffect`. The app resolves Jetpack Compose 1.10.0 (BOM 2025.12.00). | **verified** (`javap`, cached 1.7.8 AAR; the surface is the same in 1.10) | 2026-12-13 |
+| V3 | On desktop `BlurEffect` creates a Skia `ImageFilter.makeBlur(sigmaX, sigmaY, tileMode)`; radius is converted to sigma by `BlurEffect.convertRadiusToSigma`. | **verified** (bytecode) | 2026-12-13 |
+| V4 | `android.graphics.RenderEffect.createBlurEffect` is API 31+; `RuntimeShader` / AGSL is API 33+. | **reported** (developer.android.com via search summary; confirm on the page before Phase 5) | 2026-12-13 |
+| V5 | Below API 31 `BlurEffect` has no platform implementation. The policy must not choose `Blur` there (the capability gate does). | **reported** | 2026-12-13 |
+| V6 | Skiko exposes the active renderer: `ComposeWindow.getRenderApi()` and `SkiaLayer.getRenderApi()` return `org.jetbrains.skiko.GraphicsApi` (`UNKNOWN`, `SOFTWARE_FAST`, `SOFTWARE_COMPAT`, `OPENGL`, `DIRECT3D`, `VULKAN`, `METAL`). Software = `SOFTWARE_*`; `UNKNOWN` is treated as not GPU. | **verified** (`javap`) | 2026-12-13 |
+| V7 | Windows "Transparency effects" is `Windows.UI.ViewManagement.UISettings.AdvancedEffectsEnabled` (Windows 10 1703+), with an `AdvancedEffectsEnabledChanged` event; the registry value `EnableTransparency` is what the app reads (already built, Q5). | **reported** (learn.microsoft.com via search summary); registry value *observed* 2026-12-05 | 2026-12-13 |
+| V8 | A record in a `drawWithContent` modifier re-runs whenever the layer that contains it is re-drawn. A node not wrapped in its own `graphicsLayer` is part of the root layer, so any sibling invalidation (a cursor, a typing dot) re-runs it. | **measured** (EXP-148 finding 1) | 2026-12-13 |
+
+### 14.2 D8 — non-capturable surfaces, per host
+
+- Android chat: inline videos are thumbnails (images). Playback is the full-screen `FlashMediaViewer` over everything (a `TextureView` through `AndroidView` in `ui/platform-shims`), never under the chat header/composer. The call preview is a separate screen (`SurfaceViewRenderer`). **No non-capturable surface is under the chrome today.**
+- Desktop chat: `FlashVideoSurface.jvm.kt` draws decoded frames as an `ImageBitmap` with `drawBehind`, so it is capturable anyway.
+- Consequence: Phase 3 ships the pure `videoIntersects` rule and tests it, and passes an empty list of non-capturable bounds from the conversation screen. If a future change puts a `SurfaceView` under the chrome it must register its bounds.
+
+### 14.3 Chosen approach and parameters
+
+- **Approach A, common code** in `:ui:chat` (no `expect/actual`, no dependency). `FlashBackdrop` owns the source `GraphicsLayer` and a generation counter; each chrome owns a small blur `GraphicsLayer` (a "slot") re-recorded **only** when the source generation, the sampled rect, the radius or the downsample change.
+- **Radius 16 dp, downsample 1/4.** Design point from EXP-148; larger radii only cost more.
+- The source `Box` and each chrome bar are separate `graphicsLayer { }` boundaries (V8). The conversation `Box` is therefore wrapped once; the bars wrap themselves inside `flashChromeGlass`.
+- Blur needs a GPU renderer: Android API ≥ 31, or a desktop with `GraphicsApi` in `{OPENGL, DIRECT3D, VULKAN, METAL}`. Otherwise `Tint`.
+
+### 14.4 Tokens and contrast (D6)
+
+New `blurSurfaceAlpha`: **Header 0.84, Composer 0.88, FloatingControl unchanged (0.86, never blurred)**. Worst-case grounds: pure black and white plus the existing set. Computed WCAG (worst ground): textSecondary light 5.92 / dark 4.75; textPrimary > 9; `textTertiary` icons light 4.28 / dark 3.71 (≥ 3). The policy test is extended to assert text ≥ 4.5 and icons ≥ 3 at `blurSurfaceAlpha`.
+Known preexisting deviation (not changed here): `textLink` on the light header over a pure-black ground is 3.58–3.95:1; real content never reaches pure black under a 0.84–0.88 tint, so this is recorded rather than blocking (`BLUR-10` re-checks on device).
+
+### 14.5 Deviation register
+
+| Deviation from Telegram | Reason |
+|---|---|
+| No saturation boost / noise | Phase 5 only if `BLUR-SIGNOFF` finds the blur flat (Q4). |
+| Tint, not blur, below API 31 and on software renderers | Budget (EXP-148). |
+| Telegram stills, device `gfxinfo` and the slowest-phone baseline | **Not captured** (no device allowed in this session). Owed: `BLUR-01..10`, `BLUR-SIGNOFF`. |
+
+### 14.6 Tests planned
+`FlashChromeGlassPolicyTest` (truth table), `FlashBackdropMathTest`, `FlashChromeGlassWiringTest` (extended), `FlashBackdropRenderTest` (desktop `ImageComposeScene`: tint vs blur pixels, no darkening at edges, record count after a cursor tick), settings subtitle and host wiring tests.
