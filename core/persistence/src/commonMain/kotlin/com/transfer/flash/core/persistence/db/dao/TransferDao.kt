@@ -89,8 +89,18 @@ public interface TransferDao {
     @Query("SELECT * FROM transfers WHERE direction != '' AND dismissed = 0 AND updatedAtMs >= :sinceMs ORDER BY updatedAtMs DESC")
     public suspend fun restorable(sinceMs: Long): List<TransferEntity>
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    public suspend fun insertIfAbsent(transfers: List<TransferEntity>)
+
+    /** IDs explicitly dismissed by the user since [sinceMs], including external (swarm/Hub) tombstones (ERROR-1118). */
+    @Query("SELECT transferId FROM transfers WHERE dismissed = 1 AND updatedAtMs >= :sinceMs")
+    public suspend fun dismissedIds(sinceMs: Long): List<String>
+
     @Query("UPDATE transfers SET dismissed = 1 WHERE transferId IN (:ids)")
     public suspend fun dismiss(ids: List<String>)
+
+    @Query("UPDATE transfers SET dismissed = 0 WHERE transferId IN (:ids)")
+    public suspend fun undismiss(ids: List<String>)
 
     /** The history limit (C-05): rows nobody touched since [beforeMs] go. Returns how many. */
     @Query("DELETE FROM transfers WHERE updatedAtMs > 0 AND updatedAtMs < :beforeMs")

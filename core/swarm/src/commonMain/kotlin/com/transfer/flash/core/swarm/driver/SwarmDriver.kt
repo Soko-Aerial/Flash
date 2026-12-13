@@ -160,6 +160,8 @@ public class SwarmDriver(
 
     /** Completes once persisted state has been fed to the engine; inbound frames and announcements wait for it. */
     private val restored = CompletableDeferred<Unit>()
+    /** Persisted content keys loaded during startup restore so historical terminal rows stay marked `restored = true` (ERROR-1108). */
+    private val restoredRowKeys = SyncSet<Pair<String, ContentRoot>>()
     private var lastMalformedLogMs: Long = 0L
 
     private fun now(): Long = timeSource.nowMs()
@@ -304,6 +306,7 @@ public class SwarmDriver(
                 for (record in records) {
                     rememberOriginName(record.groupId, record.originId)
                     val normalized = rememberRecord(record)
+                    restoredRowKeys.add(record.groupId to record.root)
                     eventChannel.send(SwarmEvent.Restored(normalized, now()))
                 }
                 // A roster that reads "not a member" must persist before restored rows are failed.
@@ -893,6 +896,16 @@ public class SwarmDriver(
             (cmd.totalSize - cmd.bytesDone) / speedBps
         } else 0L
 
+        val key = cmd.groupId to cmd.root
+        val isTerminal = transferState == FlashTransferState.Completed ||
+            transferState == FlashTransferState.Failed ||
+            transferState == FlashTransferState.Cancelled
+        val isRestored = if (isTerminal) {
+            key in restoredRowKeys
+        } else {
+            restoredRowKeys.remove(key)
+        }
+
         val transfer = FlashTransfer(
             id = FlashTransferId(transferId),
             speedBytesPerSec = speedBps,
@@ -919,6 +932,7 @@ public class SwarmDriver(
             },
             sourceUri = if (record?.role == SwarmRole.ORIGIN) record.sourceUri else null,
             groupOrigin = record?.role == SwarmRole.ORIGIN,
+            restored = isRestored,
             recipients = snapshot?.recipients.orEmpty().map {
                 FlashTransferRecipient(
                     peerId = it.peerId,

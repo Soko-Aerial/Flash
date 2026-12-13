@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   simpleInviteBody, INVITE_DEFAULTS, passwordProblem, logoProblem, LOGO_MAX_BYTES, newestFirst, homeCounts, addAdminBody, departmentNames, linkPage,
+  acceptBody, departmentPeople, departmentName, newestMembers,
 } from '../src/main/resources/admin-ui/js/simple.js';
 import en from '../src/main/resources/admin-ui/js/strings/en.js';
 
@@ -126,4 +127,40 @@ test('every other SIMPLE sentence is in the plan\'s "Added in M6-5" table, word 
     assert.ok(added.has(key), key + ' is missing from the plan table');
     assert.equal(text(en[key]), added.get(key), key);
   }
+});
+
+test('accepting a join request: member by default, head only with a department', () => {
+  assert.deepEqual(acceptBody(), { body: { departmentId: null, role: 'member' } });
+  assert.deepEqual(acceptBody({ departmentId: 'ops' }), { body: { departmentId: 'ops', role: 'member' } });
+  assert.deepEqual(acceptBody({ departmentId: 'ops', head: true }), { body: { departmentId: 'ops', role: 'dept_admin' } });
+  assert.equal(acceptBody({ departmentId: '  ', head: true }).problem, 'simple.joins.headNeedsDepartment');
+  assert.equal(en['simple.joins.headNeedsDepartment'], 'Choose a department for a department head.', 'the hub says the same (OrgJoinAdminRoutes)');
+});
+
+test('an invite for a department head names the department', () => {
+  assert.deepEqual(simpleInviteBody({ department: 'ops', head: true }).body, { role: 'dept_admin', ttlMinutes: 10080, maxUses: 1, department: 'ops' });
+  assert.equal(simpleInviteBody({ head: true }).problem, 'simple.joins.headNeedsDepartment');
+  assert.equal(simpleInviteBody({ department: 'ops' }).body.role, 'member');
+});
+
+test("a department's people: heads first, revoked left out, a head by certificate cannot be demoted here", () => {
+  const dept = { id: 'ops', adminDeviceIds: ['b', 'gone'] };
+  const people = departmentPeople([
+    { deviceId: 'a', name: 'Zara', status: 'ACTIVE', role: 'member' },
+    { deviceId: 'b', name: 'Yusuf', status: 'ACTIVE', role: 'member' },
+    { deviceId: 'c', name: 'Abel', status: 'ACTIVE', role: 'dept_admin' },
+    { deviceId: 'd', name: 'Old', status: 'REVOKED', role: 'member' },
+  ], dept);
+  assert.deepEqual(people.map((p) => p.name), ['Abel', 'Yusuf', 'Zara']);
+  assert.deepEqual(people.map((p) => [p.head, p.joinedAsHead, p.canDropHead]), [[true, true, false], [true, false, true], [false, false, false]]);
+  assert.deepEqual(departmentPeople(null, null), []);
+});
+
+test('department names and the newest members', () => {
+  const deps = [{ id: 'ops', name: 'Operations' }];
+  assert.equal(departmentName('ops', deps), 'Operations');
+  assert.equal(departmentName('nope', deps), 'nope', 'an unknown id is shown as itself');
+  assert.equal(departmentName(null, deps), '');
+  const rows = [1, 5, 3, 9, 7, 2].map((n) => ({ deviceId: 'd' + n, status: n === 9 ? 'REVOKED' : 'ACTIVE', enrolledAt: n }));
+  assert.deepEqual(newestMembers(rows, 3).map((d) => d.deviceId), ['d7', 'd5', 'd3']);
 });

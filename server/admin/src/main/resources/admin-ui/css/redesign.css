@@ -733,3 +733,37 @@ dialog.drawer { border-left-color: var(--c-line); }
   .join-actions { width: 100%; }
   .join-actions > .btn { flex: 1 1 0; }
 }
+
+/* ---------------------------------------------------------------- department panel: people with actions (2026-12-10) */
+.dept-people-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-2); }
+.dept-people-actions .picker { flex: 1 1 240px; min-width: 0; }
+.person-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--c-line); border-radius: var(--r-card, 14px); overflow: hidden; }
+.person-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); padding: 10px var(--s-3); border-bottom: 1px solid var(--c-line); }
+.person-row:last-child { border-bottom: 0; }
+.person-avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; background: var(--c-accent-soft); color: var(--c-accent-text); }
+.person-text { min-width: 0; display: grid; gap: 2px; }
+.person-name { display: flex; align-items: center; gap: var(--s-2); font-weight: 600; min-width: 0; }
+.person-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-meta { display: flex; gap: var(--s-2); align-items: center; }
+.person-text p { margin: 0; }
+.person-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.join-who { display: grid; gap: 4px; padding: var(--s-3); border-radius: var(--r-control, 10px); background: var(--c-sunken); }
+
+/* ---------------------------------------------------------------- phones (SIMPLE console polish, 2026-12-10) */
+@media (max-width: 599px) {
+  /* The department panel and other drawers fill the phone; the header stays put and the body scrolls. */
+  dialog.drawer { width: 100vw; border-width: 0; }
+  dialog.dialog { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 18px 18px 0 0; max-height: 92dvh; }
+  .person-row { grid-template-columns: 36px minmax(0, 1fr); }
+  .person-actions { grid-column: 2; justify-content: flex-start; margin-top: 2px; }
+  .person-actions .btn { height: 36px; min-height: 36px; }
+  .join-actions { width: 100%; }
+  .join-actions .btn { flex: 1; height: 44px; }
+  .dialog-foot .btn { flex: 1; height: 44px; }
+  .form-actions .btn { width: 100%; }
+  .fx-bottom-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+}
+.person-row-plain { grid-template-columns: 36px minmax(0, 1fr); }
+.home-recent { display: grid; gap: var(--s-3); }
+/* The picker has no leading search icon, so its field needs no room for one. */
+.picker .input-search { padding-left: 12px; }

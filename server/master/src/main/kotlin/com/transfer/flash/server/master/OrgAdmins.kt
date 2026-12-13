@@ -75,15 +75,18 @@ class OrgAdmins(
     suspend fun changeEmail(org: OrgRecord, username: String, newEmail: String, actor: String): AdminAction {
         val address = ConsoleEmail.normalize(newEmail) ?: return AdminAction.Refused(MasterStrings.EMAIL_INVALID, invalid = true)
         val port = port(org) ?: return AdminAction.Unavailable
-        val admin = port.listAdmins().firstOrNull { it.username == username } ?: return AdminAction.NotFound
+        val admins = port.listAdmins()
+        val admin = admins.firstOrNull { it.username == username } ?: return AdminAction.NotFound
         if (admin.email == address) return AdminAction.Done()
+        if (admins.any { it.username != username && it.email == address }) return AdminAction.Refused(MasterStrings.EMAIL_TAKEN)
         val hooks = hooksFor(org.orgId)
         if (!hooks.reserveConsoleEmail(address)) return AdminAction.Refused(MasterStrings.EMAIL_TAKEN)
         var result: AdminEmailChange? = null
         try {
             result = port.changeEmail(username, address)
         } finally {
-            if (result !is AdminEmailChange.Changed) hooks.releaseConsoleEmail(address)
+            // Taken means another administrator of this same organisation already holds the address; never drop their index row.
+            if (result !is AdminEmailChange.Changed && result != AdminEmailChange.Taken) hooks.releaseConsoleEmail(address)
         }
         return when (result) {
             AdminEmailChange.NotFound -> AdminAction.NotFound

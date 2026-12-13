@@ -89,6 +89,7 @@ class MasterConsoleWebTest {
         MasterConsoleWeb(
             auth, store, audit, provisioner, operations, orgAdmins, MasterMail(smtp, outbox, store, audit) { now }, runtimes, delegations, PUBLIC,
             StaticAssets("master-shared-fixture"),
+            monitor = MasterMonitor(store, runtimes, delegations, MasterMail(smtp, outbox, store, audit) { now }, root) { now },
         ).install(this)
     }
 
@@ -543,6 +544,83 @@ class MasterConsoleWebTest {
             assertTrue(client.get(path).status.value in setOf(400, 404), path)
         }
         assertEquals("no-store", client.get("/master/api/v1/orgs").headers[HttpHeaders.CacheControl])
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ monitoring
+
+    @Test
+    fun monitoringNeedsASignedInOperatorAndShowsEachOrganisationsHealthAndCounts() = testApplication {
+        console()
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/master/api/v1/monitor").status)
+        val op = signIn()
+        val acme = op.create("acme", "Acme Works", 40).org
+        op.create("beta", "Beta Ltd", 10)
+        ports[acme.orgId]!!.statsAnswer = com.transfer.flash.server.tenancy.TenantStats(
+            activeDevices = 7, revokedDevices = 1, onlineDevices = 3, pendingInvites = 2, waitingToJoin = 4,
+            departments = 2, groups = 5, queuedMessages = 11, queuedBytes = 2048, consoleAdmins = 1,
+        )
+
+        val r = op.get("/monitor")
+        assertEquals(HttpStatusCode.OK, r.status, r.bodyAsText())
+        val m = HubRestCodec.decode<MasterMonitorDto>(r.bodyAsText())
+        assertEquals(now, m.generatedAtMs)
+        assertTrue(m.host.heapMaxBytes > 0 && m.host.threads > 0 && m.host.processors > 0)
+        assertEquals(listOf("acme", "beta"), m.orgs.map { it.slug }.sorted())
+        val a = m.orgs.single { it.slug == "acme" }
+        assertEquals("running", a.runtime)
+        assertTrue(a.answers, "a running hub whose probe answers")
+        assertEquals(40, a.maxDevices)
+        assertEquals(7L, a.activeDevices)
+        assertEquals(3, a.onlineDevices)
+        assertEquals(4, a.waitingToJoin)
+        assertEquals(11L, a.queuedMessages)
+        assertNotNull(a.delegationValidToMs, "the delegation the master installed")
+        val b = m.orgs.single { it.slug == "beta" }
+        assertNull(b.activeDevices, "a hub that cannot tell shows no counts, never zeros")
+        assertTrue(m.mail.configured)
+
+        failing += "beta"
+        runtimes.stop(b.orgId)
+        val stopped = HubRestCodec.decode<MasterMonitorDto>(op.get("/monitor").bodyAsText()).orgs.single { it.slug == "beta" }
+        assertEquals("stopped", stopped.runtime)
+        assertFalse(stopped.answers)
+    }
+
+    @Test
+    fun changingAnAdminsEmailToAnotherAdminInTheSameOrgKeepsTheirReservation() = testApplication {
+        console()
+        val op = signIn()
+        val id = op.create("acme", "Acme Works", 40).org.orgId
+        val port = ports.getValue(id)
+        val first = port.adminList.single().username
+        port.adminList += AdminSummary("adm_second", "Second", "ORG_ADMIN", false, false, false, now, email = "second@acme.example")
+        assertTrue(hooks.hooksFor(id).reserveConsoleEmail("second@acme.example"))
+
+        val conflict = op.post("/orgs/$id/admins/$first/email", """{"email":"second@acme.example"}""")
+        assertEquals(HttpStatusCode.Conflict, conflict.status)
+        assertEquals(id, store.consoleLoginOrg("second@acme.example"), "the other admin's login index row must stay intact")
+    }
+
+    @Test
+    fun monitoringReturnsWithinTimeoutWhenOneHubStatsBlocks() = testApplication {
+        console()
+        val op = signIn()
+        val hung = op.create("acme", "Acme Works", 40).org
+        op.create("beta", "Beta Ltd", 10)
+        ports[hung.orgId]!!.statsHook = {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(10_000) }
+            null
+        }
+        val started = System.nanoTime()
+        val r = op.get("/monitor")
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals(HttpStatusCode.OK, r.status, r.bodyAsText())
+        assertTrue(elapsedMs < 5_000, "monitoring must return near the 3 s limit, not wait 10 s (took ${elapsedMs}ms)")
+        val m = HubRestCodec.decode<MasterMonitorDto>(r.bodyAsText())
+        val a = m.orgs.single { it.slug == "acme" }
+        val b = m.orgs.single { it.slug == "beta" }
+        assertFalse(a.answers, "a hung hub shows as not answering")
+        assertTrue(b.answers, "healthy hubs still answer alongside a hung one")
     }
 
     companion object {

@@ -5,6 +5,7 @@ import com.transfer.flash.server.admin.AdminTenantPort
 import com.transfer.flash.server.admin.ConsoleAccounts
 import com.transfer.flash.server.tenancy.MasterHooks
 import com.transfer.flash.server.tenancy.TenantAdminPort
+import com.transfer.flash.server.tenancy.TenantStats
 import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.HubRoles
 import com.transfer.flash.core.hubprotocol.certs.GroupRosterStatement
@@ -140,11 +141,31 @@ class HubServices private constructor(
     /** Join requests (M5, §9); null while the hub awaits its delegation and cannot enrol anyone. */
     val orgJoin: OrgJoinRequests?,
     private val clock: () -> Long,
+    private val mailboxStats: com.transfer.flash.server.observability.MailboxStats,
 ) {
     private val log = LoggerFactory.getLogger(HubServices::class.java)
 
     /** This hub's administrators as its master sees them (§7.8). A standalone hub has it too, but nobody calls it. */
-    val tenantAdmins: TenantAdminPort by lazy { AdminTenantPort(admins, consoleAccounts, audit, identities) }
+    val tenantAdmins: TenantAdminPort by lazy { AdminTenantPort(admins, consoleAccounts, audit, identities, ::tenantStats) }
+
+    /** The counts the master's Monitoring page shows (§7.9); every one is a count, never a name. */
+    private fun tenantStats(): TenantStats {
+        val now = clock()
+        val byStatus = identities.countByStatus()
+        val invites = identities.countInvitesByState(now, null)
+        return TenantStats(
+            activeDevices = byStatus[DeviceStatus.ACTIVE] ?: 0L,
+            revokedDevices = byStatus[DeviceStatus.REVOKED] ?: 0L,
+            onlineDevices = identities.activeDeviceIds().count { directory.isOnline(it) },
+            pendingInvites = invites[com.transfer.flash.server.identity.InviteState.PENDING] ?: 0,
+            waitingToJoin = orgJoin?.pendingCount(now) ?: 0,
+            departments = directory.listDepartments().size,
+            groups = directory.listGroups().size,
+            queuedMessages = mailboxStats.queuedCount(),
+            queuedBytes = mailboxStats.queuedBytes(),
+            consoleAdmins = admins.listAdmins().size,
+        )
+    }
 
     /** SIMPLE console accounts and links (M6, §10.2), shared by the console routes and [tenantAdmins]. */
     val consoleAccounts: ConsoleAccounts by lazy { ConsoleAccounts(admins, ConsoleAccounts.consoleUrl(config), clock) }
@@ -612,6 +633,7 @@ class HubServices private constructor(
             return HubServices(
                 config, engine, db, delegations, identities, directory, announcements, fileStore, admins, audit, revocations, enrollment,
                 challengeAuth, bearerTokens, limits, tls, deviceNames, scheduler, delegationFile, masterHooks, orgJoin, clock,
+                mailboxStatsView,
             )
         }
 

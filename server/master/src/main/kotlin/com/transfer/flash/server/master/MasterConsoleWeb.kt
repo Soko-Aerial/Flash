@@ -53,6 +53,8 @@ class MasterConsoleWeb(
     private val publicUrl: String,
     private val shared: StaticAssets?,
     private val assets: StaticAssets = StaticAssets("master-ui"),
+    /** The Monitoring page's numbers (§7.9); null answers 404, as in tests that build the console without one. */
+    private val monitor: MasterMonitor? = null,
 ) {
     fun install(app: Application) {
         app.installRequestPathGuard()
@@ -76,6 +78,11 @@ class MasterConsoleWeb(
                 orgRoutes()
                 get("/audit") { call.signedIn() ?: return@get; auditPage(call) }
                 mailRoutes()
+                get("/monitor") {
+                    call.signedIn() ?: return@get
+                    val m = monitor ?: return@get call.notFound()
+                    call.respondJson(m.snapshot())
+                }
                 route("{...}") { handle { call.notFound() } }
             }
         }
@@ -292,7 +299,7 @@ class MasterConsoleWeb(
     private suspend fun auditPage(call: ApplicationCall) {
         val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, MAX_AUDIT_PAGE) ?: DEFAULT_AUDIT_PAGE
         val offset = call.request.queryParameters["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-        val chain = audit.verify()
+        val chain = if (call.request.queryParameters["verify"] == "full") audit.verify() else audit.verifyCached()
         call.respondJson(
             MasterAuditPageDto(
                 audit.page(limit, offset).map { MasterAuditEntryDto(it.id, it.atMs, it.actor, it.action, it.target, it.details) },

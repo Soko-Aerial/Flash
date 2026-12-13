@@ -222,7 +222,7 @@ internal fun Route.simpleLinkRoutes(d: AdminApiDeps) {
             d.masterHooks.queueMail(address, MailTemplateId.EMAIL_CHANGE_CONFIRM, mapOf("new_email" to address, "link" to d.accounts.linkUrl(LinkPurpose.EMAIL_CHANGE, link.token)))
             queued = true
         } finally {
-            if (!queued) d.releaseEmail(address)
+            if (!queued && d.admins.loadAdminByEmail(address) == null) d.releaseEmail(address)
         }
         d.audit.log(session.username, "admin.email.change.request", "to=${ConsoleEmail.mask(address)}")
         call.respondJson(MessageDto(SimpleLinkText.emailChangeSent(address), address), HttpStatusCode.Accepted)
@@ -278,7 +278,7 @@ internal suspend fun ApplicationCall.simpleAddAdmin(d: AdminApiDeps, session: Ad
     try {
         created = d.accounts.createAdmin(address, b.role, departments, session.username)
     } finally {
-        if (created == null) d.releaseEmail(address)
+        if (created == null && d.admins.loadAdminByEmail(address) == null) d.releaseEmail(address)
     }
     if (created == null) return respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, SimpleLinkText.EMAIL_TAKEN)
     val username = created.admin.username

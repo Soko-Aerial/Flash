@@ -56,7 +56,8 @@ const LAYOUTS = {
       { label: 'nav.group.organisation', ids: ['home', 'joins', 'devices', 'invite', 'organization', 'announcements'] },
       { label: 'nav.group.advanced', ids: ['audit'] },
     ],
-    bottom: ['home', 'joins', 'devices', 'invite'],
+    // Phones: Home, Requests, People, Departments; Invite is a button on Home, People and each department, and stays in More.
+    bottom: ['home', 'joins', 'devices', 'organization'],
     home: 'home',
     badge: 'joins',
     // FULL addresses the shared pages still link to (an empty People list links `#/invites`).

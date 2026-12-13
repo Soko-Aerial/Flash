@@ -67,7 +67,10 @@ class MasterServer(
         OrgListing(db, listingKey, config.publicUrl, clock),
     )
 
-    val console = MasterConsoleWeb(auth, store, audit, provisioner, operations, orgAdmins, mail, runtimes, delegations, config.publicUrl, consoleShared)
+    val console = MasterConsoleWeb(
+        auth, store, audit, provisioner, operations, orgAdmins, mail, runtimes, delegations, config.publicUrl, consoleShared,
+        monitor = MasterMonitor(store, runtimes, delegations, mail, config.dataDir),
+    )
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "flash-master-daily").apply { isDaemon = true } }
 

@@ -1,5 +1,6 @@
 package com.transfer.flash.server.orgjoin
 
+import com.transfer.flash.core.hubprotocol.certs.DeviceCert
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.HubAuth
 import com.transfer.flash.core.hubprotocol.rest.OrgJoinRequestCreateDto
@@ -255,6 +256,18 @@ class OrgJoinRequestsTest {
     }
 
     @Test
+    fun acceptingNeverMintsAnAdministratorAndAHeadNeedsADepartmentAndTheScope() {
+        val c = created()
+        assertFailsWith<IllegalArgumentException> { requests.accept(c.requestId, "eng", "alice", t0, DeviceCert.ROLE_ADMIN) }
+        assertFailsWith<IllegalArgumentException> { requests.accept(c.requestId, null, "alice", t0, DeviceCert.ROLE_DEPT_ADMIN) }
+        // This hub's delegation carries enrol:member only, so a head is refused in words before anything is minted.
+        val refused = assertFailsWith<IllegalArgumentException> { requests.accept(c.requestId, "eng", "alice", t0, DeviceCert.ROLE_DEPT_ADMIN) }
+        assertTrue(refused.message!!.contains("enrol:dept_admin"))
+        assertEquals(OrgJoinStatus.PENDING, requests.get(c.requestId, t0)!!.status)
+        assertEquals(0L, db.withConnection { it.scalarLong("SELECT COUNT(*) FROM hub_invites") })
+    }
+
+    @Test
     fun acceptingRefusesWhatAConsoleInviteWouldRefuse() {
         val httpsOnly = EnrollmentService(root.toBase64Spki(), delegate.private, delegation, store = identities, requireHttpsInvites = true)
         val plain = OrgJoinRequests(db, identities, httpsOnly, SecretBox.ofKey(ByteArray(32)), "http://hub.test")
@@ -379,6 +392,67 @@ class OrgJoinRequestsTest {
         assertNull(requests.list(OrgJoinStatus.PENDING, "garbage!", 3, t0))
         assertFailsWith<IllegalArgumentException> { requests.list("waiting", null, 3, t0) }
         assertFailsWith<IllegalArgumentException> { requests.list(OrgJoinStatus.PENDING, null, OrgJoinRequests.MAX_PAGE + 1, t0) }
+    }
+
+    @Test
+    fun pollDoesNotTakeTheAdvisoryWriteLock() {
+        val c = created()
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val holder = pool.submit {
+                db.withConnection { conn ->
+                    conn.autoCommit = false
+                    try {
+                        conn.createStatement().use { it.execute("SELECT pg_advisory_xact_lock(73918264)") }
+                        locked.countDown()
+                        release.await(10, TimeUnit.SECONDS)
+                    } finally {
+                        conn.rollback()
+                        conn.autoCommit = true
+                    }
+                }
+            }
+            assertTrue(locked.await(5, TimeUnit.SECONDS), "write lock acquired on another connection")
+            val view = assertNotNull(requests.poll(c.requestId, c.pollToken, t0 + 1))
+            assertEquals(OrgJoinStatus.PENDING, view.status)
+            release.countDown()
+            holder.get(5, TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aDifferentKeyDoesNotLearnActiveMembershipAndARevokedKeyCannotRejoinUnderAnyId() {
+        val token = enrollment.createInvite("https://hub.test", InviteScope(expiry = t0 + 60_000), t0).token
+        enrol(token, "dev-member", phone, t0).getOrThrow()
+        val stranger = FlashCrypto.generateEcKeyPair()
+        assertIs<OrgJoinCreateOutcome.Created>(requests.create(body(deviceId = "dev-member", key = stranger, createdAtMs = t0 + 1), "ip", t0 + 2))
+
+        // Revoke dev-member: neither the same id nor a fresh id with that revoked key may ask or enrol.
+        identities.setStatus("dev-member", com.transfer.flash.server.identity.DeviceStatus.REVOKED, t0 + 5)
+        assertEquals(OrgJoinCreateOutcome.Revoked, requests.create(body(deviceId = "dev-member", key = phone, createdAtMs = t0 + 10), "ip", t0 + 10))
+        assertEquals(OrgJoinCreateOutcome.Revoked, requests.create(body(deviceId = "dev-fresh", key = phone, createdAtMs = t0 + 11), "ip", t0 + 11))
+        val newInvite = enrollment.createInvite("https://hub.test", InviteScope(expiry = t0 + 120_000), t0 + 12).token
+        assertTrue(enrol(newInvite, "dev-fresh", phone, t0 + 12).isFailure, "revoked key cannot enrol under a new deviceId")
+    }
+
+    @Test
+    fun acceptChecksDepartmentInsideTheTransactionAndRejectAllClearsWaiting() {
+        val c1 = created(body(deviceId = "dev-a", createdAtMs = t0 + 1), nowMs = t0 + 1)
+        val c2 = created(body(deviceId = "dev-b", createdAtMs = t0 + 2), nowMs = t0 + 2)
+        assertEquals(
+            OrgJoinDecision.DepartmentNotFound,
+            requests.accept(c1.requestId, "dept-deleted", "alice", t0 + 5) { _, _ -> false },
+        )
+        assertEquals(OrgJoinStatus.PENDING, requests.get(c1.requestId, t0 + 5)!!.status)
+        assertEquals(2, requests.rejectAllPending("closed", "alice", t0 + 6))
+        assertEquals(OrgJoinStatus.REJECTED, requests.get(c1.requestId, t0 + 6)!!.status)
+        assertEquals(OrgJoinStatus.REJECTED, requests.get(c2.requestId, t0 + 6)!!.status)
+        assertEquals(0, requests.rejectAllPending("closed", "alice", t0 + 7))
     }
 
     private fun FlashCrypto.Companion.sha256FingerprintHexOf(pair: KeyPair): String =

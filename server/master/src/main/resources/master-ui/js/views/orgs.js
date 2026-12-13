@@ -123,6 +123,11 @@ export async function createView(main) {
               });
               showCreated(main, created);
             } catch (e) {
+              // J7: when setup stopped mid-way (409 with `org`), open that organisation's page where Retry and Discard live.
+              if (e && e.status === 409 && e.body && e.body.org && e.body.org.orgId) {
+                go(['orgs', String(e.body.org.orgId)]);
+                return;
+              }
               const target = fieldOf(e.message);
               if (target) {
                 fields[target].setError(e.message);

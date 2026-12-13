@@ -45,3 +45,45 @@ body { margin: 0; background: var(--c-bg); color: var(--c-text); font-family: va
 
 /* The empty header cell above a row's actions carries the header band too, so the band runs the table's full width. */
 .table thead td { background: var(--c-sunken); border-bottom: 1px solid var(--c-line); }
+
+/* ---------------------------------------------------------------- monitoring (§7.9) */
+.m-mon-h { margin: 0 0 var(--s-3); font-size: var(--fs-md); }
+.m-mon-h2 { margin-top: var(--s-5); }
+.m-att-card { padding: var(--s-4) var(--s-5); }
+.m-att-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.m-att { display: flex; align-items: baseline; gap: var(--s-2); }
+.m-att-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; transform: translateY(-1px); background: var(--c-accent); }
+.m-att-bad .m-att-dot { background: var(--c-bad); }
+.m-att-warn .m-att-dot { background: var(--c-warn); }
+.m-att-ok { margin: 0; color: var(--c-ok); }
+.m-mon-grid { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.m-mon-card { padding: var(--s-4) var(--s-5); display: grid; gap: var(--s-3); align-content: start; }
+.m-metric { display: grid; gap: 4px; }
+.m-metric-label { font-size: var(--fs-sm); color: var(--c-muted); }
+.m-metric-value { font-size: var(--fs-lg); font-weight: 600; }
+.m-metric-sub { font-size: var(--fs-sm); color: var(--c-muted); }
+.m-bar { height: 6px; border-radius: 3px; background: var(--c-sunken); overflow: hidden; }
+.m-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--c-ok); }
+.m-bar-warn > span { background: var(--c-warn); }
+.m-bar-bad > span { background: var(--c-bad); }
+.m-org-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.m-org-card { display: grid; gap: var(--s-3); padding: var(--s-4) var(--s-5); color: inherit; text-decoration: none; height: 100%; box-sizing: border-box; }
+.m-org-card:hover { border-color: var(--c-accent); }
+.m-org-card:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+.m-org-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.m-org-name { font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-org-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3) var(--s-2); margin: 0; }
+.m-fact dt { font-size: var(--fs-xs, 12px); color: var(--c-muted); }
+.m-fact dd { margin: 2px 0 0; font-weight: 600; }
+.m-fact-hot dd { color: var(--c-warn); }
+.m-org-foot { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); border-top: 1px solid var(--c-line); padding-top: var(--s-3); }
+
+@media (max-width: 640px) {
+  .m-main { padding: var(--s-4) var(--s-3); gap: var(--s-4); }
+  .m-nav { overflow-x: auto; scrollbar-width: none; }
+  .m-nav-link { white-space: nowrap; min-height: 40px; display: inline-flex; align-items: center; }
+  .m-user { display: none; }
+  .m-org-cards { grid-template-columns: minmax(0, 1fr); }
+  .m-mon-grid { grid-template-columns: minmax(0, 1fr); }
+  .table-host, .table-wrap { overflow-x: auto; }
+}

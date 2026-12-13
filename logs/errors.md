@@ -434,6 +434,9 @@ Published all 19 `2.3.0-beta.1` KMP modules into `build\scratch-m2`, ran `:sampl
 ### Status
 RESOLVED
 
+### 2026-12-05 recurrence on `bb12b9b5`
+All 19 SDK publication tasks succeeded against a scratch Maven-local directory. The desktop sample's strict build rejected 20 current Flash `.module` artifacts under the same version. An offline diagnostic with lenient verification also reported JVM JAR mismatches and compiled the sample. The original resolution covered the earlier publication. Current branch publication verification is OPEN.
+
 ## ERROR-1041 — Desktop invite installer tasks require WiX on `PATH`
 
 ### Date
@@ -18874,6 +18877,273 @@ Host suites `:core:calling:jvmTest` and `:core:calling:testAndroidHostTest` (see
 
 ### Status
 OPEN until `CALLHW-03`.
+
+
+## ERROR-1108 — Android transfer notifications can linger at 100% or return after completion
+
+### Date
+2026-12-05
+
+### Area
+Android transfer notification lifecycle, Windows transfer toasts and shared swarm rows.
+
+### Symptoms
+The owner reports that Android can show a transfer notification again after the transfer finished, and that a notification can get stuck at 100%. Phone model, OS version, direction, transfer type and the matching Transfers row state were not captured.
+
+### Code evidence
+- Android's 500 ms progress posting interval is bypassed when the percentage changes. Android can drop rapid updates. If a terminal replacement is dropped, the previous ongoing card has no timeout. This is a candidate when the matching row is already terminal.
+- A swarm origin's active row starts with 100% of its **local** bytes. Android and Transfers show those bytes as send progress, and retention expiry later projects as a failure. The foreground service counts that origin as active transfer work even while idle.
+- Swarm restore omits the `restored` marker. If an asynchronously loaded terminal row arrives after the Android observer's first snapshot, it can be announced as a live result.
+- Windows deliberately replays foreground-suppressed outcomes for up to 60 seconds after losing focus, and currently labels swarm transfer toasts `LAN`.
+
+### Verification and next step
+Source review and Android Developer documentation. Compare the card and row during `XFERNOTE-01..04` to distinguish Android delivery, restore timing and swarm-origin presentation. The full report records expected behavior and fix order. [Transfer notification review](../docs/audit/2026-12-05-transfer-notification-review.md)
+
+### Status
+OPEN, review only. The exact cause on the owner's device still needs a capture.
+
+
+## ERROR-1109 — Android LAN sends fail after a WebSocket queue stall or close
+
+### Date and evidence
+2026-12-05 review of the Android 2.3.2 Infinix export. On 2 Dec at 07:22 and 07:42 UTC, three attempts failed. L3767–3805 and L4206–4249 show six 5-second socket queue waits, two ACK-drain failures and one all-channels failure. Retry completed two of the same IDs. The peer cancelled the other.
+
+### Cause and next check
+The WebSocket queue returns failure on a bounded wait. Two attempts also lost the link. The third had no close in that failure window. Capture both endpoints and the chosen data route to distinguish local writer stall, remote reader stall and link loss. See FLOG-01.
+
+### Status
+OPEN. Field behavior observed. No fix applied.
+
+## ERROR-1110 — The Android app transfer host omits source identity verification on LAN sends
+
+### Date and evidence
+2026-12-05. All nine send attempts report source identity unavailable at L3660–4660. Current source confirms `DiscoveryEngineHolder` constructs the app's transfer repository without `sourceIdentityProvider`, although `Flash.kt` wires one for the SDK. The app therefore bypasses the stored/current source check and cannot use positional reads through that gate. The capture has no evidence of data corruption.
+
+### Next check
+Reuse the SDK source identity reader in the app host and verify unchanged, changed and unidentifiable legacy resume inputs via the normal Android UI. FLOG-02, ADR-352.
+
+### Status
+OPEN. Code and field warning verified. No fix applied.
+
+### Host follow-up
+2026-12-05 at `bb12b9b5`: with one confirmed chunk and stored source identity, the real repository opened no channel when the provider reported the file had changed. The same fixture attempted one channel when the provider was null or returned null. The fake channel deliberately stopped there. This confirms both missing wiring and unreadable current identity bypass the source gate. FLOG-02 physical check remains TODO.
+
+## ERROR-1111 — Android LAN reconnect and handshake bursts interfere with reachability
+
+### Date and evidence
+2026-12-05. The Android 2.3.2 export shows 15,769 outbound dials, 345 rejected inbound handshakes, 95 capped admissions and 127 admitted sessions. One remote source dominates the rejections. The 83 TLS record errors each have a pair of continuation lines. There were 483 multicast rebind requests and 28 announce failures.
+
+### Next check
+Capture both peers across a link change or wake. Measure exact per-peer attempt outcomes, route changes and interface failures before deciding whether pacing, route retention or interface recovery needs correction. Do not loosen a working admission cap on this evidence. FLOG-03.
+
+### Status
+OPEN. Churn is observed, its source remains unproven.
+
+## ERROR-1112 — Repeated Android engine initialization and explicit session shutdowns need ownership evidence
+
+### Date and evidence
+2026-12-05. There are 216 server and restoration sequences, 156 thermal registrations from the app-start path, 68 session closes with Network stopped and 31 alternate server-port binds in the export. Typical repeated intervals cluster near ten and sixteen minutes.
+
+### Next check
+Distinguish scheduled or user-driven engine starts from Android process exits. The app-only export omits the worker/service owner's reason and system exit evidence. FLOG-04.
+
+### Status
+OPEN. Cause and frequency under controlled conditions remain unverified.
+
+## ERROR-1113 — Android thermal state rapidly toggles between NONE and SEVERE
+
+### Date and evidence
+2026-12-05. The Infinix export contains 36 rapid returns to SEVERE within fifteen seconds of recovery, including an OS drop to NONE followed by a 45.1 °C battery escalation 466 ms later (L45110–45111). The OS listener and battery heuristic both write the same status. The raw OS callback can clear a battery-based escalation without waiting for the battery's dwell/cooling rule.
+
+### Next check
+Test independent source state and a stable combined outcome on the hot device. FLOG-05. The same capture repeats the separate ERROR-1092 A/V diagnostics units issue.
+
+### Status
+OPEN. Field oscillation and competing writers verified. No fix applied.
+
+### Host follow-up
+2026-12-05 at `bb12b9b5`: a standalone fixture compiled the unchanged governor and supplied fake Android thermal and battery callbacks. A steady 45.1 °C battery with an OS recovery event produced SEVERE at 1000 ms, NONE at 2000 ms and SEVERE at 2466 ms. The 466 ms swing matched the field case. FLOG-05 physical check remains TODO.
+
+## ERROR-1114 — Routine app-export telemetry crowds out field evidence
+
+### Date and evidence
+2026-12-05. 13,294 of 13,349 warnings count time between database callbacks. The largest gap is 3 h 20 m without a SQLite exception. 10,705 presence polls and 15,769 dial records also compete for the file log. The export omits Android NotificationService and foreground-service notification detail needed for ERROR-1108.
+
+### Next check
+Bound repeated diagnostics and correlate an app export with system logcat and the Transfers row. FLOG-07 and XFERNOTE-01/02.
+
+### Status
+OPEN. Volume and export boundary verified. No fix applied.
+
+## ERROR-1115 — Hub presence and directory sync become unreachable in the Android field log
+
+### Date and evidence
+2026-12-05. The reviewed export contains a 3 Dec interval beginning at 10:54:44 UTC with 95 consecutive unreadable presence polls and two sync failures. A readable response returned at 11:19:41 UTC. There are 121 unreadable presence results and four unreachable syncs across the export. The local lease remained valid. The client log alone cannot distinguish handset connectivity from a Hub endpoint or service interruption.
+
+### Next check
+Capture client and server logs across a controlled outage, including presence and relay acknowledgements. FLOG-06.
+
+### Status
+OPEN. Field interruption and recovery observed. No fix applied.
+
+
+## ERROR-1116 — Android Share can send accompanying text to a newly opened conversation
+
+### Observed and cause
+2026-12-05, Android Share call sites traced and repository behavior host-reproduced at `bb12b9b5`. Both Android system-share branches (already paired and pair-then-send) capture the selected recipient for files. After asynchronous file preparation, they call `chatRepository.sendText(text)`. The repository resolves `activeConversationId` at that later call. A switch can redirect the text to the new chat or closing the conversation can drop it. A content provider with no known size makes file preparation read the stream before that call.
+
+### Verification and next step
+A real messaging repository probe switched from A to B and found the late note queued for B. Closing the chat before a second late send dropped that note. The explicit-recipient control queued for A while B was open. Check both Android paths using the existing explicit-recipient API. UXB-02 covers device delivery with a delayed input source.
+
+### Status
+OPEN.
+
+## ERROR-1117 — Android file batch summaries count selected items as if they were accepted
+
+### Observed and cause
+2026-12-05. Android Share shows its positive summary before starting the asynchronous results, while Nearby uses the original selection count. Neither path includes the number accepted or points to a failed item. Even a transfer returning an ID can already be Failed for an empty or unreadable file. Compare Android Share and Nearby with a mixed batch and an all-fail batch.
+
+### Verification and next step
+Source-confirmed. Report preparation and per-item results separately, distinguishing accepted or queued items from failures. UXB-03.
+
+### Status
+OPEN.
+
+## ERROR-1118 — Cleared swarm or Hub transfer history can reappear after restart
+
+### Observed and cause
+2026-12-05. A real shared repository host probe cleared an external terminal row, waited for the dismissal store call, then recreated the repository and observed the same row return. The dismissal ID is kept in a process-local set and persisted by updating the internal transfer table. The repository only persists internal identities. The swarm and Hub file bindings publish from separate stores.
+
+### Verification and next step
+The external-row recreation was reproduced on the host. Persist an appropriate external dismissal keyed by stable identity and preserve the underlying downloaded file and group availability. UXB-05 verifies both external routes with a direct-transfer control.
+
+### Status
+OPEN.
+
+## ERROR-1119 — Windows skips a locked received file after a failed clear
+
+### Observed and cause
+2026-12-05. Windows prevented deletion of a synthetic received file held open without delete sharing. The actual ownership manifest dropped the file after the same delete-and-forget sequence used by DesktopHelpers. Reopening the manifest still hid the file. Custom save locations use the manifest for both storage counts and subsequent clears. An unrelated synthetic control file remained intact.
+
+### Verification and next step
+Host-reproduced. Retain ownership for unsuccessful deletions, report the remaining files, and retry safely after the viewer closes. UXB-06.
+
+### Status
+OPEN.
+
+## ERROR-1120 — WebRTC JVM test fixture supplies null audio module to a factory that requires one
+
+### Observed and cause
+2026-12-05. The vendored JVM suite ran 28 cases, of which 15 failed and 5 were skipped. DataChannelTest and PeerConnectionTest fail during initialization with `audioModuleBuilder returned null`. JVM `setupMocks` explicitly sets the builder to return null, while the factory rejects null. The reported failures precede the networking assertions.
+
+### Verification and next step
+Host test XML and source agree. Repair the headless test setup and rerun all native cases. This failure does not establish a defect in the installed Windows call path. UXB-09.
+
+### Status
+OPEN.
+
+## ERROR-1121 — Windows chat and transfer history can silently fail to open a moved file
+
+### Observed and cause
+2026-12-05. Desktop's chat/history opener exits on a missing file, and system open failures are swallowed. The completion toast has a user-visible unavailable-file outcome that the other routes do not use. The most routine trigger is moving a downloaded file elsewhere in Explorer.
+
+### Verification and next step
+Source-confirmed. Make chat/history Open consistently return an actionable result to its caller. UXB-07 covers all three entry points.
+
+### Status
+OPEN.
+
+## Group and offline sync review — 2026-12-05
+
+Environment for ERROR-1122–1129: Windows host and Android-host JVM fixtures against feature/telegram-audit-p1w2-p2 at bb12b9b5. Old Android field evidence and source references are in [the audit](../docs/audit/2026-12-05-group-and-offline-sync-review.md). Physical verification remains in GSO-01–09.
+
+## ERROR-1122 — Failed local group history requests consume the safe resume budget
+
+### Symptoms and cause
+Three attempts without a session exhaust the window-floor budget. The next successful transport request can start after the newest local row, leaving a gap below it and advancing the watermark past that gap. The budget is consumed before the transport returns its outcome in sendSyncRequestFor. This is a separate trigger of the earlier ERROR-126 cursor problem.
+
+### Evidence and next step
+Host probe with two real repositories and a transport rejecting the first three requests. Make unsent attempts preserve the safe cursor and maintain a bound on real fallback requests. GSO-02.
+
+### Status
+OPEN.
+
+## ERROR-1123 — A partial paged catch-up can discard the remaining holders
+
+### Symptoms and cause
+After receiving some pushes and losing the terminating marker, the CatchUpLane watchdog categorizes the response like a finished legacy round. This also happens for a holder already known to support markers. The lane drops waiting peers and suppresses new offers during the cooldown.
+
+### Evidence and next step
+A three-repository host probe made a known paged holder lose its marker. The queued holder was never asked and the older message remained missing. Manually asking a reachable alternative recovered it. Keep an interrupted paged chain resumable and advance the lane only on the appropriate completion or verified fallback. GSO-03.
+
+### Status
+OPEN.
+
+## ERROR-1124 — Delete for everyone can be missed permanently by an offline LAN member
+
+### Symptoms and cause
+The repository records a local tombstone and tries a group delete frame without persisting a pending mutation for unreachable peers. Catch-up skips deleted rows. With no Hub path to queue the frame, a returning member can retain its old copy.
+
+### Evidence and next step
+Two real repositories held the same message. The transport refused the delete while the recipient was offline. After reconnection, a later control message arrived and the older copy remained undeleted. Add bounded durable reconciliation with existing author and member checks. GSO-04.
+
+### Status
+OPEN.
+
+## ERROR-1125 — Not now cuts off history at the tap instead of the join
+
+### Symptoms and cause
+The pending state remembers when the app created the join card. The choice stores a new decidedAtMs, and GroupHistoryPolicy uses only this later timestamp for a zero-history request. Messages that arrived after membership but while the card was pending can be skipped.
+
+### Evidence and next step
+A probe seeded one message after membership and before the choice, and another after the choice. Only the second caught up. Separate the authorized join boundary from the user's chosen amount of earlier history. GSO-05.
+
+### Status
+OPEN.
+
+## ERROR-1126 — A vanished Hub roster leaves stale active membership in Chats
+
+### Symptoms and cause
+Authoritative directory sync replaces its signed roster set. Group chat projection only visits groups still in that set and never deactivates old Hub rows for omitted groups.
+
+### Evidence and next step
+A host probe removed an already projected group from the verified roster view. The local member row stayed active. Carry authoritative removals through projection and preserve current behavior for incomplete snapshots. GSO-06.
+
+### Status
+OPEN.
+
+## ERROR-1127 — A Hub group rename can be missed across a process restart
+
+### Symptoms and cause
+A persisted group title is compared with an in-memory last projected Hub name. After restart, the old group title is present but the previous roster name used to classify it as managed is absent.
+
+### Evidence and next step
+Recreated a real chat repository with the old persisted conversation and a renamed Hub roster. Chat kept the old title while the roster knew the new name. Persist title provenance or the last applied Hub name and preserve intentional local overrides. GSO-07.
+
+### Status
+OPEN.
+
+## ERROR-1128 — Group history can fail silently when no eligible holder connects
+
+### Symptoms and cause
+Load older messages saves the choice and reports success before any holder answers. The activity banner appears only when a newly inserted row arrives. The manual action is gated to g2- groups, so regular Hub-created groups do not offer it through this UI.
+
+### Evidence and next step
+Source-confirmed on the Android, Windows and shared UI path. Add a waiting, unavailable, or completed outcome and distinguish pending mailbox delivery from peer history fetch. GSO-01/08.
+
+### Status
+OPEN.
+
+## ERROR-1129 — Session-up schedules group history for peers outside the group
+
+### Symptoms and cause
+sendGroupSyncRequests lists the local device's active groups and tries the just-connected peer in every one. It does not check whether the peer is active in the specific group. The recipient refuses the request. A false lead still uses one holder slot until the watchdog replaces it.
+
+### Evidence and next step
+A host probe saw the repository send a request to a paired nonmember and observed no response. Filter candidate selection to shared active membership, distinguish scheduling from a handed-off send, and keep the current receiving trust checks. GSO-01.
+
+### Status
+OPEN.
 
 ## ERROR-1130 — First launch after a fresh install crashes once: "no such table: group_invite"
 

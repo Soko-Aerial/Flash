@@ -185,12 +185,17 @@ class OrgProvisioner(
 
     private fun makeDataDir(org: OrgRecord) {
         val dir = dataDir(org)
+        if (Files.exists(dir)) {
+            val nonEmpty = Files.list(dir).use { it.findFirst().isPresent }
+            check(!nonEmpty) { "organisation ${org.orgId}'s directory is not empty; it belongs to an organisation this master does not know." }
+        }
         Files.createDirectories(dir)
         check(SecureFiles.restrictDirectory(dir)) { "the organisation's directory could not be made private" }
     }
 
     private fun roleAndDatabase(org: OrgRecord) {
         val sealed = store.secrets(org.orgId)?.dbPasswordSealed ?: run {
+            databases.requireAbsent(org.dbName)
             val password = ByteArray(32).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
             val box = kek.sealBytes(password.toByteArray(Charsets.US_ASCII), MasterSeal.dbPassword(org.orgId))
             store.db.immediate { conn -> store.insertSecrets(conn, org.orgId, box, KEK_VERSION) }

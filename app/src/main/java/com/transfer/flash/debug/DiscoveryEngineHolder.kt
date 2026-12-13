@@ -80,6 +80,7 @@ import com.transfer.flash.core.security.identity.AndroidPreferencesIdentityStore
 import com.transfer.flash.core.engine.FlashPathSanitizer
 import com.transfer.flash.core.engine.bindLanSession
 import com.transfer.flash.core.engine.openSeekableSource
+import com.transfer.flash.core.engine.readAndroidSourceIdentity
 import com.transfer.flash.core.security.trust.AndroidPreferencesTrustStore
 import com.transfer.flash.core.enterprise.AndroidPreferencesEnterpriseTrustStore
 import com.transfer.flash.core.enterprise.EnterpriseHub
@@ -115,6 +116,8 @@ import com.transfer.flash.core.ptt.PttSessionEngine
 import com.transfer.flash.ptt.PttSessionService
 import com.transfer.flash.core.ptt.floor.PttFloorState
 import com.transfer.flash.core.transfer.FileSourceOpener
+import com.transfer.flash.core.transfer.SourceIdentity
+import com.transfer.flash.core.transfer.SourceIdentityProvider
 import com.transfer.flash.core.transfer.FlashTransferRepository
 import com.transfer.flash.core.transfer.RealFlashTransferRepository
 import com.transfer.flash.core.transfer.TransferFailureText
@@ -1414,6 +1417,13 @@ object DiscoveryEngineHolder {
                 override fun openAt(fileUri: String, byteOffset: Long): Source? {
                     if (fileUri == TEST_PAYLOAD_URI) return null
                     return openSeekableSource(fileUri, appContext, byteOffset)
+                }
+            },
+            // ERROR-1110 / ADR-352: verify the sending source identity before resuming confirmed chunks.
+            sourceIdentityProvider = object : SourceIdentityProvider {
+                override suspend fun identity(fileUri: String): SourceIdentity? {
+                    if (fileUri == TEST_PAYLOAD_URI) return null
+                    return readAndroidSourceIdentity(fileUri, appContext)
                 }
             },
             store = RoomTransferStore(db.transferDao(), db.transferChunkDao()),

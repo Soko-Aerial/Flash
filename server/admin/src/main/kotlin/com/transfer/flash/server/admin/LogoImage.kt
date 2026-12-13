@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
@@ -23,8 +24,9 @@ import javax.imageio.ImageReader
 object LogoImage {
     const val MAX_BYTES: Int = 1024 * 1024
     const val MAX_SIDE_PIXELS: Int = 4096
+    const val MAX_DECODE_SIDE_PIXELS: Int = 1024
     const val SIZE_PIXELS: Int = 256
-    const val MAX_CONCURRENT_DECODES: Int = 2
+    const val MAX_CONCURRENT_DECODES: Int = 1
 
     /** Why an upload was refused; [id] is the plan's string id (§10.5a) and [message] its text. */
     enum class Refusal(val id: String, val message: String) {
@@ -72,7 +74,15 @@ object LogoImage {
                 val height = reader.getHeight(0)
                 if (width > MAX_SIDE_PIXELS || height > MAX_SIDE_PIXELS) return Outcome.Refused(Refusal.TOO_LARGE_PIXELS)
                 if (width < 1 || height < 1) return Outcome.Refused(Refusal.UNREADABLE)
-                reader.read(0)
+                // Crop to the centred square and subsample before inflating pixels, so a 4096×4096 16-bit RGBA upload
+                // decodes into at most a 1024×1024 raster (~8 MiB) instead of ~128 MiB on the shared master heap.
+                val side = minOf(width, height)
+                val sub = subsamplingFor(side)
+                val param = reader.defaultReadParam.apply {
+                    sourceRegion = Rectangle((width - side) / 2, (height - side) / 2, side, side)
+                    if (sub > 1) setSourceSubsampling(sub, sub, 0, 0)
+                }
+                reader.read(0, param)
             }
         } catch (e: IOException) {
             return Outcome.Refused(Refusal.UNREADABLE)
@@ -109,6 +119,9 @@ object LogoImage {
         check(ImageIO.write(image, "png", out)) { "the JDK has no PNG writer" }
         return out.toByteArray()
     }
+
+    internal fun subsamplingFor(side: Int): Int =
+        ((side + MAX_DECODE_SIDE_PIXELS - 1) / MAX_DECODE_SIDE_PIXELS).coerceAtLeast(1)
 
     private fun ByteArray.startsWith(prefix: ByteArray): Boolean =
         size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }

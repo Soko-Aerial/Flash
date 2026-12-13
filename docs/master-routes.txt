@@ -15,6 +15,7 @@ GET /
 GET /master
 GET /master/api/v1/audit
 GET /master/api/v1/mail
+GET /master/api/v1/monitor
 GET /master/api/v1/orgs
 GET /master/api/v1/orgs/{id}
 GET /master/api/v1/session

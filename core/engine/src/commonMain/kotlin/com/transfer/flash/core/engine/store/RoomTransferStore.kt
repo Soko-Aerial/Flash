@@ -93,8 +93,32 @@ public class RoomTransferStore(
         }
 
     override suspend fun dismissStored(transferIds: List<String>) {
-        if (transferIds.isNotEmpty()) transferDao.dismiss(transferIds)
+        if (transferIds.isEmpty()) return
+        // ERROR-1118: external (swarm/Hub) rows have no row in `transfers`, so UPDATE alone affects
+        // 0 rows and cleared entries reappear after restart. Insert a lightweight tombstone (with
+        // empty direction so `restorable()` never returns it as a 1:1 row) before marking dismissed.
+        val now = com.transfer.flash.core.common.time.SystemTimeSource.nowMs()
+        transferDao.insertIfAbsent(
+            transferIds.map { id ->
+                TransferEntity(
+                    transferId = id,
+                    totalBytes = 0L,
+                    bytesDone = 0L,
+                    status = "DISMISSED",
+                    dismissed = true,
+                    updatedAtMs = now,
+                )
+            },
+        )
+        transferDao.dismiss(transferIds)
     }
+
+    override suspend fun undismissStored(transferIds: List<String>) {
+        if (transferIds.isNotEmpty()) transferDao.undismiss(transferIds)
+    }
+
+    override suspend fun dismissedTransferIds(sinceMs: Long): Set<String> =
+        transferDao.dismissedIds(sinceMs).toSet()
 
     override suspend fun deleteStoredBefore(beforeMs: Long): Int = transferDao.deleteBefore(beforeMs)
 

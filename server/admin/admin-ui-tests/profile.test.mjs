@@ -40,6 +40,13 @@ test('SIMPLE navigation is §10.1: Home, Join requests, People, Invite, Departme
   for (const gone of ['security', 'overview', 'invites']) assert.ok(!ids(SIMPLE).includes(gone), gone);
 });
 
+test('SIMPLE phones get Home, Requests, People and Departments in the bottom bar; Invite stays in More and on the pages', () => {
+  const layout = navLayout(SIMPLE);
+  assert.deepEqual(layout.bottom, ['home', 'joins', 'devices', 'organization']);
+  assert.deepEqual(layout.bottom.map((id) => en[navLabelKey(SIMPLE, id, true)]), ['Home', 'Requests', 'People', 'Departments']);
+  assert.ok(layout.groups[0].ids.includes('invite'), 'Invite is still a navigation item (the More sheet and the sidebar)');
+});
+
 test('every id a layout places (groups, bottom bar, home, badge) is one of its navigation items, so the shell can draw it', () => {
   for (const profile of [FULL, SIMPLE]) {
     const layout = navLayout(profile);
@@ -148,4 +155,28 @@ test('the SIMPLE pages ask for no step-up and write no HTML', () => {
     const src = readFileSync(join(root, f), 'utf8');
     assert.doesNotMatch(src, /\/stepup|stepUp|guarded\(|innerHTML|outerHTML|insertAdjacentHTML/, f);
   }
+});
+
+test('phone bottom bar filters out routes the signed-in role cannot open (J3)', () => {
+  const simpleHeadBottom = navLayout(SIMPLE).bottom.filter((id) => canOpenRoute(SIMPLE, 'DEPT_HEAD', id));
+  assert.deepEqual(simpleHeadBottom, ['home', 'devices', 'organization']);
+  const shell = readFileSync(join(root, 'ui/shell.js'), 'utf8');
+  assert.match(shell, /BOTTOM\.filter\(canOpenConsoleRoute\)/);
+});
+
+test('department panel removePerson drops redundant PUT and setHead refreshes before PUT (J4)', () => {
+  const orgSrc = readFileSync(join(root, 'views/organization.js'), 'utf8');
+  const removeFn = orgSrc.slice(orgSrc.indexOf('async function removePerson('), orgSrc.indexOf('async function setHead('));
+  assert.doesNotMatch(removeFn, /api\.put\(/, 'removePerson must not send a stale PUT /departments/{id}');
+  assert.match(removeFn, /refreshDepartment\(/, 'removePerson refreshes the department state after moveDevice');
+  const setHeadFn = orgSrc.slice(orgSrc.indexOf('async function setHead('), orgSrc.indexOf('const headCount ='));
+  assert.ok(setHeadFn.indexOf('refreshDepartment()') > 0 && setHeadFn.indexOf('refreshDepartment()') < setHeadFn.indexOf('api.put('), 'setHead refreshes the department before PUT');
+});
+
+test('simpleinvite hides Head of department from department heads (J5) and joins offers bulk reject (#11)', () => {
+  const inviteSrc = readFileSync(join(root, 'views/simpleinvite.js'), 'utf8');
+  assert.match(inviteSrc, /orgAdmin \? roleField\.el : null/);
+  assert.match(inviteSrc, /head: orgAdmin && role\.value === 'head'/);
+  const joinsSrc = readFileSync(join(root, 'views/joins.js'), 'utf8');
+  assert.match(joinsSrc, /\/org-join-requests\/reject-all/);
 });

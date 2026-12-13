@@ -4,6 +4,7 @@ import jakarta.mail.AuthenticationFailedException
 import jakarta.mail.Message
 import jakarta.mail.MessagingException
 import jakarta.mail.Session
+import jakarta.mail.internet.AddressException
 import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeBodyPart
 import jakarta.mail.internet.MimeMessage
@@ -68,25 +69,27 @@ class AngusMailTransport(
     )
 
     override fun send(mail: OutgoingMail): SendOutcome {
-        val message = MimeMessage(session).apply {
-            setFrom(config.from)
-            config.replyTo?.let { replyTo = arrayOf(it) }
-            setRecipient(Message.RecipientType.TO, InternetAddress(mail.to, true))
-            setSubject(mail.rendered.subject, Charsets.UTF_8.name())
-            sentDate = Date(clock())
-            setContent(
-                MimeMultipart("alternative").apply {
-                    addBodyPart(MimeBodyPart().apply { setText(mail.rendered.text, Charsets.UTF_8.name()) })
-                    addBodyPart(MimeBodyPart().apply { setText(mail.rendered.html, Charsets.UTF_8.name(), "html") })
-                },
-            )
-        }
         return try {
+            val message = MimeMessage(session).apply {
+                setFrom(config.from)
+                config.replyTo?.let { replyTo = arrayOf(it) }
+                setRecipient(Message.RecipientType.TO, InternetAddress(mail.to, true))
+                setSubject(mail.rendered.subject, Charsets.UTF_8.name())
+                sentDate = Date(clock())
+                setContent(
+                    MimeMultipart("alternative").apply {
+                        addBodyPart(MimeBodyPart().apply { setText(mail.rendered.text, Charsets.UTF_8.name()) })
+                        addBodyPart(MimeBodyPart().apply { setText(mail.rendered.html, Charsets.UTF_8.name(), "html") })
+                    },
+                )
+            }
             session.getTransport("smtp").use { transport ->
                 transport.connect(config.host, config.port, config.user, config.password())
                 transport.sendMessage(message, message.allRecipients)
             }
             SendOutcome.Sent
+        } catch (e: AddressException) {
+            SendOutcome.Permanent(501, "invalid email address")
         } catch (e: MessagingException) {
             classify(e)
         }

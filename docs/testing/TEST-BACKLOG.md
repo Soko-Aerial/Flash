@@ -3054,6 +3054,30 @@ They replace every *(measure)* estimate in the plans and decide tuning. Record e
 
 Newest first. One entry per test session: date, build, devices, tests run, result, and links (ERROR/EXP).
 
+### 2026-12-10 — Master test deployment: join from the app on two phones
+
+- **Build and devices.** Debug arm64 build of `feature/master-server` at `634ef279` with the test master's address and listing key built in (`-PflashMasterUrl`, `-PflashMasterListingSpki`). Infinix (Android 14) and V760 (Android 13). Test master on `myserver`.
+- **Verified.** OJR-09 PASS on both phones: each found the owner's organisation "Soko aerial" in the list, asked to join, was accepted in its console and enrolled about a second later (probe lines above). Owner reported chat and invite working between them.
+- **Owed.** MTEN-10's call and second-organisation halves; the new TENUX-01..04 and MMON-01..03 checks for the console work built the same day.
+
+### 2026-12-05 — Group and offline sync host review
+
+- **Build:** `bb12b9b5` on Windows, Android debug APK assembled. Existing gate reported 5,033 passed, three skipped, zero failures across 582 suites.
+- **Scope:** LAN history requests and catch-up, offline mutations, Hub signed roster projection and mailbox replay, and Android/Windows conversation states. Seven temporary host probes reproduced the offline cursor, lost marker, delete, delayed choice, unrelated-peer request, stale removal and cold rename behaviors. Live device and deployed Hub cases remain TODO.
+- **Source:** [Group and offline sync review](../audit/2026-12-05-group-and-offline-sync-review.md), ERROR-1122–1129 and the existing ERROR-1103. See GSO-01–09 for installed-app acceptance.
+
+### 2026-12-05 — Ordinary-use module bounty host pass
+
+- **Build:** `bb12b9b5`, Windows host. Android debug APK and both benchmark variants compiled. Android lint reported zero errors, 190 warnings and one hint. No installed-app or device acceptance cases ran.
+- **Result:** 7,523 Gradle tests passed, 11 skipped and 15 failed across 887 suites. All failures stopped in the vendored JVM WebRTC audio fixture. Admin Console Node tests passed 97/97. The desktop SDK sample hit the existing strict checksum failure on the scratch publication and compiled on an offline diagnostic retry with lenient verification.
+- **Source:** [Per-module evidence](../audit/2026-12-05-module-bug-bounty.md), ERROR-1116–1121 and the existing ERROR-834 and ERROR-1040. UXB-01–09 remain TODO.
+
+### 2026-12-05 — FLOG-01–07 host follow-up
+
+- **Build:** `bb12b9b5`, Windows host, Android debug assembly passed. The owner chose host-only verification. No physical acceptance status changed.
+- **Result:** 328 tests passed across 21 suites in transfer, network, discovery, swarm, enterprise, common, app, messaging and server. The unchanged Android thermal governor replayed `SEVERE → NONE → SEVERE` 466 ms after a recovery with simulated Android callbacks and a steady 45.1 °C battery. The actual transfer repository attempted a channel open with a confirmed checkpoint when the identity provider was absent or returned null. A provider returning changed metadata triggered refusal before any channel opened. App source checks confirmed the Android wiring and export boundary.
+- **Source:** [Field log audit and individual host results](../audit/2026-12-05-android-full-log-review.md#host-follow-up--2026-12-05), ERROR-1109–1115. FLOG-01–07 physical checks remain TODO.
+
 ### 2026-11-23 — Swarm Retry APK installed on the V760
 
 - **Build and device.** Release-signed arm64 Flash 2.3.2 with `d2a5936b`. V760 on Android 13.
@@ -10233,6 +10257,230 @@ Source: `docs/audit/2026-12-05-hub-group-unknown-device.md` §7, ERROR-1103.
 - **Pass:** both hosts show the new name after the next sync (`org.roster.title reason=rename`). A group renamed locally on the LAN keeps its local name.
 - **Status:** TODO.
 
+## 2026-12-05 — Transfer notification lifecycle review (`XFERNOTE-01..04`)
+
+### XFERNOTE-01 — Android releases the progress card after a fast transfer or a failed finalization
+
+- **Setup:** a phone and a paired peer on fast Wi-Fi. Use files that produce rapid percentage updates and a large file that takes time to verify.
+- **Steps:** perform direct and three-device swarm receives with Flash backgrounded. Observe the shade at 100% and compare with the Transfers row. Repeat with a destination that becomes unwritable during finalization. If the card and row diverge, record both and check system logcat for `NotificationService` `Package enqueue rate` or `Shedding` entries for Flash.
+- **Pass:** a slow integrity check shows indeterminate progress. Every terminal row leaves no ongoing card. A live completion shown in the shade dismisses after approximately 15 seconds. A failed finalization leaves an actionable failure or the corresponding failed row.
+- **Source:** ERROR-1108, finding 1. Extends `FINISH-01` and `NOTIF-01`.
+- **Status:** TODO
+
+### XFERNOTE-02 — Android restores swarm history silently
+
+- **Setup:** Android with one completed and one failed swarm receive in history. Keep a separate resumable transfer or incoming offer for comparison.
+- **Steps:** dismiss the terminal cards. Cold-launch Flash, restart the app process again, and reconnect a peer. If a progress card reappears, record its title and the associated row state, and whether it was tapped before returning.
+- **Pass:** historical terminal results stay silent. A genuinely active or resumed transfer can show progress, and a separate pending offer stays actionable. A fresh transfer that completes while backgrounded shows at most one result.
+- **Source:** ERROR-1108, finding 3. Extends `NOTIF-02`.
+- **Status:** TODO
+
+### XFERNOTE-03 — Swarm availability and receiver progress agree on Android and Windows
+
+- **Setup:** one sender, one Android receiver and one Windows receiver in a swarm-enabled group. Leave one member offline at the start.
+- **Steps:** publish the file, start the first download, bring the other member online and let it obtain pieces from peers. Leave the sender idle after peers collectively have all pieces. Check the originating file again when its retention ends. Cancel a separate origin share and a separate receiver download.
+- **Pass:** origin uses sharing and availability with member progress and no byte-completion bar or idle ongoing transfer card. Finished receivers enter History and can open the file while serving. Waiting receivers show the specific reason. Cancelling at the origin requires in-app confirmation. Cancelling a receive only stops that device.
+- **Source:** ERROR-1108, findings 2 and 5. Proposed behavior in the transfer notification review.
+- **Status:** TODO
+
+### XFERNOTE-04 — Windows shows live results without replay on focus changes
+
+- **Setup:** Windows running Flash and an Android peer, with notifications enabled.
+- **Steps:** complete or fail a direct and swarm receive while the window is focused. Minimize at 5 seconds and after 60 seconds on separate runs. Repeat with the window already minimized at completion. Inspect the swarm toast label and open the completed file.
+- **Pass:** changing focus does not resurrect a suppressed result. A background result appears once with the correct group context where applicable. Any verification card clears at terminal state.
+- **Source:** ERROR-1108, finding 4. Proposed replacement for the replay expectation of `NOTIF-04` if adopted.
+- **Status:** TODO
+
+## 2026-12-05 — Android 2.3.2 field log review (`FLOG-01..07`)
+
+### FLOG-01 — LAN WebSocket stall, disconnect and recovery during sends
+
+- **Setup:** Infinix X6882B on Android 14, a paired phone or Windows peer, a large file and a way to record both endpoints.
+- **Steps:** Run one direct send and three concurrent sends. Repeat with a brief Wi-Fi interruption and with the receiver temporarily unable to read frames. Record the selected file path, socket closes, queue stalls, ACK progress, the matching Transfers row and the result after retry.
+- **Pass:** A paused or interrupted send resumes valid coverage or displays a precise, actionable failure. It never stays in progress after a terminal result. Each completed file passes verification and the record identifies a stalled writer separately from a session close.
+- **Source:** ERROR-1109. Combine with `XFERNOTE-01` for the Android shade and system notification log.
+- **Status:** TODO
+
+### FLOG-02 — Installed Android app verifies the sending source before resuming
+
+- **Setup:** Android Flash with SAF and app-private file sources, a paired peer and a persisted partially confirmed transfer.
+- **Steps:** Repeat via the ordinary chat file entry point with an unchanged seekable file, a changed file, a provider with missing metadata, and a legacy row that has confirmed chunks and no source identity.
+- **Pass:** The unchanged source resumes and verifies, and can use positional reads when supported. A changed source or unverified confirmed legacy prefix is refused with the corresponding explanation, leaving any intact peer files alone.
+- **Source:** ERROR-1110, ADR-352.
+- **Status:** TODO
+
+### FLOG-03 — LAN retries, handshake admission and hotspot rebind
+
+- **Setup:** Infinix phone plus the affected peer, with log capture on both. Exercise normal Wi-Fi, hotspot and off-LAN remembered peers.
+- **Steps:** Turn the screen off and on, switch interfaces, and reconnect a peer after the link returns. Capture exact dial results, route reason, multicast errors, port choice, and the time to a usable session.
+- **Pass:** The two sides recover without a sustained repeat-dial or handshake-rejection burst. Stale address failures are visible without crowding usable routes, and a failed multicast binding recovers when the interface becomes available.
+- **Source:** ERROR-1111.
+- **Status:** TODO
+
+### FLOG-04 — Distinguish Android engine restarts from process exits
+
+- **Setup:** Android 14 Infinix with Android system logs and process exit history available. Repeat with background listening enabled and disabled.
+- **Steps:** Observe an hour of screen-off idle with empty queues and repeat with pending items. Include an active transfer and one window where the app takes ownership during keepalive execution. Compare process timestamps, worker/service ownership, port binds, and session closes.
+- **Pass:** Every engine start and stop has an attributable owner or exit reason. Idle work releases its resources and active transfer/session work is preserved through ownership changes.
+- **Source:** ERROR-1112.
+- **Status:** TODO
+
+### FLOG-05 — A hot battery and a transient OS thermal state converge
+
+- **Setup:** Infinix Android 14, with OS and battery thermal readings observable during an ordinary call or transfer.
+- **Steps:** Observe the readings during warm use and cooling. Record when the OS reports `NONE` while the battery is still at or above the app's 45 °C threshold, and when the battery genuinely cools.
+- **Pass:** The app maintains the relevant thermal protection while a source still calls for it. The final state recovers after the intended cooling/dwell period, with no rapid alternation sent to call or swarm policy.
+- **Source:** ERROR-1113. Existing `CALLLOG-05` separately covers the A/V diagnostic units.
+- **Status:** TODO
+
+### FLOG-06 — Hub presence and directory sync recover after an outage
+
+- **Setup:** Enrolled Android and peer on a test Hub, with client and server logs and a controlled network interruption.
+- **Steps:** Interrupt the phone's Hub access while a message is queued and resume it. Correlate reachability, sync, cached presence, and the server's held and expired acknowledgements with recipient delivery.
+- **Pass:** Failed presence reads remain distinguishable from an empty online roster. Restoration refreshes without a manual restart, and the user-visible result agrees with the Hub's documented delivery or expiry outcome.
+- **Source:** ERROR-1115. `HGUNK-05` separately covers trust-gated roster offers during startup.
+- **Status:** TODO
+
+### FLOG-07 — Export keeps the actionable events in idle and transfer runs
+
+- **Setup:** Android 14 on Wi-Fi with Hub enrollment and one planned transfer, using the app export plus system logcat for comparison.
+- **Steps:** Idle for an hour, perform and complete a transfer, then export during the matching notification window. Count DB-gap and presence repeats and find the exact transfer start, terminal state and post/cancel evidence by ID.
+- **Pass:** Routine diagnostics are bounded, callback gaps are clearly labeled, and repeat traffic leaves the transfer failure or terminal state visible. The Android system log can be correlated with the app evidence for `XFERNOTE-01/02`.
+- **Source:** ERROR-1114 and ERROR-1108.
+- **Status:** TODO
+
+## 2026-12-05 — Ordinary-use module bounty (`UXB-01..09`)
+
+### UXB-01 — First-time send works without an organization account
+
+- **Setup:** two fresh personal installs on Android and Windows, both with a generic device name. Home Wi-Fi and a guest network are available.
+- **Steps:** find the other device from Nearby, verify the code on both screens, and send a small photo. Repeat after closing the peer and on guest Wi-Fi with device isolation.
+- **Pass:** the user can tell which device is theirs, identify the intended peer, compare the code and see a clear reason and next action when it cannot connect. Personal transfers need no Hub enrollment.
+- **Source:** [Module bounty](../audit/2026-12-05-module-bug-bounty.md). Complements `FLOG-03`.
+- **Status:** TODO
+
+### UXB-02 — Android shares bind text and files to the selected chat
+
+- **Setup:** two synthetic peer chats A and B. Supply a multipart Android share with a non-sensitive note and an attachment whose provider can block while Flash prepares it.
+- **Steps:** choose A, switch to B during preparation, then let the provider continue. Repeat while closing the chat, and retry through pair-then-send.
+- **Pass:** A alone gets the files and note. B receives nothing. Closing a chat has no effect on the selected recipient.
+- **Source:** ERROR-1116.
+- **Status:** TODO
+
+### UXB-03 — Android explains which selected files failed
+
+- **Setup:** one openable item, one empty item and one item whose provider has revoked access. A controlled peer is paired.
+- **Steps:** share the set through Android Share and repeat through Nearby's file picker. Repeat with all three files unusable.
+- **Pass:** the receipt separates accepted or queued items from failed ones and gives the actual reason for each failed item. The user can tell how to retry without resending an item already accepted.
+- **Source:** ERROR-1117.
+- **Status:** TODO
+
+### UXB-04 — Transfers stays useful after locking, reconnecting and enrolling
+
+- **Setup:** Android and Windows, a large direct send and an enrolled-device layout on one host.
+- **Steps:** start a send, background and lock the phone, briefly disconnect Wi-Fi, and recover. Find Transfers on the enrolled host from Chats. Observe the end state in the chat bubble, Transfers and notification.
+- **Pass:** the user can find Transfers, tell what the peer needs to do, and understand progress, waiting, verification and completion. The active card clears when the row goes terminal.
+- **Source:** [Module bounty](../audit/2026-12-05-module-bug-bounty.md), `FLOG-01`, `XFERNOTE-01/03`.
+- **Status:** TODO
+
+### UXB-05 — Cleared direct, swarm and Hub history stays cleared
+
+- **Setup:** completed receives on direct LAN, group swarm and Hub routes. Keep another transfer active.
+- **Steps:** clear History, reopen Flash after process restart, reconnect a group device, and inspect the received files and original chat messages.
+- **Pass:** cleared history stays hidden, the active row stays visible, and the already-received files and group availability are preserved.
+- **Source:** ERROR-1118.
+- **Status:** TODO
+
+### UXB-06 — Windows partial cleanup keeps locked files accountable
+
+- **Setup:** use an isolated custom save folder. Receive two synthetic files, hold one with a Windows viewer that disallows deletion, and place a separate unrelated test file in the folder.
+- **Steps:** clear received files, check the storage total, close the viewer, and retry.
+- **Pass:** Flash reports the remaining locked file and continues counting it until the retry succeeds. The unrelated file is unaffected and a missing-file action explains what changed.
+- **Source:** ERROR-1119.
+- **Status:** TODO
+
+### UXB-07 — Transfers presents honest integrity and missing-file states
+
+- **Setup:** paired peers with normal verified completion and a build/fixture that omits the whole-file digest. Prepare a completed document in Windows Downloads.
+- **Steps:** compare the chat and Transfers rows on both hosts after both transfer types. Move the Windows document and try to open it from chat, Transfers and a completion toast.
+- **Pass:** only the verified completion receives Verified. Each surface explains that a moved or removed file is unavailable and preserves the history row until the user chooses to clear it.
+- **Source:** ERROR-834 and ERROR-1121.
+- **Status:** TODO
+
+### UXB-08 — Everyday actions remain available at large text and without a mic grant
+
+- **Setup:** Android at 200% font size with TalkBack and microphone denied, and Windows with keyboard/Narrator in a narrow window.
+- **Steps:** find a device, accept and open a file, then try a call and PTT. Recover via the permission or call action. Exercise keyboard focus and an unconfigured radio.
+- **Pass:** file actions stay available, focus reaches each essential control, and call/PTT explain the required permission. The optional radio does not interrupt personal file sending.
+- **Source:** [Module bounty](../audit/2026-12-05-module-bug-bounty.md).
+- **Status:** TODO
+
+### UXB-09 — Real desktop calls supplement a repaired vendored-native test gate
+
+- **Setup:** Windows with default and Bluetooth audio endpoints, Android peer, and the full WebRTC JVM regression suite.
+- **Steps:** make the native JVM data-channel/peer-connection tests enter their assertions, then place a 1:1 call. Change the selected audio device and enable/disable the camera.
+- **Pass:** native test setup succeeds without requiring interactive hardware for signaling-only tests. Callers can hear and see each other and recover from a device change. Track camera behavior separately from the fixture regression.
+- **Source:** ERROR-1120.
+- **Status:** TODO
+
+## 2026-12-05 — Group and offline sync (`GSO-01..09`)
+
+See the [group and offline sync review](../audit/2026-12-05-group-and-offline-sync-review.md). Use disposable group data and capture both endpoints. The deployed Hub checks use an isolated test organization.
+
+### GSO-01 — Same Wi-Fi without internet, then everyone offline
+
+- **Steps:** Pair Android and Windows, join a signed group, then disable the router's upstream internet while keeping the LAN. Exchange messages and request missing history in both directions. Close the history holder, try again, reopen the holder, and check the receiver.
+- **Pass:** Catch-up works on the LAN. When no holder is available, the UI says it is waiting, then completes after a holder reconnects. A paired device outside the group does not receive a history request.
+- **Source:** ERROR-1128/1129. **Status:** TODO.
+
+### GSO-02 — Failed local attempts preserve earlier missing messages
+
+- **Steps:** Give the requester a recent message and leave an older eligible hole. Make at least three requests while the holder has no live session. Then reconnect and capture the first handed-off cursor and resulting history.
+- **Pass:** The first request starts early enough to recover the hole. A later page or restart keeps it visible exactly once.
+- **Source:** ERROR-1122, ERROR-126. **Status:** TODO.
+
+### GSO-03 — A holder disconnects mid-page or loses its final marker
+
+- **Steps:** Use three current devices with complementary history. Interrupt the first holder after some rows or before the last marker. Keep a second holder connected. Repeat during Android idle/wake and Windows sleep/wake with more than 500 eligible rows.
+- **Pass:** The watermark stops at the last complete page. The requester retries from it or tries the second eligible holder, and never claims the missing history is complete.
+- **Source:** ERROR-1123. **Status:** TODO.
+
+### GSO-04 — Delete for everyone while a current member is offline
+
+- **Steps:** Let both devices store an original synthetic message. Take one device fully offline, delete the message for everyone on the author, and send a later control message before bringing the offline device back. Repeat with an eligible Hub queue and with late original delivery.
+- **Pass:** The delete and later control converge once the member reconnects. An original delivered late stays deleted and a separate locally deleted message remains local only.
+- **Source:** ERROR-1124. **Status:** TODO.
+
+### GSO-05 — Deferred choice uses the join boundary
+
+- **Steps:** Join while temporarily disconnected from one holder and leave the history card open. Send one message before membership, one after membership but before the new user taps **Not now**, and one afterward. Reconnect the holder.
+- **Pass:** The pre-membership message and file offer stay excluded by the choice. Both authorized post-join messages catch up. An explicit wider choice observes the group ceiling.
+- **Source:** ERROR-1125. **Status:** TODO.
+
+### GSO-06 — An authoritative Hub removal reaches chat after a restart
+
+- **Steps:** Add a device to a Hub group, sync, close Flash, remove the device in the test console and reopen. Repeat with another valid group omitted only because the roster response is truncated and with an expired offline roster.
+- **Pass:** After a complete sync, the removed group presents past history without active membership or working send controls. A truncated or failed result preserves last-known state, and an expired roster does not grant access.
+- **Source:** ERROR-1126, `SRVHUB-14`, `HGUNK-05`. **Status:** TODO.
+
+### GSO-07 — A Hub rename while both hosts are closed reaches Chats
+
+- **Steps:** Save the current Hub group name and a pinned or muted row on Android and Windows. Close Flash, rename the group in the Hub, then reopen. Repeat with a Hub-linked chat that has a local name override.
+- **Pass:** The Hub-managed chat renders the new title everywhere and keeps its history and preferences. The intentional local name stays intact.
+- **Source:** ERROR-1127, `HGUNK-06`. **Status:** TODO.
+
+### GSO-08 — Hub mailbox replay is clear without a LAN holder
+
+- **Steps:** Put the sender and an existing offline group member on separate networks. Send while the Hub is reachable, then reconnect the member. Add a new member after the send and repeat with a missing epoch key and an expired queued row.
+- **Pass:** Eligible queued messages reach the existing member once. Waiting for a key stays distinguishable from expiry. The new member sees that earlier history needs a reachable holder when only the Hub is connected.
+- **Source:** [Group review](../audit/2026-12-05-group-and-offline-sync-review.md), ERROR-1128. **Status:** TODO.
+
+### GSO-09 — Catch-up separates file offers from downloaded bytes
+
+- **Steps:** Miss a photo, voice note and document, with one file's last copy on a member that goes offline. Catch up, open the offers and try again with the serving device online. Repeat with the media expired and with a holder on an older Flash build.
+- **Pass:** Catch-up shows the available messages and offers within policy. A file with no viable source never looks downloaded. The app explains what can resume and which item requires a fresh share.
+- **Source:** [Group review](../audit/2026-12-05-group-and-offline-sync-review.md), `GSY-08/09`. **Status:** TODO.
+
 ## 2026-12-07 — Master roadmap: encode once, master server, Cloudflare (PLANNED — nothing built)
 
 Every test below is owed by a phase that does not exist yet. **Every server-side test runs on the test server before any formal deployment (D-16).** What "done" means: [`IMPLEMENTER-EXPECTATIONS.md`](../plans/IMPLEMENTER-EXPECTATIONS.md). The phase writes the full setup and log lines into the test when it is
@@ -10273,7 +10521,7 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | MTEN-09 | M3 | Tenant A's database role tries to connect to tenant B's database | Refused. Status: PASS (2026-12-09, `myserver` `postgres:18-alpine`: `flash_org_1 -> flash_org_2` and `flash_org_2 -> flash_org_1` were refused with `permission denied for database`, and each role connected to its own database. The check found ERROR-1139: a tenant role could connect to `flash_master` (not read it). Fixed and re-checked: refused on `flash_master` and `postgres` too.) |
 | MTEN-16 | M3 | Open the master console over an SSH tunnel (`ssh -L 8444:127.0.0.1:<adminBindPort> myserver`, then `http://127.0.0.1:8444/master/`) in current Chrome and Firefox | Sign-in works and stays signed in across a reload: the browser keeps the `__Host-flash_master` cookie (`Secure`) on `http://127.0.0.1`. If it does not, record the browser and version as an ERROR and revisit ADR-401 decision 8. Status: TODO (code built 2026-12-08, M3; the test host speaks http and its client drops `Secure` cookies, so only a real browser can check this) |
 | MTEN-17 | M3 | From outside the server, request `https://<master>/master/`, `/master/api/v1/orgs`, `/o/<slug>/metrics`, `/o/<slug>/health/detail` and `/o/<slug>/admin/` | Every one answers 404; the console is reachable only through the tunnel. Status: PASS (2026-12-09, from the developer PC through the quick tunnel: `/master/`, `/master/api/v1/orgs`, `/o/alpha-test/metrics`, `/o/alpha-test/health/detail`, `/o/alpha-test/admin/` and `/o/beta-test/admin/` all answered 404, while `/o/alpha-test/api/v1/hub` answered 200.) |
-| MTEN-10 | M8 | Test deployment end to end with the owner (V760, Infinix, Windows) | List, request, accept, message, call across two orgs |
+| MTEN-10 | M8 | Test deployment end to end with the owner (V760, Infinix, Windows) | List, request, accept, message, call across two orgs Status: PARTIAL (2026-12-10: owner reported chat and invite working between the Infinix and the V760 inside one master organisation ("Soko aerial"); a call and a second organisation were not reported, so those halves stay owed) |
 | MTEN-11 | M8 | Delegation renewal with `master-debug-renew --data <dir> --org <slug>` on a server built with `-PflashServerDebugCommands=true` | New serial; the tenant hub logs the new delegation without a restart; devices stay connected. Status: PARTIAL (2026-12-10, `myserver`, build `c645359f` with the property: `alpha-test` renewed to serial 2, exit 0, audit row by `debug-cli`; the running hub logged `Hub delegation #2 REPLACED` 36 s later without a restart. Host-verified: `DelegationRenewerTest`, `MasterCliTest`; a build without the property refuses, exit 2. Owed: an enrolled device stays connected through it, with the owner.) |
 | MTEN-12 | M8 | Master restart | Every tenant comes back; devices reconnect without user action. Status: PARTIAL (2026-12-10, `myserver`, build `c645359f`: `docker compose restart master` -> healthy, both organisations `master.tenant.start … result=running` and answering through the tunnel; `alpha-test` kept its renewed delegation (serial 2). Owed: enrolled devices reconnect without user action, with the owner.) |
 | MTEN-13 | M8 | Restore drill from the backup runbook on a fresh machine | All orgs come back with the KEK file; without it, startup refuses . Status: PARTIAL (2026-12-10, `myserver`, `restore-drill.sh` on `backups/20261210T055233Z` into the separate project `flash-master-drill`: both organisations answered; without `master.kek` the master refused with `/data/master.kek is missing`, exit 1; drill removed; a second drill on `backups/20261210T061245Z` passed the same way. Not met: a fresh machine, none available.) |
@@ -10293,7 +10541,7 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | OJR-06 | M5 | A pending request past 14 days and an accepted one past 7 days (fake clock, or rows aged in a copy of the database) | Both read `expired` at once; the minute's sweep logs `orgjoin.sweep` and revokes the accepted one's invite; the token no longer enrols. Status: PASS (2026-12-10, `myserver`, on a copy: a waiting and an accepted request made on `beta-test`, backed up, restored with `restore-drill.sh --keep`, and only in the copy their `expires_at_ms` set to the past. Both polled `expired` at once; the minute's sweep wrote `system orgjoin.sweep pendingExpired=1 acceptedExpired=1 purged=0` to `admin_audit`, stored both as `expired`, dropped the accepted one's sealed token and revoked its invite in `hub_invites`, so the token cannot enrol. Copy removed; the live waiting request withdrawn.) |
 | OJR-07 | M5 | Rate limits from one address: 6 creates, 4 creates from one device id, 121 polls of one request | 6th, 4th and 121st answer `429` with `Retry-After`; a full list of 500 waiting answers `429 "This organisation has too many waiting requests. Try again later."`. Status: PASS (2026-12-10, `myserver`, build `c645359f`, `tools/master-test-server/join_checks.py` on `beta-test`: from one address the 6th create 429 with `Retry-After`; from one device id the 4th 429 with `Retry-After`; one request polled 121 times, the 121st 429; filling the list to 500 waiting, the next create 429 "This organisation has too many waiting requests. Try again later."; all 500 withdrawn afterwards. Simulated addresses through the loopback front door, which trusts loopback.) |
 | OJR-08 | M5 | Turn the organisation's listing off while a request waits; call with an `Authorization` header; open the console routes as a department head; call the routes on a standalone hub | `POST` 404, `GET`/`DELETE` still work; `400 "Join requests do not take an Authorization header."`; 403 for the head; standalone has no routes (401 without a bearer). Status: PARTIAL (2026-12-09 and 2026-12-10, `myserver`, build `c645359f`, `tools/master-test-server/join_checks.py` on `beta-test`: with the listing turned off a waiting request still polled `pending` and was withdrawn (204) while a new create answered 404; earlier, an `Authorization` header 400, an unknown id 404 and a deeper path 401 through the tunnel. Owed: the department head's 403 in a browser. Standalone: host-tested by `OrgJoinRoutesTest`.) |
-| OJR-09 | M7 | Request from the app, admin accepts | Phone enrols by itself within 20 s in the foreground; "You're in {org}"; log shows `org.join step=created`, `step=poll status=accepted`, `step=enrolled` Status: TODO (code built 2026-12-10, M7; host-tested by `OrgJoinFlowTest`, `MasterDirectoryClientTest`, `OrgJoinRequestClientTest` and `FlashOrgJoinMathTest`; needs a phone or desktop against the test master, M8) |
+| OJR-09 | M7 | Request from the app, admin accepts | Phone enrols by itself within 20 s in the foreground; "You're in {org}"; log shows `org.join step=created`, `step=poll status=accepted`, `step=enrolled` Status: PASS (2026-12-10, test master on `myserver`, debug build with the test master built in, org "Soko aerial": Infinix asked 09:38:43, accepted 09:39:03, enrolled 09:39:04; V760 asked 09:40:51, accepted 09:41:31, enrolled 09:41:32; both logs show `org.join step=created`, `step=poll status=accepted`, `step=enrolled`; owner saw both phones in the organisation) |
 | OJR-10 | M7 | Admin accepts while the app is killed (Android) | Enrolled within 15 min via WorkManager (`org-join-poll`); the "Organisation" channel notification is shown Status: TODO (code built 2026-12-10, M7; host-tested by `OrgJoinFlowTest`, `MasterDirectoryClientTest`, `OrgJoinRequestClientTest` and `FlashOrgJoinMathTest`; needs a phone or desktop against the test master, M8) |
 | OJR-11 | M7 | Admin rejects with a reason | The app shows the reason; a new request is possible Status: TODO (code built 2026-12-10, M7; host-tested by `OrgJoinFlowTest`, `MasterDirectoryClientTest`, `OrgJoinRequestClientTest` and `FlashOrgJoinMathTest`; needs a phone or desktop against the test master, M8) |
 | OJR-12 | M7 | Request while already enrolled | Refused with "leave first" and a Leave button Status: TODO (code built 2026-12-10, M7; host-tested by `OrgJoinFlowTest`, `MasterDirectoryClientTest`, `OrgJoinRequestClientTest` and `FlashOrgJoinMathTest`; needs a phone or desktop against the test master, M8) |
@@ -10303,6 +10551,13 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | OJR-16 | M7 | TalkBack over the chooser, list and sheet | Every control read correctly; 48 dp targets Status: TODO (code built 2026-12-10, M7; host-tested by `OrgJoinFlowTest`, `MasterDirectoryClientTest`, `OrgJoinRequestClientTest` and `FlashOrgJoinMathTest`; needs a phone or desktop against the test master, M8) |
 | OJR-17 | M7 | Android debug build: Settings → Organisation list server → enter the test master's address and listing key, restart; then Reset | The list comes from the test master; an address that is not `https://` or a key that is not P-256 is refused with `settings_master_invalid`; Reset returns to the built-in server. The row is absent from a release build. Status: TODO (code built 2026-12-10, M7; host-tested by `OrgJoinFlowTest`, `MasterDirectoryClientTest`, `OrgJoinRequestClientTest` and `FlashOrgJoinMathTest`; needs a phone or desktop against the test master, M8) |
 | OJR-18 | M7 | Build with only `-PflashMasterUrl` set, with `http://`, and with a listing key that is not P-256 | Each build fails naming the property; both empty builds without the list (every entry point hidden). Status: PARTIAL (2026-12-10, host, `:desktop:generateFlashMasterProperties`: only a URL, `http://`, a path and a non-EC key each failed naming the property; a valid pair and no values wrote the expected file. Owed: an Android build with no values showing no list entry point, on a device) |
+| TENUX-01 | M8+ | Tenant console: accept a join request as **Department head** (pick a department, "Joins as: Department head") | The device enrols with role `dept_admin` in that department and shows as Head in the department panel; audit line `orgjoin.accept ... role=dept_admin`; accepting as head without a department is refused with "Choose a department for a department head." Status: TODO (built 2026-12-10, ADR-402; host-tested by `AdminApiTest.anAcceptedRequestCanEnrolAsTheHeadOfItsDepartmentButNeverAsAnAdministrator`, `OrgJoinRequestsTest.acceptingNeverMintsAnAdministratorAndAHeadNeedsADepartmentAndTheScope`, `simple.test.mjs`) |
+| TENUX-02 | M8+ | Tenant console: open a department (tap its row), "Find someone to add" → pick a person; then "Make head", "Remove as head", "Remove" | Each change shows at once in the panel and in the department list (people count, "Head: …" line); the person's device sees its department change in the app Status: TODO (built 2026-12-10, ADR-402) |
+| TENUX-03 | M8+ | Tenant console: "Invite to this department" from the panel, with "Joins as: Department head" | The invite form opens with the department filled in; the invite enrols the next device as head of it Status: TODO (built 2026-12-10, ADR-402) |
+| TENUX-04 | M8+ | Tenant console on a phone (390 px): bottom bar, Home, People, Departments panel, accept dialog | Bottom bar reads Home, Requests, People, Departments, More; Home shows waiting/people/online/departments/invites and "Joined recently"; the department panel fills the screen; the accept dialog is a bottom sheet with full-width buttons; nothing scrolls sideways Status: TODO (built 2026-12-10; rendered headless at 390 px against a stub API with no horizontal overflow and no console errors) |
+| MMON-01 | M8+ | Master console → Monitoring (phone and desktop) | Shows the master's uptime, memory, CPU, threads and disk; database connections and size; email counts; one card per organisation with devices of the limit, online now, waiting to join, open invites, departments, groups, queued messages, admins, answer time, delegation days left and database size; refreshes every 15 s Status: TODO (built 2026-12-10, ADR-402; host-tested by `MasterConsoleWebTest.monitoringNeedsASignedInOperatorAndShowsEachOrganisationsHealthAndCounts` and `master-ui-tests/model.test.mjs`) |
+| MMON-02 | M8+ | Suspend one organisation, stop a hub (or break its database on a copy), fill an organisation near its device limit | "Needs attention" lists the stopped hub first (red), then the near-full organisation; a suspended organisation is not listed as an alarm Status: TODO (built 2026-12-10, ADR-402) |
+| MMON-03 | M8+ | Monitoring with 50 organisations (the EXP-150 set) | The page answers within 5 s and the master's memory stays within its limit while it refreshes Status: TODO (measure) |
 | CONS-01..07 | M6 | Simple console: setup link, optional TOTP, email login, `/console` entry, join requests, one-click invite, listing switch | Each page at 1440/768/390 px works; screenshots in `docs/testing/measurements/` Status: PARTIAL (2026-12-10, `myserver`, build `9bcd84dd` + ERROR-1142 fix: through the tunnel the master made `beta-test`'s first admin, its setup link set the password once, the admin signed in by email, `/o/beta-test/console/` served the SIMPLE page, and the sign-in, forgot and `/console` pages rendered in headless Chrome with no script error (`live-*` shots). Owed: a person in a browser over every page, signed in. Code built 2026-12-09, M6-1..M6-5; host-verified by `AdminApiTest`, `SimpleConsoleLinksTest`, `ConsoleEntryTest` and the admin UI Node tests; rendered against a stub API at all three widths, light and dark, in `docs/testing/measurements/2026-12-09-cons/` — a stub render, not this check) |
 | CONS-08 | M6 | In a SIMPLE org: invite an admin, revoke a device, change a setting | No phone proof, approver or extra prompt is asked; each action is audited Status: TODO (code built 2026-12-09, M6-1/M6-5; host-verified by `AdminApiTest` and `admin-ui-tests/guarded.test.mjs`) |
 | CONS-09 | M6 | The same actions on a self-hosted (FULL) hub | Phone proof is still demanded exactly as before (D-13 keeps FULL strict) Status: TODO (host-verified by `AdminApiTest` and `admin-ui-tests/guarded.test.mjs` FULL cases) |

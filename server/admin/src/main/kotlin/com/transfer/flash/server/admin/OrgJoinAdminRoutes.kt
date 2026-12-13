@@ -1,12 +1,14 @@
 package com.transfer.flash.server.admin
 
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
+import com.transfer.flash.core.hubprotocol.certs.HubRoles
 import com.transfer.flash.core.hubprotocol.rest.OrgJoinStatus
 import com.transfer.flash.server.http.respondError
 import com.transfer.flash.server.http.respondJson
 import com.transfer.flash.server.orgjoin.OrgJoinDecision
 import com.transfer.flash.server.orgjoin.OrgJoinRequestView
 import com.transfer.flash.server.orgjoin.OrgJoinRequests
+import com.transfer.flash.server.storage.scalarLong
 import com.transfer.flash.server.text.OneLineText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -35,15 +37,23 @@ data class OrgJoinRequestDto(
 @Serializable
 data class OrgJoinRequestPageDto(val items: List<OrgJoinRequestDto>, val nextCursor: String? = null)
 
+/**
+ * [role] is `member` (the default) or `dept_admin`, a department head of [departmentId]: the device enrols with that role, so
+ * it manages its department's people in the app. A department head needs a department.
+ */
 @Serializable
-data class OrgJoinAcceptBody(val departmentId: String? = null)
+data class OrgJoinAcceptBody(val departmentId: String? = null, val role: String? = null)
 
 @Serializable
 data class OrgJoinRejectBody(val reason: String? = null)
 
+@Serializable
+data class OrgJoinBulkRejectDto(val rejected: Int)
+
 internal const val MSG_JOIN_NOT_WAITING = "This request is no longer waiting."
 internal const val MSG_REASON_TOO_LONG = "The reason is longer than ${OrgJoinStatus.MAX_NOTE_CHARS} characters."
 internal const val MSG_DEPARTMENT_GONE = "That department no longer exists."
+internal const val MSG_HEAD_NEEDS_DEPARTMENT = "Choose a department for a department head."
 
 /**
  * `GET /org-join-requests`, `POST /org-join-requests/{id}/accept` and `.../reject` (§9.3): an organisation administrator
@@ -67,15 +77,33 @@ internal fun Route.orgJoinAdminRoutes(d: AdminApiDeps) {
             val (session, requests) = call.joinRequestsAdmin(d) ?: return@post
             val b = call.body<OrgJoinAcceptBody>() ?: return@post
             val department = b.departmentId?.trim()?.ifEmpty { null }
+            val role = b.role?.trim()?.ifEmpty { null } ?: HubRoles.MEMBER
+            if (role !in OrgJoinRequests.ACCEPT_ROLES) return@post call.badRequest()
+            if (role == HubRoles.DEPT_ADMIN && department == null) {
+                return@post call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, MSG_HEAD_NEEDS_DEPARTMENT)
+            }
             if (department != null && d.directory.getDepartment(department) == null) {
                 return@post call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, MSG_DEPARTMENT_GONE)
             }
             val id = call.parameters["id"].orEmpty()
             call.guarded {
-                call.answer(requests.accept(id, department, session.username, d.clock())) {
-                    d.audit.log(session.username, "orgjoin.accept", "request=${id.take(8)} department=${department.orEmpty()}")
+                val decision = requests.accept(id, department, session.username, d.clock(), role) { conn, deptId ->
+                    conn.scalarLong("SELECT COUNT(*) FROM dir_departments WHERE id = ?", deptId) > 0
+                }
+                call.answer(decision) {
+                    d.audit.log(session.username, "orgjoin.accept", "request=${id.take(8)} department=${department.orEmpty()} role=$role")
                 }
             }
+        }
+
+        post("/reject-all") {
+            val (session, requests) = call.joinRequestsAdmin(d) ?: return@post
+            val b = call.body<OrgJoinRejectBody>() ?: return@post
+            val reason = OneLineText.clean(b.reason.orEmpty(), OrgJoinStatus.MAX_NOTE_CHARS)
+                ?: return@post call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, MSG_REASON_TOO_LONG)
+            val rejected = requests.rejectAllPending(reason, session.username, d.clock())
+            d.audit.log(session.username, "orgjoin.reject_all", "count=$rejected reasonLength=${reason.codePointCount(0, reason.length)}")
+            call.respondJson(OrgJoinBulkRejectDto(rejected))
         }
 
         post("/{id}/reject") {
@@ -110,6 +138,7 @@ private suspend fun ApplicationCall.answer(decision: OrgJoinDecision, audit: () 
         }
         OrgJoinDecision.NotFound -> notFound()
         OrgJoinDecision.NotPending -> respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, MSG_JOIN_NOT_WAITING)
+        OrgJoinDecision.DepartmentNotFound -> respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, MSG_DEPARTMENT_GONE)
     }
 }
 

@@ -90,13 +90,15 @@ internal class CatchUpLane(
 
     /**
      * Watchdog: when [holder] still leads but has been quiet for [stallMs] it is replaced. A holder that pushed rows but never
-     * sent a page marker (an older build) counts as complete, exactly as the one-chain-per-holder behaviour treated it.
+     * sent a page marker (an older build) counts as complete only when [expectPageMarker] is false; a holder already known to
+     * send page markers that goes quiet without a terminating marker (ERROR-1123) is treated as interrupted so queued holders
+     * are tried instead of dropped.
      */
-    suspend fun checkStall(holder: String, nowMs: Long): Step = mutex.withLock {
+    suspend fun checkStall(holder: String, nowMs: Long, expectPageMarker: Boolean = false): Step = mutex.withLock {
         if (head != holder) return@withLock Step(stillLeads = false, next = null)
         if (nowMs - lastProgressAtMs < stallMs) return@withLock Step(stillLeads = true, next = null)
         head = null
-        if (rows > 0) {
+        if (rows > 0 && !expectPageMarker) {
             satisfiedAtMs = nowMs
             waiting.clear()
             failed.clear()

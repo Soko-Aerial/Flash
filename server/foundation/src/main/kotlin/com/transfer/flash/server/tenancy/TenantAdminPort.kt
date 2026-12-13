@@ -39,6 +39,9 @@ interface TenantAdminPort {
 
     /** Devices enrolled and not revoked: a device limit below this is refused (§7.5). */
     suspend fun activeDevices(): Long
+
+    /** The organisation's numbers for the master's Monitoring page (§7.9); null when this hub cannot tell. */
+    suspend fun stats(): TenantStats? = null
 }
 
 /** The links the master asks a hub for (§10.2); an email-change link is only ever asked for by the administrator. */
