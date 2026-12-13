@@ -445,3 +445,23 @@ live answer (record one in CFTURN-07).
   2. **C3 server**: `:core:hub-protocol` SFU DTOs + `sfu1` feature + `sfuSupported` on `HubInfo`/`HubIceConfigDto`; `docs/protocol-routes.txt`; `:server:foundation` SFU secret file config + `callSfu` rate limiter; `:server:calls` `CloudflareApi` SFU methods, `CallSfuService` (per-`cfSessionId` mutex, membership/forged-publisher 403 checks, 64 KiB SDP limit, 4-track cap, cap 8/12, 10-min expiry, per-track error handling), `CallSfuRoutes`, `SfuProviders`, SFU usage parser/fixture; `:server` wiring + `RouteTableContractTest`/`ServerModuleGraphTest`.
   3. **C3 client**: `FEATURE_CALL_SFU = "sfu1"`, `sfu`/`sg` wire fields on group call frames, `GroupCallRouteSelector` (LAN vs SFU vs TURN mesh fallback; single route per call; E2EE fail-closed), `SfuSubscriptionPlanner` (all-audio + max-4 visible-tile video), `SfuGroupMediaTransport` (single PC, E2EE mandatory, 5 s disconnected ICE restart, `generation + 1` recreate, ignore stale generation, 3 failures in 60 s -> `FlashCallEndReason.INTERNET_CALL_LOST` `"Internet call lost"`), `:core:enterprise` `HubSfuCallClient`, `FlashGroupCallSession` & `CallCoordinator` integration, `:ui:callui` end-reason string, unit tests.
   4. **Docs**: ADR-398, `docs/protocol.md`, `docs/testing/PROBES.md`, `docs/testing/TEST-BACKLOG.md` (`CFSFU-01..10` TODO), `logs/progress.md`, `logs/handoff.md`.
+
+### C3-E2EE + C3 report 2026-12-13 (host-verified, local, NOT pushed, NOT deployed)
+- **Commits on `feature/internet-calls`:**
+  - `676c5ad3` — `feat(calling,webrtc-kmp): implement C3-E2EE FrameCryptor key derivation, wire codec, and Android/Desktop hooks`
+  - `58b68b92` — `feat(hub-protocol,server): add C3 Cloudflare SFU DTOs, routes, service, and usage parser`
+  - `e8b78781` — `feat(calling,enterprise,callui): add C3 SfuGroupMediaTransport, sfu1 route selection, and client SFU wiring`
+- **Host verification (exact JUnit XML counts, `--no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process`, 0 failures, 0 skips):**
+  - `:core:hub-protocol:jvmTest`: **20 suites, 153 tests, 153 passed, 0 failed, 0 skipped**
+  - `:server:calls:test`: **13 suites, 61 tests, 61 passed, 0 failed, 0 skipped**
+  - `:server:foundation:test`: **10 suites, 51 tests, 51 passed, 0 failed, 0 skipped**
+  - `:server:identity:test`: **12 suites, 73 tests, 73 passed, 0 failed, 0 skipped**
+  - `:server:test`: **48 suites, 328 tests, 328 passed, 0 failed, 0 skipped** (includes `RouteTableContractTest` and `ServerModuleGraphTest`)
+  - `:core:calling:testAndroidHostTest`: **40 suites, 466 tests, 466 passed, 0 failed, 0 skipped**
+  - `:core:calling:jvmTest` (targeted `*Sfu*`, `*FrameCryptor*`, `*GroupCallRoute*`, `*CallFrameCodec*`, `*LanCallNeverTouchesTurnTest*`): **6 suites, 60 tests, 60 passed, 0 failed, 0 skipped**
+  - `:core:enterprise:jvmTest`: **44 suites, 381 tests, 381 passed, 0 failed, 0 skipped**
+  - `:ui:callui:jvmTest`: **16 suites, 117 tests, 117 passed, 0 failed, 0 skipped**
+- **Remaining before production/device gate:**
+  - Wire Android (`DiscoveryEngineHolder.kt`) and Desktop (`DesktopEngine.kt`) host adapters connecting `CallCoordinator` to `EnterpriseHub` SFU REST methods + `HubGroupE2eeCoordinator` epoch keys and advertising `sfu1`.
+  - Confirm SFU GraphQL analytics dataset name (`callsUsageAdaptiveGroups` vs `accountCallsUsageAdaptiveGroups`) via live Cloudflare GraphQL introspection once SFU credentials are provisioned.
+  - Execute `CFSFU-01..10` (`docs/testing/TEST-BACKLOG.md`, all currently `Status: TODO`) on `myserver` + Android/Desktop devices.

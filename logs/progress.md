@@ -1,5 +1,49 @@
 # Progress Log
 
+## 2026-12-13 (latest) — Phase C3-E2EE and Phase C3 (Cloudflare SFU with mandatory E2EE) on `feature/internet-calls`
+
+### Worked on
+Implemented Phase C3-E2EE (mandatory WebRTC frame encryption keyed from `GROUP_SEALED_V1` epochs) and Phase C3 (Cloudflare Realtime SFU control plane and client single-PeerConnection transport) per `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` §6, owner decision OD-2 (`0fdf391a`), and ADR-398. Local commits only on `feature/internet-calls` (NOT pushed, NOT deployed).
+
+### Changed
+- **Commit 1 (`676c5ad3`) — C3-E2EE:**
+  - `core/calling/.../e2ee/SfuMediaKeyDerivation.kt`: `GROUP_SEALED_V1` epoch -> 32-byte call media material + raw-byte RFC 2898 PBKDF2-HMAC-SHA256 (100,000 iters, 16-byte AES-128-GCM key).
+  - `core/calling/.../e2ee/FrameCryptorWireCodec.kt`: byte-identical libwebrtc m125 `FrameCryptor` wire codec for Opus, VP8, H.264 (with `WriteRbsp`/`ParseRbsp`), and AV1.
+  - `core/calling/.../e2ee/PlatformFrameCryptorSession.kt` (expect + `androidMain` `org.webrtc.FrameCryptor` + `jvmMain` `dev.onvoid.webrtc.RTCEncodedFrameTransformer`, fail-closed).
+  - `third_party/webrtc-kmp/.../WebRtc.kt` (+ `MODIFICATIONS.md`): widened `peerConnectionFactory` visibility so Android `FrameCryptorFactory` can attach to senders/receivers without upgrading `webrtc-java`.
+  - `core/calling/.../e2ee/FrameCryptorWireCodecTest.kt`: PBKDF2 vectors, cross-platform Opus/VP8/H.264+RBSP golden vectors, key rotation & wrap-around, tamper/missing-key fail-closed tests.
+- **Commit 2 (`58b68b92`) — C3 Server:**
+  - `:core:hub-protocol`: `FEATURE_CALL_SFU = "sfu1"`, 6 SFU route constants/helpers, `SfuCallDtos.kt`, `sfuSupported` on `HubInfo` and `HubIceConfigDto`, `SfuCallDtosTest.kt`.
+  - `docs/protocol-routes.txt`: added the 6 `/api/v1/calls/{callId}/sfu/*` routes.
+  - `:server:foundation`: `FLASH_CF_SFU_APP_ID_FILE` / `FLASH_CF_SFU_APP_SECRET_FILE` config + `HubRateLimits.callSfu`.
+  - `:server:calls`: `CloudflareApi` SFU HTTP methods (verified against Cloudflare Realtime OpenAPI `2024-05-21`, dateModified `2026-12-09`), `CallSfuService` (per-`cfSessionId` mutex, membership + forged-publisher `403`, 64 KiB SDP cap, 4-track cap, cap 8/12, per-track error preservation, 10-min expiry), `CallSfuRoutes`, `SfuProviders`, `CloudflareJson.parseSfuUsage` (reported dataset), plus `CallSfuServiceTest`, `CallSfuRoutesTest`, `CloudflareSfuApiTest`.
+  - `:server` & `:server:identity`: wired `CallSfuService`, `callSfuRoutes`, and `sfuSupported` in `HubServices` and `AuthRoutes`.
+- **Commit 3 (`e8b78781`) — C3 Client:**
+  - `:core:calling`: `FEATURE_CALL_SFU`, `FlashCallEndReason.INTERNET_CALL_LOST`, `sfu=1`/`sg=<gen>` group call frames (`CallWireFrame`/`CallFrameCodec`), `GroupCallRouteSelector`, `SfuSubscriptionPlanner` (all audio + max 4 visible-tile videos), `SfuGroupMediaTransport` (single PC, mandatory E2EE, 5 s disconnected ICE restart, `generation + 1` recreate, stale-gen ignore, 3 failures in 60 s -> `INTERNET_CALL_LOST`), `FlashGroupCallSession` & `CallCoordinator` integration, plus `GroupCallRouteSelectorTest`, `SfuSubscriptionPlannerTest`, `SfuGroupMediaTransportTest`.
+  - `:core:enterprise`: advertise `sfu1` in `KtorRelayTransport` HELLO, add 6 SFU REST methods + `HubSfuHttpResult` in `HubSession`, expose `sfuSupported` + SFU methods in `EnterpriseHub`.
+  - `:ui:callui`: mapped `FlashCallEndReason.INTERNET_CALL_LOST -> "Internet call lost"` + test in `FlashCallMediaTextTest`.
+- **Commit 4 (docs):** Updated ADR-398 (`docs/decisions.md`), `docs/protocol.md`, `docs/testing/PROBES.md`, `docs/testing/TEST-BACKLOG.md` (`CFSFU-01..10` TODO), `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` §8, `logs/progress.md`, and `logs/handoff.md`.
+
+### Verification
+Host verification on Linux workstation (`./tools/flash-gradle.sh ... --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process`), exact JUnit XML counts (0 failures, 0 skips):
+- `:core:hub-protocol:jvmTest`: 20 suites, 153/153 passed
+- `:server:calls:test`: 13 suites, 61/61 passed
+- `:server:foundation:test`: 10 suites, 51/51 passed
+- `:server:identity:test`: 12 suites, 73/73 passed
+- `:server:test`: 48 suites, 328/328 passed (`RouteTableContractTest` + `ServerModuleGraphTest` included)
+- `:core:calling:testAndroidHostTest`: 40 suites, 466/466 passed
+- `:core:calling:jvmTest` (targeted `*Sfu*`, `*FrameCryptor*`, `*GroupCallRoute*`, `*CallFrameCodec*`, `*LanCallNeverTouchesTurnTest*`): 6 suites, 60/60 passed
+- `:core:enterprise:jvmTest`: 44 suites, 381/381 passed
+- `:ui:callui:jvmTest`: 16 suites, 117/117 passed
+
+### Remaining
+- Wire Android (`DiscoveryEngineHolder.kt`) and Desktop (`DesktopEngine.kt`) host adapters from `CallCoordinator` to `EnterpriseHub` SFU methods + `HubGroupE2eeCoordinator` epoch keys and advertise `sfu1` in host peer features.
+- Verify live SFU GraphQL analytics dataset name against Cloudflare GraphQL introspection when SFU credentials are provisioned.
+- Run live device + test-server gate `CFSFU-01..10` (`docs/testing/TEST-BACKLOG.md`, all `Status: TODO`).
+
+### Next AI
+Wire the thin host adapters in `DiscoveryEngineHolder.kt` / `DesktopEngine.kt` (exposing `HubGroupE2eeCoordinator.currentEpochKeyFor` and `SfuSignalingClient` over `EnterpriseHub`), then once the owner provisions Cloudflare Realtime SFU app credentials on `myserver`, run `CFSFU-01..10`.
+
 ## 2026-12-13 (later) — Pushed `dev` (`d1350707`) and deployed `feature/internet-calls` (`f13521dd`) to `myserver`
 
 ### Worked on
