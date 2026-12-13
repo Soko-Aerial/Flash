@@ -148,6 +148,12 @@ class FlashPopupMenuWiringTest {
     )
 
     @Test
+    fun rowContextMenuKeepsStartInsetAndUnreadGuard() = checkOwnedMenu(
+        "chat/FlashChatListRow", "rowStartInset = FlashSpacing.space16", "onPinToggle", "onMuteToggle",
+        "item.unreadCount > 0", "onMarkRead", "onArchive(item.id)", "onLongClick", "destructive = true", "onDelete",
+    )
+
+    @Test
     fun tokensMatchGeometryDocOneToOne() {
         val root = findRepoRoot()
         val tokensFile = File(root, "ui/theme/src/commonMain/kotlin/com/transfer/flash/ui/theme/FlashPopupMenuTokens.kt")

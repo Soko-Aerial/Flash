@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,9 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -36,12 +32,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -51,7 +46,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.common.model.FlashPeerPresence
 import com.transfer.flash.core.messaging.model.FlashChatListItemUi
@@ -63,7 +57,6 @@ import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.theme.FlashDimensions
-import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
@@ -92,8 +85,6 @@ fun FlashChatListRow(
     onMarkRead: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
-    val colors = FlashTheme.colors
-    val typography = FlashTheme.typography
     val motion = FlashTheme.motion
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -102,16 +93,18 @@ fun FlashChatListRow(
         animationSpec = motion.springSnappySpec(),
         label = "flashChatListRowPress",
     )
-    var contextMenuExpanded by remember { mutableStateOf(false) }
+    val menu = if (enableRightClickMenu && !selectionMode) {
+        remember(item.id) { FlashPopupMenuState() }
+    } else null
 
-    val rightClickModifier = if (enableRightClickMenu && !selectionMode) {
-        Modifier.pointerInput(item.id) {
+    val rightClickModifier = if (menu != null) {
+        Modifier.focusRequester(menu.anchor).pointerInput(menu) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Main)
                     if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
                         event.changes.forEach { it.consume() }
-                        contextMenuExpanded = true
+                        menu.open()
                     }
                 }
             }
@@ -171,159 +164,18 @@ fun FlashChatListRow(
             )
         }
 
-        if (enableRightClickMenu && !selectionMode) {
-            val menuShape = RoundedCornerShape(FlashShapes.radius16)
-            DropdownMenu(
-                expanded = contextMenuExpanded,
-                onDismissRequest = { contextMenuExpanded = false },
-                offset = DpOffset(x = FlashSpacing.space16, y = 0.dp),
-                shape = menuShape,
-                containerColor = colors.backgroundSurface,
-                border = BorderStroke(FlashDimensions.borderHairline, colors.borderSubtle),
-            ) {
-                if (onPinToggle != null) {
-                    DropdownMenuItem(
-                        text = {
-                            FlashText(
-                                text = if (item.isPinned) "Unpin" else "Pin",
-                                style = typography.bodyDefault,
-                                color = colors.textPrimary,
-                            )
-                            },
-                            leadingIcon = {
-                                FlashIcon(
-                                    icon = FlashIcons.Pin,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    size = FlashDimensions.iconSm,
-                                )
-                            },
-                            onClick = {
-                                contextMenuExpanded = false
-                                onPinToggle()
-                            },
-                        )
-                    }
-                    if (onMuteToggle != null) {
-                        DropdownMenuItem(
-                            text = {
-                                FlashText(
-                                    text = if (item.isMuted) "Unmute" else "Mute",
-                                    style = typography.bodyDefault,
-                                    color = colors.textPrimary,
-                                )
-                            },
-                            leadingIcon = {
-                                FlashIcon(
-                                    icon = FlashIcons.NotificationOff,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    size = FlashDimensions.iconSm,
-                                )
-                            },
-                            onClick = {
-                                contextMenuExpanded = false
-                                onMuteToggle()
-                            },
-                        )
-                    }
-                    if (onMarkRead != null && item.unreadCount > 0) {
-                        DropdownMenuItem(
-                            text = {
-                                FlashText(
-                                    text = "Mark as read",
-                                    style = typography.bodyDefault,
-                                    color = colors.textPrimary,
-                                )
-                            },
-                            leadingIcon = {
-                                FlashIcon(
-                                    icon = FlashIcons.Read,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    size = FlashDimensions.iconSm,
-                                )
-                            },
-                            onClick = {
-                                contextMenuExpanded = false
-                                onMarkRead()
-                            },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = {
-                            FlashText(
-                                text = swipeActionLabel,
-                                style = typography.bodyDefault,
-                                color = colors.textPrimary,
-                            )
-                        },
-                        leadingIcon = {
-                            FlashIcon(
-                                icon = FlashIcons.Archive,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                size = FlashDimensions.iconSm,
-                            )
-                        },
-                        onClick = {
-                            contextMenuExpanded = false
-                            onArchive(item.id)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            FlashText(
-                                text = "Select",
-                                style = typography.bodyDefault,
-                                color = colors.textPrimary,
-                            )
-                        },
-                        leadingIcon = {
-                            FlashIcon(
-                                icon = FlashIcons.Check,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                size = FlashDimensions.iconSm,
-                            )
-                        },
-                        onClick = {
-                            contextMenuExpanded = false
-                            onLongClick()
-                        },
-                    )
-                    if (onDelete != null) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space4),
-                            thickness = FlashDimensions.borderHairline,
-                            color = colors.borderSubtle,
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                FlashText(
-                                    text = "Delete",
-                                    style = typography.bodyDefault,
-                                    color = colors.textError,
-                                )
-                            },
-                            leadingIcon = {
-                                FlashIcon(
-                                    icon = FlashIcons.Delete,
-                                    contentDescription = null,
-                                    tint = colors.textError,
-                                    size = FlashDimensions.iconSm,
-                                )
-                            },
-                            onClick = {
-                                contextMenuExpanded = false
-                                onDelete()
-                            },
-                        )
-                    }
-                }
+        if (menu != null) {
+            FlashPopupMenu(menu, "Chat actions for ${item.title}", rowStartInset = FlashSpacing.space16) {
+                action(if (item.isPinned) "Unpin" else "Pin", FlashIcons.Pin, onClick = onPinToggle)
+                action(if (item.isMuted) "Unmute" else "Mute", FlashIcons.NotificationOff, onClick = onMuteToggle)
+                if (item.unreadCount > 0) action("Mark as read", FlashIcons.Read, onClick = onMarkRead)
+                action(swipeActionLabel, FlashIcons.Archive) { onArchive(item.id) }
+                action("Select", FlashIcons.Check, onClick = onLongClick)
+                action("Delete", FlashIcons.Delete, destructive = true, onClick = onDelete)
             }
         }
     }
+}
 
 @Composable
 private fun FlashChatListSwipeBackground(
