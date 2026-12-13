@@ -147,7 +147,7 @@ kotlin {
                     "amd64" -> "x86_64"
                     else -> arch
                 }
-                runtimeOnly("dev.onvoid.webrtc:webrtc-java:0.19.0:$hostOS-$hostArch")
+                runtimeOnly("dev.onvoid.webrtc:webrtc-java:1.0.2:$hostOS-$hostArch")
 
                 // OPT-O22-02: Strip foreign multiplatform native libraries from sqlite-jdbc.jar
                 // Packaging all 24 multiplatform shared libraries wastes 16.4 MB of compressed payload

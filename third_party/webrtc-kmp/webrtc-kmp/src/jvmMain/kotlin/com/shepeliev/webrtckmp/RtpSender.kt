@@ -1,3 +1,4 @@
+// Modified by the Flash project (Apache-2.0 §4(b)); see third_party/webrtc-kmp/MODIFICATIONS.md.
 package com.shepeliev.webrtckmp
 
 import dev.onvoid.webrtc.RTCRtpSendParameters
@@ -8,7 +9,7 @@ actual class RtpSender internal constructor(
     track: MediaStreamTrack?
 ) {
     actual val id: String
-        get() = native.track.id
+        get() = native.id
 
     private var _track: MediaStreamTrack? = track
     actual val track: MediaStreamTrack? get() = _track

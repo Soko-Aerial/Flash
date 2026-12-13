@@ -78,6 +78,74 @@ Not verified: Physical Android 31+ / API < 31 / slowest-phone gfxinfo & Macroben
 ### Next AI
 When a physical Android phone and GPU desktop are available, run `BLUR-01..10`, `P1W2-GLASS-02`, and `BLUR-SIGNOFF` (using `StartupBenchmark#conversationBackdropBlurScroll20s` and `conversationBackdropBlurIdle20s`). Only implement Phase 5 vibrancy (AGSL/SkSL) if the owner's `BLUR-SIGNOFF` review finds the plain blur flat (Q4).
 
+## 2026-12-13 — Desktop H4/H5 host verification (ADR-404, EXP-151)
+
+The owner approved GPU-only H.264 and webrtc-java 1.0.2 after H3. Implementation `352b4269` on
+`feature/call-hw-video-desktop` upgrades the JVM fork, its consumers, five SHA-256 pins and native notices.
+It preserves the audio setup and adds the hardware factories, shared capability check, camera and screen
+content hints, sender degradation and voice priority settings. Fixed missing JVM receive-only offers
+after five fork failures (ERROR-1147). Android codec behavior and wire formats are unchanged.
+
+The Linux GPU reported H.264 and H.265. Stock 1.0.2 can switch to software H.264, so the encoder wrapper
+allows VP8 only and the desktop withholds `hwv1`. A production-factory VP8 loopback and a separate
+encrypted C3 VP8 loopback both delivered changing pictures. The isolated H3 H.264 tests still pass.
+Verified five artifact digests against Gradle metadata, both platform notice sets against the generated
+offline content, and the H3 chain against each jar's retained GTS Root R4. No CPU benefit measured.
+
+### Final verification
+
+Ran each task separately after checking at least 4 GiB available with `free -h`, under
+`./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`.
+JUnit XML totals exclude earlier attempts. No failures or errors.
+
+| Task | Suites | Passed | Skipped |
+|---|---:|---:|---:|
+| `:webrtc-kmp:webrtc-kmp:jvmTest` | 9 | 28 | 5 |
+| `:core:calling:jvmTest` (selected) | 30 | 335 | 0 |
+| `:core:calling:testAndroidHostTest` | 40 | 466 | 0 |
+| `:desktop:jvmTest` | 63 | 394 | 5 |
+| `:ui:callui:jvmTest` | 16 | 117 | 0 |
+| **Total** | **158** | **1,340** | **10** |
+
+Calling JVM ran the common and JVM `*Test.kt` classes with only the `jvm peer*` and `jvm MediaDevices*`
+cases from `DesktopMediaStackSmokeTest`. Four V4L2 camera cases and the default-ADM capabilities diagnostic
+were excluded from selection, separate from JUnit skips. Native codec tests used dummy audio and synthetic
+video. Build warnings included Kotlin expect/actual beta, deprecated Gradle features and restricted JNI access.
+
+### Remaining
+
+Run authenticated TURN TLS checks (CALLHW-09), Windows and physical call checks (CALLHW-07/08/10/11,
+UXB-09). Investigate a strict native GPU encoder before CALLHW-12. Keep VP8 until the failure cases are
+proven safe. See `docs/plans/CALL-HARDWARE-VIDEO.md` §5. Local only, no push or deployment.
+
+## 2026-12-13 — Desktop H3 codec and TURN diagnostics (EXP-151)
+
+On `feature/call-hw-video-desktop`, owner-selected dev base `28b0c129` includes C3. Added a JVM H.264
+loopback and corrected the historical decoder explanation in `CallSdp` and ERROR-065. No changes to
+runtime logic, vendored fork, dependency verification or desktop signalling.
+
+- Linux 0.19.0 decoded both changing test pictures in Baseline and Constrained Baseline via FFmpeg.
+  Focused calling JVM run and forced repeat each passed 52/52 (4 suites, no skips). Used dummy audio
+  and synthetic video. The four known V4L2 failures were outside the selection.
+- `:core:calling:testAndroidHostTest` passed 466/466 across 40 suites with no skips. Tested code commit `61b0836a`.
+- Inspected the 1.0.2 API, sources and Linux/Windows x86_64 classifiers. The observed Cloudflare chain
+  verifies with the retained GTS Root R4 alone, including live TLS 1.2 and 1.3 checks with each extracted
+  anchor. See `docs/plans/CALL-HARDWARE-VIDEO.md` §4 for chain, method, factory fallback and version pins.
+- Every build used the machine lock after checking available RAM (14 GiB), one worker and in-process
+  Kotlin. The logs include Kotlin expect/actual beta, JVM native access and Gradle deprecation warnings.
+
+To repeat the host diagnostic from this worktree, confirm at least 4 GiB available in `free -h` first.
+
+```sh
+./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process \
+  -Pkotlin.compiler.execution.strategy=in-process :core:calling:jvmTest --rerun \
+  --tests '*DesktopH264LoopbackTest' --tests '*CallSdpTest' \
+  --tests '*FrameCryptorWireCodecTest' --tests '*CallLoadGovernorTest'
+```
+
+Next agent should obtain both §3 owner decisions before H4/H5. Keep desktop VP8 until permitted.
+CALLHW-07..09 cover Windows, Android sender interoperability and authenticated TURN over TLS.
+
 ## 2026-12-13 (latest) — Phase C3-E2EE and Phase C3 (Cloudflare SFU with mandatory E2EE) on `feature/internet-calls`
 
 ### Worked on

@@ -1,6 +1,19 @@
 # Current Handoff
 
-> **2026-12-13 (latest) — Chrome Backdrop Blur (Phases 0–4 & 6, ADR-403, `EXP-148`) built & host-verified on `feature/chrome-backdrop-blur` (commits `e651b367`..`0a1f4e7f` + Phase 6 docs commit), NOT pushed, NOT device-verified.**
+> **2026-12-13 (latest) — Desktop H4/H5 (`ADR-404`, webrtc-java 1.0.2) and Chrome Backdrop Blur (`ADR-403`) merged into `dev`, NOT pushed, NOT device-verified.**
+> - **Desktop H4/H5 (`feature/call-hw-video-desktop` `2c86fa48`, renumbered to `ADR-404` on merge):**
+>   - The owner approved both phases and GPU-only H.264 encoding. This supersedes the H3 stop below.
+>   - Code `352b4269` upgrades webrtc-java to 1.0.2. The Linux GPU listed H.264 and H.265. The stock encoder can still switch to OpenH264, so Flash omits `hwv1` and sends VP8. See ADR-404 and FO-36.
+>   - Final Linux results across fork JVM, calling JVM (filtered), calling Android host, desktop JVM and call UI JVM were 1,340 passed, 10 skipped, zero failures. See progress for filters. Native VP8 and C3 encrypted loopbacks passed. ERROR-1147 fixed receive-only offers.
+>   - **Next:** Run CALLHW-09 with an authenticated TLS-only TURN relay on Linux and Windows. Track other device work in CALLHW-07/08/10/11 and UXB-09. A strict native encoder and CALLHW-12 are needed before enabling GPU H.264. See `docs/plans/CALL-HARDWARE-VIDEO.md` §§4–5.
+>
+> > **2026-12-13 — Desktop H3 host investigation, local branch `feature/call-hw-video-desktop` from `28b0c129`.**
+> - Verified code `61b0836a`. Calling JVM 52/52 focused tests twice and Android host 466/466. Desktop production stays on 0.19.0 and VP8.
+> - Linux synthetic H.264 decode passed both mode 1 profiles. The observed Cloudflare TURN TLS chain validates to GTS Root R4 from both 1.0.2 x86_64 jars. See EXP-151 and `docs/plans/CALL-HARDWARE-VIDEO.md` §4.
+> - **Stop before H4/H5** until the owner answers both §3 questions. A hardware codec list cannot prevent silent software H.264 fallback. Keep VP8 if GPU-only is required until that fallback can be prevented.
+> - Owed checks are CALLHW-07..09 (Windows, Android sender and authenticated TURN). No dependency change, push or deployment.
+>
+> **2026-12-13 — Chrome Backdrop Blur (Phases 0–4 & 6, ADR-403, `EXP-148`) built & host-verified on `feature/chrome-backdrop-blur` (commits `e651b367`..`0a1f4e7f` + Phase 6 docs commit), merged into `dev`.**
 > - **Shipped (Approach A, zero new dependencies):** Compose `GraphicsLayer` capture (`FlashBackdrop`, `FlashBackdropMath`, `flashBackdropSource`, `flashBackdropBlur`) at `16 dp` radius / `1/4` downsample (`129.7 KiB` phone / `57.7 KiB` desktop offscreen layer memory), wired strictly to `FlashChatHeader` and `FlashComposer` over the conversation's opaque wallpaper ground + `FlashMessageList` (never capturing send morph, reaction flights, menus, sheets, or dialogs).
 > - **Policy & hosts:** `FlashChromeGlassMode { None, Tint, Blur }` with `BLUR_RENDERER_SHIPPED = true`, explicit `HIGH`-tier-only gate (Q1/D5), `FlashBlurCapability` (Android API 31+; Desktop GPU Skiko `OPENGL`/`DIRECT3D`/`VULKAN`/`METAL` with stepped `window.renderApi` resolution, falling back to `Tint` on `SOFTWARE_*`/`UNKNOWN`), Windows "Transparency effects" off -> `None` (Q5), contrast-verified `blurSurfaceAlpha` (`Header 0.84`, `Composer 0.88`) across black/white and every wallpaper preset stop (D6), and truthful Settings subtitles (`"Blurred behind the chat header and composer"` / `"Tinted on this device"`).
 > - **Independent Pass 3 review (`0a1f4e7f`):** Caught and fixed P0 opaque wallpaper ground inside `flashBackdropSource`, P1 explicit `highTier` gate, P1 non-multiple-of-4 edge-to-edge scaling (`413x721` render test), P1 `rebindBackdrop` bounds transfer, and 4 P2s + 4 nits.
