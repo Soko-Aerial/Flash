@@ -137,6 +137,12 @@ class FlashPopupMenuWiringTest {
     }
 
     @Test
+    fun newChatMenuPreservesDestinations() = checkOwnedMenu(
+        "chat/FlashChatListTopBar", "effectiveNewChatClick", "onNewGroupClick",
+        "onJoinWithLinkClick", "onBrowseOrgGroupsClick",
+    )
+
+    @Test
     fun tokensMatchGeometryDocOneToOne() {
         val root = findRepoRoot()
         val tokensFile = File(root, "ui/theme/src/commonMain/kotlin/com/transfer/flash/ui/theme/FlashPopupMenuTokens.kt")
