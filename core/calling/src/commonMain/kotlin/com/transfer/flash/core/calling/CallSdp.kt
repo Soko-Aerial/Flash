@@ -77,21 +77,12 @@ internal object CallSdp {
         rewrite(sdp, mode, force = false)
 
     /**
-     * Enforces VP8 as the exclusive video codec in the SDP description.
+     * Keep only VP8 when offered on desktop and legacy legs (ADR-390). This worked around
+     * black video and NullVideoDecoder on Windows with webrtc-java 0.17.0 (ERROR-065).
      *
-     * WebRTC on Windows/Desktop (`webrtc-java` 0.17.0) statically bundles the VP8 encoder/decoder
-     * (LibvpxVp8Decoder), but advertises AV1, VP9, and H264 in receiver capabilities without bundling
-     * their required native dynamic libraries (e.g. Cisco openh264.dll or dav1d.dll). When negotiating
-     * with an Android phone offering AV1, VP9, or H264, WebRTC on Desktop falls back to
-     * `NullVideoDecoder` ("Can't initialize NullVideoDecoder. The NullVideoDecoder doesn't support decoding."),
-     * rendering incoming phone video completely black.
-     *
-     * Filtering the video section to VP8 (and its RTX retransmission payload type) guarantees that
-     * both Desktop and Android negotiate VP8, which succeeds across all supported platforms.
-     *
-     * 2026-12-05 (ADR-390): the "not bundled" premise was written against 0.17.0. A string scan of the
-     * 0.19.0 DLL finds OpenH264 and FFmpeg H.264 linked in, so the cause of the black video on 0.19.0 is
-     * unproven (`docs/plans/CALL-HARDWARE-VIDEO.md` H3). Legs between two phones now use [preferH264].
+     * On Linux x86_64, 0.19.0 decodes synthetic H.264 via FFmpeg (DesktopH264LoopbackTest).
+     * That result does not identify the original Windows failure or verify a phone sender.
+     * See docs/plans/CALL-HARDWARE-VIDEO.md H3 before relaxing this policy.
      */
     fun enforceVp8Only(sdp: String): String {
         if (sdp.isBlank()) return sdp
