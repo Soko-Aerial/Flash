@@ -12,6 +12,38 @@ import kotlin.test.assertTrue
 
 class FlashPopupMenuMathTest {
     @Test
+    fun rowStartInsetMirrorsFlipsAndClampsWithoutTheButtonGap() {
+        fun place(row: IntRect, direction: LayoutDirection) = FlashPopupMenuMath.place(
+            anchorBounds = row, popupSize = IntSize(240, 150), windowSize = IntSize(640, 480),
+            edgeMarginPx = 8, anchorGapPx = 4, layoutDirection = direction, rowStartInsetPx = 16,
+        )
+
+        val top = IntRect(24, 50, 616, 122)
+        assertEquals(FlashPopupMenuMath.Placement(40, 122, false, 464), place(top, LayoutDirection.Ltr))
+        assertEquals(FlashPopupMenuMath.Placement(360, 122, false, 464), place(top, LayoutDirection.Rtl))
+        val bottom = IntRect(424, 392, 640, 464)
+        assertEquals(FlashPopupMenuMath.Placement(392, 242, true, 464), place(bottom, LayoutDirection.Ltr))
+        assertEquals(8, place(IntRect(0, 50, 180, 122), LayoutDirection.Rtl).x)
+    }
+
+    @Test
+    fun unavailableActionsDoNotReserveAKeyboardSlot() {
+        var selected = ""
+        val actions = FlashPopupActions().apply {
+            action("Absent", onClick = null)
+            action("Verify", supportingText = "Code") { selected = "verify" }
+            action("Absent too", onClick = null)
+            action("Remove", destructive = true) { selected = "remove" }
+        }.entries
+
+        assertEquals(listOf("Verify", "Remove"), actions.map { it.label })
+        assertEquals("Code", actions.first().supportingText)
+        assertTrue(actions.last().destructive)
+        actions.last().onClick()
+        assertEquals("remove", selected)
+    }
+
+    @Test
     fun openDurationFollowsBasePlusPerItemUpToCap() {
         assertEquals(150, FlashPopupMenuMath.openDurationMs(-1))
         assertEquals(150, FlashPopupMenuMath.openDurationMs(0))

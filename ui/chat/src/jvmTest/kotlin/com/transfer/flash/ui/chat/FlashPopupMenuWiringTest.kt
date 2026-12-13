@@ -111,6 +111,31 @@ class FlashPopupMenuWiringTest {
         assertFalse(code.contains("SubcomposeLayout"), "FlashPopupMenu must not use per-frame SubcomposeLayout")
     }
 
+    private fun checkOwnedMenu(path: String, vararg expectedInOrder: String) {
+        val file = File(findRepoRoot(), "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/$path.kt")
+        val code = stripKotlinComments(file.readText())
+        assertFalse("DropdownMenu" in code, "$path must not import or call Material menus")
+        assertTrue(".focusRequester(menu.anchor)" in code, "$path must attach the focus requester")
+        var index = code.indexOf("FlashPopupMenu(")
+        assertTrue(index >= 0, "$path must use the shared popup")
+        for (token in expectedInOrder) {
+            index = code.indexOf(token, startIndex = index)
+            assertTrue(index >= 0, "$path missing or reordered: $token")
+            index += token.length
+        }
+    }
+
+    @Test
+    fun ownedActionsKeepTickDismissThenDispatchAndSharedPlacement() {
+        val source = File(findRepoRoot(), "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashPopupMenu.kt")
+        val code = stripKotlinComments(source.readText())
+        assertTrue("anchorFocusRequester = state.anchor" in code)
+        assertTrue("rowStartInsetPx = rowStartInsetPx" in code)
+        assertTrue("haptics(FlashHaptic.Tick)" in code)
+        val click = code.substringAfter("haptics(FlashHaptic.Tick)")
+        assertTrue("item.onClick()" in click && "state.dismiss()" in click.substringBefore("item.onClick()"))
+    }
+
     @Test
     fun tokensMatchGeometryDocOneToOne() {
         val root = findRepoRoot()
