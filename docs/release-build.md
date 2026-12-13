@@ -81,7 +81,7 @@ published, **plus the vendored WebRTC bindings fork** (ADR-103):
   carry `flashLibraryVersion`; without a version the substituted POM dependency would have no `<version>`.
 - The fork's Apache-2.0 `LICENSE` is packaged inside its jar/AAR (`META-INF/LICENSE-webrtc-kmp.txt`); the list of changes
   from upstream is `third_party/webrtc-kmp/MODIFICATIONS.md`.
-- Not published, by design: the native libwebrtc for desktop (`dev.onvoid.webrtc:webrtc-java:0.19.0:<os>-<arch>`, a
+- Not published, by design: the native libwebrtc for desktop (`dev.onvoid.webrtc:webrtc-java:1.0.2:<os>-<arch>`, a
   consumer `runtimeOnly` choice) and `io.github.webrtc-sdk:android` (Maven Central).
 
 **Proof before tagging (never against the real `~/.m2`):** run the exact install line into a throwaway repository and look

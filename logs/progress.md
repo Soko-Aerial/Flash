@@ -93,6 +93,152 @@ Await owner approval of `T-1` (Stage 2 pilot dependencies) and `T-5` (`A-1..A-4`
 1. Once available RAM >= 4.0 GiB, finish the three RAM-deferred Gradle checks above.
 2. After owner approves `T-1`, run Stage 2 pilots under strict `verification-metadata.xml` and write the Testing Frameworks ADR.
 
+## 2026-12-13 — Chrome Backdrop Blur Phases 0–4 & 6 (`feature/chrome-backdrop-blur`, ADR-403)
+
+### Worked on
+Implemented live backdrop blur behind the chat header and composer per `docs/plans/CHROME-BACKDROP-BLUR.md` (Phases 0, 1, 2, 3, 4, and 6; Phase 5 vibrancy skipped pending `BLUR-SIGNOFF` per Q4), amended ADR-380 (D11), added ADR-403 and `EXP-148`, and ran the full §7 TRIPLE CHECK protocol (including an independent second-agent Pass 3 diff review whose P0/P1/P2/nit findings were all fixed and re-verified). Local commits only on `feature/chrome-backdrop-blur` (NOT pushed, no phone touched).
+
+### Changed
+- **Phase 0 (`e651b367`) — Research, spike, design:**
+  - Verified CMP 1.9.3 (`ui-graphics-desktop-1.9.3.jar`, `ui-desktop-1.9.3.jar`), Android `ui-graphics-android`, Skiko 0.9.22.2 (`ComposeWindow.renderApi` / `GraphicsApi`), Android `RenderEffect` (API 31+) / `RuntimeShader` (API 33+), and Windows `UISettings.AdvancedEffectsEnabled`.
+  - Answered D8 per host (Android inline video is thumbnails + full-screen `TextureView` viewer; desktop uses Skia `ImageBitmap` — no `SurfaceView` under chat chrome today).
+  - Measured Tint baseline vs Approach A (`16/24/32 dp` × `1/2`, `1/4`) in a scratch `ImageComposeScene` spike (removed before commit, A0.6); recorded as `EXP-148`, design section §14 (**DESIGNED**), ADR-380 amendment, and `ADR-403`. Zero new external dependencies (G4).
+- **Phase 1 (`93d6ea1d`) — Policy, capability, subtitles:**
+  - `ui/theme/.../FlashChromeMaterial.kt`: restored `FlashChromeGlassMode.Blur` with honest KDoc (D5), added `FlashBlurCapability`, `FlashChromeBlur` (`RADIUS_DP = 16`, `DOWNSAMPLE = 4`), `blurSurfaceAlpha` (`Header = 0.84f`, `Composer = 0.88f`, `FloatingControl = 0.86f`), `BLUR_RENDERER_SHIPPED` gate (`false` in Phase 1, flipped `true` in Phase 3), and `foregroundRatio(..., blur = true)`.
+  - `ui/theme/.../FlashTheme.kt`: added `blurCapability` and `highTier` composition locals & parameters.
+  - `app/.../MainActivity.kt` & `desktop/.../DesktopBlurCapability.kt`, `DesktopMain.kt`: wired Android API 31+ capability, Desktop GPU `GraphicsApi` detection (`OPENGL`/`DIRECT3D`/`VULKAN`/`METAL` -> Blur; `SOFTWARE_*`/`UNKNOWN` -> Tint), and explicit `HIGH` tier gate (Q1/D5).
+  - `ui/chat/.../FlashSettingsScreen.kt` & `FlashCustomizationSettings.kt`: added `"Blurred behind the chat header and composer"` / `"Tinted on this device"` subtitles alongside the existing Q5 Windows transparency-off and tier-off strings.
+- **Phase 2 (`81084568`) — Backdrop source & renderer:**
+  - `ui/chat/.../FlashBackdropMath.kt`: pure allocation-free `sourceRect`, `downsampledSize`, `scaledRadius`, `videoIntersects` (D8), and `estimatedLayerBytes` using reusable `FlashBackdropRect` and `FlashBackdropIntSize` holders.
+  - `ui/chat/.../FlashBackdrop.kt`: `FlashBackdrop`, `rememberFlashBackdrop`, `Modifier.flashBackdropSource`, `Modifier.flashBackdropBlur` using Compose `GraphicsLayer` + downsampled `BlurEffect(..., TileMode.Clamp)` with `.graphicsLayer()` isolation boundaries (EXP-148 finding 1), reusable draw lambdas, cached `BlurEffect`, and `onDispose`/`onDetach` layer release.
+  - `ui/chat/.../FlashBackdropMathTest.kt` & `desktop/.../FlashBackdropRenderTest.kt`.
+- **Phase 3 (`6af1dba4`) — Header & composer wiring:**
+  - `ui/chat/.../FlashConversationScreen.kt`: one `rememberFlashBackdrop` per conversation, `LocalFlashBackdrop` scoped strictly to `Scaffold`, `flashBackdropSource` applied once to the content `Box` (wrapping `FlashMessageList` + `FlashEmptyState` before `sendMorph` and `FlashReactionFlightOverlay`).
+  - `ui/chat/.../FlashChromeGlass.kt`: wired `Blur` mode through `flashBackdropBlur` with `blurSurfaceAlpha` + D8 `surfaceAlpha` fallback, keeping `Tint` and `None` unchanged.
+  - Flipped `BLUR_RENDERER_SHIPPED = true` and extended `FlashChromeGlassWiringTest` across all `*Main` source sets.
+- **Phase 4 (`9ea94b16`) — Macrobenchmark journeys:**
+  - `benchmark/.../FlashBenchmarkJourneys.kt` & `StartupBenchmark.kt`: added `conversationBackdropBlurScroll20s` (`BLUR-02`) and `conversationBackdropBlurIdle20s` (`BLUR-03`).
+- **Pass 3 Review Fixes (`0a1f4e7f`):**
+  - P0: painted opaque `wallpaperGround` inside `flashBackdropSource` `Box` so `sourceLayer` has zero transparent gaps.
+  - P1: explicit `highTier` gate in `FlashChromeGlassPolicy.mode`, `FlashTheme`, `MainActivity`, and `DesktopMain`; exact edge-to-edge scaling in `BackdropBlurNode` for non-multiple-of-4 dimensions (`413x721` render test added); preserved `lastContentBounds` across `BackdropSourceNode.rebindBackdrop`.
+  - P2: invalidated draw in `BackdropBlurNode.onSourceUpdated` on `valid` `true -> false`; lazy `sourceLayer` allocation + `SideEffect` enabled sync + `sourceGeneration` reset on disable; full wallpaper preset stops in `FlashChromeGlassPolicyTest`; stepped `window.renderApi` polling with `remember(window)` and early exit in `DesktopMain.kt`.
+  - Nits: `staticCompositionLocalOf`, parameterless `.graphicsLayer()`, all `*Main` scan in `FlashChromeGlassWiringTest`, exact official URLs in §14.1.
+- **Phase 6 (this commit) — Docs & backlog:**
+  - Updated `docs/testing/TEST-BACKLOG.md` (`P1W2-GLASS-02` unblocked BLOCKED -> TODO + `BLUR-01..10`, `BLUR-SIGNOFF`), `docs/plans/CHROME-BACKDROP-BLUR.md`, `docs/ui/performance.md`, `docs/ui/ui-research-index.md`, `CHANGELOG.md`, `logs/progress.md`, and `logs/handoff.md`.
+
+### §9 Evidence Summary
+```text
+Backdrop blur Phases 0-4 & 6 - Live backdrop blur behind chat header and composer - 2026-12-13
+Commits: e651b367, 93d6ea1d, 81084568, 6af1dba4, 9ea94b16, 0a1f4e7f (+ Phase 6 docs commit)
+Commands run (all via ./tools/flash-gradle.sh ... --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process):
+  :ui:theme:jvmTest
+  :ui:theme:testAndroidHostTest
+  :ui:chat:jvmTest
+  :ui:chat:testAndroidHostTest
+  :core:persistence:testAndroidHostTest --tests "*FlashSettingsDataStoreTest"
+  :desktop:jvmTest
+  :app:testDebugUnitTest
+  :benchmark:compileDebugKotlin
+  :benchmark:compileBenchmarkKotlin
+  :app:assembleDebug
+  :app:lintDebug
+Results (exact JUnit XML counts):
+  :ui:theme:jvmTest: 16 suites, 122 tests (122 passed, 0 failed, 0 skipped)
+  :ui:theme:testAndroidHostTest: 16 suites, 122 tests (122 passed, 0 failed, 0 skipped)
+  :ui:chat:jvmTest: 142 suites, 1,177 tests (1,177 passed, 0 failed, 0 skipped)
+  :ui:chat:testAndroidHostTest: 114 suites, 1,090 tests (1,090 passed, 0 failed, 0 skipped)
+  :core:persistence:testAndroidHostTest (FlashSettingsDataStoreTest): 1 suite, 30 tests (30 passed, 0 failed, 0 skipped)
+  :desktop:jvmTest: 64 suites, 404 tests (399 passed, 0 failed, 5 pre-existing skipped)
+  :app:testDebugUnitTest: 36 suites, 248 tests (248 passed, 0 failed, 0 skipped)
+  TOTAL: 389 suites, 3,193 tests (3,188 passed, 0 failed, 5 pre-existing skipped)
+  :benchmark:compileDebugKotlin, :benchmark:compileBenchmarkKotlin, :app:assembleDebug: PASS
+  :app:lintDebug: PASS (0 errors, 195 warnings, 1 hint)
+Acceptance:
+  A0.1-A0.6 PASS (docs/plans/CHROME-BACKDROP-BLUR.md §14, EXP-148, ADR-380 amendment, ADR-403; spike deleted before commit)
+  A1.1-A1.4 PASS (FlashChromeGlassPolicyTest truth table + full wallpaper stops contrast, FlashSettingsDataStoreTest, CustomizationHostWiringTest, DesktopCustomizationTest)
+  A2.1-A2.3 PASS (FlashBackdropMathTest holder reuse + FlashBackdropRenderTest: 0 idle records / 0 idle blurs over 120 frames, sourceLayer released on dispose)
+  A3.1-A3.3 PASS (FlashChromeGlassWiringTest across all *Main source sets, D8 test in FlashBackdropMathTest + FlashBackdropRenderTest, BLUR_RENDERER_SHIPPED=true pinned)
+  A4.1-A4.3 HOST-ONLY (Macrobenchmark scroll/idle 20s journeys compiled; physical Android + GPU Desktop runs & Telegram side-by-side stills owed: BLUR-01..10, BLUR-SIGNOFF)
+  A6.1-A6.2 PASS (docs, backlog, P1W2-GLASS-02 -> TODO, full cross-module gate + assembleDebug + lintDebug 0 errors)
+Triple check:
+  pass1: Every §2 item and D1-D11 traced to code + unit/render/wiring tests.
+  pass2: Plan adversarial list + 5 extra cases covered: (1) non-multiple-of-4 dimensions (413x721 edge-luminance test), (2) LocalGraphicsContext rebind preserving lastContentBounds, (3) valid true->false invalidation on content shrink, (4) radius=0/negative/NaN guard preventing BlurEffect crash, (5) live toggle off->on while chat open with zero scroll.
+  pass3: Independent research subagent reviewed full diff vs plan; caught 1 P0 (opaque wallpaperGround inside flashBackdropSource), 3 P1s (highTier gate, non-multiple-of-4 edge scaling, rebindBackdrop bounds), 4 P2s (valid transition invalidation, lazy layer + SideEffect, wallpaper stops in contrast test, DesktopMain stepped renderApi polling), and 4 nits — all fixed in 0a1f4e7f and re-verified.
+Performance: EXP-148 Skia software raster baseline 0.92 ms mean vs Blur 16dp 1/4 10.95 ms mean (proving software->Tint rule); 0 idle records / 0 idle blurs over 120 frames; 129.7 KiB phone / 57.7 KiB desktop layer memory. Physical Android & GPU Desktop metrics: not measured (BLUR-02, BLUR-03, BLUR-06).
+Not verified: Physical Android 31+ / API < 31 / slowest-phone gfxinfo & Macrobenchmark, GPU Desktop window resize/DPI, Windows Transparency effects toggle, Telegram side-by-side stills (BLUR-01..10, BLUR-SIGNOFF, P1W2-GLASS-02).
+```
+
+### Next AI
+When a physical Android phone and GPU desktop are available, run `BLUR-01..10`, `P1W2-GLASS-02`, and `BLUR-SIGNOFF` (using `StartupBenchmark#conversationBackdropBlurScroll20s` and `conversationBackdropBlurIdle20s`). Only implement Phase 5 vibrancy (AGSL/SkSL) if the owner's `BLUR-SIGNOFF` review finds the plain blur flat (Q4).
+
+## 2026-12-13 — Desktop H4/H5 host verification (ADR-404, EXP-151)
+
+The owner approved GPU-only H.264 and webrtc-java 1.0.2 after H3. Implementation `352b4269` on
+`feature/call-hw-video-desktop` upgrades the JVM fork, its consumers, five SHA-256 pins and native notices.
+It preserves the audio setup and adds the hardware factories, shared capability check, camera and screen
+content hints, sender degradation and voice priority settings. Fixed missing JVM receive-only offers
+after five fork failures (ERROR-1147). Android codec behavior and wire formats are unchanged.
+
+The Linux GPU reported H.264 and H.265. Stock 1.0.2 can switch to software H.264, so the encoder wrapper
+allows VP8 only and the desktop withholds `hwv1`. A production-factory VP8 loopback and a separate
+encrypted C3 VP8 loopback both delivered changing pictures. The isolated H3 H.264 tests still pass.
+Verified five artifact digests against Gradle metadata, both platform notice sets against the generated
+offline content, and the H3 chain against each jar's retained GTS Root R4. No CPU benefit measured.
+
+### Final verification
+
+Ran each task separately after checking at least 4 GiB available with `free -h`, under
+`./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`.
+JUnit XML totals exclude earlier attempts. No failures or errors.
+
+| Task | Suites | Passed | Skipped |
+|---|---:|---:|---:|
+| `:webrtc-kmp:webrtc-kmp:jvmTest` | 9 | 28 | 5 |
+| `:core:calling:jvmTest` (selected) | 30 | 335 | 0 |
+| `:core:calling:testAndroidHostTest` | 40 | 466 | 0 |
+| `:desktop:jvmTest` | 63 | 394 | 5 |
+| `:ui:callui:jvmTest` | 16 | 117 | 0 |
+| **Total** | **158** | **1,340** | **10** |
+
+Calling JVM ran the common and JVM `*Test.kt` classes with only the `jvm peer*` and `jvm MediaDevices*`
+cases from `DesktopMediaStackSmokeTest`. Four V4L2 camera cases and the default-ADM capabilities diagnostic
+were excluded from selection, separate from JUnit skips. Native codec tests used dummy audio and synthetic
+video. Build warnings included Kotlin expect/actual beta, deprecated Gradle features and restricted JNI access.
+
+### Remaining
+
+Run authenticated TURN TLS checks (CALLHW-09), Windows and physical call checks (CALLHW-07/08/10/11,
+UXB-09). Investigate a strict native GPU encoder before CALLHW-12. Keep VP8 until the failure cases are
+proven safe. See `docs/plans/CALL-HARDWARE-VIDEO.md` §5. Local only, no push or deployment.
+
+## 2026-12-13 — Desktop H3 codec and TURN diagnostics (EXP-151)
+
+On `feature/call-hw-video-desktop`, owner-selected dev base `28b0c129` includes C3. Added a JVM H.264
+loopback and corrected the historical decoder explanation in `CallSdp` and ERROR-065. No changes to
+runtime logic, vendored fork, dependency verification or desktop signalling.
+
+- Linux 0.19.0 decoded both changing test pictures in Baseline and Constrained Baseline via FFmpeg.
+  Focused calling JVM run and forced repeat each passed 52/52 (4 suites, no skips). Used dummy audio
+  and synthetic video. The four known V4L2 failures were outside the selection.
+- `:core:calling:testAndroidHostTest` passed 466/466 across 40 suites with no skips. Tested code commit `61b0836a`.
+- Inspected the 1.0.2 API, sources and Linux/Windows x86_64 classifiers. The observed Cloudflare chain
+  verifies with the retained GTS Root R4 alone, including live TLS 1.2 and 1.3 checks with each extracted
+  anchor. See `docs/plans/CALL-HARDWARE-VIDEO.md` §4 for chain, method, factory fallback and version pins.
+- Every build used the machine lock after checking available RAM (14 GiB), one worker and in-process
+  Kotlin. The logs include Kotlin expect/actual beta, JVM native access and Gradle deprecation warnings.
+
+To repeat the host diagnostic from this worktree, confirm at least 4 GiB available in `free -h` first.
+
+```sh
+./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process \
+  -Pkotlin.compiler.execution.strategy=in-process :core:calling:jvmTest --rerun \
+  --tests '*DesktopH264LoopbackTest' --tests '*CallSdpTest' \
+  --tests '*FrameCryptorWireCodecTest' --tests '*CallLoadGovernorTest'
+```
+
+Next agent should obtain both §3 owner decisions before H4/H5. Keep desktop VP8 until permitted.
+CALLHW-07..09 cover Windows, Android sender interoperability and authenticated TURN over TLS.
+
 ## 2026-12-13 (latest) — Phase C3-E2EE and Phase C3 (Cloudflare SFU with mandatory E2EE) on `feature/internet-calls`
 
 ### Worked on

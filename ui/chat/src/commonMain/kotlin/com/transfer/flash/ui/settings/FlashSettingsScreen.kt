@@ -91,6 +91,7 @@ import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.chat.FlashConfirmHost
 import com.transfer.flash.ui.chat.FlashOrgStrings
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.theme.FlashChromeGlassMode
 import com.transfer.flash.ui.theme.FlashChromeGlassPolicy
 import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashDimensions
@@ -523,9 +524,17 @@ object FlashSettingsMath {
         }
 
     /** The Translucent chat bars subtitle, honest about the tier and motion gates. */
-    fun chromeGlassSubtitle(available: Boolean, systemTransparency: Boolean = true): String =
+    fun chromeGlassSubtitle(
+        available: Boolean,
+        systemTransparency: Boolean = true,
+        mode: FlashChromeGlassMode? = null,
+    ): String =
         if (!systemTransparency) {
             FlashCustomizationCopy.CHROME_GLASS_SYSTEM_TRANSPARENCY_OFF
+        } else if (available && mode == FlashChromeGlassMode.Blur) {
+            FlashCustomizationCopy.CHROME_GLASS_BLURRED
+        } else if (available && mode == FlashChromeGlassMode.Tint) {
+            FlashCustomizationCopy.CHROME_GLASS_TINTED
         } else if (available) {
             "Let messages show softly behind the chat header and composer"
         } else {
@@ -1387,9 +1396,18 @@ fun FlashSettingsScreen(
                             reduceMotion = FlashTheme.motion.reduceMotion,
                             systemTransparency = systemTransparency,
                         )
+                        val glassMode = FlashChromeGlassPolicy.mode(
+                            minimalChrome = FlashTheme.minimalChrome,
+                            ultraLowUi = FlashTheme.ultraLowUi,
+                            reduceMotion = FlashTheme.motion.reduceMotion,
+                            userEnabled = true,
+                            systemTransparency = systemTransparency,
+                            blurCapability = FlashTheme.blurCapability,
+                            highTier = FlashTheme.highTier,
+                        )
                         SwitchRow(
                             title = "Translucent chat bars",
-                            subtitle = FlashSettingsMath.chromeGlassSubtitle(glassAvailable, systemTransparency),
+                            subtitle = FlashSettingsMath.chromeGlassSubtitle(glassAvailable, systemTransparency, glassMode),
                             checked = model.chromeGlass && glassAvailable,
                             onCheckedChange = onChromeGlassChanged,
                             enabled = glassAvailable,

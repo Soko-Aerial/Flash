@@ -9524,13 +9524,13 @@ Added for commits `508dbee6`, `953cdeb6`, `4d53d5dc`, and `26924567`. Host unit,
 - **Source:** T9, ADR-380.
 - **Status:** TODO.
 
-### P1W2-GLASS-02 - Live backdrop blur / AGSL material (deferred)
+### P1W2-GLASS-02 - Live backdrop blur / AGSL material (unblocked by ADR-403)
 
-- **Setup:** An API 33+ device and an API 31/32 device, after the backdrop capture path is implemented.
-- **Steps:** Scroll a long chat under the header and composer; confirm the captured strip excludes the IME, dialogs and security sheets; leave the chat idle and profile captures.
-- **Pass:** The blur is bounded to the header/composer strip, an idle settled chat performs zero redundant captures, the effect instance is reused for unchanged bounds, contrast still passes, and the API 31/32 path falls back cleanly.
-- **Source:** T9, ADR-380 (deferred: no verified AGSL dependency; backdrop capture needs device validation).
-- **Status:** BLOCKED.
+- **Setup:** An API 31+ HIGH-tier Android phone (plus an API 29/30 phone and a GPU Desktop) with "Translucent chat bars" enabled.
+- **Steps:** Scroll a long chat under the header and composer; confirm the captured strip excludes the IME, overlays, dialogs, and security sheets; leave the chat idle and profile captures; verify API < 31 and software desktop fall back cleanly to Tint. See `docs/plans/CHROME-BACKDROP-BLUR.md` and `BLUR-01..10` / `BLUR-SIGNOFF`.
+- **Pass:** The blur is bounded to the header/composer strip (`16 dp` radius, `1/4` downsample), an idle settled chat performs zero redundant captures or blur passes (`BLUR-03`), `BlurEffect` is reused for unchanged bounds, WCAG contrast holds (`4.5:1` text / `3:1` icons), and API < 31 / software desktop fall back cleanly to Tint (`BLUR-04`, `BLUR-07`).
+- **Source:** T9, ADR-380 (amended 2026-12-13), ADR-403, `docs/plans/CHROME-BACKDROP-BLUR.md`.
+- **Status:** TODO.
 
 ## 2026-12-01 — Desktop video call log review
 
@@ -9962,6 +9962,72 @@ Host tests only; none of this is device-verified. Record numbers in `logs/experi
 - **Pass:** the opened size is ≤ the requested profile size (for example 960 × 540 or smaller for MEDIUM), not 1280 × 720 or
   1920 × 1080; the picture is not stretched.
 - **Status:** TODO.
+
+## 2026-12-13 — Desktop video H3 follow-up (CALLHW-07..09)
+
+Source for all three checks is `docs/plans/CALL-HARDWARE-VIDEO.md` §4, EXP-151 and ADR-390.
+Use H3 commit `61b0836a` for the 0.19.0 baseline in CALLHW-07/08. Use the upgraded build for CALLHW-09.
+
+### CALLHW-07 — Windows native decode
+
+- **Setup** Windows x86_64, Flash H3 worktree with the pinned 0.19.0 native classifier, no camera needed.
+- **Steps** Run `:core:calling:jvmTest --tests "*DesktopH264LoopbackTest"` via the Windows build lock. Save the two H3 stats lines.
+- **Pass** Both mode 1 profiles report video/H264, at least six decoded frames each, both luma patterns match and teardown exits cleanly.
+- **Status:** TODO.
+
+### CALLHW-08 — Phone encoder to desktop decoder
+
+- **Setup** Owner-authorized physical Android sender and 0.19.0 Linux and Windows x86_64 receivers. Use an isolated
+  receive-only diagnostic peer for H.264. Production Flash still forces VP8 on desktop.
+- **Steps** Send a moving target over LAN for 60 s in mode 1. Record sender model, OS, actual encoder, negotiated
+  profile, receiver codec and decoder, framesDecoded at 10 and 60 s, and visible picture on each OS. Repeat with VP8 as control.
+- **Pass** Both desktops receive H.264, frame counts increase and motion stays visible without black frames or NullVideoDecoder.
+  The VP8 control also passes.
+- **Status:** TODO.
+
+### CALLHW-09 — Cloudflare TLS-only WebRTC relay after H4 approval
+
+- **Setup** H4-approved 1.0.2 test clients on Linux and Windows with short-lived Cloudflare TURN credentials and a remote peer.
+- **Steps** Recheck §4 against the current chain. Use only `turns:turn.cloudflare.com:443?transport=tcp`, relay-only ICE,
+  normal certificate checks. Establish a media call for 60 s on each OS. Retain sanitized candidate types and byte counters only.
+- **Pass** A relay candidate is selected via TLS on both hosts and media bytes increase both ways without certificate failures.
+  Direct ICE, a different TURN URL or only an OpenSSL handshake does not qualify.
+- **Status:** TODO.
+
+## 2026-12-13 — Desktop H4/H5 device checks (CALLHW-10..12)
+
+Source for these checks is ADR-404 and `docs/plans/CALL-HARDWARE-VIDEO.md` §5.
+
+### CALLHW-10 — Verify the production VP8 fallback on Linux and Windows
+
+- **Setup** Packaged x86_64 clients with stock 1.0.2 on GPU-capable and software-only hosts, Android and legacy peers.
+- **Steps** Record the startup GPU list and HELLO features. Place and answer video calls, including mixed mesh
+  and C3 encrypted SFU calls where available. Record selected codecs, increasing frame counts and visible motion.
+- **Pass** Desktop omits `hwv1` even if the GPU lists H.264. Desktop sends VP8 throughout, encrypted calls decode
+  correctly and Android-to-Android mesh legs still use their own mutual capability decision.
+- **Status:** TODO.
+
+### CALLHW-11 — Receive-only, camera and screen-share transitions
+
+- **Setup** Linux and Windows desktops with a real peer, a working camera and a screen with moving text.
+- **Steps** Start without a local camera track, restart ICE, add camera video, share the screen and return to
+  camera. Apply CPU pressure during camera use and recover. Repeat in a second call in the same process.
+- **Pass** Remote video plays before local capture. No duplicate media sections appear after restart. Screen detail
+  and camera motion hints follow the source. Governor retunes preserve camera frame-rate priority and screen
+  resolution priority clears when sharing stops. Audio and video still work on the next call.
+- **Status:** TODO.
+
+### CALLHW-12 — Prove GPU-only H.264 under failure before enabling it
+
+- **Setup** A candidate native build with a verified way to exclude software H.264 encoding, supported Linux and
+  Windows GPUs, capable and legacy peers. Record driver versions and use native encoder tracing.
+- **Steps** Verify mutual `hwv1` and actual H.264 hardware encoding. Exhaust GPU sessions before setup and
+  interrupt the GPU encoder mid-call. Repeat with a legacy peer and no GPU. Compare sustained CPU load and
+  frame rate against VP8 with identical content, resolution and frame rate on the same host.
+- **Pass** Successful H.264 sends use the GPU exclusively. Failed starts and mid-call losses never create a
+  software H.264 encoder. Video recovers via VP8 or stops safely. Legacy and GPU-less cases use VP8.
+  Record performance separately from codec eligibility.
+- **Status:** TODO. Stock 1.0.2 cannot guarantee exclusivity.
 
 ## 2026-12-05 — Hub v3 "Front Page" redesign mock, owner review (`HUBV3-01..08`)
 
@@ -10652,3 +10718,84 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Steps: compare "ok" and "See you at noon." in outgoing bubbles. Reply to "Meet me by the library?" and check both times. Test a trailing newline, a long last line, a group count, reactions, an invite, a caption and ULTRA_LOW. Tap time and delivery ticks separately, long-press, right-click and try TalkBack.
 - Pass: at default size no extra time row on the sample reply. Body text keeps its size, the clock and ticks never overlap the text, and a crowded line or explicit break can still use a footer. In standard text bubbles and captions, time opens Message options and the badge opens Message Info when offered. Invites retain the menu button. ULTRA_LOW keeps its plain clock. Verify long press and secondary click. Resize the desktop pane through 700–745 dp and check for abrupt changes in line length.
 - Status: TODO
+
+## 2026-12-13 — Chrome backdrop blur (ADR-403, `docs/plans/CHROME-BACKDROP-BLUR.md`)
+
+Implemented Phases 0–4 and 6 on `feature/chrome-backdrop-blur` (host-verified only; no Android phone touched; Phase 5 vibrancy skipped pending `BLUR-SIGNOFF`). Unblocks `P1W2-GLASS-02`.
+
+### BLUR-01 — Live frosted blur on Android 31+ HIGH tier
+- **Setup:** Android 31+ phone, HIGH performance tier, "Translucent chat bars" on.
+- **Steps:** Scroll a chat containing photos, text, and high-contrast messages under the header and composer in both light and dark modes.
+- **Pass:** Frosted blur is visible behind both bars and follows the scroll without frame lag; header/composer text and icons stay readable.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §10, ADR-403.
+- **Status:** TODO.
+
+### BLUR-02 — Performance budget on slowest owned phone
+- **Setup:** Slowest owned Android phone, seeded conversation (`flash.benchmark.conversationTitle`), release/benchmark build.
+- **Steps:** Run `dumpsys gfxinfo` and Macrobenchmark `StartupBenchmark#conversationBackdropBlurScroll20s` with Blur on vs Tint baseline.
+- **Pass:** P90 frame time and janky-frame % are within Tint baseline + 10 %, and Macrobenchmark P90 `frameOverrunMs <= 0` (section 5.4); otherwise keep that tier on Tint and record in ADR-403.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §5.4, §10, ADR-403.
+- **Status:** TODO.
+
+### BLUR-03 — Zero idle capture and blur cost
+- **Setup:** Android 31+ HIGH-tier phone (and GPU Desktop), open chat settled idle for 20 s with a blinking composer cursor and typing indicator / presence pulse.
+- **Steps:** Run `StartupBenchmark#conversationBackdropBlurIdle20s` or profile GPU / read `FlashBackdrop.recordCount` and `blurPassCount` after settling.
+- **Pass:** Zero source records and zero blur passes after the list settles.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §5.4, §10, ADR-403.
+- **Status:** TODO.
+
+### BLUR-04 — Android API < 31 graceful fallback to Tint
+- **Setup:** Android 29 or 30 phone (plus emulator policy check if needed).
+- **Steps:** Open Settings → Appearance and open a conversation with "Translucent chat bars" on.
+- **Pass:** Crisp Tint renders with no blur and no crash; the Settings subtitle says `"Tinted on this device"`.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §10, ADR-403.
+- **Status:** TODO.
+
+### BLUR-05 — Inline media and voice messages under the header
+- **Setup:** Android 31+ phone and GPU Desktop, chat containing video thumbnails, voice messages playing, and high-contrast photos scrolling under the header.
+- **Steps:** Scroll video cards and active voice waveforms beneath the header and composer; open full-screen media viewer and return.
+- **Pass:** No black hole or stale capture; if any future non-capturable surface intersects the sampling margin, the chrome switches cleanly to Tint (D8).
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §3 D8, §10, ADR-403.
+- **Status:** TODO.
+
+### BLUR-06 — Desktop GPU resize, minimize/restore, and DPI scaling
+- **Setup:** Desktop with a GPU Skiko renderer (`OPENGL`/`DIRECT3D`/`VULKAN`/`METAL`), 100 % and 150 % OS display scale.
+- **Steps:** Resize the window smoothly (including odd non-multiple-of-4 pixel widths/heights), minimize and restore, and scroll a conversation.
+- **Pass:** Blur follows the scroll with no stale frame, no dark right/bottom edge fringe, and no stutter on resize.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §10, ADR-403.
+- **Status:** TODO.
+
+### BLUR-07 — Desktop software renderer and Windows "Transparency effects" off
+- **Setup:** Desktop launched with `SKIKO_RENDER_API=SOFTWARE_FAST`, and Windows desktop with Settings → Personalization → Colors → "Transparency effects" toggled off.
+- **Steps:** Inspect Settings → Appearance subtitle and open a conversation in each mode.
+- **Pass:** Software renderer uses Tint with subtitle `"Tinted on this device"`. Windows "Transparency effects" off makes bars solid (`None`, Q5) with subtitle `"Solid while Windows transparency effects are off"`.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §10, Q5, ADR-403.
+- **Status:** TODO.
+
+### BLUR-08 — Security, password, and enrolment sheets never blur or leak into capture
+- **Setup:** Android 31+ phone and GPU Desktop, open conversation with Blur active.
+- **Steps:** Open Encryption info sheet, Hub key verification sheet, Enrolment dialog, context menu, and overflow menu over the conversation.
+- **Pass:** Every sheet/menu is opaque and nothing inside it is blurred or captured into the header/composer backdrop.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §3 D7, §10, ADR-403.
+- **Status:** TODO.
+
+### BLUR-09 — Live preference toggle, reduced motion, and performance tiers
+- **Setup:** Android 31+ phone and GPU Desktop with an open conversation.
+- **Steps:** Toggle "Translucent chat bars" off/on while the chat is open; enable reduced motion; switch to MEDIUM / LOW / ULTRA_LOW performance tier.
+- **Pass:** Chrome immediately switches between `None`, `Tint`, and `Blur` per policy (`FlashChromeGlassPolicy`) without restarting the conversation.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §10, Q1, ADR-403.
+- **Status:** TODO.
+
+### BLUR-10 — Wallpaper presets and custom colours in light and dark
+- **Setup:** Android 31+ phone and GPU Desktop, light and dark themes.
+- **Steps:** Test Aurora, Ember, Signal, Blueprint, Draft, Pulse, Graphite, and Custom colour wallpapers while scrolling messages under the header and composer.
+- **Pass:** Text (`>= 4.5:1`) and icons (`>= 3:1`) remain readable; no distracting banding at `16 dp` / `1/4` downsample.
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §10, D6, ADR-403.
+- **Status:** TODO.
+
+### BLUR-SIGNOFF — Owner visual sign-off vs Telegram reference
+- **Setup:** Owner compares side-by-side Telegram and Flash stills plus a short scroll capture over matching high-contrast chat content.
+- **Steps:** Review frost softness, legibility, edge behavior, and scroll smoothness. Decide whether Phase 5 vibrancy pass (AGSL/SkSL saturation+noise) is needed (Q4).
+- **Pass:** Owner explicitly marks PASS (and confirms Phase 5 is skipped or approved).
+- **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §4 Phase 4/5, §10, Q4, ADR-403.
+- **Status:** TODO.

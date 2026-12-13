@@ -10,6 +10,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.skiko.GraphicsApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -152,6 +153,20 @@ class DesktopCustomizationTest {
         val main = source("DesktopMain")
         assertTrue(main.contains("DesktopOsTransparency.preferences.collectAsState(initial = true)"))
         assertTrue(main.contains("systemTransparency = osTransparency"))
+    }
+
+    @Test
+    fun `only a GPU renderer can blur and an unknown or software renderer keeps the tint`() {
+        for (gpu in listOf(GraphicsApi.OPENGL, GraphicsApi.DIRECT3D, GraphicsApi.VULKAN, GraphicsApi.METAL)) {
+            assertTrue(desktopBlurCapability(gpu).canBlur, "$gpu")
+        }
+        for (soft in listOf(GraphicsApi.SOFTWARE_FAST, GraphicsApi.SOFTWARE_COMPAT, GraphicsApi.UNKNOWN, null)) {
+            assertFalse(desktopBlurCapability(soft).canBlur, "$soft")
+        }
+        val main = source("DesktopMain")
+        assertTrue(main.contains("blurCapability = blurCapability,"))
+        assertTrue(main.contains("highTier = effectivePerformanceMode == FlashPerformanceMode.HIGH,"))
+        assertTrue(main.contains("desktopBlurCapability(window.renderApi)"))
     }
 
     @Test

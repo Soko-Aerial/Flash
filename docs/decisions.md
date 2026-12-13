@@ -8974,6 +8974,8 @@ The policy already returns `Blur` for API 31+ and reports AGSL at 33+, so adopti
 
 Not changed: blur stays HIGH-tier only when it lands (Q1), no blur library unless Phase 0 shows the built-in approach fails and the library meets the same budget (Q3), and the vibrancy pass is built only if the owner's Phase 4 review finds the plain blur flat (Q4). Device checks: `CHROME-OS-01`, `CHROME-AND-01`.
 
+**Amendment 2026-12-13 (D11, backdrop blur Phase 0).** The first paragraph's `Blur` mode and `supportsAgsl(apiLevel)` no longer exist (removed 2026-12-01); the base blur is NOT AGSL, AGSL is only the optional Phase 5. The deferral of the backdrop is closed by **ADR-403**: Compose `GraphicsLayer` + `BlurEffect`, no new dependency, `Blur` returns to `FlashChromeGlassMode` only when the renderer ships. The original deferral reasons were: (1) no validated capture path (now measured, EXP-148); (2) no Settings toggle (built 2026-12-05).
+
 ## ADR-386 — Cross-department relay reachability, anchored sealing-key rotation, and hidden-department contactability
 
 2026-12-03. Owner decision (2026-12-01, Q1–Q3) for `docs/plans/CROSS-DEPARTMENT-RELAY-FIX.md` (D1–D7; `ADR-381..385` are reserved in `logs/streams/telegram-fix/`). When a device leaves an organisation and re-enrols into another department under the same `deviceId`, cross-department Hub relay messaging must recover within 60 s without weakening `HubSealingPins` protection or bypassing hidden-department privacy.
@@ -9702,3 +9704,62 @@ in the bottom bar, and the master console showed no live health.
 The owner wants history or alerts (the page shows only now), M9 sizes production, or MMON-03 shows the page is slow at 50
 organisations.
 
+
+## ADR-403 — Live backdrop blur for the chat header and composer: Compose GraphicsLayer capture, no dependency (2026-12-13)
+
+### Status
+PROPOSED (built in phases on `feature/chrome-backdrop-blur`; host-tested; not device-verified; `BLUR-*` owed). Closes the deferral in ADR-380. Plan: `docs/plans/CHROME-BACKDROP-BLUR.md` §14.
+
+### Context
+ADR-380 shipped a tint and deferred the live blur until a capture path was validated and measured. Owner answers Q1–Q5 (2026-12-01) fixed the product rules: HIGH tier only, one switch, no library unless the built-in approach fails, vibrancy only after sign-off, solid bars when Windows transparency is off.
+
+### Decision
+1. **Approach A (plan D1):** the conversation content `Box` is recorded into a `GraphicsLayer` inside its own draw pass (`flashBackdropSource`); each chrome bar draws the region of a downsampled (1/4), `BlurEffect` (16 dp) copy of it under its bounds (`flashBackdropBlur`), then the `blurSurfaceAlpha` tint, rim and hairline. Common code in `:ui:chat`; no `expect/actual`; no new dependency (G4: none added).
+2. **Layer boundaries are part of the design** (EXP-148): the source and each bar are their own `graphicsLayer`, otherwise idle invalidations re-record the source every frame.
+3. **Policy:** `FlashChromeGlassMode { None, Tint, Blur }`; `Blur` needs the user switch, HIGH tier, `FlashBlurCapability.canBlur` (Android API ≥ 31; desktop `GraphicsApi` GPU renderer) and no reduce-motion/minimal/ultra-low gate; otherwise Tint. A `BLUR_RENDERER_SHIPPED` constant keeps the policy from returning `Blur` before the renderer lands.
+4. **Tokens:** `blurSurfaceAlpha` Header 0.84, Composer 0.88; contrast pinned by test at worst-case grounds.
+5. **Security/scope:** only the header and composer; the source never includes sheets, menus, bubbles overlays or floating controls; the layer is released on dispose; nothing is stored or logged.
+
+### Alternatives considered
+- Haze or another KMP blur library: not needed — approach A has zero idle cost and small memory in EXP-148. Not proposed.
+- AGSL/SkSL for the base blur: rejected (API 33+, no benefit for a plain blur); only Phase 5 may use it.
+- Blur only the wallpaper (plan E): rejected, not a backdrop blur.
+- `Modifier.blur` on the bar: would blur its own text.
+
+### Measured (EXP-148, software raster only)
+Tint 0.92 ms mean; blur 10.7–15.2 ms mean; idle 0 records / 0 blur passes with layer boundaries (120/120 without). Hence software renderers use Tint. Device and GPU numbers are owed (`BLUR-02`, `BLUR-06`).
+
+### Revisit when
+`BLUR-02` shows the slowest phone misses the section 5.4 budget (then that tier stays Tint), or `BLUR-SIGNOFF` asks for vibrancy (Phase 5).
+
+## ADR-404 — Desktop codec factories and GPU-only H.264 (2026-12-13)
+
+### Decision
+The owner approved H4 and H5 with GPU-only H.264 encoding. This extends ADR-390. Use webrtc-java 1.0.2 for the
+published JVM fork and matching runtime classifiers (ADR-103). Android stays on M125. Reuse the existing ADM
+and audio processing configuration. Probe video once per process without opening a microphone or camera.
+
+### Why eligibility is stricter than the original H5 proposal
+Verified against the 1.0.2 sources on 2026-12-13. The
+[factory builder](https://github.com/devopvoid/webrtc-java/blob/v1.0.2/webrtc-jni/src/main/cpp/src/media/video/codec/DefaultVideoCodecFactories.cpp)
+passes its default encoder factory (including OpenH264 on Windows and Linux) to the
+[hardware factory](https://github.com/devopvoid/webrtc-java/blob/v1.0.2/webrtc-jni/src/main/cpp/src/media/video/codec/HardwareVideoEncoderFactory.cpp).
+That factory constructs a software fallback when its default formats match, even for an available GPU.
+A nonempty GPU list could also mean an unrelated codec. Checking RTP stats after encoding starts cannot prevent a
+software frame. No field trial, platform assumption or post-start monitor substitutes for a no-fallback contract.
+
+### Enforcement
+- The fork advertises VP8 as a sender format. To also offer H.264 it requires a known default list with VP8
+  and **no H.264**, plus a common mode 1 Baseline or Constrained Baseline profile in the GPU, sender and decoder
+  lists. The same allowlist guards encoder creation, including the SFU path. This limits sending, not remote decoding.
+- Desktop HELLO and the built-in coordinator share that result. A host-supplied calling engine does not opt in.
+  Mesh legs still need mutual `hwv1`. No token or wire format changed. A failed GPU probe falls back to a
+  restricted VP8 sender. The stock 1.0.2 Linux and Windows path stays VP8 because default H.264 is present.
+- Set camera MOTION and screen DETAIL at track creation. Apply the existing sender payloads for voice priority,
+  camera frame rate and slide resolution. A load adjustment keeps frame-rate priority. BALANCED clears stale
+  screen-share priority if a camera update supplies neither preference.
+
+### Revisit
+A native distribution that excludes the software H.264 encoder while retaining hardware encode and H.264 decode,
+or an upstream strict factory, could make `hwv1` eligible. Repeat CALLHW-09..12 before rollout. Do not substitute
+a different native binary under the pinned Maven checksums. See `docs/plans/CALL-HARDWARE-VIDEO.md` §§4–5.

@@ -15,6 +15,12 @@ typealias AudioDeviceModuleBuilder = () -> AudioDeviceModule?
 
 object WebRtc {
 
+    // HELLO and all peer connections use one probe. Never initialize audio just to check video.
+    private val videoCodecs by lazy { DesktopVideoCodecs.probe() }
+
+    /** True only when the encoder factory cannot fall back to software H.264 (ADR-404). */
+    val supportsHardwareH264: Boolean get() = videoCodecs?.hardwareH264 == true
+
     private var _peerConnectionFactory: PeerConnectionFactory? = null
     internal val peerConnectionFactory: PeerConnectionFactory
         get() {
@@ -55,15 +61,18 @@ object WebRtc {
             val adm = audioModuleBuilder()
                 ?: error("audioModuleBuilder returned null")
             _audioDeviceModule = adm
-            _peerConnectionFactory = PeerConnectionFactory(
-                adm,
-                audioProcessing,
-            ).also { factory ->
-                println(
-                    "[webrtc-jvm] factory bound @${System.identityHashCode(factory)} " +
-                        "adm=@${System.identityHashCode(adm)}",
-                )
-            }
+            val video = videoCodecs ?: DesktopVideoCodecs.vp8()
+            _peerConnectionFactory = PeerConnectionFactory.builder()
+                .setAudioDeviceModule(adm)
+                .setAudioProcessing(audioProcessing)
+                .setVideoEncoderFactory(video.encoder)
+                .setVideoDecoderFactory(video.decoder)
+                .build().also { factory ->
+                    println(
+                        "[webrtc-jvm] factory bound @${System.identityHashCode(factory)} " +
+                            "adm=@${System.identityHashCode(adm)}",
+                    )
+                }
         }
     }
 

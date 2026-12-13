@@ -1,5 +1,28 @@
 # Error Log
 
+## ERROR-1147 — JVM receive-only offers omitted requested media (2026-12-13)
+
+### Symptoms
+On Fedora 45 x86_64 with webrtc-java 1.0.2 and dummy audio, the first H4 fork JVM run had five failures.
+`PeerConnectionTest` failed its sender, receiver and transceiver assertions. The ICE candidate and peer
+event tests timed out with `UncompletedCoroutinesError`. The dummy ADM from ERROR-1120 allowed the tests
+to reach signaling. This run does not establish which release first exhibited the problem.
+
+### Cause and fix
+JVM `PeerConnection.createOffer` passed only the ICE restart flag to the native API. On a connection with
+no tracks there was no media section to negotiate or gather candidates for. Add a receive-only transceiver
+for each explicitly requested missing kind using the 1.0.2 media type overload. Release temporary receiver
+references, retain the new transceiver until close and reuse it on reoffer. Use native sender and receiver
+IDs because a receive-only sender has no local track and the receiver ID previously returned a placeholder.
+
+### Verification
+`:webrtc-kmp:webrtc-kmp:jvmTest` passed all 28 active tests with five existing skips. The five original
+failures now pass. `DesktopVideoCodecsTest` requests video twice including ICE restart and checks one
+receive-only video section, no audio and usable IDs. `DesktopVp8LoopbackTest` checks the local-track case.
+See `third_party/webrtc-kmp/MODIFICATIONS.md`. Physical follow-up stays in UXB-09 and CALLHW-11.
+
+**Status:** RESOLVED on the Linux host.
+
 ## ERROR-1146 — Short replies had an extra timestamp row (2026-12-13)
 
 ### Symptoms and cause
@@ -10722,6 +10745,11 @@ RESOLVED (pending live user re-test)
 
 ### Date
 2026-09-16
+
+### H3 evidence update (2026-12-13, EXP-151)
+The missing-DLL explanation in item 3 below is historical. It cannot be applied to 0.19.0 in general.
+The Linux x86_64 0.19.0 receiver reported FFmpeg and reproduced changing H.264 pictures in both tested
+profiles. The old Windows failure and phone interoperability still need CALLHW-07/08. Keep the VP8 workaround.
 
 ### Area
 Desktop calling (:ui:callui, :core:calling, Compose Desktop)

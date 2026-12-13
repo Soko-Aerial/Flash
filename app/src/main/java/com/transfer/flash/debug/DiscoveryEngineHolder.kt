@@ -2299,7 +2299,7 @@ object DiscoveryEngineHolder {
             // ADR-078: "Turn on camera" is offered only to a peer whose HELLO advertised cv1.
             peerFeatures = { peerId -> networkImpl.activeSessions.value[FlashDeviceId(peerId)]?.peer?.features.orEmpty() },
             // ADR-390: MediaCodec H.264 (DefaultVideoEncoderFactory) is preferred on a leg whose peer
-            // advertised hwv1 too; the desktop never does, so its legs stay VP8-only.
+            // advertised hwv1 too (desktop eligibility is gated by ADR-404).
             localHardwareVideo = true,
             // Read per sample, not captured once: flipping the switch mid-call has to take effect
             // on that call, not the next one.

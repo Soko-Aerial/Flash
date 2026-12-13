@@ -19,6 +19,8 @@ import com.transfer.flash.core.calling.CallCoordinator
 import com.transfer.flash.core.calling.CallIceResolution
 import com.transfer.flash.core.calling.CallIceServerSpec
 import com.transfer.flash.core.calling.CallRouteCapabilities
+import com.shepeliev.webrtckmp.WebRtc
+import com.transfer.flash.core.calling.FEATURE_HW_VIDEO
 import com.transfer.flash.core.calling.FEATURE_VIDEO_UPGRADE
 import com.transfer.flash.core.calling.FlashCalling
 import com.transfer.flash.core.calling.OffLanCallEligibility
@@ -1485,6 +1487,8 @@ public class DesktopEngine(
         }
 
         var bindRevocationSession: ((WsSession) -> HubRevocationGossip.Session)? = null
+        // ADR-404: share one immutable decision between HELLO and every mesh leg.
+        val hardwareVideo = callsImpl == null && WebRtc.supportsHardwareH264
         val network = JvmWsFlashNetwork(
             localDeviceId = localId,
             localFriendlyName = effectiveFriendlyName(),
@@ -1494,6 +1498,7 @@ public class DesktopEngine(
             localFeatures = {
                 buildSet {
                     addAll(setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, "pr1"))
+                    if (hardwareVideo) add(FEATURE_HW_VIDEO)
                     if (swarmBinding != null) add("sw1")
                     if (bindRevocationSession != null) add(HubRevocationGossip.FEATURE)
                 }
@@ -2266,12 +2271,9 @@ public class DesktopEngine(
             prioritiseVoice = { _settings.value.prioritiseVoiceQuality },
             smallerVideoForMany = { _settings.value.smallerVideoForMany },
             performanceMode = { _settings.value.performanceMode ?: FlashPerformanceMode.HIGH },
-            // Audit 2026-12-04 §3 item 1: webrtc-java 0.19.0 encodes VP8 in software only, so an
-            // unpinned desktop sends the MEDIUM camera (540p24, ~55 % fewer pixels/s than 720p30).
-            // A tier the user pinned keeps its own profile.
+            // ADR-390: keep 540p24 unless the user pinned a tier.
             callVideoProfile = { desktopCallVideoProfile(_settings.value.performanceMode) },
-            // ADR-390: no hardware codecs in webrtc-java 0.19.0; hwv1 is not advertised.
-            localHardwareVideo = false,
+            localHardwareVideo = hardwareVideo,
             peerNameResolver = peerNames::nameOf,
             // G2: Ethernet or the Wi-Fi band, cached (netsh is a process spawn) and never blocking.
             networkBand = DesktopNetworkBand(scope).also { it.start() }::current,
@@ -3373,7 +3375,7 @@ internal object DesktopTransferSources {
 
 /**
  * The camera profile for a desktop 1:1 call (audit 2026-12-04 §3 item 1): the pinned tier's, or
- * MEDIUM when no tier is pinned, because webrtc-java 0.19.0 has no hardware video encoder.
+ * MEDIUM when no tier is pinned, including on the VP8 fallback path.
  */
 internal fun desktopCallVideoProfile(pinned: FlashPerformanceMode?): com.transfer.flash.core.common.perf.FlashVideoProfile =
     pinned?.video ?: FlashPerformanceMode.MEDIUM.video

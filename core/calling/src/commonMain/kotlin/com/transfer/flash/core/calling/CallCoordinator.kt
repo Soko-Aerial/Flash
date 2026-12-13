@@ -156,9 +156,8 @@ public class CallCoordinator(
      */
     private val peerFeatures: (peerId: String) -> Set<String> = { emptySet() },
     /**
-     * ADR-390: whether this device's WebRTC stack has hardware H.264 (Android: true, and it then
-     * advertises [FEATURE_HW_VIDEO]; the desktop: false). A leg prefers H.264 only when this is true
-     * and the peer advertised the token too.
+     * ADR-390/403: the same H.264 capability used for our HELLO. A leg prefers H.264 only
+     * when both peers advertise [FEATURE_HW_VIDEO].
      */
     private val localHardwareVideo: Boolean = false,
     /**

@@ -40,14 +40,14 @@ Per-component docs use [`component-doc-template.md`](component-doc-template.md).
 | ID | Component | File | Status | Blocked by |
 |---|---|---|---|---|
 | UI-003 | Chat list | [chat-list.md](chat-list.md) | IMPLEMENTED | UI-001, UI-002, UI-037 |
-| UI-004 | Chat header | [chat-screen.md](chat-screen.md) (header section) | VERIFIED + gated chrome material (T9, ADR-380; P1W2-GLASS-01 owed) | UI-001, UI-002 |
+| UI-004 | Chat header | [chat-screen.md](chat-screen.md) (header section) | VERIFIED + live backdrop blur (ADR-380, ADR-403, host-verified 2026-12-13; `P1W2-GLASS-01..02`, `BLUR-01..10`, `BLUR-SIGNOFF` owed) | UI-001, UI-002 |
 | UI-005 | Message bubble system | [message-bubble.md](message-bubble.md) | IMPLEMENTED (incl. Upgrade 2026-12 `B1–B7`, `ADR-388`, host-verified `2026-12-04`; `BUB-01..12` & `BUB-PERF-01` owed) | UI-001, UI-037 |
 | UI-006 | Message insertion animation | [message-bubble.md](message-bubble.md) | IMPLEMENTED | UI-005 |
 | UI-007 | Message press & selection | [selection-mode.md](selection-mode.md) | IMPLEMENTED | UI-005 |
 | UI-008 | Context menu & focus overlay | [context-menu.md](context-menu.md) | IMPLEMENTED | UI-005, UI-007 |
 | UI-009 | Reaction system | [reaction-system.md](reaction-system.md) | IMPLEMENTED | UI-005, UI-008 |
 | UI-010 | Reply system | [reply-system.md](reply-system.md) | IMPLEMENTED | UI-005, UI-011 |
-| UI-011 | Custom message composer | [composer.md](composer.md) | IMPLEMENTED + gated chrome material (T9, ADR-380; P1W2-GLASS-01 owed) | UI-001, UI-002, UI-037 |
+| UI-011 | Custom message composer | [composer.md](composer.md) | IMPLEMENTED + live backdrop blur (ADR-380, ADR-403, host-verified 2026-12-13; `P1W2-GLASS-01..02`, `BLUR-01..10`, `BLUR-SIGNOFF` owed) | UI-001, UI-002, UI-037 |
 | UI-012 | Custom attachment button | [attachment-button.md](attachment-button.md) | IMPLEMENTED | UI-011, UI-037 |
 | UI-013 | Custom send button | [composer.md](composer.md) | IMPLEMENTED | UI-011, UI-037 |
 | UI-014 | Typing indicator | [typing-indicator.md](typing-indicator.md) | IMPLEMENTED | UI-001, UI-037 |

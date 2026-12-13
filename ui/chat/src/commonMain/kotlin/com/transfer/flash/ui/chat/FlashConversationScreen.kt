@@ -60,6 +60,7 @@ import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.theme.FlashText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,6 +100,8 @@ import com.transfer.flash.ui.shims.rememberFlashClipboard
 import com.transfer.flash.ui.shims.rememberFlashFilePickerLauncher
 import com.transfer.flash.ui.shims.rememberFlashPermissionRequester
 import com.transfer.flash.ui.shims.rememberFlashVoiceRecorder
+import com.transfer.flash.ui.theme.FlashChromeGlassMode
+import com.transfer.flash.ui.theme.FlashChromeGlassPolicy
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashTheme
 import kotlinx.coroutines.Dispatchers
@@ -859,11 +862,26 @@ fun FlashConversationScreen(
         jumpToMessage(target)
     }
 
+    // ADR-403: one backdrop capture holder per conversation, provided only to this Scaffold so
+    // sheets, dialogs, and overlays drawn outside the Scaffold never see or capture into it (D2, D7).
+    val chromeGlassMode = FlashChromeGlassPolicy.mode(
+        minimalChrome = FlashTheme.minimalChrome,
+        ultraLowUi = FlashTheme.ultraLowUi,
+        reduceMotion = FlashTheme.motion.reduceMotion,
+        userEnabled = FlashTheme.chromeGlass,
+        systemTransparency = FlashTheme.systemTransparency,
+        blurCapability = FlashTheme.blurCapability,
+        highTier = FlashTheme.highTier,
+    )
+    val conversationBackdrop = rememberFlashBackdrop(enabled = chromeGlassMode == FlashChromeGlassMode.Blur)
+    val wallpaperGround = flashChatWallpaperGround(chatWallpaper, chatWallpaperCustom)
+
+    CompositionLocalProvider(LocalFlashBackdrop provides conversationBackdrop) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         // The wallpaper is the conversation's ground; the Scaffold must not show the Material
         // scheme when the thread overscrolls or is empty.
-        containerColor = flashChatWallpaperGround(chatWallpaper, chatWallpaperCustom),
+        containerColor = wallpaperGround,
         topBar = {
             AnimatedContent(
                 targetState = inSelectionMode to isSearchActive,
@@ -1360,6 +1378,16 @@ fun FlashConversationScreen(
                 .fillMaxSize()
                 .onGloballyPositioned { contentOrigin = it.boundsInWindow().topLeft },
         ) {
+            // ADR-403 D2: only the wallpaper + message list (and empty state) enter the backdrop
+            // source; send morph, reaction flights, context menus, and sheets draw after it.
+            // Painting [wallpaperGround] inside the source Box guarantees 100% opaque pixels in
+            // `sourceLayer` so BlurEffect never blurs bubbles against transparent alpha=0 gaps.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .flashBackdropSource(conversationBackdrop)
+                    .background(wallpaperGround),
+            ) {
             FlashMessageList(
                 chatTextScale = chatTextScale,
                 messages = displayedMessages,
@@ -1557,6 +1585,17 @@ fun FlashConversationScreen(
                 // again doubles the inset (ERROR-009).
             )
 
+            if (displayedMessages.isEmpty() && !hasScrollableBanners) {
+                FlashEmptyState(
+                    kind = FlashStateCopy.EmptyKind.ConversationEmpty,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(innerPadding)
+                        .padding(bottom = FlashSpacing.space40),
+                )
+            }
+            }
+
             // T8: the send morph overlay. It is drawn above the list, never changes the list's
             // layout, and the send itself has already been persisted by the time it starts.
             sendMorph?.let { morph ->
@@ -1623,17 +1662,8 @@ fun FlashConversationScreen(
                     onFlightsChanged = { live -> reactionFlights = live },
                 )
             }
-
-            if (displayedMessages.isEmpty() && !hasScrollableBanners) {
-                FlashEmptyState(
-                    kind = FlashStateCopy.EmptyKind.ConversationEmpty,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(innerPadding)
-                        .padding(bottom = FlashSpacing.space40),
-                )
-            }
         }
+    }
     }
 
     if (showHubKeyVerification && hubKeyNotice != null && pendingHubFingerprint != null && onConfirmHubKeyChange != null) {

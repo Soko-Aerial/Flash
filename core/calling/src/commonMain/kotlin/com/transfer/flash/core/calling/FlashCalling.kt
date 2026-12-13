@@ -17,8 +17,8 @@ public const val FEATURE_VIDEO_UPGRADE: String = "cv1"
 /**
  * ADR-390: the HELLO feature token a build advertises when its WebRTC stack encodes and decodes
  * H.264 in hardware (Android's MediaCodec factories). A 1:1 or group leg prefers H.264 only when
- * both ends advertised it ([CallSdp.applyCodecPolicy]); every other leg stays VP8-only. The desktop
- * does not advertise it: `webrtc-java` 0.19.0 has software codecs only.
+ * both ends advertised it ([CallSdp.applyCodecPolicy]); every other leg stays VP8-only. Desktop
+ * eligibility additionally excludes any software H.264 encoder fallback (ADR-404).
  */
 public const val FEATURE_HW_VIDEO: String = "hwv1"
 

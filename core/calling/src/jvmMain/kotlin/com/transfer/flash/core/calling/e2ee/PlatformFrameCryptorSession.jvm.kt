@@ -55,7 +55,7 @@ internal actual fun platformAes128GcmDecrypt(
 }
 
 /**
- * Desktop (JVM) WebRTC E2EE binding over `dev.onvoid.webrtc:webrtc-java:0.19.0`
+ * Desktop (JVM) WebRTC E2EE binding over `dev.onvoid.webrtc:webrtc-java:1.0.2`
  * (`RTCRtpSender.setTransform` / `RTCRtpReceiver.setTransform` with [RTCEncodedFrameTransformer]).
  *
  * Uses [FrameCryptorWireCodec] so every encrypted audio/video frame matches Android's native

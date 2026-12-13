@@ -1,5 +1,48 @@
 # Experiments Log
 
+## EXP-151 — H3 desktop H.264 and Cloudflare TURN trust (2026-12-13)
+
+### H4/H5 follow-up on 1.0.2 (`352b4269`)
+
+Same Linux host, synthetic frames and dummy audio. The GPU list contained H264 and H265. The stock
+default encoder also offered H.264. The production wrapper reported `hwv1=false`, exposed VP8 with
+no H.264 sender, and transmitted both luma levels successfully in `DesktopVp8LoopbackTest`.
+The H.264-capable positive policy case used fake factory lists only.
+
+The isolated H3 loopback on the upgraded binaries reported FFmpeg and eight decoded frames per profile.
+A separate encrypted VP8 test used the C3 transformers and native sender parameters. At least six frames
+grew at encryption and six shrank at decryption. Both transformers reported OK and both patterns arrived.
+This covers local media transforms only. No live SFU, relay allocation, camera, GPU encoding or CPU benchmark.
+
+### H3 baseline on 0.19.0
+
+Fedora 45 x86_64, base `28b0c129`, pinned 0.19.0 API and Linux native jar. Two native peer connections on one
+host, dummy audio, no camera or external ICE service. One send-only synthetic 320 × 240 I420 track with a
+50 ms push interval. Each test limits the sender to one packetization-mode=1 profile. The receiver samples
+quarter-width and three-quarter-width luma on the centre row. It must see three frames within ±12 of (48,208)
+and then three within ±12 of (208,48). Inbound RTP codecId must resolve to H.264 with the requested profile.
+
+| Profile | Decoder reported by inbound RTP | framesDecoded, first / forced rerun | Picture |
+|---|---|---|---|
+| 42001f | FFmpeg | 8 / 8 | Both patterns passed |
+| 42e01f | FFmpeg | 8 / 8 | Both patterns passed |
+
+Observed 1.0.2 artifacts from [Maven Central](https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/1.0.2/)
+(inspected outside Gradle, no dependency change). SHA-256 values identify the inputs.
+
+| File | SHA-256 |
+|---|---|
+| webrtc-java-1.0.2.jar | `a4e2ef7b86baa8903b701ddbc889fbab246d48d6a3a7164c1c96db32787a6468` |
+| webrtc-java-1.0.2-sources.jar | `fe53d5a1e5cfe7bcc0d416615a9a9352abf9e4936655e0bedb8bfdae84925d8d` |
+| webrtc-java-1.0.2-linux-x86_64.jar | `1042b42ae204c7dac838ee3eb4824bdea0df9e52be353a25d335486fc6aefef3` |
+| webrtc-java-1.0.2-windows-x86_64.jar | `8a8107f184e5ef6ca39e523b6207fbef99a32d5fc296e8befc1a72e8204ad25d` |
+
+OpenSSL 4.0.4 validated turn.cloudflare.com:443 with each extracted R4 alone on TLS 1.2 and 1.3.
+An exploratory TLS 1.2 probe restricted to ECDHE-RSA-AES128-GCM-SHA256 returned alert 40 before a certificate.
+The normal TLS 1.2 negotiation chose ECDHE-ECDSA-AES128-GCM-SHA256. No alternate RSA chain was observed.
+See `docs/plans/CALL-HARDWARE-VIDEO.md` §4 for the served chain, fingerprints and procedure.
+No phone, Windows execution, GPU measurement or authenticated TURN allocation in this run. CALLHW-07..09 remain open.
+
 ## EXP-150 — 50 organisations on one master, PC run, 2026-12-10
 
 (EXP-148 and EXP-149 are reserved by `docs/plans/ENCODE-ONCE-PLAN.md` for `SHENC-01`/`SHENC-06`.)
@@ -3152,3 +3195,38 @@ Host baseline recorded; device/battery/desktop measurements TODO (`W2-XFER-01`, 
 ## 2026-11-07 — HR5 synthetic revocation exchange size case
 
 The shared `HubRevocationGossipTest` fixture carries 5,000 signed certificate serials and one hashed device ID through the bounded LAN codec, persists the result, restarts the recipient cache, and confirms it can offer the same version to a third peer. This is a synthetic functional case. No device latency, bandwidth or memory measurements were taken.
+
+## EXP-148 — Backdrop blur Phase 0 spike: GraphicsLayer + downsampled BlurEffect on Skia (2026-12-13)
+
+Plan: `docs/plans/CHROME-BACKDROP-BLUR.md` §4 Phase 0 step 5. Spike code was scratch (an `ImageComposeScene` test, **not merged**, removed before commit).
+
+### Setup
+- Host: Linux workstation, 22 GiB RAM, JBR/Temurin 21, Compose Multiplatform 1.9.3, Skiko 0.9.22.2.
+- Renderer: `ImageComposeScene` = **CPU raster (software)**. This is NOT a GPU number and NOT a phone number.
+- Scene 412×915 @1x; header 64 dp + composer 68 dp over a 56 px-row high-contrast message pattern scrolling 11 px/frame; 60 measured frames after 10 warm-up frames; then 120 idle frames toggling a cursor and a presence dot.
+- Approach A: content `Box` with `graphicsLayer { }` + `drawWithContent { sourceLayer.record { drawContent() }; drawLayer(sourceLayer) }`; per chrome a second `GraphicsLayer` (`CompositingStrategy.Offscreen`, `renderEffect = BlurEffect(r/ds)`) that records the source translated and scaled by 1/ds, drawn back scaled by ds and clipped to the bar. Each chrome bar is its own `graphicsLayer { }`.
+
+### Results (frame render time, ms, software raster)
+| Mode | mean | p50 | p90 | p95 | idle records / blur passes (120 frames) | layer memory phone 1080×2400 @3x (hdr+comp) | desktop 1440×900 @1x |
+|---|---|---|---|---|---|---|---|
+| Tint baseline | 0.92 | 0.90 | 1.07 | 1.12 | 0 / 0 | – | – |
+| r16 dp, 1/2 | 10.66 | 10.67 | 10.83 | 10.99 | 0 / 0 | 518.9 KiB | 230.6 KiB |
+| r16 dp, 1/4 | 10.95 | 10.88 | 11.45 | 11.90 | 0 / 0 | 129.7 KiB | 57.7 KiB |
+| r24 dp, 1/2 | 12.37 | 12.31 | 12.79 | 13.15 | 0 / 0 | 569.5 KiB | 253.1 KiB |
+| r24 dp, 1/4 | 12.82 | 12.83 | 13.11 | 13.17 | 0 / 0 | 142.4 KiB | 63.3 KiB |
+| r32 dp, 1/2 | 15.15 | 15.08 | 15.61 | 15.93 | 0 / 0 | 620.2 KiB | 275.6 KiB |
+| r32 dp, 1/4 | 15.23 | 15.17 | 15.62 | 16.09 | 0 / 0 | 155.0 KiB | 68.9 KiB |
+
+Edge check: the top-edge pixel luminance stayed 233–236 (no darkening at the clamp edge, because the source rect is padded by the radius and clamped to the content). The header column showed 3–10 distinct luminances with blur versus 3 with Tint (the blur is visible; wider radii smooth the stripes away).
+
+### Findings
+1. **Layer boundaries are mandatory.** The first run (no `graphicsLayer` on the source or the bars) re-recorded the source on **every** idle frame (120/120 records, 240 blur passes), because any child invalidation re-draws the whole root layer. With the source and each bar in their own layer, idle cost is exactly **0 records, 0 blur passes** (D3 / A2.2 holds in this harness).
+2. On the **software** renderer the blur costs +10 to +14 ms per frame, over a 16.7 ms budget at 60 Hz when added to real chat content. Radius dominates; downsample 1/2 vs 1/4 made no measurable difference in software (the cost is per-draw, not per-pixel). Conclusion: the plan's rule stands, **software renderer → Tint**.
+3. Memory is small: ≤ 160 KiB (phone, 1/4) for both layers plus the source layer (which Compose records as a display list, not a bitmap).
+4. Radius 16 dp at 1/4 is chosen as the design point: lowest cost, least memory, still visibly frosted. 24 and 32 dp are not needed.
+
+### Not measured (owed, `BLUR-*`)
+GPU desktop frame time, any Android device (no phone was touched), `dumpsys gfxinfo`, Telegram stills, the Tint baseline on the slowest phone. The 4.5/3 contrast and the P90 ≤ Tint+10 % budget are therefore **not proven on hardware**.
+
+### Conclusion
+Approach A (no new dependency) is correct and cheap when idle; it needs a layer boundary on the source and on each bar. Libraries (Haze etc.) are not proposed. Software-rendered desktops stay on Tint.
