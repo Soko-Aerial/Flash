@@ -50,4 +50,30 @@ class CustomizationHostWiringTest {
         assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
             .contains("sendByEnter = sendByEnter,"))
     }
+
+    @Test
+    fun quickReactionsConnectsSettingsToConversation() {
+        val host = mainActivity()
+        assertTrue(host.contains("store.quickReactions.collectAsStateWithLifecycle"))
+        assertTrue(host.contains("store.setQuickReactions(FlashQuickReactionsCodec.encode(updated.quickReactions))"))
+        assertTrue(host.contains("settings.copy(quickReactions = it)"))
+        assertTrue(host.contains("onQuickReactionsChanged ="))
+        assertTrue(host.substringAfter("FlashConversationScreen(").substringBefore("chatWallpaperCustom =")
+            .contains("quickReactions = quickReactions,"))
+        assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
+            .contains("quickReactions = quickReactions,"))
+    }
+
+    @Test
+    fun doubleTapReactConnectsSettingsToConversation() {
+        val host = mainActivity()
+        assertTrue(host.contains("store.doubleTapReact.collectAsStateWithLifecycle"))
+        assertTrue(host.contains("store.setDoubleTapReact(updated.doubleTapReact)"))
+        assertTrue(host.contains("settings.copy(doubleTapReact = it)"))
+        assertTrue(host.contains("onDoubleTapReactChanged ="))
+        assertTrue(host.substringAfter("FlashConversationScreen(").substringBefore("chatWallpaperCustom =")
+            .contains("doubleTapReact = doubleTapReact,"))
+        assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
+            .contains("doubleTapReact = doubleTapReact,"))
+    }
 }

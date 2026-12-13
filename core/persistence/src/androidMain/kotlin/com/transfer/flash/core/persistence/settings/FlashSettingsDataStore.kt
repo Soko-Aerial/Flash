@@ -57,6 +57,10 @@ public class FlashSettingsDataStore(
 ) {
     public object Keys {
         /** Local chat preference shared with the desktop. */
+        public val doubleTapReact: Preferences.Key<Boolean> = booleanPreferencesKey("double_tap_react")
+        /** Local chat preference shared with the desktop. */
+        public val quickReactions: Preferences.Key<String> = stringPreferencesKey("quick_reactions")
+        /** Local chat preference shared with the desktop. */
         public val sendByEnter: Preferences.Key<String> = stringPreferencesKey("send_by_enter")
         public val themeMode: Preferences.Key<String> = stringPreferencesKey("theme_mode")
         public val dynamicAccent: Preferences.Key<Boolean> = booleanPreferencesKey("dynamic_accent")
@@ -172,8 +176,24 @@ public class FlashSettingsDataStore(
     public val reduceMotionOverride: Flow<String> =
         preferences.map { it[Keys.reduceMotionOverride] ?: MOTION_OVERRIDE_SYSTEM }
 
+    /** Stored double_tap_react preference, decoded by the chat UI. */
+    public val doubleTapReact: Flow<Boolean> = preferences.map { it.asMap()[Keys.doubleTapReact] as? Boolean ?: true }
+
+    /** Persist the local double_tap_react choice. */
+    public suspend fun setDoubleTapReact(value: Boolean) {
+        dataStore.edit { it[Keys.doubleTapReact] = value }
+    }
+
+    /** Stored quick_reactions preference, decoded by the chat UI. */
+    public val quickReactions: Flow<String> = preferences.map { it.asMap()[Keys.quickReactions] as? String ?: "" }
+
+    /** Persist the local quick_reactions choice. */
+    public suspend fun setQuickReactions(value: String) {
+        dataStore.edit { it[Keys.quickReactions] = value }
+    }
+
     /** Stored send_by_enter preference, decoded by the chat UI. */
-    public val sendByEnter: Flow<String> = preferences.map { it[Keys.sendByEnter] ?: "platform" }
+    public val sendByEnter: Flow<String> = preferences.map { it.asMap()[Keys.sendByEnter] as? String ?: "platform" }
 
     /** Persist the local send_by_enter choice. */
     public suspend fun setSendByEnter(value: String) {

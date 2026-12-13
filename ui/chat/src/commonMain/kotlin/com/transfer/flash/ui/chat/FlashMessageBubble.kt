@@ -162,6 +162,8 @@ fun FlashMessageBubble(
     onQuickReact: (() -> Unit)? = null,
     /** B5: whether reactions are allowed in this conversation (e.g. active membership). */
     reactionsAllowed: Boolean = true,
+    /** Disable the B5 gesture without changing manual reactions. */
+    doubleTapReact: Boolean = true,
     onOpenReactionDetails: ((com.transfer.flash.core.messaging.model.FlashReaction?) -> Unit)? = null,
     onReplySwipe: () -> Unit = {},
     onJumpToMessage: (String) -> Unit = {},
@@ -247,6 +249,7 @@ fun FlashMessageBubble(
         FlashQuickReaction.canQuickReact(
             inSelectionMode = inSelectionMode,
             reactionsAllowed = reactionsAllowed,
+            doubleTapEnabled = doubleTapReact,
             deliveryStatus = message.deliveryStatus,
         )
     ) {

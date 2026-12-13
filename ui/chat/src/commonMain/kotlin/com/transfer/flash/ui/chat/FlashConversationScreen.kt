@@ -378,6 +378,10 @@ fun FlashConversationScreen(
      * value and passes it here. Default keeps every preview and older caller on the shipped surface.
      */
     chatWallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
+    /** Local double_tap_react preference. */
+    doubleTapReact: Boolean = true,
+    /** Local quick_reactions preference. */
+    quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
     /** Local send_by_enter preference. */
     sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
     /** ADR-355: the "Yours" ground, only read when [chatWallpaper] is Custom. */
@@ -1537,6 +1541,7 @@ fun FlashConversationScreen(
                 listState = listState,
                 showSenderHeaders = state.header.isGroup,
                 reactionsAllowed = state.selfMembership == FlashSelfMembership.Active,
+                doubleTapReact = doubleTapReact,
                 senderAccent = accentTokens?.senderName,
                 quoteBarAccent = accentTokens?.bar,
                 quoteSenderAccent = accentTokens?.senderName,
@@ -1659,6 +1664,7 @@ fun FlashConversationScreen(
                 .orEmpty()
         }
         FlashMessageFocusOverlay(
+            quickReactions = quickReactions,
             message = localMessages.firstOrNull { it.id == msg.id } ?: msg,
             onDismiss = { focusedMessage = null },
             onReactionSelect = { reaction ->

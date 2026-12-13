@@ -231,4 +231,15 @@ class FlashCustomizationSettingsTest {
             }
         }
     }
+
+    @Test
+    fun quickReactionsSearchAndReset() {
+        val chats = FlashSettingsMath.Section.CHATS
+        assertTrue(FlashSettingsMath.sectionVisible("emoji", chats, showQuick = true))
+        assertTrue(FlashSettingsMath.sectionVisible("double tap", chats, showDoubleTap = true))
+        val model = FlashSettingsModel()
+        assertTrue(model.doubleTapReact)
+        assertFalse(FlashSettingsMath.isAtDefaults(model.copy(doubleTapReact = false)))
+        assertFalse(FlashSettingsMath.isAtDefaults(model.copy(quickReactions = model.quickReactions.reversed())))
+    }
 }

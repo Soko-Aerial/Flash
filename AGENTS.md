@@ -927,6 +927,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending).** Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device. Next implement C5, then stop for CUST-05-SIGNOFF.
+
 **2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending).** Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default. Next implement C4 using reaction-system.md (UI-009).
 
 **2026-12-10 — Stream M Phase M8 (host and test-server half) on `feature/master-server`.** `master-debug-renew` (debug server builds only, `-PflashServerDebugCommands=true`), the 50-organisation load harness (`-PincludeLoad`; PC numbers EXP-150: 49 MiB heap and 5.4 threads per organisation, hub info p95 24.7 ms, 200 devices in 63 s), and `backup.sh`/`restore-drill.sh` with a backups runbook. On `myserver`: backup taken, restore drill PASSED (including "refuses without `master.kek`"), master upgraded, smoke 0 failures, live renewal reloaded in 36 s. Report: plan "M8 report". Owed: the device session with the owner; M9 blocked on OD-3 and the M8 sign-off.

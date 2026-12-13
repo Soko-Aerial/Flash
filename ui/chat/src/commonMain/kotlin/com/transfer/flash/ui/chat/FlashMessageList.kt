@@ -135,6 +135,8 @@ fun FlashMessageList(
     showSenderHeaders: Boolean = true,
     /** B5: whether double-tap quick reactions are permitted in this conversation. */
     reactionsAllowed: Boolean = true,
+    /** Disable the B5 gesture without changing manual reactions. */
+    doubleTapReact: Boolean = true,
     /**
      * Task 7b: the optional per-conversation accent, already resolved for the active theme (see
      * [FlashConversationAccentMath]). It tints the group sender names and the incoming quoted-reply
@@ -595,6 +597,7 @@ fun FlashMessageList(
                         onToggleReaction = onToggleReactionLambda,
                         onQuickReact = onQuickReactLambda,
                         reactionsAllowed = reactionsAllowed,
+                        doubleTapReact = doubleTapReact,
                         onOpenReactionDetails = onOpenReactionDetailsLambda,
                         onReplySwipe = onReplySwipeLambda,
                         onJumpToMessage = onJumpToMessage,

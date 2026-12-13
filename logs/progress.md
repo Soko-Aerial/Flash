@@ -1,12 +1,41 @@
 # Progress Log
 
+## 2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending)
+
+Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.
+
+Local commit on feature/chat-customization-c3-c12 immediately after 0e064bd5.
+Ran one module at a time from the worktree root after free -h and a 4 GiB available check.
+Ran `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+Task arguments (one invocation per line)
+
+    :ui:theme:jvmTest
+    :core:persistence:testAndroidHostTest
+    :ui:chat:jvmTest
+    :ui:chat:testAndroidHostTest
+    :desktop:jvmTest :desktop:compileKotlinJvm
+    :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/70/0/0 · :ui:chat:jvmTest 140/1156/0/0 · :ui:chat:testAndroidHostTest 112/1075/0/0 · :desktop:jvmTest 62/395/0/5 · :app:testDebugUnitTest 36/246/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+
+### Triple check
+1. AX.1 reaction-system.md C4 DESIGNED using T9/T10. AX.2 quickReactionsRoundTrip, wrongPreferenceTypesUseChatDefaults, quickReactionsRoundTripAndMalformedPreferences and FlashQuickReactionsCodecTest cover storage, size limits, missing, malformed, duplicate and single-cluster input. AX.3 quickReactionsConnectsSettingsToConversation, doubleTapReactConnectsSettingsToConversation on each host and orderedReactionsAndSwitchReachBothBubblePaths. C4.1 disabledNeverArmsEvenOnDeliveredMessages, FlashQuickReactionWiringTest and singleClustersRoundTripAndEveryPickerChoiceIsUsable.
+   AX.4 maps to CUST-04. AX.5 requires no new ADR here. AX.6 see results above.
+2. FlashQuickReactionsCodecTest covers skin tones, ZWJ and reordering. CUST-04 covers unsupported glyphs, changing the switch with a chat open, cancelled drag, process restore, RTL, 320 dp, long messages, 200% text and TalkBack. quickReactionsSearchAndReset covers discovery and defaults.
+3. Reviewed staged diff against 0e064bd5 and ran git diff --check. Independent reviewer review_c4 identified overlap with Close on short screens and wrong-typed preferences. Reserved space above the scrollable overlay and made the three Android chat reads type-safe. Added wrongPreferenceTypesUseChatDefaults and reran persistence after review.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Next implement C5, then stop for CUST-05-SIGNOFF.
+
 ## 2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending)
 
 Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
 
 Local commit on feature/chat-customization-c3-c12 immediately after d1350707.
 Ran each task below separately from the worktree root after free -h and a 4 GiB available check.
-Command per task was \`./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <task>\`.
+Command per task was `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <task>`.
 JUnit suites/tests/failed/skipped from XML (zero errors).
 
 :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/68/0/0 · :ui:chat:jvmTest 139/1150/0/0 · :ui:chat:testAndroidHostTest 111/1070/0/0 · :desktop:jvmTest 62/392/0/5 · :app:testDebugUnitTest 36/244/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed

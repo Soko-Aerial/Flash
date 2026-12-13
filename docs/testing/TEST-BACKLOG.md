@@ -10597,3 +10597,10 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Steps: search Chats for Enter key. Select each mode and relaunch after a process kill. Try Enter and numpad Enter with Shift and Ctrl, hold while composing, quickly type then delete, paste multiline text, open emoji picker and press Enter. Try spaces, one staged file without text and an already sending file. Reset.
 - Pass: shortcuts match chosen mode and reset to platform. Shift adds a line. A composition commits once without sending. Rapid edits persist. Paste and picker selection never submit. Blank text sends only a ready file, once. Android requests Send only for Enter sends. Record actual key displayed by each multiline IME. Labels and selected state remain readable and announced.
 - Status: TODO
+
+### CUST-04 — Quick reactions (CHAT-CUSTOMIZATION-PORT §4 C4, §10)
+
+- Setup: desktop and Android, active chat and Settings. Include 320 dp, RTL, 200% font, keyboard-only, TalkBack, dark mode, LOW and ULTRA_LOW.
+- Steps: choose six emoji including a duplicate, reorder by long-press drag and arrows, cancel a drag, kill and relaunch. Check an unsupported glyph. In landscape with a long outgoing message, Close must stay clear of every action. Open a chat, change the double-tap switch both ways and reopen the context menu. Try single tap, double tap and manual reactions, then Reset.
+- Pass: all six choices remain reachable and ordered, duplicates swap, cancelled drags discard, unsupported glyph stays stored. Off removes single-tap delay and quick action. On toggles 👍 once. Manual reactions always work where permitted. Reset restores the original six and page reset enables double-tap.
+- Status: TODO

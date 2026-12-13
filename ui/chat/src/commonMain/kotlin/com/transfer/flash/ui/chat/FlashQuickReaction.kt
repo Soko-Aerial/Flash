@@ -27,8 +27,9 @@ object FlashQuickReaction {
         inSelectionMode: Boolean,
         reactionsAllowed: Boolean,
         deliveryStatus: FlashMessageStatus?,
+        doubleTapEnabled: Boolean = true,
     ): Boolean {
-        if (inSelectionMode || !reactionsAllowed) return false
+        if (!doubleTapEnabled || inSelectionMode || !reactionsAllowed) return false
         return deliveryStatus != FlashMessageStatus.Pending &&
             deliveryStatus != FlashMessageStatus.Failed
     }

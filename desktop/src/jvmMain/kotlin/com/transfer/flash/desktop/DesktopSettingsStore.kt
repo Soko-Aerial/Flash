@@ -1,5 +1,6 @@
 package com.transfer.flash.desktop
 
+import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import com.transfer.flash.ui.settings.FlashEnterMode
 import com.transfer.flash.ui.settings.FlashInterfaceScale
 import com.transfer.flash.ui.settings.FlashMotionPreference
@@ -93,6 +94,10 @@ public data class DesktopSettings(
      * "on" (always reduce) or "off" (allow motion), exactly Android's `reduce_motion_override` values.
      */
     val reduceMotionOverride: String = "system",
+    /** Local double_tap_react preference. */
+    val doubleTapReact: Boolean = true,
+    /** Local quick_reactions preference. */
+    val quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
     /** Local send_by_enter preference. */
     val sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
 )
@@ -181,6 +186,8 @@ internal class DesktopSettingsStore(
             themePresetImported = props.getProperty(KEY_THEME_PRESET_IMPORTED, ""),
             chromeGlass = props.getProperty(KEY_CHROME_GLASS, "true").toBoolean(),
             reduceMotionOverride = FlashMotionPreference.fromToken(props.getProperty(KEY_REDUCE_MOTION_OVERRIDE)).token,
+            doubleTapReact = props.getProperty(KEY_DOUBLE_TAP_REACT)?.toBooleanStrictOrNull() ?: true,
+            quickReactions = FlashQuickReactionsCodec.decode(props.getProperty(KEY_QUICK_REACTIONS)),
             sendByEnter = FlashEnterMode.fromToken(props.getProperty(KEY_SEND_BY_ENTER)),
         )
     }
@@ -238,6 +245,8 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_THEME_PRESET, settings.themePreset)
             props.setProperty(KEY_THEME_PRESET_IMPORTED, settings.themePresetImported)
             props.setProperty(KEY_CHROME_GLASS, settings.chromeGlass.toString())
+            props.setProperty(KEY_DOUBLE_TAP_REACT, settings.doubleTapReact.toString())
+            props.setProperty(KEY_QUICK_REACTIONS, FlashQuickReactionsCodec.encode(settings.quickReactions))
             props.setProperty(KEY_SEND_BY_ENTER, settings.sendByEnter.token)
             props.setProperty(
                 KEY_REDUCE_MOTION_OVERRIDE,
@@ -324,6 +333,10 @@ internal class DesktopSettingsStore(
         const val KEY_CHROME_GLASS: String = "chrome_glass"
         /** Same key as Android. */
         const val KEY_SEND_BY_ENTER = "send_by_enter"
+        /** Same key as Android. */
+        const val KEY_QUICK_REACTIONS = "quick_reactions"
+        /** Same key as Android. */
+        const val KEY_DOUBLE_TAP_REACT = "double_tap_react"
         /** C2: same token and values as Android's `Keys.reduceMotionOverride`. */
         const val KEY_REDUCE_MOTION_OVERRIDE: String = "reduce_motion_override"
 

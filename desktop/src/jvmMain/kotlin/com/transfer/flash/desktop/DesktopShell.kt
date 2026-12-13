@@ -3247,9 +3247,17 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     val sendByEnter by remember(engine) {
         engine.settings.map { it.sendByEnter }.distinctUntilChanged()
     }.collectAsState(initial = engine.settings.value.sendByEnter)
+    val quickReactions by remember(engine) {
+        engine.settings.map { it.quickReactions }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.quickReactions)
+    val doubleTapReact by remember(engine) {
+        engine.settings.map { it.doubleTapReact }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.doubleTapReact)
     FlashConversationScreen(
         state = conversationState,
         chatWallpaper = chatAppearance.first,
+        doubleTapReact = doubleTapReact,
+        quickReactions = quickReactions,
         sendByEnter = sendByEnter,
         chatWallpaperCustom = chatAppearance.second,
         onSetChatWallpaper = { wallpaper ->
@@ -4910,6 +4918,8 @@ private fun DesktopSettingsDestination(
             chromeGlass = desktopSettings.chromeGlass,
             uiScale = desktopSettings.uiScale,
             motionPreference = FlashMotionPreference.fromToken(desktopSettings.reduceMotionOverride),
+            doubleTapReact = desktopSettings.doubleTapReact,
+            quickReactions = desktopSettings.quickReactions,
             sendByEnter = desktopSettings.sendByEnter,
             systemReduceMotion = osReduceMotion,
             discoveryMode = desktopSettings.discoveryMode.name,
@@ -5055,6 +5065,12 @@ private fun DesktopSettingsDestination(
         onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
         onSendByEnterChanged = { choice ->
             scope.launch { engine.updateSettings { it.copy(sendByEnter = choice) } }
+        },
+        onQuickReactionsChanged = { choice ->
+            scope.launch { engine.updateSettings { it.copy(quickReactions = choice) } }
+        },
+        onDoubleTapReactChanged = { choice ->
+            scope.launch { engine.updateSettings { it.copy(doubleTapReact = choice) } }
         },
         onMotionPreferenceSelected = { preference ->
             scope.launch { engine.updateSettings { it.copy(reduceMotionOverride = preference.token) } }

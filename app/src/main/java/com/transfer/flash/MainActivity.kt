@@ -2,6 +2,7 @@
 
 package com.transfer.flash
 
+import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import com.transfer.flash.ui.settings.FlashEnterMode
 import android.annotation.SuppressLint
 import android.Manifest
@@ -1289,6 +1290,9 @@ private fun FlashShell(
     val store = engine.settingsStore
     val storedSendByEnter by store.sendByEnter.collectAsStateWithLifecycle(initialValue = "platform")
     val sendByEnter = remember(storedSendByEnter) { FlashEnterMode.fromToken(storedSendByEnter) }
+    val doubleTapReact by store.doubleTapReact.collectAsStateWithLifecycle(initialValue = true)
+    val storedQuickReactions by store.quickReactions.collectAsStateWithLifecycle(initialValue = "")
+    val quickReactions = remember(storedQuickReactions) { FlashQuickReactionsCodec.decode(storedQuickReactions) }
     val persistScope = rememberCoroutineScope()
     val settingsContext = LocalContext.current.applicationContext
     // Phase 3.1: Chats bind to the real Room-backed repository once the engine has booted.
@@ -2397,6 +2401,8 @@ private fun FlashShell(
             progressiveFor = progressiveVideoFor,
             progressiveForTransfer = progressiveVideoForTransfer,
             chatWallpaper = chatWallpaper,
+            doubleTapReact = doubleTapReact,
+            quickReactions = quickReactions,
             sendByEnter = sendByEnter,
             chatWallpaperCustom = chatWallpaperCustom,
             onSetChatWallpaper = onSetChatWallpaper,
@@ -3425,6 +3431,8 @@ private fun FlashShell(
             launchAnimation = launchAnimation,
             chromeGlass = settingsChromeGlass,
             motionPreference = FlashMotionPreference.fromToken(motionOverrideToken),
+            doubleTapReact = doubleTapReact,
+            quickReactions = quickReactions,
             sendByEnter = sendByEnter,
             systemReduceMotion = settingsSystemReduceMotion,
             isEnterpriseEnrolled = isEnterpriseEnrolled,
@@ -3511,6 +3519,8 @@ private fun FlashShell(
                 onSettingsChange(settings.copy(chromeGlass = it))
             },
             onSendByEnterChanged = { onSettingsChange(settings.copy(sendByEnter = it)) },
+            onQuickReactionsChanged = { onSettingsChange(settings.copy(quickReactions = it)) },
+            onDoubleTapReactChanged = { onSettingsChange(settings.copy(doubleTapReact = it)) },
             onMotionPreferenceSelected = {
                 onSettingsChange(settings.copy(motionPreference = it))
             },
@@ -4696,6 +4706,12 @@ private suspend fun persistSettingsChange(
     if (updated.chromeGlass != previous.chromeGlass) store.setChromeGlass(updated.chromeGlass)
     if (updated.sendByEnter != previous.sendByEnter) {
         store.setSendByEnter(updated.sendByEnter.token)
+    }
+    if (updated.quickReactions != previous.quickReactions) {
+        store.setQuickReactions(FlashQuickReactionsCodec.encode(updated.quickReactions))
+    }
+    if (updated.doubleTapReact != previous.doubleTapReact) {
+        store.setDoubleTapReact(updated.doubleTapReact)
     }
     // C2: the same token the desktop stores (FlashMotionPreference.token == MOTION_OVERRIDE_*).
     if (updated.motionPreference != previous.motionPreference) {

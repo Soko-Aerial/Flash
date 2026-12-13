@@ -28,4 +28,22 @@ class FlashCustomizationWiringTest {
         assertTrue(composer.contains("val textChanged = editor.text != capped"))
         assertTrue(composer.contains("draft.isNotBlank() || stagedAttachments.any { !it.isSending }"))
     }
+
+    @Test
+    fun orderedReactionsAndSwitchReachBothBubblePaths() {
+        val settings = source("settings/FlashSettingsScreen")
+        val screen = source("chat/FlashConversationScreen")
+        val menu = source("chat/FlashMessageContextMenu")
+        val bubble = source("chat/FlashMessageBubble")
+        assertTrue(settings.contains("FlashQuickReactionEditor(model.quickReactions, onQuickReactionsChanged)"))
+        assertTrue(settings.contains("checked = model.doubleTapReact"))
+        assertTrue(screen.contains("quickReactions = quickReactions"))
+        assertTrue(menu.contains("reactions = quickReactions"))
+        assertTrue(menu.contains("reactions.takeIf(FlashQuickReactionsCodec::valid)"))
+        assertTrue(screen.contains("doubleTapReact = doubleTapReact"))
+        assertTrue(source("chat/FlashMessageList").contains("doubleTapReact = doubleTapReact"))
+        assertTrue(bubble.contains("doubleTapEnabled = doubleTapReact"))
+        assertTrue(bubble.split("onQuickReact = effectiveQuickReact").size == 3)
+        assertTrue(bubble.split("onDoubleClick = onQuickReact?.let").size == 3)
+    }
 }

@@ -2,6 +2,7 @@
 
 package com.transfer.flash.ui.settings
 
+import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -228,6 +229,10 @@ data class FlashSettingsModel(
     val uiScale: Float = FlashInterfaceScale.DEFAULT,
     /** C2: "Animations", persisted as `reduce_motion_override` on both hosts. */
     val motionPreference: FlashMotionPreference = FlashMotionPreference.System,
+    /** Local double_tap_react preference. */
+    val doubleTapReact: Boolean = true,
+    /** Local quick_reactions preference. */
+    val quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
     /** Local send_by_enter preference. */
     val sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
     /** What the OS reduce-motion setting asks for now, so the C2 row can say when Full overrides it. */
@@ -437,7 +442,7 @@ object FlashSettingsMath {
                 "Theme presets", "Import theme", "Export theme", ".flashtheme",
             ),
         ),
-        CHATS("Chats", "Message preferences", listOf("Enter key")),
+        CHATS("Chats", "Message preferences", listOf("Enter key", "Quick reactions", "Double-tap to react 👍")),
         STORAGE(
             "Storage & Downloads",
             "Received files and auto-download rules",
@@ -530,6 +535,8 @@ object FlashSettingsMath {
         "Scale",
         "Zoom",
     )
+    internal val quickRowTerms = listOf("Quick reactions", "emoji", "reorder")
+    internal val doubleTapRowTerms = listOf("Double-tap to react 👍", "double tap", "thumbs up")
     internal val enterRowTerms = listOf("Enter key", "keyboard", "Ctrl+Enter", "send", "new line", "platform default")
     internal val animationsRowTerms = listOf(
         FlashCustomizationCopy.ANIMATIONS_TITLE,
@@ -649,6 +656,8 @@ object FlashSettingsMath {
         showInterfaceSize: Boolean = false,
         showAnimations: Boolean = false,
         showEnter: Boolean = true,
+        showQuick: Boolean = false,
+        showDoubleTap: Boolean = false,
         showBattery: Boolean = true,
         showSaveLocation: Boolean = true,
         showEncryption: Boolean = true,
@@ -686,6 +695,8 @@ object FlashSettingsMath {
             }
             Section.CHATS -> buildList {
                 if (showEnter) add(enterRowTerms)
+                if (showQuick) add(quickRowTerms)
+                if (showDoubleTap) add(doubleTapRowTerms)
             }
             Section.STORAGE -> buildList {
                 if (showSaveLocation) add(saveLocationRowTerms(saveLocationLabel))
@@ -764,6 +775,8 @@ object FlashSettingsMath {
             model.chromeGlass == d.chromeGlass &&
             FlashInterfaceScale.nearestStep(model.uiScale) == d.uiScale &&
             model.motionPreference == d.motionPreference &&
+            model.doubleTapReact == d.doubleTapReact &&
+            model.quickReactions == d.quickReactions &&
             model.sendByEnter == d.sendByEnter &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
@@ -844,6 +857,10 @@ fun FlashSettingsScreen(
     onUiScaleSelected: ((Float) -> Unit)? = null,
     /** C2: Settings → Appearance → "Animations". Null hides the row. */
     onMotionPreferenceSelected: ((FlashMotionPreference) -> Unit)? = null,
+    /** Toggle double-tap on message bubbles. */
+    onDoubleTapReactChanged: ((Boolean) -> Unit)? = null,
+    /** Persist the six ordered quick reactions. */
+    onQuickReactionsChanged: ((List<String>) -> Unit)? = null,
     /** A null callback hides the Enter key selector. */
     onSendByEnterChanged: ((FlashEnterMode) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
@@ -1013,6 +1030,8 @@ fun FlashSettingsScreen(
                 if (model.chromeGlass != d.chromeGlass) onChromeGlassChanged?.invoke(d.chromeGlass)
                 if (FlashInterfaceScale.nearestStep(model.uiScale) != d.uiScale) onUiScaleSelected?.invoke(d.uiScale)
                 if (model.motionPreference != d.motionPreference) onMotionPreferenceSelected?.invoke(d.motionPreference)
+                if (model.doubleTapReact != d.doubleTapReact) onDoubleTapReactChanged?.invoke(d.doubleTapReact)
+                if (model.quickReactions != d.quickReactions) onQuickReactionsChanged?.invoke(d.quickReactions)
                 if (model.sendByEnter != d.sendByEnter) onSendByEnterChanged?.invoke(d.sendByEnter)
                 if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
@@ -1165,6 +1184,8 @@ fun FlashSettingsScreen(
     val showChatsSection = FlashSettingsMath.sectionVisible(
         query, FlashSettingsMath.Section.CHATS,
         showEnter = onSendByEnterChanged != null,
+        showQuick = onQuickReactionsChanged != null,
+        showDoubleTap = onDoubleTapReactChanged != null,
     )
     val showStorageSection = FlashSettingsMath.sectionVisible(
         query,
@@ -1400,6 +1421,19 @@ fun FlashSettingsScreen(
                         onSelected = onSendByEnterChanged,
                     )
                 }
+                if (onQuickReactionsChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.quickRowTerms.toTypedArray())
+                ) SettingsCard {
+                    FlashQuickReactionEditor(model.quickReactions, onQuickReactionsChanged)
+                }
+                if (onDoubleTapReactChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.doubleTapRowTerms.toTypedArray())
+                ) SwitchRow(
+                    title = "Double-tap to react 👍",
+                    subtitle = "Double-tap a message to add or remove a thumbs up",
+                    checked = model.doubleTapReact,
+                    onCheckedChange = onDoubleTapReactChanged,
+                )
             }
         }
 

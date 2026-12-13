@@ -7,6 +7,8 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.
+
 - Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
 
 - **Conversation overflow menu parity (`M1`, `UI-079`, `ADR-389` — built, parity unproven):** Replaced Material 3 `DropdownMenu` in `FlashConversationMenu` with Flash-owned `FlashPopupMenu` (`FlashPopupMenuMath` + `FlashPopupMenuTokens`), featuring single-clock decelerated vertical clip-reveal, per-item top-down/bottom-up cascade stagger, zero per-frame recompositions, immediate click dispatch, RTL & bottom-flip placement, Desktop hover/keyboard navigation + Esc focus restore, and a `:benchmark` 20-cycle overflow journey; Phase 10 (`M2`) remains held until physical device captures (`PARITY-OVF-*`) pass `PARITY-OVF-SIGNOFF`.

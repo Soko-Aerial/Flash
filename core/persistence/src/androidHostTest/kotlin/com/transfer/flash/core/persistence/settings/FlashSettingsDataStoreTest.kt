@@ -1,5 +1,9 @@
 package com.transfer.flash.core.persistence.settings
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import kotlinx.coroutines.cancelAndJoin
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -348,5 +352,39 @@ class FlashSettingsDataStoreTest {
             store.setSendByEnter(token)
             assertEquals(token, store.sendByEnter.first())
         }
+    }
+
+    @Test
+    fun quickReactionsRoundTrip() = runTest {
+        val store = newSettings()
+        assertEquals("quick_reactions", FlashSettingsDataStore.Keys.quickReactions.name)
+        assertEquals("double_tap_react", FlashSettingsDataStore.Keys.doubleTapReact.name)
+        assertEquals("", store.quickReactions.first())
+        assertTrue(store.doubleTapReact.first())
+        val bar = "👍🏾|👩‍💻|🔥|😂|❤️|🙏"
+        store.setQuickReactions(bar)
+        assertEquals(bar, store.quickReactions.first())
+        for (value in listOf(false, true)) {
+            store.setDoubleTapReact(value)
+            assertEquals(value, store.doubleTapReact.first())
+        }
+    }
+
+    @Test
+    fun wrongPreferenceTypesUseChatDefaults() = runTest {
+        val file = File(tmp.root, "wrong.preferences_pb")
+        val job = Job()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val seed = PreferenceDataStoreFactory.create(scope = CoroutineScope(dispatcher + job)) { file }
+        seed.edit {
+            it[intPreferencesKey("double_tap_react")] = 0
+            it[intPreferencesKey("quick_reactions")] = 1
+            it[intPreferencesKey("send_by_enter")] = 2
+        }
+        job.cancelAndJoin()
+        val store = FlashSettingsDataStore(produceFile = { file }, scope = backgroundScope)
+        assertTrue(store.doubleTapReact.first())
+        assertEquals("", store.quickReactions.first())
+        assertEquals("platform", store.sendByEnter.first())
     }
 }
