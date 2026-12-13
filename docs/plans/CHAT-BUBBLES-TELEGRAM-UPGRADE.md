@@ -502,7 +502,12 @@ Edge cases (each needs a test or a named device check)
 
 Acceptance: A9.* in section 8.
 
-### Phase 10 - M2 Other ⋮ menus (only after `PARITY-OVF-SIGNOFF`; Q4 answered yes)
+### Phase 10 - M2 Other ⋮ menus
+
+**2026-12-13 amendment to Q4 and A10.3.** The owner authorized all five migrations now, explicitly
+waiving the M1 sign-off and row capture prerequisites for implementation. The original order below is
+superseded. UI-079 records the provisional row behavior. The evidence and owner approval remain due
+under `PARITY-OVF-*` and `OVF-M2-ROW`. See ADR-389.
 
 1. Classify each user in F22 as **anchored overflow** (opens from a button, like M1) or **context menu** (opens at a
    touch or click point, such as a long-pressed chat-list row or a desktop right-click).

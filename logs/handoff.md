@@ -1,6 +1,12 @@
 # Current Handoff
 
-> **2026-12-13 (latest) — Desktop H4/H5 (`ADR-404`, webrtc-java 1.0.2) and Chrome Backdrop Blur (`ADR-403`) merged into `dev`, NOT pushed, NOT device-verified.**
+> **2026-12-13 (latest) — UI-079 M2 (5 remaining overflow menus migrated to `FlashPopupMenu`) and shared spring feedback (`feature/overflow-menu-m2` `31a73dbc`, errors renumbered to `ERROR-1148`/`1149`) merged into `dev`, NOT pushed.**
+> - The owner waived the M1 sign-off and Q4 row-capture prerequisites for implementation. The chat list top bar, selection bar, row context menu, member sheet and Nearby menu all use FlashPopupMenu. The original M2 hold below is historical. Physical and native desktop parity remain unproven.
+> - UI-037/041 shared controls and rail selections spring back, and popup items settle with a small rebound. Settings → Appearance → Animations → Reduced disables the added movement, including an active return. See ERROR-1148/1149 for the desktop sheet and scale cutoff fixes.
+> - All five requested host tasks passed sequentially. Theme JVM 119, chat JVM 1,157, chat Android host 1,071, desktop JVM 393 and app debug unit 243 passed. Zero failures, five desktop skips (two Windows-only, three optional renders). Full results in `logs/progress.md`.
+> - **Next:** Capture the native desktop comparison at 100% and 150%, including the row context menu. Follow `docs/ui/parity/overflow-menu/README.md` and UI-079. All `PARITY-OVF-*`, `OVF-M2-*` and `OVF-MOTION-01` field checks remain open in `docs/testing/TEST-BACKLOG.md`.
+
+> **2026-12-13 — Desktop H4/H5 (`ADR-404`, webrtc-java 1.0.2) and Chrome Backdrop Blur (`ADR-403`) merged into `dev`, NOT pushed, NOT device-verified.**
 > - **Desktop H4/H5 (`feature/call-hw-video-desktop` `2c86fa48`, renumbered to `ADR-404` on merge):**
 >   - The owner approved both phases and GPU-only H.264 encoding. This supersedes the H3 stop below.
 >   - Code `352b4269` upgrades webrtc-java to 1.0.2. The Linux GPU listed H.264 and H.265. The stock encoder can still switch to OpenH264, so Flash omits `hwv1` and sends VP8. See ADR-404 and FO-36.

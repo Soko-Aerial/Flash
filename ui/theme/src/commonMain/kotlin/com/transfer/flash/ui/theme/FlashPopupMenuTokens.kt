@@ -163,6 +163,12 @@ public object FlashPopupMenuTokens {
     public val itemEnterOffsetY: Dp = (-6).dp
 
     /**
+     * Strength of the final item rebound, applied to the fourth power of its local progress.
+     * Parity: intentional Flash deviation requested by the owner on 2026-12-13 (UI-079).
+     */
+    public const val itemReboundStrength: Float = 5f
+
+    /**
      * Container vertical exit drift when closing below anchor (flipped when above).
      *
      * Parity: source-derived in EXP-145 (`docs/ui/parity/overflow-menu/geometry.md`); physical capture pending (PARITY-OVF-01..05).

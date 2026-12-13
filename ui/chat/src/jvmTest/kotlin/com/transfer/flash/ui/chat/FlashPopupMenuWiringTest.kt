@@ -86,6 +86,19 @@ class FlashPopupMenuWiringTest {
     }
 
     @Test
+    fun conversationHeaderProvidesItsMoreButtonForPopupFocusReturn() {
+        val chat = File(findRepoRoot(), "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat")
+        val header = stripKotlinComments(File(chat, "FlashChatHeader.kt").readText())
+        val popup = stripKotlinComments(File(chat, "FlashPopupMenu.kt").readText())
+
+        assertTrue(header.contains(".focusRequester(menuAnchorFocusRequester)"))
+        assertTrue(header.contains("LocalFlashPopupAnchorFocusRequester provides menuAnchorFocusRequester"))
+        assertTrue(popup.contains("LocalFlashPopupAnchorFocusRequester.current"))
+        assertTrue(popup.contains("FlashPopupMenuMath.place("))
+        assertTrue(popup.contains("layoutDirection = layoutDirection"))
+    }
+
+    @Test
     fun flashPopupMenuDrivesSingleAnimatableInGraphicsAndDrawPhases() {
         val root = findRepoRoot()
         val file = File(root, "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashPopupMenu.kt")
@@ -97,6 +110,59 @@ class FlashPopupMenuWiringTest {
         assertTrue(code.contains(".drawWithContent {"), "Reveal clip must apply inside drawWithContent")
         assertFalse(code.contains("SubcomposeLayout"), "FlashPopupMenu must not use per-frame SubcomposeLayout")
     }
+
+    private fun checkOwnedMenu(path: String, vararg expectedInOrder: String) {
+        val file = File(findRepoRoot(), "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/$path.kt")
+        val code = stripKotlinComments(file.readText())
+        assertFalse("DropdownMenu" in code, "$path must not import or call Material menus")
+        assertTrue(".focusRequester(menu.anchor)" in code, "$path must attach the focus requester")
+        var index = code.indexOf("FlashPopupMenu(")
+        assertTrue(index >= 0, "$path must use the shared popup")
+        for (token in expectedInOrder) {
+            index = code.indexOf(token, startIndex = index)
+            assertTrue(index >= 0, "$path missing or reordered: $token")
+            index += token.length
+        }
+    }
+
+    @Test
+    fun ownedActionsKeepTickDismissThenDispatchAndSharedPlacement() {
+        val source = File(findRepoRoot(), "ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashPopupMenu.kt")
+        val code = stripKotlinComments(source.readText())
+        assertTrue("anchorFocusRequester = state.anchor" in code)
+        assertTrue("rowStartInsetPx = rowStartInsetPx" in code)
+        assertTrue("haptics(FlashHaptic.Tick)" in code)
+        val click = code.substringAfter("haptics(FlashHaptic.Tick)")
+        assertTrue("item.onClick()" in click && "state.dismiss()" in click.substringBefore("item.onClick()"))
+    }
+
+    @Test
+    fun newChatMenuPreservesDestinations() = checkOwnedMenu(
+        "chat/FlashChatListTopBar", "effectiveNewChatClick", "onNewGroupClick",
+        "onJoinWithLinkClick", "onBrowseOrgGroupsClick",
+    )
+
+    @Test
+    fun selectionMenuUsesCurrentArchiveDirection() = checkOwnedMenu(
+        "chat/FlashChatListSelectionBar", "onMarkRead", "if (isArchivedView) onUnarchive else onArchive",
+    )
+
+    @Test
+    fun memberMenuKeepsRoleActionsAndDestructiveRemoval() = checkOwnedMenu(
+        "chat/FlashGroupMembersSheet", "onVerify", "onPromote", "onDemote", "destructive = true", "onRemove",
+    )
+
+    @Test
+    fun pairedPeerMenuKeepsClipboardVerificationHintAndUnpair() = checkOwnedMenu(
+        "nearby/FlashNearbyScreen", "onInspect", "clipboard.setText(AnnotatedString(trusted.id))",
+        "Confirm 6-digit code again", "onVerify", "destructive = true", "onRevoke",
+    )
+
+    @Test
+    fun rowContextMenuKeepsStartInsetAndUnreadGuard() = checkOwnedMenu(
+        "chat/FlashChatListRow", "rowStartInset = FlashSpacing.space16", "onPinToggle", "onMuteToggle",
+        "item.unreadCount > 0", "onMarkRead", "onArchive(item.id)", "onLongClick", "destructive = true", "onDelete",
+    )
 
     @Test
     fun tokensMatchGeometryDocOneToOne() {
