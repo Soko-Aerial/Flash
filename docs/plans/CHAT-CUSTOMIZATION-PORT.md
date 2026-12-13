@@ -1,6 +1,6 @@
 # Chat Customization Port Plan (Telegram-inspired settings, Flash identity)
 
-Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3-C12 PLANNED (C12 unblocked by Q6). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
+Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3 host-verified through 2026-12-13, C4-C12 PLANNED (C12 unblocked by Q6). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
 Source research: `docs/ui/telegram-customization-research.md` (ranked list §5, comparison table §4, skip list §6).
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
@@ -508,3 +508,12 @@ decisions; do not re-ask them. The original question is kept so the reason stays
   `CustomizationHostWiringTest` (app), `FlashSettingsDataStoreTest` (token pins). Changed expectation:
   `DesktopCompositionOwnershipTest` now pins `desktopReduceMotion(desktopSettings, osReduceMotion)` twice instead of
   the two inline `|| osReduceMotion` expressions (same intent: both windows observe the OS setting).
+
+### 2026-12-13 — C3 explain-back
+
+Keep today's platform shortcuts by default. Both hosts expose a searchable Chats choice and persist
+`send_by_enter`. Explicit Enter mode uses plain Enter, Ctrl mode uses Ctrl+Enter. Shift inserts a
+line and active IME composition takes priority. Reuse the button's enabled and staged-file rules.
+Test all 48 combinations, storage, reset and wiring. Defer physical IME verification to CUST-03.
+
+Host checks passed. See logs/progress.md for the C3 trace, independent review and JUnit counts. CUST-03 deferred. Next implement C4 using reaction-system.md (UI-009).

@@ -1,5 +1,10 @@
 # Current Handoff
 
+> **2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending).** Local feature/chat-customization-c3-c12 after d1350707, unpushed.
+> Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
+> Suites/tests/failed/skipped (zero errors) — :ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/68/0/0 · :ui:chat:jvmTest 139/1150/0/0 · :ui:chat:testAndroidHostTest 111/1070/0/0 · :desktop:jvmTest 62/392/0/5 · :app:testDebugUnitTest 36/244/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed
+> Next implement C4 using reaction-system.md (UI-009). See CHAT-CUSTOMIZATION-PORT §13 and logs/progress.md. No phones touched.
+
 > **2026-12-12 (latest) — All 34 findings (1 P0, 11 P1, 22 P2) from `docs/audit/2026-12-10-multitenant-review.md` fixed, verified, and deployed live to `myserver` (`feature/master-server`, local commits, not pushed).**
 > - **Host gate (post-P2):** **320 Gradle suites, 2,693/2,693 passed** (`:server:*:test`, `:core:enterprise:jvmTest`, `:ui:chat:jvmTest`), Node UI **149/149** admin + **26/26** master, `py_compile` clean on `admin_add.py`.
 > - **Live test server (`myserver`):** upgraded to `8c8e8f4d` (`a4a7f1d2…04f`, `-PflashServerDebugCommands=true`); pre-upgrade encrypted backup `backups/20261212T111818Z`; `smoke.py` **54/0**; `backup.sh`/`restore-drill.sh`/`init-master-db.sh`/`admin_add.py` all synced (`backups/20261212T095102Z` live drill `DRILL PASSED`); quick tunnel URL `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; `flash-master-console-tunnel` still up; `app.prev` holds `03a406fe`.

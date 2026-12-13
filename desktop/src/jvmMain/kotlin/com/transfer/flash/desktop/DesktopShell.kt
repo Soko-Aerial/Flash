@@ -3244,9 +3244,13 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         }
     }
 
+    val sendByEnter by remember(engine) {
+        engine.settings.map { it.sendByEnter }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.sendByEnter)
     FlashConversationScreen(
         state = conversationState,
         chatWallpaper = chatAppearance.first,
+        sendByEnter = sendByEnter,
         chatWallpaperCustom = chatAppearance.second,
         onSetChatWallpaper = { wallpaper ->
             engine.updateSettings { it.copy(chatWallpaper = wallpaper) }
@@ -4906,6 +4910,7 @@ private fun DesktopSettingsDestination(
             chromeGlass = desktopSettings.chromeGlass,
             uiScale = desktopSettings.uiScale,
             motionPreference = FlashMotionPreference.fromToken(desktopSettings.reduceMotionOverride),
+            sendByEnter = desktopSettings.sendByEnter,
             systemReduceMotion = osReduceMotion,
             discoveryMode = desktopSettings.discoveryMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
@@ -5048,6 +5053,9 @@ private fun DesktopSettingsDestination(
         },
         // C1: a picked step applies at once (plan D3); the window's minimum size follows it.
         onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
+        onSendByEnterChanged = { choice ->
+            scope.launch { engine.updateSettings { it.copy(sendByEnter = choice) } }
+        },
         onMotionPreferenceSelected = { preference ->
             scope.launch { engine.updateSettings { it.copy(reduceMotionOverride = preference.token) } }
         },

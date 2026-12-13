@@ -136,3 +136,15 @@ object FlashCustomizationCopy {
     const val CHROME_GLASS_SYSTEM_TRANSPARENCY_OFF: String =
         "Solid while Windows transparency effects are off"
 }
+
+/** Stable send_by_enter values for both hosts. */
+enum class FlashEnterMode(val token: String, val label: String) {
+    Platform("platform", "Platform default"),
+    Enter("enter", "Enter sends"),
+    CtrlEnter("ctrl_enter", "Enter adds a line");
+
+    companion object {
+        /** Older installations and unknown tokens retain platform shortcuts. */
+        fun fromToken(token: String?): FlashEnterMode = entries.firstOrNull { it.token == token } ?: Platform
+    }
+}

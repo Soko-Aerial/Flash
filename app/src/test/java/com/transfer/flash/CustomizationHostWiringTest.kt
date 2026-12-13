@@ -37,4 +37,17 @@ class CustomizationHostWiringTest {
         assertTrue(source.contains("val chromeGlass by store.chromeGlass.collectAsStateWithLifecycle(initialValue = true)"))
         assertTrue(source.contains("            chromeGlass = chromeGlass,\n"))
     }
+
+    @Test
+    fun sendByEnterConnectsSettingsToConversation() {
+        val host = mainActivity()
+        assertTrue(host.contains("store.sendByEnter.collectAsStateWithLifecycle"))
+        assertTrue(host.contains("store.setSendByEnter(updated.sendByEnter.token)"))
+        assertTrue(host.contains("settings.copy(sendByEnter = it)"))
+        assertTrue(host.contains("onSendByEnterChanged ="))
+        assertTrue(host.substringAfter("FlashConversationScreen(").substringBefore("chatWallpaperCustom =")
+            .contains("sendByEnter = sendByEnter,"))
+        assertTrue(host.substringAfter("val settings = FlashSettingsModel(").substringBefore("val onSettingsChange")
+            .contains("sendByEnter = sendByEnter,"))
+    }
 }

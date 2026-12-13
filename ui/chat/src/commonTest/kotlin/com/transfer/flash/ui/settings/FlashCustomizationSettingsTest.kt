@@ -199,4 +199,36 @@ class FlashCustomizationSettingsTest {
             FlashSettingsMath.chromeGlassSubtitle(available = false),
         )
     }
+
+    @Test
+    fun enterTokensSearchAndReset() {
+        assertEquals(listOf("platform", "enter", "ctrl_enter"), FlashEnterMode.entries.map { it.token })
+        for (mode in FlashEnterMode.entries) assertEquals(mode, FlashEnterMode.fromToken(mode.token))
+        for (bad in listOf(null, "", "ENTER", " ctrl_enter")) {
+            assertEquals(FlashEnterMode.Platform, FlashEnterMode.fromToken(bad))
+        }
+        val chats = FlashSettingsMath.Section.CHATS
+        assertTrue(FlashSettingsMath.sectionVisible("keyboard", chats))
+        assertFalse(FlashSettingsMath.sectionVisible("keyboard", chats, showEnter = false))
+        assertFalse(FlashSettingsMath.isAtDefaults(FlashSettingsModel(sendByEnter = FlashEnterMode.Enter)))
+    }
+
+    @Test
+    fun allEnterShortcutsRespectComposition() {
+        val flags = listOf(false, true)
+        for (desktop in flags) for (mode in FlashEnterMode.entries) for (shift in flags) {
+            for (ctrl in flags) for (composing in flags) {
+                val expected = !composing && !shift && when (mode) {
+                    FlashEnterMode.Platform -> if (desktop) !ctrl else ctrl
+                    FlashEnterMode.Enter -> !ctrl
+                    FlashEnterMode.CtrlEnter -> ctrl
+                }
+                assertEquals(
+                    expected,
+                    com.transfer.flash.ui.chat.FlashComposerMath.shouldSendOnEnterKey(desktop, shift, ctrl, mode, composing),
+                    "$mode desktop=$desktop shift=$shift ctrl=$ctrl composing=$composing",
+                )
+            }
+        }
+    }
 }

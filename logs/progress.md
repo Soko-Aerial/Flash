@@ -1,5 +1,25 @@
 # Progress Log
 
+## 2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending)
+
+Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
+
+Local commit on feature/chat-customization-c3-c12 immediately after d1350707.
+Ran each task below separately from the worktree root after free -h and a 4 GiB available check.
+Command per task was \`./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <task>\`.
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/68/0/0 · :ui:chat:jvmTest 139/1150/0/0 · :ui:chat:testAndroidHostTest 111/1070/0/0 · :desktop:jvmTest 62/392/0/5 · :app:testDebugUnitTest 36/244/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed
+
+### Triple check
+1. AX.1 composer.md C3 DESIGNED using T15/T17. AX.2 sendByEnterRoundTrip, enterModesRoundTripAndRecoverFromUnknownValues and enterTokensSearchAndReset pin the three tokens, upgrade default and corrupt input. AX.3 sendByEnterConnectsSettingsToConversation on both hosts and enterModeReachesHardwareAndImeHandlers. C3.1 allEnterShortcutsRespectComposition covers all 48 cases alongside unchanged FlashComposerLogicTest.
+   AX.4 maps to CUST-03. AX.5 requires no new ADR here. AX.6 see results above.
+2. CUST-03 covers composing, blank text, files, picker and paste, plus held keys, rapid edits, process death, RTL, 320 dp, 200% text, TalkBack, dark theme and low tiers. Reset and hidden rows are checked by enterTokensSearchAndReset.
+3. Reviewed staged diff against d1350707 and ran git diff --check. Independent reviewer review_c3 flagged stale same-frame edits and auto-repeat after a composition commit in FlashComposer.kt. Compare editor.text before replacement and consume repeats until release or focus loss. Scoped Android assertions separately to the model and conversation, documented parameters.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Next implement C4 using reaction-system.md (UI-009).
+
 ## 2026-12-12 (later) — Fixed all remaining P2 multi-tenant audit findings (`#9`–`#22`, `J5`–`J7`, `J9`)
 
 ### Worked on

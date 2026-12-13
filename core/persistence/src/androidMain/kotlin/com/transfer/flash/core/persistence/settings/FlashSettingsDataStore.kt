@@ -56,6 +56,8 @@ public class FlashSettingsDataStore(
     scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
 ) {
     public object Keys {
+        /** Local chat preference shared with the desktop. */
+        public val sendByEnter: Preferences.Key<String> = stringPreferencesKey("send_by_enter")
         public val themeMode: Preferences.Key<String> = stringPreferencesKey("theme_mode")
         public val dynamicAccent: Preferences.Key<Boolean> = booleanPreferencesKey("dynamic_accent")
         public val hapticsEnabled: Preferences.Key<Boolean> = booleanPreferencesKey("haptics_enabled")
@@ -169,6 +171,14 @@ public class FlashSettingsDataStore(
 
     public val reduceMotionOverride: Flow<String> =
         preferences.map { it[Keys.reduceMotionOverride] ?: MOTION_OVERRIDE_SYSTEM }
+
+    /** Stored send_by_enter preference, decoded by the chat UI. */
+    public val sendByEnter: Flow<String> = preferences.map { it[Keys.sendByEnter] ?: "platform" }
+
+    /** Persist the local send_by_enter choice. */
+    public suspend fun setSendByEnter(value: String) {
+        dataStore.edit { it[Keys.sendByEnter] = value }
+    }
 
     /** [reduceMotionOverride] decoded for `FlashMotionPolicy`; null means "follow the platform". */
     public val reduceMotionOverrideForcesReduce: Flow<Boolean?> =

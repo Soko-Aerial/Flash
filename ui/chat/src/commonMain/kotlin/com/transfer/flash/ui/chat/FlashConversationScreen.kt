@@ -1,5 +1,6 @@
 package com.transfer.flash.ui.chat
 
+import com.transfer.flash.ui.settings.FlashEnterMode
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -377,6 +378,8 @@ fun FlashConversationScreen(
      * value and passes it here. Default keeps every preview and older caller on the shipped surface.
      */
     chatWallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
+    /** Local send_by_enter preference. */
+    sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
     /** ADR-355: the "Yours" ground, only read when [chatWallpaper] is Custom. */
     chatWallpaperCustom: String = FlashChatWallpaper.DefaultCustomColour,
     /** Null keeps the row visible but inert for previews. */
@@ -1164,6 +1167,7 @@ fun FlashConversationScreen(
                 if (state.selfMembership != FlashSelfMembership.Active) {
                     FlashGroupSelfNotice(membership = state.selfMembership)
                 } else FlashComposer(
+                sendByEnter = sendByEnter,
                 draft = draftState.text,
                 onDraftChanged = {
                     val capped = FlashPinnedMessageMath.capLength(it, com.transfer.flash.core.messaging.protocol.GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)

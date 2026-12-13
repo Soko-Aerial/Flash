@@ -1,5 +1,6 @@
 package com.transfer.flash.desktop
 
+import com.transfer.flash.ui.settings.FlashEnterMode
 import androidx.compose.ui.input.key.Key
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import java.io.File
@@ -149,5 +150,29 @@ class DesktopCustomizationTest {
         val main = source("DesktopMain")
         assertTrue(main.contains("DesktopOsTransparency.preferences.collectAsState(initial = true)"))
         assertTrue(main.contains("systemTransparency = osTransparency"))
+    }
+
+    @Test
+    fun sendByEnterConnectsSettingsToConversation() {
+        val host = source("DesktopShell")
+        assertTrue(host.contains("engine.settings.map { it.sendByEnter }"))
+        assertTrue(host.contains("sendByEnter = desktopSettings.sendByEnter"))
+        assertTrue(host.contains("it.copy(sendByEnter = choice)"))
+        assertTrue(host.contains("onSendByEnterChanged ="))
+        assertTrue(host.contains("sendByEnter = sendByEnter,"))
+    }
+
+    @Test
+    fun enterModesRoundTripAndRecoverFromUnknownValues() {
+        val dir = newDir()
+        val store = DesktopSettingsStore(dir)
+        assertEquals("send_by_enter", DesktopSettingsStore.KEY_SEND_BY_ENTER)
+        assertEquals(FlashEnterMode.Platform, store.loadSettings().sendByEnter)
+        for (mode in FlashEnterMode.entries) {
+            store.saveSettings(store.loadSettings().copy(sendByEnter = mode))
+            assertEquals(mode, DesktopSettingsStore(dir).loadSettings().sendByEnter)
+        }
+        File(dir, "settings.properties").writeText("send_by_enter=bad")
+        assertEquals(FlashEnterMode.Platform, store.loadSettings().sendByEnter)
     }
 }

@@ -2,6 +2,7 @@
 
 package com.transfer.flash
 
+import com.transfer.flash.ui.settings.FlashEnterMode
 import android.annotation.SuppressLint
 import android.Manifest
 import android.content.BroadcastReceiver
@@ -1286,6 +1287,8 @@ private fun FlashShell(
 ) {
     val nav = rememberFlashNavigationState()
     val store = engine.settingsStore
+    val storedSendByEnter by store.sendByEnter.collectAsStateWithLifecycle(initialValue = "platform")
+    val sendByEnter = remember(storedSendByEnter) { FlashEnterMode.fromToken(storedSendByEnter) }
     val persistScope = rememberCoroutineScope()
     val settingsContext = LocalContext.current.applicationContext
     // Phase 3.1: Chats bind to the real Room-backed repository once the engine has booted.
@@ -2394,6 +2397,7 @@ private fun FlashShell(
             progressiveFor = progressiveVideoFor,
             progressiveForTransfer = progressiveVideoForTransfer,
             chatWallpaper = chatWallpaper,
+            sendByEnter = sendByEnter,
             chatWallpaperCustom = chatWallpaperCustom,
             onSetChatWallpaper = onSetChatWallpaper,
             onSetChatWallpaperCustom = onSetChatWallpaperCustom,
@@ -3421,6 +3425,7 @@ private fun FlashShell(
             launchAnimation = launchAnimation,
             chromeGlass = settingsChromeGlass,
             motionPreference = FlashMotionPreference.fromToken(motionOverrideToken),
+            sendByEnter = sendByEnter,
             systemReduceMotion = settingsSystemReduceMotion,
             isEnterpriseEnrolled = isEnterpriseEnrolled,
             enterpriseHubUrl = enterpriseCreds?.hubUrl,
@@ -3505,6 +3510,7 @@ private fun FlashShell(
             onChromeGlassChanged = {
                 onSettingsChange(settings.copy(chromeGlass = it))
             },
+            onSendByEnterChanged = { onSettingsChange(settings.copy(sendByEnter = it)) },
             onMotionPreferenceSelected = {
                 onSettingsChange(settings.copy(motionPreference = it))
             },
@@ -4688,6 +4694,9 @@ private suspend fun persistSettingsChange(
     if (updated.swarmEnabled != previous.swarmEnabled) store.setGroupSwarmEnabled(updated.swarmEnabled)
     if (updated.launchAnimation != previous.launchAnimation) store.setLaunchAnimation(updated.launchAnimation)
     if (updated.chromeGlass != previous.chromeGlass) store.setChromeGlass(updated.chromeGlass)
+    if (updated.sendByEnter != previous.sendByEnter) {
+        store.setSendByEnter(updated.sendByEnter.token)
+    }
     // C2: the same token the desktop stores (FlashMotionPreference.token == MOTION_OVERRIDE_*).
     if (updated.motionPreference != previous.motionPreference) {
         store.setReduceMotionOverride(updated.motionPreference.token)

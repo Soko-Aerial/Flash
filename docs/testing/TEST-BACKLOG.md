@@ -10590,3 +10590,10 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | CFACC-07..08 | C2 | Warning at a low threshold; master restart keeps accounts, assignments and usage | As in the Cloudflare plan §5 table; run on the test server (D-16) |
 | CFTURN-09 | C4 | — | OBSOLETE before written: push is on hold (D-15) |
 | CFSFU-01..10 | C3 | Written when C3 starts (blocked on OD-2) | — |
+
+### CUST-03 — Enter key (CHAT-CUSTOMIZATION-PORT §4 C3, §10)
+
+- Setup: Android with hardware and soft keyboards (CJK and predictive IMEs), desktop. Include RTL, dark theme, keyboard-only and TalkBack, 320 dp, 200% text and LOW/ULTRA_LOW.
+- Steps: search Chats for Enter key. Select each mode and relaunch after a process kill. Try Enter and numpad Enter with Shift and Ctrl, hold while composing, quickly type then delete, paste multiline text, open emoji picker and press Enter. Try spaces, one staged file without text and an already sending file. Reset.
+- Pass: shortcuts match chosen mode and reset to platform. Shift adds a line. A composition commits once without sending. Rapid edits persist. Paste and picker selection never submit. Blank text sends only a ready file, once. Android requests Send only for Enter sends. Record actual key displayed by each multiline IME. Labels and selected state remain readable and announced.
+- Status: TODO

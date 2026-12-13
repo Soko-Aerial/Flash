@@ -338,4 +338,15 @@ class FlashSettingsDataStoreTest {
         settings.setDisplayName("after-corruption")
         assertEquals("after-corruption", settings.displayName.first())
     }
+
+    @Test
+    fun sendByEnterRoundTrip() = runTest {
+        val store = newSettings()
+        assertEquals("send_by_enter", FlashSettingsDataStore.Keys.sendByEnter.name)
+        assertEquals("platform", store.sendByEnter.first())
+        for (token in listOf("enter", "ctrl_enter", "platform")) {
+            store.setSendByEnter(token)
+            assertEquals(token, store.sendByEnter.first())
+        }
+    }
 }
