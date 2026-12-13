@@ -1,5 +1,34 @@
 # Experiments Log
 
+## EXP-151 — H3 desktop H.264 and Cloudflare TURN trust (2026-12-13)
+
+Fedora 45 x86_64, base `28b0c129`, pinned 0.19.0 API and Linux native jar. Two native peer connections on one
+host, dummy audio, no camera or external ICE service. One send-only synthetic 320 × 240 I420 track with a
+50 ms push interval. Each test limits the sender to one packetization-mode=1 profile. The receiver samples
+quarter-width and three-quarter-width luma on the centre row. It must see three frames within ±12 of (48,208)
+and then three within ±12 of (208,48). Inbound RTP codecId must resolve to H.264 with the requested profile.
+
+| Profile | Decoder reported by inbound RTP | framesDecoded, first / forced rerun | Picture |
+|---|---|---|---|
+| 42001f | FFmpeg | 8 / 8 | Both patterns passed |
+| 42e01f | FFmpeg | 8 / 8 | Both patterns passed |
+
+Observed 1.0.2 artifacts from [Maven Central](https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/1.0.2/)
+(inspected outside Gradle, no dependency change). SHA-256 values identify the inputs.
+
+| File | SHA-256 |
+|---|---|
+| webrtc-java-1.0.2.jar | `a4e2ef7b86baa8903b701ddbc889fbab246d48d6a3a7164c1c96db32787a6468` |
+| webrtc-java-1.0.2-sources.jar | `fe53d5a1e5cfe7bcc0d416615a9a9352abf9e4936655e0bedb8bfdae84925d8d` |
+| webrtc-java-1.0.2-linux-x86_64.jar | `1042b42ae204c7dac838ee3eb4824bdea0df9e52be353a25d335486fc6aefef3` |
+| webrtc-java-1.0.2-windows-x86_64.jar | `8a8107f184e5ef6ca39e523b6207fbef99a32d5fc296e8befc1a72e8204ad25d` |
+
+OpenSSL 4.0.4 validated turn.cloudflare.com:443 with each extracted R4 alone on TLS 1.2 and 1.3.
+An exploratory TLS 1.2 probe restricted to ECDHE-RSA-AES128-GCM-SHA256 returned alert 40 before a certificate.
+The normal TLS 1.2 negotiation chose ECDHE-ECDSA-AES128-GCM-SHA256. No alternate RSA chain was observed.
+See `docs/plans/CALL-HARDWARE-VIDEO.md` §4 for the served chain, fingerprints and procedure.
+No phone, Windows execution, GPU measurement or authenticated TURN allocation in this run. CALLHW-07..09 remain open.
+
 ## EXP-150 — 50 organisations on one master, PC run, 2026-12-10
 
 (EXP-148 and EXP-149 are reserved by `docs/plans/ENCODE-ONCE-PLAN.md` for `SHENC-01`/`SHENC-06`.)

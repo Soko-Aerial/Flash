@@ -9963,6 +9963,36 @@ Host tests only; none of this is device-verified. Record numbers in `logs/experi
   1920 × 1080; the picture is not stretched.
 - **Status:** TODO.
 
+## 2026-12-13 — Desktop video H3 follow-up (CALLHW-07..09)
+
+Source for all three checks is `docs/plans/CALL-HARDWARE-VIDEO.md` §4, EXP-151 and ADR-390.
+
+### CALLHW-07 — Windows native decode
+
+- **Setup** Windows x86_64, Flash H3 worktree with the pinned 0.19.0 native classifier, no camera needed.
+- **Steps** Run `:core:calling:jvmTest --tests "*DesktopH264LoopbackTest"` via the Windows build lock. Save the two H3 stats lines.
+- **Pass** Both mode 1 profiles report video/H264, at least six decoded frames each, both luma patterns match and teardown exits cleanly.
+- **Status:** TODO.
+
+### CALLHW-08 — Phone encoder to desktop decoder
+
+- **Setup** Owner-authorized physical Android sender and 0.19.0 Linux and Windows x86_64 receivers. Use an isolated
+  receive-only diagnostic peer for H.264. Production Flash still forces VP8 on desktop.
+- **Steps** Send a moving target over LAN for 60 s in mode 1. Record sender model, OS, actual encoder, negotiated
+  profile, receiver codec and decoder, framesDecoded at 10 and 60 s, and visible picture on each OS. Repeat with VP8 as control.
+- **Pass** Both desktops receive H.264, frame counts increase and motion stays visible without black frames or NullVideoDecoder.
+  The VP8 control also passes.
+- **Status:** TODO.
+
+### CALLHW-09 — Cloudflare TLS-only WebRTC relay after H4 approval
+
+- **Setup** H4-approved 1.0.2 test clients on Linux and Windows with short-lived Cloudflare TURN credentials and a remote peer.
+- **Steps** Recheck §4 against the current chain. Use only `turns:turn.cloudflare.com:443?transport=tcp`, relay-only ICE,
+  normal certificate checks. Establish a media call for 60 s on each OS. Retain sanitized candidate types and byte counters only.
+- **Pass** A relay candidate is selected via TLS on both hosts and media bytes increase both ways without certificate failures.
+  Direct ICE, a different TURN URL or only an OpenSSL handshake does not qualify.
+- **Status:** TODO.
+
 ## 2026-12-05 — Hub v3 "Front Page" redesign mock, owner review (`HUBV3-01..08`)
 
 Source: `docs/ui/hub-v3-redesign.md` (Status DESIGNED — awaiting owner review), mock `design/hub-v3/index.html`. A standalone

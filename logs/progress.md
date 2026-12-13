@@ -1,5 +1,33 @@
 # Progress Log
 
+## 2026-12-13 — Desktop H3 codec and TURN diagnostics (EXP-151)
+
+On `feature/call-hw-video-desktop`, owner-selected dev base `28b0c129` includes C3. Added a JVM H.264
+loopback and corrected the historical decoder explanation in `CallSdp` and ERROR-065. No changes to
+runtime logic, vendored fork, dependency verification or desktop signalling.
+
+- Linux 0.19.0 decoded both changing test pictures in Baseline and Constrained Baseline via FFmpeg.
+  Focused calling JVM run and forced repeat each passed 52/52 (4 suites, no skips). Used dummy audio
+  and synthetic video. The four known V4L2 failures were outside the selection.
+- `:core:calling:testAndroidHostTest` passed 466/466 across 40 suites with no skips. Tested code commit `61b0836a`.
+- Inspected the 1.0.2 API, sources and Linux/Windows x86_64 classifiers. The observed Cloudflare chain
+  verifies with the retained GTS Root R4 alone, including live TLS 1.2 and 1.3 checks with each extracted
+  anchor. See `docs/plans/CALL-HARDWARE-VIDEO.md` §4 for chain, method, factory fallback and version pins.
+- Every build used the machine lock after checking available RAM (14 GiB), one worker and in-process
+  Kotlin. The logs include Kotlin expect/actual beta, JVM native access and Gradle deprecation warnings.
+
+To repeat the host diagnostic from this worktree, confirm at least 4 GiB available in `free -h` first.
+
+```sh
+./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process \
+  -Pkotlin.compiler.execution.strategy=in-process :core:calling:jvmTest --rerun \
+  --tests '*DesktopH264LoopbackTest' --tests '*CallSdpTest' \
+  --tests '*FrameCryptorWireCodecTest' --tests '*CallLoadGovernorTest'
+```
+
+Next agent should obtain both §3 owner decisions before H4/H5. Keep desktop VP8 until permitted.
+CALLHW-07..09 cover Windows, Android sender interoperability and authenticated TURN over TLS.
+
 ## 2026-12-13 (latest) — Phase C3-E2EE and Phase C3 (Cloudflare SFU with mandatory E2EE) on `feature/internet-calls`
 
 ### Worked on

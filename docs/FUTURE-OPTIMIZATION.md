@@ -638,6 +638,10 @@ one, not the set.
 
 ## FO-36 — Desktop hardware video encoding and H.264 (H3–H5 of the call hardware plan)
 
+**2026-12-13 update.** Owner reopened H3 diagnostics. Linux synthetic H.264 decode passed and the observed
+Cloudflare TURN chain verified against both new native jars (EXP-151, plan §4). CALLHW-07..09 remain.
+H4/H5 are still on hold pending both §3 answers. The original scope follows.
+
 **Status:** ON HOLD 2026-12-05 by owner decision. Plan: `docs/plans/CALL-HARDWARE-VIDEO.md` (H3, H4, H5 and its §3
 questions). ADR-390 (phones prefer hardware H.264 between themselves; desktop legs stay VP8, 540p24, with the load governor) is
 built and stays as it is.

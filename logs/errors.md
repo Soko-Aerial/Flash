@@ -10723,6 +10723,11 @@ RESOLVED (pending live user re-test)
 ### Date
 2026-09-16
 
+### H3 evidence update (2026-12-13, EXP-151)
+The missing-DLL explanation in item 3 below is historical. It cannot be applied to 0.19.0 in general.
+The Linux x86_64 0.19.0 receiver reported FFmpeg and reproduced changing H.264 pictures in both tested
+profiles. The old Windows failure and phone interoperability still need CALLHW-07/08. Keep the VP8 workaround.
+
 ### Area
 Desktop calling (:ui:callui, :core:calling, Compose Desktop)
 

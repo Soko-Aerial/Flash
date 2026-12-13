@@ -1,5 +1,11 @@
 # Current Handoff
 
+> **2026-12-13 — Desktop H3 host investigation, local branch `feature/call-hw-video-desktop` from `28b0c129`.**
+> - Verified code `61b0836a`. Calling JVM 52/52 focused tests twice and Android host 466/466. Desktop production stays on 0.19.0 and VP8.
+> - Linux synthetic H.264 decode passed both mode 1 profiles. The observed Cloudflare TURN TLS chain validates to GTS Root R4 from both 1.0.2 x86_64 jars. See EXP-151 and `docs/plans/CALL-HARDWARE-VIDEO.md` §4.
+> - **Stop before H4/H5** until the owner answers both §3 questions. A hardware codec list cannot prevent silent software H.264 fallback. Keep VP8 if GPU-only is required until that fallback can be prevented.
+> - Owed checks are CALLHW-07..09 (Windows, Android sender and authenticated TURN). No dependency change, push or deployment.
+
 > **2026-12-13 (latest) — Phase C3-E2EE + Phase C3 (Cloudflare SFU with mandatory E2EE) implemented & host-verified locally on `feature/internet-calls` (commits `676c5ad3`, `58b68b92`, `e8b78781` + docs). Merged into `dev` along with Chat Customization C3–C5.**
 > - **OD-2 satisfied:** mandatory end-to-end frame encryption (`GROUP_SEALED_V1` epochs -> Android `org.webrtc.FrameCryptor` + Desktop `RTCEncodedFrameTransformer` byte-for-byte parity verified by cross-platform VP8/H.264+RBSP/Opus golden vectors); online group cap kept at **8** video / **12** voice (`FlashGroupCallLimits`).
 > - **Built across 3 code commits + 1 docs commit:**

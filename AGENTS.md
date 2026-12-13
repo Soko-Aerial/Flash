@@ -927,6 +927,10 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-13 — Desktop H3 host diagnostics (EXP-151).** Linux 0.19.0 decoded both synthetic H.264 profiles.
+The observed Cloudflare TURN certificate validates to GTS Root R4 in both 1.0.2 x86_64 binaries. Desktop stays VP8.
+H4/H5 await both owner answers in `docs/plans/CALL-HARDWARE-VIDEO.md` §3. Checks owed are CALLHW-07..09.
+
 **2026-12-13 — Customization C5 visual follow-up (ERROR-1146).** Text bubbles can use up to 32 dp of the gutter for the time. The clock opens message options. See logs/handoff.md for verification. Hold C6 for CUST-05-SIGNOFF.
 
 **2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending).** Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×. Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review.
