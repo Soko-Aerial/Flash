@@ -1,6 +1,7 @@
 package com.transfer.flash.ui.adaptive
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BasicTooltipBox
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
@@ -64,6 +66,7 @@ import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.navigation.FlashDestination
 import com.transfer.flash.ui.theme.FlashDimensions
+import com.transfer.flash.ui.theme.FlashMotion
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
@@ -121,6 +124,8 @@ fun FlashNavigationRail(
     footer: (@Composable () -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
+    val motion = FlashTheme.motion
+    val animateSelection = !motion.reduceMotion && !FlashTheme.minimalChrome && !FlashTheme.ultraLowUi
 
     Row(
         modifier = modifier
@@ -219,19 +224,31 @@ fun FlashNavigationRail(
                         val isSelected = tab.destination == selectedTab
                         val iconTint by animateColorAsState(
                             targetValue = if (isSelected) colors.textLink else colors.textSecondary,
+                            animationSpec = motion.tweenFastSpec(),
                             label = "railIconTint",
                         )
                         val containerBg by animateColorAsState(
                             targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
+                            animationSpec = motion.tweenFastSpec(),
                             label = "railContainerBg",
                         )
                         val labelColorState = animateColorAsState(
                             targetValue = if (isSelected) colors.textLink else colors.textSecondary,
+                            animationSpec = motion.tweenFastSpec(),
                             label = "railLabelColor",
                         )
                         val labelColorProducer = remember(labelColorState) {
                             ColorProducer { labelColorState.value }
                         }
+
+                        val iconScale = if (animateSelection) {
+                            animateFloatAsState(
+                                targetValue = if (isSelected) 1.08f else 1f,
+                                animationSpec = motion.controlScaleSpec(pressed = false),
+                                visibilityThreshold = FlashMotion.ControlScaleThreshold,
+                                label = "railSelectionScale",
+                            )
+                        } else null
 
                         FlashRailTooltip(label = tab.label) {
                             Box(
@@ -285,7 +302,12 @@ fun FlashNavigationRail(
                                                 contentDescription = null,
                                                 tint = iconTint,
                                                 size = 20.dp,
-                                                modifier = Modifier.clearAndSetSemantics {},
+                                                modifier = Modifier.clearAndSetSemantics {}.then(
+                                                    if (iconScale == null) Modifier else Modifier.graphicsLayer {
+                                                        scaleX = iconScale.value
+                                                        scaleY = iconScale.value
+                                                    },
+                                                ),
                                             )
                                         }
 

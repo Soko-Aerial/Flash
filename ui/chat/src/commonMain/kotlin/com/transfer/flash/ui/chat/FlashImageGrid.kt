@@ -1,6 +1,5 @@
 package com.transfer.flash.ui.chat
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -68,6 +67,7 @@ import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashMotion
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.rememberFlashPressScale
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -591,11 +591,7 @@ fun FlashImageTile(
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     var isPressed by remember { mutableStateOf(false) }
     val motion = FlashTheme.motion
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.97f else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "tile_press_scale",
-    )
+    val scale by rememberFlashPressScale(isPressed, 0.97f)
 
     // Decoding lives behind FlashImageDecoder: this used to be a full-resolution BitmapFactory decode
     // wrapped in runCatching, which turned an OutOfMemoryError on a large photo into a silent

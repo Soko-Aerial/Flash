@@ -1,6 +1,5 @@
 package com.transfer.flash.ui.chat
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,27 +10,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.theme.FlashDimensions
-import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
@@ -59,7 +51,6 @@ fun FlashChatListSelectionBar(
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
-    var overflowExpanded by remember { mutableStateOf(false) }
 
     val pinLabel = if (isAllPinned) "Unpin conversations" else "Pin conversations"
     val muteLabel = if (isAllMuted) "Unmute conversations" else "Mute conversations"
@@ -146,65 +137,22 @@ fun FlashChatListSelectionBar(
                 }
                 if (compactBar) {
                     Box {
+                        val menu = remember { FlashPopupMenuState() }
                         IconButton(
-                            onClick = { overflowExpanded = true },
-                            modifier = Modifier.size(FlashDimensions.minTouchTarget),
+                            onClick = menu::open,
+                            modifier = Modifier.focusRequester(menu.anchor).size(FlashDimensions.minTouchTarget),
                         ) {
                             FlashIcon(
                                 icon = FlashIcons.More,
                                 contentDescription = "More selection actions",
                             )
                         }
-                        val menuShape = RoundedCornerShape(FlashShapes.radius16)
-                        DropdownMenu(
-                            expanded = overflowExpanded,
-                            onDismissRequest = { overflowExpanded = false },
-                            offset = DpOffset(x = 0.dp, y = FlashSpacing.space4),
-                            shape = menuShape,
-                            containerColor = colors.backgroundSurface,
-                            border = BorderStroke(FlashDimensions.borderHairline, colors.borderSubtle),
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    FlashText(
-                                        text = "Mark as read",
-                                        style = typography.bodyDefault,
-                                        color = colors.textPrimary,
-                                    )
-                                },
-                                leadingIcon = {
-                                    FlashIcon(
-                                        icon = FlashIcons.Read,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary,
-                                        size = FlashDimensions.iconSm,
-                                    )
-                                },
-                                onClick = {
-                                    overflowExpanded = false
-                                    onMarkRead()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    FlashText(
-                                        text = if (isArchivedView) "Unarchive" else "Archive",
-                                        style = typography.bodyDefault,
-                                        color = colors.textPrimary,
-                                    )
-                                },
-                                leadingIcon = {
-                                    FlashIcon(
-                                        icon = FlashIcons.Archive,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary,
-                                        size = FlashDimensions.iconSm,
-                                    )
-                                },
-                                onClick = {
-                                    overflowExpanded = false
-                                    if (isArchivedView) onUnarchive() else onArchive()
-                                },
+                        FlashPopupMenu(menu, "More selection actions") {
+                            action("Mark as read", FlashIcons.Read, onClick = onMarkRead)
+                            action(
+                                if (isArchivedView) "Unarchive" else "Archive",
+                                FlashIcons.Archive,
+                                onClick = if (isArchivedView) onUnarchive else onArchive,
                             )
                         }
                     }

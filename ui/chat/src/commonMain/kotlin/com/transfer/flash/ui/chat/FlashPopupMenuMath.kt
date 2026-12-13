@@ -93,6 +93,7 @@ public object FlashPopupMenuMath {
     /**
      * Places a measured [popupSize] relative to [anchorBounds] within [windowSize], flipping above
      * the anchor when space below is insufficient and clamping within safe [edgeMarginPx].
+     * A [rowStartInsetPx] anchors a context menu at the row start with no button gap.
      */
     public fun place(
         anchorBounds: IntRect,
@@ -101,16 +102,17 @@ public object FlashPopupMenuMath {
         edgeMarginPx: Int,
         anchorGapPx: Int,
         layoutDirection: LayoutDirection,
+        rowStartInsetPx: Int? = null,
     ): Placement {
         val safeWindowW = windowSize.width.coerceAtLeast(1)
         val safeWindowH = windowSize.height.coerceAtLeast(1)
         val safeMargin = edgeMarginPx.coerceAtLeast(0)
-        val safeGap = anchorGapPx.coerceAtLeast(0)
-
-        val desiredX = if (layoutDirection == LayoutDirection.Rtl) {
-            anchorBounds.left
-        } else {
-            anchorBounds.right - popupSize.width
+        val safeGap = if (rowStartInsetPx == null) anchorGapPx.coerceAtLeast(0) else 0
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val desiredX = when {
+            rowStartInsetPx == null -> if (rtl) anchorBounds.left else anchorBounds.right - popupSize.width
+            rtl -> anchorBounds.right - rowStartInsetPx - popupSize.width
+            else -> anchorBounds.left + rowStartInsetPx
         }
         val maxX = safeWindowW - safeMargin - popupSize.width
         val clampedX = if (maxX >= safeMargin) {
@@ -224,7 +226,11 @@ public object FlashPopupMenuMath {
         val signedOffset = if (shownAbove) -enterOffsetYPx else enterOffsetYPx
 
         out.alpha = itemProgress * baseAlpha
-        out.translationYPx = (1f - itemProgress) * signedOffset
+        // The label crosses its resting position once, then settles. Keep opacity and clipping
+        // monotonic and reuse the cascade clock so interruption simply retraces the same curve.
+        val squared = itemProgress * itemProgress
+        val rebound = 1f - FlashPopupMenuTokens.itemReboundStrength * squared * squared
+        out.translationYPx = (1f - itemProgress) * signedOffset * rebound
     }
 
     private fun lerp(start: Float, stop: Float, fraction: Float): Float =

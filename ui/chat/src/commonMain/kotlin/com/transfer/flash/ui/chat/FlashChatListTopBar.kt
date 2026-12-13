@@ -1,6 +1,5 @@
 package com.transfer.flash.ui.chat
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -12,28 +11,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.theme.FlashDimensions
-import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
@@ -69,7 +61,6 @@ fun FlashChatListTopBar(
         onNewGroupClick != null ||
         onJoinWithLinkClick != null ||
         onBrowseOrgGroupsClick != null
-    var newMenuExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -127,9 +118,10 @@ fun FlashChatListTopBar(
             }
             if (hasNewMenuActions) {
                 Box {
+                    val menu = remember { FlashPopupMenuState() }
                     IconButton(
-                        onClick = { newMenuExpanded = true },
-                        modifier = Modifier
+                        onClick = menu::open,
+                        modifier = Modifier.focusRequester(menu.anchor)
                             .size(FlashDimensions.minTouchTarget)
                             .semantics { contentDescription = "New chat or group" },
                     ) {
@@ -155,107 +147,11 @@ fun FlashChatListTopBar(
                             )
                         }
                     }
-                    val menuShape = RoundedCornerShape(FlashShapes.radius16)
-                    DropdownMenu(
-                        expanded = newMenuExpanded,
-                        onDismissRequest = { newMenuExpanded = false },
-                        offset = DpOffset(x = 0.dp, y = FlashSpacing.space4),
-                        shape = menuShape,
-                        containerColor = colors.backgroundSurface,
-                        border = BorderStroke(FlashDimensions.borderHairline, colors.borderSubtle),
-                    ) {
-                        if (effectiveNewChatClick != null) {
-                            DropdownMenuItem(
-                                text = {
-                                    FlashText(
-                                        text = "New chat",
-                                        style = typography.bodyDefault,
-                                        color = colors.textPrimary,
-                                    )
-                                },
-                                leadingIcon = {
-                                    FlashIcon(
-                                        icon = FlashIcons.Chat,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary,
-                                        size = FlashDimensions.iconSm,
-                                    )
-                                },
-                                onClick = {
-                                    newMenuExpanded = false
-                                    effectiveNewChatClick()
-                                },
-                            )
-                        }
-                        if (onNewGroupClick != null) {
-                            DropdownMenuItem(
-                                text = {
-                                    FlashText(
-                                        text = "New group",
-                                        style = typography.bodyDefault,
-                                        color = colors.textPrimary,
-                                    )
-                                },
-                                leadingIcon = {
-                                    FlashIcon(
-                                        icon = FlashIcons.Group,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary,
-                                        size = FlashDimensions.iconSm,
-                                    )
-                                },
-                                onClick = {
-                                    newMenuExpanded = false
-                                    onNewGroupClick()
-                                },
-                            )
-                        }
-                        if (onJoinWithLinkClick != null) {
-                            DropdownMenuItem(
-                                text = {
-                                    FlashText(
-                                        text = "Join with link",
-                                        style = typography.bodyDefault,
-                                        color = colors.textPrimary,
-                                    )
-                                },
-                                leadingIcon = {
-                                    FlashIcon(
-                                        icon = FlashIcons.Connection,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary,
-                                        size = FlashDimensions.iconSm,
-                                    )
-                                },
-                                onClick = {
-                                    newMenuExpanded = false
-                                    onJoinWithLinkClick()
-                                },
-                            )
-                        }
-                        if (onBrowseOrgGroupsClick != null) {
-                            DropdownMenuItem(
-                                text = {
-                                    FlashText(
-                                        text = "Department groups",
-                                        style = typography.bodyDefault,
-                                        color = colors.textPrimary,
-                                    )
-                                },
-                                leadingIcon = {
-                                    FlashIcon(
-                                        icon = FlashIcons.Relay,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary,
-                                        size = FlashDimensions.iconSm,
-                                    )
-                                },
-                                onClick = {
-                                    newMenuExpanded = false
-                                    onBrowseOrgGroupsClick()
-                                },
-                            )
-                        }
+                    FlashPopupMenu(menu, "New chat or group") {
+                        action("New chat", FlashIcons.Chat, onClick = effectiveNewChatClick)
+                        action("New group", FlashIcons.Group, onClick = onNewGroupClick)
+                        action("Join with link", FlashIcons.Connection, onClick = onJoinWithLinkClick)
+                        action("Department groups", FlashIcons.Relay, onClick = onBrowseOrgGroupsClick)
                     }
                 }
             }

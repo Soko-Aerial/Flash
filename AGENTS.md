@@ -927,6 +927,12 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-13 — UI-079 Phase 10 (M2) implemented on `feature/overflow-menu-m2` (merged into `dev`).**
+The owner waived both sequencing gates for implementation. The five remaining menus use FlashPopupMenu.
+The shared spring response and popup rebound follow Settings → Appearance → Animations (UI-037/UI-041).
+Parity is unproven. See ADR-389, `docs/ui/conversation-overflow-menu.md`, `PARITY-OVF-*`,
+`OVF-M2-*` and `OVF-MOTION-01`. The older M2 hold below is historical.
+
 **2026-12-13 — Desktop H4/H5 host-verified on `feature/call-hw-video-desktop` (`352b4269`, ADR-404).**
 The owner approved webrtc-java 1.0.2 with GPU-only H.264 encoding. Stock native encoders can silently fall
 back to software H.264, so the desktop keeps VP8 and omits `hwv1`. See `docs/plans/CALL-HARDWARE-VIDEO.md`

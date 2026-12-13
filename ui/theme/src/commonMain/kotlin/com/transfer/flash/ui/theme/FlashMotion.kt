@@ -390,6 +390,13 @@ class FlashMotion internal constructor(
     fun <T> tweenNormalSpec(): androidx.compose.animation.core.TweenSpec<T> =
         tween(normalMillis, easing = Standard)
 
+    /** Short compression followed by a small elastic return. Only for control scales. */
+    fun controlScaleSpec(pressed: Boolean): FiniteAnimationSpec<Float> = when {
+        reduceMotion -> snap()
+        pressed -> pressSpec()
+        else -> spring(dampingRatio = 0.50f, stiffness = 800f, visibilityThreshold = ControlScaleThreshold)
+    }
+
     /** Fast press onset (BT-02: goes down faster than it comes back). */
     fun <T> pressSpec(): FiniteAnimationSpec<T> =
         if (reduceMotion) snap() else tween(pressMillis, easing = Decelerate)
@@ -451,6 +458,9 @@ class FlashMotion internal constructor(
 
         /** Scale a nav badge pops out of (and collapses back into). */
         const val BadgePopStartScale = 0.5f
+
+        /** animateFloatAsState otherwise replaces the spring threshold with 0.01, hiding small rebounds. */
+        const val ControlScaleThreshold = 0.0005f
 
         const val SpringSnappyDamping = 0.85f
         const val SpringSnappyStiffness = 600f

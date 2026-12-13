@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -75,9 +76,11 @@ import androidx.compose.ui.window.PopupProperties
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
 import com.transfer.flash.ui.theme.FlashDimensions
+import com.transfer.flash.ui.theme.FlashHaptic
 import com.transfer.flash.ui.theme.FlashPopupMenuTokens
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.rememberFlashHaptics
 import kotlin.math.roundToInt
 
 /**
@@ -108,6 +111,7 @@ internal class MenuSlotEntry(
 private class FlashPopupPositionProvider(
     private val edgeMarginPx: Int,
     private val anchorGapPx: Int,
+    private val rowStartInsetPx: Int?,
     private val shownAboveState: MutableState<Boolean>,
 ) : PopupPositionProvider {
     override fun calculatePosition(
@@ -122,6 +126,7 @@ private class FlashPopupPositionProvider(
             windowSize = windowSize,
             edgeMarginPx = edgeMarginPx,
             anchorGapPx = anchorGapPx,
+            rowStartInsetPx = rowStartInsetPx,
             layoutDirection = layoutDirection,
         )
         if (shownAboveState.value != placement.shownAbove) {
@@ -164,6 +169,7 @@ public class FlashPopupMenuScope internal constructor(
         enabled: Boolean = true,
         index: Int = 0,
         itemCount: Int = 1,
+        supportingText: String? = null,
     ) {
         val colors = FlashTheme.colors
         val itemState = remember { FlashPopupMenuMath.ItemState() }
@@ -222,7 +228,7 @@ public class FlashPopupMenuScope internal constructor(
                     )
                     alpha = itemState.alpha
                     translationY = itemState.translationYPx
-                    val pressScale = if (isPressed && enabled) FlashPopupMenuTokens.itemPressedScale else 1f
+                    val pressScale = if (isPressed && enabled && !fadeOnlyProvider()) FlashPopupMenuTokens.itemPressedScale else 1f
                     scaleX = pressScale
                     scaleY = pressScale
                 }
@@ -273,14 +279,22 @@ public class FlashPopupMenuScope internal constructor(
                 }
                 Spacer(modifier = Modifier.width(FlashPopupMenuTokens.iconTextGap))
             }
-            FlashText(
-                text = label,
-                style = FlashTheme.typography.bodyDefault,
-                color = textColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                FlashText(
+                    text = label,
+                    style = FlashTheme.typography.bodyDefault,
+                    color = textColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (supportingText != null) {
+                    FlashText(
+                        text = supportingText,
+                        style = FlashTheme.typography.metadataDefault,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
         }
     }
 
@@ -324,6 +338,101 @@ public fun FlashPopupMenu(
     anchorFocusRequester: FocusRequester? = null,
     content: @Composable FlashPopupMenuScope.() -> Unit,
 ) {
+    FlashPopupMenuImpl(
+        expanded, onDismiss, modifier, itemCount, paneTitle, anchorFocusRequester,
+        keep = remember { mutableStateOf(expanded) }, rowStartInset = null, content = content,
+    )
+}
+
+/** One trigger per menu. Offscreen and unopened rows need no animation or item state. */
+@Stable
+internal class FlashPopupMenuState {
+    val anchor = FocusRequester()
+    val keep = mutableStateOf(false)
+    var expanded by mutableStateOf(false)
+        private set
+
+    fun open() { expanded = true }
+    fun dismiss() { expanded = false }
+}
+
+/** Omit unavailable callbacks before assigning keyboard indices and stagger positions. */
+internal class FlashPopupActions {
+    class Entry(
+        val label: String,
+        val icon: FlashIconSpec?,
+        val destructive: Boolean,
+        val supportingText: String?,
+        val onClick: () -> Unit,
+    )
+
+    val entries = mutableListOf<Entry>()
+
+    fun action(
+        label: String,
+        icon: FlashIconSpec? = null,
+        destructive: Boolean = false,
+        supportingText: String? = null,
+        onClick: (() -> Unit)?,
+    ) {
+        if (onClick != null) entries += Entry(label, icon, destructive, supportingText, onClick)
+    }
+}
+
+@Composable
+internal fun FlashPopupMenu(
+    state: FlashPopupMenuState,
+    paneTitle: String,
+    rowStartInset: Dp? = null,
+    actions: FlashPopupActions.() -> Unit,
+) {
+    if (!state.expanded && !state.keep.value) return
+    val items = FlashPopupActions().apply(actions).entries
+    val haptics = rememberFlashHaptics()
+    FlashPopupMenuImpl(
+        expanded = state.expanded,
+        onDismiss = state::dismiss,
+        modifier = Modifier,
+        itemCount = items.size,
+        paneTitle = paneTitle,
+        anchorFocusRequester = state.anchor,
+        keep = state.keep,
+        rowStartInset = rowStartInset,
+    ) {
+        items.forEachIndexed { index, item ->
+            if (item.destructive && index > 0 && !items[index - 1].destructive) Separator()
+            Item(
+                label = item.label,
+                icon = item.icon,
+                supportingText = item.supportingText,
+                isDestructive = item.destructive,
+                index = index,
+                itemCount = items.size,
+                onClick = {
+                    // Exit frames still have clickable rows. Dispatch only the first activation.
+                    if (state.expanded) {
+                        haptics(FlashHaptic.Tick)
+                        state.dismiss()
+                        item.onClick()
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FlashPopupMenuImpl(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier,
+    itemCount: Int,
+    paneTitle: String,
+    anchorFocusRequester: FocusRequester?,
+    keep: MutableState<Boolean>,
+    rowStartInset: Dp?,
+    content: @Composable FlashPopupMenuScope.() -> Unit,
+) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
     val reduceSnap = motion.reduceMotion
@@ -335,7 +444,7 @@ public fun FlashPopupMenu(
     val latestItemCount by rememberUpdatedState(itemCount.coerceAtLeast(1))
     val latestResolvedAnchorFocus by rememberUpdatedState(resolvedAnchorFocus)
 
-    var keepPopup by remember { mutableStateOf(expanded) }
+    var keepPopup by keep
     if (expanded && !keepPopup) {
         keepPopup = true
     }
@@ -347,6 +456,7 @@ public fun FlashPopupMenu(
 
     val density = LocalDensity.current
     val edgeMarginPx = with(density) { FlashPopupMenuTokens.windowEdgeMargin.roundToPx() }
+    val rowStartInsetPx = with(density) { rowStartInset?.roundToPx() }
     val anchorGapPx = with(density) { FlashPopupMenuTokens.anchorOffsetY.roundToPx() }
     val enterOffsetYPx = with(density) { FlashPopupMenuTokens.itemEnterOffsetY.toPx() }
     val exitOffsetYPx = with(density) { FlashPopupMenuTokens.closeExitOffsetY.toPx() }
@@ -448,10 +558,11 @@ public fun FlashPopupMenu(
 
     if (!keepPopup) return
 
-    val positionProvider = remember(edgeMarginPx, anchorGapPx) {
+    val positionProvider = remember(edgeMarginPx, anchorGapPx, rowStartInsetPx) {
         FlashPopupPositionProvider(
             edgeMarginPx = edgeMarginPx,
             anchorGapPx = anchorGapPx,
+            rowStartInsetPx = rowStartInsetPx,
             shownAboveState = shownAboveState,
         )
     }
@@ -492,7 +603,7 @@ public fun FlashPopupMenu(
         }
     }
 
-    val scope = remember(enterOffsetYPx, density) {
+    val scope = remember(enterOffsetYPx, density, fadeOnlyMode) {
         FlashPopupMenuScope(
             progressProvider = { progress.value },
             shownAboveProvider = { shownAboveState.value },

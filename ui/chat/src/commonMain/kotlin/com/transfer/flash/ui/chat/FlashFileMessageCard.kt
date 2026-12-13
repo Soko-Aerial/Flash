@@ -52,6 +52,7 @@ import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashHaptics
+import com.transfer.flash.ui.theme.rememberFlashPressScale
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
 /**
@@ -77,17 +78,12 @@ fun FlashFileMessageCard(
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
-    val motion = FlashTheme.motion
     val haptics = rememberFlashHaptics()
     val isAwaiting = attachment.transferStatus == FlashFileTransferStatus.AwaitingAcceptance
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && !motion.reduceMotion) 0.97f else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "fileCardPressScale",
-    )
+    val pressScale by rememberFlashPressScale(isPressed, 0.97f)
 
     val surfaceBg = if (isParentOutgoing) {
         colors.chatBgAttachmentOutgoing

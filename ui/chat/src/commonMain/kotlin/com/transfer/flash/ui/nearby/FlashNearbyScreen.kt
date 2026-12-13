@@ -41,23 +41,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
@@ -73,6 +71,8 @@ import com.transfer.flash.ui.chat.FlashOrgStrings
 import com.transfer.flash.ui.chat.FlashPairingDialog
 import com.transfer.flash.ui.chat.FlashPairingPhase
 import com.transfer.flash.ui.chat.FlashPairingRequestUi
+import com.transfer.flash.ui.chat.FlashPopupMenu
+import com.transfer.flash.ui.chat.FlashPopupMenuState
 import com.transfer.flash.ui.chat.FlashTransportBadge
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIcons
@@ -442,6 +442,7 @@ fun FlashNearbyScreen(
         }
 
         pendingUnpairPeer?.let { peer ->
+            val haptics = rememberFlashHaptics()
             val colors = FlashTheme.colors
             FlashConfirmHost(
                 onDismiss = { pendingUnpairPeer = null },
@@ -466,6 +467,7 @@ fun FlashNearbyScreen(
                             .heightIn(min = FlashDimensions.minTouchTarget)
                             .clip(FlashShapes.bubbleGrouped)
                             .clickable(role = Role.Button) {
+                                haptics(FlashHaptic.Confirm)
                                 pendingUnpairPeer = null
                                 onRevokeClick(peer)
                             }
@@ -638,15 +640,9 @@ private fun PopulatedContent(
                                     haptics(FlashHaptic.Tick)
                                     onChatTrustedClick(trusted)
                                 },
-                                onRevoke = {
-                                    haptics(FlashHaptic.Confirm)
-                                    onRevokeClick(trusted)
-                                },
+                                onRevoke = { onRevokeClick(trusted) },
                                 onVerify = onVerifyTrustedClick?.takeIf { !trusted.verified }?.let { handler ->
-                                    {
-                                        haptics(FlashHaptic.Tick)
-                                        handler(trusted)
-                                    }
+                                    { handler(trusted) }
                                 },
                             )
                         }
@@ -1168,7 +1164,7 @@ private fun PairedTileActions(
 ) {
     val colors = FlashTheme.colors
     val clipboard = LocalClipboardManager.current
-    var expanded by remember(trusted.id) { mutableStateOf(false) }
+    val menu = remember(trusted.id) { FlashPopupMenuState() }
     Box(
         Modifier.heightIn(min = FlashDimensions.minTouchTarget)
             .clickable(role = Role.Button, onClickLabel = "Chat with ${trusted.name}", onClick = onChat),
@@ -1184,47 +1180,17 @@ private fun PairedTileActions(
             modifier = Modifier
                 .size(FlashDimensions.minTouchTarget)
                 .clip(CircleShape)
-                .clickable(role = Role.Button, onClickLabel = "More actions for ${trusted.name}") { expanded = true },
+                .focusRequester(menu.anchor)
+                .clickable(role = Role.Button, onClickLabel = "More actions for ${trusted.name}", onClick = menu::open),
             contentAlignment = Alignment.Center,
         ) {
             FlashIcon(FlashIcons.More, contentDescription = "More actions for ${trusted.name}", tint = colors.textSecondary)
         }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(FlashShapes.radius12),
-            containerColor = colors.backgroundSurface,
-        ) {
-            if (onInspect != null) {
-                DropdownMenuItem(
-                    text = { FlashText("Device details", style = FlashTheme.typography.bodyDefault, color = colors.textPrimary) },
-                    onClick = { expanded = false; onInspect() },
-                )
-            }
-            DropdownMenuItem(
-                text = { FlashText("Copy device ID", style = FlashTheme.typography.bodyDefault, color = colors.textPrimary) },
-                onClick = { expanded = false; clipboard.setText(AnnotatedString(trusted.id)) },
-            )
-            if (onVerify != null) {
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            FlashText("Verify pairing", style = FlashTheme.typography.bodyDefault, color = colors.textPrimary)
-                            FlashText(
-                                "Confirm 6-digit code again",
-                                style = FlashTheme.typography.metadataDefault,
-                                color = colors.textSecondary,
-                            )
-                        }
-                    },
-                    onClick = { expanded = false; onVerify() },
-                )
-            }
-            HorizontalDivider(color = colors.borderSubtle)
-            DropdownMenuItem(
-                text = { FlashText("Unpair device", style = FlashTheme.typography.bodyDefault, color = colors.textError) },
-                onClick = { expanded = false; onRevoke() },
-            )
+        FlashPopupMenu(menu, "More actions for ${trusted.name}") {
+            action("Device details", onClick = onInspect)
+            action("Copy device ID") { clipboard.setText(AnnotatedString(trusted.id)) }
+            action("Verify pairing", supportingText = "Confirm 6-digit code again", onClick = onVerify)
+            action("Unpair device", destructive = true, onClick = onRevoke)
         }
     }
 }

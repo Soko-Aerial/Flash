@@ -35,6 +35,11 @@ class FlashPopupMenuTokensTest {
     }
 
     @Test
+    fun flashItemReboundUsesTheDocumentedStrength() {
+        assertEquals(5f, FlashPopupMenuTokens.itemReboundStrength)
+    }
+
+    @Test
     fun decelerateEasingMatchesQuadraticDecelerateAndClampsBounds() {
         val easing = FlashPopupMenuTokens.decelerateEasing
         assertEquals(0f, easing.transform(-0.5f), 0.0001f)

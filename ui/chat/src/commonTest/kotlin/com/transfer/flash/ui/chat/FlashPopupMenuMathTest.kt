@@ -12,6 +12,61 @@ import kotlin.test.assertTrue
 
 class FlashPopupMenuMathTest {
     @Test
+    fun cascadeReboundsOnceWithinOneAndAHalfDpAndNeverMovesInFadeOnlyMode() {
+        val item = FlashPopupMenuMath.ItemState()
+        for (above in listOf(false, true)) {
+            var peak = 0f
+            var previousAlpha = 0f
+            for (frame in 0..100) {
+                val progress = frame / 100f
+                FlashPopupMenuMath.fillItem(progress, 0, 1, above, false, -6f, true, item)
+                assertTrue(item.alpha >= previousAlpha)
+                previousAlpha = item.alpha
+                val offset = if (above) -item.translationYPx else item.translationYPx
+                if (peak > 0f) assertTrue(offset >= 0f)
+                peak = maxOf(peak, offset)
+                if (frame == 100) assertEquals(0f, offset, 0.0001f)
+                FlashPopupMenuMath.fillItem(progress, 0, 1, above, true, -6f, true, item)
+                assertEquals(0f, item.translationYPx)
+                assertEquals(progress, item.alpha)
+            }
+            assertTrue(peak in 1f..1.5f, "rebound = $peak")
+        }
+    }
+
+    @Test
+    fun rowStartInsetMirrorsFlipsAndClampsWithoutTheButtonGap() {
+        fun place(row: IntRect, direction: LayoutDirection) = FlashPopupMenuMath.place(
+            anchorBounds = row, popupSize = IntSize(240, 150), windowSize = IntSize(640, 480),
+            edgeMarginPx = 8, anchorGapPx = 4, layoutDirection = direction, rowStartInsetPx = 16,
+        )
+
+        val top = IntRect(24, 50, 616, 122)
+        assertEquals(FlashPopupMenuMath.Placement(40, 122, false, 464), place(top, LayoutDirection.Ltr))
+        assertEquals(FlashPopupMenuMath.Placement(360, 122, false, 464), place(top, LayoutDirection.Rtl))
+        val bottom = IntRect(424, 392, 640, 464)
+        assertEquals(FlashPopupMenuMath.Placement(392, 242, true, 464), place(bottom, LayoutDirection.Ltr))
+        assertEquals(8, place(IntRect(0, 50, 180, 122), LayoutDirection.Rtl).x)
+    }
+
+    @Test
+    fun unavailableActionsDoNotReserveAKeyboardSlot() {
+        var selected = ""
+        val actions = FlashPopupActions().apply {
+            action("Absent", onClick = null)
+            action("Verify", supportingText = "Code") { selected = "verify" }
+            action("Absent too", onClick = null)
+            action("Remove", destructive = true) { selected = "remove" }
+        }.entries
+
+        assertEquals(listOf("Verify", "Remove"), actions.map { it.label })
+        assertEquals("Code", actions.first().supportingText)
+        assertTrue(actions.last().destructive)
+        actions.last().onClick()
+        assertEquals("remove", selected)
+    }
+
+    @Test
     fun openDurationFollowsBasePlusPerItemUpToCap() {
         assertEquals(150, FlashPopupMenuMath.openDurationMs(-1))
         assertEquals(150, FlashPopupMenuMath.openDurationMs(0))

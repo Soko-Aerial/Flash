@@ -28,3 +28,40 @@
 | T12 | Owner sign-off (side-by-side 1× & 0.25× videos) | Owner marks `PARITY-OVF-SIGNOFF` PASS | Awaits recordings under `E:\FlashWork\parity\overflow-menu\` | NOT MEASURED |
 
 Raw videos (not tracked in git) will be stored under `E:\FlashWork\parity\overflow-menu\` once captured.
+
+## Linux host harness (2026-12-13)
+
+The owner authorized M2 implementation and a small item rebound before capture. T1–T12 above
+still refer to physical and installed-app comparisons. Synthetic frames cannot establish those results.
+
+`DesktopConversationMenuSceneTest` drives the real More button and `FlashConversationMenu` at 640 × 480 dp
+(640 × 480 and 960 × 720 pixels). Eight direct scenes cover both directions and top/bottom anchoring.
+Four group scenes use 200% text and reduced or ultra-low motion. The checks compare window bounds,
+sample the actual hover fill, dismiss with Escape, reopen from the keyboard, traverse the list and
+assert the callback sequence before advancing the exit clock. `DesktopPopupMenuTest` also covers
+outside dismissal, mid-open interruption, row updates and recomposition counts.
+
+`DesktopOverflowActionsTest` exercises the five M2 triggers in 390 × 844 dp scenes at 1× density.
+It injects a haptic recorder, selects with the keyboard and sends a second Enter before the next frame.
+Each case must emit exactly one Tick and one expected callback. A second open is cancelled with Escape.
+Enter then opens the same chat or reopens its button menu. The saved cases are `lan` (New),
+`unarchive` (selection), `row` (secondary click), `member` (Group Info) and `verify` (Nearby).
+`DesktopControlMotionTest` samples control scale through release and a live switch to Reduced.
+
+To regenerate the optional PNG sequences, run from the isolated worktree on Linux with the configured
+JDK and the regular machine-wide lock. This example uses a fresh output directory per run.
+
+```bash
+free -h
+if awk '/^MemAvailable:/{ok = $2 >= 4194304} END {exit !ok}' /proc/meminfo; then
+    output="$PWD/build/overflow-$(date +%s)"
+    FLASH_M1_RENDER_DIR="$output/m1" FLASH_M2_RENDER_DIR="$output/m2" \
+        ./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process \
+        :desktop:jvmTest --rerun --tests '*DesktopConversationMenuSceneTest' \
+        --tests '*DesktopPopupMenuTest' --tests '*DesktopOverflowActionsTest' --tests '*DesktopControlMotionTest'
+fi
+```
+
+Each image is one synthetic 60 Hz frame, numbered from 0001. Leave these generated files under
+`build/`. Real captures, including the row reference requested in `OVF-M2-ROW`, still need the versions,
+five repetitions per gesture, raw paths, hashes and normal/quarter-speed comparisons from the standard.

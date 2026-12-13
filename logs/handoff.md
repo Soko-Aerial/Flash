@@ -1,6 +1,6 @@
 # Current Handoff
 
-> **2026-12-13 (ON HOLD by owner) — `feature/test-infrastructure` synced with `dev` (`36a748a0`: Wave A `internet-calls` + `chat-customization` C3–C5, plus Wave B `chrome-backdrop-blur` `ADR-403` + `call-hw-video-desktop` `ADR-404`) and parked on hold until remaining feature waves land.**
+> **2026-12-13 (ON HOLD by owner) — `feature/test-infrastructure` synced with `dev` (`e3950903`: Wave A `internet-calls` + `chat-customization` C3–C5, Wave B `chrome-backdrop-blur` `ADR-403` + `call-hw-video-desktop` `ADR-404` + `overflow-menu-m2` `ERROR-1148`/`1149`) and parked on hold until remaining feature waves land.**
 > - Resume Stage 2 last (after remaining feature branches merge into `dev` and owner answers `T-1` & `T-5` `A-1..A-4`).
 > - Note before resuming/merging into `dev`: both `chat-customization` and `test-infrastructure` independently used `ERROR-1144..1146` in `logs/errors.md` (both sets are preserved verbatim; disambiguate the TQ entries to free IDs when closing Stage 2).
 
@@ -20,6 +20,12 @@
 > - **Verified JUnit XML runs:** `:core:security:jvmTest` 199/0/0 (2 Win skips), `:core:security:testAndroidHostTest` 286/0/0, `:core:transfer:jvmTest` 186/0/0, `:core:transfer:testAndroidHostTest` 304/0/0 (rerun hit flake `ERROR-1145`, passed alone), `:core:engine:jvmTest` 201/0/0 (1 Win skip), `:core:engine:testAndroidHostTest` 141/0/0, `:core:messaging:jvmTest` 477/0/0, `:core:messaging:testAndroidHostTest` 766/0/0, `:server:foundation:test` 57/0/0, `:app:testDebugUnitTest` 247/0/0, `:desktop:jvmTest --tests *DesktopWholeFileIntegrityTest*` 2/0/0.
 > - **Stopped on low RAM (3.1 GiB available; external idle Java daemons hold ~4.6 GiB):** deferred `MTEN-R-014` host contract test, full `:desktop:jvmTest` + mutation check for `DesktopWholeFileIntegrityTest`, and local re-runs of `:server:{master,identity,admin}:test`, `:server:test --tests *OrgJoinRoutesTest*`, and `:core:enterprise:jvmTest --tests *OrgJoinFlowTest*`.
 > - **Owner decisions needed:** `T-1` (Stage 2 pilot deps: Kover `0.9.9`, `kotest-property`, Turbine `1.2.1`, PIT `1.19.0+` server-only) and `T-5` (`A-1..A-4` in `BUSINESS-RULES.md`).
+
+> **2026-12-13 — UI-079 M2 (5 remaining overflow menus migrated to `FlashPopupMenu`) and shared spring feedback (`feature/overflow-menu-m2` `31a73dbc`, errors renumbered to `ERROR-1148`/`1149`) merged into `dev`, NOT pushed.**
+> - The owner waived the M1 sign-off and Q4 row-capture prerequisites for implementation. The chat list top bar, selection bar, row context menu, member sheet and Nearby menu all use FlashPopupMenu. The original M2 hold below is historical. Physical and native desktop parity remain unproven.
+> - UI-037/041 shared controls and rail selections spring back, and popup items settle with a small rebound. Settings → Appearance → Animations → Reduced disables the added movement, including an active return. See ERROR-1148/1149 for the desktop sheet and scale cutoff fixes.
+> - All five requested host tasks passed sequentially. Theme JVM 119, chat JVM 1,157, chat Android host 1,071, desktop JVM 393 and app debug unit 243 passed. Zero failures, five desktop skips (two Windows-only, three optional renders). Full results in `logs/progress.md`.
+> - **Next:** Capture the native desktop comparison at 100% and 150%, including the row context menu. Follow `docs/ui/parity/overflow-menu/README.md` and UI-079. All `PARITY-OVF-*`, `OVF-M2-*` and `OVF-MOTION-01` field checks remain open in `docs/testing/TEST-BACKLOG.md`.
 
 > **2026-12-13 — Desktop H4/H5 (`ADR-404`, webrtc-java 1.0.2) and Chrome Backdrop Blur (`ADR-403`) merged into `dev`, NOT pushed, NOT device-verified.**
 > - **Desktop H4/H5 (`feature/call-hw-video-desktop` `2c86fa48`, renumbered to `ADR-404` on merge):**

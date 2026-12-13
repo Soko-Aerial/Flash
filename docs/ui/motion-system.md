@@ -803,3 +803,23 @@ Settings → Appearance → "Animations" (System / Reduced / Full) writes `reduc
 `FlashMotionPolicy.resolveReduceMotion` (tier floor → user choice → OS). "Full" overrides the OS by owner decision
 (`docs/plans/CHAT-CUSTOMIZATION-PORT.md` Q2); LOW and ULTRA_LOW still reduce. Details: that plan's §13. Device check
 `CUST-02`.
+
+## 2026-12-13 — Subtle rebound across shared controls (UI-037 / UI-041)
+
+**Implemented by owner request.** Use short, input-driven motion. Keep idle content still. The shared
+press modifier reaches Settings, Hub, Nearby, Transfers, header actions, quoted replies and reactions.
+Use the same response for chat rows, search and attachment controls. On release, let the existing
+compression recover with a small overshoot. Limit the new spring to scale so large translations,
+scrolling and layout sizes cannot overshoot. Keep the phone bar's existing icon choreography and
+give the desktop rail a small scale response on selection.
+
+- Use a 65 ms press and a scale spring with damping 0.50 and stiffness 800. A 2% press recovers
+  roughly 0.33% past rest. Give the spring and the animation host the same 0.0005 threshold
+  (ERROR-1149). Retain the previous neutral press path on minimal chrome.
+- Menu labels can travel slightly beyond their resting positions as they cascade. Use the same
+  clock as the existing reveal, with no new per-item jobs. The opaque panel stays anchored.
+- System / Reduced / Full still resolve once through the host motion policy. Reduced and ultra-low
+  disable the new movement, including while a spring is running. Haptics stay independent.
+- Compare the default paths and toggling Reduced during interaction in `OVF-MOTION-01`.
+  [Compose animation specs](https://developer.android.com/develop/ui/compose/animation/customize)
+  (verified 2026-12-13) document damping, stiffness and velocity continuity on interruption.

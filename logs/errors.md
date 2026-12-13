@@ -19782,6 +19782,54 @@ None.
 ### Status
 RESOLVED (host); device behaviour is part of OJR-09..16.
 
+
+## ERROR-1148 — Group Info drops the desktop host's feedback provider
+
+### Date and area
+2026-12-13, Linux JVM, UI-079 M2, desktop sheet overlay.
+
+### Symptoms and evidence
+`DesktopOverflowActionsTest.memberActionsOpenInsideSheetAndRemoveTheRightMember` delivered the
+correct callback but missed the Tick. The other four menus used the supplied feedback recorder.
+The first desktop run reported 397 tests, one failure and five skips.
+
+```text
+Dispatch once before any exit frame expected:<[tick, member]> but was:<[member]>
+```
+
+### Root cause and change
+The group sheet renders inside a desktop Compose Dialog with a new scene layer. The host's
+`LocalHapticFeedback` provider did not reach the sheet. Capture it before opening Dialog and
+provide it with the content color in `FlashSheetHost.jvm.kt`. Keep the common popup's single
+Tick and the test assertion. Adding another Tick inside Remove would duplicate feedback on Android.
+
+### Verification
+Status: RESOLVED on the Linux host. All five `DesktopOverflowActionsTest` cases passed after the change,
+including one Tick and one removal for two Enter presses, then Escape and focus return to the same
+member button. Native haptic perception remains in `OVF-M2-MEMBER`.
+
+## ERROR-1149 — Small control springs stopped before the requested rebound
+
+### Date and area
+2026-12-13, Compose Multiplatform desktop 1.9.3, UI-041.
+
+### Symptoms and evidence
+`DesktopControlMotionTest` compressed a row to 0.98 then sampled the next 30 frames.
+`java.lang.AssertionError: peak scale = 1.0` showed that the intended overshoot never appeared,
+even though the theme unit test confirmed the expected damping and stiffness.
+
+### Root cause and change
+Setting `SpringSpec.visibilityThreshold` alone was insufficient. In the resolved Compose
+`AnimateAsStateKt`, `animateFloatAsState` passes a default threshold of 0.01 to
+`animateValueAsState`, which replaces a spring's different threshold. The expected rebound
+of about 0.0033 was below that cutoff. Use `FlashMotion.ControlScaleThreshold` (0.0005) on both
+the spring and the shared press and rail animations. Keep the original test bounds.
+
+### Verification
+Status: RESOLVED on the Linux host. The unchanged desktop sampler reached 1.002 to 1.005,
+settled to 1.0 and stayed at 1.0 on an in-flight switch to Reduced and during an ultra-low press.
+The focused desktop run passed all 12 tests. See OVF-MOTION-01 for device checks.
+
 ## ERROR-1144 — `FlashPathSanitizer.sanitizeRelativePath` was not idempotent when leading whitespace followed `/` or `..`
 
 ### Date

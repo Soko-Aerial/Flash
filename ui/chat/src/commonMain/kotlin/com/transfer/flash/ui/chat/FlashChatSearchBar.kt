@@ -1,6 +1,5 @@
 package com.transfer.flash.ui.chat
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +55,7 @@ import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.rememberFlashPressScale
 
 /**
  * Pure matching/navigation logic for in-chat search (UI-023).
@@ -143,19 +143,13 @@ fun FlashChatSearchBar(
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
-    // UI-041: press-scale micro-interaction on search chrome, token-driven springSnappy.
-    val motion = FlashTheme.motion
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
     }
     val closeInteraction = remember { MutableInteractionSource() }
     val isClosePressed by closeInteraction.collectIsPressedAsState()
-    val closePressScale by animateFloatAsState(
-        targetValue = if (isClosePressed && !motion.reduceMotion) 0.90f else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "searchClosePressScale",
-    )
+    val closePressScale by rememberFlashPressScale(isClosePressed, 0.90f)
     val hasNonBlankQuery = FlashChatSearchMath.normalizeQuery(query).isNotEmpty()
 
     Column(
@@ -352,15 +346,9 @@ private fun SearchStepButton(
     icon: FlashIconSpec = FlashIcons.Back,
 ) {
     val colors = FlashTheme.colors
-    // UI-041: press-scale micro-interaction on search chrome, token-driven springSnappy.
-    val motion = FlashTheme.motion
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && !motion.reduceMotion) 0.90f else 1f,
-        animationSpec = motion.springSnappySpec(),
-        label = "searchStepPressScale",
-    )
+    val pressScale by rememberFlashPressScale(isPressed && enabled, 0.90f)
     Box(
         modifier = modifier
             .size(FlashDimensions.minTouchTarget)
