@@ -1145,6 +1145,7 @@ fun FlashApp(
             colors = flashColors,
             chromeGlass = chromeGlass,
             blurCapability = FlashBlurCapability.forAndroid(Build.VERSION.SDK_INT),
+            highTier = effectivePerformanceMode == FlashPerformanceMode.HIGH,
         ) {
             val splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
                 launchSplash.phase == FlashLaunchSplashGate.Phase.Finished

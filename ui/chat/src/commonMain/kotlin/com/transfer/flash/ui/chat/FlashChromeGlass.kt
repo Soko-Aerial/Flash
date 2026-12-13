@@ -45,6 +45,7 @@ internal fun Modifier.flashChromeGlass(
         userEnabled = FlashTheme.chromeGlass,
         systemTransparency = FlashTheme.systemTransparency,
         blurCapability = FlashTheme.blurCapability,
+        highTier = FlashTheme.highTier,
     )
     if (mode == FlashChromeGlassMode.None) return background(fallback)
     val surfaceModifier = if (mode == FlashChromeGlassMode.Blur && backdrop != null) {

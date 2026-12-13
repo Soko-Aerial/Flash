@@ -2,8 +2,9 @@ package com.transfer.flash.ui.chat
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
@@ -38,30 +39,44 @@ import kotlin.math.abs
 /**
  * Per-conversation backdrop capture holder (ADR-403, Approach A).
  *
- * Owns one [GraphicsLayer] recorded inside the conversation content's own draw pass
- * ([flashBackdropSource]) and coordinates at most two downsampled chrome blur slots
+ * Owns one lazily-allocated [GraphicsLayer] recorded inside the conversation content's own draw
+ * pass ([flashBackdropSource]) and coordinates at most two downsampled chrome blur slots
  * ([flashBackdropBlur] for the header and the composer).
  *
  * Security (D7 / §5.1): captured content stays in-process inside GPU/Skia layers, is never written
  * to disk, logged, or sent, and every layer is released in [release] (invoked from `onDispose`).
  *
- * Performance (D3 / EXP-148): no snapshot state is mutated during draw, and every modifier carries
- * its own `graphicsLayer { }` boundary so idle animations on sibling bars (blinking cursor,
- * presence pulse, typing indicator) add zero source records and zero blur passes.
+ * Performance (D3 / EXP-148): no snapshot state is mutated during draw, layers are allocated only
+ * when blur is enabled, and every active modifier carries its own `graphicsLayer()` boundary so
+ * idle animations on sibling bars (blinking cursor, presence pulse, typing indicator) add zero
+ * source records and zero blur passes.
  */
 public class FlashBackdrop internal constructor(
     private val graphicsContext: GraphicsContext,
+    initialEnabled: Boolean = true,
 ) {
-    internal val sourceLayer: GraphicsLayer = graphicsContext.createGraphicsLayer()
+    private var _sourceLayer: GraphicsLayer? = null
+
+    internal fun obtainSourceLayer(): GraphicsLayer? {
+        if (isDisposed) return null
+        val existing = _sourceLayer
+        if (existing != null && !existing.isReleased) return existing
+        val created = graphicsContext.createGraphicsLayer()
+        _sourceLayer = created
+        return created
+    }
+
+    internal val activeSourceLayer: GraphicsLayer?
+        get() = _sourceLayer?.takeUnless { it.isReleased }
 
     /** Window-space bounds of the recorded conversation content Box. */
     internal val contentBounds: FlashBackdropRect = FlashBackdropRect()
 
-    /** Monotonic counter incremented each time [sourceLayer] is recorded. */
+    /** Monotonic counter incremented each time the source layer is recorded. */
     internal var sourceGeneration: Long = 0L
         private set
 
-    /** Diagnostic counter: how many times [sourceLayer] was recorded (for idle-cost tests / BLUR-03). */
+    /** Diagnostic counter: how many times the source layer was recorded (idle-cost tests / BLUR-03). */
     public var recordCount: Int = 0
         private set
 
@@ -70,24 +85,34 @@ public class FlashBackdrop internal constructor(
         private set
 
     /** When false, [flashBackdropSource] skips recording and draws content directly with zero capture cost. */
-    internal var enabled: Boolean = true
-        set(value) {
-            if (field != value) {
-                field = value
-                sourceNode?.invalidateDraw()
-                for (i in slots.indices) {
-                    slots[i].invalidateDraw()
-                }
+    internal var enabled: Boolean = initialEnabled
+        private set
+
+    internal fun updateEnabled(value: Boolean) {
+        if (enabled == value) return
+        enabled = value
+        if (!value) {
+            sourceGeneration = 0L
+            for (i in slots.indices) {
+                slots[i].invalidateBlurredContent()
             }
         }
+        sourceNode?.invalidateDraw()
+        for (i in slots.indices) {
+            slots[i].invalidateDraw()
+        }
+    }
 
     /** True once [release] has disposed the layers; all draw operations become safe no-ops. */
     public var isDisposed: Boolean = false
         private set
 
-    /** True once the underlying source [GraphicsLayer] has been released back to [GraphicsContext]. */
+    /**
+     * True once the underlying source [GraphicsLayer] has been released back to [GraphicsContext]
+     * (or was never allocated because blur stayed disabled).
+     */
     public val isSourceLayerReleased: Boolean
-        get() = sourceLayer.isReleased
+        get() = _sourceLayer?.isReleased ?: true
 
     /**
      * D8: optional window-space bounds of non-capturable surfaces (e.g., `SurfaceView`) under the
@@ -157,12 +182,14 @@ public class FlashBackdrop internal constructor(
         if (isDisposed) return
         isDisposed = true
         sourceNode = null
+        sourceGeneration = 0L
         for (i in slots.indices) {
             slots[i].releaseOwnedLayer()
         }
         slots.clear()
-        if (!sourceLayer.isReleased) {
-            graphicsContext.releaseGraphicsLayer(sourceLayer)
+        val src = _sourceLayer
+        if (src != null && !src.isReleased) {
+            graphicsContext.releaseGraphicsLayer(src)
         }
     }
 }
@@ -172,7 +199,7 @@ public class FlashBackdrop internal constructor(
  * [flashChromeGlass] on the header and composer can sample the conversation content without
  * exposing captured content to sheets, dialogs, or screens outside the conversation (D2, D7).
  */
-internal val LocalFlashBackdrop = compositionLocalOf<FlashBackdrop?> { null }
+internal val LocalFlashBackdrop = staticCompositionLocalOf<FlashBackdrop?> { null }
 
 /**
  * Remembers one [FlashBackdrop] for the current conversation screen and releases all owned
@@ -181,8 +208,10 @@ internal val LocalFlashBackdrop = compositionLocalOf<FlashBackdrop?> { null }
 @Composable
 public fun rememberFlashBackdrop(enabled: Boolean = true): FlashBackdrop {
     val graphicsContext = LocalGraphicsContext.current
-    val backdrop = remember(graphicsContext) { FlashBackdrop(graphicsContext) }
-    backdrop.enabled = enabled
+    val backdrop = remember(graphicsContext) { FlashBackdrop(graphicsContext, initialEnabled = enabled) }
+    SideEffect {
+        backdrop.updateEnabled(enabled)
+    }
     DisposableEffect(backdrop) {
         onDispose { backdrop.release() }
     }
@@ -193,12 +222,12 @@ public fun rememberFlashBackdrop(enabled: Boolean = true): FlashBackdrop {
  * Captures the conversation content (wallpaper + message list) into [backdrop]'s [GraphicsLayer]
  * inside its own draw pass and draws it normally (D2, D3).
  *
- * Includes a `.graphicsLayer { }` boundary so sibling invalidations (blinking cursor, header
+ * Includes a `.graphicsLayer()` boundary so sibling invalidations (blinking cursor, header
  * animations) never cause the content layer to re-record while idle (EXP-148 finding 1).
  */
 public fun Modifier.flashBackdropSource(backdrop: FlashBackdrop): Modifier =
     this
-        .graphicsLayer { }
+        .graphicsLayer()
         .then(BackdropSourceElement(backdrop))
 
 /**
@@ -209,7 +238,7 @@ public fun Modifier.flashBackdropSource(backdrop: FlashBackdrop): Modifier =
  * [blurTint] over the blurred copy, or [fallbackTint] whenever the backdrop is not ready yet or a
  * non-capturable surface intersects the sampling area (D8).
  *
- * Includes a `.graphicsLayer { }` boundary so this chrome bar is isolated from the content layer
+ * Includes a `.graphicsLayer()` boundary so this chrome bar is isolated from the content layer
  * (EXP-148 finding 1).
  */
 public fun Modifier.flashBackdropBlur(
@@ -220,7 +249,7 @@ public fun Modifier.flashBackdropBlur(
     fallbackTint: Color = Color.Transparent,
 ): Modifier =
     this
-        .graphicsLayer { }
+        .graphicsLayer()
         .then(BackdropBlurElement(backdrop, radius, downsample, blurTint, fallbackTint))
 
 private data class BackdropSourceElement(
@@ -245,6 +274,7 @@ internal class BackdropSourceNode(
 ) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
 
     private var activeDrawScope: ContentDrawScope? = null
+    private val lastContentBounds = FlashBackdropRect()
 
     // Reusable lambda: avoids per-frame lambda allocation when calling `GraphicsLayer.record`.
     private val recordBlock: DrawScope.() -> Unit = {
@@ -253,6 +283,9 @@ internal class BackdropSourceNode(
 
     override fun onAttach() {
         backdrop.registerSource(this)
+        if (!lastContentBounds.isEmpty) {
+            backdrop.contentBounds.copyFrom(lastContentBounds)
+        }
     }
 
     override fun onDetach() {
@@ -264,6 +297,9 @@ internal class BackdropSourceNode(
         backdrop = next
         if (isAttached) {
             backdrop.registerSource(this)
+            if (!lastContentBounds.isEmpty) {
+                backdrop.contentBounds.copyFrom(lastContentBounds)
+            }
         }
     }
 
@@ -275,6 +311,7 @@ internal class BackdropSourceNode(
         val top = pos.y
         val right = left + w
         val bottom = top + h
+        lastContentBounds.set(left, top, right, bottom)
         val bounds = backdrop.contentBounds
         val moved = abs(bounds.left - left) >= 0.5f ||
             abs(bounds.top - top) >= 0.5f ||
@@ -290,18 +327,23 @@ internal class BackdropSourceNode(
 
     override fun ContentDrawScope.draw() {
         val b = backdrop
-        if (!b.enabled || b.isDisposed || b.sourceLayer.isReleased || size.width < 1f || size.height < 1f) {
+        if (!b.enabled || b.isDisposed || size.width < 1f || size.height < 1f) {
+            drawContent()
+            return
+        }
+        val src = b.obtainSourceLayer()
+        if (src == null || src.isReleased) {
             drawContent()
             return
         }
         activeDrawScope = this
         try {
-            b.sourceLayer.record(block = recordBlock)
+            src.record(block = recordBlock)
         } finally {
             activeDrawScope = null
         }
         b.onSourceRecorded(this, layoutDirection)
-        drawLayer(b.sourceLayer)
+        drawLayer(src)
     }
 }
 
@@ -355,18 +397,23 @@ internal class BackdropBlurNode(
     private var lastGen = -1L
     private var lastRadiusPx = -1f
     private var lastDownsample = -1
+    private var lastDsWidth = 0
+    private var lastDsHeight = 0
     private var lastScaledRadius = -1f
     private var cachedBlurEffect: BlurEffect? = null
 
     // Fields read by [recordBlurBlock] so re-recording allocates no closure per frame.
-    private var pendingInvScale = 1f
+    // Exact edge-to-edge scale (dsSize / sampleRect) ensures non-multiple-of-4 dimensions never
+    // leave a transparent 1..3 px fringe at the right/bottom edge for TileMode.Clamp to repeat.
+    private var pendingScaleX = 1f
+    private var pendingScaleY = 1f
     private var pendingShiftLeft = 0f
     private var pendingShiftTop = 0f
 
     private val recordBlurBlock: DrawScope.() -> Unit = {
-        val src = backdrop.sourceLayer
-        if (!src.isReleased) {
-            scale(scaleX = pendingInvScale, scaleY = pendingInvScale, pivot = Offset.Zero) {
+        val src = backdrop.activeSourceLayer
+        if (src != null) {
+            scale(scaleX = pendingScaleX, scaleY = pendingScaleY, pivot = Offset.Zero) {
                 translate(left = pendingShiftLeft, top = pendingShiftTop) {
                     drawLayer(src)
                 }
@@ -376,7 +423,7 @@ internal class BackdropBlurNode(
 
     override fun onAttach() {
         backdrop.registerSlot(this)
-        if (!backdrop.isDisposed) {
+        if (!backdrop.isDisposed && backdrop.enabled) {
             blurLayer = backdrop.createSlotLayer()
         }
     }
@@ -394,10 +441,15 @@ internal class BackdropBlurNode(
         valid = false
         if (isAttached) {
             backdrop.registerSlot(this)
-            if (!backdrop.isDisposed) {
+            if (!backdrop.isDisposed && backdrop.enabled) {
                 blurLayer = backdrop.createSlotLayer()
             }
         }
+    }
+
+    internal fun invalidateBlurredContent() {
+        valid = false
+        lastGen = -1L
     }
 
     internal fun releaseOwnedLayer() {
@@ -432,7 +484,9 @@ internal class BackdropBlurNode(
 
     internal fun onSourceUpdated(density: Density, layoutDirection: LayoutDirection) {
         if (!isAttached) return
-        if (ensureBlurred(density, layoutDirection)) {
+        val wasValid = valid
+        val reblurred = ensureBlurred(density, layoutDirection)
+        if (reblurred || wasValid != valid) {
             invalidateDraw()
         }
     }
@@ -443,10 +497,15 @@ internal class BackdropBlurNode(
      */
     private fun ensureBlurred(density: Density, layoutDirection: LayoutDirection): Boolean {
         val b = backdrop
-        val layer = blurLayer
-        if (!b.enabled || b.isDisposed || layer == null || layer.isReleased || b.sourceLayer.isReleased) {
+        val src = b.activeSourceLayer
+        if (!b.enabled || b.isDisposed || src == null) {
             valid = false
             return false
+        }
+        var layer = blurLayer
+        if (layer == null || layer.isReleased) {
+            layer = b.createSlotLayer()
+            blurLayer = layer
         }
         if (b.sourceGeneration == 0L || chromeBounds.isEmpty || b.contentBounds.isEmpty) {
             valid = false
@@ -486,7 +545,8 @@ internal class BackdropBlurNode(
         layer.renderEffect = cachedBlurEffect
         layer.compositingStrategy = CompositingStrategy.Offscreen
 
-        pendingInvScale = 1f / safeDownsample.toFloat()
+        pendingScaleX = dsSize.width.toFloat() / sampleRect.width
+        pendingScaleY = dsSize.height.toFloat() / sampleRect.height
         pendingShiftLeft = -sampleRect.left
         pendingShiftTop = -sampleRect.top
 
@@ -496,6 +556,8 @@ internal class BackdropBlurNode(
         lastGen = b.sourceGeneration
         lastRadiusPx = radiusPx
         lastDownsample = safeDownsample
+        lastDsWidth = dsSize.width
+        lastDsHeight = dsSize.height
         valid = true
         b.onBlurPassCompleted()
         return true
@@ -509,15 +571,16 @@ internal class BackdropBlurNode(
             ensureBlurred(this, layoutDirection)
         }
         val layer = blurLayer
-        if (!blockedByVideo && valid && layer != null && !layer.isReleased) {
-            val safeDownsample = lastDownsample.coerceAtLeast(1).toFloat()
+        if (!blockedByVideo && valid && layer != null && !layer.isReleased && lastDsWidth > 0 && lastDsHeight > 0) {
+            val drawScaleX = lastSampleRect.width / lastDsWidth.toFloat()
+            val drawScaleY = lastSampleRect.height / lastDsHeight.toFloat()
             val relChromeLeft = chromeBounds.left - b.contentBounds.left
             val relChromeTop = chromeBounds.top - b.contentBounds.top
             val dx = lastSampleRect.left - relChromeLeft
             val dy = lastSampleRect.top - relChromeTop
             clipRect {
                 translate(left = dx, top = dy) {
-                    scale(scaleX = safeDownsample, scaleY = safeDownsample, pivot = Offset.Zero) {
+                    scale(scaleX = drawScaleX, scaleY = drawScaleY, pivot = Offset.Zero) {
                         drawLayer(layer)
                     }
                 }

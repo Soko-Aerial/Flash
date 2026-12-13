@@ -1403,6 +1403,7 @@ fun FlashSettingsScreen(
                             userEnabled = true,
                             systemTransparency = systemTransparency,
                             blurCapability = FlashTheme.blurCapability,
+                            highTier = FlashTheme.highTier,
                         )
                         SwitchRow(
                             title = "Translucent chat bars",

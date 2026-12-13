@@ -402,4 +402,81 @@ class FlashBackdropRenderTest {
             SwingUtilities.invokeAndWait { scene.close() }
         }
     }
+
+    @Test
+    fun `non-multiple-of-4 dimensions keep bright top, bottom, and right edges with zero transparent fringe`() {
+        // 413 x 721 with 63 dp header and 67 dp composer -> none of width, header+16, or composer+16
+        // are divisible by 4. Edge-to-edge scaling in BackdropBlurNode must leave zero dark border.
+        val width = 413
+        val height = 721
+        var topLum = 0.0
+        var bottomLum = 0.0
+        var rightHeaderLum = 0.0
+        var rightComposerLum = 0.0
+        lateinit var scene: ImageComposeScene
+        SwingUtilities.invokeAndWait {
+            scene = ImageComposeScene(width = width, height = height, density = Density(1f)) {
+                val backdrop = rememberFlashBackdrop(enabled = true)
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .flashBackdropSource(backdrop)
+                            .drawBehind { drawRect(Color.White) },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(63.dp)
+                            .flashBackdropBlur(
+                                backdrop = backdrop,
+                                radius = 16.dp,
+                                downsample = 4,
+                                blurTint = Color.White.copy(alpha = 0.84f),
+                                fallbackTint = Color.White.copy(alpha = 0.88f),
+                            ),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(67.dp)
+                            .flashBackdropBlur(
+                                backdrop = backdrop,
+                                radius = 16.dp,
+                                downsample = 4,
+                                blurTint = Color.White.copy(alpha = 0.88f),
+                                fallbackTint = Color.White.copy(alpha = 0.92f),
+                            ),
+                    )
+                }
+            }
+        }
+        try {
+            SwingUtilities.invokeAndWait {
+                scene.render(16_000_000L)?.close()
+                val img = assertNotNull(scene.render(32_000_000L))
+                val bmp = Bitmap()
+                bmp.allocPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
+                img.readPixels(bmp)
+                fun lumAt(x: Int, y: Int): Double {
+                    val px = bmp.getColor(x, y)
+                    return ((px shr 16) and 0xFF) * 0.3 + ((px shr 8) and 0xFF) * 0.6 + (px and 0xFF) * 0.1
+                }
+                topLum = lumAt(width / 2, 0)
+                bottomLum = lumAt(width / 2, height - 1)
+                rightHeaderLum = lumAt(width - 1, 30)
+                rightComposerLum = lumAt(width - 1, height - 2)
+                bmp.close()
+                img.close()
+            }
+        } finally {
+            SwingUtilities.invokeAndWait { scene.close() }
+        }
+        assertTrue(topLum >= 250.0, "Top edge must stay pure white over white backdrop (got $topLum)")
+        assertTrue(bottomLum >= 250.0, "Bottom edge must not show transparent fringe (got $bottomLum)")
+        assertTrue(rightHeaderLum >= 250.0, "Right header edge must not show transparent fringe (got $rightHeaderLum)")
+        assertTrue(rightComposerLum >= 250.0, "Right composer edge must not show transparent fringe (got $rightComposerLum)")
+    }
 }

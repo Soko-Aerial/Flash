@@ -30,10 +30,14 @@ class FlashChromeGlassWiringTest {
         return candidate.readText()
     }
 
-    private fun commonMainChatFiles(): List<File> {
-        val dir = File(repoRoot(), "ui/chat/src/commonMain/kotlin")
+    private fun mainChatFiles(): List<File> {
+        val dir = File(repoRoot(), "ui/chat/src")
         check(dir.isDirectory) { "Missing ${dir.absolutePath}" }
-        return dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        return dir.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name.endsWith("Main") }
+            .flatMap { sourceSet ->
+                sourceSet.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+            }
     }
 
     @Test
@@ -51,7 +55,7 @@ class FlashChromeGlassWiringTest {
 
     @Test
     fun `flashChromeGlass is called only from FlashChatHeader and FlashComposer (D10)`() {
-        val callers = commonMainChatFiles()
+        val callers = mainChatFiles()
             .filter { it.name != "FlashChromeGlass.kt" }
             .filter { it.readText().contains(".flashChromeGlass(") }
             .map { it.name }
@@ -66,7 +70,7 @@ class FlashChromeGlassWiringTest {
 
     @Test
     fun `flashBackdropSource is applied exactly once to the conversation content Box before overlays (D2)`() {
-        val callers = commonMainChatFiles()
+        val callers = mainChatFiles()
             .filter { it.name != "FlashBackdrop.kt" }
             .filter { it.readText().contains("flashBackdropSource(") }
 
@@ -80,12 +84,14 @@ class FlashChromeGlassWiringTest {
         assertEquals(1, occurrences, "flashBackdropSource must be applied exactly once")
 
         // D2: sendMorph and FlashReactionFlightOverlay must appear AFTER the backdrop source so
-        // overlays are never captured into the chrome blur.
+        // overlays are never captured into the chrome blur, and wallpaperGround paints inside it.
         val sourceIdx = conversation.indexOf(".flashBackdropSource(")
+        val groundIdx = conversation.indexOf(".background(wallpaperGround)", startIndex = sourceIdx)
         val listIdx = conversation.indexOf("FlashMessageList(", startIndex = sourceIdx)
         val morphIdx = conversation.indexOf("sendMorph?.let", startIndex = sourceIdx)
         val flightIdx = conversation.indexOf("FlashReactionFlightOverlay(", startIndex = sourceIdx)
         assertTrue(sourceIdx in 0 until listIdx, "flashBackdropSource must wrap FlashMessageList")
+        assertTrue(groundIdx in sourceIdx until listIdx, "Opaque wallpaperGround must paint inside flashBackdropSource")
         assertTrue(listIdx < morphIdx, "sendMorph must draw after the backdrop source")
         assertTrue(morphIdx < flightIdx, "FlashReactionFlightOverlay must draw after the backdrop source")
         assertTrue(
@@ -96,7 +102,7 @@ class FlashChromeGlassWiringTest {
 
     @Test
     fun `flashBackdropBlur is reached only through FlashChromeGlass (A3_1)`() {
-        val callers = commonMainChatFiles()
+        val callers = mainChatFiles()
             .filter { it.name != "FlashBackdrop.kt" }
             .filter { it.readText().contains("flashBackdropBlur(") }
             .map { it.name }
@@ -110,7 +116,7 @@ class FlashChromeGlassWiringTest {
 
     @Test
     fun `no BlurEffect or renderEffect appears in any sheet, menu, bubble, or security file (A3_1, D7)`() {
-        val offenders = commonMainChatFiles()
+        val offenders = mainChatFiles()
             .filter { it.name != "FlashBackdrop.kt" }
             .filter { file ->
                 val text = file.readText()

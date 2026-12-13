@@ -165,6 +165,7 @@ class DesktopCustomizationTest {
         }
         val main = source("DesktopMain")
         assertTrue(main.contains("blurCapability = blurCapability,"))
+        assertTrue(main.contains("highTier = effectivePerformanceMode == FlashPerformanceMode.HIGH,"))
         assertTrue(main.contains("desktopBlurCapability(window.renderApi)"))
     }
 

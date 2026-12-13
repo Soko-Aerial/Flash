@@ -116,6 +116,8 @@ public object FlashChromeGlassPolicy {
      *   effects"). False gives [FlashChromeGlassMode.None]: the owner chose solid bars, not a
      *   tint, when the OS asks for no transparency (CHROME-BACKDROP-BLUR Q5, 2026-12-01).
      * @param blurCapability whether the host can blur cheaply; Tint when it cannot.
+     * @param highTier D5 / Q1: only the HIGH performance tier may blur; lower eligible tiers stay
+     *   on [FlashChromeGlassMode.Tint] until Phase 4 proves them within budget and the owner signs off.
      */
     public fun mode(
         minimalChrome: Boolean,
@@ -124,10 +126,11 @@ public object FlashChromeGlassPolicy {
         userEnabled: Boolean,
         systemTransparency: Boolean = true,
         blurCapability: FlashBlurCapability = FlashBlurCapability.Unsupported,
+        highTier: Boolean = !minimalChrome && !ultraLowUi,
     ): FlashChromeGlassMode = when {
         !userEnabled || !available(minimalChrome, ultraLowUi, reduceMotion, systemTransparency) ->
             FlashChromeGlassMode.None
-        BLUR_RENDERER_SHIPPED && blurCapability.canBlur -> FlashChromeGlassMode.Blur
+        BLUR_RENDERER_SHIPPED && highTier && blurCapability.canBlur -> FlashChromeGlassMode.Blur
         else -> FlashChromeGlassMode.Tint
     }
 

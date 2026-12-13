@@ -42,6 +42,7 @@ class CustomizationHostWiringTest {
     fun `the Android host tells the theme whether this API level can blur`() {
         val source = mainActivity()
         assertTrue(source.contains("blurCapability = FlashBlurCapability.forAndroid(Build.VERSION.SDK_INT),"))
+        assertTrue(source.contains("highTier = effectivePerformanceMode == FlashPerformanceMode.HIGH,"))
     }
 
     @Test

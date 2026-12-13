@@ -871,15 +871,17 @@ fun FlashConversationScreen(
         userEnabled = FlashTheme.chromeGlass,
         systemTransparency = FlashTheme.systemTransparency,
         blurCapability = FlashTheme.blurCapability,
+        highTier = FlashTheme.highTier,
     )
     val conversationBackdrop = rememberFlashBackdrop(enabled = chromeGlassMode == FlashChromeGlassMode.Blur)
+    val wallpaperGround = flashChatWallpaperGround(chatWallpaper, chatWallpaperCustom)
 
     CompositionLocalProvider(LocalFlashBackdrop provides conversationBackdrop) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         // The wallpaper is the conversation's ground; the Scaffold must not show the Material
         // scheme when the thread overscrolls or is empty.
-        containerColor = flashChatWallpaperGround(chatWallpaper, chatWallpaperCustom),
+        containerColor = wallpaperGround,
         topBar = {
             AnimatedContent(
                 targetState = inSelectionMode to isSearchActive,
@@ -1378,10 +1380,13 @@ fun FlashConversationScreen(
         ) {
             // ADR-403 D2: only the wallpaper + message list (and empty state) enter the backdrop
             // source; send morph, reaction flights, context menus, and sheets draw after it.
+            // Painting [wallpaperGround] inside the source Box guarantees 100% opaque pixels in
+            // `sourceLayer` so BlurEffect never blurs bubbles against transparent alpha=0 gaps.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .flashBackdropSource(conversationBackdrop),
+                    .flashBackdropSource(conversationBackdrop)
+                    .background(wallpaperGround),
             ) {
             FlashMessageList(
                 chatTextScale = chatTextScale,

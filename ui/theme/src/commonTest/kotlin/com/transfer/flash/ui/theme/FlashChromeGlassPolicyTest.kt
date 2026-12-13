@@ -118,7 +118,7 @@ class FlashChromeGlassPolicyTest {
     fun `the full truth table never returns Blur while the renderer is not shipped and obeys every gate once it is`() {
         val flags = listOf(false, true)
         for (minimal in flags) for (ultra in flags) for (reduce in flags) for (user in flags) {
-            for (transparency in flags) for (canBlur in flags) {
+            for (transparency in flags) for (canBlur in flags) for (highTier in flags) {
                 val mode = FlashChromeGlassPolicy.mode(
                     minimalChrome = minimal,
                     ultraLowUi = ultra,
@@ -126,14 +126,19 @@ class FlashChromeGlassPolicyTest {
                     userEnabled = user,
                     systemTransparency = transparency,
                     blurCapability = FlashBlurCapability(canBlur),
+                    highTier = highTier,
                 )
                 val gatesOpen = !minimal && !ultra && !reduce && transparency
                 val expected = when {
                     !user || !gatesOpen -> FlashChromeGlassMode.None
-                    FlashChromeGlassPolicy.BLUR_RENDERER_SHIPPED && canBlur -> FlashChromeGlassMode.Blur
+                    FlashChromeGlassPolicy.BLUR_RENDERER_SHIPPED && highTier && canBlur -> FlashChromeGlassMode.Blur
                     else -> FlashChromeGlassMode.Tint
                 }
-                assertEquals(expected, mode, "min=$minimal ultra=$ultra reduce=$reduce user=$user transp=$transparency canBlur=$canBlur")
+                assertEquals(
+                    expected,
+                    mode,
+                    "min=$minimal ultra=$ultra reduce=$reduce user=$user transp=$transparency canBlur=$canBlur highTier=$highTier",
+                )
                 if (!FlashChromeGlassPolicy.BLUR_RENDERER_SHIPPED) assertTrue(mode != FlashChromeGlassMode.Blur)
             }
         }
@@ -166,8 +171,24 @@ class FlashChromeGlassPolicyTest {
     }
 
     @Test
-    fun `blur tint keeps text at 4_5 and icons at 3 over pure black and white and the theme grounds`() {
-        val grounds = listOf(Color.Black, Color.White, Color(0xFFFF0000), Color(0xFF0D9488))
+    fun `blur tint keeps text at 4_5 and icons at 3 over pure black and white and every wallpaper preset stop`() {
+        // D6 / A1.2: worst-case grounds include black, white, saturated hues, every wallpaper
+        // preset's lightest & darkest stop (light + dark: Graphite, Signal, Blueprint, Draft,
+        // Pulse, Aurora, Ember), and all six Custom colours.
+        val wallpaperGrounds = listOf(
+            Color(0xFFEBEDF2), Color(0xFF101218), // Graphite
+            Color(0xFFEDF0F4), Color(0xFF0D1014), // Signal
+            Color(0xFFE6EEEF), Color(0xFF0A211F), // Blueprint
+            Color(0xFFF2EEE6), Color(0xFF171310), // Draft
+            Color(0xFFE6F7F4), Color(0xFF07211F), // Pulse
+            Color(0xFFDFF1EC), Color(0xFFEEE8F6), // Aurora light stops (min/max)
+            Color(0xFF0B1B24), Color(0xFF17162D), // Aurora dark stops (min/max)
+            Color(0xFFF7EEE0), Color(0xFFEFDCD3), // Ember light stops (min/max)
+            Color(0xFF1C1410), Color(0xFF281912), // Ember dark stops (min/max)
+            Color(0xFFE7E9EC), Color(0xFFE4EDE3), Color(0xFFF2E8D8), // Custom Stone, Sage, Sand
+            Color(0xFFF0E1DC), Color(0xFFDFF1EC), Color(0xFFDEE9F2), // Custom Clay, Mint, Sky
+        )
+        val grounds = listOf(Color.Black, Color.White, Color(0xFFFF0000), Color(0xFF0D9488)) + wallpaperGrounds
         for (colors in listOf(FlashColors.light(), FlashColors.dark())) {
             for (role in FlashChromeRole.entries) {
                 val tokens = FlashChromeMaterial.tokens(role)

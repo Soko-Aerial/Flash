@@ -18,6 +18,7 @@ private val LocalFlashDark = compositionLocalOf { false }
 private val LocalFlashChromeGlass = compositionLocalOf { true }
 private val LocalFlashSystemTransparency = compositionLocalOf { true }
 private val LocalFlashBlurCapability = compositionLocalOf { FlashBlurCapability.Unsupported }
+private val LocalFlashHighTier = compositionLocalOf { true }
 
 /**
  * Access Flash chat design tokens. Do not use MaterialTheme.colorScheme for chat-visible styling.
@@ -98,6 +99,12 @@ object FlashTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalFlashBlurCapability.current
+
+    /** True only on the HIGH performance tier (D5 / Q1: backdrop blur is HIGH-tier only). */
+    val highTier: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFlashHighTier.current
 }
 
 /**
@@ -138,6 +145,7 @@ fun FlashTheme(
     chromeGlass: Boolean = true,
     systemTransparency: Boolean = true,
     blurCapability: FlashBlurCapability = FlashBlurCapability.Unsupported,
+    highTier: Boolean = !minimalChrome && !ultraLowUi,
     animatePalette: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -174,6 +182,7 @@ fun FlashTheme(
         LocalFlashChromeGlass provides chromeGlass,
         LocalFlashSystemTransparency provides systemTransparency,
         LocalFlashBlurCapability provides blurCapability,
+        LocalFlashHighTier provides highTier,
         content = content,
     )
 }
