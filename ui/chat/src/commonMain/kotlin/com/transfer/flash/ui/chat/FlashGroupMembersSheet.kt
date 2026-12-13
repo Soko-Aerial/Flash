@@ -1,6 +1,5 @@
 package com.transfer.flash.ui.chat
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,18 +7,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,13 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.messaging.model.FlashChatHeaderUiState
 import com.transfer.flash.core.messaging.model.FlashGroupJoinRequestUi
@@ -478,7 +473,6 @@ private fun FlashMemberRow(
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
-    var menuExpanded by remember { mutableStateOf(false) }
     val hasActions = onVerify != null || onPromote != null || onDemote != null || onRemove != null
 
     Row(
@@ -536,9 +530,10 @@ private fun FlashMemberRow(
 
         if (hasActions) {
             Box {
+                val menu = remember(member.id) { FlashPopupMenuState() }
                 IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier = Modifier
+                    onClick = menu::open,
+                    modifier = Modifier.focusRequester(menu.anchor)
                         .size(FlashDimensions.minTouchTarget)
                         .semantics { contentDescription = "Actions for ${member.name}" },
                 ) {
@@ -548,107 +543,11 @@ private fun FlashMemberRow(
                         tint = colors.textSecondary,
                     )
                 }
-                val menuShape = RoundedCornerShape(FlashShapes.radius16)
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    offset = DpOffset(x = 0.dp, y = FlashSpacing.space4),
-                    shape = menuShape,
-                    containerColor = colors.backgroundSurface,
-                    border = BorderStroke(FlashDimensions.borderHairline, colors.borderSubtle),
-                ) {
-                    if (onVerify != null) {
-                        DropdownMenuItem(
-                            text = {
-                                FlashText(
-                                    text = "Verify",
-                                    style = typography.bodyDefault,
-                                    color = colors.textLink,
-                                )
-                            },
-                            leadingIcon = {
-                                FlashIcon(
-                                    icon = FlashIcons.Verified,
-                                    contentDescription = null,
-                                    tint = colors.textLink,
-                                    size = FlashDimensions.iconSm,
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onVerify()
-                            },
-                        )
-                    }
-                    if (onPromote != null) {
-                        DropdownMenuItem(
-                            text = {
-                                FlashText(
-                                    text = "Make admin",
-                                    style = typography.bodyDefault,
-                                    color = colors.textPrimary,
-                                )
-                            },
-                            leadingIcon = {
-                                FlashIcon(
-                                    icon = FlashIcons.Group,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    size = FlashDimensions.iconSm,
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onPromote()
-                            },
-                        )
-                    }
-                    if (onDemote != null) {
-                        DropdownMenuItem(
-                            text = {
-                                FlashText(
-                                    text = "Dismiss admin",
-                                    style = typography.bodyDefault,
-                                    color = colors.textPrimary,
-                                )
-                            },
-                            leadingIcon = {
-                                FlashIcon(
-                                    icon = FlashIcons.Group,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    size = FlashDimensions.iconSm,
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onDemote()
-                            },
-                        )
-                    }
-                    if (onRemove != null) {
-                        DropdownMenuItem(
-                            text = {
-                                FlashText(
-                                    text = "Remove",
-                                    style = typography.bodyDefault,
-                                    color = colors.textError,
-                                )
-                            },
-                            leadingIcon = {
-                                FlashIcon(
-                                    icon = FlashIcons.Delete,
-                                    contentDescription = null,
-                                    tint = colors.textError,
-                                    size = FlashDimensions.iconSm,
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onRemove()
-                            },
-                        )
-                    }
+                FlashPopupMenu(menu, "Actions for ${member.name}") {
+                    action("Verify", FlashIcons.Verified, onClick = onVerify)
+                    action("Make admin", FlashIcons.Group, onClick = onPromote)
+                    action("Dismiss admin", FlashIcons.Group, onClick = onDemote)
+                    action("Remove", FlashIcons.Delete, destructive = true, onClick = onRemove)
                 }
             }
         }

@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -238,6 +239,8 @@ private fun FlashOverlayLayer(
     content: @Composable () -> Unit,
 ) {
     val colors = FlashTheme.colors
+    // Dialog creates a new scene layer. Keep the host feedback provider for actions in the overlay.
+    val haptics = LocalHapticFeedback.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -247,7 +250,7 @@ private fun FlashOverlayLayer(
             scrimColor = Color.Transparent,
         ),
     ) {
-        CompositionLocalProvider(LocalContentColor provides colors.textPrimary) {
+        CompositionLocalProvider(LocalContentColor provides colors.textPrimary, LocalHapticFeedback provides haptics) {
             content()
         }
     }

@@ -148,6 +148,11 @@ class FlashPopupMenuWiringTest {
     )
 
     @Test
+    fun memberMenuKeepsRoleActionsAndDestructiveRemoval() = checkOwnedMenu(
+        "chat/FlashGroupMembersSheet", "onVerify", "onPromote", "onDemote", "destructive = true", "onRemove",
+    )
+
+    @Test
     fun pairedPeerMenuKeepsClipboardVerificationHintAndUnpair() = checkOwnedMenu(
         "nearby/FlashNearbyScreen", "onInspect", "clipboard.setText(AnnotatedString(trusted.id))",
         "Confirm 6-digit code again", "onVerify", "destructive = true", "onRevoke",
