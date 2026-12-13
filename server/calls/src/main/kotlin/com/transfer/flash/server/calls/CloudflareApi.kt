@@ -94,6 +94,49 @@ public class CloudflareApi(
         return send("graphql", post("$apiBase/graphql", token, body), retry = true)
     }
 
+    // ---- Realtime SFU Connection API (C3, ADR-398; verified 2026-12-13 against realtime-api-2024-05-21.yaml) ----
+
+    /**
+     * `POST /v1/apps/{appId}/sessions/new` with NO request body (verified against OpenAPI schema 2026-12-13).
+     * Never retried: repeating creates a second session even when `correlationId` is supplied.
+     */
+    public suspend fun sfuCreateSession(appId: String, appSecret: String, correlationId: String? = null): Response {
+        if (!isSafeId(appId) || !isSafeToken(appSecret)) return refusedLocally("sfu.session.new")
+        val suffix = correlationId?.takeIf { isSafeId(it) }?.let { "?correlationId=$it" }.orEmpty()
+        val request = builder("$rtcBase/v1/apps/$appId/sessions/new$suffix", appSecret)
+            .POST(HttpRequest.BodyPublishers.noBody())
+            .build()
+        return send("sfu.session.new", request, retry = false, keyHint = appId.take(6))
+    }
+
+    /** `POST /v1/apps/{appId}/sessions/{sessionId}/tracks/new` (local publish or remote subscribe). Never retried. */
+    public suspend fun sfuTracksNew(appId: String, appSecret: String, sessionId: String, bodyJson: String): Response {
+        if (!isSafeId(appId) || !isSafeToken(appSecret) || !isSafeSfuSessionId(sessionId)) return refusedLocally("sfu.tracks.new")
+        val request = post("$rtcBase/v1/apps/$appId/sessions/$sessionId/tracks/new", appSecret, bodyJson)
+        return send("sfu.tracks.new", request, retry = false, keyHint = appId.take(6))
+    }
+
+    /** `PUT /v1/apps/{appId}/sessions/{sessionId}/renegotiate` (submit local SDP answer). Never retried. */
+    public suspend fun sfuRenegotiate(appId: String, appSecret: String, sessionId: String, bodyJson: String): Response {
+        if (!isSafeId(appId) || !isSafeToken(appSecret) || !isSafeSfuSessionId(sessionId)) return refusedLocally("sfu.renegotiate")
+        val request = put("$rtcBase/v1/apps/$appId/sessions/$sessionId/renegotiate", appSecret, bodyJson)
+        return send("sfu.renegotiate", request, retry = false, keyHint = appId.take(6))
+    }
+
+    /** `PUT /v1/apps/{appId}/sessions/{sessionId}/tracks/close` (close tracks by mid). Never retried. */
+    public suspend fun sfuTracksClose(appId: String, appSecret: String, sessionId: String, bodyJson: String): Response {
+        if (!isSafeId(appId) || !isSafeToken(appSecret) || !isSafeSfuSessionId(sessionId)) return refusedLocally("sfu.tracks.close")
+        val request = put("$rtcBase/v1/apps/$appId/sessions/$sessionId/tracks/close", appSecret, bodyJson)
+        return send("sfu.tracks.close", request, retry = false, keyHint = appId.take(6))
+    }
+
+    /** `GET /v1/apps/{appId}/sessions/{sessionId}` (read-only session state inspection). */
+    public suspend fun sfuGetSession(appId: String, appSecret: String, sessionId: String): Response {
+        if (!isSafeId(appId) || !isSafeToken(appSecret) || !isSafeSfuSessionId(sessionId)) return refusedLocally("sfu.session.get")
+        val request = builder("$rtcBase/v1/apps/$appId/sessions/$sessionId", appSecret).GET().build()
+        return send("sfu.session.get", request, retry = true, keyHint = appId.take(6))
+    }
+
     private fun builder(url: String, bearer: String): HttpRequest.Builder =
         HttpRequest.newBuilder(URI.create(url))
             .timeout(requestTimeout)
@@ -102,6 +145,9 @@ public class CloudflareApi(
 
     private fun post(url: String, bearer: String, json: String): HttpRequest =
         builder(url, bearer).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json)).build()
+
+    private fun put(url: String, bearer: String, json: String): HttpRequest =
+        builder(url, bearer).header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(json)).build()
 
     private suspend fun send(op: String, request: HttpRequest, retry: Boolean, keyHint: String? = null): Response = withContext(Dispatchers.IO) {
         var attempt = 0
@@ -156,11 +202,15 @@ public class CloudflareApi(
         }
 
         private val SAFE_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
+        private val SAFE_SFU_SESSION_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
         private val ACCOUNT_ID = Regex("^[0-9a-f]{32}$")
         private val SAFE_TOKEN = Regex("^[\\x21-\\x7E]{8,512}$")
 
-        /** A TURN key id or uid that is safe in a URL path. */
+        /** A TURN key id, SFU app id, or uid that is safe in a URL path. */
         public fun isSafeId(id: String): Boolean = SAFE_ID.matches(id)
+
+        /** A Cloudflare Realtime SFU session id that is safe in a URL path. */
+        public fun isSafeSfuSessionId(id: String): Boolean = SAFE_SFU_SESSION_ID.matches(id)
 
         /** A Cloudflare account id: 32 lower-case hex characters. */
         public fun isAccountId(id: String): Boolean = ACCOUNT_ID.matches(id)

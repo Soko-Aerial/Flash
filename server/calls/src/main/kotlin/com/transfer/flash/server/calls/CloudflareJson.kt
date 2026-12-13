@@ -25,6 +25,9 @@ public data class TurnKeyInfo(val uid: String, val name: String, val createdAtMs
 /** One row of `callsTurnUsageAdaptiveGroups` grouped by `keyId`. */
 public data class KeyUsage(val keyId: String, val egressBytes: Long, val ingressBytes: Long)
 
+/** Aggregated SFU bandwidth usage parsed from Cloudflare GraphQL (`callsUsageAdaptiveGroups` / `accountCallsUsageAdaptiveGroups`, *reported*). */
+public data class SfuUsageSummary(val egressBytes: Long, val ingressBytes: Long)
+
 /**
  * Readers for Cloudflare's answers (INTERNET-CALLS-CLOUDFLARE-PLAN §4.1, §4.5, §5). Each returns null for an answer it cannot
  * read, never throws, and never puts any part of the body into a message: the caller logs the status only.
@@ -172,4 +175,30 @@ public object CloudflareJson {
 
     /** True when a GraphQL answer is readable and has no `errors`: the account-verification query only needs that. */
     public fun isGraphqlOk(body: String): Boolean = parseUsage(body) != null
+
+    /**
+     * Parses a Cloudflare SFU GraphQL usage response (dataset `callsUsageAdaptiveGroups` or
+     * `accountCallsUsageAdaptiveGroups`, *reported* — no official `/realtime/sfu/analytics/` doc exists as of 2026-12-13).
+     * Returns null when unreadable or when GraphQL returned `errors`, so TURN analytics are never disturbed.
+     */
+    public fun parseSfuUsage(body: String): SfuUsageSummary? {
+        val root = parse(body).obj() ?: return null
+        val errors = root["errors"]
+        if (errors != null && errors !is JsonNull && (errors.arr()?.isNotEmpty() != false)) return null
+        val accounts = root["data"].obj()?.get("viewer").obj()?.get("accounts").arr() ?: return null
+        var egressTotal = 0L
+        var ingressTotal = 0L
+        for (account in accounts) {
+            val accObj = account.obj() ?: return null
+            val groups = (accObj["callsUsageAdaptiveGroups"] ?: accObj["accountCallsUsageAdaptiveGroups"]).arr() ?: return null
+            for (group in groups) {
+                val sum = group.obj()?.get("sum").obj() ?: return null
+                val egress = sum["egressBytes"].bytes() ?: return null
+                val ingress = sum["ingressBytes"]?.let { it.bytes() ?: return null } ?: 0L
+                egressTotal = if (Long.MAX_VALUE - egressTotal < egress) Long.MAX_VALUE else egressTotal + egress
+                ingressTotal = if (Long.MAX_VALUE - ingressTotal < ingress) Long.MAX_VALUE else ingressTotal + ingress
+            }
+        }
+        return SfuUsageSummary(egressBytes = egressTotal, ingressBytes = ingressTotal)
+    }
 }

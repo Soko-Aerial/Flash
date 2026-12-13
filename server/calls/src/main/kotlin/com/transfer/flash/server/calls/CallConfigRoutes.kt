@@ -40,6 +40,7 @@ public class CallIceService(
     private val ttlSeconds: Long = 3600L,
     private val mediaPolicy: String = DEFAULT_MEDIA_POLICY,
     private val clockMs: () -> Long = System::currentTimeMillis,
+    private val sfuSupported: Boolean = false,
 ) {
     private val sanitizedStunUrls = stunUrls.map { it.trim() }.filter { it.isNotEmpty() }
     private val hasTurn = provider != null
@@ -58,6 +59,7 @@ public class CallIceService(
             mediaPolicy = mediaPolicy,
             ttlSeconds = safeTtl,
             iceServers = stun,
+            sfuSupported = sfuSupported && stun.isNotEmpty(),
         )
         val issue = turn.iceServersFor(deviceId, safeTtl)
         val remaining = issue?.let { (it.expiresAtMs - clockMs()) / 1000L } ?: 0L
@@ -65,13 +67,20 @@ public class CallIceService(
         if (servers.isEmpty()) {
             if (stun.isEmpty()) return unavailable()
             log.warn("cf.api op=turn fallback=stun")
-            return HubIceConfigDto(offLanCallingSupported = true, mediaPolicy = mediaPolicy, ttlSeconds = safeTtl, iceServers = stun)
+            return HubIceConfigDto(
+                offLanCallingSupported = true,
+                mediaPolicy = mediaPolicy,
+                ttlSeconds = safeTtl,
+                iceServers = stun,
+                sfuSupported = sfuSupported,
+            )
         }
         return HubIceConfigDto(
             offLanCallingSupported = true,
             mediaPolicy = mediaPolicy,
             ttlSeconds = remaining,
             iceServers = stun + servers,
+            sfuSupported = sfuSupported,
         )
     }
 

@@ -156,10 +156,15 @@ class HubRateLimits(
      * A cache miss there can cost a Cloudflare request, so a looping client is refused before it reaches Cloudflare.
      */
     val callIce: TokenBucketLimiter = TokenBucketLimiter(30, 0.5, clock = clock),
+    /**
+     * Per authenticated device on `/api/v1/calls/{callId}/sfu/...` (INTERNET-CALLS-CLOUDFLARE-PLAN §6.2): burst 120, then 4/s.
+     * Covers group call setup, visible-tile subscription swaps, and reconnects while throttling abuse before Cloudflare.
+     */
+    val callSfu: TokenBucketLimiter = TokenBucketLimiter(120, 4.0, clock = clock),
 ) {
     fun sweepAll() {
         auth.sweep(); verify.sweep(); verifyIp.sweep(); enroll.sweep(); adminLogin.sweep(); principal.sweep(); unauthenticated.sweep(); sealingKey.sweep(); directorySync.sweep(); directoryPeople.sweep(); announcementPost.sweep(); announcementRead.sweep(); fileWrite.sweep(); fileRead.sweep(); joinLinks.sweep(); deviceName.sweep()
-        orgJoinCreateIp.sweep(); orgJoinCreateDevice.sweep(); orgJoinPoll.sweep(); orgJoinCancel.sweep(); orgJoinPollIp.sweep(); consoleForgotEmail.sweep(); consoleForgotIp.sweep(); callIce.sweep()
+        orgJoinCreateIp.sweep(); orgJoinCreateDevice.sweep(); orgJoinPoll.sweep(); orgJoinCancel.sweep(); orgJoinPollIp.sweep(); consoleForgotEmail.sweep(); consoleForgotIp.sweep(); callIce.sweep(); callSfu.sweep()
     }
 
     companion object {
@@ -196,6 +201,7 @@ class HubRateLimits(
                 consoleForgotEmail = big(),
                 consoleForgotIp = big(),
                 callIce = big(),
+                callSfu = big(),
             )
         }
     }

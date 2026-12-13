@@ -128,6 +128,10 @@ public data class ServerConfig(
     val cfTurnKeyIdFile: String? = null,
     /** A file holding that key's API token (`FLASH_CF_TURN_API_TOKEN_FILE`, permission-checked); the token is never kept here. */
     val cfTurnApiTokenFile: String? = null,
+    /** Stream C (C3, ADR-398): a file holding the Cloudflare Realtime SFU app id (`FLASH_CF_SFU_APP_ID_FILE`). */
+    val cfSfuAppIdFile: String? = null,
+    /** Stream C (C3, ADR-398): a file holding the Cloudflare Realtime SFU app secret (`FLASH_CF_SFU_APP_SECRET_FILE`, permission-checked). */
+    val cfSfuAppSecretFile: String? = null,
 ) {
     /** Netty event loop group sizes of one hub ([ServerConfig.nettyThreads]). */
     data class NettyThreads(val connectionGroup: Int, val workerGroup: Int, val callGroup: Int) {
@@ -181,6 +185,12 @@ public data class ServerConfig(
         }
         if (turnProvider == TURN_COTURN) {
             require(turnUrls.isNotEmpty() && !turnSharedSecret.isNullOrBlank()) { "FLASH_TURN_PROVIDER=coturn needs FLASH_TURN_URLS and FLASH_TURN_SECRET" }
+        }
+        val hasSfuId = !cfSfuAppIdFile.isNullOrBlank()
+        val hasSfuSecret = !cfSfuAppSecretFile.isNullOrBlank()
+        if (hasSfuId != hasSfuSecret) {
+            val missing = if (!hasSfuId) "FLASH_CF_SFU_APP_ID_FILE" else "FLASH_CF_SFU_APP_SECRET_FILE"
+            throw IllegalArgumentException("Cloudflare SFU configuration is incomplete; missing $missing")
         }
         require(port in 1..65535) { "port must be between 1 and 65535, was: $port" }
         require(dbPoolSize in 1..MAX_DB_POOL_SIZE) { "dbPoolSize must be between 1 and $MAX_DB_POOL_SIZE, was: $dbPoolSize" }
@@ -390,6 +400,8 @@ public data class ServerConfig(
                 turnProvider = text("turn-provider", "turnProvider", envName = "FLASH_TURN_PROVIDER")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
                 cfTurnKeyIdFile = text("cf-turn-key-id-file", "cfTurnKeyIdFile", envName = "FLASH_CF_TURN_KEY_ID_FILE")?.trim(),
                 cfTurnApiTokenFile = text("cf-turn-api-token-file", "cfTurnApiTokenFile", envName = "FLASH_CF_TURN_API_TOKEN_FILE")?.trim(),
+                cfSfuAppIdFile = text("cf-sfu-app-id-file", "cfSfuAppIdFile", envName = "FLASH_CF_SFU_APP_ID_FILE")?.trim(),
+                cfSfuAppSecretFile = text("cf-sfu-app-secret-file", "cfSfuAppSecretFile", envName = "FLASH_CF_SFU_APP_SECRET_FILE")?.trim(),
             )
         }
 
