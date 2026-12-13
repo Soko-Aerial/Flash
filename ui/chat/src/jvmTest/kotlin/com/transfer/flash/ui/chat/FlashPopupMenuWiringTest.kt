@@ -148,6 +148,12 @@ class FlashPopupMenuWiringTest {
     )
 
     @Test
+    fun pairedPeerMenuKeepsClipboardVerificationHintAndUnpair() = checkOwnedMenu(
+        "nearby/FlashNearbyScreen", "onInspect", "clipboard.setText(AnnotatedString(trusted.id))",
+        "Confirm 6-digit code again", "onVerify", "destructive = true", "onRevoke",
+    )
+
+    @Test
     fun rowContextMenuKeepsStartInsetAndUnreadGuard() = checkOwnedMenu(
         "chat/FlashChatListRow", "rowStartInset = FlashSpacing.space16", "onPinToggle", "onMuteToggle",
         "item.unreadCount > 0", "onMarkRead", "onArchive(item.id)", "onLongClick", "destructive = true", "onDelete",
