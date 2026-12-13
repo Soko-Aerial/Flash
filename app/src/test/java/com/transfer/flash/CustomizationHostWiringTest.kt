@@ -39,6 +39,12 @@ class CustomizationHostWiringTest {
     }
 
     @Test
+    fun `the Android host tells the theme whether this API level can blur`() {
+        val source = mainActivity()
+        assertTrue(source.contains("blurCapability = FlashBlurCapability.forAndroid(Build.VERSION.SDK_INT),"))
+    }
+
+    @Test
     fun sendByEnterConnectsSettingsToConversation() {
         val host = mainActivity()
         assertTrue(host.contains("store.sendByEnter.collectAsStateWithLifecycle"))

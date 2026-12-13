@@ -353,6 +353,15 @@ public fun main(args: Array<String> = emptyArray()) {
                 ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
         }
         val effectivePerformanceMode = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
+        // CHROME-BACKDROP-BLUR: Skiko only knows its renderer after the first frame, so read it again
+        // shortly after the window shows; a failed or software probe keeps the tint.
+        var blurCapability by remember { mutableStateOf(desktopBlurCapability(window.renderApi)) }
+        LaunchedEffect(window) {
+            repeat(5) {
+                blurCapability = desktopBlurCapability(window.renderApi)
+                kotlinx.coroutines.delay(1_000L)
+            }
+        }
         // OPT-O24-08: Honor OS-level accessibility reduce-motion settings alongside app performance mode
         // C2: the tier is a floor, then the user's "Animations" choice, then the OS (FlashMotionPolicy).
         val reduceMotionResolved = desktopReduceMotion(desktopSettings, osReduceMotion)
@@ -382,6 +391,7 @@ public fun main(args: Array<String> = emptyArray()) {
                     colors = themedColors,
                     chromeGlass = desktopSettings.chromeGlass,
                     systemTransparency = osTransparency,
+                    blurCapability = blurCapability,
                     // 2026-12-01: a theme or light/dark change crossfades (HIGH tier only).
                     animatePalette = true,
                 ) {

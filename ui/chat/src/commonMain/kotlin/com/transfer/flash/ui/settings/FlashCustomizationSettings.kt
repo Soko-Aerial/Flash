@@ -135,6 +135,12 @@ object FlashCustomizationCopy {
     /** The Translucent chat bars subtitle when the OS switch, not Flash, keeps the bars solid. */
     const val CHROME_GLASS_SYSTEM_TRANSPARENCY_OFF: String =
         "Solid while Windows transparency effects are off"
+
+    /** The bars blur the messages behind them (ADR-403). */
+    const val CHROME_GLASS_BLURRED: String = "Blurred behind the chat header and composer"
+
+    /** This device cannot blur cheaply, so the bars are a soft tint instead. */
+    const val CHROME_GLASS_TINTED: String = "Tinted on this device"
 }
 
 /** Stable send_by_enter values for both hosts. */

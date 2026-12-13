@@ -23,8 +23,8 @@ import com.transfer.flash.ui.theme.FlashTheme
  * The mode comes from [FlashChromeGlassPolicy]: reduced motion, minimal chrome, the ultra-low tier
  * the "Translucent chat bars" preference ([FlashTheme.chromeGlass]) or the OS transparency switch
  * ([FlashTheme.systemTransparency], Windows "Transparency effects") keep the opaque [fallback].
- * The material is the same crisp tint on every platform; a backdrop blur is not shipped (ADR-380
- * amendment 2026-12-01: it would need the content captured into a layer every frame).
+ * Until the backdrop renderer is wired (ADR-403 Phase 3) the policy never returns
+ * [FlashChromeGlassMode.Blur], so every enabled bar draws the same crisp tint on every platform.
  */
 @Composable
 internal fun Modifier.flashChromeGlass(
@@ -39,6 +39,7 @@ internal fun Modifier.flashChromeGlass(
         reduceMotion = FlashTheme.motion.reduceMotion,
         userEnabled = FlashTheme.chromeGlass,
         systemTransparency = FlashTheme.systemTransparency,
+        blurCapability = FlashTheme.blurCapability,
     )
     if (mode == FlashChromeGlassMode.None) return background(fallback)
     return background(fallback.copy(alpha = tokens.surfaceAlpha))

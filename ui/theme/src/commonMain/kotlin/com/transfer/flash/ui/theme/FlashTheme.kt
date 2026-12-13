@@ -17,6 +17,7 @@ private val LocalFlashUltraLowUi = compositionLocalOf { false }
 private val LocalFlashDark = compositionLocalOf { false }
 private val LocalFlashChromeGlass = compositionLocalOf { true }
 private val LocalFlashSystemTransparency = compositionLocalOf { true }
+private val LocalFlashBlurCapability = compositionLocalOf { FlashBlurCapability.Unsupported }
 
 /**
  * Access Flash chat design tokens. Do not use MaterialTheme.colorScheme for chat-visible styling.
@@ -91,6 +92,12 @@ object FlashTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalFlashSystemTransparency.current
+
+    /** What this host can blur cheaply (Android API 31+, a desktop GPU renderer). Default: nothing. */
+    val blurCapability: FlashBlurCapability
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFlashBlurCapability.current
 }
 
 /**
@@ -111,6 +118,8 @@ object FlashTheme {
  *   [FlashTheme.chromeGlass]. Default true.
  * @param systemTransparency the OS transparency-effects switch, exposed as
  *   [FlashTheme.systemTransparency]. Default true (hosts without such a setting).
+ * @param blurCapability whether the host can blur cheaply, exposed as [FlashTheme.blurCapability].
+ *   Default [FlashBlurCapability.Unsupported] (Tint).
  * @param animatePalette when true, a change of [colors], [darkTheme] or the dynamic accent
  *   crossfades over [PALETTE_CROSSFADE_MS] — but only on the HIGH tier: reduced motion,
  *   [minimalChrome] and [ultraLowUi] always switch instantly. Default false so previews, tests and
@@ -128,6 +137,7 @@ fun FlashTheme(
     motion: FlashMotion = rememberFlashMotion(),
     chromeGlass: Boolean = true,
     systemTransparency: Boolean = true,
+    blurCapability: FlashBlurCapability = FlashBlurCapability.Unsupported,
     animatePalette: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -163,6 +173,7 @@ fun FlashTheme(
         LocalFlashDark provides darkTheme,
         LocalFlashChromeGlass provides chromeGlass,
         LocalFlashSystemTransparency provides systemTransparency,
+        LocalFlashBlurCapability provides blurCapability,
         content = content,
     )
 }

@@ -35,7 +35,11 @@ class FlashChromeGlassPolicyTest {
             FlashChromeGlassMode.Tint,
             FlashChromeGlassPolicy.mode(minimalChrome = false, ultraLowUi = false, reduceMotion = false, userEnabled = true),
         )
-        assertEquals(listOf(FlashChromeGlassMode.None, FlashChromeGlassMode.Tint), FlashChromeGlassMode.entries)
+        // CHANGED 2026-12-13 (ADR-403): `Blur` is back in the enum; it is only returned once the renderer ships.
+        assertEquals(
+            listOf(FlashChromeGlassMode.None, FlashChromeGlassMode.Tint, FlashChromeGlassMode.Blur),
+            FlashChromeGlassMode.entries,
+        )
     }
 
     @Test
@@ -108,5 +112,72 @@ class FlashChromeGlassPolicyTest {
         }
         // The composer is the most opaque because text is typed into it.
         assertTrue(FlashChromeMaterial.Composer.surfaceAlpha >= FlashChromeMaterial.Header.surfaceAlpha)
+    }
+
+    @Test
+    fun `the full truth table never returns Blur while the renderer is not shipped and obeys every gate once it is`() {
+        val flags = listOf(false, true)
+        for (minimal in flags) for (ultra in flags) for (reduce in flags) for (user in flags) {
+            for (transparency in flags) for (canBlur in flags) {
+                val mode = FlashChromeGlassPolicy.mode(
+                    minimalChrome = minimal,
+                    ultraLowUi = ultra,
+                    reduceMotion = reduce,
+                    userEnabled = user,
+                    systemTransparency = transparency,
+                    blurCapability = FlashBlurCapability(canBlur),
+                )
+                val gatesOpen = !minimal && !ultra && !reduce && transparency
+                val expected = when {
+                    !user || !gatesOpen -> FlashChromeGlassMode.None
+                    FlashChromeGlassPolicy.BLUR_RENDERER_SHIPPED && canBlur -> FlashChromeGlassMode.Blur
+                    else -> FlashChromeGlassMode.Tint
+                }
+                assertEquals(expected, mode, "min=$minimal ultra=$ultra reduce=$reduce user=$user transp=$transparency canBlur=$canBlur")
+                if (!FlashChromeGlassPolicy.BLUR_RENDERER_SHIPPED) assertTrue(mode != FlashChromeGlassMode.Blur)
+            }
+        }
+    }
+
+    @Test
+    fun `the renderer-shipped flag is pinned per phase`() {
+        // Phase 1 and 2: false. Phase 3 flips this assertion together with the constant.
+        assertFalse(FlashChromeGlassPolicy.BLUR_RENDERER_SHIPPED)
+    }
+
+    @Test
+    fun `android blur capability starts at API 31 and the default is unsupported`() {
+        assertFalse(FlashBlurCapability.forAndroid(24).canBlur)
+        assertFalse(FlashBlurCapability.forAndroid(30).canBlur)
+        assertTrue(FlashBlurCapability.forAndroid(31).canBlur)
+        assertTrue(FlashBlurCapability.forAndroid(35).canBlur)
+        assertFalse(FlashBlurCapability.Unsupported.canBlur)
+    }
+
+    @Test
+    fun `blur tint keeps text at 4_5 and icons at 3 over pure black and white and the theme grounds`() {
+        val grounds = listOf(Color.Black, Color.White, Color(0xFFFF0000), Color(0xFF0D9488))
+        for (colors in listOf(FlashColors.light(), FlashColors.dark())) {
+            for (role in FlashChromeRole.entries) {
+                val tokens = FlashChromeMaterial.tokens(role)
+                assertTrue(tokens.blurSurfaceAlpha in 0.8f..0.98f, "$role blurSurfaceAlpha=${tokens.blurSurfaceAlpha}")
+                assertTrue(tokens.blurSurfaceAlpha <= tokens.surfaceAlpha, "$role blur tint must not be more opaque")
+                val surface = if (role == FlashChromeRole.Composer) colors.composerSurface else colors.backgroundSurface
+                for (ground in grounds + listOf(colors.chatBgOutgoing, colors.chatBgIncoming, colors.backgroundApp, colors.backgroundChat)) {
+                    for (text in listOf(colors.textPrimary, colors.textSecondary)) {
+                        val ratio = FlashChromeGlassPolicy.foregroundRatio(tokens, surface, ground, text, blur = true)
+                        assertTrue(ratio >= 4.5f, "$role blur text $text over $ground was $ratio")
+                    }
+                    val icon = FlashChromeGlassPolicy.foregroundRatio(tokens, surface, ground, colors.textTertiary, blur = true)
+                    assertTrue(icon >= 3f, "$role blur icon over $ground was $icon")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the blur radius and downsample are the measured design point`() {
+        assertEquals(16, FlashChromeBlur.RADIUS_DP)
+        assertEquals(4, FlashChromeBlur.DOWNSAMPLE)
     }
 }

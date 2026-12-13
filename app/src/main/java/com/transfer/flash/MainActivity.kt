@@ -78,6 +78,7 @@ import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
+import com.transfer.flash.ui.theme.FlashBlurCapability
 import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashThemePresetCodec
 import com.transfer.flash.ui.theme.FlashThemePresetMath
@@ -1143,6 +1144,7 @@ fun FlashApp(
             motion = rememberFlashMotion(reduceMotionResolved),
             colors = flashColors,
             chromeGlass = chromeGlass,
+            blurCapability = FlashBlurCapability.forAndroid(Build.VERSION.SDK_INT),
         ) {
             val splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
                 launchSplash.phase == FlashLaunchSplashGate.Phase.Finished
