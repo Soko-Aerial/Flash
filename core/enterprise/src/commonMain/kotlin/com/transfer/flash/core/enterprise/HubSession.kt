@@ -20,6 +20,18 @@ import com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto
 import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.OkResponse
 import com.transfer.flash.core.hubprotocol.rest.RenewRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuLeaveRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuLeaveResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuPublishRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuPublishResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuRenegotiateRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuRenegotiateResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuSessionCreateRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuSessionCreateResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuSubscribeRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuSubscribeResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuUnsubscribeRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuUnsubscribeResponse
 import com.transfer.flash.core.security.crypto.FlashCrypto
 import com.transfer.flash.core.security.enterprise.EnrollmentCredentials
 import com.transfer.flash.core.security.enterprise.EnterpriseTrustStore
@@ -29,6 +41,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -49,6 +62,17 @@ import kotlin.random.Random
 @FlashInternalApi
 public fun interface HubBearerSource {
     public suspend fun bearer(forceRefresh: Boolean): String?
+}
+
+/** Result of an authenticated hub SFU REST call (Stream C Phase C3, ADR-398). */
+@FlashInternalApi
+public sealed interface HubSfuHttpResult<out T> {
+    public data class Success<T>(public val value: T) : HubSfuHttpResult<T>
+    public data class Error(
+        public val statusCode: Int,
+        public val code: String,
+        public val message: String,
+    ) : HubSfuHttpResult<Nothing>
 }
 
 /** Why the last attempt to authenticate against the hub failed. */
@@ -421,6 +445,111 @@ public class HubSession(
             if (reply.first != HttpStatusCode.Unauthorized) return@withContext null
         }
         null
+    }
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/session`. */
+    public suspend fun sfuCreateSession(
+        callId: String,
+        request: SfuSessionCreateRequest,
+    ): HubSfuHttpResult<SfuSessionCreateResponse> =
+        sfuJsonCall(HubContract.pathCallSfuSession(callId), isPut = false, request = request)
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/publish`. */
+    public suspend fun sfuPublish(
+        callId: String,
+        request: SfuPublishRequest,
+    ): HubSfuHttpResult<SfuPublishResponse> =
+        sfuJsonCall(HubContract.pathCallSfuPublish(callId), isPut = false, request = request)
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/subscribe`. */
+    public suspend fun sfuSubscribe(
+        callId: String,
+        request: SfuSubscribeRequest,
+    ): HubSfuHttpResult<SfuSubscribeResponse> =
+        sfuJsonCall(HubContract.pathCallSfuSubscribe(callId), isPut = false, request = request)
+
+    /** Stream C (C3, ADR-398): `PUT /api/v1/calls/{callId}/sfu/renegotiate`. */
+    public suspend fun sfuRenegotiate(
+        callId: String,
+        request: SfuRenegotiateRequest,
+    ): HubSfuHttpResult<SfuRenegotiateResponse> =
+        sfuJsonCall(HubContract.pathCallSfuRenegotiate(callId), isPut = true, request = request)
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/unsubscribe`. */
+    public suspend fun sfuUnsubscribe(
+        callId: String,
+        request: SfuUnsubscribeRequest,
+    ): HubSfuHttpResult<SfuUnsubscribeResponse> =
+        sfuJsonCall(HubContract.pathCallSfuUnsubscribe(callId), isPut = false, request = request)
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/leave`. */
+    public suspend fun sfuLeave(
+        callId: String,
+        request: SfuLeaveRequest = SfuLeaveRequest(),
+    ): HubSfuHttpResult<SfuLeaveResponse> =
+        sfuJsonCall(HubContract.pathCallSfuLeave(callId), isPut = false, request = request)
+
+    private suspend inline fun <reified Req, reified Resp> sfuJsonCall(
+        path: String,
+        isPut: Boolean,
+        request: Req,
+    ): HubSfuHttpResult<Resp> = withContext(ioDispatcher) {
+        val creds = credentials()
+            ?: return@withContext HubSfuHttpResult.Error(statusCode = 0, code = "UNENROLLED", message = "Not enrolled")
+        val base = baseUrlFor(creds)
+            ?: return@withContext HubSfuHttpResult.Error(statusCode = 0, code = "URL_REFUSED", message = "Hub URL refused")
+        val payload = HubRestCodec.encode(request)
+        var lastError = HubSfuHttpResult.Error(statusCode = 0, code = "UNREACHABLE", message = "Hub unreachable")
+        repeat(2) { attempt ->
+            if (credentials() != creds) {
+                return@withContext HubSfuHttpResult.Error(statusCode = 0, code = "CREDENTIALS_CHANGED", message = "Credentials changed")
+            }
+            val token = bearer(forceRefresh = attempt == 1)
+                ?: return@withContext HubSfuHttpResult.Error(statusCode = 401, code = HubErrorCodes.ERR_AUTH, message = "Auth unavailable")
+            if (credentials() != creds) {
+                return@withContext HubSfuHttpResult.Error(statusCode = 0, code = "CREDENTIALS_CHANGED", message = "Credentials changed")
+            }
+            val reply = runSuspendCatching {
+                val response = if (isPut) {
+                    httpClient.put("$base$path") {
+                        header("Authorization", "Bearer $token")
+                        contentType(ContentType.Application.Json)
+                        setBody(payload)
+                    }
+                } else {
+                    httpClient.post("$base$path") {
+                        header("Authorization", "Bearer $token")
+                        contentType(ContentType.Application.Json)
+                        setBody(payload)
+                    }
+                }
+                response.status to response.boundedText()
+            }.getOrNull() ?: return@withContext HubSfuHttpResult.Error(
+                statusCode = 0,
+                code = "NETWORK_ERROR",
+                message = "SFU request failed",
+            )
+            if (credentials() != creds) {
+                return@withContext HubSfuHttpResult.Error(statusCode = 0, code = "CREDENTIALS_CHANGED", message = "Credentials changed")
+            }
+            if (reply.first == HttpStatusCode.OK || reply.first == HttpStatusCode.Created) {
+                val decoded = HubRestCodec.decodeOrNull<Resp>(reply.second)
+                    ?: return@withContext HubSfuHttpResult.Error(
+                        statusCode = reply.first.value,
+                        code = "BAD_JSON",
+                        message = "Malformed SFU response",
+                    )
+                return@withContext HubSfuHttpResult.Success(decoded)
+            }
+            val errBody = HubRestCodec.decodeOrNull<ErrorBody>(reply.second)
+            lastError = HubSfuHttpResult.Error(
+                statusCode = reply.first.value,
+                code = errBody?.code ?: "HTTP_${reply.first.value}",
+                message = errBody?.message ?: "SFU request rejected (${reply.first.value})",
+            )
+            if (reply.first != HttpStatusCode.Unauthorized) return@withContext lastError
+        }
+        lastError
     }
 
     private fun baseUrlFor(creds: EnrollmentCredentials): String? =

@@ -197,3 +197,86 @@ data class MasterMonitorOrgDto(
     /** Both listing switches are on, so the organisation shows in the app's list. */
     val listed: Boolean = false,
 )
+
+// ------------------------------------------------------------------------------------------------- Cloudflare pool (Stream C)
+
+/** "Add account" (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5). The token is never sent back. */
+@Serializable
+data class MasterCfAddRequest(val label: String = "", val accountId: String = "", val apiToken: String = "", val includedGb: Long = 1000) {
+    override fun toString(): String = "MasterCfAddRequest($label)"
+}
+
+/** "Edit account": a missing field keeps its value; [apiToken] replaces the token after it is verified. */
+@Serializable
+data class MasterCfEditRequest(
+    val label: String? = null,
+    val includedGb: Long? = null,
+    val warnPercent: Long? = null,
+    val active: Boolean? = null,
+    val apiToken: String? = null,
+) {
+    override fun toString(): String = "MasterCfEditRequest($label)"
+}
+
+/** An organisation that uses an account, with its usage in that account this month. */
+@Serializable
+data class MasterCfAssignedDto(
+    val orgId: Long,
+    val slug: String,
+    val displayName: String,
+    /** `primary` or `backup`. */
+    val role: String,
+    val egressBytes: Long,
+    val ingressBytes: Long,
+)
+
+@Serializable
+data class MasterCfAccountDto(
+    val cfId: Long,
+    val label: String,
+    /** The first 8 characters of the Cloudflare account id. */
+    val accountIdShort: String,
+    val active: Boolean,
+    val includedGb: Long,
+    val warnPercent: Long,
+    val lastCheckAtMs: Long? = null,
+    /** The status of the last failed check (an HTTP status, `timeout`, `graphql`...); null when it worked. */
+    val lastCheckError: String? = null,
+    val egressBytes: Long,
+    val ingressBytes: Long,
+    /** Whole percent of [includedGb] used (egress, as billed); null when the account includes 0 GB. */
+    val percentUsed: Int? = null,
+    val warn: Boolean,
+    /** "Other keys in this account". */
+    val otherEgressBytes: Long,
+    val orgs: List<MasterCfAssignedDto>,
+)
+
+/** The Cloudflare page and the Organisations tile, for [month] (`YYYY-MM`, UTC). */
+@Serializable
+data class MasterCfOverviewDto(
+    val month: String,
+    val accounts: List<MasterCfAccountDto>,
+    val totalEgressBytes: Long,
+    val totalIngressBytes: Long,
+    /** Accounts past their warn percent this month. */
+    val warnings: Int,
+)
+
+@Serializable
+data class MasterCfChoiceDto(val cfId: Long, val label: String, val active: Boolean)
+
+@Serializable
+data class MasterCfMonthDto(val month: String, val egressBytes: Long, val ingressBytes: Long)
+
+/** "Organisation detail → Cloudflare". [months] is newest first, 6 of them. */
+@Serializable
+data class MasterOrgCfDto(
+    val primaryCfId: Long? = null,
+    val backupCfId: Long? = null,
+    val accounts: List<MasterCfChoiceDto>,
+    val months: List<MasterCfMonthDto>,
+)
+
+@Serializable
+data class MasterOrgCfRequest(val primaryCfId: Long? = null, val backupCfId: Long? = null)

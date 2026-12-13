@@ -206,15 +206,17 @@ actions (unknown actions decode to null). `groupId` is the conversation, while `
 instance — one group can host a second call later under a new `callId`.
 
 ```text
-FLASH_CALL action=ginvite   callId=<uuid> groupId=<uuid> from=<id> name=<escaped> video=<true|false> members=<id,id,…> [band=<b>] [vr=1]
-FLASH_CALL action=gaccept   callId=<uuid> groupId=<uuid> from=<id> [band=<b>] [vr=1]
+FLASH_CALL action=ginvite   callId=<uuid> groupId=<uuid> from=<id> name=<escaped> video=<true|false> members=<id,id,…> [band=<b>] [vr=1] [sfu=1]
+FLASH_CALL action=gaccept   callId=<uuid> groupId=<uuid> from=<id> [band=<b>] [vr=1] [sfu=1] [sg=<n>]
 FLASH_CALL action=gdecline  callId=<uuid> groupId=<uuid> from=<id>
 FLASH_CALL action=gfull     callId=<uuid> groupId=<uuid> from=<id> max=<n>
-FLASH_CALL action=gjoin     callId=<uuid> groupId=<uuid> from=<id> name=<escaped> [band=<b>] [vr=1]
+FLASH_CALL action=gjoin     callId=<uuid> groupId=<uuid> from=<id> name=<escaped> [band=<b>] [vr=1] [sfu=1] [sg=<n>]
 FLASH_CALL action=ghangup   callId=<uuid> groupId=<uuid> from=<id>
-FLASH_CALL action=gpresence callId=<uuid> groupId=<uuid> from=<id> name=<escaped> video=<true|false> count=<n> [band=<b>] [vr=1] [vfree=<n>]
+FLASH_CALL action=gpresence callId=<uuid> groupId=<uuid> from=<id> name=<escaped> video=<true|false> count=<n> [band=<b>] [vr=1] [vfree=<n>] [sfu=1] [sg=<n>]
 FLASH_CALL action=gquery    callId=<uuid> groupId=<uuid> from=<id>
 ```
+
+- `sfu=1` and `sg=<n>` (Stream C Phase C3, ADR-398): optional additive tokens omitted for LAN/TURN mesh calls. `sfu=1` declares that the call uses the single-route Cloudflare Realtime SFU with mandatory C3-E2EE frame encryption (selected only when at least one peer is off-LAN or relay-only is enabled, the hub and every member advertise `sfu1`, and a `GROUP_SEALED_V1` epoch key is available; never splits a call). `sg=<n>` carries the sender's monotonically increasing SFU session generation (`>= 1`) so peers re-subscribe cleanly after a publisher reconnects.
 
 - `ginvite`: initiator -> every invited member. `members` is the comma-separated id list the
   initiator is inviting (omitted when empty); receivers seed their known-member set from it, which
@@ -1426,7 +1428,13 @@ JSON bodies, UTF-8, at most 64 KiB. Success bodies are the DTOs in `rest/RestDto
 | `POST /api/v1/enroll` | invite token + PoP | `EnrollRequest {token, deviceId, subjectPublicKey, friendlyName, proof}` | `EnrollResponse {status ENROLLED, serverId, rootFingerprint, rootPublicKey, deviceCert, delegationChain, hubName}`. Re-enrolling an existing `deviceId` bumps the member/directory version, clears old department admin/group/pre-auth/join-request scope (`cleanupDepartmentTransition`), revokes old bearer tokens, and kicks any live relay session (`FLASH_KICK reason="re_enrolled"`) | served (updated ADR-386) |
 | `POST /api/v1/enroll/renew` | signature | `RenewRequest {serverNonce, clientNonce, deviceId, deviceCert, delegationChain, signature, friendlyName?}` (`friendlyName` optional, excluded from `HubAuth.renewProofBytes`) | `EnrollResponse {status RENEWED, ...}` with a NEW serial; if `friendlyName` is supplied, best-effort syncs unlocked name via `DeviceNameService` without failing renewal if locked or invalid | served (Phase 2 SERVER-A, updated ADR-387) |
 | `GET /api/v1/revocations` | none (rate limited per client address) | none | signed `RevocationList` (`version` only grows; signed by the hub's delegate key, which the client checks against the delegation certificate in its stored chain); `ERR_NOT_FOUND` until the first revocation has been signed. PUBLIC since ADR-124: a revoked device has no bearer and must still be able to confirm its own revocation | served (Phase 2 SERVER-A, ADR-113; public ADR-124) |
-| `GET /api/v1/calls/ice-config` | bearer | none | `HubIceConfigDto {offLanCallingSupported, mediaPolicy, ttlSeconds, iceServers: [HubIceServerDto]}` with short-lived RFC 5766 HMAC-SHA1 TURN credentials (`ttlSeconds` clamped to `60..86400`, default `3600`); returns `429 ERR_RATE_LIMIT` under excessive polling (`HubRateLimits`) | served (HR9) |
+| `GET /api/v1/calls/ice-config` | bearer | none | `HubIceConfigDto {offLanCallingSupported, mediaPolicy, ttlSeconds, iceServers: [HubIceServerDto], sfuSupported}` with short-lived RFC 5766 HMAC-SHA1 or Cloudflare TURN credentials (`ttlSeconds` clamped to `60..86400`, default `3600`); returns `429 ERR_RATE_LIMIT` under excessive polling (`HubRateLimits`) | served (HR9, C1, C3) |
+| `POST /api/v1/calls/{callId}/sfu/session` | bearer + call membership | `SfuSessionCreateRequest {groupId?, generation, video}` | `SfuSessionCreateResponse {callId, cfSessionId, generation, publishedTracks}` (`403` non-member, `409` cap 8 video / 12 voice, `503` SFU disabled/unavailable) | served (C3, ADR-398) |
+| `POST /api/v1/calls/{callId}/sfu/publish` | bearer + call membership | `SfuPublishRequest {generation, sessionDescription, tracks}` (SDP <= 64 KiB, <= 4 tracks) | `SfuPublishResponse {generation, sessionDescription?, requiresImmediateRenegotiation, tracks}` (hub assigns `<callId8>-<deviceId8>-<kind>-<gen>` track names; serialised per `cfSessionId`) | served (C3, ADR-398) |
+| `POST /api/v1/calls/{callId}/sfu/subscribe` | bearer + call membership | `SfuSubscribeRequest {generation, tracks: [{publisherDeviceId, kind}]}` | `SfuSubscribeResponse {generation, sessionDescription?, requiresImmediateRenegotiation, tracks}` (resolves publisher session & track names only from server table; `403` forged/non-member publisher) | served (C3, ADR-398) |
+| `PUT /api/v1/calls/{callId}/sfu/renegotiate` | bearer + call membership | `SfuRenegotiateRequest {generation, sessionDescription}` (SDP <= 64 KiB) | `SfuRenegotiateResponse {ok, generation}` | served (C3, ADR-398) |
+| `POST /api/v1/calls/{callId}/sfu/unsubscribe` | bearer + call membership | `SfuUnsubscribeRequest {generation, mids, sessionDescription?, force}` | `SfuUnsubscribeResponse {generation, sessionDescription?, requiresImmediateRenegotiation, tracks}` | served (C3, ADR-398) |
+| `POST /api/v1/calls/{callId}/sfu/leave` | bearer + call membership | `SfuLeaveRequest {generation}` | `SfuLeaveResponse {ok, closedTracks}` (closes published tracks and removes participant session state; expired sessions swept after 10 min) | served (C3, ADR-398) |
 | `POST /api/v1/device/unenroll` | bearer | none | the device revokes its own certificates and frees its id | served (Phase 2 SERVER-A) |
 | `GET /api/v1/directory/me` | bearer | none | the caller's own `MeDto` (`deviceId`, `role`, `departmentId`, `displayName`, `groupIds`, `adminOfDepartments`, `certSerial`, `certExpiresAt`, `nameLocked`) | served (updated ADR-387) |
 | `GET /api/v1/directory/sync` | bearer | `since` (or `sinceVersion`), `epoch` (or `directoryEpoch`), `limit` (or `pageSize`), `cursor` optional | `DirectorySyncDto`: synchronisation stream of departments, members with signed `OrgMemberStatement`, tombstones, and active delegation chain for offline organization trust; rate-limited per device to a burst of 60 pages then 1 per second (`429 ERR_RATE_LIMIT`; one 20,000-member full sync is 40 pages) | served (Plan B Phase B1) |
@@ -1647,8 +1655,11 @@ for environment variables, CLI flags and accepted values.
 | `FLASH_CHALLENGE_TIMEOUT_MS`, `FLASH_MAILBOX_TTL_DAYS` | 60000, 7 | challenge lifetime; mailbox TTL |
 | `FLASH_STUN_URLS`, `FLASH_TURN_URLS` | empty | comma-separated `stun:`/`stuns:` and `turn:`/`turns:` URLs advertised by `/api/v1/calls/ice-config` |
 | `FLASH_TURN_SECRET` | unset | shared HMAC-SHA1 secret (`coturn` `use-auth-secret`) for ephemeral TURN credentials |
-| `FLASH_CALL_ICE_TTL_SECONDS` | `3600` | lifetime of minted ICE credentials (`60..86400` seconds) |
+| `FLASH_CALL_ICE_TTL_SECONDS` | `3600` | lifetime of minted ICE credentials (`60..86400` seconds); with Cloudflare the hub clamps it to `600..86400` and answers the remaining lifetime of a cached issue |
+| `FLASH_TURN_PROVIDER` | unset (`coturn` when `FLASH_TURN_SECRET` is set, otherwise none) | `coturn`, `cloudflare` or `none` (Stream C, ADR-398; written 2026-12-11 without a build). A master ignores `cloudflare` and uses its account pool |
+| `FLASH_CF_TURN_KEY_ID_FILE`, `FLASH_CF_TURN_API_TOKEN_FILE` | unset | files (owner-only permissions, `SecureFiles`) with the Cloudflare TURN key id and its API token; both required with `FLASH_TURN_PROVIDER=cloudflare`, startup refuses otherwise and names the variable |
 | `FLASH_CALL_MEDIA_POLICY` | `DIRECT_PREFERRED_RELAY_FALLBACK` | `DIRECT_ONLY`, `DIRECT_PREFERRED_RELAY_FALLBACK`, or `RELAY_ONLY` |
+| `FLASH_CF_SFU_APP_ID_FILE`, `FLASH_CF_SFU_APP_SECRET_FILE` | empty | secret files for Cloudflare Realtime SFU (both required together; enables `sfuSupported = true` on `HubInfo` and `HubIceConfigDto` and activates `/api/v1/calls/{callId}/sfu/*`) |
 | `FLASH_ALLOW_PERSONAL_HUB_LINK` | `true` | whether clients may link personal/local groups to this Hub |
 | `FLASH_GROUP_E2EE_MODE` | `E2EE_REQUIRED` | organisation group encryption mode: `E2EE_REQUIRED` or `HUB_INSPECTABLE` |
 
@@ -1767,6 +1778,18 @@ contract and relay wire v2 unchanged. Built in M3 and host-tested; not deployed.
     /mail/test` `{email}` queues `master_test` and answers `{message: "Test email sent to <address>."}`, `409` "Email isn't
     set up. Links are shown here instead." without SMTP. `POST /mail/{id}/retry` brings a queued row forward to now (`204`);
     a sent or failed row answers `409`.
+  - Cloudflare (Stream C, ADR-398, written 2026-12-11 without a build): `GET /cloudflare` answers `MasterCfOverviewDto {month,
+    accounts, totalEgressBytes, totalIngressBytes, warnings}` for the current UTC month; each account `{cfId, label,
+    accountIdShort, active, includedGb, warnPercent, lastCheckAtMs?, lastCheckError?, egressBytes, ingressBytes, percentUsed?, warn,
+    otherEgressBytes, orgs: [{orgId, slug, displayName, role, egressBytes, ingressBytes}]}`. No token or key secret is ever
+    answered. `POST /cloudflare/accounts` `{label, accountId, apiToken, includedGb}` verifies the token (creates and deletes a
+    `flash-verify-…` TURN key, runs one usage query) and answers the overview with `201`; `PUT /cloudflare/accounts/{cfId}`
+    `{label?, includedGb?, warnPercent?, active?, apiToken?}` (a new token is verified; disabling a primary answers `409`).
+    `GET /orgs/{id}/cloudflare` answers `MasterOrgCfDto {primaryCfId?, backupCfId?, accounts: [{cfId, label, active}], months}`
+    (six `{month, egressBytes, ingressBytes}`, newest first); `PUT /orgs/{id}/cloudflare` `{primaryCfId?, backupCfId?}` creates
+    the new `flash-org-<slug>` keys, stores and switches them in one transaction, then deletes the replaced keys. Refusals: `400`
+    for a malformed field, `409` otherwise, `404` without a pool or for an unknown account; every change is in the master audit
+    (`cf.account.add`, `cf.account.edit`, `org.cloudflare.assign`, `cf.usage.warn`, `cf.key.orphans_deleted`).
   - Monitoring (ADR-402, 2026-12-10): `GET /monitor` answers `MasterMonitorDto {generatedAtMs, host, database, mail, orgs}`:
     `host {uptimeMs, heapUsedBytes, heapMaxBytes, threads, processors, loadAverage?, processCpu?, diskFreeBytes?, diskTotalBytes?,
     version}`, `database {connections?, maxConnections?, masterBytes?}`, `mail {configured, queued, failed, sent}` and per
@@ -2287,7 +2310,11 @@ enrolment credential. No manual pairing pin is changed.
 ## Off-LAN Voice and Video Calling (HR9)
 
 - **Capability advertising:** `GET /api/v1/hub` (`HubInfo`) exposes `offLanCallingSupported: Boolean` (`true` only when the Hub has STUN or TURN URLs configured and is ready to mint ICE config). Clients show off-LAN call controls only when `offLanCallingSupported` is true, ICE servers are available, and the relay WebSocket is connected; LAN call controls continue to rely on direct LAN session availability.
-- **Short-lived ICE config:** `GET /api/v1/calls/ice-config` (device bearer, revocation-enforced, rate-limited) returns `HubIceConfigDto {offLanCallingSupported, mediaPolicy, ttlSeconds, iceServers: [HubIceServerDto]}` (`HubIceServerDto {urls, username, credential}`, default `ttlSeconds = 3600`, coerced to `60..86400`). When `FLASH_TURN_SECRET` is configured, each `turn:`/`turns:` entry receives RFC 5766 HMAC-SHA1 time-limited credentials (`username = "<expiryEpochSec>:<deviceId>"`, `credential = Base64(HMAC-SHA1(secret, username))`).
+- **Short-lived ICE config:** `GET /api/v1/calls/ice-config` (device bearer, revocation-enforced, rate-limited) returns `HubIceConfigDto {offLanCallingSupported, mediaPolicy, ttlSeconds, iceServers: [HubIceServerDto], sfuSupported}` (`HubIceServerDto {urls, username, credential}`, default `ttlSeconds = 3600`, coerced to `60..86400`). When `FLASH_TURN_SECRET` is configured, each `turn:`/`turns:` entry receives RFC 5766 HMAC-SHA1 time-limited credentials (`username = "<expiryEpochSec>:<deviceId>"`, `credential = Base64(HMAC-SHA1(secret, username))`). **Stream C (ADR-398):** with `FLASH_TURN_PROVIDER=cloudflare` (or a master's per-organisation Cloudflare account) the TURN entries are Cloudflare's own `generate-ice-servers` answer; the wire shape is unchanged. The hub caches an issue per device and answers its **remaining** lifetime as `ttlSeconds`; when the provider fails it answers STUN only, or `offLanCallingSupported = false` under `RELAY_ONLY`, which also removes every non-`turn:`/`turns:` URL. The route has its own `callIce` limit (30 burst, one every 2 s per device). LAN calls never request this route.
+- **Cloudflare Realtime SFU control plane & mandatory C3-E2EE (Stream C Phase C3, ADR-398, OD-2):**
+  - Capability negotiation: clients and hubs advertise `FEATURE_CALL_SFU = "sfu1"` (plus `sfuSupported: Boolean` on `HubInfo` and `HubIceConfigDto`). A group call selects SFU only when at least one member is off-LAN (or user relay-only is enabled), the hub and every member support `sfu1`, and a `GROUP_SEALED_V1` epoch key is held; otherwise it uses LAN mesh (all LAN, relay-only off) or TURN mesh (mixed builds / no SFU / no key). One call never splits across routes.
+  - Control-plane routes: `POST /api/v1/calls/{callId}/sfu/{session,publish,subscribe,unsubscribe,leave}` and `PUT /api/v1/calls/{callId}/sfu/renegotiate` (rate-limited via `HubRateLimits.callSfu`, per-`cfSessionId` mutex preventing SDP glare, 64 KiB SDP limit, 4 published tracks/member max, cap 8 video / 12 voice, 10-min expiry, server-owned track name table rejecting forged/non-member publishers with `403`).
+  - Mandatory E2EE media frame format (C3-E2EE): keyed from `GROUP_SEALED_V1` `(groupId, epoch, keyBytes)` via `callMaterial = HMAC-SHA256(keyBytes, "flash-sfu-e2ee-v1|groupId|epoch|callId")`, slot `keyIndex = floorMod(epoch, 16)`, `ratchetSalt = "FlashSfuE2eeSaltV1"`, PBKDF2-HMAC-SHA256 (100,000 iterations → 16-byte AES-128-GCM key). Frame layout matches libwebrtc m125 `FrameCryptor` byte-for-byte on Android (`org.webrtc.FrameCryptor`) and Desktop (`RTCEncodedFrameTransformer`): `unencryptedHeader[U] || ciphertext || gcmTag[16] || iv[12] || 0x0C || keyIndex` (`AAD = unencryptedHeader`, `iv = be32(ssrc) || be32(ts) || be32(ts - (sendCount % 0xFFFF))`; `U`: Opus `1`, VP8 `10` key / `3` delta, H.264 `first(IDR|Slice).payloadStartOffset + 2` with `H264::WriteRbsp`/`ParseRbsp` emulation-prevention escaping, AV1 `0`). Fail-closed: frames without a valid key or failing GCM auth are dropped (never forwarded in cleartext).
 - **Ephemeral relay frame `FLASH_CALL_SIGNAL` (`RelayFrame.CallSignal`):**
   Fields: `to`, `from` (stamped by Hub from the authenticated device ID, never caller-trusted), `callId`, `signalId`, `seq` (monotonic per sender per call), `issuedAt` (Unix ms), `ttlMs` (`1..60_000`), `payload` (existing `FLASH_CALL` SDP/ICE/state frame), `capabilities` (optional set).
   **Routing & security rules:**

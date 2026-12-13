@@ -349,4 +349,26 @@ class FlashInlineMetaMathTest {
         assertEquals(FlashInlineMetaMath.Mode.DOCKED, docked.mode)
         assertEquals(-1, docked.reactionsY)
     }
+
+    @Test
+    fun timeBorrowsOnlyTheGutterAndPreservesTheBodyMeasure() {
+        // Include every pixel across the transition to the 580 dp desktop cap.
+        for (width in 160..960) {
+            val max = FlashInlineMetaMath.withTimeLimit(width, 32, 580)
+            val body = FlashInlineMetaMath.readingLimit(max, 32, 580)
+            val original = (width * 0.78f).toInt().coerceAtMost(580)
+            assertTrue(max <= 580 && max <= width * 0.92f)
+            assertTrue(max in original..(original + 32))
+            assertTrue(body in (original - 1)..(original + 1), "width=$width body=$body original=$original")
+        }
+        val limit = FlashInlineMetaMath.withTimeLimit(248, 32, 580) - 24
+        for (rtl in listOf(false, true)) {
+            val result = FlashInlineMetaMath.place(
+                lastLineRight = 128f, lastLineWidthLimit = limit, metaWidth = 50, gap = 4,
+                rtl = rtl, textHeight = 22, metaHeight = 14,
+            )
+            assertEquals(FlashInlineMetaMath.Mode.INLINE, result.mode)
+            assertEquals(22, result.totalHeightPx)
+        }
+    }
 }

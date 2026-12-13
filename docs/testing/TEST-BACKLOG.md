@@ -10583,10 +10583,72 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 
 | ID | Phase | Check | Pass |
 |---|---|---|---|
-| CFTURN-01..06 | C1 | See the plan §4.4 table (mobile data ↔ Wi-Fi, relay-only, TTL renewal, 3-network group, LAN call never uses Cloudflare, wrong token) | As in the plan |
-| CFTURN-07 | C2 | A 10-min relay call, then wait 2 h and open the master Cloudflare page | The org's and the account's usage grow by about the call's bytes (Cloudflare analytics, sampled) |
-| CFTURN-08 | C2 | A LAN call | Usage unchanged |
-| CFACC-01..06 | C1 (master mode) | Account pool: add (valid token, token without analytics), two orgs on two accounts, two orgs on one account, move an org, backup failover | As in the Cloudflare plan §4.5 table; run on the test server (D-16) |
-| CFACC-07..08 | C2 | Warning at a low threshold; master restart keeps accounts, assignments and usage | As in the Cloudflare plan §5 table; run on the test server (D-16) |
+| CFTURN-01 | C1 | Standalone test hub with `FLASH_TURN_PROVIDER=cloudflare`: 1:1 voice call, a phone on mobile data and the desktop on home Wi-Fi | Audio both ways for 5 min; call stats show the selected pair; hub log `cf.api op=turn status=201`. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFTURN-02 | C1 | The same with the relay-only privacy switch on (ADR-373) | Candidate type `relay` on both sides; the call works. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFTURN-03 | C1 | A 1:1 video call longer than the TTL (`FLASH_CALL_ICE_TTL_SECONDS=600`) | No drop across the 450 s renewal; a second `cf.api op=turn` appears. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFTURN-04 | C1 | A group video call, 3 members on 3 networks | All tiles live; `call.sharedenc` shows one encode on the Android sender. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFTURN-05 | C1 | A LAN call between two devices on one Wi-Fi with the hub reachable | **No** `cf.api` line during the call; candidate type `host`. Host halves: `LanCallNeverTouchesTurnTest` (`:core:calling`) and `CloudflareIsolationTest` (`:server:calls`). Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFTURN-06 | C1 | Hub with a wrong token file | Internet calls show unavailable or STUN only; no crash; the log has the status only. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFTURN-07 | C2 | Master test server: a 10-min relay call in an org, then wait 2 h and open the master Cloudflare page | The org's and the account's usage grow by about what the call stats show (sampled); "Checked" updates. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFTURN-08 | C2 | A LAN call | Usage unchanged. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFACC-01 | C1 (master) | Add an account with a valid token | Saved; the `flash-verify-…` key is gone again in the Cloudflare dashboard; the console never shows the token. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFACC-02 | C1 (master) | Add an account with a token without Account Analytics | Refused with "This token can't read analytics (Cloudflare answered …)."; nothing saved. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFACC-03 | C1 (master) | Org A on account 1, org B on account 2; a call in each | Each org's calls use its own `flash-org-<slug>` key (dashboard). Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFACC-04 | C1 (master) | Two orgs on one account | Two keys in that account, one per org. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFACC-05 | C1 (master) | Move an org to another account | A new key is created before the old one is deleted; calls keep working. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFACC-06 | C1 (master) | Break the primary key (delete it in the dashboard) while a backup is set | Calls still connect; `failover=backup org=<slug>` in the log. The console does **not** show this failure (ADR-398 deviation). Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFACC-07 | C2 | Set "Warn at" to 1 % on a test account and make a call; set `FLASH_MASTER_ALERT_EMAILS` | One banner on Organisations, one `cf.usage.warn` audit entry and one email that month. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
+| CFACC-08 | C2 | Restart the master | Accounts, assignments and usage history are intact; tokens still work. Status: TODO (code written 2026-12-11 on `feature/internet-calls` without a build: not compiled, not run; host tests written, not run) |
 | CFTURN-09 | C4 | — | OBSOLETE before written: push is on hold (D-15) |
-| CFSFU-01..10 | C3 | Written when C3 starts (blocked on OD-2) | — |
+| CFSFU-01 | C3 | 4-device internet video group call (LTE + Wi-Fi, all `sfu1`, hub with Cloudflare SFU app secrets) | All 4 publish once over one SFU `PeerConnection` (`cf.sfu op=gen_ready gen=1`); smooth two-way audio + video; hub sees only `cf.sfu` control-plane calls, zero media bytes. Status: TODO (C3 host-verified 2026-12-13; device + test-server run owed) |
+| CFSFU-02 | C3 | 8-person online SFU video call (`FlashGroupCallLimits.MAX_VIDEO_PARTICIPANTS = 8`) + tile scroll/pin | 9th joiner receives `gfull` / server `409`; each receiver holds all 7 remote audio tracks and at most 4 remote video tracks; pinning/scrolling swaps visible video MIDs (`unsubscribe` + `subscribe`) without interrupting audio. Status: TODO (host-verified by `SfuSubscriptionPlannerTest` & `CallSfuServiceTest`; live 8-device run owed) |
+| CFSFU-03 | C3-E2EE | Mandatory E2EE media verification on SFU (Android + Desktop) | Every sender/receiver attaches `PlatformFrameCryptorSession` (`call.e2ee op=key_installed`); decryptor without group epoch key drops frames (fail-closed, zero cleartext media); missing `GROUP_SEALED_V1` key refuses SFU. Status: TODO (host-verified by `FrameCryptorWireCodecTest` & `SfuGroupMediaTransportTest`; packet/media inspection on test SFU owed) |
+| CFSFU-04 | C3-E2EE | Cross-platform Android ↔ Desktop E2EE SFU call (VP8, H.264, Opus) | Android `org.webrtc.FrameCryptor` and Desktop `RTCEncodedFrameTransformer` decrypt each other's audio and video frames cleanly with no green/corrupt frames or H.264 RBSP artifacts. Status: TODO (wire format golden-vector verified by `FrameCryptorWireCodecTest`; live Android↔Desktop SFU run owed) |
+| CFSFU-05 | C3-E2EE | Mid-call `GROUP_SEALED_V1` epoch key rotation (member join/leave during active SFU call) | New epoch key installs into slot `floorMod(epoch, 16)` without dropping the call; remaining members recover cleanly within one keyframe; removed member cannot decrypt post-rotation frames. Status: TODO (host-verified by `FrameCryptorWireCodecTest` & `SfuGroupMediaTransportTest`; live run owed) |
+| CFSFU-06 | C3 | Mixed old/new group call (one member build lacks `sfu1`) | Initiator selects `TURN_MESH` (never splits); all members join the same mesh call and hear/see each other. Status: TODO (host-verified by `GroupCallRouteSelectorTest`; live mixed-build run owed) |
+| CFSFU-07 | C3 | LAN-only group call with SFU-enabled hub reachable | Initiator selects `LAN_MESH`; zero `/api/v1/calls/{callId}/sfu/*` and zero `cf.api op=sfu.*` calls occur. Status: TODO (host-verified by `GroupCallRouteSelectorTest` & `LanCallNeverTouchesTurnTest`; live LAN run owed) |
+| CFSFU-08 | C3 | Brief network hiccup (`IceConnectionState.Disconnected` >= 5 s) on one SFU participant | Client runs ICE restart (`cf.sfu op=ice_restart`) on same generation and media resumes without recreating the session; transient < 5 s drop does not trigger restart. Status: TODO (host-verified by `SfuGroupMediaTransportTest`; live LTE toggle owed) |
+| CFSFU-09 | C3 | Hard transport loss (`PeerConnectionState.Failed`) and repeated failure cap (3 failures in 60 s) | First failure closes old PC, creates `generation + 1` SFU session, re-publishes/re-subscribes, announces `sg=2`, and ignores stale gen-1 events; 3 failures inside 60 s end the call cleanly with `"Internet call lost"`. Status: TODO (host-verified by `SfuGroupMediaTransportTest` & `FlashCallMediaTextTest`; live run owed) |
+| CFSFU-10 | C3 | Security abuse checks against live hub SFU routes | Non-member gets `403`; subscribing to a forged/non-member `publisherDeviceId` gets `403` (`cf.sfu ... reason=forged_or_non_member`); SDP > 64 KiB and > 4 published tracks are rejected (`400`/`413`); secrets never appear in logs. Status: TODO (host-verified by `CallSfuServiceTest` & `CallSfuRoutesTest`; live test-server smoke owed) |
+
+### CUST-03 — Enter key (CHAT-CUSTOMIZATION-PORT §4 C3, §10)
+
+- Setup: Android with hardware and soft keyboards (CJK and predictive IMEs), desktop. Include RTL, dark theme, keyboard-only and TalkBack, 320 dp, 200% text and LOW/ULTRA_LOW.
+- Steps: search Chats for Enter key. Select each mode and relaunch after a process kill. Try Enter and numpad Enter with Shift and Ctrl, hold while composing, quickly type then delete, paste multiline text, open emoji picker and press Enter. Try spaces, one staged file without text and an already sending file. Reset.
+- Pass: shortcuts match chosen mode and reset to platform. Shift adds a line. A composition commits once without sending. Rapid edits persist. Paste and picker selection never submit. Blank text sends only a ready file, once. Android requests Send only for Enter sends. Record actual key displayed by each multiline IME. Labels and selected state remain readable and announced.
+- Status: TODO
+
+### CUST-04 — Quick reactions (CHAT-CUSTOMIZATION-PORT §4 C4, §10)
+
+- Setup: desktop and Android, active chat and Settings. Include 320 dp, RTL, 200% font, keyboard-only, TalkBack, dark mode, LOW and ULTRA_LOW.
+- Steps: choose six emoji including a duplicate, reorder by long-press drag and arrows, cancel a drag, kill and relaunch. Check an unsupported glyph. In landscape with a long outgoing message, Close must stay clear of every action. Open a chat, change the double-tap switch both ways and reopen the context menu. Try single tap, double tap and manual reactions, then Reset.
+- Pass: all six choices remain reachable and ordered, duplicates swap, cancelled drags discard, unsupported glyph stays stored. Off removes single-tap delay and quick action. On toggles 👍 once. Manual reactions always work where permitted. Reset restores the original six and page reset enables double-tap.
+- Status: TODO
+
+### CUST-05 — Message text size (CHAT-CUSTOMIZATION-PORT §4 C5, Q3)
+
+- Setup: Android and desktop. Use 320 dp, both directions, light/dark, LOW/ULTRA_LOW, keyboard and TalkBack. Prepare mixed Arabic and English text with punctuation, a long highlighted link, reply, captioned album, emoji-only message and a grouped outgoing sequence with wash.
+- Steps: compare all five choices at OS font 100% and 200%. Check the preview against a conversation, search, long-press focus, page back, add a reaction, switch chats and relaunch after a process kill. Reset.
+- Pass: only message content and quoted replies change size. Inline time wraps cleanly. No clipped glyphs or overlap, broken grouped corners or lost wash. Search, link hit boxes, paging and DT-05 anchors work. Settings labels remain readable, size and selection announced. At OS 200%, 130% and 150% reach the same ceiling. Reset returns to 100%.
+- Status: TODO
+
+### CUST-05-SIGNOFF — Owner look review (CHAT-CUSTOMIZATION-PORT §5.5, §10)
+
+- Setup: owner, Telegram references T14/T15, CUST-05 on both hosts and desktop/build/reports/chat-text-size/preview-{100,200}.png from DesktopChatTextScaleTest.
+- Steps: compare readability, reflow, size control and preview with the references, allowing the deviations in message-bubble.md.
+- Pass: owner explicitly accepts the C5 appearance on both hosts. Record date, build and devices before continuing to C6.
+- Status: TODO
+
+### CUST-PERF-01 — Seeded conversation scroll (CHAT-CUSTOMIZATION-PORT §5.4)
+
+- Setup: slowest Android phone, benchmark seeded conversation journey, baseline and C5 at 150%. Repeat after C6/C9 photo wallpaper and C7 Comfortable become available.
+- Steps: run identical scrolling journeys at each setting and capture frame timings and allocations.
+- Pass: meets CHAT-BUBBLES-TELEGRAM-UPGRADE §5.4 scroll budget, with no new per-frame allocations. Log measurements in logs/experiments.md.
+- Status: TODO
+
+### CUST-05-TIME — Compact message timestamps (C5 review, ERROR-1146)
+
+- Setup: Android and desktop, narrow and wide chats. Include LTR and RTL interfaces, mixed paragraphs, 85–150% message size and 100–200% system size.
+- Steps: compare "ok" and "See you at noon." in outgoing bubbles. Reply to "Meet me by the library?" and check both times. Test a trailing newline, a long last line, a group count, reactions, an invite, a caption and ULTRA_LOW. Tap time and delivery ticks separately, long-press, right-click and try TalkBack.
+- Pass: at default size no extra time row on the sample reply. Body text keeps its size, the clock and ticks never overlap the text, and a crowded line or explicit break can still use a footer. In standard text bubbles and captions, time opens Message options and the badge opens Message Info when offered. Invites retain the menu button. ULTRA_LOW keeps its plain clock. Verify long press and secondary click. Resize the desktop pane through 700–745 dp and check for abrupt changes in line length.
+- Status: TODO

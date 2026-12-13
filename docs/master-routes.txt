@@ -14,13 +14,16 @@ DELETE /master/api/v1/session
 GET /
 GET /master
 GET /master/api/v1/audit
+GET /master/api/v1/cloudflare
 GET /master/api/v1/mail
 GET /master/api/v1/monitor
 GET /master/api/v1/orgs
 GET /master/api/v1/orgs/{id}
+GET /master/api/v1/orgs/{id}/cloudflare
 GET /master/api/v1/session
 GET /master/ui/shared/{...}
 GET /master/ui/{...}
+POST /master/api/v1/cloudflare/accounts
 POST /master/api/v1/mail/test
 POST /master/api/v1/mail/{id}/retry
 POST /master/api/v1/orgs
@@ -35,6 +38,8 @@ POST /master/api/v1/orgs/{id}/resume
 POST /master/api/v1/orgs/{id}/retry
 POST /master/api/v1/orgs/{id}/suspend
 POST /master/api/v1/session
+PUT /master/api/v1/cloudflare/accounts/{cfId}
+PUT /master/api/v1/orgs/{id}/cloudflare
 PUT /master/api/v1/orgs/{id}/listing
 PUT /master/api/v1/orgs/{id}/max-devices
 

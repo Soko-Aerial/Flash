@@ -45,4 +45,15 @@ class FlashInlineMetaWiringTest {
         assertTrue(bubble.contains("FlashInlineInviteCard("))
         assertFalse(bubble.contains("SubcomposeLayout"))
     }
+
+    @Test
+    fun clockOpensActionsAndDirectionComesFromTheLastParagraph() {
+        val bubble = stripComments(source("ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/chat/FlashMessageBubble.kt"))
+        assertTrue(bubble.contains("textLayout.getParagraphDirection(start)"))
+        assertTrue(bubble.contains("textLayout.getLineStart(textLayout.lineCount - 1)"))
+        assertTrue(bubble.contains("val clock = if (compact && onOpenActions != null)"))
+        assertTrue(bubble.contains("modifier = clock,"))
+        assertTrue(bubble.contains("if (!compact && onOpenActions != null)"))
+        assertTrue(bubble.contains("onClickLabel = FlashMessageInfoMath.BADGE_ACTION_LABEL"))
+    }
 }

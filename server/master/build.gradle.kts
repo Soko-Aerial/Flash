@@ -38,6 +38,9 @@ dependencies {
     api(project(":server:identity"))
     // M6: the outbox and its worker (§10.6); tenants reach it only through OrgHooks.queueMail.
     implementation(project(":server:mail"))
+    // Stream C (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5, §5; MASTER-MULTITENANT §6b): the Cloudflare account pool and usage use the
+    // one CloudflareApi of :server:calls; TenantSpec carries its TurnAccount type, hence api.
+    api(project(":server:calls"))
     implementation(project(":core:security"))
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.websockets)

@@ -1,0 +1,21 @@
+{
+  "data": {
+    "viewer": {
+      "accounts": [
+        {
+          "callsTurnUsageAdaptiveGroups": [
+            {
+              "dimensions": {
+                "keyId": "82a58d0aeabfa8f4a4e0c4a9efc9cda5"
+              },
+              "sum": {
+                "egressBytes": 160040068147
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "errors": null
+}

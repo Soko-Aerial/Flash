@@ -477,3 +477,43 @@ Performance budget: Zero per-frame or per-recomposition heap allocations; all `S
 
 ---
 *Phase 0 baseline and post-`B1–B7` host metrics recorded in `EXP-144` (`logs/experiments.md`), `performance.md`, and `BUB-01..12` / `BUB-PERF-01` (`docs/testing/TEST-BACKLOG.md`).*
+
+## C5 · Message text size · DESIGNED 2026-12-13
+
+Telegram customization research T14/T15 reports “Text size is a slider from 12 to 30”.
+Flash uses five wrapping radio options under Chats and a live incoming message followed by
+an outgoing reply. These are real bubbles, with no preview operations. Avoid a global density
+override (it resizes controls) and a separate preview renderer (it drifts from B2).
+Scope the choice with a CompositionLocal around message content. Multiply both sp size and
+line height by the chosen percentage, limiting the nominal OS × choice product to 2.5.
+Android retains its native nonlinear sp conversion. See [scalable content](https://developer.android.com/develop/ui/compose/accessibility/scalable-content)
+(verified 2026-12-13). Metadata, reaction chips, names outside quotes and navigation keep their
+own styles. Test extreme choices with B2 placement and run existing album, anchor and paging suites.
+Check grouping, wash, search, RTL, narrow layouts and native fonts on both hosts in CUST-05.
+
+| What differs | Why | Who decided | Test that pins it |
+|---|---|---|---|
+| Five percentages, chat content only | Owner decision | Q3, 2026-12-01 | FlashChatTextScaleTest, CUST-05 |
+| Effective ceiling of 2.5, wrapping targets | Accessibility | Plan D6 | FlashChatTextScaleTest, CUST-05-SIGNOFF |
+
+Desktop review of the 200% RTL fixture exposed punctuation on the wrong side of English
+messages. Resolve each message paragraph from its content, keeping the bubble and quote
+bar aligned with the interface. Verified [TextDirection.Content](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/style/TextDirection)
+on 2026-12-13. Compare mixed scripts in CUST-05.
+
+### C5 review — compact time and status · DESIGNED 2026-12-13
+
+Owner feedback on the first previews: the extra line for time makes messages too tall.
+Follow B2's Telegram last-line placement. Keep the 78% reading width and permit text
+bubbles to grow up to 32 dp for metadata, bounded by 92% and the 580 dp desktop cap.
+Near the desktop cap,
+take at most half the remaining width for the time so resizing stays smooth.
+Use the clock itself for Message options in the inline layout. Keep long press, secondary
+click and the independent Message Info badge. This recovers the 28 dp previously spent
+on the extra button and its spacer. Keep the original menu button in dedicated footers.
+Use the last paragraph's direction when measuring its trailing edge, even when different
+from the UI direction. Preserve a footer when time would collide with text, after an
+explicit trailing newline and on ultra-low UI. Test by rendering both directions at
+narrow width, including quotes, and comparing the same previews against 0cbc7576.
+Verified [TextLayoutResult.getParagraphDirection](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/TextLayoutResult)
+on 2026-12-13.

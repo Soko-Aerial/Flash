@@ -234,6 +234,26 @@ App log lines (`FlashProbe`, both hosts). Request ids are cut to 8 characters; n
 | `org.join` | `OrgJoinFlow` | a request moved | `step=created` with `request`; `step=poll` with `status` (`pending`, `accepted`, `rejected`, `expired`, `cancelled`, `enrolled`); `step=enrolled`, `rejected`, `expired`, `cancelled` or `used` with `request`; `step=enroll_failed` with `reason` (the enrolment failure); `step=backoff` with `seconds` (after a 429); `step=abandoned_for_invite`; `step=failed` with `reason` (`OrgJoinFailure`); `step=store_failed` / `clear_failed` with `error` (exception class) |
 | `org.join` | `AndroidPendingOrgJoinStore`, `FilePendingOrgJoinStore` | the sealed pending record could not be opened (another account or machine, damaged) and was removed | `step=store`, `result=unreadable` |
 
+## Cloudflare probes (Stream C, INTERNET-CALLS-CLOUDFLARE-PLAN §2, §4, §5)
+
+Server log lines (slf4j, `:server:calls` and `:server:master`). None carries a token, a TURN credential, a full key id (6
+characters at most) or a request body. Written 2026-12-11 without a build; `CloudflareTurnProviderTest`, `TurnProvidersTest` and
+`CloudflareUsageTest` capture the log and check it.
+
+| Probe | Emitted by | When | Fields |
+|---|---|---|---|
+| `cf.api` | `CloudflareApi` | every Cloudflare request, once per attempt | `op` (`turn`, `turn_key.create`, `turn_key.delete`, `turn_key.list`, `graphql`, `sfu.session.new`, `sfu.tracks.new`, `sfu.renegotiate`, `sfu.tracks.close`, `sfu.session.get`), `status` (HTTP status, 0 for no answer), `ms`; `attempt` on a retry; `error` (`timeout`, `io`, ...) without an answer; `key` (6 characters) for `turn` and `turn_key.delete`. `status=0 error=invalid` (no `ms`): a malformed id or token refused before any request |
+| `cf.api` | `CallIceService` | the provider gave nothing and STUN is served | `op=turn fallback=stun` (under `RELAY_ONLY` the answer is `offLanCallingSupported = false` and the `cf.api` line of the failed request is the only one) |
+| `cf.api` | `CloudflareTurnProvider` | an answer could not be used | `op=turn parse=failed`, `parse=empty`, or `drop=<n>` (entries with an unknown scheme or too long) |
+| `cf.api` | `PooledTurnProvider` | a primary failed and the backup was asked | `op=turn failover=backup org=<slug>`; `accounts=failed` when the master could not read the keys |
+| `cf.sfu` | `CallSfuService` (server), `SfuGroupMediaTransport` (client) | SFU session create/publish/subscribe/leave, authorization denial, ICE restart, failure, or generation ready | Server: `op` (`session`, `publish`, `subscribe`, `leave`, `auth`), `call` (8 chars), `device` (8 chars), optional `pub` (8 chars), `gen`, `active`, `tracks`, `errors`, `reneg`, `closedTracks`, `result=denied reason=...`, `errorCode`. Client: `call` (8 chars), `op` (`ice_restart`, `failure`, `gen_ready`), `gen`, optional `reason`, `count`. Never logs SDP, tokens, or keys |
+| `call.e2ee` | `PlatformFrameCryptorSession` (Android & Desktop) | E2EE epoch key installed or FrameCryptor state/decrypt error changes | `call` (8 chars), `op` (`key_installed`, `state`), `epoch` / `slot` (`keyIndex`), `platform` (`android`, `desktop`), or `state`/`peer` (8 chars). Never logs key material or frame bytes |
+| `cf.verify` | `CloudflarePool` | the throwaway key of "Add account" could not be deleted | `delete=failed status key` (6 characters); the daily reconcile removes it |
+| `cf.usage` | `CloudflareUsage`, `MasterServer` | a usage query failed, or the hourly refresh threw | `account` (the pool id), `month`, `result=failed`, `code` (HTTP status, `graphql`, `token`) or `error` (exception class) |
+| `cf.usage.warn` | `CloudflareUsage` | an account passed its warn percent (once per account per month) | `account`, `month`, `percent` |
+| `cf.reconcile` | `CloudflarePool`, `MasterServer` | the daily orphan reconcile | `account` with `deleted=<n>` or `status=<code>`; `result=failed error=<class>` |
+| `cf.key.delete` | `CloudflarePool` | a replaced key could not be deleted | `result=failed status account key` (6 characters) |
+
 ## Proposed namespaces (not registered, not emitted)
 
 - **`call.quality`** — proposed by stream C for `OPT-O28-03`, **not registered and not emitted**. The `call.*` namespace

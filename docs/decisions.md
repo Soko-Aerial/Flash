@@ -9388,6 +9388,74 @@ by the owner (D-15); OD-1 is not asked until the owner lifts the hold.
   analytics (`callsTurnUsageAdaptiveGroups`, *reported*, verify when building). There are no client-reported usage numbers.
 - **D-16:** every server change runs on the test server before any formal deployment (`IMPLEMENTER-EXPECTATIONS.md` §6).
 
+### Built 2026-12-11 (C1 and C2, branch `feature/internet-calls`): written without a build, not compiled, not run
+Status stays **ACCEPTED in direction**: no Gradle task, node test, test server or device has run any of this code yet.
+
+**Cloudflare documentation checked on 2026-12-10** (fetched pages; *verified* = the page states it, *reported* = inferred or
+taken from a secondary summary):
+
+| Fact | Source | |
+|---|---|---|
+| `POST https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}/credentials/generate-ice-servers`, `Authorization: Bearer <key API token>`, body `{"ttl": <seconds>}`, answer `201` with `{"iceServers": [{"urls": [...], "username"?, "credential"?}]}` (the docs' example mixes `stun:`, `turn:` and `turns:` URLs in one entry or several) | https://developers.cloudflare.com/realtime/turn/generate-credentials/ | verified |
+| No documented lower or upper bound for `ttl` | same page | verified (absence); Flash clamps to 600..86 400 s, a choice, not a Cloudflare rule |
+| Create a TURN key: `POST https://api.cloudflare.com/client/v4/accounts/{account_id}/calls/turn_keys`, body `{"name"}`, answer `201`, `result {uid, name, secret, created, modified}` | https://developers.cloudflare.com/api/resources/calls/subresources/turn/methods/create/ | verified; the plan said `key` and an SDK summary also names `key`, so the parser accepts `secret` or `key` (reported) |
+| List TURN keys: `GET .../calls/turn_keys`, `result` array of `{uid, name, created, modified}` | the same API reference (list method) | verified; pagination is **not** verified: Flash reads one page |
+| Delete a TURN key: `DELETE .../calls/turn_keys/{key_id}`, answer `200` | the same API reference (delete method) | verified |
+| TURN usage: GraphQL `POST https://api.cloudflare.com/client/v4/graphql`, dataset `callsTurnUsageAdaptiveGroups` under `viewer.accounts(filter: {accountTag})`, dimension `keyId`, sums `egressBytes` and `ingressBytes`, filters `date_geq`/`date_leq`; needs the Account Analytics permission | https://developers.cloudflare.com/realtime/turn/analytics/ | verified |
+| Usage is sampled; query one summed figure per customer per period; Cloudflare bills TURN on egress | https://developers.cloudflare.com/realtime/turn/replacing-existing/ | verified |
+| A GraphQL body is `{"query", "variables"}`; variables are typed (`string`, `Date`) | https://developers.cloudflare.com/analytics/graphql-api/getting-started/querying-basics/ | verified |
+| `date_geq`/`date_leq` take a `Date` written `YYYY-MM-DD` | inferred from the analytics examples | reported |
+| Token permission names "Calls Write" and "Account Analytics Read" | API reference "accepted permissions" and the analytics page | reported: the operator confirms them in the dashboard (plan §4.5) |
+
+**As built** (plan §8 "C1/C2 report" lists every file):
+1. `TurnCredentialProvider` with `CoturnProvider` (byte-identical HMAC output, golden test), `CloudflareTurnProvider`,
+   `CachedTurnProvider` (per device, reused while more than half its lifetime is left, one fetch for concurrent misses, LRU cap)
+   and `PooledTurnProvider` (master: primary, then backup for 5 minutes after a primary failure).
+2. One `CloudflareApi` (JDK `HttpClient`, 5 s per request, 2 attempts for idempotent calls only, a shared 10-request retry budget
+   refilled at 10 a minute, probe `cf.api op=<op> status=<code> ms=<n>`, a key id cut to 6 characters, no token, body or URL with
+   a secret in any log line).
+3. `FLASH_TURN_PROVIDER` (`coturn` | `cloudflare` | `none`; unset keeps today's behaviour), `FLASH_CF_TURN_KEY_ID_FILE`,
+   `FLASH_CF_TURN_API_TOKEN_FILE` read with `SecureFiles.readSecretFile`; startup refuses a missing file and names the variable.
+4. `CallIceService` returns the remaining lifetime of a cached issue, STUN only (`cf.api op=turn fallback=stun`) or
+   `offLanCallingSupported = false` under `RELAY_ONLY` when the provider fails, and has its own `callIce` rate bucket (30, 0.5/s).
+5. Master: `master_cf` migration (accounts with sealed tokens, organisation keys sealed, monthly usage), `CloudflarePool`
+   (verify on add, create-store-switch-delete, daily reconcile of `flash-org-*` and `flash-verify-*` orphans older than 1 hour),
+   `CloudflareUsage` (hourly, one GraphQL query per account per month grouped by `keyId`, the previous month again on the 1st,
+   warn once per account per month: audit `cf.usage.warn` plus `cf_usage_warning` email) and the console page.
+
+**Deviations, recorded here so nobody "fixes" them back:**
+- `master_org_cloudflare` has an extra index on `cf_id`; usage rows use `org_id = 0` for "Other keys in this account".
+- Usage on a key that was replaced or deleted during the month is no longer mapped to its organisation and counts under "Other keys"
+  (owner question: keep a key history?).
+- Master administrators have no email address, so the warning email goes to a new `FLASH_MASTER_ALERT_EMAILS` list (owner question).
+- With both pool accounts failing, a tenant gets no TURN (STUN only or unavailable), not the master's coturn; coturn is used only
+  when the organisation has no primary account. An explicit `FLASH_TURN_PROVIDER=coturn` requires URLs and a secret.
+- `RELAY_ONLY` also drops Cloudflare's STUN entries (plan review 2026-12-07). OD-4 is unanswered, so usage only warns.
+- `:server:master` now depends on `:server:calls` (MASTER-MULTITENANT-PLAN §6b.2 updated, `ServerModuleGraphTest` too).
+- A failing primary key shows in the log (`failover=backup`) but not in the console; the console shows usage-check errors only.
+
+### Built 2026-12-13 (C3-E2EE and C3 Cloudflare SFU, branch `feature/internet-calls`)
+**Owner decision OD-2 (2026-12-13, `0fdf391a`):** E2EE frame encryption is mandatory on Cloudflare SFU (Cloudflare must never see decrypted media), and the online group participant cap stays at **8** video / **12** voice (`FlashGroupCallLimits`).
+
+**Cloudflare Realtime SFU documentation & WebRTC library sources checked on 2026-12-13:**
+
+| Fact | Source | Status |
+|---|---|---|
+| SFU base URL `https://rtc.live.cloudflare.com/v1/apps/{appId}`, `Authorization: Bearer <APP_SECRET>` | https://developers.cloudflare.com/realtime/sfu/api/ (OpenAPI `realtime-api-2024-05-21.yaml`, dateModified `2026-12-09`) | verified |
+| `POST /v1/apps/{appId}/sessions/new` takes no request body (optional `?correlationId=`), answers `201` `{"sessionId": "..."}` | https://developers.cloudflare.com/realtime/static/realtime-api-2024-05-21.yaml | verified |
+| `POST /v1/apps/{appId}/sessions/{sessionId}/tracks/new` publishes local (`location: "local"`, `mid`, `trackName`, `sessionDescription`) or subscribes remote (`location: "remote"`, `sessionId`, `trackName`), answers `200` with `requiresImmediateRenegotiation`, `sessionDescription`, and per-track `errorCode`/`errorDescription` | https://developers.cloudflare.com/realtime/static/realtime-api-2024-05-21.yaml & https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/ (dateModified `2026-11-13`) | verified |
+| `PUT /v1/apps/{appId}/sessions/{sessionId}/renegotiate` accepts `{"sessionDescription": {"type": "answer", "sdp": "..."}}`, answers `200` `{}` | https://developers.cloudflare.com/realtime/static/realtime-api-2024-05-21.yaml | verified |
+| `PUT /v1/apps/{appId}/sessions/{sessionId}/tracks/close` accepts `{"tracks": [{"mid": "..."}], "force": true\|false, "sessionDescription"?}`, answers `200` with per-track `errorCode` (`close_track_error` = absent/already closed) | https://developers.cloudflare.com/realtime/static/realtime-api-2024-05-21.yaml | verified |
+| `GET /v1/apps/{appId}/sessions/{sessionId}` answers `200` `{"tracks": [...], "dataChannels": [...]}` | https://developers.cloudflare.com/realtime/static/realtime-api-2024-05-21.yaml | verified |
+| SFU GraphQL analytics dataset `callsUsageAdaptiveGroups` / `accountCallsUsageAdaptiveGroups` (`egressBytes`/`ingressBytes`) | No official `/realtime/sfu/analytics/` page on `developers.cloudflare.com` as of 2026-12-13; reported by third-party schema trackers (`cfdata.lol`, `johnspurlock.com`) | reported (unverified against live introspection; non-breaking parser `CloudflareJson.parseSfuUsage` added without disturbing live TURN `callsTurnUsageAdaptiveGroups` polling) |
+| Android `FrameCryptor` AES-128-GCM wire format: PBKDF2-HMAC-SHA256 (100,000 iters, 16-byte key, `ratchetSalt = "FlashSfuE2eeSaltV1"`), layout `header[U] \|\| ciphertext \|\| tag[16] \|\| iv[12] \|\| 0x0C \|\| keyIndex`, `AAD = header`, `iv = be32(ssrc) \|\| be32(ts) \|\| be32(ts - (sendCount % 0xFFFF))`, header `U`: Opus `1`, VP8 `10`/`3`, H.264 `first(IDR\|Slice).payloadStartOffset + 2` + `H264::WriteRbsp`/`ParseRbsp`, AV1 `0` | `io.github.webrtc-sdk:android:125.6422.05` (`javap`) & `webrtc-sdk/webrtc` `m125_release/api/crypto/frame_crypto_transformer.cc` + `common_video/h264/h264_common.cc`; Desktop `dev.onvoid.webrtc:webrtc-java:0.19.0` (`javap` `RTCRtpSender/Receiver.setTransform(RTCEncodedFrameTransformer)`) | verified |
+
+**As built (3 code commits on `feature/internet-calls`, local, host-verified, NOT pushed, NOT deployed):**
+1. **C3-E2EE (`676c5ad3`):** `SfuMediaKeyDerivation` (derives 32-byte call media material from `GROUP_SEALED_V1` epoch key + `groupId` + `epoch` + `callId`, raw-byte RFC 2898 PBKDF2-HMAC-SHA256 avoiding `PBEKeySpec(char[])` corruption of bytes `>= 0x80`), `FrameCryptorWireCodec` (byte-identical VP8/H.264+RBSP/Opus/AV1 wire format + fail-closed decryption), `PlatformFrameCryptorSession` (`androidMain` `org.webrtc.FrameCryptor` with `discardFrameWhenCryptorNotReady = true`, `uncryptedMagicBytes = []`; `jvmMain` `RTCEncodedFrameTransformer` calling `frame.drop()` on missing key/tamper), minimal vendored fork visibility widening of `WebRtc.peerConnectionFactory` (documented in `third_party/webrtc-kmp/MODIFICATIONS.md`), and cross-platform golden-vector + key-rotation tests (`FrameCryptorWireCodecTest`).
+2. **C3 Server (`58b68b92`):** `:core:hub-protocol` `FEATURE_CALL_SFU = "sfu1"`, 6 SFU route paths + `SfuCallDtos` + `sfuSupported` on `HubInfo` and `HubIceConfigDto`; `docs/protocol-routes.txt`; `:server:foundation` `FLASH_CF_SFU_APP_ID_FILE` / `FLASH_CF_SFU_APP_SECRET_FILE` + `HubRateLimits.callSfu`; `:server:calls` `CloudflareApi` SFU methods, `CallSfuService` (per-`cfSessionId` mutex, membership & forged-publisher `403` enforcement, 64 KiB SDP limit, 4-track cap, cap 8 video / 12 voice, per-track error preservation, 10-min expiry), `CallSfuRoutes`, `SfuProviders`, `CloudflareJson.parseSfuUsage`; wired in `HubServices` and verified by `CallSfuServiceTest`, `CallSfuRoutesTest`, `CloudflareSfuApiTest`, `RouteTableContractTest`, `ServerModuleGraphTest`.
+3. **C3 Client (`e8b78781`):** `FEATURE_CALL_SFU = "sfu1"`, `sfu=1`/`sg=<gen>` group call wire fields (`CallWireFrame`/`CallFrameCodec`), `GroupCallRouteSelector` (LAN vs SFU vs TURN mesh fallback; single route per call; E2EE fail-closed), `SfuSubscriptionPlanner` (all remote audio + max 4 visible-tile videos with presenter/pinned/speaker priority), `SfuGroupMediaTransport` (single PC, mandatory E2EE, 5 s `Disconnected` ICE restart, `Failed` `generation + 1` recreate, ignore stale generation, 3 failures in 60 s -> `FlashCallEndReason.INTERNET_CALL_LOST` `"Internet call lost"`), `FlashGroupCallSession` + `CallCoordinator` integration, `:core:enterprise` `sfu1` HELLO advertisement + 6 hub SFU REST methods (`HubSession`/`EnterpriseHub`), `:ui:callui` `"Internet call lost"` text, and unit tests (`GroupCallRouteSelectorTest`, `SfuSubscriptionPlannerTest`, `SfuGroupMediaTransportTest`).
+4. **Host verification (2026-12-13, exact JUnit XML counts, 0 failures):** `:core:hub-protocol:jvmTest` (20/153), `:server:calls:test` (13/61), `:server:foundation:test` (10/51), `:server:identity:test` (12/73), `:server:test` (48/328), `:core:calling:testAndroidHostTest` (40/466), `:core:calling:jvmTest` targeted SFU/E2EE/LAN suites (6/60), `:core:enterprise:jvmTest` (44/381), `:ui:callui:jvmTest` (16/117). Live device + test-server checks (`CFSFU-01..10`) and Android/Desktop app-host `CallCoordinator` adapter wiring (`DiscoveryEngineHolder`/`DesktopEngine` → `EnterpriseHub` + `HubGroupE2eeCoordinator`) remain owed before enabling SFU in production.
+
 ## ADR-399 — Master sends email for console password reset, admin invites and email change (Stream M, 2026-12-07)
 
 ### Status

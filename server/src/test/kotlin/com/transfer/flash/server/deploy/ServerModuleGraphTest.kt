@@ -36,7 +36,8 @@ class ServerModuleGraphTest {
             "files" to setOf("foundation", "identity", "directory"),
             "admin" to setOf("foundation", "identity", "directory", "calls", "messaging", "announcements", "files"),
             // M3: the master builds hubs only through the TenantRuntimeFactory the runtime gives it (§15, M3 decision 1).
-            "master" to setOf("foundation", "identity", "mail"),
+            // Stream C (INTERNET-CALLS-CLOUDFLARE-PLAN §4.5): the Cloudflare pool uses CloudflareApi and TurnAccount from calls.
+            "master" to setOf("foundation", "identity", "mail", "calls"),
             // M6: the master's email; it never sees the master's schema (M6 explain-back decision 6).
             "mail" to setOf("foundation"),
         ).let { it + (RUNTIME to it.keys) }

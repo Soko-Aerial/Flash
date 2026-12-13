@@ -1,5 +1,6 @@
 package com.transfer.flash.ui.chat
 
+import com.transfer.flash.ui.theme.FlashDimensions
 import kotlin.math.ceil
 
 /**
@@ -7,6 +8,25 @@ import kotlin.math.ceil
  * on the last line of text or wraps to a trailing new line below it (B2, D3, ADR-388).
  */
 object FlashInlineMetaMath {
+
+    // Leave a visible gutter on the opposite side even in narrow panes.
+    private const val WITH_TIME_FRACTION = 0.92f
+
+    /** Additional width is for the clock, never a reason to expand an already short line. */
+    internal fun withTimeLimit(parent: Int, reserve: Int, absoluteCap: Int): Int {
+        val body = (parent * FlashDimensions.bubbleMaxWidthFraction).toInt().coerceAtMost(absoluteCap)
+        // Near the desktop cap share the remaining space equally. Otherwise the body
+        // would jump by the entire reserve when a resize first hits the cap.
+        val extra = minOf(reserve, (absoluteCap - body) / 2)
+        return minOf((parent * WITH_TIME_FRACTION).toInt(), body + extra)
+    }
+
+    /** Invert the gutter, fixed reserve and half-remaining-space limits to within one pixel. */
+    internal fun readingLimit(limit: Int, reserve: Int, absoluteCap: Int): Int = maxOf(
+        (limit * FlashDimensions.bubbleMaxWidthFraction / WITH_TIME_FRACTION).toInt(),
+        limit - reserve,
+        limit - (absoluteCap - limit),
+    )
 
     enum class Mode {
         INLINE,

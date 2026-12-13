@@ -93,6 +93,264 @@ Await owner approval of `T-1` (Stage 2 pilot dependencies) and `T-5` (`A-1..A-4`
 1. Once available RAM >= 4.0 GiB, finish the three RAM-deferred Gradle checks above.
 2. After owner approves `T-1`, run Stage 2 pilots under strict `verification-metadata.xml` and write the Testing Frameworks ADR.
 
+## 2026-12-13 (latest) — Phase C3-E2EE and Phase C3 (Cloudflare SFU with mandatory E2EE) on `feature/internet-calls`
+
+### Worked on
+Implemented Phase C3-E2EE (mandatory WebRTC frame encryption keyed from `GROUP_SEALED_V1` epochs) and Phase C3 (Cloudflare Realtime SFU control plane and client single-PeerConnection transport) per `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` §6, owner decision OD-2 (`0fdf391a`), and ADR-398. Local commits only on `feature/internet-calls` (NOT pushed, NOT deployed).
+
+### Changed
+- **Commit 1 (`676c5ad3`) — C3-E2EE:**
+  - `core/calling/.../e2ee/SfuMediaKeyDerivation.kt`: `GROUP_SEALED_V1` epoch -> 32-byte call media material + raw-byte RFC 2898 PBKDF2-HMAC-SHA256 (100,000 iters, 16-byte AES-128-GCM key).
+  - `core/calling/.../e2ee/FrameCryptorWireCodec.kt`: byte-identical libwebrtc m125 `FrameCryptor` wire codec for Opus, VP8, H.264 (with `WriteRbsp`/`ParseRbsp`), and AV1.
+  - `core/calling/.../e2ee/PlatformFrameCryptorSession.kt` (expect + `androidMain` `org.webrtc.FrameCryptor` + `jvmMain` `dev.onvoid.webrtc.RTCEncodedFrameTransformer`, fail-closed).
+  - `third_party/webrtc-kmp/.../WebRtc.kt` (+ `MODIFICATIONS.md`): widened `peerConnectionFactory` visibility so Android `FrameCryptorFactory` can attach to senders/receivers without upgrading `webrtc-java`.
+  - `core/calling/.../e2ee/FrameCryptorWireCodecTest.kt`: PBKDF2 vectors, cross-platform Opus/VP8/H.264+RBSP golden vectors, key rotation & wrap-around, tamper/missing-key fail-closed tests.
+- **Commit 2 (`58b68b92`) — C3 Server:**
+  - `:core:hub-protocol`: `FEATURE_CALL_SFU = "sfu1"`, 6 SFU route constants/helpers, `SfuCallDtos.kt`, `sfuSupported` on `HubInfo` and `HubIceConfigDto`, `SfuCallDtosTest.kt`.
+  - `docs/protocol-routes.txt`: added the 6 `/api/v1/calls/{callId}/sfu/*` routes.
+  - `:server:foundation`: `FLASH_CF_SFU_APP_ID_FILE` / `FLASH_CF_SFU_APP_SECRET_FILE` config + `HubRateLimits.callSfu`.
+  - `:server:calls`: `CloudflareApi` SFU HTTP methods (verified against Cloudflare Realtime OpenAPI `2024-05-21`, dateModified `2026-12-09`), `CallSfuService` (per-`cfSessionId` mutex, membership + forged-publisher `403`, 64 KiB SDP cap, 4-track cap, cap 8/12, per-track error preservation, 10-min expiry), `CallSfuRoutes`, `SfuProviders`, `CloudflareJson.parseSfuUsage` (reported dataset), plus `CallSfuServiceTest`, `CallSfuRoutesTest`, `CloudflareSfuApiTest`.
+  - `:server` & `:server:identity`: wired `CallSfuService`, `callSfuRoutes`, and `sfuSupported` in `HubServices` and `AuthRoutes`.
+- **Commit 3 (`e8b78781`) — C3 Client:**
+  - `:core:calling`: `FEATURE_CALL_SFU`, `FlashCallEndReason.INTERNET_CALL_LOST`, `sfu=1`/`sg=<gen>` group call frames (`CallWireFrame`/`CallFrameCodec`), `GroupCallRouteSelector`, `SfuSubscriptionPlanner` (all audio + max 4 visible-tile videos), `SfuGroupMediaTransport` (single PC, mandatory E2EE, 5 s disconnected ICE restart, `generation + 1` recreate, stale-gen ignore, 3 failures in 60 s -> `INTERNET_CALL_LOST`), `FlashGroupCallSession` & `CallCoordinator` integration, plus `GroupCallRouteSelectorTest`, `SfuSubscriptionPlannerTest`, `SfuGroupMediaTransportTest`.
+  - `:core:enterprise`: advertise `sfu1` in `KtorRelayTransport` HELLO, add 6 SFU REST methods + `HubSfuHttpResult` in `HubSession`, expose `sfuSupported` + SFU methods in `EnterpriseHub`.
+  - `:ui:callui`: mapped `FlashCallEndReason.INTERNET_CALL_LOST -> "Internet call lost"` + test in `FlashCallMediaTextTest`.
+- **Commit 4 (docs):** Updated ADR-398 (`docs/decisions.md`), `docs/protocol.md`, `docs/testing/PROBES.md`, `docs/testing/TEST-BACKLOG.md` (`CFSFU-01..10` TODO), `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` §8, `logs/progress.md`, and `logs/handoff.md`.
+
+### Verification
+Host verification on Linux workstation (`./tools/flash-gradle.sh ... --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process`), exact JUnit XML counts (0 failures, 0 skips):
+- `:core:hub-protocol:jvmTest`: 20 suites, 153/153 passed
+- `:server:calls:test`: 13 suites, 61/61 passed
+- `:server:foundation:test`: 10 suites, 51/51 passed
+- `:server:identity:test`: 12 suites, 73/73 passed
+- `:server:test`: 48 suites, 328/328 passed (`RouteTableContractTest` + `ServerModuleGraphTest` included)
+- `:core:calling:testAndroidHostTest`: 40 suites, 466/466 passed
+- `:core:calling:jvmTest` (targeted `*Sfu*`, `*FrameCryptor*`, `*GroupCallRoute*`, `*CallFrameCodec*`, `*LanCallNeverTouchesTurnTest*`): 6 suites, 60/60 passed
+- `:core:enterprise:jvmTest`: 44 suites, 381/381 passed
+- `:ui:callui:jvmTest`: 16 suites, 117/117 passed
+
+### Remaining
+- Wire Android (`DiscoveryEngineHolder.kt`) and Desktop (`DesktopEngine.kt`) host adapters from `CallCoordinator` to `EnterpriseHub` SFU methods + `HubGroupE2eeCoordinator` epoch keys and advertise `sfu1` in host peer features.
+- Verify live SFU GraphQL analytics dataset name against Cloudflare GraphQL introspection when SFU credentials are provisioned.
+- Run live device + test-server gate `CFSFU-01..10` (`docs/testing/TEST-BACKLOG.md`, all `Status: TODO`).
+
+### Next AI
+Wire the thin host adapters in `DiscoveryEngineHolder.kt` / `DesktopEngine.kt` (exposing `HubGroupE2eeCoordinator.currentEpochKeyFor` and `SfuSignalingClient` over `EnterpriseHub`), then once the owner provisions Cloudflare Realtime SFU app credentials on `myserver`, run `CFSFU-01..10`.
+
+## 2026-12-13 (later) — Pushed `dev` (`d1350707`) and deployed `feature/internet-calls` (`f13521dd`) to `myserver`
+
+### Worked on
+Pushed `dev` (`42d6403a..d1350707`) to `origin` (keeping `feature/internet-calls` local as requested), built `:server:installDist -PflashServerDebugCommands=true` on `feature/internet-calls` (`f13521dd`), took a pre-upgrade encrypted backup on `myserver`, and deployed the new distribution to `~/flash-master`.
+
+### Changed
+- **Remote (`origin`):** pushed `dev` to `d1350707` (`feature/internet-calls` intentionally left unpushed).
+- **Test master (`myserver` `~/flash-master`):**
+  - Pre-upgrade encrypted backup: `~/flash-master/backups/20261213T065251Z` (4 databases, 3 organisations, 1.4 MB).
+  - Swapped `app/` → `app.prev` (previous `8c8e8f4d` build) and installed `f13521dd` (`server-2.3.0-beta.1.jar` SHA-256 `30a18850…3ba4`, `server-master` `d3fb4ad3…bff0`, `server-calls` `d7f857da…08c0`, all 11 jar checksums matched).
+  - Recreated only `flash-master-master-1` (Postgres and both tunnels untouched).
+- Updated `logs/progress.md` and `logs/handoff.md` locally on `feature/internet-calls`.
+
+### Verification
+- `flash-master-master-1`: `healthy`, all 3 organisations (`org=1`, `org=2`, `org=3`) running.
+- `python3 smoke.py operator alpha-test beta-test`: **54 PASS, 0 failure(s)**.
+- `flash_master` Postgres tables verified: `master_cf_accounts`, `master_org_cloudflare`, `master_cf_usage`.
+- Master console Cloudflare UI & routes verified: `/master/ui/js/views/cloudflare.js` HTTP `200`; unauthenticated `GET /master/api/v1/cloudflare` and `GET /master/api/v1/orgs/1/cloudflare` HTTP `401`.
+- Public front-door URL unchanged: `https://rna-illinois-subsidiaries-peripheral.trycloudflare.com`; master console tunnel: `https://clusters-boards-photographers-revolution.trycloudflare.com/master/`.
+
+### Remaining
+- Owner C0 Cloudflare account entry in Master Console → Cloudflare (`#/cloudflare`) and org assignment, followed by CFTURN-01..08 and CFACC-01..08.
+- Clarify with owner whether tenant org admins should also be allowed to paste their own Cloudflare API key inside their tenant console (currently operator-only in Master Console per plan §4.5/§5).
+
+### Next AI
+Await owner testing on the live Cloudflare page in Master Console (`CFTURN-01..08`, `CFACC-01..08`) and decision on whether tenant-console self-service TURN key entry is wanted.
+
+## 2026-12-13 — Post-merge verification of `feature/internet-calls` (`cbca8f2f`, synced with `dev` `d1350707`)
+
+### Worked on
+Merged `feature/telegram-audit-p1w2-p2` (`fae49b67` + `0bdc76ae`) and `feature/master-server` (`7a41fb6a`, all 34 multi-tenant audit fixes) into `dev` (`d1350707`), then merged `dev` into `feature/internet-calls` (`cbca8f2f`) and verified the combined server + client tree under single-worker low-RAM builds (`--no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process`).
+
+### Changed
+- Resolved `sweepAll()` in `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RateLimiter.kt` to retain both `orgJoinCancel`/`orgJoinPollIp` and `callIce`, and preserved all chronological entries in `docs/testing/TEST-BACKLOG.md`, `logs/handoff.md`, and `logs/progress.md`.
+- Updated `logs/progress.md` and `logs/handoff.md` with post-merge verification results.
+
+### Why
+Ensure `feature/internet-calls` carries all 34 multi-tenant audit fixes and the previously unbuilt `0bdc76ae` client review fixes, and prove every touched module compiles and passes host tests before proceeding to C0 / test-server deployment.
+
+### Verification
+- **Zero compile errors** across all server, core, UI, desktop, and Android modules (including all `0bdc76ae` fixes previously written without a build).
+- **Node UI tests:**
+  - `node --no-warnings --test server/master/master-ui-tests/*.test.mjs`: **34/34 passed** (0 fail, 0 skip).
+  - `node --no-warnings --test server/admin/admin-ui-tests/*.test.mjs`: **149/149 passed** (0 fail, 0 skip).
+- **Server Gradle suites (all 11 modules):** **149 suites, 1,221/1,221 passed** (0 fail, 0 err, 0 skip) — `:server:calls` (10/51), `:server:foundation` (10/51), `:server:mail` (4/23), `:server:messaging` (10/119), `:server:identity` (12/73), `:server:directory` (9/85), `:server:announcements` (6/55), `:server:files` (3/43), `:server:admin` (15/223), `:server:master` (22/170), `:server:test` (48/328).
+- **Core & UI Gradle suites:**
+  - `:core:common:testAndroidHostTest`: **23 suites, 155/155 passed**.
+  - `:core:security:jvmTest`: **27 suites, 190/192 passed** (2 pre-existing skips).
+  - `:core:transfer:jvmTest`: **20 suites, 175/175 passed**.
+  - `:core:engine:jvmTest`: **23 suites, 196/197 passed** (1 pre-existing skip).
+  - `:core:enterprise:jvmTest`: **44 suites, 381/381 passed**.
+  - `:core:messaging:jvmTest`: **50 suites, 474/474 passed**.
+  - `:core:swarm:jvmTest`: **44 suites, 192/192 passed**.
+  - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (`LanCallNeverTouchesTurnTest` 2/2).
+  - `:ui:chat:jvmTest`: **138 suites, 1,147/1,147 passed**.
+- **Desktop & Android app suites:**
+  - `:desktop:jvmTest`: **390 tests** (384 passed, 5 pre-existing skips, 1 transient LAN mDNS race in `FlashDesktopEngineTest`; isolated `FlashDesktopEngineTest` rerun passed **22/22**).
+  - `:app:testDebugUnitTest`: **36 suites, 243/243 passed**.
+
+### Remaining
+- Local branches `dev` (`d1350707`) and `feature/internet-calls` are not pushed yet.
+- Test-server gate (D-16): needs C0 Cloudflare account/TURN key/API token from the owner before running CFTURN-01..08 and CFACC-01..08 on `myserver`.
+
+### Next AI
+Await owner direction on pushing `dev` / `feature/internet-calls`, supplying C0 Cloudflare credentials for the `myserver` test-server gate (D-16), or deciding OD-2 for C3.
+
+## 2026-12-12 — Stream C (C1 + C2) host build & test verification on `feature/internet-calls`
+
+### Worked on
+Ran the full owed C1/C2 build and test list from `logs/handoff.md` on `feature/internet-calls` (`5688323c`) after the branch was originally written without a build.
+
+### Changed
+- Fixed a missing DOM `proto.remove` mock in `server/master/master-ui-tests/cloudflare.test.mjs` so delayed toast auto-dismiss (`toast.js`) does not throw `TypeError: node.remove is not a function` after test completion (matching `actions.test.mjs`).
+- Updated `logs/progress.md`, `logs/handoff.md`, and `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` §8 with verified counts.
+
+### Why
+Every C1/C2 Kotlin module and UI test needed compile and execution verification before moving to the test-server gate (D-16) and C0 credentials.
+
+### Verification
+- **Zero Kotlin compile errors** across all C1/C2 modules on the first build.
+- **Node UI tests:**
+  - `node --no-warnings --test server/master/master-ui-tests/*.test.mjs`: **33/33 passed** (0 fail, 0 skip).
+  - `node --no-warnings --test server/admin/admin-ui-tests/*.test.mjs`: **146/146 passed** (0 fail, 0 skip).
+- **Gradle suites (Linux host, Temurin 21 + Gradle 9.5.0 / EmbeddedPostgres 18.7):**
+  - `:server:calls:test`: **10 suites, 51/51 passed** (0 fail, 0 skip) — includes `CoturnProviderGoldenTest` (3), `CloudflareTurnProviderTest` (9), `CloudflareJsonTest` (4), `TurnIssueCacheTest` (4), `CallIceServiceProviderTest` (7), `IceConfigRateLimitTest` (2), `PooledTurnProviderTest` (7), `TurnProvidersTest` (4), `CloudflareIsolationTest` (2).
+  - `:server:foundation:test`: **10 suites, 51/51 passed**.
+  - `:server:mail:test`: **4 suites, 21/21 passed** (includes `MailTemplatesTest` 4/4).
+  - `:server:messaging:test`: **10 suites, 119/119 passed** (includes `CallSignalingAndIceConfigTest` 5/5).
+  - `:server:identity:test`: **12 suites, 70/70 passed**.
+  - `:server:directory:test`: **9 suites, 85/85 passed**.
+  - `:server:announcements:test`: **6 suites, 55/55 passed**.
+  - `:server:files:test`: **3 suites, 43/43 passed**.
+  - `:server:admin:test`: **15 suites, 221/221 passed**.
+  - `:server:master:test`: **22 suites, 162/162 passed** (includes `CloudflarePoolTest` 7/7, `CloudflareUsageTest` 7/7).
+  - `:server:test`: **48 suites, 327/327 passed** after re-running `OperationsAndRolloutDrillsTest` isolated (`--max-workers=1`, 4/4 passed; its synthetic 30 s latency benchmark timed out once under `--max-workers=4` parallel contention). Includes `RouteTableContractTest` (3/3), `ServerModuleGraphTest` (5/5), `MasterCliTest` (5/5), `HubTenantRuntimeFactoryTest` (3/3).
+  - `:core:calling:testAndroidHostTest`: **36 suites, 439/439 passed** (includes `LanCallNeverTouchesTurnTest` 2/2, CFTURN-05 client half).
+  - `:core:calling:jvmTest`: **24 suites, 305/309 passed** (`LanCallNeverTouchesTurnTest[jvm]` 2/2 passed). The 4 failures are all pre-existing hardware webcam-capture smoke tests in `DesktopMediaStackSmokeTest` (`VideoDeviceSource.start(Native Method)` throwing `java.lang.Error: Unhandled Exception` on Linux V4L2 camera capture — unrelated to Stream C).
+- **Combined Gradle totals:** 209 suites, 1,953 tests — **1,949 passed**, 0 errors, 0 skipped, 4 pre-existing Linux webcam failures in `DesktopMediaStackSmokeTest` (0 Stream C or server failures).
+
+### Remaining
+- Not pushed, not deployed.
+- Rebase/merge decision: `feature/internet-calls` still branches from `feature/master-server` `03a406fe` (does not yet contain the 34 multi-tenant audit fixes on `feature/master-server` `7a41fb6a`).
+- Test-server gate (D-16): C0 Cloudflare credentials from owner, then CFTURN-01..08 and CFACC-01..08 on `myserver`.
+
+### Next AI
+Coordinate with the owner on whether to merge/rebase `feature/master-server` (`7a41fb6a`) into `feature/internet-calls` before deploying to `myserver`, and wait for C0 Cloudflare credentials before starting the test-server gate.
+
+## 2026-12-13 — C5 timestamp height follow-up after 0cbc7576 (ERROR-1146)
+
+The owner noticed a separate time row on short messages. In standard text bubbles the
+clock can use up to 32 dp of the gutter. Tapping it opens options. The badge keeps its
+own action. The 320 dp preview at default settings shrank by 42 px across two bubbles.
+At 130% in this pane the outgoing time still needs a row to avoid overlap.
+
+- Trace — FlashInlineMetaMathTest.timeBorrowsOnlyTheGutterAndPreservesTheBodyMeasure
+  covers width and height. FlashInlineMetaWiringTest.clockOpensActionsAndDirectionComesFromTheLastParagraph
+  covers the action and paragraph direction. DesktopBubbleShapeTest.narrowTextAndItsTimeUseOneLineEvenInAMirroredWindow
+  compares short and medium replies, Arabic and an explicit newline in both directions.
+- Edge cases — inspected DesktopChatTextScaleTest at 85–150% with 100% OS light LTR
+  and 200% OS dark RTL. CUST-05-TIME covers captions, reactions, the fallback footer,
+  invites, ULTRA_LOW, assistive technology, badge and menu interaction.
+- Review — no persistence, host token, schema or wire changes. The second reviewer
+  identified a 33 px jump in reading width from 702 to 703 px and ambiguous menu
+  instructions for invites and ULTRA_LOW. Clarified those checks and tapered the
+  allowance near the desktop cap. A separate float32 arithmetic sweep of 36,011 widths
+  across 11 densities found a maximum deviation of 1 px from the original body width,
+  and no step over 2 px. The final test covers every width from 160 through 960.
+
+One module per invocation after free -h and at least 4 GiB available, using
+`./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+
+Final JUnit suites/tests/failed/skipped (zero errors) — :ui:chat:jvmTest 141/1163/0/0 · :desktop:jvmTest 63/399/0/5 with :desktop:compileKotlinJvm passed · :ui:chat:testAndroidHostTest 113/1080/0/0 · :app:testDebugUnitTest 36/247/0/0 with :app:assembleDebug and :app:lintDebug passed (0 errors, 195 warnings, 1 hint). In total 2,884 passed and 5 skipped. Both preview files matched the inspected renders after the resize correction.
+
+Next, check timestamps on the installed builds and review the preview at 100% and 200% OS font size. No phone access or push. CUST-05, CUST-05-TIME, CUST-PERF-01 and
+CUST-05-SIGNOFF remain pending. Hold C6–C12 for the owner.
+
+## 2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending)
+
+Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×.
+
+Local commit on feature/chat-customization-c3-c12 immediately after 49f1431b.
+Ran one module at a time from the worktree root after free -h and a 4 GiB available check.
+Ran `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+Task arguments (one invocation per line)
+
+    :ui:theme:jvmTest
+    :core:persistence:testAndroidHostTest
+    :ui:chat:jvmTest
+    :ui:chat:testAndroidHostTest
+    :desktop:jvmTest :desktop:compileKotlinJvm
+    :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/71/0/0 · :ui:chat:jvmTest 141/1161/0/0 · :ui:chat:testAndroidHostTest 113/1079/0/0 · :desktop:jvmTest 63/398/0/5 · :app:testDebugUnitTest 36/247/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+
+### Triple check
+1. AX.1 message-bubble.md C5 DESIGNED using T14/T15 and Q3. AX.2 messageTextScaleRoundTrip, messageTextScaleRoundTripAndFallback, wrongPreferenceTypesUseChatDefaults and tokensAreExactAndInvalidValuesFallBackToNormal. AX.3 chatTextScaleConnectsSettingsToConversation on both hosts and onlyMessageContentReadsTheSize. C5.1 FlashChatTextScaleTest covers the clamp, line height and inline placement. DesktopChatTextScaleTest renders all five sizes. Existing FlashAlbumFixesTest, FlashAlbumMathTest, FlashAlbumRowContentTypeTest, FlashInlineMetaMathTest, FlashChatPagingAndAnchorTest (including both DT-05 cases) and FlashViewportAnchorTest passed on both targets, plus FlashAlbumWiringSourceTest on JVM. No expectation changes.
+   AX.4 maps to CUST-05. AX.5 requires no new ADR here. AX.6 see results above.
+2. CUST-05 covers links and search, grouping, wash, captions, emoji, process death, keyboard, TalkBack and both low tiers. Real desktop Compose renders exercise 320 dp, RTL, dark mode and OS 100% and 200%. At 200%, 130% and 150% have the same measured height. CUST-PERF-01 and CUST-05-SIGNOFF pending.
+3. Reviewed staged diff against 49f1431b and ran git diff --check. Independent reviewer review_c5 caught the quote accent on the wrong edge in RTL and a missing 16 dp list inset on either side of the render fixture. Mirrored the bar, matched the card width to 264 dp and repeated chat tests. Visual inspection then caught reversed punctuation (ERROR-1144). Repeated chat and desktop checks after the paragraph fix. One desktop retry terminated with exit 143 (ERROR-1145). The identical locked rerun passed and produced fresh XML. Desktop renders are under desktop/build/reports/chat-text-size.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review.
+
+## 2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending)
+
+Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device.
+
+Local commit 49f1431b on feature/chat-customization-c3-c12 after 0e064bd5.
+Ran one module at a time from the worktree root after free -h and a 4 GiB available check.
+Ran `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <tasks>`.
+Task arguments (one invocation per line)
+
+    :ui:theme:jvmTest
+    :core:persistence:testAndroidHostTest
+    :ui:chat:jvmTest
+    :ui:chat:testAndroidHostTest
+    :desktop:jvmTest :desktop:compileKotlinJvm
+    :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/70/0/0 · :ui:chat:jvmTest 140/1156/0/0 · :ui:chat:testAndroidHostTest 112/1075/0/0 · :desktop:jvmTest 62/395/0/5 · :app:testDebugUnitTest 36/246/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed · :app:lintDebug passed (0 errors, 195 warnings, 1 hint)
+
+### Triple check
+1. AX.1 reaction-system.md C4 DESIGNED using T9/T10. AX.2 quickReactionsRoundTrip, wrongPreferenceTypesUseChatDefaults, quickReactionsRoundTripAndMalformedPreferences and FlashQuickReactionsCodecTest cover storage, size limits, missing, malformed, duplicate and single-cluster input. AX.3 quickReactionsConnectsSettingsToConversation, doubleTapReactConnectsSettingsToConversation on each host and orderedReactionsAndSwitchReachBothBubblePaths. C4.1 disabledNeverArmsEvenOnDeliveredMessages, FlashQuickReactionWiringTest and singleClustersRoundTripAndEveryPickerChoiceIsUsable.
+   AX.4 maps to CUST-04. AX.5 requires no new ADR here. AX.6 see results above.
+2. FlashQuickReactionsCodecTest covers skin tones, ZWJ and reordering. CUST-04 covers unsupported glyphs, changing the switch with a chat open, cancelled drag, process restore, RTL, 320 dp, long messages, 200% text and TalkBack. quickReactionsSearchAndReset covers discovery and defaults.
+3. Reviewed staged diff against 0e064bd5 and ran git diff --check. Independent reviewer review_c4 identified overlap with Close on short screens and wrong-typed preferences. Reserved space above the scrollable overlay and made the three Android chat reads type-safe. Added wrongPreferenceTypesUseChatDefaults and reran persistence after review.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Next implement C5, then stop for CUST-05-SIGNOFF.
+
+## 2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending)
+
+Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default.
+
+Local commit 0e064bd5 on feature/chat-customization-c3-c12 after d1350707.
+Ran each task below separately from the worktree root after free -h and a 4 GiB available check.
+Command per task was `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process <task>`.
+JUnit suites/tests/failed/skipped from XML (zero errors).
+
+:ui:theme:jvmTest 16/117/0/0 · :core:persistence:testAndroidHostTest 7/68/0/0 · :ui:chat:jvmTest 139/1150/0/0 · :ui:chat:testAndroidHostTest 111/1070/0/0 · :desktop:jvmTest 62/392/0/5 · :app:testDebugUnitTest 36/244/0/0 · :app:assembleDebug passed · :desktop:compileKotlinJvm passed
+
+### Triple check
+1. AX.1 composer.md C3 DESIGNED using T15/T17. AX.2 sendByEnterRoundTrip, enterModesRoundTripAndRecoverFromUnknownValues and enterTokensSearchAndReset pin the three tokens, upgrade default and corrupt input. AX.3 sendByEnterConnectsSettingsToConversation on both hosts and enterModeReachesHardwareAndImeHandlers. C3.1 allEnterShortcutsRespectComposition covers all 48 cases alongside unchanged FlashComposerLogicTest.
+   AX.4 maps to CUST-03. AX.5 requires no new ADR here. AX.6 see results above.
+2. CUST-03 covers composing, blank text, files, picker and paste, plus held keys, rapid edits, process death, RTL, 320 dp, 200% text, TalkBack, dark theme and low tiers. Reset and hidden rows are checked by enterTokensSearchAndReset.
+3. Reviewed staged diff against d1350707 and ran git diff --check. Independent reviewer review_c3 flagged stale same-frame edits and auto-repeat after a composition commit in FlashComposer.kt. Compare editor.text before replacement and consume repeats until release or focus loss. Scoped Android assertions separately to the model and conversation, documented parameters.
+   No test weakened, new dependency, Room or protocol change, copied asset or draw-loop allocation.
+
+No device, visual parity or performance claims. Next implement C4 using reaction-system.md (UI-009).
+
 ## 2026-12-12 (later) — Fixed all remaining P2 multi-tenant audit findings (`#9`–`#22`, `J5`–`J7`, `J9`)
 
 ### Worked on
@@ -243,6 +501,41 @@ Plan Stage 1 needs ≥150 rules with traceability; the gaps found while reading 
 
 ### Next AI
 Run `TESTING-GAPS.md` §4 step 1 in a session with enough RAM, through `tools\flash-gradle.cmd` only.
+
+## 2026-12-11 — Stream C: Cloudflare TURN provider, master account pool and monthly usage (C1, C2), written without a build
+
+### Worked on
+Phases C1 and C2 of `docs/plans/INTERNET-CALLS-CLOUDFLARE-PLAN.md` on `feature/internet-calls` (from `feature/master-server`
+`03a406fe`). The PC had about 4 GB free, so **no Gradle, node test, adb or ssh was run**: everything is written, nothing compiled.
+
+### Changed
+- `:server:calls`: `TurnCredentialProvider` with coturn (byte-identical), Cloudflare, cached and pooled providers; one
+  `CloudflareApi` (timeout, retry budget, `cf.api` probe); `CallIceService` answers the remaining TTL, falls back to STUN or
+  unavailable, and has its own `callIce` rate bucket.
+- Configuration: `FLASH_TURN_PROVIDER`, `FLASH_CF_TURN_KEY_ID_FILE`, `FLASH_CF_TURN_API_TOKEN_FILE` (standalone; refuses to start on
+  a bad setup); `FLASH_MASTER_ALERT_EMAILS` (master).
+- `:server:master`: Cloudflare account pool (verified add, primary/backup per organisation, create-store-switch-delete, daily
+  orphan reconcile), hourly GraphQL usage per account and key, warn once per account per month (audit + email), console page,
+  organisation card and Organisations banner; tenants get a `PooledTurnProvider`.
+- Docs: ADR-398 "Built 2026-12-11" (Cloudflare URLs, date, verified/reported, deviations), plan §8, MASTER-MULTITENANT-PLAN
+  §6b.2/§10.5a/§10.6.2, `docs/protocol.md`, `docs/master-routes.txt`, PROBES (`cf.*`), TEST-BACKLOG (CFTURN-01..08,
+  CFACC-01..08 TODO), both deployment guides.
+
+### Why
+Owner decisions D-8, D-15, D-17 (ADR-398, ADR-399): Cloudflare TURN behind a provider, a pool of accounts in master mode, usage
+from Cloudflare's own analytics, warnings only.
+
+### Verification
+- None by build. Checked by reading: every called API's declaration (names, parameters, suspend or not, visibility), the
+  coturn golden values (Python HMAC cross-checked with `openssl`), the Cloudflare endpoints against the official docs on
+  2026-12-10, and the route list against the console routes.
+
+### Remaining
+- A build session: compile and run the tasks listed in `logs/handoff.md`, fix what fails, then the test-server gate (D-16) and the
+  CFTURN/CFACC device checks. C3 waits for OD-2; C4 is on hold.
+
+### Next AI
+Do not deploy before the build session is green. Start with `:server:calls:test`, it has no database.
 
 ## 2026-12-11 — Session record before the owner moves to a Linux laptop (all streams of the 2026-12-09..11 session)
 

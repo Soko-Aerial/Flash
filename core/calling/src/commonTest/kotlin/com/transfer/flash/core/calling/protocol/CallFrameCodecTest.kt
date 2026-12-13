@@ -325,4 +325,60 @@ class CallFrameCodecTest {
         assertNull(CallFrameCodec.decode("FLASH_CALL action=status from=$from mic=1"))
         assertNull(CallFrameCodec.decode("FLASH_CALL action=status callId=$callId mic=1"))
     }
+
+    // ---- Stream C Phase C3: sfu=1 and sg=<gen> signaling fields
+
+    @Test
+    fun group_frames_round_trip_sfu_and_generation_and_stay_backward_compatible() {
+        val inviteSfu = CallWireFrame.GroupInvite(
+            callId = callId,
+            from = from,
+            groupId = "grp-sfu",
+            callerName = "Alice",
+            video = true,
+            members = listOf("a", "b"),
+            sfu = true,
+        )
+        val encodedInvite = CallFrameCodec.encode(inviteSfu)
+        assertTrue("sfu=1" in encodedInvite, encodedInvite)
+        assertEquals(inviteSfu, CallFrameCodec.decode(encodedInvite))
+
+        val inviteMesh = inviteSfu.copy(sfu = false)
+        val encodedMesh = CallFrameCodec.encode(inviteMesh)
+        assertTrue("sfu=" !in encodedMesh, encodedMesh)
+        assertEquals(inviteMesh, CallFrameCodec.decode(encodedMesh))
+
+        val acceptSfu = CallWireFrame.GroupAccept(
+            callId = callId,
+            from = from,
+            groupId = "grp-sfu",
+            sfu = true,
+            sfuGeneration = 2,
+        )
+        val encodedAccept = CallFrameCodec.encode(acceptSfu)
+        assertTrue("sfu=1" in encodedAccept && "sg=2" in encodedAccept, encodedAccept)
+        assertEquals(acceptSfu, CallFrameCodec.decode(encodedAccept))
+
+        val joinSfu = CallWireFrame.GroupJoin(
+            callId = callId,
+            from = from,
+            groupId = "grp-sfu",
+            participantName = "Bob",
+            sfu = true,
+            sfuGeneration = 3,
+        )
+        assertEquals(joinSfu, CallFrameCodec.decode(CallFrameCodec.encode(joinSfu)))
+
+        val presenceSfu = CallWireFrame.GroupPresence(
+            callId = callId,
+            from = from,
+            groupId = "grp-sfu",
+            callerName = "Team",
+            video = true,
+            participantCount = 4,
+            sfu = true,
+            sfuGeneration = 4,
+        )
+        assertEquals(presenceSfu, CallFrameCodec.decode(CallFrameCodec.encode(presenceSfu)))
+    }
 }

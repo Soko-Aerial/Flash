@@ -927,6 +927,14 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-13 — Customization C5 visual follow-up (ERROR-1146).** Text bubbles can use up to 32 dp of the gutter for the time. The clock opens message options. See logs/handoff.md for verification. Hold C6 for CUST-05-SIGNOFF.
+
+**2026-12-13 — Customization C5 — Message text size (host verified, CUST-05 pending).** Settings → Chats offers five message sizes from 85% to 150% and shows an incoming bubble and an outgoing reply at your chosen size. Body text, links, captions, quotes and standalone emoji scale. The OS and chat size settings combine up to 2.5×. Stop at CUST-05-SIGNOFF for the owner. C6–C12 untouched. Resume with C6 only after owner review.
+
+**2026-12-13 — Customization C4 — Quick reactions and double-tap (host verified, CUST-04 pending).** Settings → Chats now lets you pick and reorder six quick reactions or turn off double-tap 👍. These choices stay on this device. Next implement C5, then stop for CUST-05-SIGNOFF.
+
+**2026-12-13 — Customization C3 — Enter key (host verified, CUST-03 pending).** Settings → Chats lets you choose whether Enter sends or adds a line. Android and desktop keep their existing keyboard shortcuts by default. Next implement C4 using reaction-system.md (UI-009).
+
 **2026-12-10 — Stream M Phase M8 (host and test-server half) on `feature/master-server`.** `master-debug-renew` (debug server builds only, `-PflashServerDebugCommands=true`), the 50-organisation load harness (`-PincludeLoad`; PC numbers EXP-150: 49 MiB heap and 5.4 threads per organisation, hub info p95 24.7 ms, 200 devices in 63 s), and `backup.sh`/`restore-drill.sh` with a backups runbook. On `myserver`: backup taken, restore drill PASSED (including "refuses without `master.kek`"), master upgraded, smoke 0 failures, live renewal reloaded in 36 s. Report: plan "M8 report". Owed: the device session with the owner; M9 blocked on OD-3 and the M8 sign-off.
 
 **2026-12-10 — Stream M Phase M7 built on `feature/master-server`: the app finds an organisation and asks to join (UI-080).** A device in no organisation sees a first-run chooser, searches the master's signed list (each entry verified: signature, exact `hubUrl`, 24 h freshness, logo hash), and sends a signed join request. The request is kept sealed (Android Keystore, desktop `IdentityKeyVault`) and polled (20 s on screen, 60 s while running, 15 min WorkManager in the Android background); on acceptance the device enrols through the ordinary `EnterpriseHub.enroll`, and acceptance, rejection and expiry are notified. One organisation at a time (D-2); an invite link while a request waits asks first. A build with no `flashMasterUrl` shows no list. Host gate in the plan's "M7 report" (ERROR-1143 fixed before commit); nothing device-verified: OJR-09..18. Next: M8.

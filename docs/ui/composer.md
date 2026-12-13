@@ -177,3 +177,20 @@ Composer States:
 ## What Makes This Flash?
 
 FlashComposer embodies **calm speed**. Rather than overwhelming the user with cluttered action ribbons or rigid Material boxes, it presents an ultra-clean, sculpted pill with subtle border definitions and our signature Pulse teal send button. When replying or attaching, contextual layers slide into place with purpose and zero wasted motion.
+
+## C3 · Enter key · DESIGNED 2026-12-13
+
+Telegram customization research T15/T17 reports “Android `send_by_enter`, desktop `sendSubmitWay`”.
+Deviation register (compatibility and accessibility): Flash keeps each host's defaults, offers
+three local radio options in Settings → Chats, and keeps Shift+Enter for a line. Use the existing
+adaptive options with wrapping labels and a persistent shortcut hint. A separate send-only field
+would lose multiline editing and detecting newlines would send pasted text. Instead preview key
+downs and request Send on Android in explicit Enter mode. Commit an active composition first.
+Verified 2026-12-13 against [TextFieldValue](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/input/TextFieldValue)
+and [KeyboardOptions](https://developer.android.com/reference/kotlin/androidx/compose/foundation/text/KeyboardOptions).
+A multiline IME may display Return. Keep the send button available. Test the modifier matrix,
+search, reset and host round trips, then check CJK, predictive text and attachments in CUST-03.
+
+| What differs | Why | Who decided | Test that pins it |
+|---|---|---|---|
+| Three local choices and platform-specific default | Flash shortcut identity, keyboard accessibility | C3 contract, 2026-12-01 | allEnterShortcutsRespectComposition, CUST-03 |

@@ -1,0 +1,3 @@
+Subject: Cloudflare account {label} is at {percent}% of its allowance
+
+Cloudflare account {label} has used {percent}% of its {included} GB this month ({used} GB).

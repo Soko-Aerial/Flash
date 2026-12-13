@@ -24,7 +24,15 @@ import com.transfer.flash.server.auth.BearerPrincipalResolver
 import com.transfer.flash.server.auth.BearerTokenStore
 import com.transfer.flash.server.auth.ChallengeResponseAuth
 import com.transfer.flash.server.calls.CallIceService
+import com.transfer.flash.server.calls.CallSfuService
+import com.transfer.flash.server.calls.SfuBackend
+import com.transfer.flash.server.calls.SfuCallAuthorizer
+import com.transfer.flash.server.calls.SfuProviders
+import com.transfer.flash.server.calls.TurnCredentialProvider
+import com.transfer.flash.server.calls.TurnProviders
+import com.transfer.flash.server.security.SecretFileException
 import com.transfer.flash.server.calls.callConfigRoutes
+import com.transfer.flash.server.calls.callSfuRoutes
 import com.transfer.flash.server.http.ClientAddressResolver
 import com.transfer.flash.server.auth.DelegationLoad
 import com.transfer.flash.server.auth.DelegationManager
@@ -264,6 +272,13 @@ class HubServices private constructor(
             },
             /** The master that runs this hub (M3 §7.6); standalone callers leave the default. */
             masterHooks: MasterHooks = MasterHooks.None,
+            /**
+             * Where TURN credentials come from (INTERNET-CALLS-CLOUDFLARE-PLAN §4). Null builds it from [config]
+             * ([TurnProviders.standalone]: coturn, Cloudflare or none); a master passes the organisation's pooled provider (§4.5).
+             */
+            turnProvider: TurnCredentialProvider? = null,
+            /** Stream C (C3, ADR-398): SFU control-plane backend. Null builds from [config] ([SfuProviders.standalone]). */
+            sfuBackend: SfuBackend? = null,
         ): HubServices {
             val dataDir = File(config.dataDir)
             Files.createDirectories(dataDir.toPath())
@@ -285,6 +300,23 @@ class HubServices private constructor(
                 keyStore.loadOrCreateDelegateKey()
             } catch (e: Exception) {
                 throw HubStartupException("Refusing to start: the hub key files in $dataDir are unusable (${e.message}). Restore them from backup; they are never regenerated over an existing file.", e)
+            }
+
+            // 3. TURN (Stream C). Read before the database opens, so a missing or unreadable Cloudflare file refuses the start
+            //    with nothing to close. The secret text is never in the message.
+            val turn = turnProvider ?: try {
+                TurnProviders.standalone(config, clockMs = clock)
+            } catch (e: SecretFileException) {
+                throw HubStartupException("Refusing to start: ${e.message}", e)
+            } catch (e: IllegalArgumentException) {
+                throw HubStartupException("Refusing to start: ${e.message}", e)
+            }
+            val sfu = sfuBackend ?: try {
+                SfuProviders.standalone(config)
+            } catch (e: SecretFileException) {
+                throw HubStartupException("Refusing to start: ${e.message}", e)
+            } catch (e: IllegalArgumentException) {
+                throw HubStartupException("Refusing to start: ${e.message}", e)
             }
 
             val db = database ?: openHubDatabase(config)
@@ -588,16 +620,33 @@ class HubServices private constructor(
                         limits = limits,
                     )
                     approvalRoutes(stepUp = stepUp, principalResolver = resolver, limits = limits, audit = audit, enabled = config.consoleProfile == ConsoleProfile.FULL)
+                    val callSfu = CallSfuService(
+                        backend = sfu,
+                        authorizer = SfuCallAuthorizer { callId, groupId, deviceId ->
+                            if (groupId != null) {
+                                directory.getGroup(groupId)?.memberDeviceIds?.contains(deviceId) == true
+                            } else {
+                                routerRef?.let { false } ?: false
+                            }
+                        },
+                        clockMs = clock,
+                    )
                     val callIce = CallIceService(
                         stunUrls = config.stunUrls,
-                        turnUrls = config.turnUrls,
-                        turnSharedSecret = config.turnSharedSecret,
+                        provider = turn,
                         ttlSeconds = config.callIceTtlSeconds,
                         mediaPolicy = config.callMediaPolicy,
                         clockMs = clock,
+                        sfuSupported = callSfu.isConfigured,
                     )
                     callConfigRoutes(
                         iceService = callIce,
+                        principalResolver = resolver,
+                        revocations = revService ?: com.transfer.flash.server.auth.RevocationService.None,
+                        limits = limits,
+                    )
+                    callSfuRoutes(
+                        sfuService = callSfu,
                         principalResolver = resolver,
                         revocations = revService ?: com.transfer.flash.server.auth.RevocationService.None,
                         limits = limits,
@@ -618,6 +667,7 @@ class HubServices private constructor(
                             principalResolver = resolver,
                             maxFileBytes = { FileSettings.maxFileBytes(admins::getSetting) },
                             offLanCallingSupported = { callIce.isSupported },
+                            sfuSupported = { callSfu.isConfigured },
                             allowPersonalHubLink = { com.transfer.flash.server.admin.effectiveAllowPersonalHubLink(admins, config) },
                             groupE2eeMode = { com.transfer.flash.server.admin.effectiveGroupE2eeMode(admins, config) },
                             logo = { masterHooks.logo() },

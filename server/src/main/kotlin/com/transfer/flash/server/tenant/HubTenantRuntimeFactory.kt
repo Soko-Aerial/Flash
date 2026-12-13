@@ -1,6 +1,10 @@
 package com.transfer.flash.server.tenant
 
 import com.transfer.flash.server.HubServices
+import com.transfer.flash.server.calls.CloudflareApi
+import com.transfer.flash.server.calls.PooledTurnProvider
+import com.transfer.flash.server.calls.TurnCredentialProvider
+import com.transfer.flash.server.calls.TurnProviders
 import com.transfer.flash.server.config.ConsoleProfile
 import com.transfer.flash.server.config.ServerConfig
 import com.transfer.flash.server.auth.DelegationIssuer
@@ -17,7 +21,11 @@ import kotlinx.coroutines.runInterruptible
  * every tenant shares, read once from the master's environment (STUN/TURN, call policy, App Link fingerprints); the rest
  * comes from [TenantSpec].
  */
-class HubTenantRuntimeFactory(private val base: ServerConfig = ServerConfig()) : TenantRuntimeFactory {
+class HubTenantRuntimeFactory(
+    private val base: ServerConfig = ServerConfig(),
+    /** The one Cloudflare client of the master's JVM, shared by every organisation's TURN provider (§4.1 step 3 of the plan). */
+    private val cloudflareApi: CloudflareApi = CloudflareApi(),
+) : TenantRuntimeFactory {
 
     override fun start(spec: TenantSpec): TenantRuntime {
         val config = configFor(spec)
@@ -30,7 +38,7 @@ class HubTenantRuntimeFactory(private val base: ServerConfig = ServerConfig()) :
             poolName = "FlashTenant${spec.orgId}",
         )
         val hub = try {
-            HubServices.build(config, database = database, masterHooks = spec.hooks)
+            HubServices.build(config, database = database, masterHooks = spec.hooks, turnProvider = turnProviderFor(spec))
         } catch (e: Exception) {
             database.close()
             throw e
@@ -44,6 +52,13 @@ class HubTenantRuntimeFactory(private val base: ServerConfig = ServerConfig()) :
         }
         return HubTenantRuntime(spec.orgId, hub)
     }
+
+    /**
+     * INTERNET-CALLS-CLOUDFLARE-PLAN §4.5: the organisation's keys from the master's pool, failing over to its backup; without a
+     * primary, the master's coturn settings as before Stream C. Null (no pool) lets the hub build TURN from [configFor].
+     */
+    fun turnProviderFor(spec: TenantSpec): TurnCredentialProvider? =
+        spec.turnAccounts?.let { accounts -> PooledTurnProvider(spec.slug, accounts, cloudflareApi, TurnProviders.masterFallback(base)) }
 
     /** The tenant's configuration: everything here is fixed by the master, nothing comes from the tenant's environment. */
     fun configFor(spec: TenantSpec): ServerConfig = ServerConfig(
@@ -70,6 +85,8 @@ class HubTenantRuntimeFactory(private val base: ServerConfig = ServerConfig()) :
         stunUrls = base.stunUrls,
         turnUrls = base.turnUrls,
         turnSharedSecret = base.turnSharedSecret,
+        // `cloudflare` names files of a standalone hub; on a master the pool decides (turnProviderFor), so it is dropped here.
+        turnProvider = base.turnProvider?.takeIf { it != ServerConfig.TURN_CLOUDFLARE },
         callIceTtlSeconds = base.callIceTtlSeconds,
         callMediaPolicy = base.callMediaPolicy,
         inviteSigningFingerprints = base.inviteSigningFingerprints,

@@ -3244,9 +3244,25 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         }
     }
 
+    val sendByEnter by remember(engine) {
+        engine.settings.map { it.sendByEnter }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.sendByEnter)
+    val quickReactions by remember(engine) {
+        engine.settings.map { it.quickReactions }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.quickReactions)
+    val doubleTapReact by remember(engine) {
+        engine.settings.map { it.doubleTapReact }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.doubleTapReact)
+    val chatTextScale by remember(engine) {
+        engine.settings.map { it.chatTextScale }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.chatTextScale)
     FlashConversationScreen(
         state = conversationState,
         chatWallpaper = chatAppearance.first,
+        chatTextScale = chatTextScale,
+        doubleTapReact = doubleTapReact,
+        quickReactions = quickReactions,
+        sendByEnter = sendByEnter,
         chatWallpaperCustom = chatAppearance.second,
         onSetChatWallpaper = { wallpaper ->
             engine.updateSettings { it.copy(chatWallpaper = wallpaper) }
@@ -4906,6 +4922,10 @@ private fun DesktopSettingsDestination(
             chromeGlass = desktopSettings.chromeGlass,
             uiScale = desktopSettings.uiScale,
             motionPreference = FlashMotionPreference.fromToken(desktopSettings.reduceMotionOverride),
+            chatTextScale = desktopSettings.chatTextScale,
+            doubleTapReact = desktopSettings.doubleTapReact,
+            quickReactions = desktopSettings.quickReactions,
+            sendByEnter = desktopSettings.sendByEnter,
             systemReduceMotion = osReduceMotion,
             discoveryMode = desktopSettings.discoveryMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
@@ -5048,6 +5068,18 @@ private fun DesktopSettingsDestination(
         },
         // C1: a picked step applies at once (plan D3); the window's minimum size follows it.
         onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
+        onSendByEnterChanged = { choice ->
+            scope.launch { engine.updateSettings { it.copy(sendByEnter = choice) } }
+        },
+        onQuickReactionsChanged = { choice ->
+            scope.launch { engine.updateSettings { it.copy(quickReactions = choice) } }
+        },
+        onDoubleTapReactChanged = { choice ->
+            scope.launch { engine.updateSettings { it.copy(doubleTapReact = choice) } }
+        },
+        onChatTextScaleChanged = { choice ->
+            scope.launch { engine.updateSettings { it.copy(chatTextScale = choice) } }
+        },
         onMotionPreferenceSelected = { preference ->
             scope.launch { engine.updateSettings { it.copy(reduceMotionOverride = preference.token) } }
         },

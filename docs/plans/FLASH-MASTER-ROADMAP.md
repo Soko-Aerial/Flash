@@ -61,7 +61,7 @@ Each is recorded as an ADR in `docs/decisions.md` (ADR-393..398). If the owner v
 | ID | Question | Blocks | Default until answered |
 |---|---|---|---|
 | OD-1 | ~~Push notifications~~ **Answered 2026-12-07: wait (D-15).** | — | No push. Incoming hub calls ring only while the relay socket is alive (today's behaviour) |
-| OD-2 | Internet **group** calls through the Cloudflare SFU: may Cloudflare decrypt media in transit (normal SFU), or must calls stay end-to-end encrypted (frame encryption)? What is the participant cap online? The cost facts the owner asked for are in CLOUDFLARE §6.0: under 1 % CPU, about 1–3 % more network; the work is in key handling and the desktop frame format. Recommendation: end-to-end. | Phase C3 only | C3 is not started |
+| OD-2 | ~~Internet **group** calls through the Cloudflare SFU~~ **Answered 2026-12-13:** keep calls **end-to-end encrypted** (FrameCryptor, C3-E2EE required so Cloudflare never sees decrypted media) and keep the online group cap at **8** (matching LAN `MAX_VIDEO_PARTICIPANTS = 8` / `MAX_VOICE_PARTICIPANTS = 12`). | — | E2EE (C3-E2EE) + cap 8 |
 | OD-3 | Domain and production server for the master | Phase M9 only | Test deployment only (M8) |
 | OD-4 | What happens when a Cloudflare account reaches its monthly allowance: refuse new internet calls, go audio-only, or warn only? Usage is shown in the master dashboard either way (D-17). | Nothing; C2 ships warn-only | Warn-only (banner, audit, email) |
 | OD-5 | ~~Organisation logos~~ **Answered 2026-12-07 (D-18):** uploaded by the organisation admin during onboarding. | — | — |

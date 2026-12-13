@@ -551,7 +551,7 @@ a pre-existing race in a test (ERROR-1138), which was fixed in the test.
 | `:server:files` | `files` | `foundation`, `identity`, `directory` |
 | `:server:admin` | `admin` + `admin-ui` resources | every feature module above |
 | `:server:runtime` | `HubServices`, `core` (`FlashServerEngine`), `Main`, `KeyTool`, `ServerVersion`: the wiring and the executable | all of the above |
-| `:server:master` (built in M3) | the master | `runtime` (it builds `HubServices`), `foundation` |
+| `:server:master` (built in M3) | the master | `runtime` (it builds `HubServices`), `foundation`; **added by Stream C (C1 §4.5, 2026-12-11):** `calls` (the Cloudflare account pool calls Cloudflare only through `CloudflareApi` and hands each organisation's keys to its hub as `TurnAccount`s) |
 | `:server:mail` (built in M6) | Angus Mail, outbox | `foundation` |
 
 **As built (M2b, 2026-12-08):** the runtime is `:server` itself in `server/` (not a `:server:runtime` project), so every deploy
@@ -1535,6 +1535,59 @@ is used again, and `m_org_created_token`, `m_org_setup_address` and `m_org_setup
 | `m_att_db` | The database is using {n} of {max} connections. |
 | `m_att_mail_failed` | Emails that failed recently: {n}. See Email. |
 
+**Added in C1/C2** (Cloudflare pool and usage, INTERNET-CALLS-CLOUDFLARE-PLAN §4.5 and §5.2, 2026-12-11; the master's refusals first, then the console's own words; the console repeats some refusals to place them on their field):
+
+| Key | English |
+|---|---|
+| `m_cf_label_invalid` | Use 1 to 64 characters for the account's name. |
+| `m_cf_label_taken` | Another account already has that name. |
+| `m_cf_account_id_invalid` | A Cloudflare account ID is 32 characters, 0-9 and a-f. |
+| `m_cf_account_taken` | That Cloudflare account is already in the pool. |
+| `m_cf_token_invalid` | Paste the API token exactly as Cloudflare showed it. |
+| `m_cf_included_invalid` | Enter a number of GB from 0 to 1000000. |
+| `m_cf_warn_invalid` | Enter a percentage from 1 to 100. |
+| `m_cf_token_no_turn` | This token can't create TURN keys (Cloudflare answered {code}). |
+| `m_cf_token_no_analytics` | This token can't read analytics (Cloudflare answered {code}). |
+| `m_cf_account_refused` | Cloudflare didn't accept this account ({code}). |
+| `m_cf_move_first` | Move {n} organisations to another account first. |
+| `m_cf_backup_same` | Choose a different account for the backup. |
+| `m_cf_backup_needs_primary` | Choose a primary account before a backup. |
+| `m_cf_account_inactive` | That account is disabled. Choose an active one. |
+| `m_cf_key_failed` | Cloudflare didn't create the TURN key ({code}). Nothing was changed. |
+| `m_cf_title` | Cloudflare |
+| `m_cf_month` | Usage for {month} (UTC). Cloudflare's numbers are sampled; its invoice is the truth. |
+| `m_cf_none` | No Cloudflare accounts yet. Internet calls use the master's own TURN settings. |
+| `m_cf_add` | Add account |
+| `m_cf_label` | Name |
+| `m_cf_account_id` | Account ID |
+| `m_cf_api_token` | API token |
+| `m_cf_token_hint` | Needs Calls Write and Account Analytics Read. It is checked now and stored sealed. |
+| `m_cf_included` | Included GB a month |
+| `m_cf_warn_at` | Warn at (%) |
+| `m_cf_active_switch` | Use this account |
+| `m_cf_new_token` | New API token (leave empty to keep the current one) |
+| `m_cf_added` | {label} was added. |
+| `m_cf_saved` | {label} was saved. |
+| `m_cf_edit` | Edit |
+| `m_cf_disabled` | Disabled |
+| `m_cf_used` | {used} GB of {included} GB sent ({percent}%) |
+| `m_cf_used_plain` | {used} GB sent |
+| `m_cf_estimate` | Estimated overage: {usd} USD (estimate: Cloudflare's invoice is the truth) |
+| `m_cf_other` | Other keys in this account: {used} GB |
+| `m_cf_check_failed` | The last usage check failed ({error}). The numbers are from the check before. |
+| `m_cf_checked` | Checked {time} |
+| `m_cf_role_primary` | Primary |
+| `m_cf_role_backup` | Backup |
+| `m_cf_no_orgs` | No organisation uses this account. |
+| `m_cf_warning` | {label} has used {percent}% of its allowance this month. |
+| `m_cf_tile` | Cloudflare this month: {used} GB sent. |
+| `m_cf_org_title` | Internet calls |
+| `m_cf_org_primary` | Primary Cloudflare account |
+| `m_cf_org_backup` | Backup Cloudflare account |
+| `m_cf_org_none` | None: the master's TURN settings |
+| `m_cf_org_saved` | {org}'s Cloudflare accounts were saved. |
+| `m_cf_org_month` | {month}: {used} GB sent |
+
 ### 10.6 Email (password reset, admin invites, email change) — D-14
 
 The owner: *"when an organization forget password i should be able to send forgot password request to their email or even change their email too"*.
@@ -1582,6 +1635,7 @@ The owner: *"when an organization forget password i should be able to send forgo
 | `email_changed_new` | Your {org} console email is now {new_email} | You now sign in to the {org} console with this address. |
 | `totp_removed` | Authenticator codes turned off for {org} console | The Flash operator turned off authenticator codes for {email}. You can turn them on again in Settings. |
 | `master_test` | Flash test email | This is a test email from your Flash master server, sent {time} (UTC). |
+| `cf_usage_warning` | Cloudflare account {label} is at {percent}% of its allowance | Cloudflare account {label} has used {percent}% of its {included} GB this month ({used} GB). |
 
 #### 10.6.3 Forgot password
 

@@ -73,6 +73,8 @@ fun Route.authRoutes(
     maxFileBytes: () -> Long = { 0L },
     /** HR9: True when off-LAN call signaling and ICE/TURN configuration are enabled. */
     offLanCallingSupported: () -> Boolean = { false },
+    /** Stream C (C3, ADR-398): True when this hub serves the Cloudflare Realtime SFU control plane (`sfu1`). */
+    sfuSupported: () -> Boolean = { false },
     /** When false, clients must not link personal/local groups to this Hub. */
     allowPersonalHubLink: () -> Boolean = { true },
     /** Group E2EE policy: `E2EE_REQUIRED` (default) or `HUB_INSPECTABLE`. */
@@ -126,6 +128,7 @@ fun Route.authRoutes(
                     maxFileBytes = maxFileBytes(),
                     serverVersion = com.transfer.flash.server.config.ServerVersion.value,
                     offLanCallingSupported = offLanCallingSupported(),
+                    sfuSupported = sfuSupported(),
                     allowPersonalHubLink = allowPersonalHubLink(),
                     groupE2eeMode = groupE2eeMode(),
                     logoSha256 = logoSha256(),

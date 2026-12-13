@@ -2,6 +2,7 @@ package com.transfer.flash.server.master
 
 import com.transfer.flash.server.mail.MailConfig
 import com.transfer.flash.server.security.SecretFileException
+import com.transfer.flash.server.text.ConsoleEmail
 import java.net.URI
 import java.nio.file.Path
 
@@ -27,6 +28,11 @@ data class MasterConfig(
     val tenantDbHost: String? = null,
     /** The SMTP server (`FLASH_SMTP_*`, §10.6.1); null when `FLASH_SMTP_HOST` is unset, and mail is then off. */
     val mail: MailConfig? = null,
+    /**
+     * `FLASH_MASTER_ALERT_EMAILS` (comma-separated): where operator warnings go, today the Cloudflare usage warning
+     * (INTERNET-CALLS-CLOUDFLARE-PLAN §5.3). Master admins sign in with a username only, so they have no address of their own.
+     */
+    val alertEmails: List<String> = emptyList(),
 ) {
     /** Where the organisations' data directories live. */
     val orgsDir: Path get() = dataDir.resolve("orgs")
@@ -62,7 +68,10 @@ data class MasterConfig(
             } catch (e: SecretFileException) {
                 throw MasterSetupException(e.message ?: "FLASH_SMTP_PASSWORD_FILE cannot be read.")
             }
-            return MasterConfig(Path.of(dataDir), publicUrl.trimEnd('/'), bindHost, bindPort, adminHost, adminPort, pool, adminUrl, tenantHost, mail)
+            val alerts = value("FLASH_MASTER_ALERT_EMAILS")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.map {
+                ConsoleEmail.normalize(it) ?: throw MasterSetupException("FLASH_MASTER_ALERT_EMAILS must be email addresses separated by commas (was '$it').")
+            }.orEmpty()
+            return MasterConfig(Path.of(dataDir), publicUrl.trimEnd('/'), bindHost, bindPort, adminHost, adminPort, pool, adminUrl, tenantHost, mail, alerts)
         }
 
         private fun checkPublicUrl(url: String) {

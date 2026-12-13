@@ -2,6 +2,9 @@
 
 package com.transfer.flash
 
+import com.transfer.flash.ui.chat.FlashChatTextScale
+import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
+import com.transfer.flash.ui.settings.FlashEnterMode
 import android.annotation.SuppressLint
 import android.Manifest
 import android.content.BroadcastReceiver
@@ -1286,6 +1289,13 @@ private fun FlashShell(
 ) {
     val nav = rememberFlashNavigationState()
     val store = engine.settingsStore
+    val storedSendByEnter by store.sendByEnter.collectAsStateWithLifecycle(initialValue = "platform")
+    val sendByEnter = remember(storedSendByEnter) { FlashEnterMode.fromToken(storedSendByEnter) }
+    val storedChatTextScale by store.chatTextScale.collectAsStateWithLifecycle(initialValue = "100")
+    val chatTextScale = remember(storedChatTextScale) { FlashChatTextScale.fromToken(storedChatTextScale) }
+    val doubleTapReact by store.doubleTapReact.collectAsStateWithLifecycle(initialValue = true)
+    val storedQuickReactions by store.quickReactions.collectAsStateWithLifecycle(initialValue = "")
+    val quickReactions = remember(storedQuickReactions) { FlashQuickReactionsCodec.decode(storedQuickReactions) }
     val persistScope = rememberCoroutineScope()
     val settingsContext = LocalContext.current.applicationContext
     // Phase 3.1: Chats bind to the real Room-backed repository once the engine has booted.
@@ -2394,6 +2404,10 @@ private fun FlashShell(
             progressiveFor = progressiveVideoFor,
             progressiveForTransfer = progressiveVideoForTransfer,
             chatWallpaper = chatWallpaper,
+            chatTextScale = chatTextScale,
+            doubleTapReact = doubleTapReact,
+            quickReactions = quickReactions,
+            sendByEnter = sendByEnter,
             chatWallpaperCustom = chatWallpaperCustom,
             onSetChatWallpaper = onSetChatWallpaper,
             onSetChatWallpaperCustom = onSetChatWallpaperCustom,
@@ -3421,6 +3435,10 @@ private fun FlashShell(
             launchAnimation = launchAnimation,
             chromeGlass = settingsChromeGlass,
             motionPreference = FlashMotionPreference.fromToken(motionOverrideToken),
+            chatTextScale = chatTextScale,
+            doubleTapReact = doubleTapReact,
+            quickReactions = quickReactions,
+            sendByEnter = sendByEnter,
             systemReduceMotion = settingsSystemReduceMotion,
             isEnterpriseEnrolled = isEnterpriseEnrolled,
             enterpriseHubUrl = enterpriseCreds?.hubUrl,
@@ -3505,6 +3523,10 @@ private fun FlashShell(
             onChromeGlassChanged = {
                 onSettingsChange(settings.copy(chromeGlass = it))
             },
+            onSendByEnterChanged = { onSettingsChange(settings.copy(sendByEnter = it)) },
+            onQuickReactionsChanged = { onSettingsChange(settings.copy(quickReactions = it)) },
+            onDoubleTapReactChanged = { onSettingsChange(settings.copy(doubleTapReact = it)) },
+            onChatTextScaleChanged = { onSettingsChange(settings.copy(chatTextScale = it)) },
             onMotionPreferenceSelected = {
                 onSettingsChange(settings.copy(motionPreference = it))
             },
@@ -4688,6 +4710,18 @@ private suspend fun persistSettingsChange(
     if (updated.swarmEnabled != previous.swarmEnabled) store.setGroupSwarmEnabled(updated.swarmEnabled)
     if (updated.launchAnimation != previous.launchAnimation) store.setLaunchAnimation(updated.launchAnimation)
     if (updated.chromeGlass != previous.chromeGlass) store.setChromeGlass(updated.chromeGlass)
+    if (updated.sendByEnter != previous.sendByEnter) {
+        store.setSendByEnter(updated.sendByEnter.token)
+    }
+    if (updated.quickReactions != previous.quickReactions) {
+        store.setQuickReactions(FlashQuickReactionsCodec.encode(updated.quickReactions))
+    }
+    if (updated.doubleTapReact != previous.doubleTapReact) {
+        store.setDoubleTapReact(updated.doubleTapReact)
+    }
+    if (updated.chatTextScale != previous.chatTextScale) {
+        store.setChatTextScale(updated.chatTextScale.token)
+    }
     // C2: the same token the desktop stores (FlashMotionPreference.token == MOTION_OVERRIDE_*).
     if (updated.motionPreference != previous.motionPreference) {
         store.setReduceMotionOverride(updated.motionPreference.token)

@@ -1,5 +1,8 @@
 package com.transfer.flash.desktop
 
+import com.transfer.flash.ui.chat.FlashChatTextScale
+import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
+import com.transfer.flash.ui.settings.FlashEnterMode
 import androidx.compose.ui.input.key.Key
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import java.io.File
@@ -149,5 +152,91 @@ class DesktopCustomizationTest {
         val main = source("DesktopMain")
         assertTrue(main.contains("DesktopOsTransparency.preferences.collectAsState(initial = true)"))
         assertTrue(main.contains("systemTransparency = osTransparency"))
+    }
+
+    @Test
+    fun sendByEnterConnectsSettingsToConversation() {
+        val host = source("DesktopShell")
+        assertTrue(host.contains("engine.settings.map { it.sendByEnter }"))
+        assertTrue(host.contains("sendByEnter = desktopSettings.sendByEnter"))
+        assertTrue(host.contains("it.copy(sendByEnter = choice)"))
+        assertTrue(host.contains("onSendByEnterChanged ="))
+        assertTrue(host.contains("sendByEnter = sendByEnter,"))
+    }
+
+    @Test
+    fun enterModesRoundTripAndRecoverFromUnknownValues() {
+        val dir = newDir()
+        val store = DesktopSettingsStore(dir)
+        assertEquals("send_by_enter", DesktopSettingsStore.KEY_SEND_BY_ENTER)
+        assertEquals(FlashEnterMode.Platform, store.loadSettings().sendByEnter)
+        for (mode in FlashEnterMode.entries) {
+            store.saveSettings(store.loadSettings().copy(sendByEnter = mode))
+            assertEquals(mode, DesktopSettingsStore(dir).loadSettings().sendByEnter)
+        }
+        File(dir, "settings.properties").writeText("send_by_enter=bad")
+        assertEquals(FlashEnterMode.Platform, store.loadSettings().sendByEnter)
+    }
+
+    @Test
+    fun quickReactionsConnectsSettingsToConversation() {
+        val host = source("DesktopShell")
+        assertTrue(host.contains("engine.settings.map { it.quickReactions }"))
+        assertTrue(host.contains("quickReactions = desktopSettings.quickReactions"))
+        assertTrue(host.contains("it.copy(quickReactions = choice)"))
+        assertTrue(host.contains("onQuickReactionsChanged ="))
+        assertTrue(host.contains("quickReactions = quickReactions,"))
+    }
+
+    @Test
+    fun doubleTapReactConnectsSettingsToConversation() {
+        val host = source("DesktopShell")
+        assertTrue(host.contains("engine.settings.map { it.doubleTapReact }"))
+        assertTrue(host.contains("doubleTapReact = desktopSettings.doubleTapReact"))
+        assertTrue(host.contains("it.copy(doubleTapReact = choice)"))
+        assertTrue(host.contains("onDoubleTapReactChanged ="))
+        assertTrue(host.contains("doubleTapReact = doubleTapReact,"))
+    }
+
+    @Test
+    fun quickReactionsRoundTripAndMalformedPreferences() {
+        val dir = newDir()
+        val store = DesktopSettingsStore(dir)
+        assertEquals("quick_reactions", DesktopSettingsStore.KEY_QUICK_REACTIONS)
+        assertEquals("double_tap_react", DesktopSettingsStore.KEY_DOUBLE_TAP_REACT)
+        val bar = listOf("👍🏾", "👩‍💻", "🔥", "😂", "❤️", "🙏")
+        for (enabled in listOf(false, true)) {
+            store.saveSettings(store.loadSettings().copy(quickReactions = bar, doubleTapReact = enabled))
+            val loaded = DesktopSettingsStore(dir).loadSettings()
+            assertEquals(bar, loaded.quickReactions)
+            assertEquals(enabled, loaded.doubleTapReact)
+        }
+        File(dir, "settings.properties").writeText("quick_reactions=bad\ndouble_tap_react=broken")
+        assertEquals(FlashQuickReactionsCodec.defaults, store.loadSettings().quickReactions)
+        assertTrue(store.loadSettings().doubleTapReact)
+    }
+
+    @Test
+    fun chatTextScaleConnectsSettingsToConversation() {
+        val host = source("DesktopShell")
+        assertTrue(host.contains("engine.settings.map { it.chatTextScale }"))
+        assertTrue(host.contains("chatTextScale = desktopSettings.chatTextScale"))
+        assertTrue(host.contains("it.copy(chatTextScale = choice)"))
+        assertTrue(host.contains("onChatTextScaleChanged ="))
+        assertTrue(host.contains("chatTextScale = chatTextScale,"))
+    }
+
+    @Test
+    fun messageTextScaleRoundTripAndFallback() {
+        val dir = newDir()
+        val store = DesktopSettingsStore(dir)
+        assertEquals("chat_text_scale", DesktopSettingsStore.KEY_CHAT_TEXT_SCALE)
+        assertEquals(FlashChatTextScale.Normal, store.loadSettings().chatTextScale)
+        for (scale in FlashChatTextScale.entries) {
+            store.saveSettings(store.loadSettings().copy(chatTextScale = scale))
+            assertEquals(scale, DesktopSettingsStore(dir).loadSettings().chatTextScale)
+        }
+        File(dir, "settings.properties").writeText("chat_text_scale=125")
+        assertEquals(FlashChatTextScale.Normal, store.loadSettings().chatTextScale)
     }
 }

@@ -321,6 +321,25 @@ issued (run `./up.sh` again to publish the new one).
 - Remove the test deployment entirely: `docker compose down`, then copy `data/`, `pgdata/` and `secrets/` aside (the KEK is
   in `data/`) before deleting `~/flash-master`.
 
+## Cloudflare accounts (Stream C, ADR-398; written 2026-12-11 without a build, not yet run on the test server)
+
+The master keeps a pool of Cloudflare accounts on its console page **Cloudflare** (open it through the SSH tunnel below). Each
+organisation gets its own TURN key (`flash-org-<slug>`) in a primary account, and optionally in a backup used only when the primary
+fails. The master reads each account's TURN usage hourly from Cloudflare's GraphQL analytics.
+
+- **API token:** create an *account* API token (never the Global API Key) with **Calls Write** and **Account Analytics Read**
+  (names as reported by Cloudflare's API reference; confirm them in the dashboard). "Add account" checks both rights at once by
+  creating and deleting a `flash-verify-…` key and running one usage query, and refuses a token that lacks either.
+- **Where it is kept:** sealed in the master database with `data/master.kek`; it is typed once in the console and never shown or
+  logged again. Nothing goes into `secrets/` or the environment.
+- **Warnings:** an account past its "Warn at" percent this month shows a banner on Organisations, writes `cf.usage.warn` to the
+  audit and, when SMTP is set up, emails `FLASH_MASTER_ALERT_EMAILS` (comma-separated addresses; master administrators have no email
+  of their own). Once per account per month. Usage only warns; nothing is cut off (OD-4).
+- **`FLASH_TURN_PROVIDER=cloudflare` is ignored on a master** (a warning is printed). An organisation with no primary account uses the
+  master's coturn settings (`FLASH_TURN_URLS`, `FLASH_TURN_SECRET`) as before.
+- **Housekeeping:** once a day the master deletes `flash-org-*` and `flash-verify-*` keys older than an hour that no organisation
+  uses (left by a crash between steps); keys with other names are never touched.
+
 ## Console
 
 ```text
