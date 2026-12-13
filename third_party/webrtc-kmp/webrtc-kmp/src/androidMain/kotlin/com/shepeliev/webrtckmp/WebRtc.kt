@@ -1,3 +1,4 @@
+// Modified by the Flash project (Apache-2.0 §4(b)); see third_party/webrtc-kmp/MODIFICATIONS.md.
 @file:JvmName("WebRtcKmpAndroid")
 
 package com.shepeliev.webrtckmp
@@ -40,7 +41,7 @@ object WebRtc {
     }
 
     private var _peerConnectionFactory: PeerConnectionFactory? = null
-    internal val peerConnectionFactory: PeerConnectionFactory by lazy {
+    val peerConnectionFactory: PeerConnectionFactory by lazy {
         _peerConnectionFactory ?: createPeerConnectionFactoryBuilder().createPeerConnectionFactory()
             .also { _peerConnectionFactory = it }
     }
