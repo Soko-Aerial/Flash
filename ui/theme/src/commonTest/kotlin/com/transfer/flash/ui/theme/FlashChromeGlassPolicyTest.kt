@@ -141,8 +141,19 @@ class FlashChromeGlassPolicyTest {
 
     @Test
     fun `the renderer-shipped flag is pinned per phase`() {
-        // Phase 1 and 2: false. Phase 3 flips this assertion together with the constant.
-        assertFalse(FlashChromeGlassPolicy.BLUR_RENDERER_SHIPPED)
+        // CHANGED 2026-12-13 (ADR-403 Phase 3): renderer is now wired to header and composer.
+        assertTrue(FlashChromeGlassPolicy.BLUR_RENDERER_SHIPPED)
+        assertEquals(
+            FlashChromeGlassMode.Blur,
+            FlashChromeGlassPolicy.mode(
+                minimalChrome = false,
+                ultraLowUi = false,
+                reduceMotion = false,
+                userEnabled = true,
+                systemTransparency = true,
+                blurCapability = FlashBlurCapability.Supported,
+            ),
+        )
     }
 
     @Test

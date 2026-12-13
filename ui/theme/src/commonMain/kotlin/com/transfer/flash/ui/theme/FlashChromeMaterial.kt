@@ -106,10 +106,10 @@ public data class FlashBlurCapability(public val canBlur: Boolean) {
 public object FlashChromeGlassPolicy {
 
     /**
-     * True once the backdrop renderer is wired into the header and the composer. Phase 3 flips it.
+     * True once the backdrop renderer is wired into the header and the composer (ADR-403 Phase 3).
      * While false [mode] never returns [FlashChromeGlassMode.Blur].
      */
-    public const val BLUR_RENDERER_SHIPPED: Boolean = false
+    public const val BLUR_RENDERER_SHIPPED: Boolean = true
 
     /**
      * @param systemTransparency the OS transparency-effects switch (Windows "Transparency

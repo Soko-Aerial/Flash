@@ -19,12 +19,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.transfer.flash.core.common.model.FlashChatWallpaper
+import com.transfer.flash.core.messaging.util.sampleFlashConversationState
 import com.transfer.flash.ui.chat.FlashBackdrop
 import com.transfer.flash.ui.chat.FlashBackdropRect
+import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.chat.flashBackdropBlur
 import com.transfer.flash.ui.chat.flashBackdropSource
 import com.transfer.flash.ui.chat.rememberFlashBackdrop
+import com.transfer.flash.ui.theme.FlashBlurCapability
 import com.transfer.flash.ui.theme.FlashChromeBlur
+import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.rememberFlashMotion
 import javax.swing.SwingUtilities
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -314,6 +320,83 @@ class FlashBackdropRenderTest {
                 enabled = true
                 scene.render(96_000_000L)?.close()
                 assertTrue(b.recordCount > recOff, "Re-enabling backdrop must immediately capture a fresh frame")
+            }
+        } finally {
+            SwingUtilities.invokeAndWait { scene.close() }
+        }
+    }
+
+    @Test
+    fun `FlashConversationScreen renders cleanly with live blur across light, dark, wallpapers, and policy toggles`() {
+        var darkTheme by mutableStateOf(false)
+        var wallpaper by mutableStateOf(FlashChatWallpaper.Aurora)
+        var chromeGlass by mutableStateOf(true)
+        var systemTransparency by mutableStateOf(true)
+        var ultraLowUi by mutableStateOf(false)
+        var reduceMotion by mutableStateOf(false)
+        val sampleState = sampleFlashConversationState()
+
+        val width = 412
+        val height = 840
+        lateinit var scene: ImageComposeScene
+        SwingUtilities.invokeAndWait {
+            scene = ImageComposeScene(width = width, height = height, density = Density(1f)) {
+                FlashTheme(
+                    darkTheme = darkTheme,
+                    ultraLowUi = ultraLowUi,
+                    motion = rememberFlashMotion(reduceMotion = reduceMotion),
+                    chromeGlass = chromeGlass,
+                    systemTransparency = systemTransparency,
+                    blurCapability = FlashBlurCapability.Supported,
+                    animatePalette = true,
+                ) {
+                    FlashConversationScreen(
+                        state = sampleState,
+                        onBack = {},
+                        onSendText = {},
+                        onAttachmentClick = {},
+                        chatWallpaper = wallpaper,
+                        chatWallpaperCustom = "#DFF1EC",
+                    )
+                }
+            }
+        }
+
+        try {
+            SwingUtilities.invokeAndWait {
+                var frame = 1L
+                fun pump(count: Int = 3) {
+                    repeat(count) {
+                        val img = scene.render(frame++ * 16_000_000L)
+                        assertNotNull(img)
+                        img.close()
+                    }
+                }
+                // Light + Aurora + Blur on
+                pump(3)
+                // Ember wallpaper
+                wallpaper = FlashChatWallpaper.Ember
+                pump(2)
+                // Custom wallpaper
+                wallpaper = FlashChatWallpaper.Custom
+                pump(2)
+                // Switch to Dark during palette crossfade
+                darkTheme = true
+                pump(4)
+                // Toggle chromeGlass off, then systemTransparency off, then ultraLowUi & reduceMotion
+                chromeGlass = false
+                pump(2)
+                chromeGlass = true
+                systemTransparency = false
+                pump(2)
+                systemTransparency = true
+                ultraLowUi = true
+                pump(2)
+                ultraLowUi = false
+                reduceMotion = true
+                pump(2)
+                reduceMotion = false
+                pump(3)
             }
         } finally {
             SwingUtilities.invokeAndWait { scene.close() }

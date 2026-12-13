@@ -2,6 +2,7 @@ package com.transfer.flash.ui.chat
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -165,6 +166,13 @@ public class FlashBackdrop internal constructor(
         }
     }
 }
+
+/**
+ * Conversation-scoped [FlashBackdrop] provided around the conversation `Scaffold` so
+ * [flashChromeGlass] on the header and composer can sample the conversation content without
+ * exposing captured content to sheets, dialogs, or screens outside the conversation (D2, D7).
+ */
+internal val LocalFlashBackdrop = compositionLocalOf<FlashBackdrop?> { null }
 
 /**
  * Remembers one [FlashBackdrop] for the current conversation screen and releases all owned
