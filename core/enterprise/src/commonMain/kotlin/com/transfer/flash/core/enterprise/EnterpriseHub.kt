@@ -14,6 +14,18 @@ import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite
 import com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto
+import com.transfer.flash.core.hubprotocol.rest.SfuLeaveRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuLeaveResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuPublishRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuPublishResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuRenegotiateRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuRenegotiateResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuSessionCreateRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuSessionCreateResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuSubscribeRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuSubscribeResponse
+import com.transfer.flash.core.hubprotocol.rest.SfuUnsubscribeRequest
+import com.transfer.flash.core.hubprotocol.rest.SfuUnsubscribeResponse
 import com.transfer.flash.core.enterprise.announcements.HubAnnouncementsApi
 import com.transfer.flash.core.enterprise.announcements.RealHubAnnouncementsApi
 import com.transfer.flash.core.enterprise.relay.FlashRelayClient
@@ -326,6 +338,46 @@ public class EnterpriseHub(
     public suspend fun refreshCallIceConfig(): HubIceConfigDto? = callIceRefreshLock.withLock {
         fetchCallIceConfigLocked()
     }
+
+    /** Stream C (C3, ADR-398): true when the enrolled hub's latest ICE config advertised `sfuSupported = true`. */
+    public val sfuSupported: Boolean
+        get() = validCallIceConfig(clock())?.sfuSupported == true
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/session`. */
+    public suspend fun sfuCreateSession(
+        callId: String,
+        request: SfuSessionCreateRequest,
+    ): HubSfuHttpResult<SfuSessionCreateResponse> = session.sfuCreateSession(callId, request)
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/publish`. */
+    public suspend fun sfuPublish(
+        callId: String,
+        request: SfuPublishRequest,
+    ): HubSfuHttpResult<SfuPublishResponse> = session.sfuPublish(callId, request)
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/subscribe`. */
+    public suspend fun sfuSubscribe(
+        callId: String,
+        request: SfuSubscribeRequest,
+    ): HubSfuHttpResult<SfuSubscribeResponse> = session.sfuSubscribe(callId, request)
+
+    /** Stream C (C3, ADR-398): `PUT /api/v1/calls/{callId}/sfu/renegotiate`. */
+    public suspend fun sfuRenegotiate(
+        callId: String,
+        request: SfuRenegotiateRequest,
+    ): HubSfuHttpResult<SfuRenegotiateResponse> = session.sfuRenegotiate(callId, request)
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/unsubscribe`. */
+    public suspend fun sfuUnsubscribe(
+        callId: String,
+        request: SfuUnsubscribeRequest,
+    ): HubSfuHttpResult<SfuUnsubscribeResponse> = session.sfuUnsubscribe(callId, request)
+
+    /** Stream C (C3, ADR-398): `POST /api/v1/calls/{callId}/sfu/leave`. */
+    public suspend fun sfuLeave(
+        callId: String,
+        request: SfuLeaveRequest = SfuLeaveRequest(),
+    ): HubSfuHttpResult<SfuLeaveResponse> = session.sfuLeave(callId, request)
 
     /** One fetch attempt; the caller holds [callIceRefreshLock]. */
     private suspend fun fetchCallIceConfigLocked(): HubIceConfigDto? {

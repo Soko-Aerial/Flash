@@ -28,6 +28,7 @@ import com.shepeliev.webrtckmp.onIceCandidate
 import com.shepeliev.webrtckmp.onIceConnectionStateChange
 import com.shepeliev.webrtckmp.onTrack
 import com.shepeliev.webrtckmp.videoTracks
+import com.transfer.flash.core.calling.e2ee.GroupMediaKeyProvider
 import com.transfer.flash.core.calling.model.FlashCallDirection
 import com.transfer.flash.core.calling.model.FlashCallEndReason
 import com.transfer.flash.core.calling.model.FlashCallNotice
@@ -41,6 +42,11 @@ import com.transfer.flash.core.calling.model.FlashCallUiState
 import com.transfer.flash.core.calling.model.FlashGroupCallLimits
 import com.transfer.flash.core.calling.model.FlashParticipantVideo
 import com.transfer.flash.core.calling.protocol.CallWireFrame
+import com.transfer.flash.core.calling.sfu.SfuGroupMediaTransport
+import com.transfer.flash.core.calling.sfu.SfuPeerConnectionFactory
+import com.transfer.flash.core.calling.sfu.SfuSignalingClient
+import com.transfer.flash.core.calling.sfu.SfuSubscriptionPlanner
+import com.transfer.flash.core.calling.sfu.WebRtcSfuPeerConnectionFactory
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.concurrent.SyncMap
 import com.transfer.flash.core.common.concurrent.SyncSet
@@ -135,7 +141,20 @@ public class FlashGroupCallSession(
      * keeps VP8 on the desktop's legs only.
      */
     private val hardwareVideoCodecs: (peerId: String) -> Boolean = { false },
+    /** Stream C (C3, ADR-398): when true with [sfuClient] and [groupMediaKeyProvider], routes media over one E2EE Cloudflare SFU connection. */
+    private val sfuEnabled: Boolean = false,
+    private val sfuClient: SfuSignalingClient? = null,
+    private val groupMediaKeyProvider: GroupMediaKeyProvider? = null,
+    private val sfuPcFactory: SfuPeerConnectionFactory? = null,
 ) : FlashCallMedia {
+
+    public val isSfuMode: Boolean
+        get() = sfuEnabled && sfuClient != null && groupMediaKeyProvider != null
+
+    @Volatile
+    private var sfuTransport: SfuGroupMediaTransport? = null
+
+    private val sfuPublisherGens = SyncMap<String, Int>()
 
     private fun resolveName(peerId: String, fallback: String? = null): String {
         val resolved = peerNameResolver(peerId)?.ifBlank { null }
@@ -518,6 +537,11 @@ public class FlashGroupCallSession(
             return false
         }
 
+        if (!startSfuIfEnabled()) {
+            endSession(FlashCallEndReason.ERROR)
+            return false
+        }
+
         routeVideo { startReceiving() }
 
         // Fan out GroupInvite to all initial members, in parallel: a member that is not connected is dialed first, and
@@ -550,6 +574,7 @@ public class FlashGroupCallSession(
                 members = announceMembers,
                 band = networkBand(),
                 videoRequests = true,
+                sfu = isSfuMode,
             ),
             memberId,
         )
@@ -601,6 +626,11 @@ public class FlashGroupCallSession(
             return false
         }
 
+        if (!startSfuIfEnabled()) {
+            endSession(FlashCallEndReason.ERROR)
+            return false
+        }
+
         armPresenceAnnouncement()
         armConnectDeadline()
         routeVideo { startReceiving() }
@@ -631,6 +661,8 @@ public class FlashGroupCallSession(
         groupId = groupId,
         band = networkBand(),
         videoRequests = true,
+        sfu = isSfuMode,
+        sfuGeneration = sfuTransport?.currentGeneration?.takeIf { it > 0 },
     )
 
     /**
@@ -676,6 +708,11 @@ public class FlashGroupCallSession(
             return false
         }
 
+        if (!startSfuIfEnabled()) {
+            endSession(FlashCallEndReason.ERROR)
+            return false
+        }
+
         armPresenceAnnouncement()
         armConnectDeadline()
         routeVideo { startReceiving() }
@@ -693,6 +730,8 @@ public class FlashGroupCallSession(
                             participantName = localName,
                             band = networkBand(),
                             videoRequests = true,
+                            sfu = isSfuMode,
+                            sfuGeneration = sfuTransport?.currentGeneration?.takeIf { it > 0 },
                         ),
                         peerId,
                     )
@@ -931,6 +970,8 @@ public class FlashGroupCallSession(
         band = networkBand(),
         videoRequests = true,
         videoFree = if (video) videoFreeNow else null,
+        sfu = isSfuMode,
+        sfuGeneration = sfuTransport?.currentGeneration?.takeIf { it > 0 },
     )
 
     /** Declines an incoming ringing group call. */
@@ -1057,24 +1098,35 @@ public class FlashGroupCallSession(
                 if (frame.from == peerId) {
                     val requests = if (frame is CallWireFrame.GroupAccept) frame.videoRequests else (frame as CallWireFrame.GroupJoin).videoRequests
                     routeVideo { onAnnouncement(effectivePeerId, requests) }
+                    val remoteGen = if (frame is CallWireFrame.GroupAccept) frame.sfuGeneration else (frame as CallWireFrame.GroupJoin).sfuGeneration
+                    if (isSfuMode && remoteGen != null) {
+                        sfuPublisherGens[effectivePeerId] = remoteGen
+                    }
                 }
 
                 if (isMediaAcquired) {
-                    val cause = "${if (frame is CallWireFrame.GroupAccept) "gaccept" else "gjoin"} via $peerId"
-                    scope.launch {
-                        val existingLeg = legs[effectivePeerId]
-                        if (existingLeg != null && existingLeg.state != FlashCallParticipantState.CONNECTED) {
-                            val kept = existingLeg.legMutex.withLock {
-                                if (keepSettingUpLeg(existingLeg, cause)) {
-                                    true
-                                } else {
-                                    closeLeg(existingLeg)
-                                    false
-                                }
-                            }
-                            if (kept) return@launch
+                    if (isSfuMode) {
+                        scope.launch {
+                            ensureLegConnected(effectivePeerId)
+                            syncSfuSubscriptions()
                         }
-                        ensureLegConnected(effectivePeerId)
+                    } else {
+                        val cause = "${if (frame is CallWireFrame.GroupAccept) "gaccept" else "gjoin"} via $peerId"
+                        scope.launch {
+                            val existingLeg = legs[effectivePeerId]
+                            if (existingLeg != null && existingLeg.state != FlashCallParticipantState.CONNECTED) {
+                                val kept = existingLeg.legMutex.withLock {
+                                    if (keepSettingUpLeg(existingLeg, cause)) {
+                                        true
+                                    } else {
+                                        closeLeg(existingLeg)
+                                        false
+                                    }
+                                }
+                                if (kept) return@launch
+                            }
+                            ensureLegConnected(effectivePeerId)
+                        }
                     }
                     // Mesh propagation: only the direct recipient of a GroupAccept fans out GroupJoin to other known legs.
                     // GroupJoin frames must NOT be re-fanned out to avoid broadcast loops/echo storms.
@@ -1103,12 +1155,20 @@ public class FlashGroupCallSession(
                 if (frame.from == peerId && legs[effectivePeerId] != null) {
                     legs[effectivePeerId]?.recordBand(frame.band)
                     routeVideo { onAnnouncement(effectivePeerId, frame.videoRequests, frame.videoFree) }
+                    if (isSfuMode && frame.sfuGeneration != null) {
+                        sfuPublisherGens[effectivePeerId] = frame.sfuGeneration
+                        scope.launch { syncSfuSubscriptions() }
+                    }
                     reviveIfInCall(effectivePeerId)
                 } else if (frame.from == peerId) {
                     adoptMemberInCall(effectivePeerId)
                     legs[effectivePeerId]?.let {
                         it.recordBand(frame.band)
                         routeVideo { onAnnouncement(effectivePeerId, frame.videoRequests, frame.videoFree) }
+                    }
+                    if (isSfuMode && frame.sfuGeneration != null) {
+                        sfuPublisherGens[effectivePeerId] = frame.sfuGeneration
+                        scope.launch { syncSfuSubscriptions() }
                     }
                 }
             }
@@ -1196,6 +1256,28 @@ public class FlashGroupCallSession(
     /** Ensures a WebRTC leg is established with [peerId]. Pinned: PC create + offer are native. */
     private suspend fun ensureLegConnected(peerId: String) {
         val leg = legs[peerId] ?: return
+        if (isSfuMode) {
+            if (isEnded || leg.state == FlashCallParticipantState.LEFT) return
+            sessionMutex.withLock {
+                if (!isEnded && leg.state != FlashCallParticipantState.LEFT) {
+                    leg.state = FlashCallParticipantState.CONNECTED
+                    cancelSoloWaiting()
+                    updateUi {
+                        if (it.state != FlashCallState.ACTIVE) {
+                            it.copy(
+                                state = FlashCallState.ACTIVE,
+                                connectedAt = it.connectedAt ?: SystemTimeSource.nowMs(),
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                    refreshUiState()
+                }
+            }
+            syncSfuSubscriptions()
+            return
+        }
         val iceRes = resolveLegIce(peerId)
         if (iceRes is CallIceResolution.Unavailable) {
             FlashLog.w("GROUP_CALL", "Skipping leg $peerId: ICE unavailable (${iceRes.reason})")
@@ -1535,6 +1617,10 @@ public class FlashGroupCallSession(
         // ADR-102: a presenter who left no longer presents (the router drops its pin below).
         shareArbiter.onPeerLeft(peerId)
         routeVideo { onPeerLeft(peerId) }
+        if (isSfuMode) {
+            sfuPublisherGens.remove(peerId)
+            sfuTransport?.onPublisherLeft(peerId)
+        }
         refreshUiState()
         if (endReason != null) {
             FlashLog.i("GROUP_CALL", "Group call $callId has nobody left to wait for; ending ($endReason)")
@@ -2610,6 +2696,7 @@ public class FlashGroupCallSession(
                 FlashLog.i("GROUP_CALL", "data saver=$on")
                 tick()
             }
+            if (isSfuMode) syncSfuSubscriptions()
         }
     }
 
@@ -2680,7 +2767,10 @@ public class FlashGroupCallSession(
 
     /** See [FlashCalling.setVideoFocus]. */
     public fun setVideoFocus(peerId: String?) {
-        scope.launch { routeVideo { setFocus(peerId) } }
+        scope.launch {
+            routeVideo { setFocus(peerId) }
+            if (isSfuMode) syncSfuSubscriptions()
+        }
     }
 
     /** G6 "Show fewer": cap receiving at one video until turned off. */
@@ -2691,7 +2781,80 @@ public class FlashGroupCallSession(
                 FlashLog.i("GROUP_CALL", "show fewer videos=$on")
                 tick()
             }
+            if (isSfuMode) syncSfuSubscriptions()
         }
+    }
+
+    /**
+     * Stream C (C3, ADR-398): starts the single-PeerConnection E2EE Cloudflare SFU transport when [isSfuMode] is true.
+     * Returns true immediately in mesh mode, or true once SFU session creation + E2EE key installation + local publish succeed.
+     */
+    private suspend fun startSfuIfEnabled(): Boolean {
+        if (!isSfuMode) return true
+        val client = sfuClient ?: return false
+        val keyProv = groupMediaKeyProvider ?: return false
+        val transport = SfuGroupMediaTransport(
+            callId = callId,
+            groupId = groupId,
+            localDeviceId = localDeviceId,
+            video = video,
+            scope = scope,
+            sfuClient = client,
+            keyProvider = keyProv,
+            resolveIceConfig = {
+                val samplePeer = legs.keysSnapshot().firstOrNull() ?: announceMembers.firstOrNull() ?: localDeviceId
+                resolveLegIce(samplePeer)
+            },
+            pcFactory = sfuPcFactory ?: WebRtcSfuPeerConnectionFactory(callId, groupId, localDeviceId, scope),
+            nowMs = nowMs,
+            onGenerationPublished = { gen ->
+                val presence = presenceFrame().copy(sfu = true, sfuGeneration = gen)
+                (legs.keysSnapshot() + announceMembers).filter { it != localDeviceId }.distinct().forEach { peerId ->
+                    scope.launch { sendFrame(presence, peerId) }
+                }
+            },
+            onRemoteVideoTrack = { publisherId, track ->
+                scope.launch(callMediaDispatcher) {
+                    val changed = if (track != null) {
+                        remoteVideo.put(publisherId, track)
+                    } else {
+                        remoteVideo.remove(publisherId)
+                    }
+                    if (changed) publishRemoteVideo()
+                }
+            },
+            onFatalFailure = { reason ->
+                endSession(reason, notifyPeers = true)
+            },
+        )
+        sfuTransport = transport
+        return transport.start(localStream)
+    }
+
+    /** Reconciles the SFU transport's audio (all) + visible-tile video (max 4) subscriptions with current call state. */
+    private suspend fun syncSfuSubscriptions() {
+        val transport = sfuTransport ?: return
+        val activePeers = legs.valuesSnapshot()
+            .filter { it.state == FlashCallParticipantState.CONNECTED || it.state == FlashCallParticipantState.CONNECTING }
+            .map { it.peerId }
+            .sorted()
+        val withVideo = if (video) {
+            activePeers.filter { statusBook.peer(it).cameraOn || statusBook.peer(it).sharing }.toSet()
+        } else {
+            emptySet()
+        }
+        val limit = minOf(videoLimits().receive, SfuSubscriptionPlanner.MAX_VIDEO_SUBSCRIPTIONS)
+        transport.updateSubscriptions(
+            activePublishers = activePeers,
+            publishersWithVideo = withVideo,
+            publisherGenUpdates = sfuPublisherGens.toMap(),
+            dataSaver = _state.value.dataSaver,
+            videoReceiveLimit = limit,
+            presenterPeerId = shareArbiter.remotePresenter,
+            pinnedPeerId = videoFocusNow,
+            followedSpeakerPeerId = videoMainNow,
+            visiblePeerIds = activePeers,
+        )
     }
 
     public suspend fun switchCamera() {
@@ -2922,6 +3085,11 @@ public class FlashGroupCallSession(
             _remoteVideoStreamTrack.value = null
             remoteVideo.clear()
             publishRemoteVideo()
+        }
+        val sfuToClose = sfuTransport
+        sfuTransport = null
+        if (sfuToClose != null) {
+            runCatching { sfuToClose.close() }
         }
         for (leg in legs.valuesSnapshot()) {
             var locked = leg.legMutex.tryLock()

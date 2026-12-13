@@ -62,6 +62,12 @@ public enum class FlashCallEndReason {
      * device tried to join or accept, so a participant turned it away.
      */
     FULL,
+
+    /**
+     * Stream C (C3, ADR-398): SFU internet call connection failed 3 times within 60 s and could not
+     * recover ("Internet call lost").
+     */
+    INTERNET_CALL_LOST,
 }
 
 /** ERROR-105: a one-line, informational message about this device's own call media; the call carries on. */
@@ -473,5 +479,7 @@ public data class OngoingGroupCallUi(
     public val video: Boolean,
     public val participantCount: Int = 1,
     public val lastSeenTimestamp: Long = System.currentTimeMillis(),
+    /** Stream C (C3, ADR-398): true when this ongoing group call runs on Cloudflare SFU. */
+    public val sfu: Boolean = false,
 )
 

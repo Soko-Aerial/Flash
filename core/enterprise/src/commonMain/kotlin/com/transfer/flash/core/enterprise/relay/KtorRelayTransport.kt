@@ -231,6 +231,7 @@ public class KtorRelayTransport(
                     HubContract.FEATURE_ANNOUNCEMENTS_V1,
                     HubContract.FEATURE_HUB_CALLING,
                     HubContract.FEATURE_GROUP_E2EE,
+                    HubContract.FEATURE_CALL_SFU,
                 ),
             )
             send(Frame.Text(RelayFrameCodec.encode(hello)))

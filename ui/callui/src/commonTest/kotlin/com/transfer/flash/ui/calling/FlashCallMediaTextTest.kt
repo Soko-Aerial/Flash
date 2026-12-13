@@ -18,6 +18,7 @@ class FlashCallMediaTextTest {
         assertEquals("Call failed", endReasonText(FlashCallEndReason.ERROR))
         assertEquals("Microphone permission needed", endReasonText(FlashCallEndReason.MIC_DENIED))
         assertEquals("Microphone is busy or unavailable", endReasonText(FlashCallEndReason.MIC_UNAVAILABLE))
+        assertEquals("Internet call lost", endReasonText(FlashCallEndReason.INTERNET_CALL_LOST))
         assertNotEquals(endReasonText(FlashCallEndReason.ERROR), endReasonText(FlashCallEndReason.MIC_UNAVAILABLE))
     }
 
