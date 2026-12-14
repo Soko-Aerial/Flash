@@ -381,11 +381,13 @@ class FlashSettingsDataStoreTest {
             it[intPreferencesKey("quick_reactions")] = 1
             it[intPreferencesKey("send_by_enter")] = 2
             it[intPreferencesKey("chat_text_scale")] = 3
+            it[intPreferencesKey("chat_wallpapers")] = 4
         }
         job.cancelAndJoin()
         val store = FlashSettingsDataStore(produceFile = { file }, scope = backgroundScope)
         assertTrue(store.doubleTapReact.first())
         assertEquals("", store.quickReactions.first())
+        assertEquals("", store.wallpaperSettings.first().third)
         assertEquals("platform", store.sendByEnter.first())
         assertEquals("100", store.chatTextScale.first())
     }
@@ -399,5 +401,19 @@ class FlashSettingsDataStoreTest {
             store.setChatTextScale(value)
             assertEquals(value, store.chatTextScale.first())
         }
+    }
+
+    @Test
+    fun chatWallpapersPersists() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.chatWallpapers.first())
+        settings.setChatWallpapers("group=ember")
+        assertEquals("group=ember", settings.chatWallpapers.first())
+        settings.setWallpaperChoice(FlashChatWallpaper.Custom, "#123ABC")
+        settings.updateChatWallpapers { "$it;peer=signal" }
+        assertEquals(
+            Triple(FlashChatWallpaper.Custom, "#123ABC", "group=ember;peer=signal"),
+            settings.wallpaperSettings.first(),
+        )
     }
 }

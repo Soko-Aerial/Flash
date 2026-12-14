@@ -9771,3 +9771,7 @@ software frame. No field trial, platform assumption or post-start monitor substi
 A native distribution that excludes the software H.264 encoder while retaining hardware encode and H.264 decode,
 or an upstream strict factory, could make `hwv1` eligible. Repeat CALLHW-09..12 before rollout. Do not substitute
 a different native binary under the pinned Maven checksums. See `docs/plans/CALL-HARDWARE-VIDEO.md` §§4–5.
+
+### ADR-355 amendment · Per-chat wallpaper (2026-12-14)
+
+Keep All chats as the default scope and let This chat override it. A reset inherits future changes. Undo restores both opening values and the accent. Use a bounded oldest-first chat_wallpapers map instead of a Room migration or per-chat preference keys. Prune on deletion, use the app default then Graphite on misses and preserve the opaque ADR-403 ground.

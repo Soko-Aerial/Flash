@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -74,12 +75,27 @@ public fun FlashChatAppearanceSheet(
      * unchanged.
      */
     onAccent: ((Color?) -> Unit)? = null,
+    localWallpaper: FlashWallpaperChoice? = null,
+    onLocalWallpaper: ((FlashWallpaperChoice?) -> Unit)? = null,
+    onGlobalWallpaper: ((FlashWallpaperChoice) -> Unit)? = null,
 ) {
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     // What the sheet found when it opened, so Undo is a real revert rather than a second guess.
-    val openedWallpaper = remember { wallpaper }
-    val openedCustom = remember { custom }
+    val global = FlashWallpaperChoice(wallpaper, custom)
+    val openedGlobal = remember(conversationId) { global }
+    val openedLocal = remember(conversationId) { localWallpaper }
+    val thisChat = remember(conversationId) { androidx.compose.runtime.mutableStateOf(false) }
+    val visible = if (thisChat.value) FlashChatWallpaperCodec.resolve(localWallpaper, global) else global
+    fun setGlobal(value: FlashWallpaperChoice) {
+        if (onGlobalWallpaper != null) onGlobalWallpaper(value) else {
+            onCustom(value.custom)
+            onSelect(value.preset)
+        }
+    }
+    fun choose(value: FlashWallpaperChoice) {
+        if (thisChat.value) onLocalWallpaper?.invoke(value) else setGlobal(value)
+    }
     val openedAccent = remember(conversationId) { accent }
 
     FlashSheetHost(
@@ -119,6 +135,32 @@ public fun FlashChatAppearanceSheet(
                 }
             }
 
+            if (onLocalWallpaper != null) {
+                Row(Modifier.selectableGroup()) {
+                    listOf("All chats", "This chat").forEachIndexed { index, label ->
+                        val selected = thisChat.value == (index == 1)
+                        FlashText(
+                            text = if (selected) "✓ $label" else label,
+                            style = typography.metadataEmphasis,
+                            color = if (selected) colors.textLink else colors.textSecondary,
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = FlashDimensions.minTouchTarget)
+                                .selectable(selected, role = Role.RadioButton) { thisChat.value = index == 1 }
+                                .padding(FlashSpacing.space12),
+                        )
+                    }
+                }
+                if (thisChat.value && localWallpaper != null) {
+                    FlashText(
+                        text = "Use all chats wallpaper",
+                        style = typography.metadataEmphasis,
+                        color = colors.textLink,
+                        modifier = Modifier.defaultMinSize(minHeight = FlashDimensions.minTouchTarget)
+                            .clickable(role = Role.Button) { onLocalWallpaper(null) }.padding(FlashSpacing.space12),
+                    )
+                }
+            }
+            val wallpaper = visible.preset
+            val custom = visible.custom
             // Live preview: the field with its day chip and two bubbles. Text is never placed
             // directly on the pattern — every bubble keeps its own opaque surface.
             Box(
@@ -183,7 +225,7 @@ public fun FlashChatAppearanceSheet(
                             wallpaper = preset.wallpaper,
                             custom = custom,
                             selected = preset.wallpaper == wallpaper,
-                            onSelect = { onSelect(preset.wallpaper) },
+                            onSelect = { choose(visible.copy(preset = preset.wallpaper)) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -194,7 +236,7 @@ public fun FlashChatAppearanceSheet(
                             wallpaper = FlashChatWallpaper.Custom,
                             custom = custom,
                             selected = wallpaper == FlashChatWallpaper.Custom,
-                            onSelect = { onSelect(FlashChatWallpaper.Custom) },
+                            onSelect = { choose(visible.copy(preset = FlashChatWallpaper.Custom)) },
                             modifier = Modifier.weight(1f),
                         )
                         // Task 7d added two presets, so the last row (and the Yours tile with it) can
@@ -234,8 +276,7 @@ public fun FlashChatAppearanceSheet(
                                     selected = isSelected,
                                     role = Role.RadioButton,
                                     onClick = {
-                                        onCustom(colour.hex)
-                                        onSelect(FlashChatWallpaper.Custom)
+                                        choose(FlashWallpaperChoice(FlashChatWallpaper.Custom, colour.hex))
                                     },
                                 )
                                 .padding(horizontal = FlashSpacing.space4, vertical = 6.dp),
@@ -340,8 +381,8 @@ public fun FlashChatAppearanceSheet(
                     modifier = Modifier
                         .clip(RoundedCornerShape(FlashShapes.radius8))
                         .clickable {
-                            onSelect(openedWallpaper)
-                            onCustom(openedCustom)
+                            setGlobal(openedGlobal)
+                            onLocalWallpaper?.invoke(openedLocal)
                             // Task 7b: Undo reverts the whole sheet, accent included.
                             accentPicker?.invoke(openedAccent)
                         }

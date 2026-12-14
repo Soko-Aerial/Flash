@@ -394,6 +394,9 @@ fun FlashConversationScreen(
     /** Null keeps the row visible but inert for previews. */
     onSetChatWallpaper: ((FlashChatWallpaper) -> Unit)? = null,
     onSetChatWallpaperCustom: ((String) -> Unit)? = null,
+    localWallpaper: FlashWallpaperChoice? = null,
+    onLocalWallpaper: ((FlashWallpaperChoice?) -> Unit)? = null,
+    onGlobalWallpaper: ((FlashWallpaperChoice) -> Unit)? = null,
     /**
      * Task 7b: the optional per-conversation accent seed. The host reads it from the stored
      * `conversationId=#RRGGBB` map ([FlashChatAccentCodec]) and passes the decoded colour here; this
@@ -874,7 +877,10 @@ fun FlashConversationScreen(
         highTier = FlashTheme.highTier,
     )
     val conversationBackdrop = rememberFlashBackdrop(enabled = chromeGlassMode == FlashChromeGlassMode.Blur)
-    val wallpaperGround = flashChatWallpaperGround(chatWallpaper, chatWallpaperCustom)
+    val activeWallpaper = remember(localWallpaper, chatWallpaper, chatWallpaperCustom) {
+        FlashChatWallpaperCodec.resolve(localWallpaper, FlashWallpaperChoice(chatWallpaper, chatWallpaperCustom))
+    }
+    val wallpaperGround = flashChatWallpaperGround(activeWallpaper.preset, activeWallpaper.custom)
 
     CompositionLocalProvider(LocalFlashBackdrop provides conversationBackdrop) {
     Scaffold(
@@ -1540,8 +1546,8 @@ fun FlashConversationScreen(
                 onStopRadioRetry = onStopRadioRetry,
                 onOpenMessageInfo = if (messageInfoOffered) { msg -> messageInfoId = msg.id } else null,
                 highlightedMessageId = highlightedMessageId,
-                wallpaper = chatWallpaper,
-                wallpaperCustom = chatWallpaperCustom,
+                wallpaper = activeWallpaper.preset,
+                wallpaperCustom = activeWallpaper.custom,
                 topBanners = if (hasScrollableBanners) {
                     {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2227,6 +2233,9 @@ fun FlashConversationScreen(
     // ADR-355: the chat wallpaper picker. Task 7b adds the per-conversation accent section to it.
     if (showChatAppearance) {
         FlashChatAppearanceSheet(
+            localWallpaper = localWallpaper,
+            onLocalWallpaper = onLocalWallpaper,
+            onGlobalWallpaper = onGlobalWallpaper,
             wallpaper = chatWallpaper,
             custom = chatWallpaperCustom,
             onSelect = { onSetChatWallpaper?.invoke(it) },

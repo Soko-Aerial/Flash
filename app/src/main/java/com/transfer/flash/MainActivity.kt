@@ -151,6 +151,7 @@ import com.transfer.flash.debug.TranssionGuideDialog
 import com.transfer.flash.debug.TranssionSetupGuide
 import com.transfer.flash.ui.chat.FlashChatListScreen
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
+import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.navigation.FlashAnimatedScreen
@@ -2271,7 +2272,7 @@ private fun FlashShell(
     val systemBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val tabBottomInset = if (useNavRail) 0.dp else (FlashBottomNavDefaults.contentInset + systemBottomInset)
 
-    val conversationScreenForEntry: @Composable (FlashBackStackState?) -> Unit = { explicitEntry ->
+    val conversationScreenForEntry: @Composable (FlashBackStackState?) -> Unit = pane@{ explicitEntry ->
         val conversationId = explicitEntry?.conversationId
             ?: nav.current.conversationId
             ?: selectedChatConversationId
@@ -2325,9 +2326,9 @@ private fun FlashShell(
             frozenExitState ?: liveConversationState
         }
 
-        val chatWallpaper by store.chatWallpaper.collectAsStateWithLifecycle(initialValue = FlashChatWallpaper.Default)
-        val chatWallpaperCustom by store.chatWallpaperCustom
-            .collectAsStateWithLifecycle(initialValue = FlashChatWallpaper.DefaultCustomColour)
+        // One coherent snapshot. Never open Undo on a transient empty map.
+        val appearance by store.wallpaperSettings.collectAsStateWithLifecycle(initialValue = null)
+        val (chatWallpaper, chatWallpaperCustom, chatWallpapers) = appearance ?: return@pane
         // Task 7b: the stored per-conversation accents ("id=#RRGGBB;..."). Read here, in the
         // conversation scope, so the root shell keeps its narrow collector set.
         val chatAccents by store.chatAccents.collectAsStateWithLifecycle(initialValue = "")
@@ -2412,6 +2413,20 @@ private fun FlashShell(
             quickReactions = quickReactions,
             sendByEnter = sendByEnter,
             chatWallpaperCustom = chatWallpaperCustom,
+            localWallpaper = remember(chatWallpapers, conversationId) {
+                conversationId?.let { FlashChatWallpaperCodec.decode(chatWallpapers)[it] }
+            },
+            onLocalWallpaper = conversationId?.let { id ->
+                { choice ->
+                    persistScope.launch {
+                        store.updateChatWallpapers { FlashChatWallpaperCodec.with(it, id, choice) }
+                    }
+                    Unit
+                }
+            },
+            onGlobalWallpaper = { choice ->
+                persistScope.launch { store.setWallpaperChoice(choice.preset, choice.custom) }
+            },
             onSetChatWallpaper = onSetChatWallpaper,
             onSetChatWallpaperCustom = onSetChatWallpaperCustom,
             conversationAccent = conversationAccent,
@@ -2811,6 +2826,11 @@ private fun FlashShell(
             observeMessageInfo = chatRepository::observeMessageInfo,
             onClearConversation = { id ->
                 chatRepository.deleteConversations(setOf(id))
+                persistScope.launch {
+                    store.updateChatWallpapers { raw ->
+                        FlashChatWallpaperCodec.without(raw, setOf(id))
+                    }
+                }
                 closeActiveConversation()
             },
             onMarkUnread = chatRepository::markConversationUnread,
@@ -3797,6 +3817,16 @@ private fun FlashShell(
         )
     }
     val chatListScreenContent: @Composable () -> Unit = {
+        // Only reconcile after Room has delivered the full list, including the archive.
+        LaunchedEffect(chatRepository, store) {
+            val original = store.chatWallpapers.first()
+            if (original.isNotEmpty()) {
+                val loaded = chatRepository.chatListState.first { it.hasLoaded }
+                val ids = (loaded.items + loaded.archivedItems).mapTo(hashSetOf()) { it.id }
+                val kept = FlashChatWallpaperCodec.retainOnly(original, ids)
+                if (kept != original) store.updateChatWallpapers { if (it == original) kept else it }
+            }
+        }
         val chatListState by chatRepository.chatListState.collectAsStateWithLifecycle()
         val recentSearches by remember(chatRepository) {
             chatRepository.observeRecentSearches(8)
@@ -3882,9 +3912,21 @@ private fun FlashShell(
             onUnarchiveSelected = {
                 chatRepository.unarchiveConversations(chatListState.selectedIds)
             },
+            onDeleteConversation = { id ->
+                chatRepository.deleteConversations(setOf(id))
+                persistScope.launch {
+                    store.updateChatWallpapers { FlashChatWallpaperCodec.without(it, setOf(id)) }
+                }
+                if (id == nav.current.conversationId || id == selectedChatConversationId) closeActiveConversation()
+            },
             onDeleteSelected = {
                 val deletedIds = chatListState.selectedIds
                 chatRepository.deleteConversations(deletedIds)
+                persistScope.launch {
+                    store.updateChatWallpapers { raw ->
+                        FlashChatWallpaperCodec.without(raw, deletedIds)
+                    }
+                }
                 if (nav.current.conversationId in deletedIds || selectedChatConversationId in deletedIds) {
                     closeActiveConversation()
                 }

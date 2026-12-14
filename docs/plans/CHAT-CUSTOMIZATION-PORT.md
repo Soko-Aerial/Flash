@@ -543,3 +543,11 @@ single-pass measurement. Let a text bubble use a small part of its gutter for th
 the last paragraph in its own direction and make the clock open actions instead of reserving a
 second options control. Preserve a footer if space runs out. Recheck CUST-05-TIME and retain the
 owner review hold before C6.
+
+### 2026-12-14 — C6 explain-back · Per-chat wallpaper
+
+Keep All chats as the default scope and let This chat override it. A reset inherits future changes. Undo restores both opening values and the accent. Use a bounded oldest-first chat_wallpapers map instead of a Room migration or per-chat preference keys. Prune on deletion, use the app default then Graphite on misses and preserve the opaque ADR-403 ground.
+
+See [design](../ui/chat-customization-pack.md) and FlashChatWallpaperCodecTest and CUST-06. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C6 host evidence and review are in logs/progress.md. CUST-06 remains open.

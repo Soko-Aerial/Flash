@@ -1,5 +1,26 @@
 # Progress Log
 
+## 2026-12-14 · Customization C6 — Choose a wallpaper for one chat or all chats
+
+Local `feature/chat-customization-c6-c12`, parent `e3950903`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.
+
+- `:ui:chat:jvmTest` 144/1190/0/0/0
+- `:ui:chat:testAndroidHostTest` 115/1095/0/0/0
+- `:desktop:jvmTest` 67/413/0/0/5
+- `:desktop:compileKotlinJvm` BUILD SUCCESSFUL
+- `:app:testDebugUnitTest` 36/248/0/0/0
+- `:app:assembleDebug` BUILD SUCCESSFUL
+- `:app:lintDebug` BUILD SUCCESSFUL
+- `:core:persistence:testAndroidHostTest` 7/72/0/0/0
+- Total 369/3018/0/0/5, 3013 passed.
+
+1. AX.1 and AX.5 — design and decision in [plan §13](../docs/plans/CHAT-CUSTOMIZATION-PORT.md) and linked component before code. AX.2–4 and C6.1 — ADR-355 amendment, FlashChatWallpaperCodecTest.orderedBoundedAndPruned and corruptDuplicateAndLookup cover D7. Both chatWallpapersPersists tests and FlashPortWiringTest.wallpaperScopesAndBackdrop pin storage, actions and the captured ground.
+2. Adversarial checks — Set separate group and direct overrides, change All chats, undo both, reset inheritance, delete individually and in bulk, switch rapidly and reopen. Verify no wrong ground, archived overrides survive and ULTRA_LOW uses a flat ground. Confirm the oldest of 201 is evicted. Missing photos fall through under C9. Additional checks for cold restart, RTL, 320 dp, 200% font and keyboard-only operation remain in CUST-06.
+3. Independent diff review — Reviewer found the desktop assertion used the Android expression, the initial empty map could enter Undo, a stale-ID race and colour-only selection. Fixed the host-specific assertions, initial snapshot, guarded reconciliation and explicit check mark. Added raw encode cap and single-delete checks. Reviewed the diff against ADR-403 and C5. No schema change. No test weakened. AX.6 host evidence above. Chat JVM and Android host ran separately. Desktop and app ran grouped as listed. See ERROR-1150 for the interrupted desktop run, automatic contact with a LAN peer and namespace recovery. The first persistence run preceded the coherent snapshot and was repeated.
+
+Physical checks and visual parity unverified. Next — C7. No push or deployment.
+
+
 ## 2026-12-13 — Five overflow menus and shared spring feedback (UI-079, UI-037, UI-041; `ERROR-1148`/`1149`)
 
 ### Scope and decisions

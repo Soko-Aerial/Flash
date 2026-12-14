@@ -1,0 +1,33 @@
+package com.transfer.flash.ui.chat
+
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+class FlashPortWiringTest {
+    private val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+        .first { it.resolve("ui/chat/src/commonMain").isDirectory }
+    private fun ui(path: String) = root.resolve("ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/$path.kt").readText()
+    private fun hosts() = listOf(
+        root.resolve("app/src/main/java/com/transfer/flash/MainActivity.kt").readText(),
+        root.resolve("desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt").readText(),
+    )
+
+    @Test
+    fun wallpaperScopesAndBackdrop() {
+        val (android, desktop) = hosts()
+        assertTrue("FlashChatWallpaperCodec.with(it, id, choice)" in android)
+        assertTrue("FlashChatWallpaperCodec.with(it.chatWallpapers, id, choice)" in desktop)
+        assertTrue("store.setWallpaperChoice(choice.preset, choice.custom)" in android)
+        assertTrue("it.copy(chatWallpaper = choice.preset, chatWallpaperCustom = choice.custom)" in desktop)
+        hosts().forEach {
+            assertTrue("localWallpaper = remember(chatWallpapers," in it)
+        }
+        val sheet = ui("chat/FlashChatAppearanceSheet")
+        assertTrue("if (thisChat.value) onLocalWallpaper?.invoke(value) else setGlobal(value)" in sheet)
+        assertTrue("onLocalWallpaper?.invoke(openedLocal)" in sheet)
+        val screen = ui("chat/FlashConversationScreen")
+        assertTrue("flashChatWallpaperGround(activeWallpaper.preset, activeWallpaper.custom)" in screen)
+        assertTrue("wallpaper = activeWallpaper.preset" in screen.substringAfter(".flashBackdropSource("))
+    }
+}

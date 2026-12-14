@@ -2154,9 +2154,17 @@ public class DesktopEngine(
             // Fix 5 (2026-12-01): drop per-chat accents of chats deleted since the last start. One read
             // of every conversation row (archived included); a no-op leaves the settings file alone.
             scope.launch {
+                val walls = _settings.value.chatWallpapers
                 val ids = runCatching {
                     db.conversationDao().observeAll().first().mapTo(HashSet()) { it.id }
                 }.getOrNull() ?: return@launch
+                if (com.transfer.flash.ui.chat.FlashChatWallpaperCodec.retainOnly(walls, ids) != walls) {
+                    updateSettings {
+                        if (it.chatWallpapers != walls) it else it.copy(
+                            chatWallpapers = com.transfer.flash.ui.chat.FlashChatWallpaperCodec.retainOnly(walls, ids),
+                        )
+                    }
+                }
                 val current = _settings.value.chatAccents
                 val pruned = com.transfer.flash.ui.chat.FlashChatAccentCodec.retainOnly(current, ids)
                 if (pruned !== current) updateSettings { it.copy(chatAccents = com.transfer.flash.ui.chat.FlashChatAccentCodec.retainOnly(it.chatAccents, ids)) }

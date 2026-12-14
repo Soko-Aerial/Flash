@@ -927,6 +927,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-14 — C6 — Choose a wallpaper for one chat or all chats** Local host results in logs/handoff.md. CUST-06 and parity remain open.
+
 **2026-12-13 — UI-079 Phase 10 (M2) implemented on `feature/overflow-menu-m2` (merged into `dev`).**
 The owner waived both sequencing gates for implementation. The five remaining menus use FlashPopupMenu.
 The shared spring response and popup rebound follow Settings → Appearance → Animations (UI-037/UI-041).

@@ -72,6 +72,8 @@ public data class DesktopSettings(
      * `FlashChatAccentCodec` in `:ui:chat`. Same token as Android's DataStore key.
      */
     val chatAccents: String = "",
+    /** D7 local wallpaper overrides, oldest first. */
+    val chatWallpapers: String = "",
     /**
      * Task 7c: the user's chat folders as the `FlashChatFolderCodec` string, owned by `:ui:chat`.
      * Same token as Android's DataStore key.
@@ -181,6 +183,7 @@ internal class DesktopSettingsStore(
             chatWallpaper = FlashChatWallpaper.fromStorageKey(props.getProperty(KEY_CHAT_WALLPAPER)),
             chatWallpaperCustom = props.getProperty(KEY_CHAT_WALLPAPER_CUSTOM)
                 ?: FlashChatWallpaper.DefaultCustomColour,
+            chatWallpapers = props.getProperty(KEY_CHAT_WALLPAPERS, ""),
             chatAccents = props.getProperty(KEY_CHAT_ACCENTS, ""),
             chatFolders = props.getProperty(KEY_CHAT_FOLDERS, ""),
             hubContentViaHub = props.getProperty(KEY_HUB_CONTENT_VIA_HUB, "false").toBoolean(),
@@ -242,6 +245,7 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_ORG_CHOOSER_SEEN, settings.orgChooserSeen.toString())
             props.setProperty(KEY_CHAT_WALLPAPER, settings.chatWallpaper.storageKey)
             props.setProperty(KEY_CHAT_WALLPAPER_CUSTOM, settings.chatWallpaperCustom)
+            props.setProperty(KEY_CHAT_WALLPAPERS, settings.chatWallpapers)
             props.setProperty(KEY_CHAT_ACCENTS, settings.chatAccents)
             props.setProperty(KEY_CHAT_FOLDERS, settings.chatFolders)
             props.setProperty(KEY_HUB_CONTENT_VIA_HUB, settings.hubContentViaHub.toString())
@@ -328,6 +332,8 @@ internal class DesktopSettingsStore(
         const val KEY_CHAT_WALLPAPER_CUSTOM: String = "chat_wallpaper_custom"
         /** Task 7b: same snake_case token as Android's `FlashSettingsDataStore.Keys.chatAccents`. */
         const val KEY_CHAT_ACCENTS: String = "chat_accents"
+        /** D7 local wallpaper overrides, oldest first. */
+        const val KEY_CHAT_WALLPAPERS: String = "chat_wallpapers"
         /** Task 7c: same snake_case token as Android's `FlashSettingsDataStore.Keys.chatFolders`. */
         const val KEY_CHAT_FOLDERS: String = "chat_folders"
         /** Task 7a: same snake_case token as Android's `FlashSettingsDataStore.Keys.themePreset`. */

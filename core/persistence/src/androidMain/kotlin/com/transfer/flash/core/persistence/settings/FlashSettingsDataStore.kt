@@ -109,6 +109,8 @@ public class FlashSettingsDataStore(
          * agree on the vocabulary.
          */
         public val chatAccents: Preferences.Key<String> = stringPreferencesKey("chat_accents")
+        /** Local chat_wallpapers preference. */
+        public val chatWallpapers: Preferences.Key<String> = stringPreferencesKey("chat_wallpapers")
         /**
          * Task 7c: the user's chat folders as the `FlashChatFolderCodec` string, owned by `:ui:chat`.
          * Same token as the desktop store, so the two hosts agree on the vocabulary.
@@ -497,5 +499,36 @@ public class FlashSettingsDataStore(
 
     public suspend fun setDisplayName(value: String) {
         dataStore.edit { it[Keys.displayName] = value }
+    }
+
+    /** Stored chat_wallpapers token, validated by the shared UI. */
+    public val chatWallpapers: Flow<String> = preferences.map { it.asMap()[Keys.chatWallpapers] as? String ?: "" }
+
+    /** Persist the shared chat_wallpapers token. */
+    public suspend fun setChatWallpapers(value: String) {
+        dataStore.edit { it[Keys.chatWallpapers] = value }
+    }
+
+    /** Merge concurrent pane edits against the latest map. */
+    public suspend fun updateChatWallpapers(transform: (String) -> String) {
+        dataStore.edit { it[Keys.chatWallpapers] = transform(it.asMap()[Keys.chatWallpapers] as? String ?: "") }
+    }
+
+    /** Select a wallpaper and its colour in one transaction. */
+    public suspend fun setWallpaperChoice(preset: FlashChatWallpaper, custom: String) {
+        dataStore.edit {
+            it[Keys.chatWallpaper] = preset.storageKey
+            it[Keys.chatWallpaperCustom] = custom
+        }
+    }
+
+    /** Coherent global and per-chat snapshot for the first frame and Undo. */
+    public val wallpaperSettings: Flow<Triple<FlashChatWallpaper, String, String>> = preferences.map {
+        val stored = it.asMap()
+        Triple(
+            FlashChatWallpaper.fromStorageKey(stored[Keys.chatWallpaper] as? String),
+            stored[Keys.chatWallpaperCustom] as? String ?: FlashChatWallpaper.DefaultCustomColour,
+            stored[Keys.chatWallpapers] as? String ?: "",
+        )
     }
 }

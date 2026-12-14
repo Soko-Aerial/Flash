@@ -109,3 +109,17 @@ Status: IMPLEMENTED, NOT BUILT OR TESTED in this stream (the owner stopped Gradl
 - **Palette crossfade.** `FlashTheme(animatePalette = true)` crossfades every `FlashColors` slot over 350 ms (FastOutSlowIn) from a single `Animatable`, starting from the colours currently shown. It switches instantly under reduced motion, `minimalChrome` or `ultraLowUi`. A circular reveal was rejected because it needs a screenshot of the old frame. Only the desktop main window opts in so far. **The wallpaper crossfade was NOT built.**
 - **Chrome glass (ADR-380).** There is one honest mode (`None`/`Tint`), switched by the user's "Translucent chat bars" preference (`FlashTheme.chromeGlass`). The row is disabled with a reason when the tier or motion gates force it off.
 - **Dynamic accent.** When a preset is selected, the row shows OFF, is disabled, and says "Paused while the X theme is selected".
+
+## C6 — Per-chat wallpaper
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T5 verified, “any 1:1 chat can have its own wallpaper”.
+
+Keep All chats as the default scope and let This chat override it. A reset inherits future changes. Undo restores both opening values and the accent. Use a bounded oldest-first chat_wallpapers map instead of a Room migration or per-chat preference keys. Prune on deletion, use the app default then Graphite on misses and preserve the opaque ADR-403 ground.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Groups also get local overrides, with no automatic offer | Flash identity and local control | Owner, 2026-12-01 | CUST-06 |
+
+Verify with FlashChatWallpaperCodecTest and CUST-06. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+Verified 2026-12-14 — [Compose state](https://developer.android.com/develop/ui/compose/state). Key sheet snapshots by conversation and remember the decoded override outside draw.

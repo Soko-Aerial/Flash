@@ -100,6 +100,7 @@ import com.transfer.flash.ui.calling.PttSessionOverlayContent
 import com.transfer.flash.ui.calling.pttPressOutcomeMessage
 import com.transfer.flash.ui.chat.FlashChatListScreen
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
+import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.chat.FlashSearchScope
@@ -2994,6 +2995,10 @@ private fun DesktopChatListPane(
         },
         onDeleteConversation = { id ->
             chatRepository.deleteConversations(setOf(id))
+            engine.updateSettings { settings ->
+                val raw = settings.chatWallpapers
+                settings.copy(chatWallpapers = FlashChatWallpaperCodec.without(raw, setOf(id)))
+            }
             onCloseDeletedConversations(setOf(id))
         },
         onCloseSelection = chatRepository::clearListSelection,
@@ -3021,6 +3026,10 @@ private fun DesktopChatListPane(
         onDeleteSelected = {
             val deletedIds = chatListState.selectedIds
             chatRepository.deleteConversations(deletedIds)
+            engine.updateSettings { settings ->
+                val raw = settings.chatWallpapers
+                settings.copy(chatWallpapers = FlashChatWallpaperCodec.without(raw, deletedIds))
+            }
             onCloseDeletedConversations(deletedIds)
         },
         isLoading = (!ready || !chatListState.hasLoaded) && startError == null,
@@ -3087,6 +3096,9 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     }.collectAsState()
     // Task 7b: one collector carries the whole chat appearance (wallpaper + per-conversation
     // accents), so the pane keeps the same number of collectors as before.
+    val chatWallpapers by remember(engine) {
+        engine.settings.map { it.chatWallpapers }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.chatWallpapers)
     val chatAppearance by remember(engine) {
         engine.settings
             .map { Triple(it.chatWallpaper, it.chatWallpaperCustom, it.chatAccents) }
@@ -3264,6 +3276,19 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         quickReactions = quickReactions,
         sendByEnter = sendByEnter,
         chatWallpaperCustom = chatAppearance.second,
+        localWallpaper = remember(chatWallpapers, convId) {
+            convId?.let { FlashChatWallpaperCodec.decode(chatWallpapers)[it] }
+        },
+        onLocalWallpaper = convId?.let { id ->
+            { choice ->
+                engine.updateSettings {
+                    it.copy(chatWallpapers = FlashChatWallpaperCodec.with(it.chatWallpapers, id, choice))
+                }
+            }
+        },
+        onGlobalWallpaper = { choice ->
+            engine.updateSettings { it.copy(chatWallpaper = choice.preset, chatWallpaperCustom = choice.custom) }
+        },
         onSetChatWallpaper = { wallpaper ->
             engine.updateSettings { it.copy(chatWallpaper = wallpaper) }
         },
@@ -3586,6 +3611,10 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         observeMessageInfo = chatRepository::observeMessageInfo,
         onClearConversation = { id ->
             chatRepository.deleteConversations(setOf(id))
+            engine.updateSettings { settings ->
+                val raw = settings.chatWallpapers
+                settings.copy(chatWallpapers = FlashChatWallpaperCodec.without(raw, setOf(id)))
+            }
             args.onBack()
         },
         onMarkUnread = chatRepository::markConversationUnread,
