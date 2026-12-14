@@ -152,6 +152,7 @@ import com.transfer.flash.debug.TranssionGuideDialog
 import com.transfer.flash.debug.TranssionSetupGuide
 import com.transfer.flash.ui.chat.FlashChatListScreen
 import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.theme.FlashPowerSaverEffects
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
 import com.transfer.flash.ui.chat.FlashLookInbox
@@ -442,10 +443,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (launchSplash.phase == FlashLaunchSplashGate.Phase.Pending) {
             lifecycleScope.launch {
-                // One DataStore read. A read slower than this means a struggling device, which is
+                // Bounded DataStore reads. A read slower than this means a struggling device, which is
                 // the wrong moment to add an animation: skip it rather than hold the splash longer.
                 val enabled = withTimeoutOrNull(LAUNCH_SETTING_READ_TIMEOUT_MS) {
-                    appEngine.settingsStore.launchAnimation.first()
+                    val settings = appEngine.settingsStore
+                    settings.launchAnimation.first() && !readLaunchEffects(
+                        this@MainActivity, FlashPowerSaverEffects.stored(settings.powerSaverEffects.first()),
+                    ).skipLaunch
                 } ?: false
                 launchSplash.decide(enabled)
             }
@@ -1131,6 +1135,8 @@ fun FlashApp(
 
     // ERROR-033: ULTRA_LOW and LOW force reduce-motion; MEDIUM allows lightweight GPU-composited
     // slides/fades unless overridden by user/system preference while keeping minimalChrome = true.
+    val effectsSetting by store.powerSaverEffects.collectAsStateWithLifecycle(initialValue = null)
+    val powerEffects = rememberAndroidEffects(effectsSetting?.let { FlashPowerSaverEffects.stored(it) })
     val reduceMotionResolved = FlashMotionPolicy.resolveReduceMotion(
         mode = effectivePerformanceMode,
         overrideForcesReduce = motionOverrideForcesReduce,
@@ -1151,6 +1157,7 @@ fun FlashApp(
             chromeGlass = chromeGlass,
             blurCapability = FlashBlurCapability.forAndroid(Build.VERSION.SDK_INT),
             highTier = effectivePerformanceMode == FlashPerformanceMode.HIGH,
+            powerEffects = powerEffects,
         ) {
             val splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
                 launchSplash.phase == FlashLaunchSplashGate.Phase.Finished
@@ -3337,6 +3344,7 @@ private fun FlashShell(
         val swarmHelpShare by store.swarmHelpShare.collectAsStateWithLifecycle(initialValue = true)
         val swarmKeepFinishedFiles by store.swarmKeepFinishedFiles.collectAsStateWithLifecycle(initialValue = true)
         val swarmEnabled by store.groupSwarmEnabled.collectAsStateWithLifecycle(initialValue = true)
+        val effectsToken by store.powerSaverEffects.collectAsStateWithLifecycle(initialValue = "off")
         val launchAnimation by store.launchAnimation.collectAsStateWithLifecycle(initialValue = true)
         // C2 (CHAT-CUSTOMIZATION-PORT): the stored "Animations" token and what the OS asks for.
         val motionOverrideToken by store.reduceMotionOverride.collectAsStateWithLifecycle(
@@ -3423,6 +3431,7 @@ private fun FlashShell(
         val themePresetNotice = remember(themePreset, presetDark) { FlashThemeLibrary.clampNotice(themePreset, presetDark) }
 
         val settings = FlashSettingsModel(
+            powerSaverEffects = FlashPowerSaverEffects.stored(effectsToken),
             chatListDensity = FlashChatDensity.stored(storedChatDensity),
             defaultChatDensity = FlashChatDensity.resolve(null, false, windowWidthDp, FlashTheme.ultraLowUi),
             displayName = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
@@ -3547,6 +3556,7 @@ private fun FlashShell(
             onChromeGlassChanged = {
                 onSettingsChange(settings.copy(chromeGlass = it))
             },
+            onPowerEffectsChanged = { onSettingsChange(settings.copy(powerSaverEffects = it)) },
             onChatDensityChanged = { onSettingsChange(settings.copy(chatListDensity = it)) },
             onSendByEnterChanged = { onSettingsChange(settings.copy(sendByEnter = it)) },
             onQuickReactionsChanged = { onSettingsChange(settings.copy(quickReactions = it)) },
@@ -4761,6 +4771,9 @@ private suspend fun persistSettingsChange(
     if (updated.swarmEnabled != previous.swarmEnabled) store.setGroupSwarmEnabled(updated.swarmEnabled)
     if (updated.launchAnimation != previous.launchAnimation) store.setLaunchAnimation(updated.launchAnimation)
     if (updated.chromeGlass != previous.chromeGlass) store.setChromeGlass(updated.chromeGlass)
+    if (updated.powerSaverEffects != previous.powerSaverEffects) {
+        store.setPowerSaverEffects(updated.powerSaverEffects.token)
+    }
     if (updated.chatListDensity != previous.chatListDensity) {
         store.setChatListDensity(updated.chatListDensity?.token.orEmpty())
     }

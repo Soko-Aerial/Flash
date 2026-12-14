@@ -927,6 +927,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-14 — C12 — Reduce visual effects with the system battery saver or below 15%** Local host results in logs/handoff.md. CUST-12 and parity remain open.
+
 **2026-12-14 — C11 — Suggest a chat look to a trusted direct peer and choose whether to apply it** Local host results in logs/handoff.md. CUST-11 and parity remain open.
 
 **2026-12-14 — C10 — Choose folder icons on both hosts and a desktop side rail** Local host results in logs/handoff.md. CUST-10 and parity remain open.

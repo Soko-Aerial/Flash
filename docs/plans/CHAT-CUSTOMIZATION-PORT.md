@@ -591,3 +591,11 @@ Advertise lk1 on both hosts. Require the capability and mayChat before offering 
 See [design](../ui/chat-customization-pack.md) and CUST-11 and codec fuzz tests. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
 
 C11 host evidence and review are in logs/progress.md. CUST-11 remains open.
+
+### 2026-12-14 — C12 explain-back · Battery-saver effects
+
+Settings → Performance → Save battery on effects defaults to Off. Read the system saver or latch below 15% until above 20%. An absent battery cannot trigger the threshold. Force reduced motion and suppress wash, glass, blur, palette crossfade and launch effects. This amends the static policy only for UI flags. Never change the tier, codecs, media, calls or transfers.
+
+See [design](../ui/performance.md) and FlashEffectsPolicyTest and CUST-12. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C12 host evidence and review are in logs/progress.md. CUST-12 remains open.

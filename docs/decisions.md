@@ -9793,3 +9793,9 @@ Keep five-field folders readable. Append one optional allow-listed icon to custo
 Advertise lk1 on both hosts. Require the capability and mayChat before offering or sending a suggestion. Use a bounded versioned payload in the existing outbox with only a suggestion ID, preset and optional RGB values. Reject malformed data. Never send a photo, path or device detail. Retain the newest offer per chat. Apply writes local overrides once and Keep mine dismisses without changing settings.
 
 Use the authenticated direct family and its delivery receipt. A dedicated frame avoids interpreting user text as control input. The latest advertised capability permits offline queueing in this process. Only a live lk1 session permits sending. Retain one local answer per chat in preferences with the per-chat choices, capped at 200 chats. Revisit when a relay can prove recipient capabilities. See docs/protocol.md for the byte grammar.
+
+## ADR-406 · Battery-saver effects (2026-12-14)
+
+Settings → Performance → Save battery on effects defaults to Off. Read the system saver or latch below 15% until above 20%. An absent battery cannot trigger the threshold. Force reduced motion and suppress wash, glass, blur, palette crossfade and launch effects. This amends the static policy only for UI flags. Never change the tier, codecs, media, calls or transfers.
+
+The default is off. A separate presentation policy consumes a platform snapshot and the previous threshold latch. It never writes a performance mode. Keep charging independent of percentage, so connecting a cable does not toggle the effects. System mode follows the platform flag even on mains. Use the existing Advanced & Power section beside Performance mode. The alternative of changing tiers would also change camera and transfer behaviour and is excluded by Q6.

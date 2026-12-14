@@ -105,4 +105,37 @@ class FlashPortWiringTest {
         assertTrue("incomingLook?.let { FlashLookServiceRow(it) }" in ui("chat/FlashMessageList"))
         assertTrue("FlashConversationAccentMath.tokens(conversationAccent" in ui("chat/FlashConversationScreen"))
     }
+
+    @Test
+    fun effectsStayInPresentationAndDoNotRetierMedia() {
+        val (android, shell) = hosts()
+        val desktop = root.resolve("desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopMain.kt").readText()
+        val theme = root.resolve("ui/theme/src/commonMain/kotlin/com/transfer/flash/ui/theme/FlashTheme.kt").readText()
+        val policy = root.resolve("ui/theme/src/commonMain/kotlin/com/transfer/flash/ui/theme/FlashEffectsPolicy.kt").readText()
+        assertTrue("FlashPerformanceMode" !in policy)
+        assertTrue("powerSaverEffects = choice.token" in shell && "stored(desktopSettings.powerSaverEffects)" in desktop)
+        assertTrue("store.setPowerSaverEffects(updated.powerSaverEffects.token)" in android)
+        assertTrue("rememberAndroidEffects(effectsSetting?.let" in android)
+        assertTrue("readLaunchEffects(" in android && "launchEffects?.skipLaunch" in desktop)
+        for (host in listOf(android, desktop)) {
+            assertTrue("powerEffects = powerEffects" in host)
+            assertTrue("minimalChrome = effectivePerformanceMode.minimalChrome" in host)
+            assertTrue("ultraLowUi = effectivePerformanceMode.ultraLowUi" in host)
+            assertTrue("highTier = effectivePerformanceMode == FlashPerformanceMode.HIGH," in host)
+            assertTrue(host.lineSequence().none { line ->
+                "powerEffects" in line && listOf("performanceMode", "PerformanceMode", "codec", "call", "transfer").any { it in line }
+            })
+        }
+        for (flag in listOf("forceReducedMotion", "disableCrossfade", "disableGlass", "disableBlur")) {
+            assertTrue("powerEffects.$flag" in theme)
+        }
+        for (component in listOf("FlashMessageBubble", "FlashMessageAlbum")) {
+            assertTrue("!FlashTheme.powerEffects.disableWash" in ui("chat/$component"))
+        }
+        val observer = root.resolve("app/src/main/java/com/transfer/flash/AndroidPowerEffects.kt").readText()
+        assertTrue("ACTION_POWER_SAVE_MODE_CHANGED" in observer && "isPowerSaveMode" in observer)
+        assertTrue("ACTION_BATTERY_CHANGED" in observer && "unregisterReceiver(receiver)" in observer)
+        assertTrue("var below by rememberSaveable {" in observer && "if (mode == null) return@DisposableEffect" in observer)
+        assertTrue("powerEffects: FlashEffects = LocalPowerEffects.current" in theme)
+    }
 }

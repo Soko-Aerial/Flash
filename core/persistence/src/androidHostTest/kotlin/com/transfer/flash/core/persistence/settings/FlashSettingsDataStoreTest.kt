@@ -479,4 +479,12 @@ class FlashSettingsDataStoreTest {
         assertEquals("p=aurora", settings.chatWallpapers.first())
         assertEquals("p=#123456", settings.chatAccents.first())
     }
+
+    @Test
+    fun powerSaverEffectsPersists() = runTest {
+        val settings = newSettings()
+        assertEquals("off", settings.powerSaverEffects.first())
+        settings.setPowerSaverEffects("below15")
+        assertEquals("below15", settings.powerSaverEffects.first())
+    }
 }

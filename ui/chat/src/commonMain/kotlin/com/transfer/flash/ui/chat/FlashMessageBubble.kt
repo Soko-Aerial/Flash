@@ -787,7 +787,7 @@ private fun FlashBubbleSurface(
         else -> null
     }
     val surfaceBackground = selectionTint?.compositeOver(baseBackground) ?: baseBackground
-    val gradientEnabled = !isJumboEmoji && FlashBubbleGradientMath.enabled(
+    val gradientEnabled = !isJumboEmoji && !FlashTheme.powerEffects.disableWash && FlashBubbleGradientMath.enabled(
         isMine = message.isMine,
         minimalChrome = FlashTheme.minimalChrome,
         ultraLowUi = FlashTheme.ultraLowUi,

@@ -4,6 +4,7 @@ package com.transfer.flash.ui.settings
 
 import com.transfer.flash.ui.chat.FlashChatTextScale
 import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.theme.FlashPowerSaverEffects
 import com.transfer.flash.ui.chat.FlashFolderLayout
 import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import androidx.compose.animation.AnimatedVisibility
@@ -241,6 +242,8 @@ data class FlashSettingsModel(
     val quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
     /** Local send_by_enter preference. */
     val sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
+    /** Temporary restrictions on expensive UI effects (ADR-406). */
+    val powerSaverEffects: FlashPowerSaverEffects = FlashPowerSaverEffects.Off,
     /** Null follows the device default, even after a resize. */
     val chatListDensity: FlashChatDensity? = null,
     /** Desktop only. */
@@ -609,6 +612,7 @@ object FlashSettingsMath {
         com.transfer.flash.ui.radio.FlashRadioCopy.SETTINGS_ROW_SUBTITLE,
     )
 
+    internal val powerEffectsTerms = listOf("Save battery on effects", "system battery saver", "Below 15%", "power saving")
     internal val performanceRowTerms = listOf("Performance mode", "Performance tuning", "Auto", "Ultra Low", "Low", "Medium", "High", "Hardware capability")
     internal val swarmMasterRowTerms = listOf("Group file sharing (swarm, experimental)", "Group file sharing", "Swarm", "Cooperative transfers")
     internal val swarmHelpShareRowTerms = listOf("Help share group files", "Share received file pieces")
@@ -689,6 +693,7 @@ object FlashSettingsMath {
         showSaveLocation: Boolean = true,
         showEncryption: Boolean = true,
         showTrustedPeers: Boolean = true,
+        showPowerEffects: Boolean = false,
         showExportLogs: Boolean = true,
         isEnterpriseEnrolled: Boolean = true,
         showColleagueTrust: Boolean = isEnterpriseEnrolled,
@@ -754,6 +759,7 @@ object FlashSettingsMath {
                 add(discoveryRowTerms)
                 if (showRadioGateway) add(radioGatewayRowTerms())
                 add(performanceRowTerms)
+                if (showPowerEffects) add(powerEffectsTerms)
                 add(swarmMasterRowTerms)
                 add(swarmHelpShareRowTerms)
                 add(swarmKeepFinishedRowTerms)
@@ -823,6 +829,7 @@ object FlashSettingsMath {
             model.prioritiseVoiceQuality == d.prioritiseVoiceQuality &&
             model.smallerVideoForMany == d.smallerVideoForMany &&
             model.callsRelayOnly == d.callsRelayOnly &&
+            model.powerSaverEffects == d.powerSaverEffects &&
             model.performanceMode == d.performanceMode &&
             model.swarmHelpShare == d.swarmHelpShare &&
             model.swarmKeepFinishedFiles == d.swarmKeepFinishedFiles &&
@@ -900,6 +907,7 @@ fun FlashSettingsScreen(
     /** A null callback hides the Enter key selector. */
     onSendByEnterChanged: ((FlashEnterMode) -> Unit)? = null,
     onFolderLayoutChanged: ((FlashFolderLayout) -> Unit)? = null,
+    onPowerEffectsChanged: ((FlashPowerSaverEffects) -> Unit)? = null,
     onChatDensityChanged: ((FlashChatDensity?) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
@@ -1093,6 +1101,7 @@ fun FlashSettingsScreen(
                 if (relayOnlyCallback != null && model.callsRelayOnly != d.callsRelayOnly) {
                     relayOnlyCallback(d.callsRelayOnly)
                 }
+                if (model.powerSaverEffects != d.powerSaverEffects) onPowerEffectsChanged?.invoke(d.powerSaverEffects)
                 if (model.performanceMode != d.performanceMode) onPerformanceModeSelected(d.performanceMode)
                 if (model.swarmHelpShare != d.swarmHelpShare) onSwarmHelpShareChanged(d.swarmHelpShare)
                 if (model.swarmKeepFinishedFiles != d.swarmKeepFinishedFiles) onSwarmKeepFinishedFilesChanged(d.swarmKeepFinishedFiles)
@@ -1260,6 +1269,7 @@ fun FlashSettingsScreen(
         query,
         FlashSettingsMath.Section.ADVANCED,
         showRadioGateway = radioGatewayAvailable,
+        showPowerEffects = onPowerEffectsChanged != null,
         showExportLogs = onExportLogs != null,
     )
     val bannerTerms = listOfNotNull(hubBanner?.title, hubBanner?.body)
@@ -1716,6 +1726,22 @@ fun FlashSettingsScreen(
                             selected = model.performanceMode,
                             detected = model.detectedPerformanceMode,
                             onSelected = onPerformanceModeSelected,
+                        )
+                    }
+                    if (onPowerEffectsChanged != null &&
+                        FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.powerEffectsTerms.toTypedArray())
+                    ) SettingsCard {
+                        SettingsModeOptions(
+                            title = "Save battery on effects",
+                            options = FlashPowerSaverEffects.entries,
+                            selected = model.powerSaverEffects,
+                            labelFor = { it.label },
+                            subtitle = if (FlashTheme.powerEffects.saving) {
+                                "Saving battery now. Motion is reduced and chat bars are solid."
+                            } else {
+                                "Reduces motion and visual effects. Below 15% stays on until the battery rises above 20%."
+                            },
+                            onSelected = onPowerEffectsChanged,
                         )
                     }
                     if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.swarmMasterRowTerms.toTypedArray())) SwitchRow(

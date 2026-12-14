@@ -1,5 +1,29 @@
 # Progress Log
 
+## 2026-12-14 · Customization C12 — Reduce visual effects with the system battery saver or below 15%
+
+Local `feature/chat-customization-c6-c12`, parent `20aafa88`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.
+
+- `:ui:theme:jvmTest` 18/129/0/0/0
+- `:ui:theme:testAndroidHostTest` 18/129/0/0/0
+- `:core:persistence:jvmTest` 14/95/0/0/0
+- `:core:persistence:testAndroidHostTest` 7/79/0/0/0
+- `:ui:chat:jvmTest` 148/1210/0/0/0
+- `:ui:chat:testAndroidHostTest` 118/1106/0/0/0
+- `:desktop:jvmTest` 68/423/0/0/5
+- `:desktop:compileKotlinJvm` BUILD SUCCESSFUL
+- `:app:testDebugUnitTest` 36/248/0/0/0
+- `:app:assembleDebug` BUILD SUCCESSFUL
+- `:app:lintDebug` BUILD SUCCESSFUL
+- Total 427/3419/0/0/5, 3414 passed.
+
+1. AX.1 and AX.5 — design and decision in [plan §13](../docs/plans/CHAT-CUSTOMIZATION-PORT.md) and linked component before code. AX.2–4 and C12.1 — ADR-406. FlashEffectsPolicyTest checks all settings, corrupt tokens, no battery, charging, both thresholds and a restored latch. DesktopPowerEffectsTest exercises Windows bytes, Linux batteries and pmset output. Both stores have powerSaverEffectsPersists. FlashPortWiringTest.effectsStayInPresentationAndDoNotRetierMedia covers both hosts, launch, observer lifecycle and unchanged tier inputs.
+2. Adversarial checks — Enable each mode on Android and desktop, check launch, both desktop windows, OS changes and charging through 14, 15, 17, 20 and 21%. Rotate at 17% after reaching 14%. Test no battery, missing power service, Windows saver on mains, Linux and Mac. Toggle during a call and a transfer. Confirm only motion, wash, glass, blur, palette and launch change. Check unchanged tiers, codecs, transfer rates and restoration of original UI choices. Additional checks for cold restart, RTL, 320 dp, 200% font and keyboard-only operation remain in CUST-12.
+3. Independent diff review — Review identified a lost latch on rotation at 17% and nested themes reverting to unrestricted effects. Preserve the threshold through the initial null setting and inherit the local restrictions. Desktop waits up to 250 ms for the first battery sample before deciding on the launch animation. The initial theme JVM compile could not see core:common, an Android-only dependency of ui:theme. Moved the pure policy and its tests into ui:theme instead of changing dependencies. No test weakened. AX.6 host evidence above. Lint 0 errors, 153 warnings, 1 hint. Physical OS integrations unverified.
+
+Physical checks and visual parity unverified. Next — owner device checks. No push or deployment.
+
+
 ## 2026-12-14 · Customization C11 — Suggest a chat look to a trusted direct peer and choose whether to apply it
 
 Local `feature/chat-customization-c6-c12`, parent `b8786824`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.

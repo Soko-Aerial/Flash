@@ -100,6 +100,7 @@ import com.transfer.flash.ui.calling.PttSessionOverlayContent
 import com.transfer.flash.ui.calling.pttPressOutcomeMessage
 import com.transfer.flash.ui.chat.FlashChatListScreen
 import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.theme.FlashPowerSaverEffects
 import com.transfer.flash.ui.chat.FlashFolderLayout
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
@@ -4997,6 +4998,7 @@ private fun DesktopSettingsDestination(
             quickReactions = desktopSettings.quickReactions,
             sendByEnter = desktopSettings.sendByEnter,
             folderLayout = FlashFolderLayout.stored(desktopSettings.folderLayout),
+            powerSaverEffects = FlashPowerSaverEffects.stored(desktopSettings.powerSaverEffects),
             chatListDensity = FlashChatDensity.stored(desktopSettings.chatListDensity),
             defaultChatDensity = defaultDensity,
             systemReduceMotion = osReduceMotion,
@@ -5143,6 +5145,7 @@ private fun DesktopSettingsDestination(
         // C1: a picked step applies at once (plan D3); the window's minimum size follows it.
         onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
         onFolderLayoutChanged = { choice -> engine.updateSettings { it.copy(folderLayout = choice.token) } },
+        onPowerEffectsChanged = { choice -> engine.updateSettings { it.copy(powerSaverEffects = choice.token) } },
         onChatDensityChanged = { choice ->
             engine.updateSettings { it.copy(chatListDensity = choice?.token.orEmpty()) }
         },

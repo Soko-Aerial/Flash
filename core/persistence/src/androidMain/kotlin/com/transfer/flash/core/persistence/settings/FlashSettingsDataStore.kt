@@ -109,6 +109,8 @@ public class FlashSettingsDataStore(
          * agree on the vocabulary.
          */
         public val chatAccents: Preferences.Key<String> = stringPreferencesKey("chat_accents")
+        /** Local power_saver_effects preference. */
+        public val powerSaverEffects: Preferences.Key<String> = stringPreferencesKey("power_saver_effects")
         /** Local look_inbox preference. */
         public val lookInbox: Preferences.Key<String> = stringPreferencesKey("look_inbox")
         /** Local chat_list_density preference. */
@@ -579,5 +581,13 @@ public class FlashSettingsDataStore(
             prefs[Keys.chatWallpapers] = walls
             prefs[Keys.chatAccents] = accents
         }
+    }
+
+    /** Stored power_saver_effects token, validated by the shared UI. */
+    public val powerSaverEffects: Flow<String> = preferences.map { it.asMap()[Keys.powerSaverEffects] as? String ?: "off" }
+
+    /** Persist the shared power_saver_effects token. */
+    public suspend fun setPowerSaverEffects(value: String) {
+        dataStore.edit { it[Keys.powerSaverEffects] = value }
     }
 }

@@ -7,6 +7,8 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Reduce visual effects with the system battery saver or below 15%.
+
 - Suggest a chat look to a trusted direct peer and choose whether to apply it.
 
 - Choose folder icons on both hosts and a desktop side rail.

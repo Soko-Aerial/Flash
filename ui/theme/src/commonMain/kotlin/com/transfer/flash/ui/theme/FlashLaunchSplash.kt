@@ -184,6 +184,13 @@ fun FlashLaunchSplashOverlay(
     modifier: Modifier = Modifier,
 ) {
     val phase = gate.phase
+    if (phase == FlashLaunchSplashGate.Phase.Playing && FlashTheme.powerEffects.skipLaunch) {
+        LaunchedEffect(gate) {
+            gate.skip()
+            gate.finish()
+        }
+        return
+    }
     val reduceMotion = FlashTheme.motion.reduceMotion
 
     LaunchedEffect(phase, engineSettled, reduceMotion) {

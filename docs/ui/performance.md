@@ -325,3 +325,19 @@ Measured on Linux workstation (22 GiB RAM, Temurin 21, CMP 1.9.3, Skiko 0.9.22.2
 | Offscreen blur layer memory (Header + Composer, RGBA8888) | `0 KiB` | `129.7 KiB` (phone 1080×2400 @3x) / `57.7 KiB` (desktop 1440×900 @1x) | Downsampled `1/4`; `sourceLayer` is lazily allocated only when blur is active and released on dispose |
 | Per-frame allocations in draw path | `0` | `0` | Reusable `FlashBackdropRect`/`FlashBackdropIntSize` holders, cached `BlurEffect`, member `recordBlock`/`recordBlurBlock` lambdas |
 | Physical Android & GPU Desktop scroll/idle benchmarks (`BLUR-02`, `BLUR-03`, `BLUR-06`) | NOT MEASURED | NOT MEASURED | Macrobenchmark journeys `StartupBenchmark#conversationBackdropBlurScroll20s` and `conversationBackdropBlurIdle20s` added and compiled; hardware runs owed (`TEST-BACKLOG.md`) |
+
+## C12 — Battery-saver effects
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T12 and T13 verified, “Power saving switches on automatically at a battery threshold”.
+
+Settings → Performance → Save battery on effects defaults to Off. Read the system saver or latch below 15% until above 20%. An absent battery cannot trigger the threshold. Force reduced motion and suppress wash, glass, blur, palette crossfade and launch effects. This amends the static policy only for UI flags. Never change the tier, codecs, media, calls or transfers.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Q6 limits savings to presentation, with a 15% threshold and hysteresis | Flash identity and local control | Owner, 2026-12-01 | CUST-12 |
+
+Verify with FlashEffectsPolicyTest and CUST-12. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+Platform evidence checked 2026-12-14. Verified [GetSystemPowerStatus](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getsystempowerstatus) and [SYSTEM_POWER_STATUS](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-system_power_status) for Windows 10+. Byte offsets 1, 2 and 3 hold battery flags, percent and saver. Handle flag 128 and unknown 255. Verified Linux [capacity](https://docs.kernel.org/power/power_supply_class.html) and [powerprofilesctl](https://manpages.ubuntu.com/manpages/tenacious/man1/powerprofilesctl.1.html). On Macs use best-effort pmset output ([reported](https://napless.io/guides/pmset-cheat-sheet/)). Missing platform support leaves savings off. Sample off the UI thread only while enabled. Android references are in docs/android-platform-notes.md. Hardware behaviour still needs CUST-12.
+
+Place Save battery on effects beside Performance mode in Advanced & Power. Preserve the user's animation, translucent bar and launch choices while overridden. Keep the system option independent of charging. Below 15% stays latched at 15–20% while charging or discharging.
