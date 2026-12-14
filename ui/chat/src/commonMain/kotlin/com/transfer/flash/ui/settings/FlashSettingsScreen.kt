@@ -4,6 +4,7 @@ package com.transfer.flash.ui.settings
 
 import com.transfer.flash.ui.chat.FlashChatTextScale
 import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.chat.FlashFolderLayout
 import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -242,6 +243,8 @@ data class FlashSettingsModel(
     val sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
     /** Null follows the device default, even after a resize. */
     val chatListDensity: FlashChatDensity? = null,
+    /** Desktop only. */
+    val folderLayout: FlashFolderLayout = FlashFolderLayout.Bar,
     /** Host-resolved form factor and performance default. */
     val defaultChatDensity: FlashChatDensity = FlashChatDensity.Compact,
     /** What the OS reduce-motion setting asks for now, so the C2 row can say when Full overrides it. */
@@ -556,6 +559,7 @@ object FlashSettingsMath {
     internal val quickRowTerms = listOf("Quick reactions", "emoji", "reorder")
     internal val doubleTapRowTerms = listOf("Double-tap to react 👍", "double tap", "thumbs up")
     internal val chatTextRowTerms = listOf("Message text size", "font", "bubbles", "zoom text")
+    internal val folderLayoutTerms = listOf("Folders", "top bar", "side rail")
     internal val densityRowTerms = listOf("Chat list", "density", "compact", "comfortable", "two-line preview")
     internal val enterRowTerms = listOf("Enter key", "keyboard", "Ctrl+Enter", "send", "new line", "platform default")
     internal val animationsRowTerms = listOf(
@@ -676,6 +680,7 @@ object FlashSettingsMath {
         showInterfaceSize: Boolean = false,
         showAnimations: Boolean = false,
         showEnter: Boolean = true,
+        showFolderLayout: Boolean = false,
         showDensity: Boolean = false,
         showChatText: Boolean = false,
         showQuick: Boolean = false,
@@ -717,6 +722,7 @@ object FlashSettingsMath {
             }
             Section.CHATS -> buildList {
                 if (showEnter) add(enterRowTerms)
+                if (showFolderLayout) add(folderLayoutTerms)
                 if (showDensity) add(densityRowTerms)
                 if (showChatText) add(chatTextRowTerms)
                 if (showQuick) add(quickRowTerms)
@@ -803,6 +809,7 @@ object FlashSettingsMath {
             model.doubleTapReact == d.doubleTapReact &&
             model.quickReactions == d.quickReactions &&
             model.sendByEnter == d.sendByEnter &&
+            model.folderLayout == d.folderLayout &&
             model.chatListDensity == d.chatListDensity &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
@@ -892,6 +899,7 @@ fun FlashSettingsScreen(
     onQuickReactionsChanged: ((List<String>) -> Unit)? = null,
     /** A null callback hides the Enter key selector. */
     onSendByEnterChanged: ((FlashEnterMode) -> Unit)? = null,
+    onFolderLayoutChanged: ((FlashFolderLayout) -> Unit)? = null,
     onChatDensityChanged: ((FlashChatDensity?) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
@@ -1064,6 +1072,7 @@ fun FlashSettingsScreen(
                 if (model.doubleTapReact != d.doubleTapReact) onDoubleTapReactChanged?.invoke(d.doubleTapReact)
                 if (model.quickReactions != d.quickReactions) onQuickReactionsChanged?.invoke(d.quickReactions)
                 if (model.sendByEnter != d.sendByEnter) onSendByEnterChanged?.invoke(d.sendByEnter)
+                if (model.folderLayout != FlashFolderLayout.Bar) onFolderLayoutChanged?.invoke(FlashFolderLayout.Bar)
                 if (model.chatListDensity != null) onChatDensityChanged?.invoke(null)
                 if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
@@ -1216,6 +1225,7 @@ fun FlashSettingsScreen(
     val showChatsSection = FlashSettingsMath.sectionVisible(
         query, FlashSettingsMath.Section.CHATS,
         showEnter = onSendByEnterChanged != null,
+        showFolderLayout = onFolderLayoutChanged != null,
         showDensity = onChatDensityChanged != null,
         showChatText = onChatTextScaleChanged != null,
         showQuick = onQuickReactionsChanged != null,
@@ -1455,6 +1465,18 @@ fun FlashSettingsScreen(
                 initiallyExpanded = true,
                 forceExpanded = searching,
             ) {
+                if (onFolderLayoutChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.folderLayoutTerms.toTypedArray())
+                ) SettingsCard {
+                    SettingsModeOptions(
+                        title = "Folders",
+                        options = FlashFolderLayout.entries,
+                        selected = model.folderLayout,
+                        labelFor = { it.label },
+                        subtitle = "The side rail switches to the top bar in narrow windows.",
+                        onSelected = onFolderLayoutChanged,
+                    )
+                }
                 if (onChatDensityChanged != null &&
                     FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.densityRowTerms.toTypedArray())
                 ) SettingsCard {

@@ -454,4 +454,12 @@ class FlashSettingsDataStoreTest {
         store.updateChatWallpapers { "group=$token" }
         assertEquals(Triple(FlashChatWallpaper.Custom, token, "group=$token"), store.wallpaperSettings.first())
     }
+
+    @Test
+    fun iconFolderPersists() = runTest {
+        val settings = newSettings()
+        val record = "f3|Later|custom|0|conv-c|icon:Clock"
+        settings.setChatFolders(record)
+        assertEquals(record, settings.chatFolders.first())
+    }
 }

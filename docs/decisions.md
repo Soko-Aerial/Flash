@@ -9783,3 +9783,7 @@ Edit the name and seed inside Settings → Appearance → Themes. Preview both l
 ### ADR-355 amendment · Local photo wallpaper (2026-12-14)
 
 Choose a photo in either scope. Sample at import, honour orientation, store bounded JPEGs by content hash and keep paths out of preferences. Use 2048 px normally, 1280 px on LOW and a flat average on ULTRA_LOW. Cache the focused crop and apply the dark-only dim during drawing. Delete orphaned images at startup and exclude the directory from backup. Keep the ADR-403 source opaque.
+
+### ADR-376 amendment · Folder icons and desktop side rail (2026-12-14)
+
+Keep five-field folders readable. Append one optional allow-listed icon to custom folders and show it beside the label on both hosts. Settings → Chats → Folders selects the top bar or side rail on desktop. Use the scrollable rail only at expanded width, outside search and archive. Reuse counts, editing, focus and selection across resize.

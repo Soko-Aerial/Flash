@@ -1,5 +1,27 @@
 # Current Handoff
 
+## 2026-12-14 · Customization C10 — Choose folder icons on both hosts and a desktop side rail
+
+Local `feature/chat-customization-c6-c12`, parent `a642dabe`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.
+
+- `:ui:chat:jvmTest` 147/1203/0/0/0
+- `:ui:chat:testAndroidHostTest` 117/1101/0/0/0
+- `:core:persistence:jvmTest` 14/95/0/0/0
+- `:core:persistence:testAndroidHostTest` 7/76/0/0/0
+- `:desktop:jvmTest` 67/418/0/0/5
+- `:desktop:compileKotlinJvm` BUILD SUCCESSFUL
+- `:app:testDebugUnitTest` 36/248/0/0/0
+- `:app:assembleDebug` BUILD SUCCESSFUL
+- `:app:lintDebug` BUILD SUCCESSFUL
+- Total 388/3141/0/0/5, 3136 passed.
+
+1. AX.1 and AX.5 — design and decision in [plan §13](../docs/plans/CHAT-CUSTOMIZATION-PORT.md) and linked component before code. AX.2–4 and C10.1 — FlashChatFolderCodecTest.preIconDocumentStaysByteIdenticalAndOnlyFlashIconsAreAccepted and railFollowsExpandedWindowAndCorruptTokensUseBar pin the old document, whitelist, unknown icons, corrupt settings and width boundary. Both stores have iconFolderPersists, desktop also has folderLayoutPersists. FlashPortWiringTest.sharedFolderIconsAndDesktopOnlyRail and FlashChatFolderBarWiringTest cover placement, counts and search/archive gates.
+2. Adversarial checks — Create 20 folders with icons and unread counts. Rename the last to the longest allowed name. Select it by arrow keys and Enter. Resize below and above 840 dp, checking scroll, focus, visible count, label ellipsis, same selection and Edit. Search, multi-select and archive hide both variants. Switch back to top bar. Check icons, removal, large text and spoken labels on Android as well. Additional checks for cold restart, RTL, 320 dp, 200% font and keyboard-only operation remain in CUST-10.
+3. Independent diff review — Independent review found unknown icons could lose membership, missing selected semantics and focus or visibility loss at the breakpoint. Tagged the optional field, retained the original rejection of unrelated extra fields, exposed the selected icon and added focus restoration with selected item reveal. Added preference documentation. No test weakened. AX.6 host evidence above. Lint 0 errors, 153 warnings, 1 hint.
+
+Physical checks and visual parity unverified. Next — C11. No push or deployment.
+
+
 ## 2026-12-14 · Customization C9 — Use a private photo as the wallpaper for one chat or all chats
 
 Local `feature/chat-customization-c6-c12`, parent `21cdcf6f`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.

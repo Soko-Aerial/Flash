@@ -1,6 +1,43 @@
 package com.transfer.flash.ui.chat
 
 import com.transfer.flash.core.messaging.model.FlashChatListItemUi
+import com.transfer.flash.ui.adaptive.FlashAdaptiveMath
+import com.transfer.flash.ui.icons.FlashIconSpec
+import com.transfer.flash.ui.icons.FlashIcons
+
+/** Fixed local palette. The enum names are stable storage tokens. */
+public enum class FlashFolderIcon(val glyph: FlashIconSpec) {
+    Chat(FlashIcons.Chat),
+    Group(FlashIcons.Group),
+    Pin(FlashIcons.Pin),
+    Archive(FlashIcons.Archive),
+    Gallery(FlashIcons.Gallery),
+    Camera(FlashIcons.Camera),
+    Microphone(FlashIcons.Microphone),
+    Video(FlashIcons.Video),
+    Call(FlashIcons.Call),
+    Device(FlashIcons.Device),
+    Clock(FlashIcons.Clock),
+    Verified(FlashIcons.Verified),
+    Encryption(FlashIcons.Encryption),
+    Download(FlashIcons.Download),
+    Wifi(FlashIcons.Wifi),
+    Headphones(FlashIcons.Headphones),
+}
+
+/** Desktop folder placement. Small windows always use the bar. */
+public enum class FlashFolderLayout(val token: String, val label: String) {
+    Bar("bar", "Top bar"), Rail("rail", "Side rail");
+
+    /** Resolve against the current window, independent of the saved preference. */
+    public fun usesRail(widthDp: Float): Boolean = this == Rail && widthDp >= FlashAdaptiveMath.ExpandedMinWidthDp
+
+    /** Parse the local preference, including older installs without a value. */
+    public companion object {
+        /** Unknown values retain the original top bar. */
+        public fun stored(raw: String): FlashFolderLayout = if (raw == Rail.token) Rail else Bar
+    }
+}
 
 /**
  * Task 7c: what a chat-list filter tab is.
@@ -37,6 +74,8 @@ public data class FlashChatFolder(
     val kind: FlashChatFolderKind = FlashChatFolderKind.Custom,
     val includeIds: Set<String> = emptySet(),
     val showInTabBar: Boolean = true,
+    /** Optional Flash glyph. Absent on original five-field records. */
+    val icon: FlashFolderIcon? = null,
 )
 
 /**

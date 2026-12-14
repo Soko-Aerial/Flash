@@ -151,3 +151,17 @@ Verify with CUST-09 and CUST-PERF-01. Check keyboard, TalkBack, RTL, dark mode, 
 C9 platform checks, verified 2026-12-14 — [ImageReadParam](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/imageio/ImageReadParam.html) supports source subsampling. Desktop uses installed ImageIO readers, reads frame zero and reports unsupported formats including HEIC or WebP when no reader exists. [Compose draw cache](https://developer.android.com/develop/ui/compose/graphics/draw/modifiers) retains crop geometry and scrim until input or size changes. [Drag input](https://developer.android.com/develop/ui/compose/touch-input/pointer-input/drag-composables) has equivalent keyboard sliders.
 
 A local Custom token carries p1, SHA-256, average RGB, dim and two percentages, optional pre-blurred JPEG digest and enabled bit. A blur request generates a separate JPEG once, allowing Undo without source access. Each saved variant is content-addressed. The picker never shares original metadata. Unreferenced imports are eligible for deletion at next startup. Day labels use opaque surfaces, with an outline chosen against the average.
+
+## C10 — Folder icons and desktop side rail
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T8 and T17 verified, “horizontal bar” and optional “emoticon”.
+
+Keep five-field folders readable. Append one optional allow-listed icon to custom folders and show it beside the label on both hosts. Settings → Chats → Folders selects the top bar or side rail on desktop. Use the scrollable rail only at expanded width, outside search and archive. Reuse counts, editing, focus and selection across resize.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Local Flash icons and an adaptive desktop rail | Flash identity and local control | Owner, 2026-12-01 | CUST-10 |
+
+Verify with CUST-10 and FlashChatFolderCodecTest. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+D10 palette — Chat, Group, Pin, Archive, Gallery, Camera, Microphone, Video, Call, Device, Clock, Verified, Encryption, Download, Wifi and Headphones. No icon is the default. The desktop rail uses the navigation rail width and the 840 dp expanded breakpoint. Place counts below ellipsised labels. Arrow keys move focus and Enter selects. The same Edit action and selection survive shrinking back to tabs.

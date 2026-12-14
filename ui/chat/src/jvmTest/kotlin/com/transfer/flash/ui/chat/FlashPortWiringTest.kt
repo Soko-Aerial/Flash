@@ -71,4 +71,20 @@ class FlashPortWiringTest {
             assertTrue(xml.resolve("$file.xml").readText().split("path=\"wallpapers\"").size == count + 1)
         }
     }
+
+    @Test
+    fun sharedFolderIconsAndDesktopOnlyRail() {
+        val (android, desktop) = hosts()
+        assertTrue("folderRail =" !in android && "onFolderLayoutChanged" !in android)
+        assertTrue("folderRail = FlashFolderLayout.stored(folderLayout).usesRail(" in desktop)
+        assertTrue("it.copy(folderLayout = choice.token)" in desktop)
+        assertTrue("FlashFolderLayout.stored(desktopSettings.folderLayout)" in desktop)
+        val list = ui("chat/FlashChatListScreen")
+        assertTrue("showFilters && folderRail" in list && "showFilters && !folderRail" in list)
+        val bar = ui("chat/FlashChatFolderBar")
+        assertTrue(bar.split("folder.icon?.let").size == 3)
+        assertTrue(".verticalScroll(" in bar && "Key.DirectionUp" in bar && "Key.DirectionDown" in bar)
+        assertTrue("FlashChatFolderMath.unreadCount(items, folder)" in bar.substringAfter("fun FlashFolderRail("))
+        assertTrue("it.copy(icon = icon)" in ui("chat/FlashChatFoldersSheet"))
+    }
 }

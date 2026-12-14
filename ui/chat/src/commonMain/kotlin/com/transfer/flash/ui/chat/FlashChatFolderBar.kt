@@ -14,6 +14,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalFocusManager
+import com.transfer.flash.ui.adaptive.FlashAdaptiveMath
+import com.transfer.flash.ui.icons.FlashIcon
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -86,6 +97,7 @@ public fun FlashChatFolderBar(
     onSelect: (String?) -> Unit,
     onManage: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    selectedFocus: (() -> Boolean)? = null,
 ) {
     val colors = FlashTheme.colors
     val motion = FlashTheme.motion
@@ -181,6 +193,7 @@ public fun FlashChatFolderBar(
                 onClick = {
                     onSelect(if (folder.kind == FlashChatFolderKind.All) null else folder.id)
                 },
+                selectedFocus = selectedFocus,
                 indicatorDrawn = animated,
                 modifier = Modifier.reportChipEdges(index, chipEdges),
             )
@@ -191,6 +204,7 @@ public fun FlashChatFolderBar(
                 unreadCount = FlashChatFolderMath.unreadCount(items, folder),
                 selected = selectedId == folder.id,
                 onClick = { onSelect(folder.id) },
+                selectedFocus = selectedFocus,
                 indicatorDrawn = animated,
                 modifier = Modifier.reportChipEdges(FlashChatFolderMath.BUILT_IN_COUNT + offset, chipEdges),
             )
@@ -240,6 +254,7 @@ private fun FlashChatFolderChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedFocus: (() -> Boolean)? = null,
     /** True when the bar draws the sliding indicator, so the chip must not paint its own tint. */
     indicatorDrawn: Boolean = false,
 ) {
@@ -256,6 +271,7 @@ private fun FlashChatFolderChip(
     // The outer box is the 48 dp touch target; the ripple and the tint belong to the 32 dp pill.
     Box(
         modifier = modifier
+            .revealFolder(selected, selectedFocus)
             .defaultMinSize(minWidth = FlashDimensions.minTouchTarget, minHeight = FlashDimensions.minTouchTarget)
             .selectable(
                 selected = selected,
@@ -293,6 +309,12 @@ private fun FlashChatFolderChip(
         ) {
             val textColor = if (selected) colors.accentPrimary else colors.textSecondary
             Row(verticalAlignment = Alignment.CenterVertically) {
+                folder.icon?.let {
+                    FlashIcon(
+                        it.glyph, Modifier.padding(end = FlashSpacing.space4),
+                        contentDescription = null, tint = textColor, size = FlashDimensions.iconSm,
+                    )
+                }
                 FlashText(
                     text = folder.name,
                     style = FlashTheme.typography.captionDefault,
@@ -474,4 +496,73 @@ private fun folderEmptyHint(folder: FlashChatFolder): String = when (folder.kind
     FlashChatFolderKind.Direct -> "Group conversations are in Groups."
     FlashChatFolderKind.Groups -> "Group conversations appear here."
     FlashChatFolderKind.Custom -> "Add the conversations you want to see here."
+}
+
+/** Same folder identities and counts as the top bar. Native selectable handles Enter and Space. */
+@Composable
+internal fun FlashFolderRail(
+    items: List<FlashChatListItemUi>,
+    folders: List<FlashChatFolder>,
+    selectedId: String?,
+    onSelect: (String?) -> Unit,
+    onManage: (() -> Unit)?,
+    modifier: Modifier,
+    selectedFocus: () -> Boolean,
+) {
+    val focus = LocalFocusManager.current
+    val colors = FlashTheme.colors
+    val tabs = remember(folders) {
+        FlashChatFolderMath.builtInFolders + folders.filter { it.kind == FlashChatFolderKind.Custom && it.showInTabBar }
+    }
+    Column(
+        modifier.width(FlashAdaptiveMath.NavigationRailWidthDp.dp)
+            .verticalScroll(rememberScrollState())
+            .onPreviewKeyEvent {
+                if (it.type != KeyEventType.KeyDown) false
+                else when (it.key) {
+                    Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
+                    Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
+                    else -> false
+                }
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        tabs.forEach { folder ->
+            val selected = folder.id == (selectedId ?: FlashChatFolderMath.ALL_ID)
+            val count = remember(items, folder) { FlashChatFolderMath.unreadCount(items, folder) }
+            val tint = if (selected) colors.onAccentFill else colors.textPrimary
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = FlashDimensions.minTouchTarget)
+                    .clip(FlashShapes.chip)
+                    .background(if (selected) colors.accentFill else Color.Transparent)
+                    .revealFolder(selected, selectedFocus)
+                    .selectable(selected, role = Role.RadioButton) {
+                        onSelect(folder.id.takeUnless { folder.kind == FlashChatFolderKind.All })
+                    }
+                    .semantics { contentDescription = "${folder.name}, $count unread" }
+                    .padding(FlashSpacing.space4),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                folder.icon?.let { FlashIcon(it.glyph, contentDescription = null, tint = tint) }
+                FlashText(folder.name, style = FlashTheme.typography.captionDefault, color = tint,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (count > 0) FlashText(count.toString(), style = FlashTheme.typography.captionDefault, color = tint)
+            }
+        }
+        if (onManage != null) FlashChatFolderManageChip(onClick = onManage)
+    }
+}
+
+/** Reveal the same tab after the layout changes, even if it was the last custom folder. */
+@Composable
+private fun Modifier.revealFolder(selected: Boolean, restore: (() -> Boolean)?): Modifier {
+    if (!selected) return this
+    val reveal = remember { BringIntoViewRequester() }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(reveal) {
+        if (restore?.invoke() == true) focus.requestFocus()
+        reveal.bringIntoView()
+    }
+    return bringIntoViewRequester(reveal).focusRequester(focus)
 }

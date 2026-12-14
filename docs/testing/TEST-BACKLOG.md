@@ -10780,6 +10780,18 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Compare light and dark captures from CUST-09 against the reference. Pass only with the owner's explicit visual acceptance.
 - Status: TODO
 
+### CUST-10 — Choose folder icons on both hosts and a desktop side rail (CHAT-CUSTOMIZATION-PORT §4 C10)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Create 20 folders with icons and unread counts. Rename the last to the longest allowed name. Select it by arrow keys and Enter. Resize below and above 840 dp, checking scroll, focus, visible count, label ellipsis, same selection and Edit. Search, multi-select and archive hide both variants. Switch back to top bar. Check icons, removal, large text and spoken labels on Android as well. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
+### CUST-10-SIGNOFF — Choose folder icons on both hosts and a desktop side rail (CHAT-CUSTOMIZATION-PORT §5.5)
+
+- Setup — owner, both hosts and research references from the design.
+- Compare light and dark captures from CUST-10 against the reference. Pass only with the owner's explicit visual acceptance.
+- Status: TODO
+
 ### CUST-05 — Message text size (CHAT-CUSTOMIZATION-PORT §4 C5, Q3)
 
 - Setup: Android and desktop. Use 320 dp, both directions, light/dark, LOW/ULTRA_LOW, keyboard and TalkBack. Prepare mixed Arabic and English text with punctuation, a long highlighted link, reply, captioned album, emoji-only message and a grouped outgoing sequence with wash.

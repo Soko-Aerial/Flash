@@ -74,6 +74,8 @@ public data class DesktopSettings(
     val chatAccents: String = "",
     /** D7 local wallpaper overrides, oldest first. */
     val chatWallpapers: String = "",
+    /** Preferred folder placement on expanded desktop windows. */
+    val folderLayout: String = "bar",
     /** Empty follows the current device default (Q4). */
     val chatListDensity: String = "",
     /**
@@ -187,6 +189,7 @@ internal class DesktopSettingsStore(
                 ?: FlashChatWallpaper.DefaultCustomColour,
             chatWallpapers = props.getProperty(KEY_CHAT_WALLPAPERS, ""),
             chatListDensity = props.getProperty(KEY_CHAT_LIST_DENSITY, ""),
+            folderLayout = props.getProperty(KEY_FOLDER_LAYOUT, "bar"),
             chatAccents = props.getProperty(KEY_CHAT_ACCENTS, ""),
             chatFolders = props.getProperty(KEY_CHAT_FOLDERS, ""),
             hubContentViaHub = props.getProperty(KEY_HUB_CONTENT_VIA_HUB, "false").toBoolean(),
@@ -250,6 +253,7 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_CHAT_WALLPAPER_CUSTOM, settings.chatWallpaperCustom)
             props.setProperty(KEY_CHAT_WALLPAPERS, settings.chatWallpapers)
             props.setProperty(KEY_CHAT_LIST_DENSITY, settings.chatListDensity)
+            props.setProperty(KEY_FOLDER_LAYOUT, settings.folderLayout)
             props.setProperty(KEY_CHAT_ACCENTS, settings.chatAccents)
             props.setProperty(KEY_CHAT_FOLDERS, settings.chatFolders)
             props.setProperty(KEY_HUB_CONTENT_VIA_HUB, settings.hubContentViaHub.toString())
@@ -338,6 +342,7 @@ internal class DesktopSettingsStore(
         const val KEY_CHAT_ACCENTS: String = "chat_accents"
         /** D7 local wallpaper overrides, oldest first. */
         const val KEY_CHAT_WALLPAPERS: String = "chat_wallpapers"
+        const val KEY_FOLDER_LAYOUT: String = "folder_layout"
         const val KEY_CHAT_LIST_DENSITY: String = "chat_list_density"
         /** Task 7c: same snake_case token as Android's `FlashSettingsDataStore.Keys.chatFolders`. */
         const val KEY_CHAT_FOLDERS: String = "chat_folders"

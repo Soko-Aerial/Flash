@@ -575,3 +575,11 @@ Choose a photo in either scope. Sample at import, honour orientation, store boun
 See [design](../ui/chat-customization-pack.md) and CUST-09 and CUST-PERF-01. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
 
 C9 host evidence and review are in logs/progress.md. CUST-09 remains open.
+
+### 2026-12-14 — C10 explain-back · Folder icons and desktop side rail
+
+Keep five-field folders readable. Append one optional allow-listed icon to custom folders and show it beside the label on both hosts. Settings → Chats → Folders selects the top bar or side rail on desktop. Use the scrollable rail only at expanded width, outside search and archive. Reuse counts, editing, focus and selection across resize.
+
+See [design](../ui/chat-customization-pack.md) and CUST-10 and FlashChatFolderCodecTest. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C10 host evidence and review are in logs/progress.md. CUST-10 remains open.

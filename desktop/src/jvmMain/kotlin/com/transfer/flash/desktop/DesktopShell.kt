@@ -100,6 +100,7 @@ import com.transfer.flash.ui.calling.PttSessionOverlayContent
 import com.transfer.flash.ui.calling.pttPressOutcomeMessage
 import com.transfer.flash.ui.chat.FlashChatListScreen
 import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.chat.FlashFolderLayout
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
@@ -2900,6 +2901,10 @@ private fun DesktopChatListPane(
     DesktopOrgCardVisibility(engine, "chats", isActive && orgRequest != null)
     // Task 7c: the user's chat folders, decoded by the shared codec. Gated on `isActive` like the
     // other list flows so an inactive retained tab keeps a single emission.
+    val folderLayout by remember(engine, isActive) {
+        if (isActive) engine.settings.map { it.folderLayout }.distinctUntilChanged()
+        else flowOf(engine.settings.value.folderLayout)
+    }.collectAsState(initial = engine.settings.value.folderLayout)
     val storedChatDensity by remember(engine, isActive) {
         if (isActive) engine.settings.map { it.chatListDensity }.distinctUntilChanged()
         else flowOf(engine.settings.value.chatListDensity)
@@ -2958,6 +2963,9 @@ private fun DesktopChatListPane(
 
     FlashChatListScreen(
         state = chatListState,
+        folderRail = FlashFolderLayout.stored(folderLayout).usesRail(
+            com.transfer.flash.ui.adaptive.rememberFlashAdaptiveWindowWidthDp(),
+        ),
         chatDensity = FlashChatDensity.resolve(storedChatDensity, true, 0f, FlashTheme.ultraLowUi),
         activeConversationId = activeConversationId,
         onConversationClick = onOpenConversation,
@@ -4970,6 +4978,7 @@ private fun DesktopSettingsDestination(
             doubleTapReact = desktopSettings.doubleTapReact,
             quickReactions = desktopSettings.quickReactions,
             sendByEnter = desktopSettings.sendByEnter,
+            folderLayout = FlashFolderLayout.stored(desktopSettings.folderLayout),
             chatListDensity = FlashChatDensity.stored(desktopSettings.chatListDensity),
             defaultChatDensity = defaultDensity,
             systemReduceMotion = osReduceMotion,
@@ -5115,6 +5124,7 @@ private fun DesktopSettingsDestination(
         },
         // C1: a picked step applies at once (plan D3); the window's minimum size follows it.
         onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
+        onFolderLayoutChanged = { choice -> engine.updateSettings { it.copy(folderLayout = choice.token) } },
         onChatDensityChanged = { choice ->
             engine.updateSettings { it.copy(chatListDensity = choice?.token.orEmpty()) }
         },

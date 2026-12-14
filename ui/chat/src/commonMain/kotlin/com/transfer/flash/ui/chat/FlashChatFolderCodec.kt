@@ -7,7 +7,7 @@ package com.transfer.flash.ui.chat
  * f1|Work|custom|1|conv-a,conv-b;f2|Quiet|custom|1|;f3|Later|custom|0|conv-c
  * ```
  *
- * Field order is `id | name | kind | showInTabBar | includeIds`:
+ * Field order is `id | name | kind | showInTabBar | includeIds [| icon:FlashFolderIcon]`:
  * - `kind` is one of `all`, `unread`, `direct`, `groups`, `custom` (the [FlashChatFolderKind] name in
  *   lower case). An unknown token drops that folder and keeps the rest.
  * - `showInTabBar` is `1` or `0`. Any other value drops that folder.
@@ -135,11 +135,17 @@ public object FlashChatFolderCodec {
             append(escape(id))
             first = false
         }
+        folder.icon?.let { append(FIELD_SEPARATOR).append("icon:").append(it.name) }
     }
 
     private fun decodeRecord(record: String): FlashChatFolder? {
         val fields = record.split(FIELD_SEPARATOR)
-        if (fields.size != 5) return null
+        if (fields.size !in 5..6) return null
+        val icon = fields.getOrNull(5)?.let { token ->
+            if (!token.startsWith("icon:")) return null
+            // A newer app may know another glyph. Keep membership on downgrade.
+            FlashFolderIcon.entries.firstOrNull { it.name == token.substringAfter(':') }
+        }
         val id = unescape(fields[0]) ?: return null
         val name = unescape(fields[1]) ?: return null
         val kind = kindFromToken(fields[2]) ?: return null
@@ -158,6 +164,7 @@ public object FlashChatFolderCodec {
             kind = kind,
             includeIds = includeIds,
             showInTabBar = showInTabBar,
+            icon = icon,
         )
     }
 
