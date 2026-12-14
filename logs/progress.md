@@ -1,5 +1,22 @@
 # Progress Log
 
+## 2026-12-14 — Fix desktop org chooser & list rendering behind main shell (`ERROR-1150`)
+
+### Worked on
+Fixed a live desktop UI z-order bug reported by the owner when launching `:desktop:run` with `-PflashMasterUrl` / `-PflashMasterListingSpki`: the initial "Do you belong to an organisation?" chooser painted behind the desktop sidebar and main panes.
+
+### Changed
+- `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt`: moved `DesktopOrgOnboardingHost` from before `if (useNavRail)` to right after the main desktop shell block (and before `DesktopPttOverlayHost` / `DesktopCallOverlayHost` / `SnackbarHost`), matching Android `MainActivity.kt` ("over the shell, under a call").
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/orgs/FlashOrgChooserScreen.kt` & `FlashOrgListScreen.kt`: added `.pointerInput(Unit) { detectTapGestures {} }` on the full-screen opaque backdrop so clicks on empty margins never pass through to controls behind the overlay.
+- `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopOrgJoinWiringTest.kt`: added regression test pinning `navRailIndex < onboardingIndex < callOverlayIndex < snackbarIndex`.
+- `logs/errors.md`: recorded `ERROR-1150` (`Status: OPEN` pending owner visual confirmation on desktop).
+
+### Verification
+- `:ui:chat:jvmTest --tests '*Org*'` and `:desktop:jvmTest --tests '*DesktopOrgJoinWiringTest*'` passed (`BUILD SUCCESSFUL` via `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process`).
+
+### Next AI
+Mark `ERROR-1150` `RESOLVED` once the owner visually confirms the desktop org chooser and list paint cleanly on top.
+
 ## 2026-12-13 — Five overflow menus and shared spring feedback (UI-079, UI-037, UI-041; `ERROR-1148`/`1149`)
 
 ### Scope and decisions

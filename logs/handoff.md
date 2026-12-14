@@ -1,6 +1,10 @@
 # Current Handoff
 
-> **2026-12-13 (latest) — UI-079 M2 (5 remaining overflow menus migrated to `FlashPopupMenu`) and shared spring feedback (`feature/overflow-menu-m2` `31a73dbc`, errors renumbered to `ERROR-1148`/`1149`) merged into `dev`, NOT pushed.**
+> **2026-12-14 (latest) — Fixed desktop org chooser/list rendering behind the desktop UI (`ERROR-1150`) on `dev` (local, NOT pushed).**
+> - Moved `DesktopOrgOnboardingHost` after the main shell layout (and under call/PTT overlays, matching `MainActivity.kt`) in `DesktopShell.kt`, blocked empty-margin click-through in `FlashOrgChooserScreen.kt` / `FlashOrgListScreen.kt`, and added z-order regression coverage in `DesktopOrgJoinWiringTest`.
+> - Verified `:ui:chat:jvmTest --tests '*Org*'` and `:desktop:jvmTest --tests '*DesktopOrgJoinWiringTest*'`; relaunched `:desktop:run` pointed at `myserver` for owner visual confirmation (`ERROR-1150` stays OPEN until confirmed).
+
+> **2026-12-13 — UI-079 M2 (5 remaining overflow menus migrated to `FlashPopupMenu`) and shared spring feedback (`feature/overflow-menu-m2` `31a73dbc`, errors renumbered to `ERROR-1148`/`1149`) merged into `dev`, NOT pushed.**
 > - The owner waived the M1 sign-off and Q4 row-capture prerequisites for implementation. The chat list top bar, selection bar, row context menu, member sheet and Nearby menu all use FlashPopupMenu. The original M2 hold below is historical. Physical and native desktop parity remain unproven.
 > - UI-037/041 shared controls and rail selections spring back, and popup items settle with a small rebound. Settings → Appearance → Animations → Reduced disables the added movement, including an active return. See ERROR-1148/1149 for the desktop sheet and scale cutoff fixes.
 > - All five requested host tasks passed sequentially. Theme JVM 119, chat JVM 1,157, chat Android host 1,071, desktop JVM 393 and app debug unit 243 passed. Zero failures, five desktop skips (two Windows-only, three optional renders). Full results in `logs/progress.md`.

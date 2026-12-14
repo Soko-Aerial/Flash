@@ -81,4 +81,24 @@ class DesktopOrgJoinWiringTest {
         assertTrue(settingsBlock.contains("onEditMasterOverride = null,"))
         assertFalse(shell.contains("FlashMasterOverrideDialog"))
     }
+
+    @Test
+    fun `desktop composes the onboarding layer after the main shell so chooser and list paint on top`() {
+        val shell = source("desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt")
+        val body = shell.substringBefore("private fun DesktopOrgOnboardingHost(")
+        val navRailIndex = body.indexOf("if (useNavRail)")
+        val callOverlayIndex = body.indexOf("DesktopCallOverlayHost(")
+        val onboardingIndex = body.indexOf("DesktopOrgOnboardingHost(")
+        val snackbarIndex = body.indexOf("SnackbarHost(")
+        assertTrue(navRailIndex > 0, "expected main desktop shell layout")
+        assertTrue(
+            onboardingIndex > navRailIndex,
+            "DesktopOrgOnboardingHost must be composed after the main desktop shell so FlashOrgChooserScreen/FlashOrgListScreen paint on top (ERROR-1150)",
+        )
+        assertTrue(
+            callOverlayIndex > onboardingIndex,
+            "DesktopCallOverlayHost should remain above the onboarding layer so incoming calls are never hidden",
+        )
+        assertTrue(snackbarIndex > onboardingIndex, "SnackbarHost should stay above the onboarding layer")
+    }
 }

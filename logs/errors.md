@@ -1,5 +1,37 @@
 # Error Log
 
+## ERROR-1150 — Desktop org chooser and org list rendered behind the main desktop shell (2026-12-14)
+
+### Date
+2026-12-14
+
+### Area
+Desktop UI / UI-080 Organisation Onboarding (`DesktopShell.kt`)
+
+### Symptoms
+Launching `:desktop:run` with `-PflashMasterUrl` and `-PflashMasterListingSpki` showed the initial organisation chooser behind the desktop sidebar and two-pane shell instead of covering it.
+
+### Root cause
+`DesktopOrgOnboardingHost` (which renders `FlashOrgChooserScreen` and `FlashOrgListScreen` inline inside the root `Box`, not in a separate Compose `Dialog`) was placed at line 1762 of `DesktopShell.kt`, before the main shell (`if (useNavRail) Row(...) else listPaneContent()` at line 1875). Compose paints later `Box` children on top, so the main shell painted directly over the onboarding screens.
+
+### Working fix
+1. Moved `DesktopOrgOnboardingHost` in `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt` to right after the main shell block and before `DesktopPttOverlayHost` / `DesktopCallOverlayHost` / `SnackbarHost` (matching Android `MainActivity.kt`: over the shell, under a call).
+2. Added `.pointerInput(Unit) { detectTapGestures {} }` to the full-screen opaque `Box` in `FlashOrgChooserScreen.kt` and `FlashOrgListScreen.kt` to block click-through on empty margins.
+3. Added a z-order regression test in `DesktopOrgJoinWiringTest.kt`.
+
+### Verification
+- `:ui:chat:jvmTest --tests '*Org*'` (7 suites, 20/20 passed) and `:desktop:jvmTest --tests '*DesktopOrgJoinWiringTest*'` (1 suite, 6/6 passed).
+- Pending owner visual confirmation on the relaunched desktop window.
+
+### Related files
+- `desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopShell.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/orgs/FlashOrgChooserScreen.kt`
+- `ui/chat/src/commonMain/kotlin/com/transfer/flash/ui/orgs/FlashOrgListScreen.kt`
+- `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopOrgJoinWiringTest.kt`
+
+### Status
+OPEN
+
 ## ERROR-1147 — JVM receive-only offers omitted requested media (2026-12-13)
 
 ### Symptoms

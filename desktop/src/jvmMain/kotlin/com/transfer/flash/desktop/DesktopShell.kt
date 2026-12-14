@@ -1758,21 +1758,6 @@ public fun DesktopShell(
                 },
             )
         }
-        // UI-080: the first-run organisation chooser, the list and the join sheet, under the invite dialog.
-        if (orgController != null) {
-            DesktopOrgOnboardingHost(
-                engine = engine,
-                controller = orgController,
-                currentOrg = enterpriseCredentials?.let { it.hubName.ifBlank { it.hubUrl } },
-                splashSettled = splashSettled,
-                onInvite = { link ->
-                    activeEnrollLink = link
-                    enrollDeviceError = null
-                    showDeepLinkEnrollDialog = true
-                },
-                onLeave = { nav.selectTab(FlashDestination.Settings) },
-            )
-        }
         if (showDeepLinkEnrollDialog) {
             com.transfer.flash.ui.settings.FlashEnrollDialog(
                 initialLink = activeEnrollLink,
@@ -1930,6 +1915,23 @@ public fun DesktopShell(
                         .padding(end = 16.dp, bottom = tabBottomInset + 12.dp),
                 )
             }
+        }
+
+        // UI-080: the first-run organisation chooser, the list and the join sheet, over the shell (under a call),
+        // matching MainActivity.kt (ERROR-1150). Dialog-based modals (FlashEnrollDialog) still layer above it.
+        if (orgController != null) {
+            DesktopOrgOnboardingHost(
+                engine = engine,
+                controller = orgController,
+                currentOrg = enterpriseCredentials?.let { it.hubName.ifBlank { it.hubUrl } },
+                splashSettled = splashSettled,
+                onInvite = { link ->
+                    activeEnrollLink = link
+                    enrollDeviceError = null
+                    showDeepLinkEnrollDialog = true
+                },
+                onLeave = { nav.selectTab(FlashDestination.Settings) },
+            )
         }
 
         DesktopPttOverlayHost(
