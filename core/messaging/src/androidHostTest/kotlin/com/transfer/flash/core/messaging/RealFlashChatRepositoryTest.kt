@@ -4634,4 +4634,102 @@ class RealFlashChatRepositoryTest {
         /** Mirrors `RealFlashChatRepository.OUTBOX_GIVE_UP_AFTER_MS` (private to the repository). */
         const val OUTBOX_GIVE_UP_BUDGET_MS = 30 * 60 * 1000L
     }
+
+    @Test
+    fun lookRequiresTrustedDirectSessionAndDurableOutbox() = runBlocking<Unit> {
+        val threads = FakeConversationDao()
+        threads.upsert(ConversationEntity("peer", "Peer", false))
+        val outbox = FakeOutboxDao()
+        val accepted = mutableListOf<String>()
+        val sent = CompletableDeferred<MessageWireFrame.Look>()
+        var trusted = false
+        val features = MutableStateFlow(emptySet<String>())
+        val repo = RealFlashChatRepository(
+            localDeviceId = "me", localDisplayName = "Me", messageDao = FakeMessageDao(),
+            conversationDao = threads, outboxDao = outbox, receiptDao = FakeReceiptDao(),
+            draftDao = FakeDraftDao(), recentSearchDao = FakeRecentSearchDao(), reactionDao = FakeReactionDao(),
+            ioDispatcher = testDispatcher, isTrustedPeer = { trusted }, peerFeatures = { features.value },
+            receiveLook = { peer, offer -> accepted += peer + offer.preset },
+            transportSink = MessageTransportSink { _, msg ->
+                if (msg is MessageWireFrame.Look) sent.complete(msg)
+                true
+            },
+        )
+        try {
+            val frame = MessageWireFrame.Look("lk1-" + "1".repeat(48), "aurora", null, null)
+            trusted = true
+            assertFalse(repo.canSuggestLook("peer"))
+            repo.onInboundWireFrame(frame, "peer")
+            features.value = setOf("lk1")
+            trusted = false
+            assertFalse(repo.canSuggestLook("peer"))
+            repo.onInboundWireFrame(frame, "peer")
+            trusted = true
+            repo.onInboundWireFrame(frame, null)
+            repo.onInboundWireFrame(frame, "deleted")
+            threads.upsert(ConversationEntity("group", "Group", true))
+            repo.onInboundWireFrame(frame, "group")
+            assertTrue(accepted.isEmpty())
+            repo.onInboundWireFrame(frame, "peer")
+            assertEquals(listOf("peeraurora"), accepted)
+            assertTrue(repo.canSuggestLook("peer"))
+            repo.suggestLook("peer", "aurora", null, null)
+            val wire = withTimeout(5000) { sent.await() }
+            assertEquals("aurora", wire.preset)
+            assertTrue(outbox.queue.containsKey(wire.id))
+            repo.onInboundWireFrame(MessageWireFrame.DeliveryReceipt(wire.id, "me", "peer", 1L), "peer")
+            assertFalse(outbox.queue.containsKey(wire.id))
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun offlineLookRechecksNegotiationRevocationAndDeletionAtDrain() = runBlocking<Unit> {
+        for (outcome in listOf("deliver", "revoked", "deleted")) {
+            val threads = FakeConversationDao()
+            threads.upsert(ConversationEntity("peer", "Peer", false))
+            val outbox = FakeOutboxDao()
+            val trusted = MutableStateFlow(true)
+            val features = MutableStateFlow(setOf("lk1"))
+            val negotiated = CompletableDeferred<Unit>()
+            val delivered = CompletableDeferred<Unit>()
+            val repo = RealFlashChatRepository(
+                localDeviceId = "me", localDisplayName = "Me", messageDao = FakeMessageDao(),
+                conversationDao = threads, outboxDao = outbox, receiptDao = FakeReceiptDao(),
+                draftDao = FakeDraftDao(), recentSearchDao = FakeRecentSearchDao(), reactionDao = FakeReactionDao(),
+                ioDispatcher = testDispatcher, isTrustedPeer = { trusted.value },
+                peerFeatures = { features.value.also { negotiated.complete(Unit) } },
+                transportSink = MessageTransportSink { _, msg ->
+                    if (msg is MessageWireFrame.Look) delivered.complete(Unit)
+                    true
+                },
+            )
+            try {
+                repo.notifyPeerSessionUp("peer")
+                withTimeout(5000) { negotiated.await() }
+                repo.notifyPeerSessionDown("peer")
+                features.value = emptySet()
+                withTimeout(5000) { while (!repo.canSuggestLook("peer")) delay(10) }
+                repo.suggestLook("peer", "signal", null, null)
+                withTimeout(5000) { while (outbox.queue.values.none { it.attempts > 0 }) delay(10) }
+                assertFalse(delivered.isCompleted)
+                features.value = setOf("gs1")
+                repo.notifyPeerSessionUp("peer")
+                withTimeout(5000) { while (repo.canSuggestLook("peer")) delay(10) }
+                assertFalse(delivered.isCompleted)
+                if (outcome == "revoked") trusted.value = false
+                if (outcome == "deleted") threads.conversations.clear()
+                features.value = setOf("lk1")
+                repo.notifyPeerSessionUp("peer")
+                withTimeout(5000) {
+                    if (outcome == "deliver") delivered.await()
+                    else while (outbox.queue.isNotEmpty()) delay(10)
+                }
+                assertEquals(outcome == "deliver", delivered.isCompleted)
+            } finally {
+                repo.close()
+            }
+        }
+    }
 }

@@ -7,6 +7,8 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Suggest a chat look to a trusted direct peer and choose whether to apply it.
+
 - Choose folder icons on both hosts and a desktop side rail.
 
 - Use a private photo as the wallpaper for one chat or all chats.

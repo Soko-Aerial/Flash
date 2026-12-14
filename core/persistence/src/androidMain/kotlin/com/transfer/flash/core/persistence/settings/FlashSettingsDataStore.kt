@@ -109,6 +109,8 @@ public class FlashSettingsDataStore(
          * agree on the vocabulary.
          */
         public val chatAccents: Preferences.Key<String> = stringPreferencesKey("chat_accents")
+        /** Local look_inbox preference. */
+        public val lookInbox: Preferences.Key<String> = stringPreferencesKey("look_inbox")
         /** Local chat_list_density preference. */
         public val chatListDensity: Preferences.Key<String> = stringPreferencesKey("chat_list_density")
         /** Local chat_wallpapers preference. */
@@ -553,5 +555,29 @@ public class FlashSettingsDataStore(
     /** Persist the shared chat_list_density token. */
     public suspend fun setChatListDensity(value: String) {
         dataStore.edit { it[Keys.chatListDensity] = value }
+    }
+
+    /** Stored look_inbox token, validated by the shared UI. */
+    public val lookInbox: Flow<String> = preferences.map { it.asMap()[Keys.lookInbox] as? String ?: "" }
+
+    /** Persist the shared look_inbox token. */
+    public suspend fun setLookInbox(value: String) {
+        dataStore.edit { it[Keys.lookInbox] = value }
+    }
+
+    /** One DataStore edit for the local answer, per-chat wallpaper and per-chat accent. */
+    public suspend fun answerLook(
+        transform: (String, String, String) -> Triple<String, String, String>,
+    ) {
+        dataStore.edit { prefs ->
+            val (inbox, walls, accents) = transform(
+                prefs.asMap()[Keys.lookInbox] as? String ?: "",
+                prefs.asMap()[Keys.chatWallpapers] as? String ?: "",
+                prefs.asMap()[Keys.chatAccents] as? String ?: "",
+            )
+            prefs[Keys.lookInbox] = inbox
+            prefs[Keys.chatWallpapers] = walls
+            prefs[Keys.chatAccents] = accents
+        }
     }
 }

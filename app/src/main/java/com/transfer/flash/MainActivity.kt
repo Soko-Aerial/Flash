@@ -154,6 +154,8 @@ import com.transfer.flash.ui.chat.FlashChatListScreen
 import com.transfer.flash.ui.chat.FlashChatDensity
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
+import com.transfer.flash.ui.chat.FlashLookInbox
+import com.transfer.flash.ui.chat.FlashLookControls
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.navigation.FlashAnimatedScreen
@@ -2331,6 +2333,7 @@ private fun FlashShell(
 
         // One coherent snapshot. Never open Undo on a transient empty map.
         val photoTier by engine.performanceMode.collectAsStateWithLifecycle()
+        val lookInbox by store.lookInbox.collectAsStateWithLifecycle(initialValue = "")
         val appearance by store.wallpaperSettings.collectAsStateWithLifecycle(initialValue = null)
         val (chatWallpaper, chatWallpaperCustom, chatWallpapers) = appearance ?: return@pane
         // Task 7b: the stored per-conversation accents ("id=#RRGGBB;..."). Read here, in the
@@ -2421,6 +2424,19 @@ private fun FlashShell(
                 File(toastContext.filesDir, "wallpapers").path,
                 photoTier == FlashPerformanceMode.LOW || photoTier == FlashPerformanceMode.ULTRA_LOW,
             ),
+            lookControls = remember(conversationId, chatRepository, lookInbox, store) {
+                conversationId?.let { peer ->
+                    FlashLookControls(peer, chatRepository, lookInbox) { id, apply ->
+                        persistScope.launch {
+                            store.answerLook { raw, walls, accents ->
+                                if (chatRepository.mayAcceptLook(peer)) {
+                                    FlashLookInbox.answer(raw, walls, accents, peer, id, apply)
+                                } else Triple(raw, walls, accents)
+                            }
+                        }
+                    }
+                }
+            },
             localWallpaper = remember(chatWallpapers, conversationId) {
                 conversationId?.let { FlashChatWallpaperCodec.decode(chatWallpapers)[it] }
             },

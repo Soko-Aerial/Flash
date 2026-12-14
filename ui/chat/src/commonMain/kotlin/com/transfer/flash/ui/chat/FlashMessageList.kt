@@ -127,6 +127,7 @@ fun FlashMessageList(
     onCancelTransfer: (message: FlashMessageUi, file: com.transfer.flash.core.messaging.model.FlashFileAttachmentUi) -> Unit = { _, _ -> },
     highlightedMessageId: String? = null,
     peerTypingName: String? = null,
+    incomingLook: FlashLookControls? = null,
     listState: LazyListState = rememberLazyListState(),
     contentPadding: PaddingValues = PaddingValues(
         top = FlashSpacing.space12,
@@ -223,7 +224,8 @@ fun FlashMessageList(
         }
     }
     val useReverseLayout = FlashChatScrollMath.shouldUseReverseLayout(orderedRows.size)
-    val hasTypingBubble = FlashChatScrollMath.hasTypingBubble(peerTypingName)
+    // The service row and typing indicator share a single leading slot, including scroll math.
+    val hasTypingBubble = FlashChatScrollMath.hasTypingBubble(peerTypingName) || incomingLook != null
     // Task 7d: the outgoing-bubble gradient asks the list where a row sits in the viewport. One
     // anchor per list, shared by every row: it is a read-only view over `listState.layoutInfo`.
     val viewportAnchor = remember(listState) { FlashViewportAnchor() }
@@ -448,7 +450,7 @@ fun FlashMessageList(
         }
 
         val typingName = peerTypingName
-        if (FlashChatScrollMath.hasTypingBubble(typingName) && typingName != null) {
+        if (hasTypingBubble) {
             item(key = FLASH_TYPING_BUBBLE_KEY, contentType = "typingBubble") {
                 Box(
                     modifier = Modifier
@@ -456,7 +458,10 @@ fun FlashMessageList(
                         .padding(bottom = FlashSpacing.space8),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    FlashTypingBubble(peerName = typingName)
+                    androidx.compose.foundation.layout.Column {
+                        incomingLook?.let { FlashLookServiceRow(it) }
+                        if (typingName != null && typingName.isNotBlank()) FlashTypingBubble(peerName = typingName)
+                    }
                 }
             }
         }

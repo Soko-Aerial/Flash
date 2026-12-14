@@ -165,3 +165,15 @@ Keep five-field folders readable. Append one optional allow-listed icon to custo
 Verify with CUST-10 and FlashChatFolderCodecTest. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
 
 D10 palette — Chat, Group, Pin, Archive, Gallery, Camera, Microphone, Video, Call, Device, Clock, Verified, Encryption, Download, Wifi and Headphones. No icon is the default. The desktop rail uses the navigation rail width and the 840 dp expanded breakpoint. Place counts below ellipsised labels. Arrow keys move focus and Enter selects. The same Edit action and selection survive shrinking back to tabs.
+
+## C11 — Suggest this look
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T3 and T5 verified, “Service message offers it”.
+
+Advertise lk1 on both hosts. Require the capability and mayChat before offering or sending a suggestion. Use a bounded versioned payload in the existing outbox with only a suggestion ID, preset and optional RGB values. Reject malformed data. Never send a photo, path or device detail. Retain the newest offer per chat. Apply writes local overrides once and Keep mine dismisses without changing settings.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Q5 requires direct chat trust and explicit acceptance | Flash identity and local control | Owner, 2026-12-01 | CUST-11 |
+
+Verify with CUST-11 and codec fuzz tests. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.

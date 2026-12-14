@@ -583,3 +583,11 @@ Keep five-field folders readable. Append one optional allow-listed icon to custo
 See [design](../ui/chat-customization-pack.md) and CUST-10 and FlashChatFolderCodecTest. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
 
 C10 host evidence and review are in logs/progress.md. CUST-10 remains open.
+
+### 2026-12-14 — C11 explain-back · Suggest this look
+
+Advertise lk1 on both hosts. Require the capability and mayChat before offering or sending a suggestion. Use a bounded versioned payload in the existing outbox with only a suggestion ID, preset and optional RGB values. Reject malformed data. Never send a photo, path or device detail. Retain the newest offer per chat. Apply writes local overrides once and Keep mine dismisses without changing settings.
+
+See [design](../ui/chat-customization-pack.md) and CUST-11 and codec fuzz tests. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C11 host evidence and review are in logs/progress.md. CUST-11 remains open.

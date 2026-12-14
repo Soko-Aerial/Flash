@@ -313,6 +313,7 @@ public class DesktopEngine(
         discovery.setScreenActive(screenActive)
     }
 
+    @Synchronized
     public fun updateSettings(transform: (DesktopSettings) -> DesktopSettings) {
         val updated = transform(_settings.value)
         _settings.value = updated
@@ -1504,7 +1505,7 @@ public class DesktopEngine(
             transportProfile = { connectionPolicy().transport },
             localFeatures = {
                 buildSet {
-                    addAll(setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, "pr1"))
+                    addAll(setOf("gs1", "hrs1", "lk1", FEATURE_VIDEO_UPGRADE, "pr1"))
                     if (hardwareVideo) add(FEATURE_HW_VIDEO)
                     if (swarmBinding != null) add("sw1")
                     if (bindRevocationSession != null) add(HubRevocationGossip.FEATURE)
@@ -1935,6 +1936,16 @@ public class DesktopEngine(
             }
 
             chatImpl = RealFlashChatRepository(
+                forgetLooks = { ids ->
+                    updateSettings { current ->
+                        current.copy(lookInbox = com.transfer.flash.ui.chat.FlashLookInbox.without(current.lookInbox, ids))
+                    }
+                },
+                receiveLook = { peer, frame ->
+                    updateSettings { current ->
+                        current.copy(lookInbox = com.transfer.flash.ui.chat.FlashLookInbox.receive(current.lookInbox, peer, frame))
+                    }
+                },
                 localDeviceId = localId,
                 localDisplayName = effectiveFriendlyName(),
                 isOrgPeer = { peerId -> if (enterpriseTrustStore.isEnrolled) orgPeerResolver.isOrgPeer(peerId) else false },
@@ -3187,8 +3198,10 @@ public class DesktopEngine(
     ): Boolean {
         val session = network.activeSessions.value[FlashDeviceId(targetDeviceId)] as? WsSession
             ?: return false
+        if (wireFrame is MessageWireFrame.Look && "lk1" !in session.peer.features) return false
         val frameText = when (wireFrame) {
             is MessageWireFrame.DeleteForEveryone -> DirectMessageActionCodec.encode(wireFrame)
+            is MessageWireFrame.Look,
             is MessageWireFrame.TextMessage,
             is MessageWireFrame.DeliveryReceipt,
             is MessageWireFrame.ReadReceipt,

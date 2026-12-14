@@ -462,4 +462,21 @@ class FlashSettingsDataStoreTest {
         settings.setChatFolders(record)
         assertEquals(record, settings.chatFolders.first())
     }
+
+    @Test
+    fun lookInboxPersists() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.lookInbox.first())
+        settings.setLookInbox("peer=P:FLASH_LOOK 1|lk1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aurora|-|-")
+        assertEquals("peer=P:FLASH_LOOK 1|lk1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aurora|-|-", settings.lookInbox.first())
+    }
+
+    @Test
+    fun answerCommitsTheThreeLocalDocumentsTogether() = runTest {
+        val settings = newSettings()
+        settings.answerLook { _, _, _ -> Triple("answered", "p=aurora", "p=#123456") }
+        assertEquals("answered", settings.lookInbox.first())
+        assertEquals("p=aurora", settings.chatWallpapers.first())
+        assertEquals("p=#123456", settings.chatAccents.first())
+    }
 }

@@ -103,6 +103,8 @@ import com.transfer.flash.ui.chat.FlashChatDensity
 import com.transfer.flash.ui.chat.FlashFolderLayout
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
+import com.transfer.flash.ui.chat.FlashLookInbox
+import com.transfer.flash.ui.chat.FlashLookControls
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.chat.FlashSearchScope
@@ -3114,6 +3116,9 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     val photoTier by remember(engine) {
         engine.settings.map { it.performanceMode ?: FlashPerformanceMode.HIGH }.distinctUntilChanged()
     }.collectAsState(initial = engine.settings.value.performanceMode ?: FlashPerformanceMode.HIGH)
+    val lookInbox by remember(engine) {
+        engine.settings.map { it.lookInbox }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.lookInbox)
     val chatWallpapers by remember(engine) {
         engine.settings.map { it.chatWallpapers }.distinctUntilChanged()
     }.collectAsState(initial = engine.settings.value.chatWallpapers)
@@ -3298,6 +3303,19 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
             engine.wallpaperDirectory.path,
             photoTier == FlashPerformanceMode.LOW || photoTier == FlashPerformanceMode.ULTRA_LOW,
         ),
+        lookControls = remember(convId, chatRepository, lookInbox, engine) {
+            convId?.let { peer ->
+                FlashLookControls(peer, chatRepository, lookInbox) { id, apply ->
+                    engine.updateSettings { settings ->
+                        if (!chatRepository.mayAcceptLook(peer)) return@updateSettings settings
+                        val (answers, walls, accents) = FlashLookInbox.answer(
+                            settings.lookInbox, settings.chatWallpapers, settings.chatAccents, peer, id, apply,
+                        )
+                        settings.copy(lookInbox = answers, chatWallpapers = walls, chatAccents = accents)
+                    }
+                }
+            }
+        },
         localWallpaper = remember(chatWallpapers, convId) {
             convId?.let { FlashChatWallpaperCodec.decode(chatWallpapers)[it] }
         },

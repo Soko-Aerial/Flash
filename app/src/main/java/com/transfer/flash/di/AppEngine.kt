@@ -254,6 +254,7 @@ class AppEngine @Inject constructor(
                 // This is also what pays for the codec-list walk on a background thread rather
                 // than on the first composition.
                 DiscoveryEngineHolder.performanceMode = performanceMode.value
+                DiscoveryEngineHolder.lookStore = settingsStore
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching {
                         val (global, custom, overrides) = settingsStore.wallpaperSettings.first()

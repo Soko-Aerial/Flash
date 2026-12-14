@@ -80,4 +80,12 @@ public sealed interface MessageWireFrame : ChatWireFrame {
         val emoji: String,
         val isAdded: Boolean,
     ) : MessageWireFrame
+
+    /** ADR-405. Sender and recipient are determined solely by the negotiated direct session. */
+    public data class Look(
+        val id: String,
+        val preset: String,
+        val custom: String?,
+        val accent: String?,
+    ) : MessageWireFrame
 }

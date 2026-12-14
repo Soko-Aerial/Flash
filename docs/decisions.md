@@ -9787,3 +9787,9 @@ Choose a photo in either scope. Sample at import, honour orientation, store boun
 ### ADR-376 amendment · Folder icons and desktop side rail (2026-12-14)
 
 Keep five-field folders readable. Append one optional allow-listed icon to custom folders and show it beside the label on both hosts. Settings → Chats → Folders selects the top bar or side rail on desktop. Use the scrollable rail only at expanded width, outside search and archive. Reuse counts, editing, focus and selection across resize.
+
+## ADR-405 · Suggest this look (2026-12-14)
+
+Advertise lk1 on both hosts. Require the capability and mayChat before offering or sending a suggestion. Use a bounded versioned payload in the existing outbox with only a suggestion ID, preset and optional RGB values. Reject malformed data. Never send a photo, path or device detail. Retain the newest offer per chat. Apply writes local overrides once and Keep mine dismisses without changing settings.
+
+Use the authenticated direct family and its delivery receipt. A dedicated frame avoids interpreting user text as control input. The latest advertised capability permits offline queueing in this process. Only a live lk1 session permits sending. Retain one local answer per chat in preferences with the per-chat choices, capped at 200 chats. Revisit when a relay can prove recipient capabilities. See docs/protocol.md for the byte grammar.

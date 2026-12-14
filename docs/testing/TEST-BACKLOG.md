@@ -10792,6 +10792,12 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Compare light and dark captures from CUST-10 against the reference. Pass only with the owner's explicit visual acceptance.
 - Status: TODO
 
+### CUST-11 — Suggest a chat look to a trusted direct peer and choose whether to apply it (CHAT-CUSTOMIZATION-PORT §4 C11)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Pair Android and desktop, also test permitted ORG colleagues and strangers. Verify the button is absent for groups, no lk1, revoked trust and photos. Inspect the direct envelope. Queue offline after HELLO, restart, reconnect with and without lk1, delete before delivery, revoke before send and before Apply. Flood offers, tap stale actions, send unknown keys and extreme custom colours. Check Keep mine, one-shot Apply, no changes to another chat or global settings even at capacity, typing and scroll anchoring. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
 ### CUST-05 — Message text size (CHAT-CUSTOMIZATION-PORT §4 C5, Q3)
 
 - Setup: Android and desktop. Use 320 dp, both directions, light/dark, LOW/ULTRA_LOW, keyboard and TalkBack. Prepare mixed Arabic and English text with punctuation, a long highlighted link, reply, captioned album, emoji-only message and a grouped outgoing sequence with wash.

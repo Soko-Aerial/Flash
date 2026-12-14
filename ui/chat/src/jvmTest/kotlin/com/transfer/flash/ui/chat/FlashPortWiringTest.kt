@@ -87,4 +87,22 @@ class FlashPortWiringTest {
         assertTrue("FlashChatFolderMath.unreadCount(items, folder)" in bar.substringAfter("fun FlashFolderRail("))
         assertTrue("it.copy(icon = icon)" in ui("chat/FlashChatFoldersSheet"))
     }
+
+    @Test
+    fun negotiatedLooksStayLocalUntilTheRecipientAnswers() {
+        val holder = root.resolve("app/src/main/java/com/transfer/flash/debug/DiscoveryEngineHolder.kt").readText()
+        val engine = root.resolve("desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/DesktopEngine.kt").readText()
+        for (src in listOf(holder, engine)) {
+            assertTrue("\"hrs1\", \"lk1\"" in src)
+            assertTrue("\"lk1\" !in session.peer.features" in src)
+            assertTrue("FlashLookInbox.receive(" in src)
+            assertTrue("FlashLookInbox.without(" in src)
+        }
+        for (src in hosts()) {
+            assertTrue("FlashLookInbox.answer(" in src && "mayAcceptLook(peer)" in src)
+        }
+        assertTrue("look.repository.canSuggestLook(look.peer)" in ui("chat/FlashChatAppearanceSheet"))
+        assertTrue("incomingLook?.let { FlashLookServiceRow(it) }" in ui("chat/FlashMessageList"))
+        assertTrue("FlashConversationAccentMath.tokens(conversationAccent" in ui("chat/FlashConversationScreen"))
+    }
 }

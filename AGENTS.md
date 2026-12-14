@@ -927,6 +927,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-14 — C11 — Suggest a chat look to a trusted direct peer and choose whether to apply it** Local host results in logs/handoff.md. CUST-11 and parity remain open.
+
 **2026-12-14 — C10 — Choose folder icons on both hosts and a desktop side rail** Local host results in logs/handoff.md. CUST-10 and parity remain open.
 
 **2026-12-14 — C9 — Use a private photo as the wallpaper for one chat or all chats** Local host results in logs/handoff.md. CUST-09 and parity remain open.

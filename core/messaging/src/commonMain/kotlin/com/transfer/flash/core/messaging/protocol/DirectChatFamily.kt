@@ -21,6 +21,7 @@ public object DirectChatFamily {
         ChatTextFrameCodec.REACT_PREFIX,
         ChatTextFrameCodec.TYPING_PREFIX,
         DirectMessageActionCodec.PREFIX,
+        FlashLookCodec.PREFIX,
     )
 
     /**

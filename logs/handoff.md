@@ -1,5 +1,30 @@
 # Current Handoff
 
+## 2026-12-14 · Customization C11 — Suggest a chat look to a trusted direct peer and choose whether to apply it
+
+Local `feature/chat-customization-c6-c12`, parent `b8786824`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.
+
+- `:core:messaging:jvmTest` 51/478/0/0/0
+- `:core:messaging:testAndroidHostTest` 59/757/0/0/0
+- `:core:engine:jvmTest` 23/197/0/0/1
+- `:core:engine:testAndroidHostTest` 14/137/0/0/0
+- `:core:persistence:jvmTest` 14/95/0/0/0
+- `:core:persistence:testAndroidHostTest` 7/78/0/0/0
+- `:ui:chat:jvmTest` 148/1209/0/0/0
+- `:ui:chat:testAndroidHostTest` 118/1106/0/0/0
+- `:desktop:jvmTest` 67/419/0/0/5
+- `:desktop:compileKotlinJvm` BUILD SUCCESSFUL
+- `:app:testDebugUnitTest` 36/248/0/0/0
+- `:app:assembleDebug` BUILD SUCCESSFUL
+- Total 537/4724/0/0/6, 4718 passed.
+
+1. AX.1 and AX.5 — design and decision in [plan §13](../docs/plans/CHAT-CUSTOMIZATION-PORT.md) and linked component before code. AX.2–4 and C11.1 — ADR-405 and docs/protocol.md define FLASH_LOOK. FlashLookCodecTest checks grammar, size, local data exclusion, ordering and 12,000 malformed or mutated frames. PeerTrustPolicyTest covers Q5. RealFlashChatRepositoryTest.lookRequiresTrustedDirectSessionAndDurableOutbox and offlineLookRechecksNegotiationRevocationAndDeletionAtDrain exercise negotiation, persistence, receipts and failure paths. FlashLookInboxTest checks latest only, unknown versions of presets, per-chat isolation, limits, stale taps and replay. FlashConversationAccentMathTest.suggestedBlackAndWhiteAccentsMeetContrastOnBothThemes checks AA. Both stores have lookInboxPersists. FlashPortWiringTest.negotiatedLooksStayLocalUntilTheRecipientAnswers checks both hosts.
+2. Adversarial checks — Pair Android and desktop, also test permitted ORG colleagues and strangers. Verify the button is absent for groups, no lk1, revoked trust and photos. Inspect the direct envelope. Queue offline after HELLO, restart, reconnect with and without lk1, delete before delivery, revoke before send and before Apply. Flood offers, tap stale actions, send unknown keys and extreme custom colours. Check Keep mine, one-shot Apply, no changes to another chat or global settings even at capacity, typing and scroll anchoring. Additional checks for cold restart, RTL, 320 dp, 200% font and keyboard-only operation remain in CUST-11.
+3. Independent diff review — Review found same-millisecond ordering, concurrent deletion and cap eviction risks. Reserve monotonic order at tap time, serialize receipt with post-delete cleanup and refuse any Apply that could evict another chat. Added offline drain and extreme accent tests. The first engine JVM run timed out after 45 seconds in SwarmInteropTest.testSwarmInteropThreeEndpointsOriginDropAndRejoin, previously recorded as intermittent in ERROR-125. Repeated the full suite unchanged. No test weakened. AX.6 host evidence above. Offline eligibility is remembered for the process lifetime. Queued offers survive restart. A live negotiated direct session is required for delivery. Lint next at C12.
+
+Physical checks and visual parity unverified. Next — C12. No push or deployment.
+
+
 ## 2026-12-14 · Customization C10 — Choose folder icons on both hosts and a desktop side rail
 
 Local `feature/chat-customization-c6-c12`, parent `a642dabe`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.

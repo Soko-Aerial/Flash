@@ -86,6 +86,7 @@ class PeerTrustPolicyTest {
             val description = "Scenario(paired=${s.isPaired}, org=${s.isOrg})"
 
             assertEquals(s.expectedMayChat, PeerTrustPolicy.mayChat(s.isPaired, s.isOrg), "$description: mayChat")
+            assertEquals(s.expectedMayChat, PeerTrustPolicy.maySuggestLook(s.isPaired, s.isOrg), "$description: maySuggestLook")
             assertEquals(s.expectedMayReact, PeerTrustPolicy.mayReact(s.isPaired, s.isOrg), "$description: mayReact")
             assertEquals(s.expectedMayRing, PeerTrustPolicy.mayRing(s.isPaired, s.isOrg), "$description: mayRing")
             assertEquals(s.expectedMayPushToTalk, PeerTrustPolicy.mayPushToTalk(s.isPaired, s.isOrg), "$description: mayPushToTalk")

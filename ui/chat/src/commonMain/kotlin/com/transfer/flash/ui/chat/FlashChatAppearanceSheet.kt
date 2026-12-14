@@ -76,6 +76,8 @@ public fun FlashChatAppearanceSheet(
      */
     onAccent: ((Color?) -> Unit)? = null,
     localWallpaper: FlashWallpaperChoice? = null,
+    look: FlashLookControls? = null,
+    peerName: String = "",
     photoHost: FlashPhotoHost? = null,
     onLocalWallpaper: ((FlashWallpaperChoice?) -> Unit)? = null,
     onGlobalWallpaper: ((FlashWallpaperChoice) -> Unit)? = null,
@@ -365,6 +367,17 @@ public fun FlashChatAppearanceSheet(
                     style = typography.metadataDefault,
                     color = colors.textTertiary,
                     modifier = Modifier.padding(top = FlashSpacing.space8),
+                )
+            }
+
+            // Suggest the effective conversation, even if the user is editing the global scope.
+            val effective = FlashChatWallpaperCodec.resolve(localWallpaper, global)
+            if (look != null && look.repository.canSuggestLook(look.peer) && FlashLookInbox.shareable(effective)) {
+                com.transfer.flash.ui.settings.FlashSettingsTextButton(
+                    "Suggest to $peerName", colors.textLink, {
+                        FlashLookInbox.send(look, effective, accent)
+                        onDismiss()
+                    },
                 )
             }
 
