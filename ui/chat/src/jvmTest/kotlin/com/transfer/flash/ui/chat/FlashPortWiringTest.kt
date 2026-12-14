@@ -44,4 +44,17 @@ class FlashPortWiringTest {
         assertTrue("TextOverflow.Ellipsis" in row.substringAfter("maxLines = density.lines,").take(100))
         assertTrue("FlashPopupMenu(" in row && "rememberFlashPressScale(pressed)" in row)
     }
+
+    @Test
+    fun themeCreatorSavesBothHosts() {
+        hosts().forEach {
+            assertTrue("FlashThemeLibrary.import(text," in it)
+            assertTrue("FlashColourTheme.insert(text," in it && "onCreateThemePreset =" in it)
+            assertTrue("FlashThemeLibrary.encodeImported(result.imported)" in it)
+            assertTrue("onDeleteThemePreset =" in it)
+        }
+        val editor = ui("settings/FlashColourEditor")
+        assertTrue("ThemePresetMiniChat(palette)" in editor && "FlashThemePresetMath.clampReport" in editor)
+        assertTrue("onSave(FlashThemePresetCodec.encode(preset))" in editor)
+    }
 }

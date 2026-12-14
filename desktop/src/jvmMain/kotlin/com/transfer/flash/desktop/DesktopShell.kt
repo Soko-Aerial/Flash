@@ -156,6 +156,7 @@ import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.FlashThemeLibrary
+import com.transfer.flash.ui.theme.FlashColourTheme
 import com.transfer.flash.ui.theme.FlashThemePresetCodec
 import com.transfer.flash.ui.transfers.FlashTransferDirection
 import com.transfer.flash.ui.transfers.FlashTransferItemUi
@@ -5038,26 +5039,26 @@ private fun DesktopSettingsDestination(
 
     // F6: one import path for the paste dialog and the file picker, so both validate identically.
     // 2026-12-01: FlashThemeLibrary decides (BOM, built-in re-import, cap, same-name replace).
-    val importThemePresetText: (String) -> Unit = { text ->
-        val result = FlashThemeLibrary.import(text, importedThemePresets)
-        scope.launch {
+    fun saveThemeDocument(text: String, create: Boolean) {
+        var feedback: String? = null
+        engine.updateSettings {
+            val importedThemePresets = FlashThemeLibrary.decodeImported(it.themePresetImported)
+            val result = if (create) FlashColourTheme.insert(text, importedThemePresets)
+                else FlashThemeLibrary.import(text, importedThemePresets)
+            feedback = FlashThemeLibrary.importMessage(result)
             when (result) {
-                is FlashThemeLibrary.ImportResult.Saved -> engine.updateSettings {
-                    it.copy(
-                        themePreset = FlashThemePresetCodec.encodeSelection(result.preset),
-                        themePresetImported = FlashThemeLibrary.encodeImported(result.imported),
-                    )
-                }
-                is FlashThemeLibrary.ImportResult.SelectBuiltIn -> engine.updateSettings {
+                is FlashThemeLibrary.ImportResult.Saved -> it.copy(
+                    themePreset = FlashThemePresetCodec.encodeSelection(result.preset),
+                    themePresetImported = FlashThemeLibrary.encodeImported(result.imported),
+                )
+                is FlashThemeLibrary.ImportResult.SelectBuiltIn ->
                     it.copy(themePreset = FlashThemePresetCodec.encodeSelection(result.preset))
-                }
-                else -> Unit
-            }
-            FlashThemeLibrary.importMessage(result)?.let { message ->
-                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+                else -> it
             }
         }
+        feedback?.let { message -> scope.launch { snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short) } }
     }
+    val importThemePresetText: (String) -> Unit = { saveThemeDocument(it, false) }
 
     FlashSettingsScreen(
         model = settings,
@@ -5087,6 +5088,7 @@ private fun DesktopSettingsDestination(
             }
         },
         onImportThemePreset = importThemePresetText,
+        onCreateThemePreset = { saveThemeDocument(it, true) },
         onDeleteThemePreset = { name ->
             scope.launch {
                 engine.updateSettings {

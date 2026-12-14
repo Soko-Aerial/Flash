@@ -126,7 +126,7 @@ public class FlashSettingsDataStore(
         public val themePreset: Preferences.Key<String> = stringPreferencesKey("theme_preset")
 
         /**
-         * Task 7a (F6): the last imported `.flashtheme` document, kept separately from
+         * Task 7a (F6): the imported library or a legacy single `.flashtheme` document, kept separately from
          * [themePreset] so choosing a built-in preset does not erase the user's own theme.
          */
         public val themePresetImported: Preferences.Key<String> = stringPreferencesKey("theme_preset_imported")
@@ -360,10 +360,23 @@ public class FlashSettingsDataStore(
 
     /** Task 7a (F6): the last imported `.flashtheme` document, or "" when nothing was imported. */
     public val themePresetImported: Flow<String> =
-        preferences.map { it[Keys.themePresetImported].orEmpty() }
+        preferences.map { it.asMap()[Keys.themePresetImported] as? String ?: "" }
 
     public suspend fun setThemePresetImported(value: String) {
         dataStore.edit { it[Keys.themePresetImported] = value }
+    }
+
+    /** Apply a library operation and its selection in one serialized read-modify-write. */
+    public suspend fun setThemePresetImported(transform: (library: String, selection: String) -> Pair<String, String>) {
+        dataStore.edit {
+            val values = it.asMap()
+            val (library, selection) = transform(
+                values[Keys.themePresetImported] as? String ?: "",
+                values[Keys.themePreset] as? String ?: "",
+            )
+            it[Keys.themePresetImported] = library
+            it[Keys.themePreset] = selection
+        }
     }
 
     public suspend fun setThemeMode(value: String) {

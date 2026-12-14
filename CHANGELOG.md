@@ -7,6 +7,8 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Create a theme from a colour and preview light and dark modes.
+
 - Choose Compact or Comfortable previews in Settings → Chats.
 
 - Choose a wallpaper for one chat or all chats.

@@ -559,3 +559,11 @@ Settings → Chats → Chat list chooses Compact or Comfortable. Only an absent 
 See [design](../ui/chat-list.md) and FlashChatDensityTest, CUST-07 and CUST-PERF-01. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
 
 C7 host evidence and review are in logs/progress.md. CUST-07 remains open.
+
+### 2026-12-14 — C8 explain-back · New theme from a colour
+
+Edit the name and seed inside Settings → Appearance → Themes. Preview both light and dark palettes with the existing mini chat and tell the user when the contrast clamp changes either. Save only a validated v1 document through the eight-slot library. Refuse duplicate names and leave existing themes intact. Export and import need no separate format.
+
+See [design](../ui/chat-customization-pack.md) and FlashColourThemeTest and CUST-08. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C8 host evidence and review are in logs/progress.md. CUST-08 remains open.

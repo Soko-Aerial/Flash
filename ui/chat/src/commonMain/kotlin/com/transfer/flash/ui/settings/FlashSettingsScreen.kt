@@ -503,6 +503,7 @@ object FlashSettingsMath {
 
     internal val themeRowTerms = listOf("Theme", "System", "Light", "Dark", "Appearance")
     internal val themePresetRowTerms = listOf(
+        "New theme from a colour", "hex", "hue", "swatches",
         "Theme presets",
         "Theme preset",
         ".flashtheme",
@@ -864,6 +865,7 @@ fun FlashSettingsScreen(
     onSelectThemePreset: ((String?) -> Unit)? = null,
     /** Receives the pasted or read `.flashtheme` JSON text for validation and storage. */
     onImportThemePreset: ((String) -> Unit)? = null,
+    onCreateThemePreset: ((String) -> Unit)? = null,
     /**
      * Task 7a (F6): opens a real file picker (SAF `OpenDocument` on Android, `JFileChooser` on
      * Desktop) and feeds the chosen file through [onImportThemePreset]. Null keeps the dialog
@@ -1360,6 +1362,9 @@ fun FlashSettingsScreen(
                             onExport = onExportThemePreset,
                             notice = themePresetNotice,
                         )
+                        if (onCreateThemePreset != null) {
+                            FlashColourEditor(model.themePresetCatalog, onCreateThemePreset)
+                        }
                     }
                     val appIconTerms = FlashSettingsMath.appIconRowTerms(appIconLabels)
                     if (showAppIconRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *appIconTerms.toTypedArray())) SettingsCard {
@@ -2371,7 +2376,7 @@ private fun ThemePresetChip(label: String, preview: FlashColors?, isSelected: Bo
  * description names the preset.
  */
 @Composable
-private fun ThemePresetMiniChat(palette: FlashColors) {
+internal fun ThemePresetMiniChat(palette: FlashColors) {
     Canvas(modifier = Modifier.size(width = 30.dp, height = 22.dp)) {
         val radius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())
         drawRoundRect(color = palette.backgroundChat, cornerRadius = radius)

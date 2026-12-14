@@ -82,7 +82,8 @@ import com.transfer.flash.ui.theme.FlashBlurCapability
 import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashThemePresetCodec
 import com.transfer.flash.ui.theme.FlashThemePresetMath
-import com.transfer.flash.ui.theme.FlashThemePresetNames
+import com.transfer.flash.ui.theme.FlashThemeLibrary
+import com.transfer.flash.ui.theme.FlashColourTheme
 import com.transfer.flash.ui.adaptive.FlashAdaptiveMath
 import com.transfer.flash.ui.adaptive.FlashAdaptiveTwoPane
 import com.transfer.flash.ui.adaptive.FlashNavigationRail
@@ -3395,35 +3396,10 @@ private fun FlashShell(
         // are derived from that same document.
         val themePreset = remember(themePresetText) { FlashThemePresetCodec.decodeSelection(themePresetText) }
         // F6: the imported document is a separate slot, so selecting a built-in chip does not erase it.
-        val importedThemePreset = remember(themePresetImportedText) {
-            FlashThemePresetCodec.decodeSelection(themePresetImportedText)
-        }
-        val builtInThemePresets = remember { FlashThemePresetMath.builtInPresets }
-        val themePresetNames = remember(importedThemePreset, builtInThemePresets) {
-            builtInThemePresets.map { it.name } + listOfNotNull(
-                importedThemePreset?.name?.takeIf { name ->
-                    builtInThemePresets.none { it.name.equals(name, ignoreCase = true) }
-                },
-            )
-        }
-        val presetSystemDark = isSystemInDarkTheme()
-        val themePresetNotice = remember(themePreset, themeModeKey, presetSystemDark, themePresetNames) {
-            // Built-ins are the app's own palette: the clamp truthfully moves their fill, but telling
-            // the user "Accent adjusted for contrast" about the shipped default reads like a defect.
-            themePreset
-                ?.takeIf { preset -> builtInThemePresets.none { it.name == preset.name } }
-                ?.let { preset ->
-                    val presetDark = FlashSettingsMath.resolveDarkTheme(
-                        mode = SettingsKeys.themeModeFromKey(themeModeKey),
-                        systemDark = presetSystemDark,
-                    )
-                    if (FlashThemePresetMath.clampReport(preset, presetDark).clamped) {
-                        "Accent adjusted for contrast"
-                    } else {
-                        null
-                    }
-                }
-        }
+        val importedThemes = remember(themePresetImportedText) { FlashThemeLibrary.decodeImported(themePresetImportedText) }
+        val catalog = remember(importedThemes) { FlashThemeLibrary.catalog(importedThemes) }
+        val presetDark = FlashSettingsMath.resolveDarkTheme(SettingsKeys.themeModeFromKey(themeModeKey), isSystemInDarkTheme())
+        val themePresetNotice = remember(themePreset, presetDark) { FlashThemeLibrary.clampNotice(themePreset, presetDark) }
 
         val settings = FlashSettingsModel(
             chatListDensity = FlashChatDensity.stored(storedChatDensity),
@@ -3432,7 +3408,9 @@ private fun FlashShell(
             deviceNameSyncStatus = deviceNameSyncStatus,
             themeMode = SettingsKeys.themeModeFromKey(themeModeKey),
             dynamicAccent = dynamicAccent,
-            themePresets = themePresetNames,
+            themePresets = catalog.map { it.name },
+            themePresetCatalog = catalog,
+            deletableThemePresets = importedThemes.mapTo(mutableSetOf()) { it.name },
             selectedThemePreset = themePreset?.name,
             hapticsEnabled = hapticsEnabled,
             backgroundTransfers = backgroundTransfers,
@@ -3497,26 +3475,24 @@ private fun FlashShell(
             }
         }
         // F6: one import path for the paste dialog and the SAF picker.
-        val importThemePresetText: (String) -> Unit = { text ->
-            val imported = FlashThemePresetCodec.decode(text)
-            when {
-                imported == null ->
-                    Toast.makeText(toastContext, "That file is not a Flash theme", Toast.LENGTH_SHORT).show()
-                FlashThemePresetNames.isReserved(imported.name) ->
-                    Toast.makeText(
-                        toastContext,
-                        "A theme called ${imported.name} already exists. Rename the file and try again.",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                else -> persistScope.launch {
-                    // Keep the document in its own slot so choosing a built-in preset later does
-                    // not erase the user's theme.
-                    val encoded = FlashThemePresetCodec.encodeSelection(imported)
-                    store.setThemePresetImported(encoded)
-                    store.setThemePreset(encoded)
-                }
+        fun saveThemeDocument(text: String, create: Boolean) {
+            persistScope.launch {
+                var feedback: String? = null
+                store.setThemePresetImported({ raw, selected ->
+                    val current = FlashThemeLibrary.decodeImported(raw)
+                    val result = if (create) FlashColourTheme.insert(text, current) else FlashThemeLibrary.import(text, current)
+                    feedback = FlashThemeLibrary.importMessage(result)
+                    when (result) {
+                        is FlashThemeLibrary.ImportResult.Saved ->
+                            FlashThemeLibrary.encodeImported(result.imported) to FlashThemePresetCodec.encode(result.preset)
+                        is FlashThemeLibrary.ImportResult.SelectBuiltIn -> raw to FlashThemePresetCodec.encode(result.preset)
+                        else -> raw to selected
+                    }
+                })
+                feedback?.let { Toast.makeText(toastContext, it, Toast.LENGTH_SHORT).show() }
             }
         }
+        val importThemePresetText: (String) -> Unit = { saveThemeDocument(it, false) }
         val themeFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 persistScope.launch {
@@ -3588,19 +3564,22 @@ private fun FlashShell(
                 onSettingsChange(settings.copy(callsRelayOnly = it))
             },
             onSelectThemePreset = { name ->
-                // "" means the Default palette. A built-in is looked up by name; the imported chip
-                // applies the document kept in its own slot (not whatever is currently selected).
-                val selectedPreset = if (name == null) {
-                    null
-                } else {
-                    FlashThemePresetMath.builtInPresets.firstOrNull { it.name == name }
-                        ?: importedThemePreset?.takeIf { it.name == name }
-                }
+                val selectedPreset = FlashThemeLibrary.resolve(name, importedThemes)
                 persistScope.launch {
                     store.setThemePreset(FlashThemePresetCodec.encodeSelection(selectedPreset))
                 }
             },
             onImportThemePreset = importThemePresetText,
+            onCreateThemePreset = { saveThemeDocument(it, true) },
+            onDeleteThemePreset = { name ->
+                persistScope.launch {
+                    store.setThemePresetImported { raw, selected ->
+                        val remaining = FlashThemeLibrary.delete(name, FlashThemeLibrary.decodeImported(raw))
+                        val active = FlashThemePresetCodec.decodeSelection(selected)?.name == name
+                        FlashThemeLibrary.encodeImported(remaining) to if (active) "" else selected
+                    }
+                }
+            },
             onPickThemeFile = {
                 themeFilePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             },

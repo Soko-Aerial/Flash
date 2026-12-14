@@ -9775,3 +9775,7 @@ a different native binary under the pinned Maven checksums. See `docs/plans/CALL
 ### ADR-355 amendment · Per-chat wallpaper (2026-12-14)
 
 Keep All chats as the default scope and let This chat override it. A reset inherits future changes. Undo restores both opening values and the accent. Use a bounded oldest-first chat_wallpapers map instead of a Room migration or per-chat preference keys. Prune on deletion, use the app default then Graphite on misses and preserve the opaque ADR-403 ground.
+
+### ADR-374 amendment · New theme from a colour (2026-12-14)
+
+Edit the name and seed inside Settings → Appearance → Themes. Preview both light and dark palettes with the existing mini chat and tell the user when the contrast clamp changes either. Save only a validated v1 document through the eight-slot library. Refuse duplicate names and leave existing themes intact. Export and import need no separate format.

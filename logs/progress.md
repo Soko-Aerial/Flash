@@ -1,5 +1,29 @@
 # Progress Log
 
+## 2026-12-14 · Customization C8 — Create a theme from a colour and preview light and dark modes
+
+Local `feature/chat-customization-c6-c12`, parent `700d489d`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.
+
+- `:ui:theme:jvmTest` 17/126/0/0/0
+- `:ui:theme:testAndroidHostTest` 17/126/0/0/0
+- `:core:persistence:jvmTest` 14/95/0/0/0
+- `:core:persistence:testAndroidHostTest` 7/74/0/0/0
+- `:ui:chat:jvmTest` 145/1195/0/0/0
+- `:ui:chat:testAndroidHostTest` 116/1097/0/0/0
+- `:desktop:jvmTest` 67/415/0/0/5
+- `:desktop:compileKotlinJvm` BUILD SUCCESSFUL
+- `:app:testDebugUnitTest` 36/248/0/0/0
+- `:app:assembleDebug` BUILD SUCCESSFUL
+- `:app:lintDebug` BUILD SUCCESSFUL
+- Total 419/3376/0/0/5, 3371 passed.
+
+1. AX.1 and AX.5 — design and decision in [plan §13](../docs/plans/CHAT-CUSTOMIZATION-PORT.md) and linked component before code. AX.2–4 and C8.1 — ADR-374 amendment and UI-075. FlashColourThemeTest generates 28 seeds, checks the 4.5 and 3.0 thresholds on both palettes, exercises v1 round-trip, duplicate, full and legacy migration. FlashThemePresetSettingsWiringTest and FlashPortWiringTest.themeCreatorSavesBothHosts cover the real editor and create path. DesktopSettingsStoreTest.colourThemeSurvivesReload and FlashSettingsDataStoreTest.libraryAndSelectionPersistTogether check the stores.
+2. Adversarial checks — Create a very light and very dark theme with slider, swatches and hex. Check live previews, adjustment notice, invalid hex, empty and duplicate name, full library, cancellation, deleting selected and non-selected themes, upgrade from a single import and export/re-import. Selection and previews must agree. Additional checks for cold restart, RTL, 320 dp, 200% font and keyboard-only operation remain in CUST-08.
+3. Independent diff review — The independent reviewer flagged read-before-write races and duplicate replacement on stale state. Moved the library transform into DataStore edit, revalidated insertion inside both hosts, prioritised full-library feedback, tested concurrent updates and legacy migration. Android now uses the shared library in place of its old single imported slot. Checked theme role ownership, no dependency or schema changes. No test weakened. AX.6 host evidence above. 0 errors, 153 warnings, 1 hint.
+
+Physical checks and visual parity unverified. Next — C9. No push or deployment.
+
+
 ## 2026-12-14 · Customization C7 — Choose Compact or Comfortable previews in Settings → Chats
 
 Local `feature/chat-customization-c6-c12`, parent `d419de41`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.

@@ -123,3 +123,15 @@ Keep All chats as the default scope and let This chat override it. A reset inher
 Verify with FlashChatWallpaperCodecTest and CUST-06. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
 
 Verified 2026-12-14 — [Compose state](https://developer.android.com/develop/ui/compose/state). Key sheet snapshots by conversation and remember the decoded override outside draw.
+
+## C8 — New theme from a colour
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — R2 reported, “Accent colour wheel in theme settings”.
+
+Edit the name and seed inside Settings → Appearance → Themes. Preview both light and dark palettes with the existing mini chat and tell the user when the contrast clamp changes either. Save only a validated v1 document through the eight-slot library. Refuse duplicate names and leave existing themes intact. Export and import need no separate format.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Flash swatches and a keyboard-friendly hue slider with exact RGB input | Flash identity and local control | Owner, 2026-12-01 | CUST-08 |
+
+Verify with FlashColourThemeTest and CUST-08. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.

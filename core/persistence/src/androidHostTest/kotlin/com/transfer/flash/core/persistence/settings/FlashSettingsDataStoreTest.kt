@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -423,5 +424,25 @@ class FlashSettingsDataStoreTest {
         assertEquals("", settings.chatListDensity.first())
         settings.setChatListDensity("comfortable")
         assertEquals("comfortable", settings.chatListDensity.first())
+    }
+
+    @Test
+    fun libraryAndSelectionPersistTogether() = runTest {
+        val settings = newSettings()
+        val first = """{"format":"flashtheme","version":1,"name":"Moss","light":{"accent":"#337755"},"dark":{"accent":"#77BB66"}}"""
+        val second = first.replace("Moss", "Fern")
+        settings.setThemePresetImported(first)
+        settings.setThemePresetImported { prior, _ -> "[$prior,$second]" to second }
+        assertEquals("[$first,$second]", settings.themePresetImported.first())
+        assertEquals(second, settings.themePreset.first())
+        settings.setThemePresetImported { _, chosen -> "[$second]" to chosen }
+        assertEquals(second, settings.themePreset.first())
+        settings.setThemePresetImported { _, _ -> "" to "" }
+        assertEquals("", settings.themePreset.first())
+        val writers = (1..8).map { i ->
+            launch { settings.setThemePresetImported { prior, selected -> (prior + i) to selected } }
+        }
+        writers.forEach { it.join() }
+        assertEquals("12345678".toList(), settings.themePresetImported.first().toList().sorted())
     }
 }
