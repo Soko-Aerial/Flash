@@ -9,4 +9,10 @@ public data class ConversationPreview(
     val conversationId: String,
     val previewText: String,
     val sentAt: Long,
+    /** The author of the newest non-deleted message, for group attribution. */
+    val senderId: String? = null,
+    /** Display label carried with that same message. */
+    val senderName: String? = null,
+    /** Fallback when the message has no caption. */
+    val attachmentName: String? = null,
 )

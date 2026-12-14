@@ -99,6 +99,7 @@ import com.transfer.flash.ui.calling.FlashCallShareHost
 import com.transfer.flash.ui.calling.PttSessionOverlayContent
 import com.transfer.flash.ui.calling.pttPressOutcomeMessage
 import com.transfer.flash.ui.chat.FlashChatListScreen
+import com.transfer.flash.ui.chat.FlashChatDensity
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
@@ -2898,6 +2899,10 @@ private fun DesktopChatListPane(
     DesktopOrgCardVisibility(engine, "chats", isActive && orgRequest != null)
     // Task 7c: the user's chat folders, decoded by the shared codec. Gated on `isActive` like the
     // other list flows so an inactive retained tab keeps a single emission.
+    val storedChatDensity by remember(engine, isActive) {
+        if (isActive) engine.settings.map { it.chatListDensity }.distinctUntilChanged()
+        else flowOf(engine.settings.value.chatListDensity)
+    }.collectAsState(initial = engine.settings.value.chatListDensity)
     val chatFoldersText by remember(engine, isActive) {
         if (isActive) {
             engine.settings.map { it.chatFolders }.distinctUntilChanged()
@@ -2952,6 +2957,7 @@ private fun DesktopChatListPane(
 
     FlashChatListScreen(
         state = chatListState,
+        chatDensity = FlashChatDensity.resolve(storedChatDensity, true, 0f, FlashTheme.ultraLowUi),
         activeConversationId = activeConversationId,
         onConversationClick = onOpenConversation,
         onSearchClick = { searchController.isSearching = true },
@@ -4928,8 +4934,9 @@ private fun DesktopSettingsDestination(
             }
         }
     } == true
+    val defaultDensity = FlashChatDensity.resolve(null, true, 0f, FlashTheme.ultraLowUi)
     val settings = remember(
-        engine, ready, receivedBytes, themeMode, trustedPeersCount, desktopSettings,
+        engine, ready, receivedBytes, themeMode, trustedPeersCount, desktopSettings, defaultDensity,
         localFriendlyName, deviceNameSyncStatus, enterpriseCredentials, hubStatus, hubRelinkable,
         hubSealingKeyState, hubSecurityCode, hubDropped, orgTrustState, radioUiState.enabled, relayAvailable
     ) {
@@ -4955,6 +4962,8 @@ private fun DesktopSettingsDestination(
             doubleTapReact = desktopSettings.doubleTapReact,
             quickReactions = desktopSettings.quickReactions,
             sendByEnter = desktopSettings.sendByEnter,
+            chatListDensity = FlashChatDensity.stored(desktopSettings.chatListDensity),
+            defaultChatDensity = defaultDensity,
             systemReduceMotion = osReduceMotion,
             discoveryMode = desktopSettings.discoveryMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
@@ -5097,6 +5106,9 @@ private fun DesktopSettingsDestination(
         },
         // C1: a picked step applies at once (plan D3); the window's minimum size follows it.
         onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
+        onChatDensityChanged = { choice ->
+            engine.updateSettings { it.copy(chatListDensity = choice?.token.orEmpty()) }
+        },
         onSendByEnterChanged = { choice ->
             scope.launch { engine.updateSettings { it.copy(sendByEnter = choice) } }
         },

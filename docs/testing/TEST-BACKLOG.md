@@ -10750,6 +10750,12 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Compare light and dark captures from CUST-06 against the reference. Pass only with the owner's explicit visual acceptance.
 - Status: TODO
 
+### CUST-07 — Choose Compact or Comfortable previews in Settings → Chats (CHAT-CUSTOMIZATION-PORT §4 C7)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Switch between Compact and Comfortable on phones, tablets and desktop with drafts, typing, group senders, voice notes, attachments and active catch-up. Check ellipsis on the first or second line respectively, folder filters, archive, search, resize across 600 dp, swipe and right click. Verify smooth scrolling under CUST-PERF-01. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
 ### CUST-05 — Message text size (CHAT-CUSTOMIZATION-PORT §4 C5, Q3)
 
 - Setup: Android and desktop. Use 320 dp, both directions, light/dark, LOW/ULTRA_LOW, keyboard and TalkBack. Prepare mixed Arabic and English text with punctuation, a long highlighted link, reply, captioned album, emoji-only message and a grouped outgoing sequence with wash.

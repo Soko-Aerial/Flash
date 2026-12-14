@@ -3,6 +3,7 @@
 package com.transfer.flash.ui.settings
 
 import com.transfer.flash.ui.chat.FlashChatTextScale
+import com.transfer.flash.ui.chat.FlashChatDensity
 import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -239,6 +240,10 @@ data class FlashSettingsModel(
     val quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
     /** Local send_by_enter preference. */
     val sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
+    /** Null follows the device default, even after a resize. */
+    val chatListDensity: FlashChatDensity? = null,
+    /** Host-resolved form factor and performance default. */
+    val defaultChatDensity: FlashChatDensity = FlashChatDensity.Compact,
     /** What the OS reduce-motion setting asks for now, so the C2 row can say when Full overrides it. */
     val systemReduceMotion: Boolean = false,
     val isEnterpriseEnrolled: Boolean = false,
@@ -550,6 +555,7 @@ object FlashSettingsMath {
     internal val quickRowTerms = listOf("Quick reactions", "emoji", "reorder")
     internal val doubleTapRowTerms = listOf("Double-tap to react 👍", "double tap", "thumbs up")
     internal val chatTextRowTerms = listOf("Message text size", "font", "bubbles", "zoom text")
+    internal val densityRowTerms = listOf("Chat list", "density", "compact", "comfortable", "two-line preview")
     internal val enterRowTerms = listOf("Enter key", "keyboard", "Ctrl+Enter", "send", "new line", "platform default")
     internal val animationsRowTerms = listOf(
         FlashCustomizationCopy.ANIMATIONS_TITLE,
@@ -669,6 +675,7 @@ object FlashSettingsMath {
         showInterfaceSize: Boolean = false,
         showAnimations: Boolean = false,
         showEnter: Boolean = true,
+        showDensity: Boolean = false,
         showChatText: Boolean = false,
         showQuick: Boolean = false,
         showDoubleTap: Boolean = false,
@@ -709,6 +716,7 @@ object FlashSettingsMath {
             }
             Section.CHATS -> buildList {
                 if (showEnter) add(enterRowTerms)
+                if (showDensity) add(densityRowTerms)
                 if (showChatText) add(chatTextRowTerms)
                 if (showQuick) add(quickRowTerms)
                 if (showDoubleTap) add(doubleTapRowTerms)
@@ -794,6 +802,7 @@ object FlashSettingsMath {
             model.doubleTapReact == d.doubleTapReact &&
             model.quickReactions == d.quickReactions &&
             model.sendByEnter == d.sendByEnter &&
+            model.chatListDensity == d.chatListDensity &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
             model.backgroundTransfers == d.backgroundTransfers &&
@@ -881,6 +890,7 @@ fun FlashSettingsScreen(
     onQuickReactionsChanged: ((List<String>) -> Unit)? = null,
     /** A null callback hides the Enter key selector. */
     onSendByEnterChanged: ((FlashEnterMode) -> Unit)? = null,
+    onChatDensityChanged: ((FlashChatDensity?) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
     /** Sets the active discovery presence mode (STANDARD, GHOST, ECO, BOOST). */
@@ -1052,6 +1062,7 @@ fun FlashSettingsScreen(
                 if (model.doubleTapReact != d.doubleTapReact) onDoubleTapReactChanged?.invoke(d.doubleTapReact)
                 if (model.quickReactions != d.quickReactions) onQuickReactionsChanged?.invoke(d.quickReactions)
                 if (model.sendByEnter != d.sendByEnter) onSendByEnterChanged?.invoke(d.sendByEnter)
+                if (model.chatListDensity != null) onChatDensityChanged?.invoke(null)
                 if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
                     onHapticsChanged(d.hapticsEnabled)
@@ -1203,6 +1214,7 @@ fun FlashSettingsScreen(
     val showChatsSection = FlashSettingsMath.sectionVisible(
         query, FlashSettingsMath.Section.CHATS,
         showEnter = onSendByEnterChanged != null,
+        showDensity = onChatDensityChanged != null,
         showChatText = onChatTextScaleChanged != null,
         showQuick = onQuickReactionsChanged != null,
         showDoubleTap = onDoubleTapReactChanged != null,
@@ -1438,6 +1450,18 @@ fun FlashSettingsScreen(
                 initiallyExpanded = true,
                 forceExpanded = searching,
             ) {
+                if (onChatDensityChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.densityRowTerms.toTypedArray())
+                ) SettingsCard {
+                    SettingsModeOptions(
+                        title = "Chat list",
+                        options = FlashChatDensity.entries,
+                        selected = model.chatListDensity ?: model.defaultChatDensity,
+                        labelFor = { it.name },
+                        subtitle = "Compact shows one preview line. Comfortable shows up to two and names group senders.",
+                        onSelected = onChatDensityChanged,
+                    )
+                }
                 if (onSendByEnterChanged != null &&
                     FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.enterRowTerms.toTypedArray())
                 ) SettingsCard {

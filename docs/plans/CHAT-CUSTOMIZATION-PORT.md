@@ -551,3 +551,11 @@ Keep All chats as the default scope and let This chat override it. A reset inher
 See [design](../ui/chat-customization-pack.md) and FlashChatWallpaperCodecTest and CUST-06. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
 
 C6 host evidence and review are in logs/progress.md. CUST-06 remains open.
+
+### 2026-12-14 — C7 explain-back · Chat list density
+
+Settings → Chats → Chat list chooses Compact or Comfortable. Only an absent or invalid chat_list_density uses Q4. Default to Compact on phones or ULTRA_LOW and Comfortable on desktop or at 600 dp. Use a taller minimum and second-line ellipsis, not fixed height. Compute sender and draft labels in the list projection so scrolling needs no extra string construction. Keep the same row for search and folders, including the M2 menu and spring.
+
+See [design](../ui/chat-list.md) and FlashChatDensityTest, CUST-07 and CUST-PERF-01. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C7 host evidence and review are in logs/progress.md. CUST-07 remains open.

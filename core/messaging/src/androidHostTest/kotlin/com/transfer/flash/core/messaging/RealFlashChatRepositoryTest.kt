@@ -167,7 +167,10 @@ class RealFlashChatRepositoryTest {
                     .groupBy { it.conversationId }
                     .map { (conversationId, rows) ->
                         val newest = rows.maxByOrNull { it.sentAt }!!
-                        ConversationPreview(conversationId, newest.text, newest.sentAt)
+                        ConversationPreview(
+                            conversationId, newest.text, newest.sentAt,
+                            newest.senderId, newest.senderName, newest.attachmentName,
+                        )
                     },
             ).asStateFlow()
 
@@ -452,6 +455,7 @@ class RealFlashChatRepositoryTest {
             flow.value = draft
         }
 
+        override fun observePreviews() = flow.map { drafts.values.toList() }
         override fun observeDraft(conversationId: String): Flow<DraftEntity?> = flow
 
         override suspend fun clear(conversationId: String) {
@@ -2011,6 +2015,35 @@ class RealFlashChatRepositoryTest {
      * shell shows the skeleton until it flips, so it MUST flip even when Room has nothing — a
      * genuinely fresh install has to be able to reach the first-run panel.
      */
+    @Test
+    fun groupPreviewsUseTheActualSenderAndDraftPrecedence() = runBlocking {
+        val conversations = FakeConversationDao()
+        val messages = FakeMessageDao()
+        for ((id, text) in listOf("voice" to "vmsg:2000:10,20", "attachment" to "")) {
+            conversations.upsert(ConversationEntity(id, "Team", true))
+            messages.insert(
+                MessageEntity(
+                    localId = id, conversationId = id, senderId = "peer-a", senderName = "Ana",
+                    text = text, sentAt = 1000L, status = "SENT", attachmentName = "file.pdf",
+                ),
+            )
+        }
+        val repo = newRepository(conversationDao = conversations, messageDao = messages)
+        kotlinx.coroutines.withTimeout(5000) {
+            val initial = repo.chatListState.first { it.items.size == 2 }.items.associateBy { it.id }
+            assertEquals("Ana: Voice message", initial.getValue("voice").comfortablePreview)
+            assertEquals("Voice message", initial.getValue("voice").previewText)
+            assertEquals("Ana: file.pdf", initial.getValue("attachment").comfortablePreview)
+            repo.saveDraft("voice", "hello")
+            val changed = repo.chatListState.first { state ->
+                state.items.any { it.id == "voice" && it.previewText == "Draft: hello" }
+            }
+            val item = changed.items.single { it.id == "voice" }
+            assertEquals("Draft: hello", item.comfortablePreview)
+            assertFalse(item.previewIsMedia)
+        }
+    }
+
     @Test
     fun `chat list reports hasLoaded once Room answers, even when empty`() = runBlocking {
         val repository = newRepository()

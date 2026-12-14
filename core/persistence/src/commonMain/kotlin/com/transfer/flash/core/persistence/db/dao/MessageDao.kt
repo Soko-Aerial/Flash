@@ -223,10 +223,10 @@ public interface MessageDao {
      * Per-conversation latest-message preview (chat-list preview line + content search). For each
      * conversation this yields the `text` of its newest non-tombstoned message: SQLite's
      * bare-column rule means the `text`/`sentAt` selected alongside `MAX(sentAt)` come from that
-     * same newest row. Conversations with no live messages simply produce no row.
+     * same newest row. Drafts are observed separately so a keystroke cannot invalidate this scan.
      */
     @Query(
-        "SELECT conversationId AS conversationId, text AS previewText, MAX(sentAt) AS sentAt " +
+        "SELECT conversationId, text AS previewText, MAX(sentAt) AS sentAt, senderId, senderName, attachmentName " +
             "FROM messages WHERE deletedAt IS NULL GROUP BY conversationId",
     )
     public fun observeLatestPreviews(): Flow<List<ConversationPreview>>

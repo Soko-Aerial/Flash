@@ -69,6 +69,7 @@ fun FlashChatListScreen(
     onSearchClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    chatDensity: FlashChatDensity = FlashChatDensity.Compact,
     /** Space the hanging shell bar occupies; rows scroll under it (UI-046). */
     bottomInset: Dp = 0.dp,
     onLanClick: (() -> Unit)? = null,
@@ -518,6 +519,7 @@ fun FlashChatListScreen(
                                     )
                                     is FlashSearchListEntry.Chat -> FlashChatListRow(
                                         item = entry.item,
+                                        density = chatDensity,
                                         onClick = {
                                             if (state.selectionMode) {
                                                 onToggleSelection(entry.item.id)
@@ -614,6 +616,7 @@ fun FlashChatListScreen(
                                     !showRecents && index == displayItems.lastIndex
                                 FlashChatListRow(
                                     item = item,
+                                    density = chatDensity,
                                     onClick = {
                                         if (state.selectionMode) {
                                             onToggleSelection(item.id)

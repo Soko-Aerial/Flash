@@ -30,4 +30,18 @@ class FlashPortWiringTest {
         assertTrue("flashChatWallpaperGround(activeWallpaper.preset, activeWallpaper.custom)" in screen)
         assertTrue("wallpaper = activeWallpaper.preset" in screen.substringAfter(".flashBackdropSource("))
     }
+
+    @Test
+    fun bothListsUseDensityAndKeepTheMenu() {
+        hosts().forEach {
+            assertTrue("chatDensity = FlashChatDensity.resolve(storedChatDensity," in it)
+            assertTrue("onChatDensityChanged =" in it)
+        }
+        val screen = ui("chat/FlashChatListScreen")
+        assertTrue(screen.split("density = chatDensity,").size == 3)
+        val row = ui("chat/FlashChatListRow")
+        assertTrue("maxLines = density.lines," in row)
+        assertTrue("TextOverflow.Ellipsis" in row.substringAfter("maxLines = density.lines,").take(100))
+        assertTrue("FlashPopupMenu(" in row && "rememberFlashPressScale(pressed)" in row)
+    }
 }

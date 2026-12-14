@@ -440,6 +440,7 @@ internal class NoopReceiptDao : ReceiptDao {
 
 internal class NoopDraftDao : DraftDao {
     override suspend fun upsert(draft: DraftEntity) = Unit
+    override fun observePreviews() = kotlinx.coroutines.flow.flowOf(emptyList<DraftEntity>())
     override fun observeDraft(conversationId: String): Flow<DraftEntity?> =
         MutableStateFlow<DraftEntity?>(null).asStateFlow()
     override suspend fun clear(conversationId: String) = Unit

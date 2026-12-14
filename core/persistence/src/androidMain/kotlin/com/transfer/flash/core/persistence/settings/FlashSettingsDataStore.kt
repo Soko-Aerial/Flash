@@ -109,6 +109,8 @@ public class FlashSettingsDataStore(
          * agree on the vocabulary.
          */
         public val chatAccents: Preferences.Key<String> = stringPreferencesKey("chat_accents")
+        /** Local chat_list_density preference. */
+        public val chatListDensity: Preferences.Key<String> = stringPreferencesKey("chat_list_density")
         /** Local chat_wallpapers preference. */
         public val chatWallpapers: Preferences.Key<String> = stringPreferencesKey("chat_wallpapers")
         /**
@@ -530,5 +532,13 @@ public class FlashSettingsDataStore(
             stored[Keys.chatWallpaperCustom] as? String ?: FlashChatWallpaper.DefaultCustomColour,
             stored[Keys.chatWallpapers] as? String ?: "",
         )
+    }
+
+    /** Stored chat_list_density token, validated by the shared UI. */
+    public val chatListDensity: Flow<String> = preferences.map { it.asMap()[Keys.chatListDensity] as? String ?: "" }
+
+    /** Persist the shared chat_list_density token. */
+    public suspend fun setChatListDensity(value: String) {
+        dataStore.edit { it[Keys.chatListDensity] = value }
     }
 }

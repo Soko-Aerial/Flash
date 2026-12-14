@@ -264,3 +264,17 @@ The owner found the bar too long. The visible chip is now a 32 dp pill with 8 dp
 side padding, 6 dp apart, inside a 48 dp touch box. The bar has no vertical padding, so it is 48 dp
 tall (was 64 dp). The sliding indicator draws the same 32 dp pill centred in the row, and the ripple
 belongs to the pill. Device check: `FOLDERBAR-01`.
+
+## C7 — Chat list density
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T14 and T15 verified, “Two-line or three-line rows”.
+
+Settings → Chats → Chat list chooses Compact or Comfortable. Only an absent or invalid chat_list_density uses Q4. Default to Compact on phones or ULTRA_LOW and Comfortable on desktop or at 600 dp. Use a taller minimum and second-line ellipsis, not fixed height. Compute sender and draft labels in the list projection so scrolling needs no extra string construction. Keep the same row for search and folders, including the M2 menu and spring.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Form factor and tier choose the initial density (Q4) | Flash identity and local control | Owner, 2026-12-01 | CUST-07 |
+
+Verify with FlashChatDensityTest, CUST-07 and CUST-PERF-01. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+Verified 2026-12-14 — [Compose text layout](https://developer.android.com/develop/ui/compose/text/configure-layout). Combine maxLines with TextOverflow.Ellipsis.

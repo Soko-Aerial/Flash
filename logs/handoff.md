@@ -1,5 +1,28 @@
 # Current Handoff
 
+## 2026-12-14 · Customization C7 — Choose Compact or Comfortable previews in Settings → Chats
+
+Local `feature/chat-customization-c6-c12`, parent `d419de41`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.
+
+- `:core:persistence:jvmTest` 14/95/0/0/0
+- `:core:persistence:testAndroidHostTest` 7/73/0/0/0
+- `:core:messaging:jvmTest` 50/474/0/0/0
+- `:core:messaging:testAndroidHostTest` 58/751/0/0/0
+- `:ui:chat:jvmTest` 145/1193/0/0/0
+- `:ui:chat:testAndroidHostTest` 116/1097/0/0/0
+- `:desktop:jvmTest` 67/414/0/0/5
+- `:desktop:compileKotlinJvm` BUILD SUCCESSFUL
+- `:app:testDebugUnitTest` 36/248/0/0/0
+- `:app:assembleDebug` BUILD SUCCESSFUL
+- Total 493/4345/0/0/5, 4340 passed.
+
+1. AX.1 and AX.5 — design and decision in [plan §13](../docs/plans/CHAT-CUSTOMIZATION-PORT.md) and linked component before code. AX.2–4 and C7.1 — UI-003 and Q4. FlashChatDensityTest covers 599/600 dp, desktop, ULTRA_LOW, bad tokens, explicit overrides, reference reuse and 72/88 dp minima. Both chatListDensityPersists tests pin storage. FlashPortWiringTest.bothListsUseDensityAndKeepTheMenu checks both row sites and Compose ellipsis. The real SQLite latestPreviewIncludesTheMatchingSenderAndDraftOnlyChats test and repository groupPreviewsUseTheActualSenderAndDraftPrecedence check projection.
+2. Adversarial checks — Switch between Compact and Comfortable on phones, tablets and desktop with drafts, typing, group senders, voice notes, attachments and active catch-up. Check ellipsis on the first or second line respectively, folder filters, archive, search, resize across 600 dp, swipe and right click. Verify smooth scrolling under CUST-PERF-01. Additional checks for cold restart, RTL, 320 dp, 200% font and keyboard-only operation remain in CUST-07.
+3. Independent diff review — Review flagged a potential history scan on draft saves. Split DraftDao.observePreviews from the message aggregate, combine bounded prefixes after projection and update all six test doubles for the added DAO method. Corrected draft fixtures, added a real repository test and KDoc, and moved desktop default resolution outside remember. Verified no Room schema change and no menu or spring replacement. No test weakened. AX.6 host evidence above. The first isolated Gradle resolution lacked sqlite-bundled 2.6.2. Warmed the existing JVM runtime configuration without running tests, then reran inside the isolated namespace. Do not request the raw Android runtime configuration directly because AGP has multiple artifact variants. No dependency added. Lint ran at C6 and is due again at C8.
+
+Physical checks and visual parity unverified. Next — C8. No push or deployment.
+
+
 ## 2026-12-14 · Customization C6 — Choose a wallpaper for one chat or all chats
 
 Local `feature/chat-customization-c6-c12`, parent `e3950903`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.

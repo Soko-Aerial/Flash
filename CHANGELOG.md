@@ -7,6 +7,8 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Choose Compact or Comfortable previews in Settings → Chats.
+
 - Choose a wallpaper for one chat or all chats.
 
 - **Live backdrop blur behind the chat header and composer (`ADR-403`, host-verified; device sign-off `BLUR-01..10` / `BLUR-SIGNOFF` owed):** On capable HIGH-tier hosts (Android 12 / API 31+ and GPU-accelerated desktop) with "Translucent chat bars" enabled, messages and wallpaper softly frost behind the chat header and composer using Compose `GraphicsLayer` + downsampled `BlurEffect` (`16 dp`, `1/4` scale, zero external dependencies, zero idle re-records). Older Android APIs (`< 31`) and desktop software renderers fall back cleanly to the crisp `Tint`, while Windows "Transparency effects" off, reduced motion, and lower tiers keep opaque bars. Settings → Appearance now reports whether this device blurs, tints, or keeps bars solid.

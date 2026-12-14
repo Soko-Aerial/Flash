@@ -150,6 +150,7 @@ import com.transfer.flash.debug.OemBatteryOptimizationHelper
 import com.transfer.flash.debug.TranssionGuideDialog
 import com.transfer.flash.debug.TranssionSetupGuide
 import com.transfer.flash.ui.chat.FlashChatListScreen
+import com.transfer.flash.ui.chat.FlashChatDensity
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
 import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
@@ -1295,6 +1296,7 @@ private fun FlashShell(
     val store = engine.settingsStore
     val storedSendByEnter by store.sendByEnter.collectAsStateWithLifecycle(initialValue = "platform")
     val sendByEnter = remember(storedSendByEnter) { FlashEnterMode.fromToken(storedSendByEnter) }
+    val storedChatDensity by store.chatListDensity.collectAsStateWithLifecycle(initialValue = "")
     val storedChatTextScale by store.chatTextScale.collectAsStateWithLifecycle(initialValue = "100")
     val chatTextScale = remember(storedChatTextScale) { FlashChatTextScale.fromToken(storedChatTextScale) }
     val doubleTapReact by store.doubleTapReact.collectAsStateWithLifecycle(initialValue = true)
@@ -3424,6 +3426,8 @@ private fun FlashShell(
         }
 
         val settings = FlashSettingsModel(
+            chatListDensity = FlashChatDensity.stored(storedChatDensity),
+            defaultChatDensity = FlashChatDensity.resolve(null, false, windowWidthDp, FlashTheme.ultraLowUi),
             displayName = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
             deviceNameSyncStatus = deviceNameSyncStatus,
             themeMode = SettingsKeys.themeModeFromKey(themeModeKey),
@@ -3546,6 +3550,7 @@ private fun FlashShell(
             onChromeGlassChanged = {
                 onSettingsChange(settings.copy(chromeGlass = it))
             },
+            onChatDensityChanged = { onSettingsChange(settings.copy(chatListDensity = it)) },
             onSendByEnterChanged = { onSettingsChange(settings.copy(sendByEnter = it)) },
             onQuickReactionsChanged = { onSettingsChange(settings.copy(quickReactions = it)) },
             onDoubleTapReactChanged = { onSettingsChange(settings.copy(doubleTapReact = it)) },
@@ -3846,6 +3851,7 @@ private fun FlashShell(
         val folderWriteMutex = remember { kotlinx.coroutines.sync.Mutex() }
         FlashChatListScreen(
             state = chatListState,
+            chatDensity = FlashChatDensity.resolve(storedChatDensity, false, windowWidthDp, FlashTheme.ultraLowUi),
             activeConversationId = if (twoPane) (nav.current.conversationId ?: selectedChatConversationId) else null,
             onConversationClick = { id ->
                 selectedChatConversationId = id
@@ -4755,6 +4761,9 @@ private suspend fun persistSettingsChange(
     if (updated.swarmEnabled != previous.swarmEnabled) store.setGroupSwarmEnabled(updated.swarmEnabled)
     if (updated.launchAnimation != previous.launchAnimation) store.setLaunchAnimation(updated.launchAnimation)
     if (updated.chromeGlass != previous.chromeGlass) store.setChromeGlass(updated.chromeGlass)
+    if (updated.chatListDensity != previous.chatListDensity) {
+        store.setChatListDensity(updated.chatListDensity?.token.orEmpty())
+    }
     if (updated.sendByEnter != previous.sendByEnter) {
         store.setSendByEnter(updated.sendByEnter.token)
     }

@@ -1591,10 +1591,13 @@ public class RealFlashChatRepository(
                 displayedPresence,
                 messageDao.observeUnreadCounts(localDeviceId).distinctUntilChanged().conflate(),
                 messageDao.observeLatestPreviews().distinctUntilChanged().conflate(),
-                typingFlow,
-            ) { entities, peers, unreadRows, previewRows, typingByConversation ->
+                combine(typingFlow, groupSyncActivity.map { it.keys }.distinctUntilChanged()) { typing, syncing ->
+                    typing to syncing
+                },
+            ) { entities, peers, unreadRows, previewRows, activity ->
+                val (typingByConversation, syncing) = activity
                 val unreadByConversation = unreadRows.associate { it.conversationId to it.unread }
-                val previewByConversation = previewRows.associate { it.conversationId to it.previewText }
+                val previewByConversation = previewRows.associateBy { it.conversationId }
                 val activeMembersByGroup = if (entities.any { it.isGroup }) {
                     groupMemberDao?.allActiveMembers().orEmpty().groupBy { it.groupId }
                 } else {
@@ -1639,12 +1642,22 @@ public class RealFlashChatRepository(
                     val isColleaguePeer = !entity.isGroup && !isTrustedPeer(entity.id) &&
                         (orgPeerResolver?.isKnownColleague(entity.id) == true || effectiveIsOrgPeer(entity.id))
                     val orgName = if (isColleaguePeer) enterpriseTrustStore?.getCredentials()?.hubName else null
+                    val row = previewByConversation[entity.id]
+                    val sender = if (entity.isGroup && row?.senderId != null) {
+                        if (row.senderId == localDeviceId) "You"
+                        else HubNames.clean(row.senderName.orEmpty()) ?: peerNameResolver(row.senderId.orEmpty()) ?: "Member"
+                    } else null
+                    val body = previewLabel(row?.previewText) ?: row?.attachmentName?.ifBlank { null }
+                    val preview = if (entity.id in syncing) "Catching up…" else body ?: "Tap to view conversation"
                     return FlashChatListItemUi(
                         id = entity.id,
                         title = displayTitle,
                         avatarInitials = computeInitials(displayTitle),
-                        previewText = previewLabel(previewByConversation[entity.id])
-                            ?: "Tap to view conversation",
+                        previewText = preview,
+                        comfortablePreview = if (sender != null && entity.id !in syncing && body != null) {
+                            "$sender: $body"
+                        } else preview,
+                        previewIsMedia = row?.attachmentName != null && entity.id !in syncing,
                         timestamp = formatTimestamp(entity.sortOrder, timeSource.nowMs()),
                         unreadCount = unreadByConversation[entity.id] ?: 0,
                         presence = presence,
@@ -1662,6 +1675,17 @@ public class RealFlashChatRepository(
                 val unarchived = entities.filter { !it.archived }.map { toUiItem(it) }
                 val archived = entities.filter { it.archived }.map { toUiItem(it) }
                 unarchived to archived
+            }.combine(draftDao.observePreviews().distinctUntilChanged()) { lists, drafts ->
+                if (drafts.isEmpty()) return@combine lists
+                val labels = drafts.associate { it.conversationId to it.text.trim() }
+                fun overlay(items: List<FlashChatListItemUi>) = items.map { item ->
+                    val draft = labels[item.id]
+                    if (draft.isNullOrEmpty()) item else {
+                        val label = "Draft: $draft"
+                        item.copy(previewText = label, comfortablePreview = label, previewIsMedia = false)
+                    }
+                }
+                overlay(lists.first) to overlay(lists.second)
             }.collectLatest { (items, archivedItems) ->
                 _chatListState.update { current ->
                     current.copy(

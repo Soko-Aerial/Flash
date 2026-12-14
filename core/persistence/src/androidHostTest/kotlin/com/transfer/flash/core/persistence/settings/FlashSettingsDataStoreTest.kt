@@ -416,4 +416,12 @@ class FlashSettingsDataStoreTest {
             settings.wallpaperSettings.first(),
         )
     }
+
+    @Test
+    fun chatListDensityPersists() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.chatListDensity.first())
+        settings.setChatListDensity("comfortable")
+        assertEquals("comfortable", settings.chatListDensity.first())
+    }
 }

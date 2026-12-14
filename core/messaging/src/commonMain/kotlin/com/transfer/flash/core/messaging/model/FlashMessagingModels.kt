@@ -342,6 +342,8 @@ public data class FlashChatListItemUi(
     /** Group Phase C: how many members are online right now (0 for direct chats). */
     val groupOnlineCount: Int = 0,
     val previewIsMedia: Boolean = false,
+    /** Prepared outside composition, with group sender when available. */
+    val comfortablePreview: String = previewText,
     val previewDelivery: FlashListPreviewDelivery? = null,
     val sortOrder: Long = 0L,
     val isArchived: Boolean = false,
