@@ -3230,3 +3230,7 @@ GPU desktop frame time, any Android device (no phone was touched), `dumpsys gfxi
 
 ### Conclusion
 Approach A (no new dependency) is correct and cheap when idle; it needs a layer boundary on the source and on each bar. Libraries (Haze etc.) are not proposed. Software-rendered desktops stay on Tint.
+
+## 2026-12-14 · C9 bounded photo import on the Linux JVM
+
+FlashPhotoImportTest.largePhotoIsSampledDeduplicatedAndCleaned, isolated Linux host. Synthetic 10000 × 5000 binary PNG. After fixture generation, immediately around the first import, JVM heap pools used 34,749,112 bytes at baseline and summed to 81,935,032 bytes at their individual peaks. The difference is 47,185,920 bytes. Peaks need not coincide and exclude native decoder memory. This measures the test worker and does not establish an Android peak or a device budget. The full test including multiple reads, blur, duplicate repair, cleanup and corruption took 1.04 s. Normal JPEG width was 2000 px, LOW width 1250 px. No network transfer. CUST-09 owes both 12 MP and 50 MP device timing and memory.

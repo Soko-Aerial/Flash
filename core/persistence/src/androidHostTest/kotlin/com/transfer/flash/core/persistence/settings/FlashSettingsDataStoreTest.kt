@@ -445,4 +445,13 @@ class FlashSettingsDataStoreTest {
         writers.forEach { it.join() }
         assertEquals("12345678".toList(), settings.themePresetImported.first().toList().sorted())
     }
+
+    @Test
+    fun localPhotoReferencePersistsInBothScopes() = runTest {
+        val store = newSettings()
+        val token = "p1:1111111111111111111111111111111111111111111111111111111111111111:#001122:30:85:15:-:0"
+        store.setWallpaperChoice(FlashChatWallpaper.Custom, token)
+        store.updateChatWallpapers { "group=$token" }
+        assertEquals(Triple(FlashChatWallpaper.Custom, token, "group=$token"), store.wallpaperSettings.first())
+    }
 }

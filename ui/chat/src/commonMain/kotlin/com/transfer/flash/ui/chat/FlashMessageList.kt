@@ -168,6 +168,7 @@ fun FlashMessageList(
     wallpaper: FlashChatWallpaper = FlashChatWallpaper.Default,
     /** ADR-355: the "Yours" ground, only read when [wallpaper] is Custom. */
     wallpaperCustom: String = FlashChatWallpaper.DefaultCustomColour,
+    wallpaperImage: androidx.compose.ui.graphics.ImageBitmap? = null,
     /** Scrollable top-of-conversation banners (e.g. group history card, hub notice) rendered inside the LazyColumn. */
     topBanners: (@Composable () -> Unit)? = null,
     /**
@@ -237,6 +238,12 @@ fun FlashMessageList(
     val pagingTracker = remember(conversationKey) { FlashHistoryPagingTracker() }
     val anchorHolder = remember(conversationKey) { FlashScrollAnchorHolder() }
 
+    val darkPhoto = FlashTheme.isDark
+    val photoGround = remember(wallpaperCustom, wallpaper, darkPhoto) {
+        if (wallpaper == FlashChatWallpaper.Custom && FlashPhoto.parse(wallpaperCustom) != null) {
+            chatWallpaperGround(wallpaper, darkPhoto, wallpaperCustom)
+        } else null
+    }
     val timelineUpdate = remember(timelineTracker, messages) {
         val preMutationAtBottom = if (anchorHolder.settledMessages == null) true else anchorHolder.lastAnchorWasAtBottom
         pagingTracker.onMessagesObserved(messages)
@@ -422,7 +429,7 @@ fun FlashMessageList(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .flashChatWallpaper(wallpaper, wallpaperCustom)
+                .flashChatWallpaper(wallpaper, wallpaperCustom, wallpaperImage)
                 .padding(horizontal = FlashSpacing.space12),
             state = listState,
             contentPadding = flashListContentPadding(contentPadding, chromePadding),
@@ -498,7 +505,7 @@ fun FlashMessageList(
 
             Column(modifier = Modifier.then(flashAnimateItem(motion))) {
                 row.daySeparator?.let { label ->
-                    FlashDaySeparator(label = label)
+                    FlashDaySeparator(label = label, photoGround = photoGround)
                 }
 
                 val rowModifier = Modifier
@@ -686,8 +693,14 @@ fun FlashMessageList(
 @Composable
 private fun FlashDaySeparator(
     label: String,
+    photoGround: androidx.compose.ui.graphics.Color?,
     modifier: Modifier = Modifier,
 ) {
+    val colors = FlashTheme.colors
+    val outline = if (photoGround == null) colors.borderSubtle else {
+        if (com.transfer.flash.ui.theme.FlashContrast.ratio(photoGround, Color.Black) >= 3f) Color.Black
+        else Color.White
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -701,13 +714,13 @@ private fun FlashDaySeparator(
         FlashText(
             text = label,
             style = FlashTheme.typography.metadataEmphasis,
-            color = FlashTheme.colors.textTertiary,
+            color = if (photoGround == null) colors.textTertiary else colors.textPrimary,
             modifier = Modifier
                 .clip(FlashShapes.avatar)
                 .background(FlashTheme.colors.backgroundSurface)
                 .border(
                     FlashDimensions.borderHairline,
-                    FlashTheme.colors.borderSubtle,
+                    outline,
                     FlashShapes.avatar,
                 )
                 .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space4),

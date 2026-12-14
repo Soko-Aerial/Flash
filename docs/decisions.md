@@ -9779,3 +9779,7 @@ Keep All chats as the default scope and let This chat override it. A reset inher
 ### ADR-374 amendment · New theme from a colour (2026-12-14)
 
 Edit the name and seed inside Settings → Appearance → Themes. Preview both light and dark palettes with the existing mini chat and tell the user when the contrast clamp changes either. Save only a validated v1 document through the eight-slot library. Refuse duplicate names and leave existing themes intact. Export and import need no separate format.
+
+### ADR-355 amendment · Local photo wallpaper (2026-12-14)
+
+Choose a photo in either scope. Sample at import, honour orientation, store bounded JPEGs by content hash and keep paths out of preferences. Use 2048 px normally, 1280 px on LOW and a flat average on ULTRA_LOW. Cache the focused crop and apply the dark-only dim during drawing. Delete orphaned images at startup and exclude the directory from backup. Keep the ADR-403 source opaque.

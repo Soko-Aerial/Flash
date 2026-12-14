@@ -10768,6 +10768,18 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Compare light and dark captures from CUST-08 against the reference. Pass only with the owner's explicit visual acceptance.
 - Status: TODO
 
+### CUST-09 — Use a private photo as the wallpaper for one chat or all chats (CHAT-CUSTOMIZATION-PORT §4 C9)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — On both hosts select local and global photos. Drag, adjust dim 0/30/60%, toggle blur, change mode, undo, restart and test missing-file inheritance. Test cancellation, storage full, garbage, HEIC, WebP, first GIF frame, all orientations and duplicates. Unsupported formats must give a sentence. Check fallback, backup exclusion, cleanup, contrast, 1280 px LOW and average-only ULTRA_LOW. Measure 12 and 50 MP import time and peak memory on the slowest phone and verify idle capture remains zero. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
+### CUST-09-SIGNOFF — Use a private photo as the wallpaper for one chat or all chats (CHAT-CUSTOMIZATION-PORT §5.5)
+
+- Setup — owner, both hosts and research references from the design.
+- Compare light and dark captures from CUST-09 against the reference. Pass only with the owner's explicit visual acceptance.
+- Status: TODO
+
 ### CUST-05 — Message text size (CHAT-CUSTOMIZATION-PORT §4 C5, Q3)
 
 - Setup: Android and desktop. Use 320 dp, both directions, light/dark, LOW/ULTRA_LOW, keyboard and TalkBack. Prepare mixed Arabic and English text with punctuation, a long highlighted link, reply, captioned album, emoji-only message and a grouped outgoing sequence with wash.

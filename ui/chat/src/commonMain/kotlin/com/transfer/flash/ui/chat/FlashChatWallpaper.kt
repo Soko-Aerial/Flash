@@ -188,6 +188,10 @@ public fun chatWallpaperStops(
     custom: String = FlashChatWallpaper.DefaultCustomColour,
 ): List<Color> {
     if (wallpaper == FlashChatWallpaper.Custom) {
+        FlashPhoto.parse(custom)?.let { photo ->
+            val average = requireNotNull(parseFlashWallpaperColour(photo.average))
+            return listOf(if (dark) lerp(average, Color.Black, photo.dim / 100f) else average)
+        }
         val base = parseFlashWallpaperColour(custom)
             ?: parseFlashWallpaperColour(FlashChatWallpaper.DefaultCustomColour)!!
         // The palette is deliberately light (bubbles are opaque and keep their own depth). In dark
@@ -225,10 +229,27 @@ public fun flashChatWallpaperGround(
 public fun Modifier.flashChatWallpaper(
     wallpaper: FlashChatWallpaper,
     custom: String = FlashChatWallpaper.DefaultCustomColour,
+    image: androidx.compose.ui.graphics.ImageBitmap? = null,
 ): Modifier {
     val colors = FlashTheme.colors
     val dark = FlashTheme.isDark
     val flat = FlashTheme.ultraLowUi
+    if (image != null && !flat) {
+        val photo = remember(custom) { FlashPhoto.parse(custom) }
+        if (photo != null) return this.then(remember(image, photo, dark) {
+            Modifier.drawWithCache {
+                val target = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+                val (offset, crop) = FlashPhotoMath.crop(
+                    androidx.compose.ui.unit.IntSize(image.width, image.height), target, photo.x, photo.y,
+                )
+                val scrim = Color.Black.copy(alpha = photo.dim / 100f)
+                onDrawBehind {
+                    drawImage(image, srcOffset = offset, srcSize = crop, dstSize = target)
+                    if (dark && photo.dim > 0) drawRect(scrim)
+                }
+            }
+        })
+    }
     val draw = remember(wallpaper, colors, dark, flat, custom) {
         // `drawWithCache`, not `drawBehind`: the gradient Brush and the dot grid are rebuilt only
         // when the viewport size or the theme changes, not on every scroll frame.

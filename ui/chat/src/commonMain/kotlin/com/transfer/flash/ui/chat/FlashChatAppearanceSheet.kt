@@ -76,6 +76,7 @@ public fun FlashChatAppearanceSheet(
      */
     onAccent: ((Color?) -> Unit)? = null,
     localWallpaper: FlashWallpaperChoice? = null,
+    photoHost: FlashPhotoHost? = null,
     onLocalWallpaper: ((FlashWallpaperChoice?) -> Unit)? = null,
     onGlobalWallpaper: ((FlashWallpaperChoice) -> Unit)? = null,
 ) {
@@ -161,6 +162,12 @@ public fun FlashChatAppearanceSheet(
             }
             val wallpaper = visible.preset
             val custom = visible.custom
+            val isPhoto = remember(visible) { FlashPhoto.parse(visible.custom) != null }
+            val customColour = if (isPhoto) FlashChatWallpaper.DefaultCustomColour else custom
+            if (photoHost != null) androidx.compose.runtime.key(conversationId, thisChat.value, visible, photoHost) {
+                FlashPhotoEditor(photoHost, visible, ::choose)
+            }
+            if (!isPhoto) {
             // Live preview: the field with its day chip and two bubbles. Text is never placed
             // directly on the pattern — every bubble keeps its own opaque surface.
             Box(
@@ -204,6 +211,7 @@ public fun FlashChatAppearanceSheet(
                 }
             }
 
+            }
             FlashText(
                 text = "Presets",
                 style = typography.metadataEmphasis,
@@ -223,9 +231,9 @@ public fun FlashChatAppearanceSheet(
                         PresetTile(
                             label = preset.label,
                             wallpaper = preset.wallpaper,
-                            custom = custom,
+                            custom = customColour,
                             selected = preset.wallpaper == wallpaper,
-                            onSelect = { choose(visible.copy(preset = preset.wallpaper)) },
+                            onSelect = { choose(FlashWallpaperChoice(preset.wallpaper, customColour)) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -234,9 +242,9 @@ public fun FlashChatAppearanceSheet(
                         PresetTile(
                             label = "Yours",
                             wallpaper = FlashChatWallpaper.Custom,
-                            custom = custom,
-                            selected = wallpaper == FlashChatWallpaper.Custom,
-                            onSelect = { choose(visible.copy(preset = FlashChatWallpaper.Custom)) },
+                            custom = customColour,
+                            selected = !isPhoto && wallpaper == FlashChatWallpaper.Custom,
+                            onSelect = { choose(FlashWallpaperChoice(FlashChatWallpaper.Custom, customColour)) },
                             modifier = Modifier.weight(1f),
                         )
                         // Task 7d added two presets, so the last row (and the Yours tile with it) can
@@ -367,7 +375,7 @@ public fun FlashChatAppearanceSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FlashText(
-                    text = "Applied · ${chatWallpaperLabel(wallpaper)}",
+                    text = if (isPhoto) "Applied · Photo" else "Applied · ${chatWallpaperLabel(wallpaper)}",
                     style = typography.metadataDefault,
                     color = colors.textTertiary,
                     modifier = Modifier.weight(1f),

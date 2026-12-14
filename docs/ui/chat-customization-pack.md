@@ -135,3 +135,19 @@ Edit the name and seed inside Settings → Appearance → Themes. Preview both l
 | Flash swatches and a keyboard-friendly hue slider with exact RGB input | Flash identity and local control | Owner, 2026-12-01 | CUST-08 |
 
 Verify with FlashColourThemeTest and CUST-08. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+## C9 — Local photo wallpaper
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T3 verified, “JPEG” and “blur”.
+
+Choose a photo in either scope. Sample at import, honour orientation, store bounded JPEGs by content hash and keep paths out of preferences. Use 2048 px normally, 1280 px on LOW and a flat average on ULTRA_LOW. Cache the focused crop and apply the dark-only dim during drawing. Delete orphaned images at startup and exclude the directory from backup. Keep the ADR-403 source opaque.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| No sharing or motion. Q7 uses a lower sampling cap or a flat average | Flash identity and local control | Owner, 2026-12-01 | CUST-09 |
+
+Verify with CUST-09 and CUST-PERF-01. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+C9 platform checks, verified 2026-12-14 — [ImageReadParam](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/imageio/ImageReadParam.html) supports source subsampling. Desktop uses installed ImageIO readers, reads frame zero and reports unsupported formats including HEIC or WebP when no reader exists. [Compose draw cache](https://developer.android.com/develop/ui/compose/graphics/draw/modifiers) retains crop geometry and scrim until input or size changes. [Drag input](https://developer.android.com/develop/ui/compose/touch-input/pointer-input/drag-composables) has equivalent keyboard sliders.
+
+A local Custom token carries p1, SHA-256, average RGB, dim and two percentages, optional pre-blurred JPEG digest and enabled bit. A blur request generates a separate JPEG once, allowing Undo without source access. Each saved variant is content-addressed. The picker never shares original metadata. Unreferenced imports are eligible for deletion at next startup. Day labels use opaque surfaces, with an outline chosen against the average.

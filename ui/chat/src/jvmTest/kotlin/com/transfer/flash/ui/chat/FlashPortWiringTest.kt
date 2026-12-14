@@ -57,4 +57,18 @@ class FlashPortWiringTest {
         assertTrue("ThemePresetMiniChat(palette)" in editor && "FlashThemePresetMath.clampReport" in editor)
         assertTrue("onSave(FlashThemePresetCodec.encode(preset))" in editor)
     }
+
+    @Test
+    fun sampledPhotoIsInsideTheCachedBackdropAndOutsideBackup() {
+        hosts().forEach { assertTrue("photoHost = com.transfer.flash.ui.chat.FlashPhotoHost(" in it) }
+        val conversation = ui("chat/FlashConversationScreen").substringAfter(".flashBackdropSource(")
+        assertTrue("wallpaperImage = photoFrame.image" in conversation)
+        val wall = ui("chat/FlashChatWallpaper").substringAfter("if (image != null && !flat)")
+        assertTrue("FlashPhotoMath.crop" in wall.substringAfter("Modifier.drawWithCache").substringBefore("onDrawBehind"))
+        assertTrue("drawImage(image" in wall.substringAfter("onDrawBehind"))
+        val xml = root.resolve("app/src/main/res/xml")
+        for ((file, count) in listOf("backup_rules" to 1, "data_extraction_rules" to 2)) {
+            assertTrue(xml.resolve("$file.xml").readText().split("path=\"wallpapers\"").size == count + 1)
+        }
+    }
 }

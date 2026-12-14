@@ -19858,3 +19858,11 @@ Status: OPEN for default desktop test isolation. Use the private namespace for a
 The first isolated run established local sessions successfully but mapped the Gradle user to UID 0 inside the namespace. Java resolved user.home to /root, so Skiko could not unpack its native library (Library.unpackIfNeeded, Permission denied, then 24 render failures). The nested user namespace above restores the workstation UID and home after link setup without restoring host networking.
 
 The same UID issue prevented three Robolectric suites from creating /root/.robolectric-download-lock. With the nested mapping, desktop ran 413 tests with 408 passing and five existing skips. The isolated log showed only 127.0.0.1, 192.0.2.1 and the test multicast destination. No fixture was filtered out.
+
+## ERROR-1151 — Desktop loopback offer timeout during C9 verification
+
+2026-12-14 · Linux JVM, isolated network with loopback and dummy multicast adapter (ERROR-1150). In the first C9 desktop run, FlashDesktopEngineTest.kt:353 reported “no offer arrived”. The receiver saw a session, the sender accepted the request, then the receiver's active list failed to show hello.bin within the test deadline. This happened before checking auto-accept. The cause is unknown. No change to transfer behaviour or test timeouts. Repeat the complete isolated desktop suite and collect session transitions if this recurs.
+
+Status: OPEN
+
+The unchanged complete desktop retry passed including this test. Keep the timing issue open pending diagnosis if reproduced.

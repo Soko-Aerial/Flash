@@ -2330,6 +2330,7 @@ private fun FlashShell(
         }
 
         // One coherent snapshot. Never open Undo on a transient empty map.
+        val photoTier by engine.performanceMode.collectAsStateWithLifecycle()
         val appearance by store.wallpaperSettings.collectAsStateWithLifecycle(initialValue = null)
         val (chatWallpaper, chatWallpaperCustom, chatWallpapers) = appearance ?: return@pane
         // Task 7b: the stored per-conversation accents ("id=#RRGGBB;..."). Read here, in the
@@ -2416,6 +2417,10 @@ private fun FlashShell(
             quickReactions = quickReactions,
             sendByEnter = sendByEnter,
             chatWallpaperCustom = chatWallpaperCustom,
+            photoHost = com.transfer.flash.ui.chat.FlashPhotoHost(
+                File(toastContext.filesDir, "wallpapers").path,
+                photoTier == FlashPerformanceMode.LOW || photoTier == FlashPerformanceMode.ULTRA_LOW,
+            ),
             localWallpaper = remember(chatWallpapers, conversationId) {
                 conversationId?.let { FlashChatWallpaperCodec.decode(chatWallpapers)[it] }
             },

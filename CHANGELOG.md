@@ -7,6 +7,8 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Use a private photo as the wallpaper for one chat or all chats.
+
 - Create a theme from a colour and preview light and dark modes.
 
 - Choose Compact or Comfortable previews in Settings → Chats.

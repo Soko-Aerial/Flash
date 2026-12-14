@@ -927,6 +927,8 @@ This section must be updated by the AI as implementation progresses.
 
 ## Current Phase
 
+**2026-12-14 — C9 — Use a private photo as the wallpaper for one chat or all chats** Local host results in logs/handoff.md. CUST-09 and parity remain open.
+
 **2026-12-14 — C8 — Create a theme from a colour and preview light and dark modes** Local host results in logs/handoff.md. CUST-08 and parity remain open.
 
 **2026-12-14 — C7 — Choose Compact or Comfortable previews in Settings → Chats** Local host results in logs/handoff.md. CUST-07 and parity remain open.

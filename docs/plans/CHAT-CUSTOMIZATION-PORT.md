@@ -567,3 +567,11 @@ Edit the name and seed inside Settings → Appearance → Themes. Preview both l
 See [design](../ui/chat-customization-pack.md) and FlashColourThemeTest and CUST-08. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
 
 C8 host evidence and review are in logs/progress.md. CUST-08 remains open.
+
+### 2026-12-14 — C9 explain-back · Local photo wallpaper
+
+Choose a photo in either scope. Sample at import, honour orientation, store bounded JPEGs by content hash and keep paths out of preferences. Use 2048 px normally, 1280 px on LOW and a flat average on ULTRA_LOW. Cache the focused crop and apply the dark-only dim during drawing. Delete orphaned images at startup and exclude the directory from backup. Keep the ADR-403 source opaque.
+
+See [design](../ui/chat-customization-pack.md) and CUST-09 and CUST-PERF-01. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C9 host evidence and review are in logs/progress.md. CUST-09 remains open.

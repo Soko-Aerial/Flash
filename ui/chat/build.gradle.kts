@@ -81,6 +81,9 @@ kotlin {
     }
 
     sourceSets {
+        // JVM file primitives shared by the Android and desktop photo stores.
+        getByName("androidMain").kotlin.srcDir("src/photoMain/kotlin")
+        getByName("jvmMain").kotlin.srcDir("src/photoMain/kotlin")
         commonMain.dependencies {
             // All four are already KMP, which is the whole reason this module can be converted now:
             // `:core:common` (Phase 06), `:core:messaging` (Phase 11), `:ui:theme` (17 + 18) and

@@ -266,6 +266,7 @@ public class DesktopEngine(
 
     /** The name this run presents to peers: the override when there is one, else the persisted name. */
     private fun effectiveFriendlyName(): String = nameOverride ?: identityStore.getIdentity().friendlyName
+    internal val wallpaperDirectory = File(stateDir, "wallpapers")
     private val settingsStore = DesktopSettingsStore(stateDir)
     private val _settings = MutableStateFlow(settingsStore.loadSettings())
     public val settings: StateFlow<DesktopSettings> = _settings.asStateFlow()
@@ -1437,6 +1438,12 @@ public class DesktopEngine(
     // Composition — the Phase 16 harness wiring, verbatim in shape.
     // -------------------------------------------------------------------------
     private fun assemble() {
+        val saved = _settings.value
+        runCatching {
+            com.transfer.flash.ui.chat.FlashPhotoFiles.cleanup(
+                wallpaperDirectory, saved.chatWallpaper, saved.chatWallpaperCustom, saved.chatWallpapers,
+            )
+        }
         val localId = identity.deviceId.value
 
         // Bring-up breadcrumbs, with elapsed time.

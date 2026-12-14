@@ -3103,6 +3103,9 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     }.collectAsState()
     // Task 7b: one collector carries the whole chat appearance (wallpaper + per-conversation
     // accents), so the pane keeps the same number of collectors as before.
+    val photoTier by remember(engine) {
+        engine.settings.map { it.performanceMode ?: FlashPerformanceMode.HIGH }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.performanceMode ?: FlashPerformanceMode.HIGH)
     val chatWallpapers by remember(engine) {
         engine.settings.map { it.chatWallpapers }.distinctUntilChanged()
     }.collectAsState(initial = engine.settings.value.chatWallpapers)
@@ -3283,6 +3286,10 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         quickReactions = quickReactions,
         sendByEnter = sendByEnter,
         chatWallpaperCustom = chatAppearance.second,
+        photoHost = com.transfer.flash.ui.chat.FlashPhotoHost(
+            engine.wallpaperDirectory.path,
+            photoTier == FlashPerformanceMode.LOW || photoTier == FlashPerformanceMode.ULTRA_LOW,
+        ),
         localWallpaper = remember(chatWallpapers, convId) {
             convId?.let { FlashChatWallpaperCodec.decode(chatWallpapers)[it] }
         },

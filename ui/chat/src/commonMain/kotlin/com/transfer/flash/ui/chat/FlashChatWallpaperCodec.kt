@@ -19,6 +19,7 @@ public object FlashChatWallpaperCodec {
         id.none { it == ';' || it == '=' || it.isISOControl() }
 
     private fun parse(token: String): FlashWallpaperChoice? {
+        FlashPhoto.parse(token)?.let { return it.choice() }
         if (rgb.matches(token)) return FlashWallpaperChoice(FlashChatWallpaper.Custom, token.uppercase())
         val preset = FlashChatWallpaper.entries.firstOrNull {
             it != FlashChatWallpaper.Custom && it.storageKey == token
@@ -44,8 +45,12 @@ public object FlashChatWallpaperCodec {
     /** Limit even hand-built maps, dropping the oldest valid entry first. */
     public fun encode(choices: Map<String, FlashWallpaperChoice>): String =
         choices.mapNotNull { (id, choice) ->
-            val token = if (choice.preset == FlashChatWallpaper.Custom) choice.custom.uppercase() else choice.preset.storageKey
-            if (!valid(id) || (choice.preset == FlashChatWallpaper.Custom && !rgb.matches(token))) null
+            val token = when {
+                choice.preset != FlashChatWallpaper.Custom -> choice.preset.storageKey
+                rgb.matches(choice.custom) -> choice.custom.uppercase()
+                else -> FlashPhoto.parse(choice.custom)?.token() ?: return@mapNotNull null
+            }
+            if (!valid(id)) null
             else "$id=$token"
         }.takeLast(LIMIT).joinToString(";")
 

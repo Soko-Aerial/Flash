@@ -25,6 +25,7 @@
         <exclude domain="file" path="logs" />
         <exclude domain="file" path="swarm" />
         <exclude domain="file" path="FlashReceived" />
+        <exclude domain="file" path="wallpapers" />
         <exclude domain="file" path="sent" />
     </cloud-backup>
     <device-transfer>
@@ -35,6 +36,7 @@
         <exclude domain="file" path="logs" />
         <exclude domain="file" path="swarm" />
         <exclude domain="file" path="FlashReceived" />
+        <exclude domain="file" path="wallpapers" />
         <exclude domain="file" path="sent" />
     </device-transfer>
 </data-extraction-rules>

@@ -1,5 +1,26 @@
 # Progress Log
 
+## 2026-12-14 · Customization C9 — Use a private photo as the wallpaper for one chat or all chats
+
+Local `feature/chat-customization-c6-c12`, parent `21cdcf6f`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.
+
+- `:ui:chat:jvmTest` 147/1200/0/0/0
+- `:ui:chat:testAndroidHostTest` 117/1099/0/0/0
+- `:core:persistence:jvmTest` 14/95/0/0/0
+- `:core:persistence:testAndroidHostTest` 7/75/0/0/0
+- `:desktop:jvmTest` 67/416/0/0/5
+- `:desktop:compileKotlinJvm` BUILD SUCCESSFUL
+- `:app:testDebugUnitTest` 36/248/0/0/0
+- `:app:assembleDebug` BUILD SUCCESSFUL
+- Total 388/3133/0/0/5, 3128 passed.
+
+1. AX.1 and AX.5 — design and decision in [plan §13](../docs/plans/CHAT-CUSTOMIZATION-PORT.md) and linked component before code. AX.2–4 and C9.1 — ADR-355 amendment. FlashPhotoTest bounds crop, average and local tokens. FlashPhotoImportTest covers decoding, EXIF 90/180/270, blur, content hashing, repair, missing files and cleanup. FlashPortWiringTest.sampledPhotoIsInsideTheCachedBackdropAndOutsideBackup and the two scope reload tests pin both hosts.
+2. Adversarial checks — On both hosts select local and global photos. Drag, adjust dim 0/30/60%, toggle blur, change mode, undo, restart and test missing-file inheritance. Test cancellation, storage full, garbage, HEIC, WebP, first GIF frame, all orientations and duplicates. Unsupported formats must give a sentence. Check fallback, backup exclusion, cleanup, contrast, 1280 px LOW and average-only ULTRA_LOW. Measure 12 and 50 MP import time and peak memory on the slowest phone and verify idle capture remains zero. Additional checks for cold restart, RTL, 320 dp, 200% font and keyboard-only operation remain in CUST-09.
+3. Independent diff review — Review found overlapping picker and blur jobs, loss of fractional drag, undimmed outline contrast and stale failed loads. Scoped pending edits and guarded overlapping work, accumulated fractional positions, handled mirrored EXIF, used the rendered ground and revalidated content on duplicate import. Matched DesktopMain Auto = HIGH explicitly. The new LOW test initially expected 1000 px. ImageIO takes every eighth pixel (ceil(10000/1280)), so the exact result is 1250 px. Rotation is asserted by output dimensions and corner pixels. No test weakened. AX.6 host evidence above. JVM 50 MP binary PNG summed heap pool peaks 81,935,032 bytes against 34,749,112 at baseline, see logs/experiments.md. Desktop HEIC/WebP depend on installed ImageIO readers. No new dependency. First desktop suite timed out in the loopback file offer test (ERROR-1151). Unchanged full retry passed. Lint next at C10.
+
+Physical checks and visual parity unverified. Next — C10. No push or deployment.
+
+
 ## 2026-12-14 · Customization C8 — Create a theme from a colour and preview light and dark modes
 
 Local `feature/chat-customization-c6-c12`, parent `700d489d`. Tasks grouped only within the same module, using the private network in ERROR-1150 for the host suites after checking free -h and at least 4 GiB available. Command prefix `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process`. JUnit XML suites/tests/failures/errors/skips.

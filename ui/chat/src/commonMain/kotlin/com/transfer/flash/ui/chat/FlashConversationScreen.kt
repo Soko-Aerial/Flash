@@ -395,6 +395,7 @@ fun FlashConversationScreen(
     onSetChatWallpaper: ((FlashChatWallpaper) -> Unit)? = null,
     onSetChatWallpaperCustom: ((String) -> Unit)? = null,
     localWallpaper: FlashWallpaperChoice? = null,
+    photoHost: FlashPhotoHost? = null,
     onLocalWallpaper: ((FlashWallpaperChoice?) -> Unit)? = null,
     onGlobalWallpaper: ((FlashWallpaperChoice) -> Unit)? = null,
     /**
@@ -877,9 +878,11 @@ fun FlashConversationScreen(
         highTier = FlashTheme.highTier,
     )
     val conversationBackdrop = rememberFlashBackdrop(enabled = chromeGlassMode == FlashChromeGlassMode.Blur)
-    val activeWallpaper = remember(localWallpaper, chatWallpaper, chatWallpaperCustom) {
-        FlashChatWallpaperCodec.resolve(localWallpaper, FlashWallpaperChoice(chatWallpaper, chatWallpaperCustom))
-    }
+    val globalWallpaper = remember(chatWallpaper, chatWallpaperCustom) { FlashWallpaperChoice(chatWallpaper, chatWallpaperCustom) }
+    val photoFrame = rememberPhotoFrame(
+        photoHost, FlashChatWallpaperCodec.resolve(localWallpaper, globalWallpaper), globalWallpaper,
+    )
+    val activeWallpaper = photoFrame.choice
     val wallpaperGround = flashChatWallpaperGround(activeWallpaper.preset, activeWallpaper.custom)
 
     CompositionLocalProvider(LocalFlashBackdrop provides conversationBackdrop) {
@@ -1548,6 +1551,7 @@ fun FlashConversationScreen(
                 highlightedMessageId = highlightedMessageId,
                 wallpaper = activeWallpaper.preset,
                 wallpaperCustom = activeWallpaper.custom,
+                wallpaperImage = photoFrame.image,
                 topBanners = if (hasScrollableBanners) {
                     {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -2233,6 +2237,7 @@ fun FlashConversationScreen(
     // ADR-355: the chat wallpaper picker. Task 7b adds the per-conversation accent section to it.
     if (showChatAppearance) {
         FlashChatAppearanceSheet(
+            photoHost = photoHost,
             localWallpaper = localWallpaper,
             onLocalWallpaper = onLocalWallpaper,
             onGlobalWallpaper = onGlobalWallpaper,
