@@ -127,6 +127,10 @@ Per-component docs use [`component-doc-template.md`](component-doc-template.md).
 
 ---
 
+## Chat customization C6–C12 · 2026-12-16
+
+Host implementation and verification recorded in [the plan](../plans/CHAT-CUSTOMIZATION-PORT.md). [Chat customization](chat-customization-pack.md) covers per-chat and photo backgrounds, colour themes, folder navigation and direct suggestions. [Chat list](chat-list.md) covers density and [performance](performance.md) covers presentation-only battery savings. Device, performance and visual acceptance remain open.
+
 ## Shared systems (cross-cutting docs)
 
 | Doc | Scope |

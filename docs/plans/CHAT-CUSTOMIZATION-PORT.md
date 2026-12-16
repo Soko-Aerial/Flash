@@ -1,6 +1,6 @@
 # Chat Customization Port Plan (Telegram-inspired settings, Flash identity)
 
-Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3–C5 host-verified through 2026-12-13, C6-C12 PLANNED (C12 unblocked by Q6). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
+Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3–C5 host-verified through 2026-12-13, C6–C12 implemented and clean host gate passed (2026-12-14 on `aadda3c7`, finalized 2026-12-16; physical checks and owner visual review open). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
 Source research: `docs/ui/telegram-customization-research.md` (ranked list §5, comparison table §4, skip list §6).
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
@@ -599,3 +599,7 @@ Settings → Performance → Save battery on effects defaults to Off. Read the s
 See [design](../ui/performance.md) and FlashEffectsPolicyTest and CUST-12. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
 
 C12 host evidence and review are in logs/progress.md. CUST-12 remains open.
+
+### 2026-12-16 — Final host verification
+
+Local C6–C12 commits run from `d419de41` to `aadda3c7` (followed by doc summary commit `0c915cc7` and this final docs pass). Clean cross-module gate (2026-12-14): Total 602/5165/0/0/6, 5159 passed. Counts are suites/tests/failures/errors/skips across distinct tasks in the clean pass. Android lint reported 0 errors, 153 warnings and 1 hint. See [progress](../../logs/progress.md) for exact commands, skipped tests, intermittent retries (`ERROR-1151`, `ERROR-125`), and isolation incident `ERROR-1150`. All device and visual checks remain `Status: TODO`.
