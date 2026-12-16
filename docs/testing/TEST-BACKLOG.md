@@ -10559,3 +10559,16 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 | CFACC-01..08 | C1/C2 | Account pool: add (valid token, token without analytics), two orgs on two accounts, two orgs on one account, move an org, backup failover, warning at a low threshold, master restart | As in the Cloudflare plan §5 table; run on the test server (D-16) |
 | CFTURN-09 | C4 | — | OBSOLETE before written: push is on hold (D-15) |
 | CFSFU-01..10 | C3 | Written when C3 starts (blocked on OD-2) | — |
+
+## 2026-12-11 — Meshtastic LoRa radios, phase L0 ([MESHTASTIC-LORA-PLAN](../plans/MESHTASTIC-LORA-PLAN.md) section 15; PLANNED, run with the stock Meshtastic app)
+
+| ID | Phase | Check | Pass |
+|---|---|---|---|
+| MESH-B01 | L0 | Flash the X1 with current Meshtastic firmware; record the version | Boots and pairs with the Meshtastic Android app |
+| MESH-B02 | L0 | Range Test module, boat heading out from a shore relay at a known height | SNR and RSSI logged against distance until the link drops |
+| MESH-B03 | L0 | What the X1 button sends on Meshtastic (single, double, triple and long press) | Recorded; does any press send an alert or position? (OD-L5) |
+| MESH-B04 | L0 | One org-wide setting plus 2 team channels; radio A (team 1) between B and C (team 2) | B and C exchange messages through A; A cannot read them |
+| MESH-B05 | L0 | All radios at a 1-min position interval for 30 min | Channel utilisation and airtime figures from telemetry |
+| MESH-B06 | L0 | BLE PIN on the screenless X1: default, set a fixed PIN, wrong PIN refused | Recorded |
+| MESH-B07 | L0 | Bell-character text to a radio with External Notification on | The X1 buzzes and vibrates |
+| MESH-B08 | L0 | Battery life at the chosen position interval | Hours recorded |
