@@ -41,4 +41,9 @@ class FlashThemePresetSettingsWiringTest {
         assertTrue(source.contains("selected = model.selectedThemePreset"))
         assertTrue(source.contains("notice = themePresetNotice"))
     }
+
+    @Test
+    fun creationUsesTheLiveCatalogAndImportPath() {
+        assertTrue("FlashColourEditor(model.themePresetCatalog, onCreateThemePreset)" in settingsScreenSource())
+    }
 }

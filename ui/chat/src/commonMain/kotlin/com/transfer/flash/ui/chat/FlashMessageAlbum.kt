@@ -156,7 +156,7 @@ public fun FlashMessageAlbumRow(
     val surfaceBackground = selectionTint?.compositeOver(background) ?: background
     val shape = FlashShapes.bubbleGrouped
     val isDark = FlashTheme.isDark
-    val gradientEnabled = FlashBubbleGradientMath.enabled(
+    val gradientEnabled = !FlashTheme.powerEffects.disableWash && FlashBubbleGradientMath.enabled(
         isMine = row.isMine,
         minimalChrome = FlashTheme.minimalChrome,
         ultraLowUi = FlashTheme.ultraLowUi,

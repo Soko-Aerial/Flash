@@ -167,7 +167,10 @@ class RealFlashChatRepositoryTest {
                     .groupBy { it.conversationId }
                     .map { (conversationId, rows) ->
                         val newest = rows.maxByOrNull { it.sentAt }!!
-                        ConversationPreview(conversationId, newest.text, newest.sentAt)
+                        ConversationPreview(
+                            conversationId, newest.text, newest.sentAt,
+                            newest.senderId, newest.senderName, newest.attachmentName,
+                        )
                     },
             ).asStateFlow()
 
@@ -452,6 +455,7 @@ class RealFlashChatRepositoryTest {
             flow.value = draft
         }
 
+        override fun observePreviews() = flow.map { drafts.values.toList() }
         override fun observeDraft(conversationId: String): Flow<DraftEntity?> = flow
 
         override suspend fun clear(conversationId: String) {
@@ -2011,6 +2015,35 @@ class RealFlashChatRepositoryTest {
      * shell shows the skeleton until it flips, so it MUST flip even when Room has nothing — a
      * genuinely fresh install has to be able to reach the first-run panel.
      */
+    @Test
+    fun groupPreviewsUseTheActualSenderAndDraftPrecedence() = runBlocking {
+        val conversations = FakeConversationDao()
+        val messages = FakeMessageDao()
+        for ((id, text) in listOf("voice" to "vmsg:2000:10,20", "attachment" to "")) {
+            conversations.upsert(ConversationEntity(id, "Team", true))
+            messages.insert(
+                MessageEntity(
+                    localId = id, conversationId = id, senderId = "peer-a", senderName = "Ana",
+                    text = text, sentAt = 1000L, status = "SENT", attachmentName = "file.pdf",
+                ),
+            )
+        }
+        val repo = newRepository(conversationDao = conversations, messageDao = messages)
+        kotlinx.coroutines.withTimeout(5000) {
+            val initial = repo.chatListState.first { it.items.size == 2 }.items.associateBy { it.id }
+            assertEquals("Ana: Voice message", initial.getValue("voice").comfortablePreview)
+            assertEquals("Voice message", initial.getValue("voice").previewText)
+            assertEquals("Ana: file.pdf", initial.getValue("attachment").comfortablePreview)
+            repo.saveDraft("voice", "hello")
+            val changed = repo.chatListState.first { state ->
+                state.items.any { it.id == "voice" && it.previewText == "Draft: hello" }
+            }
+            val item = changed.items.single { it.id == "voice" }
+            assertEquals("Draft: hello", item.comfortablePreview)
+            assertFalse(item.previewIsMedia)
+        }
+    }
+
     @Test
     fun `chat list reports hasLoaded once Room answers, even when empty`() = runBlocking {
         val repository = newRepository()
@@ -4600,5 +4633,103 @@ class RealFlashChatRepositoryTest {
     private companion object {
         /** Mirrors `RealFlashChatRepository.OUTBOX_GIVE_UP_AFTER_MS` (private to the repository). */
         const val OUTBOX_GIVE_UP_BUDGET_MS = 30 * 60 * 1000L
+    }
+
+    @Test
+    fun lookRequiresTrustedDirectSessionAndDurableOutbox() = runBlocking<Unit> {
+        val threads = FakeConversationDao()
+        threads.upsert(ConversationEntity("peer", "Peer", false))
+        val outbox = FakeOutboxDao()
+        val accepted = mutableListOf<String>()
+        val sent = CompletableDeferred<MessageWireFrame.Look>()
+        var trusted = false
+        val features = MutableStateFlow(emptySet<String>())
+        val repo = RealFlashChatRepository(
+            localDeviceId = "me", localDisplayName = "Me", messageDao = FakeMessageDao(),
+            conversationDao = threads, outboxDao = outbox, receiptDao = FakeReceiptDao(),
+            draftDao = FakeDraftDao(), recentSearchDao = FakeRecentSearchDao(), reactionDao = FakeReactionDao(),
+            ioDispatcher = testDispatcher, isTrustedPeer = { trusted }, peerFeatures = { features.value },
+            receiveLook = { peer, offer -> accepted += peer + offer.preset },
+            transportSink = MessageTransportSink { _, msg ->
+                if (msg is MessageWireFrame.Look) sent.complete(msg)
+                true
+            },
+        )
+        try {
+            val frame = MessageWireFrame.Look("lk1-" + "1".repeat(48), "aurora", null, null)
+            trusted = true
+            assertFalse(repo.canSuggestLook("peer"))
+            repo.onInboundWireFrame(frame, "peer")
+            features.value = setOf("lk1")
+            trusted = false
+            assertFalse(repo.canSuggestLook("peer"))
+            repo.onInboundWireFrame(frame, "peer")
+            trusted = true
+            repo.onInboundWireFrame(frame, null)
+            repo.onInboundWireFrame(frame, "deleted")
+            threads.upsert(ConversationEntity("group", "Group", true))
+            repo.onInboundWireFrame(frame, "group")
+            assertTrue(accepted.isEmpty())
+            repo.onInboundWireFrame(frame, "peer")
+            assertEquals(listOf("peeraurora"), accepted)
+            assertTrue(repo.canSuggestLook("peer"))
+            repo.suggestLook("peer", "aurora", null, null)
+            val wire = withTimeout(5000) { sent.await() }
+            assertEquals("aurora", wire.preset)
+            assertTrue(outbox.queue.containsKey(wire.id))
+            repo.onInboundWireFrame(MessageWireFrame.DeliveryReceipt(wire.id, "me", "peer", 1L), "peer")
+            assertFalse(outbox.queue.containsKey(wire.id))
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun offlineLookRechecksNegotiationRevocationAndDeletionAtDrain() = runBlocking<Unit> {
+        for (outcome in listOf("deliver", "revoked", "deleted")) {
+            val threads = FakeConversationDao()
+            threads.upsert(ConversationEntity("peer", "Peer", false))
+            val outbox = FakeOutboxDao()
+            val trusted = MutableStateFlow(true)
+            val features = MutableStateFlow(setOf("lk1"))
+            val negotiated = CompletableDeferred<Unit>()
+            val delivered = CompletableDeferred<Unit>()
+            val repo = RealFlashChatRepository(
+                localDeviceId = "me", localDisplayName = "Me", messageDao = FakeMessageDao(),
+                conversationDao = threads, outboxDao = outbox, receiptDao = FakeReceiptDao(),
+                draftDao = FakeDraftDao(), recentSearchDao = FakeRecentSearchDao(), reactionDao = FakeReactionDao(),
+                ioDispatcher = testDispatcher, isTrustedPeer = { trusted.value },
+                peerFeatures = { features.value.also { negotiated.complete(Unit) } },
+                transportSink = MessageTransportSink { _, msg ->
+                    if (msg is MessageWireFrame.Look) delivered.complete(Unit)
+                    true
+                },
+            )
+            try {
+                repo.notifyPeerSessionUp("peer")
+                withTimeout(5000) { negotiated.await() }
+                repo.notifyPeerSessionDown("peer")
+                features.value = emptySet()
+                withTimeout(5000) { while (!repo.canSuggestLook("peer")) delay(10) }
+                repo.suggestLook("peer", "signal", null, null)
+                withTimeout(5000) { while (outbox.queue.values.none { it.attempts > 0 }) delay(10) }
+                assertFalse(delivered.isCompleted)
+                features.value = setOf("gs1")
+                repo.notifyPeerSessionUp("peer")
+                withTimeout(5000) { while (repo.canSuggestLook("peer")) delay(10) }
+                assertFalse(delivered.isCompleted)
+                if (outcome == "revoked") trusted.value = false
+                if (outcome == "deleted") threads.conversations.clear()
+                features.value = setOf("lk1")
+                repo.notifyPeerSessionUp("peer")
+                withTimeout(5000) {
+                    if (outcome == "deliver") delivered.await()
+                    else while (outbox.queue.isNotEmpty()) delay(10)
+                }
+                assertEquals(outcome == "deliver", delivered.isCompleted)
+            } finally {
+                repo.close()
+            }
+        }
     }
 }

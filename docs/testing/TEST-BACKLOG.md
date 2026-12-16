@@ -10738,6 +10738,72 @@ built. Roadmap: [`FLASH-MASTER-ROADMAP.md`](../plans/FLASH-MASTER-ROADMAP.md). *
 - Pass: all six choices remain reachable and ordered, duplicates swap, cancelled drags discard, unsupported glyph stays stored. Off removes single-tap delay and quick action. On toggles 👍 once. Manual reactions always work where permitted. Reset restores the original six and page reset enables double-tap.
 - Status: TODO
 
+### CUST-06 — Choose a wallpaper for one chat or all chats (CHAT-CUSTOMIZATION-PORT §4 C6)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Set separate group and direct overrides, change All chats, undo both, reset inheritance, delete individually and in bulk, switch rapidly and reopen. Verify no wrong ground, archived overrides survive and ULTRA_LOW uses a flat ground. Confirm the oldest of 201 is evicted. Missing photos fall through under C9. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
+### CUST-06-SIGNOFF — Choose a wallpaper for one chat or all chats (CHAT-CUSTOMIZATION-PORT §5.5)
+
+- Setup — owner, both hosts and research references from the design.
+- Compare light and dark captures from CUST-06 against the reference. Pass only with the owner's explicit visual acceptance.
+- Status: TODO
+
+### CUST-07 — Choose Compact or Comfortable previews in Settings → Chats (CHAT-CUSTOMIZATION-PORT §4 C7)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Switch between Compact and Comfortable on phones, tablets and desktop with drafts, typing, group senders, voice notes, attachments and active catch-up. Check ellipsis on the first or second line respectively, folder filters, archive, search, resize across 600 dp, swipe and right click. Verify smooth scrolling under CUST-PERF-01. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
+### CUST-08 — Create a theme from a colour and preview light and dark modes (CHAT-CUSTOMIZATION-PORT §4 C8)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Create a very light and very dark theme with slider, swatches and hex. Check live previews, adjustment notice, invalid hex, empty and duplicate name, full library, cancellation, deleting selected and non-selected themes, upgrade from a single import and export/re-import. Selection and previews must agree. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
+### CUST-08-SIGNOFF — Create a theme from a colour and preview light and dark modes (CHAT-CUSTOMIZATION-PORT §5.5)
+
+- Setup — owner, both hosts and research references from the design.
+- Compare light and dark captures from CUST-08 against the reference. Pass only with the owner's explicit visual acceptance.
+- Status: TODO
+
+### CUST-09 — Use a private photo as the wallpaper for one chat or all chats (CHAT-CUSTOMIZATION-PORT §4 C9)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — On both hosts select local and global photos. Drag, adjust dim 0/30/60%, toggle blur, change mode, undo, restart and test missing-file inheritance. Test cancellation, storage full, garbage, HEIC, WebP, first GIF frame, all orientations and duplicates. Unsupported formats must give a sentence. Check fallback, backup exclusion, cleanup, contrast, 1280 px LOW and average-only ULTRA_LOW. Measure 12 and 50 MP import time and peak memory on the slowest phone and verify idle capture remains zero. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
+### CUST-09-SIGNOFF — Use a private photo as the wallpaper for one chat or all chats (CHAT-CUSTOMIZATION-PORT §5.5)
+
+- Setup — owner, both hosts and research references from the design.
+- Compare light and dark captures from CUST-09 against the reference. Pass only with the owner's explicit visual acceptance.
+- Status: TODO
+
+### CUST-10 — Choose folder icons on both hosts and a desktop side rail (CHAT-CUSTOMIZATION-PORT §4 C10)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Create 20 folders with icons and unread counts. Rename the last to the longest allowed name. Select it by arrow keys and Enter. Resize below and above 840 dp, checking scroll, focus, visible count, label ellipsis, same selection and Edit. Search, multi-select and archive hide both variants. Switch back to top bar. Check icons, removal, large text and spoken labels on Android as well. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
+### CUST-10-SIGNOFF — Choose folder icons on both hosts and a desktop side rail (CHAT-CUSTOMIZATION-PORT §5.5)
+
+- Setup — owner, both hosts and research references from the design.
+- Compare light and dark captures from CUST-10 against the reference. Pass only with the owner's explicit visual acceptance.
+- Status: TODO
+
+### CUST-11 — Suggest a chat look to a trusted direct peer and choose whether to apply it (CHAT-CUSTOMIZATION-PORT §4 C11)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Pair Android and desktop, also test permitted ORG colleagues and strangers. Verify the button is absent for groups, no lk1, revoked trust and photos. Inspect the direct envelope. Queue offline after HELLO, restart, reconnect with and without lk1, delete before delivery, revoke before send and before Apply. Flood offers, tap stale actions, send unknown keys and extreme custom colours. Check Keep mine, one-shot Apply, no changes to another chat or global settings even at capacity, typing and scroll anchoring. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
+### CUST-12 — Reduce visual effects with the system battery saver or below 15% (CHAT-CUSTOMIZATION-PORT §4 C12)
+
+- Setup — Android and desktop, including LOW and ULTRA_LOW. Repeat after a cold restart and with RTL, 320 dp, 200% text, keyboard and TalkBack.
+- Steps and pass criteria — Enable each mode on Android and desktop, check launch, both desktop windows, OS changes and charging through 14, 15, 17, 20 and 21%. Rotate at 17% after reaching 14%. Test no battery, missing power service, Windows saver on mains, Linux and Mac. Toggle during a call and a transfer. Confirm only motion, wash, glass, blur, palette and launch change. Check unchanged tiers, codecs, transfer rates and restoration of original UI choices. Controls remain reachable and the choice survives restart without clipping.
+- Status: TODO
+
 ### CUST-05 — Message text size (CHAT-CUSTOMIZATION-PORT §4 C5, Q3)
 
 - Setup: Android and desktop. Use 320 dp, both directions, light/dark, LOW/ULTRA_LOW, keyboard and TalkBack. Prepare mixed Arabic and English text with punctuation, a long highlighted link, reply, captioned album, emoji-only message and a grouped outgoing sequence with wash.

@@ -239,10 +239,10 @@ public fun sampleDirectChatHeader(): FlashChatHeaderUiState = FlashChatHeaderUiS
     showCallActions = true,
 )
 
-public fun chatListRowContentDescription(item: FlashChatListItemUi): String {
+public fun chatListRowContentDescription(item: FlashChatListItemUi, label: String = item.previewText): String {
     val preview = when {
         item.isTyping -> "typing"
-        else -> item.previewText
+        else -> label
     }
     val unreadPart = if (item.unreadCount > 0) {
         ", ${item.unreadCount} unread"

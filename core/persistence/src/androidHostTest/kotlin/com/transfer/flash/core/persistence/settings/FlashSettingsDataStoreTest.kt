@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -381,11 +382,13 @@ class FlashSettingsDataStoreTest {
             it[intPreferencesKey("quick_reactions")] = 1
             it[intPreferencesKey("send_by_enter")] = 2
             it[intPreferencesKey("chat_text_scale")] = 3
+            it[intPreferencesKey("chat_wallpapers")] = 4
         }
         job.cancelAndJoin()
         val store = FlashSettingsDataStore(produceFile = { file }, scope = backgroundScope)
         assertTrue(store.doubleTapReact.first())
         assertEquals("", store.quickReactions.first())
+        assertEquals("", store.wallpaperSettings.first().third)
         assertEquals("platform", store.sendByEnter.first())
         assertEquals("100", store.chatTextScale.first())
     }
@@ -399,5 +402,89 @@ class FlashSettingsDataStoreTest {
             store.setChatTextScale(value)
             assertEquals(value, store.chatTextScale.first())
         }
+    }
+
+    @Test
+    fun chatWallpapersPersists() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.chatWallpapers.first())
+        settings.setChatWallpapers("group=ember")
+        assertEquals("group=ember", settings.chatWallpapers.first())
+        settings.setWallpaperChoice(FlashChatWallpaper.Custom, "#123ABC")
+        settings.updateChatWallpapers { "$it;peer=signal" }
+        assertEquals(
+            Triple(FlashChatWallpaper.Custom, "#123ABC", "group=ember;peer=signal"),
+            settings.wallpaperSettings.first(),
+        )
+    }
+
+    @Test
+    fun chatListDensityPersists() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.chatListDensity.first())
+        settings.setChatListDensity("comfortable")
+        assertEquals("comfortable", settings.chatListDensity.first())
+    }
+
+    @Test
+    fun libraryAndSelectionPersistTogether() = runTest {
+        val settings = newSettings()
+        val first = """{"format":"flashtheme","version":1,"name":"Moss","light":{"accent":"#337755"},"dark":{"accent":"#77BB66"}}"""
+        val second = first.replace("Moss", "Fern")
+        settings.setThemePresetImported(first)
+        settings.setThemePresetImported { prior, _ -> "[$prior,$second]" to second }
+        assertEquals("[$first,$second]", settings.themePresetImported.first())
+        assertEquals(second, settings.themePreset.first())
+        settings.setThemePresetImported { _, chosen -> "[$second]" to chosen }
+        assertEquals(second, settings.themePreset.first())
+        settings.setThemePresetImported { _, _ -> "" to "" }
+        assertEquals("", settings.themePreset.first())
+        val writers = (1..8).map { i ->
+            launch { settings.setThemePresetImported { prior, selected -> (prior + i) to selected } }
+        }
+        writers.forEach { it.join() }
+        assertEquals("12345678".toList(), settings.themePresetImported.first().toList().sorted())
+    }
+
+    @Test
+    fun localPhotoReferencePersistsInBothScopes() = runTest {
+        val store = newSettings()
+        val token = "p1:1111111111111111111111111111111111111111111111111111111111111111:#001122:30:85:15:-:0"
+        store.setWallpaperChoice(FlashChatWallpaper.Custom, token)
+        store.updateChatWallpapers { "group=$token" }
+        assertEquals(Triple(FlashChatWallpaper.Custom, token, "group=$token"), store.wallpaperSettings.first())
+    }
+
+    @Test
+    fun iconFolderPersists() = runTest {
+        val settings = newSettings()
+        val record = "f3|Later|custom|0|conv-c|icon:Clock"
+        settings.setChatFolders(record)
+        assertEquals(record, settings.chatFolders.first())
+    }
+
+    @Test
+    fun lookInboxPersists() = runTest {
+        val settings = newSettings()
+        assertEquals("", settings.lookInbox.first())
+        settings.setLookInbox("peer=P:FLASH_LOOK 1|lk1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aurora|-|-")
+        assertEquals("peer=P:FLASH_LOOK 1|lk1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aurora|-|-", settings.lookInbox.first())
+    }
+
+    @Test
+    fun answerCommitsTheThreeLocalDocumentsTogether() = runTest {
+        val settings = newSettings()
+        settings.answerLook { _, _, _ -> Triple("answered", "p=aurora", "p=#123456") }
+        assertEquals("answered", settings.lookInbox.first())
+        assertEquals("p=aurora", settings.chatWallpapers.first())
+        assertEquals("p=#123456", settings.chatAccents.first())
+    }
+
+    @Test
+    fun powerSaverEffectsPersists() = runTest {
+        val settings = newSettings()
+        assertEquals("off", settings.powerSaverEffects.first())
+        settings.setPowerSaverEffects("below15")
+        assertEquals("below15", settings.powerSaverEffects.first())
     }
 }

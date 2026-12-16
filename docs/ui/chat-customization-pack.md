@@ -109,3 +109,71 @@ Status: IMPLEMENTED, NOT BUILT OR TESTED in this stream (the owner stopped Gradl
 - **Palette crossfade.** `FlashTheme(animatePalette = true)` crossfades every `FlashColors` slot over 350 ms (FastOutSlowIn) from a single `Animatable`, starting from the colours currently shown. It switches instantly under reduced motion, `minimalChrome` or `ultraLowUi`. A circular reveal was rejected because it needs a screenshot of the old frame. Only the desktop main window opts in so far. **The wallpaper crossfade was NOT built.**
 - **Chrome glass (ADR-380).** There is one honest mode (`None`/`Tint`), switched by the user's "Translucent chat bars" preference (`FlashTheme.chromeGlass`). The row is disabled with a reason when the tier or motion gates force it off.
 - **Dynamic accent.** When a preset is selected, the row shows OFF, is disabled, and says "Paused while the X theme is selected".
+
+## C6 — Per-chat wallpaper
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T5 verified, “any 1:1 chat can have its own wallpaper”.
+
+Keep All chats as the default scope and let This chat override it. A reset inherits future changes. Undo restores both opening values and the accent. Use a bounded oldest-first chat_wallpapers map instead of a Room migration or per-chat preference keys. Prune on deletion, use the app default then Graphite on misses and preserve the opaque ADR-403 ground.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Groups also get local overrides, with no automatic offer | Flash identity and local control | Owner, 2026-12-01 | CUST-06 |
+
+Verify with FlashChatWallpaperCodecTest and CUST-06. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+Verified 2026-12-14 — [Compose state](https://developer.android.com/develop/ui/compose/state). Key sheet snapshots by conversation and remember the decoded override outside draw.
+
+## C8 — New theme from a colour
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — R2 reported, “Accent colour wheel in theme settings”.
+
+Edit the name and seed inside Settings → Appearance → Themes. Preview both light and dark palettes with the existing mini chat and tell the user when the contrast clamp changes either. Save only a validated v1 document through the eight-slot library. Refuse duplicate names and leave existing themes intact. Export and import need no separate format.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Flash swatches and a keyboard-friendly hue slider with exact RGB input | Flash identity and local control | Owner, 2026-12-01 | CUST-08 |
+
+Verify with FlashColourThemeTest and CUST-08. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+## C9 — Local photo wallpaper
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T3 verified, “JPEG” and “blur”.
+
+Choose a photo in either scope. Sample at import, honour orientation, store bounded JPEGs by content hash and keep paths out of preferences. Use 2048 px normally, 1280 px on LOW and a flat average on ULTRA_LOW. Cache the focused crop and apply the dark-only dim during drawing. Delete orphaned images at startup and exclude the directory from backup. Keep the ADR-403 source opaque.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| No sharing or motion. Q7 uses a lower sampling cap or a flat average | Flash identity and local control | Owner, 2026-12-01 | CUST-09 |
+
+Verify with CUST-09 and CUST-PERF-01. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+C9 platform checks, verified 2026-12-14 — [ImageReadParam](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/imageio/ImageReadParam.html) supports source subsampling. Desktop uses installed ImageIO readers, reads frame zero and reports unsupported formats including HEIC or WebP when no reader exists. [Compose draw cache](https://developer.android.com/develop/ui/compose/graphics/draw/modifiers) retains crop geometry and scrim until input or size changes. [Drag input](https://developer.android.com/develop/ui/compose/touch-input/pointer-input/drag-composables) has equivalent keyboard sliders.
+
+A local Custom token carries p1, SHA-256, average RGB, dim and two percentages, optional pre-blurred JPEG digest and enabled bit. A blur request generates a separate JPEG once, allowing Undo without source access. Each saved variant is content-addressed. The picker never shares original metadata. Unreferenced imports are eligible for deletion at next startup. Day labels use opaque surfaces, with an outline chosen against the average.
+
+## C10 — Folder icons and desktop side rail
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T8 and T17 verified, “horizontal bar” and optional “emoticon”.
+
+Keep five-field folders readable. Append one optional allow-listed icon to custom folders and show it beside the label on both hosts. Settings → Chats → Folders selects the top bar or side rail on desktop. Use the scrollable rail only at expanded width, outside search and archive. Reuse counts, editing, focus and selection across resize.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Local Flash icons and an adaptive desktop rail | Flash identity and local control | Owner, 2026-12-01 | CUST-10 |
+
+Verify with CUST-10 and FlashChatFolderCodecTest. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.
+
+D10 palette — Chat, Group, Pin, Archive, Gallery, Camera, Microphone, Video, Call, Device, Clock, Verified, Encryption, Download, Wifi and Headphones. No icon is the default. The desktop rail uses the navigation rail width and the 840 dp expanded breakpoint. Place counts below ellipsised labels. Arrow keys move focus and Enter selects. The same Edit action and selection survive shrinking back to tabs.
+
+## C11 — Suggest this look
+
+**DESIGNED · 2026-12-14** · Android and desktop. Behaviour reference from [customization research](telegram-customization-research.md) — T3 and T5 verified, “Service message offers it”.
+
+Advertise lk1 on both hosts. Require the capability and mayChat before offering or sending a suggestion. Use a bounded versioned payload in the existing outbox with only a suggestion ID, preset and optional RGB values. Reject malformed data. Never send a photo, path or device detail. Retain the newest offer per chat. Apply writes local overrides once and Keep mine dismisses without changing settings.
+
+| What differs | Why | Who decided | Test |
+|---|---|---|---|
+| Q5 requires direct chat trust and explicit acceptance | Flash identity and local control | Owner, 2026-12-01 | CUST-11 |
+
+Verify with CUST-11 and codec fuzz tests. Check keyboard, TalkBack, RTL, dark mode, 320 dp and 200% text on both hosts. Physical validation and look approval remain open.

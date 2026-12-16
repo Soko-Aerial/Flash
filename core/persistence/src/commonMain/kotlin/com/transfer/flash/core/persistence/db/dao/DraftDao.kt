@@ -17,4 +17,8 @@ public interface DraftDao {
 
     @Query("DELETE FROM drafts WHERE conversationId = :conversationId")
     public suspend fun clear(conversationId: String)
+
+    /** Read only the visible prefix. Does not observe or scan the message table. */
+    @Query("SELECT conversationId, substr(text, 1, 256) AS text, updatedAt FROM drafts")
+    public fun observePreviews(): Flow<List<DraftEntity>>
 }

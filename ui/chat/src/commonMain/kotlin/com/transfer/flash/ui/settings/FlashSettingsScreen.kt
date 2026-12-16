@@ -3,6 +3,9 @@
 package com.transfer.flash.ui.settings
 
 import com.transfer.flash.ui.chat.FlashChatTextScale
+import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.theme.FlashPowerSaverEffects
+import com.transfer.flash.ui.chat.FlashFolderLayout
 import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -239,6 +242,14 @@ data class FlashSettingsModel(
     val quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
     /** Local send_by_enter preference. */
     val sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
+    /** Temporary restrictions on expensive UI effects (ADR-406). */
+    val powerSaverEffects: FlashPowerSaverEffects = FlashPowerSaverEffects.Off,
+    /** Null follows the device default, even after a resize. */
+    val chatListDensity: FlashChatDensity? = null,
+    /** Desktop only. */
+    val folderLayout: FlashFolderLayout = FlashFolderLayout.Bar,
+    /** Host-resolved form factor and performance default. */
+    val defaultChatDensity: FlashChatDensity = FlashChatDensity.Compact,
     /** What the OS reduce-motion setting asks for now, so the C2 row can say when Full overrides it. */
     val systemReduceMotion: Boolean = false,
     val isEnterpriseEnrolled: Boolean = false,
@@ -498,6 +509,7 @@ object FlashSettingsMath {
 
     internal val themeRowTerms = listOf("Theme", "System", "Light", "Dark", "Appearance")
     internal val themePresetRowTerms = listOf(
+        "New theme from a colour", "hex", "hue", "swatches",
         "Theme presets",
         "Theme preset",
         ".flashtheme",
@@ -550,6 +562,8 @@ object FlashSettingsMath {
     internal val quickRowTerms = listOf("Quick reactions", "emoji", "reorder")
     internal val doubleTapRowTerms = listOf("Double-tap to react 👍", "double tap", "thumbs up")
     internal val chatTextRowTerms = listOf("Message text size", "font", "bubbles", "zoom text")
+    internal val folderLayoutTerms = listOf("Folders", "top bar", "side rail")
+    internal val densityRowTerms = listOf("Chat list", "density", "compact", "comfortable", "two-line preview")
     internal val enterRowTerms = listOf("Enter key", "keyboard", "Ctrl+Enter", "send", "new line", "platform default")
     internal val animationsRowTerms = listOf(
         FlashCustomizationCopy.ANIMATIONS_TITLE,
@@ -598,6 +612,7 @@ object FlashSettingsMath {
         com.transfer.flash.ui.radio.FlashRadioCopy.SETTINGS_ROW_SUBTITLE,
     )
 
+    internal val powerEffectsTerms = listOf("Save battery on effects", "system battery saver", "Below 15%", "power saving")
     internal val performanceRowTerms = listOf("Performance mode", "Performance tuning", "Auto", "Ultra Low", "Low", "Medium", "High", "Hardware capability")
     internal val swarmMasterRowTerms = listOf("Group file sharing (swarm, experimental)", "Group file sharing", "Swarm", "Cooperative transfers")
     internal val swarmHelpShareRowTerms = listOf("Help share group files", "Share received file pieces")
@@ -669,6 +684,8 @@ object FlashSettingsMath {
         showInterfaceSize: Boolean = false,
         showAnimations: Boolean = false,
         showEnter: Boolean = true,
+        showFolderLayout: Boolean = false,
+        showDensity: Boolean = false,
         showChatText: Boolean = false,
         showQuick: Boolean = false,
         showDoubleTap: Boolean = false,
@@ -676,6 +693,7 @@ object FlashSettingsMath {
         showSaveLocation: Boolean = true,
         showEncryption: Boolean = true,
         showTrustedPeers: Boolean = true,
+        showPowerEffects: Boolean = false,
         showExportLogs: Boolean = true,
         isEnterpriseEnrolled: Boolean = true,
         showColleagueTrust: Boolean = isEnterpriseEnrolled,
@@ -709,6 +727,8 @@ object FlashSettingsMath {
             }
             Section.CHATS -> buildList {
                 if (showEnter) add(enterRowTerms)
+                if (showFolderLayout) add(folderLayoutTerms)
+                if (showDensity) add(densityRowTerms)
                 if (showChatText) add(chatTextRowTerms)
                 if (showQuick) add(quickRowTerms)
                 if (showDoubleTap) add(doubleTapRowTerms)
@@ -739,6 +759,7 @@ object FlashSettingsMath {
                 add(discoveryRowTerms)
                 if (showRadioGateway) add(radioGatewayRowTerms())
                 add(performanceRowTerms)
+                if (showPowerEffects) add(powerEffectsTerms)
                 add(swarmMasterRowTerms)
                 add(swarmHelpShareRowTerms)
                 add(swarmKeepFinishedRowTerms)
@@ -794,6 +815,8 @@ object FlashSettingsMath {
             model.doubleTapReact == d.doubleTapReact &&
             model.quickReactions == d.quickReactions &&
             model.sendByEnter == d.sendByEnter &&
+            model.folderLayout == d.folderLayout &&
+            model.chatListDensity == d.chatListDensity &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
             model.backgroundTransfers == d.backgroundTransfers &&
@@ -806,6 +829,7 @@ object FlashSettingsMath {
             model.prioritiseVoiceQuality == d.prioritiseVoiceQuality &&
             model.smallerVideoForMany == d.smallerVideoForMany &&
             model.callsRelayOnly == d.callsRelayOnly &&
+            model.powerSaverEffects == d.powerSaverEffects &&
             model.performanceMode == d.performanceMode &&
             model.swarmHelpShare == d.swarmHelpShare &&
             model.swarmKeepFinishedFiles == d.swarmKeepFinishedFiles &&
@@ -855,6 +879,7 @@ fun FlashSettingsScreen(
     onSelectThemePreset: ((String?) -> Unit)? = null,
     /** Receives the pasted or read `.flashtheme` JSON text for validation and storage. */
     onImportThemePreset: ((String) -> Unit)? = null,
+    onCreateThemePreset: ((String) -> Unit)? = null,
     /**
      * Task 7a (F6): opens a real file picker (SAF `OpenDocument` on Android, `JFileChooser` on
      * Desktop) and feeds the chosen file through [onImportThemePreset]. Null keeps the dialog
@@ -881,6 +906,9 @@ fun FlashSettingsScreen(
     onQuickReactionsChanged: ((List<String>) -> Unit)? = null,
     /** A null callback hides the Enter key selector. */
     onSendByEnterChanged: ((FlashEnterMode) -> Unit)? = null,
+    onFolderLayoutChanged: ((FlashFolderLayout) -> Unit)? = null,
+    onPowerEffectsChanged: ((FlashPowerSaverEffects) -> Unit)? = null,
+    onChatDensityChanged: ((FlashChatDensity?) -> Unit)? = null,
     /** Pins a performance tier, or null to hand the choice back to auto-detect (ERROR-033). */
     onPerformanceModeSelected: (FlashPerformanceMode?) -> Unit = {},
     /** Sets the active discovery presence mode (STANDARD, GHOST, ECO, BOOST). */
@@ -1052,6 +1080,8 @@ fun FlashSettingsScreen(
                 if (model.doubleTapReact != d.doubleTapReact) onDoubleTapReactChanged?.invoke(d.doubleTapReact)
                 if (model.quickReactions != d.quickReactions) onQuickReactionsChanged?.invoke(d.quickReactions)
                 if (model.sendByEnter != d.sendByEnter) onSendByEnterChanged?.invoke(d.sendByEnter)
+                if (model.folderLayout != FlashFolderLayout.Bar) onFolderLayoutChanged?.invoke(FlashFolderLayout.Bar)
+                if (model.chatListDensity != null) onChatDensityChanged?.invoke(null)
                 if (model.selectedThemePreset != d.selectedThemePreset) onSelectThemePreset?.invoke(d.selectedThemePreset)
                 if (showHapticsToggle && onHapticsChanged != null && model.hapticsEnabled != d.hapticsEnabled) {
                     onHapticsChanged(d.hapticsEnabled)
@@ -1071,6 +1101,7 @@ fun FlashSettingsScreen(
                 if (relayOnlyCallback != null && model.callsRelayOnly != d.callsRelayOnly) {
                     relayOnlyCallback(d.callsRelayOnly)
                 }
+                if (model.powerSaverEffects != d.powerSaverEffects) onPowerEffectsChanged?.invoke(d.powerSaverEffects)
                 if (model.performanceMode != d.performanceMode) onPerformanceModeSelected(d.performanceMode)
                 if (model.swarmHelpShare != d.swarmHelpShare) onSwarmHelpShareChanged(d.swarmHelpShare)
                 if (model.swarmKeepFinishedFiles != d.swarmKeepFinishedFiles) onSwarmKeepFinishedFilesChanged(d.swarmKeepFinishedFiles)
@@ -1203,6 +1234,8 @@ fun FlashSettingsScreen(
     val showChatsSection = FlashSettingsMath.sectionVisible(
         query, FlashSettingsMath.Section.CHATS,
         showEnter = onSendByEnterChanged != null,
+        showFolderLayout = onFolderLayoutChanged != null,
+        showDensity = onChatDensityChanged != null,
         showChatText = onChatTextScaleChanged != null,
         showQuick = onQuickReactionsChanged != null,
         showDoubleTap = onDoubleTapReactChanged != null,
@@ -1236,6 +1269,7 @@ fun FlashSettingsScreen(
         query,
         FlashSettingsMath.Section.ADVANCED,
         showRadioGateway = radioGatewayAvailable,
+        showPowerEffects = onPowerEffectsChanged != null,
         showExportLogs = onExportLogs != null,
     )
     val bannerTerms = listOfNotNull(hubBanner?.title, hubBanner?.body)
@@ -1348,6 +1382,9 @@ fun FlashSettingsScreen(
                             onExport = onExportThemePreset,
                             notice = themePresetNotice,
                         )
+                        if (onCreateThemePreset != null) {
+                            FlashColourEditor(model.themePresetCatalog, onCreateThemePreset)
+                        }
                     }
                     val appIconTerms = FlashSettingsMath.appIconRowTerms(appIconLabels)
                     if (showAppIconRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *appIconTerms.toTypedArray())) SettingsCard {
@@ -1438,6 +1475,30 @@ fun FlashSettingsScreen(
                 initiallyExpanded = true,
                 forceExpanded = searching,
             ) {
+                if (onFolderLayoutChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.folderLayoutTerms.toTypedArray())
+                ) SettingsCard {
+                    SettingsModeOptions(
+                        title = "Folders",
+                        options = FlashFolderLayout.entries,
+                        selected = model.folderLayout,
+                        labelFor = { it.label },
+                        subtitle = "The side rail switches to the top bar in narrow windows.",
+                        onSelected = onFolderLayoutChanged,
+                    )
+                }
+                if (onChatDensityChanged != null &&
+                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.densityRowTerms.toTypedArray())
+                ) SettingsCard {
+                    SettingsModeOptions(
+                        title = "Chat list",
+                        options = FlashChatDensity.entries,
+                        selected = model.chatListDensity ?: model.defaultChatDensity,
+                        labelFor = { it.name },
+                        subtitle = "Compact shows one preview line. Comfortable shows up to two and names group senders.",
+                        onSelected = onChatDensityChanged,
+                    )
+                }
                 if (onSendByEnterChanged != null &&
                     FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.enterRowTerms.toTypedArray())
                 ) SettingsCard {
@@ -1665,6 +1726,22 @@ fun FlashSettingsScreen(
                             selected = model.performanceMode,
                             detected = model.detectedPerformanceMode,
                             onSelected = onPerformanceModeSelected,
+                        )
+                    }
+                    if (onPowerEffectsChanged != null &&
+                        FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.powerEffectsTerms.toTypedArray())
+                    ) SettingsCard {
+                        SettingsModeOptions(
+                            title = "Save battery on effects",
+                            options = FlashPowerSaverEffects.entries,
+                            selected = model.powerSaverEffects,
+                            labelFor = { it.label },
+                            subtitle = if (FlashTheme.powerEffects.saving) {
+                                "Saving battery now. Motion is reduced and chat bars are solid."
+                            } else {
+                                "Reduces motion and visual effects. Below 15% stays on until the battery rises above 20%."
+                            },
+                            onSelected = onPowerEffectsChanged,
                         )
                     }
                     if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.swarmMasterRowTerms.toTypedArray())) SwitchRow(
@@ -2347,7 +2424,7 @@ private fun ThemePresetChip(label: String, preview: FlashColors?, isSelected: Bo
  * description names the preset.
  */
 @Composable
-private fun ThemePresetMiniChat(palette: FlashColors) {
+internal fun ThemePresetMiniChat(palette: FlashColors) {
     Canvas(modifier = Modifier.size(width = 30.dp, height = 22.dp)) {
         val radius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())
         drawRoundRect(color = palette.backgroundChat, cornerRadius = radius)

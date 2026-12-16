@@ -254,6 +254,15 @@ class AppEngine @Inject constructor(
                 // This is also what pays for the codec-list walk on a background thread rather
                 // than on the first composition.
                 DiscoveryEngineHolder.performanceMode = performanceMode.value
+                DiscoveryEngineHolder.lookStore = settingsStore
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val (global, custom, overrides) = settingsStore.wallpaperSettings.first()
+                        com.transfer.flash.ui.chat.FlashPhotoFiles.cleanup(
+                            java.io.File(context.filesDir, "wallpapers"), global, custom, overrides,
+                        )
+                    }
+                }
                 val isSwarmEnabled = runCatching { settingsStore.groupSwarmEnabled.first() }.getOrDefault(true)
                 DiscoveryEngineHolder.groupSwarmEnabled = isSwarmEnabled
                 val isBackgroundTransfers = runCatching { settingsStore.backgroundTransfers.first() }.getOrDefault(false)

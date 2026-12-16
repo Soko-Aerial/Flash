@@ -1,4 +1,69 @@
-# Flash handoff | 11 December 2026
+# Flash handoff | 16 December 2026
+
+## 2026-12-16 · Chat customization C6–C12 final clean host check
+
+Branch `feature/chat-customization-c6-c12` based on `dev` at `e3950903`. Last verified code `aadda3c7` (clean cross-module host gate completed 2026-12-14; `0c915cc7` on 2026-12-16 updated only `AGENTS.md`, `logs/handoff.md`, and `logs/progress.md`). Local only. No push, deployment or ADB. The first C6 desktop test discovered a real mobile peer, connected over TLS and exchanged automatic pairing HELLOs. The worker was stopped. No pairing approval or chat or file transfer was observed. See `ERROR-1150` in `logs/errors.md` before running host tests. All later host suites, including this clean pass, used the isolated network described there.
+
+- C6 `d419de41 feat(chat): per-chat wallpaper`
+- C7 `700d489d feat(chat-list): comfortable two-line previews`
+- C8 `21cdcf6f feat(theme): new theme from a colour`
+- C9 `a642dabe feat(chat): local photo wallpaper`
+- C10 `b8786824 feat(folders): desktop folder rail and folder icons`
+- C11 `20aafa88 feat(chat): suggest this look`
+- C12 `aadda3c7 feat(perf): battery-saver effects`
+
+### Final verification
+
+Ran `free -h` before each command and required at least 4 GiB available. One module at a time under the machine lock (`/run/user/1000/flash-gradle.lock`). Each line below follows `./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process` in the `ERROR-1150` isolated network namespace.
+
+```text
+:core:common:clean :core:common:jvmTest :core:common:testAndroidHostTest
+:core:persistence:clean :core:persistence:jvmTest :core:persistence:testAndroidHostTest
+:core:messaging:clean :core:messaging:jvmTest :core:messaging:testAndroidHostTest
+:core:engine:clean :core:engine:jvmTest :core:engine:testAndroidHostTest
+:ui:theme:clean :ui:theme:jvmTest :ui:theme:testAndroidHostTest
+:ui:chat:clean :ui:chat:jvmTest :ui:chat:testAndroidHostTest
+:desktop:clean :desktop:jvmTest :desktop:compileKotlinJvm
+:app:clean :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+```
+
+Final JUnit XML counts by task in suites/tests/failures/errors/skips order (clean pass on `aadda3c7`; earlier phase runs experienced two intermittent timeouts that passed unchanged on full-suite retries: desktop loopback offer timeout `ERROR-1151` in C9, and `SwarmInteropTest.testSwarmInteropThreeEndpointsOriginDropAndRejoin` tracked in `ERROR-125` during C11):
+
+- `:core:common:jvmTest` 5/22/0/0/0
+- `:core:common:testAndroidHostTest` 23/155/0/0/0
+- `:core:persistence:jvmTest` 14/95/0/0/0
+- `:core:persistence:testAndroidHostTest` 7/79/0/0/0
+- `:core:messaging:jvmTest` 51/478/0/0/0
+- `:core:messaging:testAndroidHostTest` 59/757/0/0/0
+- `:core:engine:jvmTest` 23/197/0/0/1
+- `:core:engine:testAndroidHostTest` 14/137/0/0/0
+- `:ui:theme:jvmTest` 18/129/0/0/0
+- `:ui:theme:testAndroidHostTest` 18/129/0/0/0
+- `:ui:chat:jvmTest` 148/1210/0/0/0
+- `:ui:chat:testAndroidHostTest` 118/1106/0/0/0
+- `:desktop:jvmTest` 68/423/0/0/5
+- `:desktop:compileKotlinJvm` BUILD SUCCESSFUL
+- `:app:testDebugUnitTest` 36/248/0/0/0
+- `:app:assembleDebug` BUILD SUCCESSFUL
+- `:app:lintDebug` BUILD SUCCESSFUL
+- Total 602/5165/0/0/6, 5159 passed.
+
+Android lint reported 0 errors, 153 warnings and 1 hint. Git diff whitespace check passed (`git diff e3950903..HEAD --check`). No Kotlin or Gradle daemon was left running.
+
+Skipped tests (6 pre-existing environment-gated skips)
+
+- `:core:engine:jvmTest JvmPieceStorageTest.on Windows containment ignores case and accepts a differently spelled partial directory[jvm]`
+- `:desktop:jvmTest ChatDbKeyStoreTest.windowsDpapiRoundTripsTheKey[jvm]`
+- `:desktop:jvmTest FlashHubWorkspaceRenderTest.renderKeyChangeInActiveConversation[jvm]`
+- `:desktop:jvmTest FlashHubWorkspaceRenderTest.renderWorkspaceStates[jvm]`
+- `:desktop:jvmTest FlashWorkspaceTabsRenderTest.renderTabs[jvm]`
+- `:desktop:jvmTest WindowsContextMenuManagerTest.setContextMenuEnabledCreatesCommandSubkeySuccessfully[jvm]`
+
+### What remains
+
+- This is host verification. `CUST-05`, `CUST-05-TIME`, `CUST-05-SIGNOFF`, `CUST-06` through `CUST-12`, associated visual sign-offs (`CUST-06-SIGNOFF`, `CUST-08-SIGNOFF`, `CUST-09-SIGNOFF`, `CUST-10-SIGNOFF`), and `CUST-PERF-01` remain `Status: TODO` in `docs/testing/TEST-BACKLOG.md`.
+- Desktop HEIC/WebP decoding depends on installed ImageIO readers. C9's 50 MP photo heap measurement is a JVM fixture. Android memory and smoothness, OS power/battery observers, physical-device performance, two-device `lk1` suggestion delivery and visual parity remain unverified.
+- Next authorized device session should begin with the pending C5 timestamp and visual checks (`CUST-05`, `CUST-05-TIME`, `CUST-05-SIGNOFF`). Use `docs/plans/CHAT-CUSTOMIZATION-PORT.md` §10 for the rest. The default desktop test isolation risk and intermittent loopback timeout are tracked in `ERROR-1150` and `ERROR-1151`.
 
 **The next engineering check is the 8 December fix batch.** The team reviewed the source changes but skipped builds and tests at the owner’s request. Earlier passing results cover earlier code. The latest entry, on 11 December, adds a separate LoRa proposal.
 

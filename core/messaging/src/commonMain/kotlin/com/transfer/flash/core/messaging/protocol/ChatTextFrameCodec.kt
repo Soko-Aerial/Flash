@@ -20,7 +20,7 @@ import com.transfer.flash.core.common.text.SpoofingCharacters
  *
  * ## Decode contract — read carefully
  *
- * [decode] returns `null` when [text] is none of the five families (the caller keeps
+ * [decode] returns `null` when [text] is none of these families (the caller keeps
  * walking its prefix chain). A recognized prefix with a missing key field returns
  * [DecodeResult.RecognizedButInvalid`, and the caller must DROP the frame — this preserves
  * both holders' `?: return` behavior. Falling through instead would misroute: a key-less
@@ -52,11 +52,12 @@ public object ChatTextFrameCodec {
     }
 
     /**
-     * Encodes the five direct-chat frame types. Returns `null` for anything else
+     * Encodes the direct-chat frame types. Returns `null` for anything else
      * (`DeleteForEveryone` belongs to [DirectMessageActionCodec]); callers keep their
      * own arm for it so the `when` stays exhaustive when new subtypes appear.
      */
     public fun encode(frame: MessageWireFrame): String? = when (frame) {
+        is MessageWireFrame.Look -> FlashLookCodec.encode(frame)
         is MessageWireFrame.TextMessage -> FlashTextFraming.encodeFields(
             MSG_PREFIX,
             listOf(
@@ -122,6 +123,10 @@ public object ChatTextFrameCodec {
      * `memberId`) invalidate the frame.
      */
     public fun decode(text: String, nowMs: Long, transportPeerId: String): DecodeResult? {
+        if (text.startsWith(FlashLookCodec.PREFIX)) {
+            val look = FlashLookCodec.decode(text) ?: return DecodeResult.RecognizedButInvalid
+            return DecodeResult.Frame(look)
+        }
         FlashTextFraming.parseFields(text, MSG_PREFIX)?.let { f ->
             return DecodeResult.Frame(
                 MessageWireFrame.TextMessage(

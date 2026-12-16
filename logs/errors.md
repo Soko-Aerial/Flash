@@ -19861,3 +19861,40 @@ the spring and the shared press and rail animations. Keep the original test boun
 Status: RESOLVED on the Linux host. The unchanged desktop sampler reached 1.002 to 1.005,
 settled to 1.0 and stayed at 1.0 on an in-flight switch to Reduced and during an ultra-low press.
 The focused desktop run passed all 12 tests. See OVF-MOTION-01 for device checks.
+
+## ERROR-1150 — Desktop engine tests can discover mobile peers on the workstation LAN
+
+### Date and environment
+2026-12-14, Linux host, local C6 worktree from e3950903. No phone or server testing authorised.
+
+### Symptoms and cause
+The first desktop JVM run reported a mobile discovery announcement, TLS sessions and automatic pairing HELLOs with a real peer. The headless DesktopEngine tests boot live multicast discovery and auto-dial, including peers outside the test fixtures. A build lock serializes Gradle but does not isolate network interfaces. Stopped the worktree's test worker. There was no ADB use, installation, or evidence of pairing approval, chat or file transfer to that peer. No endpoint or identity is recorded here.
+
+### Recovery and verification
+Run the locked command inside a private Linux user/network namespace. Keep only loopback and a multicast-capable dummy link for the two test engines. Never add a default gateway, a bridge or a physical device. Use the host's populated Gradle caches. Example after checking free -h and at least 4 GiB available:
+
+```bash
+unshare -Urn bash -ec '
+  ip link set lo up
+  ip link add flash0 type dummy
+  ip link set flash0 multicast on up
+  ip addr add 192.0.2.1/24 dev flash0
+  ip route add 224.0.0.0/4 dev flash0
+  ip route
+  FLASH_GRADLE_LOCK=/run/user/1000/flash-gradle.lock unshare -U --map-user=1000 --map-group=1000 ./tools/flash-gradle.sh --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process -Pkotlin.compiler.execution.strategy=in-process :desktop:jvmTest :desktop:compileKotlinJvm
+'
+```
+
+Status: OPEN for default desktop test isolation. Use the private namespace for all further local runs.
+
+The first isolated run established local sessions successfully but mapped the Gradle user to UID 0 inside the namespace. Java resolved user.home to /root, so Skiko could not unpack its native library (Library.unpackIfNeeded, Permission denied, then 24 render failures). The nested user namespace above restores the workstation UID and home after link setup without restoring host networking.
+
+The same UID issue prevented three Robolectric suites from creating /root/.robolectric-download-lock. With the nested mapping, desktop ran 413 tests with 408 passing and five existing skips. The isolated log showed only 127.0.0.1, 192.0.2.1 and the test multicast destination. No fixture was filtered out.
+
+## ERROR-1151 — Desktop loopback offer timeout during C9 verification
+
+2026-12-14 · Linux JVM, isolated network with loopback and dummy multicast adapter (ERROR-1150). In the first C9 desktop run, FlashDesktopEngineTest.kt:353 reported “no offer arrived”. The receiver saw a session, the sender accepted the request, then the receiver's active list failed to show hello.bin within the test deadline. This happened before checking auto-accept. The cause is unknown. No change to transfer behaviour or test timeouts. Repeat the complete isolated desktop suite and collect session transitions if this recurs.
+
+Status: OPEN
+
+The unchanged complete desktop retry passed including this test. Keep the timing issue open pending diagnosis if reproduced.

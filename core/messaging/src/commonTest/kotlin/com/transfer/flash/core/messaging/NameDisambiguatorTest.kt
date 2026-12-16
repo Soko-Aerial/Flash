@@ -266,6 +266,7 @@ class NameDisambiguatorTest {
         }
         val draftDao = object : DraftDao {
             override suspend fun upsert(draft: DraftEntity) = Unit
+            override fun observePreviews() = kotlinx.coroutines.flow.flowOf(emptyList<DraftEntity>())
             override fun observeDraft(conversationId: String) = flowOf<DraftEntity?>(null)
             override suspend fun clear(conversationId: String) = Unit
         }

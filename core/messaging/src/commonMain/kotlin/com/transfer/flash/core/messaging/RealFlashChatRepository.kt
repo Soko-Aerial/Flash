@@ -101,6 +101,8 @@ import com.transfer.flash.core.messaging.protocol.GroupVouching
 import com.transfer.flash.core.messaging.protocol.GroupFrameCodec
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
+import com.transfer.flash.core.messaging.protocol.FlashLookCodec
+import com.transfer.flash.core.messaging.protocol.LookOrder
 import com.transfer.flash.core.messaging.protocol.OutgoingSyncRequest
 import com.transfer.flash.core.messaging.protocol.VerifyBudget
 import com.transfer.flash.core.messaging.protocol.membershipUpdateWins
@@ -392,6 +394,9 @@ public class RealFlashChatRepository(
     private val groupSecretStore: GroupSecretStore? = null,
     /** GM-3: Advertised peer features on live session (e.g. "gs1"). */
     private val peerFeatures: (String) -> Set<String> = { emptySet() },
+    /** Commit the incoming offer before its delivery receipt. Absent outside supporting hosts. */
+    private val receiveLook: (suspend (String, MessageWireFrame.Look) -> Unit)? = null,
+    private val forgetLooks: (suspend (Set<String>) -> Unit)? = null,
     /** GM-4: Group invite storage DAO. */
     private val groupInviteDao: GroupInviteDao? = null,
     /** GM-4: Group join request storage DAO. */
@@ -1121,6 +1126,9 @@ public class RealFlashChatRepository(
     private val inviteProofRetries = SyncMap<Pair<String, String>, Int>()
     /** Connected peers currently active. */
     private val currentConnectedPeers = SyncSet<String>()
+    private val lookPeers = SyncSet<String>()
+    private val lookInboxMutex = Mutex()
+    private val lookOrder = LookOrder()
 
     private fun isPeerOnline(peerId: String): Boolean = currentConnectedPeers.contains(peerId)
 
@@ -1591,10 +1599,13 @@ public class RealFlashChatRepository(
                 displayedPresence,
                 messageDao.observeUnreadCounts(localDeviceId).distinctUntilChanged().conflate(),
                 messageDao.observeLatestPreviews().distinctUntilChanged().conflate(),
-                typingFlow,
-            ) { entities, peers, unreadRows, previewRows, typingByConversation ->
+                combine(typingFlow, groupSyncActivity.map { it.keys }.distinctUntilChanged()) { typing, syncing ->
+                    typing to syncing
+                },
+            ) { entities, peers, unreadRows, previewRows, activity ->
+                val (typingByConversation, syncing) = activity
                 val unreadByConversation = unreadRows.associate { it.conversationId to it.unread }
-                val previewByConversation = previewRows.associate { it.conversationId to it.previewText }
+                val previewByConversation = previewRows.associateBy { it.conversationId }
                 val activeMembersByGroup = if (entities.any { it.isGroup }) {
                     groupMemberDao?.allActiveMembers().orEmpty().groupBy { it.groupId }
                 } else {
@@ -1639,12 +1650,22 @@ public class RealFlashChatRepository(
                     val isColleaguePeer = !entity.isGroup && !isTrustedPeer(entity.id) &&
                         (orgPeerResolver?.isKnownColleague(entity.id) == true || effectiveIsOrgPeer(entity.id))
                     val orgName = if (isColleaguePeer) enterpriseTrustStore?.getCredentials()?.hubName else null
+                    val row = previewByConversation[entity.id]
+                    val sender = if (entity.isGroup && row?.senderId != null) {
+                        if (row.senderId == localDeviceId) "You"
+                        else HubNames.clean(row.senderName.orEmpty()) ?: peerNameResolver(row.senderId.orEmpty()) ?: "Member"
+                    } else null
+                    val body = previewLabel(row?.previewText) ?: row?.attachmentName?.ifBlank { null }
+                    val preview = if (entity.id in syncing) "Catching up…" else body ?: "Tap to view conversation"
                     return FlashChatListItemUi(
                         id = entity.id,
                         title = displayTitle,
                         avatarInitials = computeInitials(displayTitle),
-                        previewText = previewLabel(previewByConversation[entity.id])
-                            ?: "Tap to view conversation",
+                        previewText = preview,
+                        comfortablePreview = if (sender != null && entity.id !in syncing && body != null) {
+                            "$sender: $body"
+                        } else preview,
+                        previewIsMedia = row?.attachmentName != null && entity.id !in syncing,
                         timestamp = formatTimestamp(entity.sortOrder, timeSource.nowMs()),
                         unreadCount = unreadByConversation[entity.id] ?: 0,
                         presence = presence,
@@ -1662,6 +1683,17 @@ public class RealFlashChatRepository(
                 val unarchived = entities.filter { !it.archived }.map { toUiItem(it) }
                 val archived = entities.filter { it.archived }.map { toUiItem(it) }
                 unarchived to archived
+            }.combine(draftDao.observePreviews().distinctUntilChanged()) { lists, drafts ->
+                if (drafts.isEmpty()) return@combine lists
+                val labels = drafts.associate { it.conversationId to it.text.trim() }
+                fun overlay(items: List<FlashChatListItemUi>) = items.map { item ->
+                    val draft = labels[item.id]
+                    if (draft.isNullOrEmpty()) item else {
+                        val label = "Draft: $draft"
+                        item.copy(previewText = label, comfortablePreview = label, previewIsMedia = false)
+                    }
+                }
+                overlay(lists.first) to overlay(lists.second)
             }.collectLatest { (items, archivedItems) ->
                 _chatListState.update { current ->
                     current.copy(
@@ -3744,6 +3776,32 @@ public class RealFlashChatRepository(
         return trimmed.take(GroupPolicy.MAX_MESSAGE_TEXT_LENGTH)
     }
 
+    override fun mayAcceptLook(peer: String): Boolean = peer != localDeviceId &&
+        PeerTrustPolicy.maySuggestLook(isTrustedPeer(peer), effectiveIsOrgPeer(peer))
+
+    private fun liveLookPeer(peer: String): Boolean =
+        FlashLookCodec.FEATURE in peerFeatures(peer) && mayAcceptLook(peer)
+
+    override fun canSuggestLook(peer: String): Boolean = mayAcceptLook(peer) &&
+        (FlashLookCodec.FEATURE in peerFeatures(peer) || (!isPeerOnline(peer) && peer in lookPeers))
+
+    override fun suggestLook(peer: String, preset: String, custom: String?, accent: String?) {
+        if (!canSuggestLook(peer)) return
+        val now = timeSource.nowMs()
+        val id = FlashLookCodec.ID_PREFIX + lookOrder.next(now) + UuidIdGenerator.newId().replace("-", "").lowercase()
+        scope.launch(ioDispatcher) {
+            val frame = MessageWireFrame.Look(id, preset, custom, accent)
+            val encoded = FlashLookCodec.encode(frame) ?: return@launch
+            runInTransaction {
+                if (!canSuggestLook(peer) || conversationDao.get(peer)?.isGroup != false) return@runInTransaction
+                // Keep the raw frame out of search, previews, quotes and notification text.
+                messageDao.insert(MessageEntity(id, peer, localDeviceId, localDisplayName, "Suggested a chat look", now, "PENDING"))
+                outboxDao.enqueue(OutboxEntity(id, nextAttemptAt = now, payloadJson = encoded, createdAt = now))
+            }
+            notifyOutboxDrain()
+        }
+    }
+
     override fun sendText(text: String) {
         val conversationId = activeConversationId ?: return
         sendTextTo(conversationId, text)
@@ -3774,7 +3832,9 @@ public class RealFlashChatRepository(
     }
 
     override suspend fun sendTextToPersisted(conversationId: String, text: String, clientMessageId: String): Boolean {
-        if (clientMessageId.isBlank() || clientMessageId.length > MAX_CLIENT_MESSAGE_ID_LENGTH) {
+        if (clientMessageId.isBlank() || clientMessageId.length > MAX_CLIENT_MESSAGE_ID_LENGTH ||
+            clientMessageId.startsWith(FlashLookCodec.ID_PREFIX)
+        ) {
             return sendTextToPersisted(conversationId, text)
         }
         val capped = boundedOutgoingText(text, "sendText") ?: return false
@@ -3825,6 +3885,8 @@ public class RealFlashChatRepository(
     }
 
     override fun retryMessage(localId: String) {
+        // A retired look has no wire payload left. Never re-send its human label as chat text.
+        if (localId.startsWith(FlashLookCodec.ID_PREFIX)) return
         scope.launch(ioDispatcher) {
             val message = messageDao.getByLocalId(localId) ?: return@launch
             if (message.senderId != localDeviceId || message.deletedAt != null) return@launch
@@ -5329,6 +5391,7 @@ public class RealFlashChatRepository(
     }
 
     private suspend fun onPeerSessionUp(peerId: String) {
+        if (FlashLookCodec.FEATURE in peerFeatures(peerId)) lookPeers.add(peerId) else lookPeers.remove(peerId)
         offerHubRostersTo(peerId)
         triggerProofForPendingInvites(peerId)
         // Deliver any relayed join decisions queued for this subject while disconnected (L-IF-21/22).
@@ -7134,6 +7197,16 @@ public class RealFlashChatRepository(
 
     private suspend fun handleDirectFrame(frame: MessageWireFrame, transportPeerId: String?, vetSender: Boolean) {
         when (frame) {
+            is MessageWireFrame.Look -> {
+                val peer = transportPeerId ?: return
+                val commit = receiveLook ?: return
+                if (!vetSender || !liveLookPeer(peer) || FlashLookCodec.encode(frame) == null) return
+                lookInboxMutex.withLock {
+                    if (conversationDao.get(peer)?.isGroup != false || !liveLookPeer(peer)) return
+                    commit(peer, frame)
+                }
+                lanTransportSink?.send(peer, MessageWireFrame.DeliveryReceipt(frame.id, peer, localDeviceId, timeSource.nowMs()))
+            }
             is MessageWireFrame.TextMessage -> {
                 // SENTINEL: Fail closed on claimed-author vs transport-peer mismatch
                 if (transportPeerId != null && frame.senderId != transportPeerId) return
@@ -7433,6 +7506,26 @@ public class RealFlashChatRepository(
             }
             val conversation = conversationDao.get(message.conversationId)
             val queuedForMs = maxOf(0L, now - item.createdAt)
+            if (item.localId.startsWith(FlashLookCodec.ID_PREFIX)) {
+                val peer = message.conversationId
+                val look = FlashLookCodec.decode(item.payloadJson)
+                if (conversation?.isGroup != false || message.senderId != localDeviceId ||
+                    look == null || look.id != item.localId || !mayAcceptLook(peer) ||
+                    queuedForMs >= OUTBOX_GIVE_UP_AFTER_MS
+                ) {
+                    messageDao.updateStatusIfUnacknowledged(item.localId, "FAILED")
+                    outboxDao.delete(item.localId)
+                    continue
+                }
+                if (liveLookPeer(peer) && sendWithTimeout(item.localId, peer) {
+                        liveLookPeer(peer) && lanTransportSink?.send(peer, look) == true
+                    }
+                ) messageDao.updateStatusIfUnacknowledged(item.localId, "SENT")
+                val deadline = now + backoffDelayMs(item.attempts + 1)
+                outboxDao.rescheduleAttempt(item.localId, deadline)
+                scheduled += deadline
+                continue
+            }
             if (conversation?.isGroup == true) {
                 // The group branch re-arms on the same ladder as the direct one and must tell the loop so,
                 // or its retry waits for the idle net (chat/group sync audit, step 1).
@@ -8389,6 +8482,8 @@ public class RealFlashChatRepository(
                     groupHistoryDao?.deleteWatermarks(it)
                 }
             }
+            // In-flight commits finish before pruning. Later arrivals see the deleted thread.
+            lookInboxMutex.withLock { forgetLooks?.invoke(ids) }
             notifyConversationsRemoved(list.toSet())
         }
         clearListSelection()
@@ -9241,6 +9336,7 @@ public class RealFlashChatRepository(
 
     /** Wire-level ids for hub frames that carry no id of their own; deterministic so a resend is a recognisable duplicate. */
     private fun hubFrameId(frame: MessageWireFrame): String = when (frame) {
+        is MessageWireFrame.Look -> frame.id
         is MessageWireFrame.TextMessage -> frame.localId
         is MessageWireFrame.DeliveryReceipt -> "dr-${frame.messageId}-${frame.memberId}"
         is MessageWireFrame.ReadReceipt -> "rr-${frame.upToMessageId}-${frame.memberId}-${frame.readAt}"

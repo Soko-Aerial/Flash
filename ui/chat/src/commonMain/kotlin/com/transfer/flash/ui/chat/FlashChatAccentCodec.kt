@@ -120,7 +120,7 @@ public object FlashChatAccentCodec {
             id == id.trim() &&
             id.none { it == ENTRY_SEPARATOR || it == KEY_VALUE_SEPARATOR || it == '#' }
 
-    private fun hexOf(colour: Color): String {
+    internal fun hexOf(colour: Color): String {
         val red = (colour.red * 255f).roundToInt().coerceIn(0, 255)
         val green = (colour.green * 255f).roundToInt().coerceIn(0, 255)
         val blue = (colour.blue * 255f).roundToInt().coerceIn(0, 255)
@@ -129,7 +129,7 @@ public object FlashChatAccentCodec {
 
     private fun hexByte(value: Int): String = value.toString(16).uppercase().padStart(2, '0')
 
-    private fun parseOpaqueHex(hex: String): Color? {
+    internal fun parseOpaqueHex(hex: String): Color? {
         if (hex.length != 7 || hex[0] != '#') return null
         val digits = hex.substring(1)
         if (!digits.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null

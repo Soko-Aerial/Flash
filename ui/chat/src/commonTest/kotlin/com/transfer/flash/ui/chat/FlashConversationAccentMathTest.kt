@@ -88,4 +88,19 @@ class FlashConversationAccentMathTest {
 
     private fun linearize(channel: Float): Float =
         if (channel <= 0.03928f) channel / 12.92f else ((channel + 0.055f) / 1.055f).pow(2.4f)
+
+    @Test
+    fun suggestedBlackAndWhiteAccentsMeetContrastOnBothThemes() {
+        for (colors in listOf(FlashColors.light(), FlashColors.dark())) {
+            for (hex in listOf("000000", "FFFFFF")) {
+                val offer = com.transfer.flash.core.messaging.protocol.MessageWireFrame.Look(
+                    "lk1-" + "0".repeat(48), "aurora", null, hex,
+                )
+                val raw = FlashLookInbox.receive("", "peer", offer)
+                val result = FlashLookInbox.answer(raw, "", "", "peer", offer.id, true)
+                val tokens = assertNotNull(FlashConversationAccentMath.tokens(FlashChatAccentCodec.get(result.third, "peer"), colors))
+                assertTrue(contrastRatio(tokens.senderName, colors.chatBgIncoming) >= 4.5f)
+            }
+        }
+    }
 }

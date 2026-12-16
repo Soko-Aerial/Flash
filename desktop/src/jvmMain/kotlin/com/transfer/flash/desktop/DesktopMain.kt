@@ -14,6 +14,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import com.transfer.flash.ui.theme.FlashEffects
+import com.transfer.flash.ui.theme.FlashPowerSaverEffects
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -127,15 +133,20 @@ public fun main(args: Array<String> = emptyArray()) {
         // here, above `if (isWindowVisible)`, because hiding to the tray disposes the window's
         // composition and reopening it must not replay the splash. Skip when launched directly into
         // a file share (e.g. "Send with Flash" from Explorer) so the target sheet appears immediately.
-        val launchSplash = remember {
-            FlashLaunchSplashGate(nowMillis = { System.nanoTime() / 1_000_000L }).apply {
-                decide(
-                    enabled = shouldPlayDesktopLaunchSplash(
-                        launchAnimationEnabled = engine.settings.value.launchAnimation,
-                        hasInitialShareFiles = pendingFilesToShare.isNotEmpty(),
-                    ),
-                )
+        val desktopSettings by engine.settings.collectAsState()
+        val powerState = rememberDesktopPowerEffects(FlashPowerSaverEffects.stored(desktopSettings.powerSaverEffects))
+        val powerEffects = powerState.value ?: FlashEffects(saving = true)
+        val launchSplash = remember { FlashLaunchSplashGate(nowMillis = { System.nanoTime() / 1_000_000L }) }
+        LaunchedEffect(launchSplash) {
+            val launchEffects = withTimeoutOrNull(250L) {
+                snapshotFlow { powerState.value }.filterNotNull().first()
             }
+            launchSplash.decide(
+                enabled = shouldPlayDesktopLaunchSplash(
+                    launchAnimationEnabled = engine.settings.value.launchAnimation && launchEffects?.skipLaunch == false,
+                    hasInitialShareFiles = pendingFilesToShare.isNotEmpty(),
+                ),
+            )
         }
 
     var isWindowVisible by remember { mutableStateOf(true) }
@@ -219,7 +230,6 @@ public fun main(args: Array<String> = emptyArray()) {
         onBringWindowToFront = ::bringWindowToFront,
     )
     val enterpriseCredentials by engine.enterpriseTrustStore.credentials.collectAsState()
-    val desktopSettings by engine.settings.collectAsState()
     var toastActionError by remember { mutableStateOf<String?>(null) }
     // OPT-O24-08: Cross-platform OS reduce-motion probe (Windows SPI, Linux GNOME/KDE, macOS defaults)
     // collected off the UI thread.
@@ -398,6 +408,7 @@ public fun main(args: Array<String> = emptyArray()) {
                     systemTransparency = osTransparency,
                     blurCapability = blurCapability,
                     highTier = effectivePerformanceMode == FlashPerformanceMode.HIGH,
+                    powerEffects = powerEffects,
                     // 2026-12-01: a theme or light/dark change crossfades (HIGH tier only).
                     animatePalette = true,
                 ) {
@@ -440,6 +451,7 @@ public fun main(args: Array<String> = emptyArray()) {
     // Phase 3: Desktop Unified Custom Notification Center and OS Balloon Retirement.
     // Isolated in its own composable so toastCard emissions do not recompose the main Window or Tray.
     DesktopToastWindowHost(
+        powerEffects = powerEffects,
         notificationManager = notificationManager,
         desktopSettings = desktopSettings,
         osReduceMotion = osReduceMotion,
@@ -577,6 +589,7 @@ private fun ApplicationScope.DesktopTrayHost(
 
 @Composable
 private fun DesktopToastWindowHost(
+    powerEffects: FlashEffects,
     notificationManager: DesktopNotificationManager,
     desktopSettings: DesktopSettings,
     osReduceMotion: Boolean,
@@ -612,6 +625,7 @@ private fun DesktopToastWindowHost(
                 dynamicAccent = desktopSettings.dynamicAccent,
                 hapticsEnabled = false,
                 minimalChrome = toastPerformance.minimalChrome,
+                powerEffects = powerEffects,
                 ultraLowUi = toastPerformance.ultraLowUi,
                 motion = rememberFlashMotion(desktopReduceMotion(desktopSettings, osReduceMotion)),
                 colors = toastColors,

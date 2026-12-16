@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 private val LocalFlashColors = compositionLocalOf { FlashColors.light() }
 private val LocalFlashTypography = compositionLocalOf { FlashTypography.default() }
 private val LocalFlashMotion = compositionLocalOf { FlashMotion(reduceMotion = false) }
+private val LocalPowerEffects = compositionLocalOf { FlashEffects() }
 private val LocalFlashMinimalChrome = compositionLocalOf { false }
 private val LocalFlashUltraLowUi = compositionLocalOf { false }
 private val LocalFlashDark = compositionLocalOf { false }
@@ -33,6 +34,12 @@ object FlashTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalFlashTypography.current
+
+    /** Temporary, presentation-only restrictions from the battery observer. */
+    val powerEffects: FlashEffects
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalPowerEffects.current
 
     val motion: FlashMotion
         @Composable
@@ -147,6 +154,7 @@ fun FlashTheme(
     blurCapability: FlashBlurCapability = FlashBlurCapability.Unsupported,
     highTier: Boolean = !minimalChrome && !ultraLowUi,
     animatePalette: Boolean = false,
+    powerEffects: FlashEffects = LocalPowerEffects.current,
     content: @Composable () -> Unit,
 ) {
     val dynamicScheme = if (dynamicAccent) flashDynamicColorScheme(dark = darkTheme) else null
@@ -166,22 +174,23 @@ fun FlashTheme(
     }
     val shownColors = animateFlashColors(
         target = resolvedColors,
-        animate = animatePalette && !motion.reduceMotion && !minimalChrome && !ultraLowUi,
+        animate = animatePalette && !powerEffects.disableCrossfade && !motion.reduceMotion && !minimalChrome && !ultraLowUi,
     )
     val rememberedTypography = remember(typography) { typography }
-    val rememberedMotion = remember(motion) { motion }
+    val rememberedMotion = if (powerEffects.forceReducedMotion) rememberFlashMotion(true) else motion
 
     CompositionLocalProvider(
         LocalFlashColors provides shownColors,
         LocalFlashTypography provides rememberedTypography,
         LocalFlashMotion provides rememberedMotion,
+        LocalPowerEffects provides powerEffects,
         LocalFlashMinimalChrome provides minimalChrome,
         LocalFlashUltraLowUi provides ultraLowUi,
         LocalFlashHapticsEnabled provides hapticsEnabled,
         LocalFlashDark provides darkTheme,
-        LocalFlashChromeGlass provides chromeGlass,
+        LocalFlashChromeGlass provides (chromeGlass && !powerEffects.disableGlass),
         LocalFlashSystemTransparency provides systemTransparency,
-        LocalFlashBlurCapability provides blurCapability,
+        LocalFlashBlurCapability provides (if (powerEffects.disableBlur) FlashBlurCapability.Unsupported else blurCapability),
         LocalFlashHighTier provides highTier,
         content = content,
     )

@@ -11,6 +11,9 @@ public object PeerTrustPolicy {
     /** Direct 1:1 chat text, delivery/read receipts, typing indicators, and inbound message storage. */
     public fun mayChat(isPaired: Boolean, isOrg: Boolean): Boolean = isPaired || isOrg
 
+    /** A look suggestion requires exactly the same trust as a direct chat (Q5). */
+    public fun maySuggestLook(isPaired: Boolean, isOrg: Boolean): Boolean = mayChat(isPaired, isOrg)
+
     /** Direct 1:1 reactions (emoji reactions on direct messages). */
     public fun mayReact(isPaired: Boolean, isOrg: Boolean): Boolean = isPaired || isOrg
 

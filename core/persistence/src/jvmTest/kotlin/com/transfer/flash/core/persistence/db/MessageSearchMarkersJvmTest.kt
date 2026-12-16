@@ -9,6 +9,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import com.transfer.flash.core.persistence.db.entity.ConversationEntity
+import com.transfer.flash.core.persistence.db.entity.DraftEntity
 
 /**
  * F36 of the 2026-10-22 review: the `text` column carries two internal markers ([MessageTextMarkers]) whose
@@ -97,5 +100,22 @@ class MessageSearchMarkersJvmTest {
 
         // Only the file-name match may pull a bodyless row in; the empty text itself is not a match.
         assertEquals(listOf("named"), dao.searchMessages("notes", 50).map { it.localId })
+    }
+
+    @Test
+    fun latestPreviewIncludesTheMatchingSenderAndDraftOnlyChats() = runBlocking {
+        val db = openDatabase()
+        db.conversationDao().upsert(ConversationEntity("bob", "Team", true))
+        db.conversationDao().upsert(ConversationEntity("other", "Other", false))
+        db.messageDao().insert(row("old", "earlier").copy(senderName = "Old"))
+        db.messageDao().insert(row("new", "", "file.pdf", sentAt = 2000L))
+        db.draftDao().upsert(DraftEntity("other", "x".repeat(300), 3000L))
+        val rows = db.messageDao().observeLatestPreviews().first().associateBy { it.conversationId }
+        assertEquals("Alice", rows.getValue("bob").senderName)
+        assertEquals("file.pdf", rows.getValue("bob").attachmentName)
+        val preview = db.draftDao().observePreviews().first().single()
+        assertEquals("other", preview.conversationId)
+        assertEquals("x".repeat(256), preview.text)
+        assertEquals(300, db.draftDao().observeDraft("other").first()?.text?.length)
     }
 }

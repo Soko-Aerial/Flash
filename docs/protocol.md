@@ -2367,3 +2367,13 @@ enrolment credential. No manual pairing pin is changed.
 - **Backward compatibility (§5.3):**
   - *New Hub + old client:* old client omits `friendlyName` on renew and never calls `PUT /device/name`; its `Hello` name no longer mutates Hub state (old clients rename on the Hub only via Admin Console).
   - *Old Hub + new client:* `404`/`405` on `PUT /device/name` pauses Hub name sync until next app start without surfacing an error; local rename continues normally.
+
+## ADR-405 · Direct look suggestion (lk1)
+
+The Android and desktop chat hosts advertise `lk1` in HELLO caps. Only a current direct session advertising this feature may carry the frame. Apply normal direct-family encryption and downgrade rejection. Author and destination come from the authenticated session. There is no hub, group, radio or legacy text fallback.
+
+`FLASH_LOOK 1|lk1-<48 lowercase hex>|<preset>|<custom>|<accent>`
+
+ASCII, maximum 128 bytes. The first payload byte is version 0x31. The suggestion ID contains a 16-digit hexadecimal ordering prefix (monotonic within this sender process, seeded by sender milliseconds) and 32 random UUID hex digits. The preset is 1–24 lowercase ASCII letters or digits. Each colour is a dash or six uppercase RGB hex digits. Only custom requires and permits a custom colour. Gradient presets use built-in stops. No photo, path, device field, free text, extra field or unknown version. Unknown well-formed preset keys get Keep mine only.
+
+Both sides check maySuggestLook (paired or allowed organisation peer) and an existing direct conversation. An offline offer waits in the durable outbox for a negotiated session. The receiver stores the greatest ID for the conversation and acknowledges even a duplicate with the existing direct delivery receipt. Answer state and any per-chat settings change commit together. No answer is sent. Deleting a chat discards its local offer. No automatic change, including after reconnect.

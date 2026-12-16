@@ -2,6 +2,8 @@ package com.transfer.flash.ui.chat
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +71,8 @@ fun FlashChatListScreen(
     onSearchClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    chatDensity: FlashChatDensity = FlashChatDensity.Compact,
+    folderRail: Boolean = false,
     /** Space the hanging shell bar occupies; rows scroll under it (UI-046). */
     bottomInset: Dp = 0.dp,
     onLanClick: (() -> Unit)? = null,
@@ -374,16 +378,47 @@ fun FlashChatListScreen(
           }
         },
     ) { innerPadding ->
-        Box(
+        val showFilters = FlashChatFolderMath.showsFolderBar(
+            hostSupportsFolders = onSelectFolder != null,
+            viewingArchived = viewingArchived,
+            isSearching = isSearching,
+            selectionMode = state.selectionMode,
+        )
+        val pageState = chatListPageState(errorMessage, isLoading, showEmptyState)
+        var filtersFocused by remember { mutableStateOf(false) }
+        val filterModifier = Modifier.onFocusChanged { filtersFocused = it.hasFocus }.focusGroup()
+        // Sample focus before the old controls detach. Leave search and the composer alone.
+        val selectedFocus: () -> Boolean = remember(folderRail, showFilters, pageState) {
+            var pending = filtersFocused && showFilters && pageState == ChatListPageState.Content
+            val restore = { pending.also { pending = false } }
+            restore
+        }
+        LaunchedEffect(folderRail) {
+            if (!folderRail && filtersFocused && showFilters) listState.scrollToItem(0)
+        }
+        val selectFolder: (String?) -> Unit = { folderId ->
+            selectedFolderIdState = folderId
+            onSelectFolder?.invoke(folderId)
+        }
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .background(colors.backgroundApp),
         ) {
+            if (showFilters && folderRail && pageState == ChatListPageState.Content) {
+                FlashFolderRail(
+                    activeItems, folders, effectiveFolder?.id, selectFolder,
+                    modifier = filterModifier,
+                    selectedFocus = selectedFocus,
+                    onManage = onFoldersChanged?.let { { showFoldersSheet = true } },
+                )
+            }
             // UI-025/026/027 branches crossfade instead of hard-swapping. The target is the
             // branch identity only, so list updates never restart the transition.
             AnimatedContent(
-                targetState = chatListPageState(errorMessage, isLoading, showEmptyState),
+                targetState = pageState,
+                modifier = Modifier.weight(1f),
                 transitionSpec = { statusSwap },
                 contentAlignment = Alignment.Center,
                 label = "chatListPageState",
@@ -430,24 +465,17 @@ fun FlashChatListScreen(
                         // inbox — search owns the top bar and the archive has its own top bar, so the
                         // bar must not appear in either. F7: it also hides during multi-select, where a
                         // stray tap would change the filter under the selection.
-                        if (FlashChatFolderMath.showsFolderBar(
-                                hostSupportsFolders = onSelectFolder != null,
-                                viewingArchived = viewingArchived,
-                                isSearching = isSearching,
-                                selectionMode = state.selectionMode,
-                            )
-                        ) {
+                        if (showFilters && !folderRail) {
                             item(key = "flash-chat-folder-bar", contentType = "folder_bar") {
                                 FlashChatFolderBar(
+                                    modifier = filterModifier,
+                                    selectedFocus = selectedFocus,
                                     items = activeItems,
                                     folders = folders,
                                     // The resolved folder, not the raw state: after deleting the
                                     // selected folder, the bar must highlight All again.
                                     selectedId = effectiveFolder?.id,
-                                    onSelect = { folderId ->
-                                        selectedFolderIdState = folderId
-                                        onSelectFolder?.invoke(folderId)
-                                    },
+                                    onSelect = selectFolder,
                                     onManage = onFoldersChanged?.let { { showFoldersSheet = true } },
                                 )
                             }
@@ -518,6 +546,7 @@ fun FlashChatListScreen(
                                     )
                                     is FlashSearchListEntry.Chat -> FlashChatListRow(
                                         item = entry.item,
+                                        density = chatDensity,
                                         onClick = {
                                             if (state.selectionMode) {
                                                 onToggleSelection(entry.item.id)
@@ -614,6 +643,7 @@ fun FlashChatListScreen(
                                     !showRecents && index == displayItems.lastIndex
                                 FlashChatListRow(
                                     item = item,
+                                    density = chatDensity,
                                     onClick = {
                                         if (state.selectionMode) {
                                             onToggleSelection(item.id)

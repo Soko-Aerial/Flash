@@ -266,6 +266,7 @@ public class DesktopEngine(
 
     /** The name this run presents to peers: the override when there is one, else the persisted name. */
     private fun effectiveFriendlyName(): String = nameOverride ?: identityStore.getIdentity().friendlyName
+    internal val wallpaperDirectory = File(stateDir, "wallpapers")
     private val settingsStore = DesktopSettingsStore(stateDir)
     private val _settings = MutableStateFlow(settingsStore.loadSettings())
     public val settings: StateFlow<DesktopSettings> = _settings.asStateFlow()
@@ -312,6 +313,7 @@ public class DesktopEngine(
         discovery.setScreenActive(screenActive)
     }
 
+    @Synchronized
     public fun updateSettings(transform: (DesktopSettings) -> DesktopSettings) {
         val updated = transform(_settings.value)
         _settings.value = updated
@@ -1437,6 +1439,12 @@ public class DesktopEngine(
     // Composition — the Phase 16 harness wiring, verbatim in shape.
     // -------------------------------------------------------------------------
     private fun assemble() {
+        val saved = _settings.value
+        runCatching {
+            com.transfer.flash.ui.chat.FlashPhotoFiles.cleanup(
+                wallpaperDirectory, saved.chatWallpaper, saved.chatWallpaperCustom, saved.chatWallpapers,
+            )
+        }
         val localId = identity.deviceId.value
 
         // Bring-up breadcrumbs, with elapsed time.
@@ -1497,7 +1505,7 @@ public class DesktopEngine(
             transportProfile = { connectionPolicy().transport },
             localFeatures = {
                 buildSet {
-                    addAll(setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, "pr1"))
+                    addAll(setOf("gs1", "hrs1", "lk1", FEATURE_VIDEO_UPGRADE, "pr1"))
                     if (hardwareVideo) add(FEATURE_HW_VIDEO)
                     if (swarmBinding != null) add("sw1")
                     if (bindRevocationSession != null) add(HubRevocationGossip.FEATURE)
@@ -1928,6 +1936,16 @@ public class DesktopEngine(
             }
 
             chatImpl = RealFlashChatRepository(
+                forgetLooks = { ids ->
+                    updateSettings { current ->
+                        current.copy(lookInbox = com.transfer.flash.ui.chat.FlashLookInbox.without(current.lookInbox, ids))
+                    }
+                },
+                receiveLook = { peer, frame ->
+                    updateSettings { current ->
+                        current.copy(lookInbox = com.transfer.flash.ui.chat.FlashLookInbox.receive(current.lookInbox, peer, frame))
+                    }
+                },
                 localDeviceId = localId,
                 localDisplayName = effectiveFriendlyName(),
                 isOrgPeer = { peerId -> if (enterpriseTrustStore.isEnrolled) orgPeerResolver.isOrgPeer(peerId) else false },
@@ -2154,9 +2172,17 @@ public class DesktopEngine(
             // Fix 5 (2026-12-01): drop per-chat accents of chats deleted since the last start. One read
             // of every conversation row (archived included); a no-op leaves the settings file alone.
             scope.launch {
+                val walls = _settings.value.chatWallpapers
                 val ids = runCatching {
                     db.conversationDao().observeAll().first().mapTo(HashSet()) { it.id }
                 }.getOrNull() ?: return@launch
+                if (com.transfer.flash.ui.chat.FlashChatWallpaperCodec.retainOnly(walls, ids) != walls) {
+                    updateSettings {
+                        if (it.chatWallpapers != walls) it else it.copy(
+                            chatWallpapers = com.transfer.flash.ui.chat.FlashChatWallpaperCodec.retainOnly(walls, ids),
+                        )
+                    }
+                }
                 val current = _settings.value.chatAccents
                 val pruned = com.transfer.flash.ui.chat.FlashChatAccentCodec.retainOnly(current, ids)
                 if (pruned !== current) updateSettings { it.copy(chatAccents = com.transfer.flash.ui.chat.FlashChatAccentCodec.retainOnly(it.chatAccents, ids)) }
@@ -3172,8 +3198,10 @@ public class DesktopEngine(
     ): Boolean {
         val session = network.activeSessions.value[FlashDeviceId(targetDeviceId)] as? WsSession
             ?: return false
+        if (wireFrame is MessageWireFrame.Look && "lk1" !in session.peer.features) return false
         val frameText = when (wireFrame) {
             is MessageWireFrame.DeleteForEveryone -> DirectMessageActionCodec.encode(wireFrame)
+            is MessageWireFrame.Look,
             is MessageWireFrame.TextMessage,
             is MessageWireFrame.DeliveryReceipt,
             is MessageWireFrame.ReadReceipt,

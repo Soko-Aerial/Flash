@@ -194,4 +194,27 @@ class FlashChatFolderCodecTest {
         assertEquals("", FlashChatFolderCodec.encode(listOf(FlashChatFolder("", "No id"))))
         assertEquals("", FlashChatFolderCodec.encode(listOf(FlashChatFolder("  ", "Blank id"))))
     }
+
+    @Test
+    fun preIconDocumentStaysByteIdenticalAndOnlyFlashIconsAreAccepted() {
+        val old = "f1|Work|custom|1|conv-a,conv-b;f2|Quiet|custom|1|;f3|Later|custom|0|conv-c"
+        val folders = FlashChatFolderCodec.decode(old)
+        assertEquals(3, folders.size)
+        assertTrue(folders.all { it.icon == null })
+        assertEquals(old, FlashChatFolderCodec.encodeOrNull(folders))
+        assertEquals(16, FlashFolderIcon.entries.size)
+        FlashFolderIcon.entries.forEach { icon ->
+            val changed = folders.map { it.copy(icon = icon) }
+            assertEquals(changed, FlashChatFolderCodec.decode(FlashChatFolderCodec.encodeOrNull(changed)!!))
+        }
+        assertEquals(folders, FlashChatFolderCodec.decode("$old|icon:FutureGlyph"))
+    }
+
+    @Test
+    fun railFollowsExpandedWindowAndCorruptTokensUseBar() {
+        assertEquals(FlashFolderLayout.Bar, FlashFolderLayout.stored("rail!"))
+        assertTrue(!FlashFolderLayout.Bar.usesRail(1920f))
+        assertTrue(!FlashFolderLayout.Rail.usesRail(839.99f))
+        assertTrue(FlashFolderLayout.stored("rail").usesRail(840f))
+    }
 }

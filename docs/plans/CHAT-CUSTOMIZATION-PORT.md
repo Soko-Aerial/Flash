@@ -1,6 +1,6 @@
 # Chat Customization Port Plan (Telegram-inspired settings, Flash identity)
 
-Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3–C5 host-verified through 2026-12-13, C6-C12 PLANNED (C12 unblocked by Q6). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
+Status: **IN PROGRESS** — C1 and C2 **BUILT, host-tested, not device-verified** (2026-12-05, `CUST-01`, `CUST-02` owed); C3–C5 host-verified through 2026-12-13, C6–C12 implemented and clean host gate passed (2026-12-14 on `aadda3c7`, finalized 2026-12-16; physical checks and owner visual review open). Owner questions Q1-Q7 **ANSWERED** 2026-12-01 (section 11) and restated by the owner on 2026-12-05 with no change. Authored read-only from the current code.
 Source research: `docs/ui/telegram-customization-research.md` (ranked list §5, comparison table §4, skip list §6).
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not skip a step,
 do not "simplify", and do not mark anything done without its evidence (section 9).
@@ -543,3 +543,63 @@ single-pass measurement. Let a text bubble use a small part of its gutter for th
 the last paragraph in its own direction and make the clock open actions instead of reserving a
 second options control. Preserve a footer if space runs out. Recheck CUST-05-TIME and retain the
 owner review hold before C6.
+
+### 2026-12-14 — C6 explain-back · Per-chat wallpaper
+
+Keep All chats as the default scope and let This chat override it. A reset inherits future changes. Undo restores both opening values and the accent. Use a bounded oldest-first chat_wallpapers map instead of a Room migration or per-chat preference keys. Prune on deletion, use the app default then Graphite on misses and preserve the opaque ADR-403 ground.
+
+See [design](../ui/chat-customization-pack.md) and FlashChatWallpaperCodecTest and CUST-06. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C6 host evidence and review are in logs/progress.md. CUST-06 remains open.
+
+### 2026-12-14 — C7 explain-back · Chat list density
+
+Settings → Chats → Chat list chooses Compact or Comfortable. Only an absent or invalid chat_list_density uses Q4. Default to Compact on phones or ULTRA_LOW and Comfortable on desktop or at 600 dp. Use a taller minimum and second-line ellipsis, not fixed height. Compute sender and draft labels in the list projection so scrolling needs no extra string construction. Keep the same row for search and folders, including the M2 menu and spring.
+
+See [design](../ui/chat-list.md) and FlashChatDensityTest, CUST-07 and CUST-PERF-01. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C7 host evidence and review are in logs/progress.md. CUST-07 remains open.
+
+### 2026-12-14 — C8 explain-back · New theme from a colour
+
+Edit the name and seed inside Settings → Appearance → Themes. Preview both light and dark palettes with the existing mini chat and tell the user when the contrast clamp changes either. Save only a validated v1 document through the eight-slot library. Refuse duplicate names and leave existing themes intact. Export and import need no separate format.
+
+See [design](../ui/chat-customization-pack.md) and FlashColourThemeTest and CUST-08. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C8 host evidence and review are in logs/progress.md. CUST-08 remains open.
+
+### 2026-12-14 — C9 explain-back · Local photo wallpaper
+
+Choose a photo in either scope. Sample at import, honour orientation, store bounded JPEGs by content hash and keep paths out of preferences. Use 2048 px normally, 1280 px on LOW and a flat average on ULTRA_LOW. Cache the focused crop and apply the dark-only dim during drawing. Delete orphaned images at startup and exclude the directory from backup. Keep the ADR-403 source opaque.
+
+See [design](../ui/chat-customization-pack.md) and CUST-09 and CUST-PERF-01. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C9 host evidence and review are in logs/progress.md. CUST-09 remains open.
+
+### 2026-12-14 — C10 explain-back · Folder icons and desktop side rail
+
+Keep five-field folders readable. Append one optional allow-listed icon to custom folders and show it beside the label on both hosts. Settings → Chats → Folders selects the top bar or side rail on desktop. Use the scrollable rail only at expanded width, outside search and archive. Reuse counts, editing, focus and selection across resize.
+
+See [design](../ui/chat-customization-pack.md) and CUST-10 and FlashChatFolderCodecTest. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C10 host evidence and review are in logs/progress.md. CUST-10 remains open.
+
+### 2026-12-14 — C11 explain-back · Suggest this look
+
+Advertise lk1 on both hosts. Require the capability and mayChat before offering or sending a suggestion. Use a bounded versioned payload in the existing outbox with only a suggestion ID, preset and optional RGB values. Reject malformed data. Never send a photo, path or device detail. Retain the newest offer per chat. Apply writes local overrides once and Keep mine dismisses without changing settings.
+
+See [design](../ui/chat-customization-pack.md) and CUST-11 and codec fuzz tests. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C11 host evidence and review are in logs/progress.md. CUST-11 remains open.
+
+### 2026-12-14 — C12 explain-back · Battery-saver effects
+
+Settings → Performance → Save battery on effects defaults to Off. Read the system saver or latch below 15% until above 20%. An absent battery cannot trigger the threshold. Force reduced motion and suppress wash, glass, blur, palette crossfade and launch effects. This amends the static policy only for UI flags. Never change the tier, codecs, media, calls or transfers.
+
+See [design](../ui/performance.md) and FlashEffectsPolicyTest and CUST-12. The owner authorised host implementation through C12 while retaining CUST-05, CUST-05-TIME, CUST-05-SIGNOFF and CUST-PERF-01.
+
+C12 host evidence and review are in logs/progress.md. CUST-12 remains open.
+
+### 2026-12-16 — Final host verification
+
+Local C6–C12 commits run from `d419de41` to `aadda3c7` (followed by doc summary commit `0c915cc7` and this final docs pass). Clean cross-module gate (2026-12-14): Total 602/5165/0/0/6, 5159 passed. Counts are suites/tests/failures/errors/skips across distinct tasks in the clean pass. Android lint reported 0 errors, 153 warnings and 1 hint. See [progress](../../logs/progress.md) for exact commands, skipped tests, intermittent retries (`ERROR-1151`, `ERROR-125`), and isolation incident `ERROR-1150`. All device and visual checks remain `Status: TODO`.

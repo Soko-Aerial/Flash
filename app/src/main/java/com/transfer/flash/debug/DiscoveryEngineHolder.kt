@@ -184,6 +184,10 @@ import com.transfer.flash.core.common.perf.AndroidNetworkBand
  * for correct out-of-order multi-stream assembly (ADR-015).
  */
 object DiscoveryEngineHolder {
+    /** The single AppEngine DataStore owns look offers, including background receipt. */
+    @Volatile
+    internal var lookStore: com.transfer.flash.core.persistence.settings.FlashSettingsDataStore? = null
+
 
     private const val TAG_DISCOVERY = "DISCOVERY"
     /** Hub settings preferences: content-via-hub, announcement notifications and the debug organisation-list override. */
@@ -1126,9 +1130,9 @@ object DiscoveryEngineHolder {
             transportProfile = { connectionPolicy().transport },
             localFeatures = {
             if (swarmBinding != null) {
-                setOf("sw1", "gs1", "hrs1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
+                setOf("sw1", "gs1", "hrs1", "lk1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
             } else {
-                setOf("gs1", "hrs1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
+                setOf("gs1", "hrs1", "lk1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
             }
         },
         )
@@ -1831,6 +1835,16 @@ object DiscoveryEngineHolder {
         }
 
         val chatImpl = RealFlashChatRepository(
+            forgetLooks = { ids ->
+                lookStore?.answerLook { raw, walls, accents ->
+                    Triple(com.transfer.flash.ui.chat.FlashLookInbox.without(raw, ids), walls, accents)
+                }
+            },
+            receiveLook = { peer, frame ->
+                checkNotNull(lookStore).answerLook { raw, walls, accents ->
+                    Triple(com.transfer.flash.ui.chat.FlashLookInbox.receive(raw, peer, frame), walls, accents)
+                }
+            },
             scope = appScope,
             localDeviceId = identity.deviceId.value,
             localDisplayName = currentFriendlyName() ?: identity.friendlyName,
@@ -1990,8 +2004,10 @@ object DiscoveryEngineHolder {
                 // Field-encoded text framing (colon-safe; message text may contain any characters).
                 // The five direct-chat families encode through the shared codec (slice 3);
                 // DeleteForEveryone keeps its own (DirectMessageActionCodec).
+                if (wireFrame is MessageWireFrame.Look && "lk1" !in session.peer.features) return@RealFlashChatRepository false
                 val frameText = when (wireFrame) {
                     is MessageWireFrame.DeleteForEveryone -> DirectMessageActionCodec.encode(wireFrame)
+                    is MessageWireFrame.Look,
                     is MessageWireFrame.TextMessage,
                     is MessageWireFrame.DeliveryReceipt,
                     is MessageWireFrame.ReadReceipt,

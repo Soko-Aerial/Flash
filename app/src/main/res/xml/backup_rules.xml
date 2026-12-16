@@ -11,5 +11,6 @@
     <exclude domain="file" path="logs" />
     <exclude domain="file" path="swarm" />
     <exclude domain="file" path="FlashReceived" />
+    <exclude domain="file" path="wallpapers" />
     <exclude domain="file" path="sent" />
 </full-backup-content>

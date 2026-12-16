@@ -188,6 +188,7 @@ class RealFlashChatRepositoryPagingAndIdentityTest {
         override suspend fun upsert(draft: DraftEntity) {
             draftFlow.value = draft
         }
+        override fun observePreviews() = draftFlow.map { listOfNotNull(it) }
         override fun observeDraft(conversationId: String): Flow<DraftEntity?> = draftFlow
         override suspend fun clear(conversationId: String) {
             draftFlow.value = null

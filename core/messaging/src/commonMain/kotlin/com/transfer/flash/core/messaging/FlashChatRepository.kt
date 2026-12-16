@@ -44,6 +44,16 @@ public interface FlashChatRepository {
     public fun closeConversation()
     public fun sendText(text: String)
 
+    /** Whether a known direct peer negotiated look suggestions and still passes the trust gate. */
+    public fun canSuggestLook(peer: String): Boolean = false
+
+    /** Recheck trust at acceptance, even if the row has been open for a while. */
+    public fun mayAcceptLook(peer: String): Boolean = false
+
+    /** Queue a local suggestion for the named direct conversation. RGB values omit the #. */
+    public fun suggestLook(peer: String, preset: String, custom: String?, accent: String?) {}
+
+
     /**
      * Sends [text] into [conversationId] without opening it, so a forward to several chats reaches
      * each one (the open conversation is not touched). Default no-op for lightweight implementations.

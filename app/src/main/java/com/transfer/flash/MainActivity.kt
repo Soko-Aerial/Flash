@@ -82,7 +82,8 @@ import com.transfer.flash.ui.theme.FlashBlurCapability
 import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashThemePresetCodec
 import com.transfer.flash.ui.theme.FlashThemePresetMath
-import com.transfer.flash.ui.theme.FlashThemePresetNames
+import com.transfer.flash.ui.theme.FlashThemeLibrary
+import com.transfer.flash.ui.theme.FlashColourTheme
 import com.transfer.flash.ui.adaptive.FlashAdaptiveMath
 import com.transfer.flash.ui.adaptive.FlashAdaptiveTwoPane
 import com.transfer.flash.ui.adaptive.FlashNavigationRail
@@ -150,7 +151,12 @@ import com.transfer.flash.debug.OemBatteryOptimizationHelper
 import com.transfer.flash.debug.TranssionGuideDialog
 import com.transfer.flash.debug.TranssionSetupGuide
 import com.transfer.flash.ui.chat.FlashChatListScreen
+import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.theme.FlashPowerSaverEffects
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
+import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
+import com.transfer.flash.ui.chat.FlashLookInbox
+import com.transfer.flash.ui.chat.FlashLookControls
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.navigation.FlashAnimatedScreen
@@ -437,10 +443,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (launchSplash.phase == FlashLaunchSplashGate.Phase.Pending) {
             lifecycleScope.launch {
-                // One DataStore read. A read slower than this means a struggling device, which is
+                // Bounded DataStore reads. A read slower than this means a struggling device, which is
                 // the wrong moment to add an animation: skip it rather than hold the splash longer.
                 val enabled = withTimeoutOrNull(LAUNCH_SETTING_READ_TIMEOUT_MS) {
-                    appEngine.settingsStore.launchAnimation.first()
+                    val settings = appEngine.settingsStore
+                    settings.launchAnimation.first() && !readLaunchEffects(
+                        this@MainActivity, FlashPowerSaverEffects.stored(settings.powerSaverEffects.first()),
+                    ).skipLaunch
                 } ?: false
                 launchSplash.decide(enabled)
             }
@@ -1126,6 +1135,8 @@ fun FlashApp(
 
     // ERROR-033: ULTRA_LOW and LOW force reduce-motion; MEDIUM allows lightweight GPU-composited
     // slides/fades unless overridden by user/system preference while keeping minimalChrome = true.
+    val effectsSetting by store.powerSaverEffects.collectAsStateWithLifecycle(initialValue = null)
+    val powerEffects = rememberAndroidEffects(effectsSetting?.let { FlashPowerSaverEffects.stored(it) })
     val reduceMotionResolved = FlashMotionPolicy.resolveReduceMotion(
         mode = effectivePerformanceMode,
         overrideForcesReduce = motionOverrideForcesReduce,
@@ -1146,6 +1157,7 @@ fun FlashApp(
             chromeGlass = chromeGlass,
             blurCapability = FlashBlurCapability.forAndroid(Build.VERSION.SDK_INT),
             highTier = effectivePerformanceMode == FlashPerformanceMode.HIGH,
+            powerEffects = powerEffects,
         ) {
             val splashSettled = launchSplash.phase == FlashLaunchSplashGate.Phase.Skipped ||
                 launchSplash.phase == FlashLaunchSplashGate.Phase.Finished
@@ -1294,6 +1306,7 @@ private fun FlashShell(
     val store = engine.settingsStore
     val storedSendByEnter by store.sendByEnter.collectAsStateWithLifecycle(initialValue = "platform")
     val sendByEnter = remember(storedSendByEnter) { FlashEnterMode.fromToken(storedSendByEnter) }
+    val storedChatDensity by store.chatListDensity.collectAsStateWithLifecycle(initialValue = "")
     val storedChatTextScale by store.chatTextScale.collectAsStateWithLifecycle(initialValue = "100")
     val chatTextScale = remember(storedChatTextScale) { FlashChatTextScale.fromToken(storedChatTextScale) }
     val doubleTapReact by store.doubleTapReact.collectAsStateWithLifecycle(initialValue = true)
@@ -2271,7 +2284,7 @@ private fun FlashShell(
     val systemBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val tabBottomInset = if (useNavRail) 0.dp else (FlashBottomNavDefaults.contentInset + systemBottomInset)
 
-    val conversationScreenForEntry: @Composable (FlashBackStackState?) -> Unit = { explicitEntry ->
+    val conversationScreenForEntry: @Composable (FlashBackStackState?) -> Unit = pane@{ explicitEntry ->
         val conversationId = explicitEntry?.conversationId
             ?: nav.current.conversationId
             ?: selectedChatConversationId
@@ -2325,9 +2338,11 @@ private fun FlashShell(
             frozenExitState ?: liveConversationState
         }
 
-        val chatWallpaper by store.chatWallpaper.collectAsStateWithLifecycle(initialValue = FlashChatWallpaper.Default)
-        val chatWallpaperCustom by store.chatWallpaperCustom
-            .collectAsStateWithLifecycle(initialValue = FlashChatWallpaper.DefaultCustomColour)
+        // One coherent snapshot. Never open Undo on a transient empty map.
+        val photoTier by engine.performanceMode.collectAsStateWithLifecycle()
+        val lookInbox by store.lookInbox.collectAsStateWithLifecycle(initialValue = "")
+        val appearance by store.wallpaperSettings.collectAsStateWithLifecycle(initialValue = null)
+        val (chatWallpaper, chatWallpaperCustom, chatWallpapers) = appearance ?: return@pane
         // Task 7b: the stored per-conversation accents ("id=#RRGGBB;..."). Read here, in the
         // conversation scope, so the root shell keeps its narrow collector set.
         val chatAccents by store.chatAccents.collectAsStateWithLifecycle(initialValue = "")
@@ -2412,6 +2427,37 @@ private fun FlashShell(
             quickReactions = quickReactions,
             sendByEnter = sendByEnter,
             chatWallpaperCustom = chatWallpaperCustom,
+            photoHost = com.transfer.flash.ui.chat.FlashPhotoHost(
+                File(toastContext.filesDir, "wallpapers").path,
+                photoTier == FlashPerformanceMode.LOW || photoTier == FlashPerformanceMode.ULTRA_LOW,
+            ),
+            lookControls = remember(conversationId, chatRepository, lookInbox, store) {
+                conversationId?.let { peer ->
+                    FlashLookControls(peer, chatRepository, lookInbox) { id, apply ->
+                        persistScope.launch {
+                            store.answerLook { raw, walls, accents ->
+                                if (chatRepository.mayAcceptLook(peer)) {
+                                    FlashLookInbox.answer(raw, walls, accents, peer, id, apply)
+                                } else Triple(raw, walls, accents)
+                            }
+                        }
+                    }
+                }
+            },
+            localWallpaper = remember(chatWallpapers, conversationId) {
+                conversationId?.let { FlashChatWallpaperCodec.decode(chatWallpapers)[it] }
+            },
+            onLocalWallpaper = conversationId?.let { id ->
+                { choice ->
+                    persistScope.launch {
+                        store.updateChatWallpapers { FlashChatWallpaperCodec.with(it, id, choice) }
+                    }
+                    Unit
+                }
+            },
+            onGlobalWallpaper = { choice ->
+                persistScope.launch { store.setWallpaperChoice(choice.preset, choice.custom) }
+            },
             onSetChatWallpaper = onSetChatWallpaper,
             onSetChatWallpaperCustom = onSetChatWallpaperCustom,
             conversationAccent = conversationAccent,
@@ -2811,6 +2857,11 @@ private fun FlashShell(
             observeMessageInfo = chatRepository::observeMessageInfo,
             onClearConversation = { id ->
                 chatRepository.deleteConversations(setOf(id))
+                persistScope.launch {
+                    store.updateChatWallpapers { raw ->
+                        FlashChatWallpaperCodec.without(raw, setOf(id))
+                    }
+                }
                 closeActiveConversation()
             },
             onMarkUnread = chatRepository::markConversationUnread,
@@ -3293,6 +3344,7 @@ private fun FlashShell(
         val swarmHelpShare by store.swarmHelpShare.collectAsStateWithLifecycle(initialValue = true)
         val swarmKeepFinishedFiles by store.swarmKeepFinishedFiles.collectAsStateWithLifecycle(initialValue = true)
         val swarmEnabled by store.groupSwarmEnabled.collectAsStateWithLifecycle(initialValue = true)
+        val effectsToken by store.powerSaverEffects.collectAsStateWithLifecycle(initialValue = "off")
         val launchAnimation by store.launchAnimation.collectAsStateWithLifecycle(initialValue = true)
         // C2 (CHAT-CUSTOMIZATION-PORT): the stored "Animations" token and what the OS asks for.
         val motionOverrideToken by store.reduceMotionOverride.collectAsStateWithLifecycle(
@@ -3373,42 +3425,22 @@ private fun FlashShell(
         // are derived from that same document.
         val themePreset = remember(themePresetText) { FlashThemePresetCodec.decodeSelection(themePresetText) }
         // F6: the imported document is a separate slot, so selecting a built-in chip does not erase it.
-        val importedThemePreset = remember(themePresetImportedText) {
-            FlashThemePresetCodec.decodeSelection(themePresetImportedText)
-        }
-        val builtInThemePresets = remember { FlashThemePresetMath.builtInPresets }
-        val themePresetNames = remember(importedThemePreset, builtInThemePresets) {
-            builtInThemePresets.map { it.name } + listOfNotNull(
-                importedThemePreset?.name?.takeIf { name ->
-                    builtInThemePresets.none { it.name.equals(name, ignoreCase = true) }
-                },
-            )
-        }
-        val presetSystemDark = isSystemInDarkTheme()
-        val themePresetNotice = remember(themePreset, themeModeKey, presetSystemDark, themePresetNames) {
-            // Built-ins are the app's own palette: the clamp truthfully moves their fill, but telling
-            // the user "Accent adjusted for contrast" about the shipped default reads like a defect.
-            themePreset
-                ?.takeIf { preset -> builtInThemePresets.none { it.name == preset.name } }
-                ?.let { preset ->
-                    val presetDark = FlashSettingsMath.resolveDarkTheme(
-                        mode = SettingsKeys.themeModeFromKey(themeModeKey),
-                        systemDark = presetSystemDark,
-                    )
-                    if (FlashThemePresetMath.clampReport(preset, presetDark).clamped) {
-                        "Accent adjusted for contrast"
-                    } else {
-                        null
-                    }
-                }
-        }
+        val importedThemes = remember(themePresetImportedText) { FlashThemeLibrary.decodeImported(themePresetImportedText) }
+        val catalog = remember(importedThemes) { FlashThemeLibrary.catalog(importedThemes) }
+        val presetDark = FlashSettingsMath.resolveDarkTheme(SettingsKeys.themeModeFromKey(themeModeKey), isSystemInDarkTheme())
+        val themePresetNotice = remember(themePreset, presetDark) { FlashThemeLibrary.clampNotice(themePreset, presetDark) }
 
         val settings = FlashSettingsModel(
+            powerSaverEffects = FlashPowerSaverEffects.stored(effectsToken),
+            chatListDensity = FlashChatDensity.stored(storedChatDensity),
+            defaultChatDensity = FlashChatDensity.resolve(null, false, windowWidthDp, FlashTheme.ultraLowUi),
             displayName = liveFriendlyName ?: displayNamePref.ifBlank { engine.localFriendlyName },
             deviceNameSyncStatus = deviceNameSyncStatus,
             themeMode = SettingsKeys.themeModeFromKey(themeModeKey),
             dynamicAccent = dynamicAccent,
-            themePresets = themePresetNames,
+            themePresets = catalog.map { it.name },
+            themePresetCatalog = catalog,
+            deletableThemePresets = importedThemes.mapTo(mutableSetOf()) { it.name },
             selectedThemePreset = themePreset?.name,
             hapticsEnabled = hapticsEnabled,
             backgroundTransfers = backgroundTransfers,
@@ -3473,26 +3505,24 @@ private fun FlashShell(
             }
         }
         // F6: one import path for the paste dialog and the SAF picker.
-        val importThemePresetText: (String) -> Unit = { text ->
-            val imported = FlashThemePresetCodec.decode(text)
-            when {
-                imported == null ->
-                    Toast.makeText(toastContext, "That file is not a Flash theme", Toast.LENGTH_SHORT).show()
-                FlashThemePresetNames.isReserved(imported.name) ->
-                    Toast.makeText(
-                        toastContext,
-                        "A theme called ${imported.name} already exists. Rename the file and try again.",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                else -> persistScope.launch {
-                    // Keep the document in its own slot so choosing a built-in preset later does
-                    // not erase the user's theme.
-                    val encoded = FlashThemePresetCodec.encodeSelection(imported)
-                    store.setThemePresetImported(encoded)
-                    store.setThemePreset(encoded)
-                }
+        fun saveThemeDocument(text: String, create: Boolean) {
+            persistScope.launch {
+                var feedback: String? = null
+                store.setThemePresetImported({ raw, selected ->
+                    val current = FlashThemeLibrary.decodeImported(raw)
+                    val result = if (create) FlashColourTheme.insert(text, current) else FlashThemeLibrary.import(text, current)
+                    feedback = FlashThemeLibrary.importMessage(result)
+                    when (result) {
+                        is FlashThemeLibrary.ImportResult.Saved ->
+                            FlashThemeLibrary.encodeImported(result.imported) to FlashThemePresetCodec.encode(result.preset)
+                        is FlashThemeLibrary.ImportResult.SelectBuiltIn -> raw to FlashThemePresetCodec.encode(result.preset)
+                        else -> raw to selected
+                    }
+                })
+                feedback?.let { Toast.makeText(toastContext, it, Toast.LENGTH_SHORT).show() }
             }
         }
+        val importThemePresetText: (String) -> Unit = { saveThemeDocument(it, false) }
         val themeFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 persistScope.launch {
@@ -3526,6 +3556,8 @@ private fun FlashShell(
             onChromeGlassChanged = {
                 onSettingsChange(settings.copy(chromeGlass = it))
             },
+            onPowerEffectsChanged = { onSettingsChange(settings.copy(powerSaverEffects = it)) },
+            onChatDensityChanged = { onSettingsChange(settings.copy(chatListDensity = it)) },
             onSendByEnterChanged = { onSettingsChange(settings.copy(sendByEnter = it)) },
             onQuickReactionsChanged = { onSettingsChange(settings.copy(quickReactions = it)) },
             onDoubleTapReactChanged = { onSettingsChange(settings.copy(doubleTapReact = it)) },
@@ -3563,19 +3595,22 @@ private fun FlashShell(
                 onSettingsChange(settings.copy(callsRelayOnly = it))
             },
             onSelectThemePreset = { name ->
-                // "" means the Default palette. A built-in is looked up by name; the imported chip
-                // applies the document kept in its own slot (not whatever is currently selected).
-                val selectedPreset = if (name == null) {
-                    null
-                } else {
-                    FlashThemePresetMath.builtInPresets.firstOrNull { it.name == name }
-                        ?: importedThemePreset?.takeIf { it.name == name }
-                }
+                val selectedPreset = FlashThemeLibrary.resolve(name, importedThemes)
                 persistScope.launch {
                     store.setThemePreset(FlashThemePresetCodec.encodeSelection(selectedPreset))
                 }
             },
             onImportThemePreset = importThemePresetText,
+            onCreateThemePreset = { saveThemeDocument(it, true) },
+            onDeleteThemePreset = { name ->
+                persistScope.launch {
+                    store.setThemePresetImported { raw, selected ->
+                        val remaining = FlashThemeLibrary.delete(name, FlashThemeLibrary.decodeImported(raw))
+                        val active = FlashThemePresetCodec.decodeSelection(selected)?.name == name
+                        FlashThemeLibrary.encodeImported(remaining) to if (active) "" else selected
+                    }
+                }
+            },
             onPickThemeFile = {
                 themeFilePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
@@ -3797,6 +3832,16 @@ private fun FlashShell(
         )
     }
     val chatListScreenContent: @Composable () -> Unit = {
+        // Only reconcile after Room has delivered the full list, including the archive.
+        LaunchedEffect(chatRepository, store) {
+            val original = store.chatWallpapers.first()
+            if (original.isNotEmpty()) {
+                val loaded = chatRepository.chatListState.first { it.hasLoaded }
+                val ids = (loaded.items + loaded.archivedItems).mapTo(hashSetOf()) { it.id }
+                val kept = FlashChatWallpaperCodec.retainOnly(original, ids)
+                if (kept != original) store.updateChatWallpapers { if (it == original) kept else it }
+            }
+        }
         val chatListState by chatRepository.chatListState.collectAsStateWithLifecycle()
         val recentSearches by remember(chatRepository) {
             chatRepository.observeRecentSearches(8)
@@ -3816,6 +3861,7 @@ private fun FlashShell(
         val folderWriteMutex = remember { kotlinx.coroutines.sync.Mutex() }
         FlashChatListScreen(
             state = chatListState,
+            chatDensity = FlashChatDensity.resolve(storedChatDensity, false, windowWidthDp, FlashTheme.ultraLowUi),
             activeConversationId = if (twoPane) (nav.current.conversationId ?: selectedChatConversationId) else null,
             onConversationClick = { id ->
                 selectedChatConversationId = id
@@ -3882,9 +3928,21 @@ private fun FlashShell(
             onUnarchiveSelected = {
                 chatRepository.unarchiveConversations(chatListState.selectedIds)
             },
+            onDeleteConversation = { id ->
+                chatRepository.deleteConversations(setOf(id))
+                persistScope.launch {
+                    store.updateChatWallpapers { FlashChatWallpaperCodec.without(it, setOf(id)) }
+                }
+                if (id == nav.current.conversationId || id == selectedChatConversationId) closeActiveConversation()
+            },
             onDeleteSelected = {
                 val deletedIds = chatListState.selectedIds
                 chatRepository.deleteConversations(deletedIds)
+                persistScope.launch {
+                    store.updateChatWallpapers { raw ->
+                        FlashChatWallpaperCodec.without(raw, deletedIds)
+                    }
+                }
                 if (nav.current.conversationId in deletedIds || selectedChatConversationId in deletedIds) {
                     closeActiveConversation()
                 }
@@ -4713,6 +4771,12 @@ private suspend fun persistSettingsChange(
     if (updated.swarmEnabled != previous.swarmEnabled) store.setGroupSwarmEnabled(updated.swarmEnabled)
     if (updated.launchAnimation != previous.launchAnimation) store.setLaunchAnimation(updated.launchAnimation)
     if (updated.chromeGlass != previous.chromeGlass) store.setChromeGlass(updated.chromeGlass)
+    if (updated.powerSaverEffects != previous.powerSaverEffects) {
+        store.setPowerSaverEffects(updated.powerSaverEffects.token)
+    }
+    if (updated.chatListDensity != previous.chatListDensity) {
+        store.setChatListDensity(updated.chatListDensity?.token.orEmpty())
+    }
     if (updated.sendByEnter != previous.sendByEnter) {
         store.setSendByEnter(updated.sendByEnter.token)
     }

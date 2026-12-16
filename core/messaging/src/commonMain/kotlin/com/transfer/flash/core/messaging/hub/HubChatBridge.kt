@@ -586,6 +586,7 @@ public class HubChatBridge(
     /** Sends a 1:1 chat frame through the hub. [id] is the relay message id the hub will report on. */
     public suspend fun sendDirect(to: String, id: String, sentAt: Long, frame: MessageWireFrame): Boolean {
         val body = when (frame) {
+            is MessageWireFrame.Look -> return false // lk1 belongs to the negotiated session only.
             is MessageWireFrame.DeleteForEveryone -> DirectMessageActionCodec.encode(frame)
             else -> ChatTextFrameCodec.encode(frame) ?: return false
         }
@@ -976,6 +977,7 @@ public class HubChatBridge(
                     ChatTextFrameCodec.DecodeResult.RecognizedButInvalid -> return reject(d, "malformed chat frame")
                     null -> DirectMessageActionCodec.decode(body) ?: return reject(d, "unknown chat frame")
                 }
+                if (frame is MessageWireFrame.Look) return reject(d, "look requires direct HELLO")
                 if (frame is MessageWireFrame.TypingFrame) return reject(d, "typing never travels as a message")
                 if (authorOf(frame) != d.from) return reject(d, "frame author is not the sender")
                 sink.direct(frame, d.from)
@@ -1051,6 +1053,7 @@ public class HubChatBridge(
     }
 
     private fun authorOf(frame: MessageWireFrame): String = when (frame) {
+        is MessageWireFrame.Look -> "" // Rejected before author resolution.
         is MessageWireFrame.TextMessage -> frame.senderId
         is MessageWireFrame.DeliveryReceipt -> frame.memberId
         is MessageWireFrame.ReadReceipt -> frame.memberId

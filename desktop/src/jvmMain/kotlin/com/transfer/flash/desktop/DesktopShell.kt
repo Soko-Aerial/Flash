@@ -99,7 +99,13 @@ import com.transfer.flash.ui.calling.FlashCallShareHost
 import com.transfer.flash.ui.calling.PttSessionOverlayContent
 import com.transfer.flash.ui.calling.pttPressOutcomeMessage
 import com.transfer.flash.ui.chat.FlashChatListScreen
+import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.theme.FlashPowerSaverEffects
+import com.transfer.flash.ui.chat.FlashFolderLayout
 import com.transfer.flash.ui.chat.FlashChatAccentCodec
+import com.transfer.flash.ui.chat.FlashChatWallpaperCodec
+import com.transfer.flash.ui.chat.FlashLookInbox
+import com.transfer.flash.ui.chat.FlashLookControls
 import com.transfer.flash.ui.chat.FlashChatFolderCodec
 import com.transfer.flash.ui.chat.FlashConversationScreen
 import com.transfer.flash.ui.chat.FlashSearchScope
@@ -154,6 +160,7 @@ import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.FlashThemeLibrary
+import com.transfer.flash.ui.theme.FlashColourTheme
 import com.transfer.flash.ui.theme.FlashThemePresetCodec
 import com.transfer.flash.ui.transfers.FlashTransferDirection
 import com.transfer.flash.ui.transfers.FlashTransferItemUi
@@ -2899,6 +2906,14 @@ private fun DesktopChatListPane(
     DesktopOrgCardVisibility(engine, "chats", isActive && orgRequest != null)
     // Task 7c: the user's chat folders, decoded by the shared codec. Gated on `isActive` like the
     // other list flows so an inactive retained tab keeps a single emission.
+    val folderLayout by remember(engine, isActive) {
+        if (isActive) engine.settings.map { it.folderLayout }.distinctUntilChanged()
+        else flowOf(engine.settings.value.folderLayout)
+    }.collectAsState(initial = engine.settings.value.folderLayout)
+    val storedChatDensity by remember(engine, isActive) {
+        if (isActive) engine.settings.map { it.chatListDensity }.distinctUntilChanged()
+        else flowOf(engine.settings.value.chatListDensity)
+    }.collectAsState(initial = engine.settings.value.chatListDensity)
     val chatFoldersText by remember(engine, isActive) {
         if (isActive) {
             engine.settings.map { it.chatFolders }.distinctUntilChanged()
@@ -2953,6 +2968,10 @@ private fun DesktopChatListPane(
 
     FlashChatListScreen(
         state = chatListState,
+        folderRail = FlashFolderLayout.stored(folderLayout).usesRail(
+            com.transfer.flash.ui.adaptive.rememberFlashAdaptiveWindowWidthDp(),
+        ),
+        chatDensity = FlashChatDensity.resolve(storedChatDensity, true, 0f, FlashTheme.ultraLowUi),
         activeConversationId = activeConversationId,
         onConversationClick = onOpenConversation,
         onSearchClick = { searchController.isSearching = true },
@@ -2996,6 +3015,10 @@ private fun DesktopChatListPane(
         },
         onDeleteConversation = { id ->
             chatRepository.deleteConversations(setOf(id))
+            engine.updateSettings { settings ->
+                val raw = settings.chatWallpapers
+                settings.copy(chatWallpapers = FlashChatWallpaperCodec.without(raw, setOf(id)))
+            }
             onCloseDeletedConversations(setOf(id))
         },
         onCloseSelection = chatRepository::clearListSelection,
@@ -3023,6 +3046,10 @@ private fun DesktopChatListPane(
         onDeleteSelected = {
             val deletedIds = chatListState.selectedIds
             chatRepository.deleteConversations(deletedIds)
+            engine.updateSettings { settings ->
+                val raw = settings.chatWallpapers
+                settings.copy(chatWallpapers = FlashChatWallpaperCodec.without(raw, deletedIds))
+            }
             onCloseDeletedConversations(deletedIds)
         },
         isLoading = (!ready || !chatListState.hasLoaded) && startError == null,
@@ -3089,6 +3116,15 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     }.collectAsState()
     // Task 7b: one collector carries the whole chat appearance (wallpaper + per-conversation
     // accents), so the pane keeps the same number of collectors as before.
+    val photoTier by remember(engine) {
+        engine.settings.map { it.performanceMode ?: FlashPerformanceMode.HIGH }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.performanceMode ?: FlashPerformanceMode.HIGH)
+    val lookInbox by remember(engine) {
+        engine.settings.map { it.lookInbox }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.lookInbox)
+    val chatWallpapers by remember(engine) {
+        engine.settings.map { it.chatWallpapers }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.chatWallpapers)
     val chatAppearance by remember(engine) {
         engine.settings
             .map { Triple(it.chatWallpaper, it.chatWallpaperCustom, it.chatAccents) }
@@ -3266,6 +3302,36 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         quickReactions = quickReactions,
         sendByEnter = sendByEnter,
         chatWallpaperCustom = chatAppearance.second,
+        photoHost = com.transfer.flash.ui.chat.FlashPhotoHost(
+            engine.wallpaperDirectory.path,
+            photoTier == FlashPerformanceMode.LOW || photoTier == FlashPerformanceMode.ULTRA_LOW,
+        ),
+        lookControls = remember(convId, chatRepository, lookInbox, engine) {
+            convId?.let { peer ->
+                FlashLookControls(peer, chatRepository, lookInbox) { id, apply ->
+                    engine.updateSettings { settings ->
+                        if (!chatRepository.mayAcceptLook(peer)) return@updateSettings settings
+                        val (answers, walls, accents) = FlashLookInbox.answer(
+                            settings.lookInbox, settings.chatWallpapers, settings.chatAccents, peer, id, apply,
+                        )
+                        settings.copy(lookInbox = answers, chatWallpapers = walls, chatAccents = accents)
+                    }
+                }
+            }
+        },
+        localWallpaper = remember(chatWallpapers, convId) {
+            convId?.let { FlashChatWallpaperCodec.decode(chatWallpapers)[it] }
+        },
+        onLocalWallpaper = convId?.let { id ->
+            { choice ->
+                engine.updateSettings {
+                    it.copy(chatWallpapers = FlashChatWallpaperCodec.with(it.chatWallpapers, id, choice))
+                }
+            }
+        },
+        onGlobalWallpaper = { choice ->
+            engine.updateSettings { it.copy(chatWallpaper = choice.preset, chatWallpaperCustom = choice.custom) }
+        },
         onSetChatWallpaper = { wallpaper ->
             engine.updateSettings { it.copy(chatWallpaper = wallpaper) }
         },
@@ -3588,6 +3654,10 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
         observeMessageInfo = chatRepository::observeMessageInfo,
         onClearConversation = { id ->
             chatRepository.deleteConversations(setOf(id))
+            engine.updateSettings { settings ->
+                val raw = settings.chatWallpapers
+                settings.copy(chatWallpapers = FlashChatWallpaperCodec.without(raw, setOf(id)))
+            }
             args.onBack()
         },
         onMarkUnread = chatRepository::markConversationUnread,
@@ -4901,8 +4971,9 @@ private fun DesktopSettingsDestination(
             }
         }
     } == true
+    val defaultDensity = FlashChatDensity.resolve(null, true, 0f, FlashTheme.ultraLowUi)
     val settings = remember(
-        engine, ready, receivedBytes, themeMode, trustedPeersCount, desktopSettings,
+        engine, ready, receivedBytes, themeMode, trustedPeersCount, desktopSettings, defaultDensity,
         localFriendlyName, deviceNameSyncStatus, enterpriseCredentials, hubStatus, hubRelinkable,
         hubSealingKeyState, hubSecurityCode, hubDropped, orgTrustState, radioUiState.enabled, relayAvailable
     ) {
@@ -4928,6 +4999,10 @@ private fun DesktopSettingsDestination(
             doubleTapReact = desktopSettings.doubleTapReact,
             quickReactions = desktopSettings.quickReactions,
             sendByEnter = desktopSettings.sendByEnter,
+            folderLayout = FlashFolderLayout.stored(desktopSettings.folderLayout),
+            powerSaverEffects = FlashPowerSaverEffects.stored(desktopSettings.powerSaverEffects),
+            chatListDensity = FlashChatDensity.stored(desktopSettings.chatListDensity),
+            defaultChatDensity = defaultDensity,
             systemReduceMotion = osReduceMotion,
             discoveryMode = desktopSettings.discoveryMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
@@ -5002,26 +5077,26 @@ private fun DesktopSettingsDestination(
 
     // F6: one import path for the paste dialog and the file picker, so both validate identically.
     // 2026-12-01: FlashThemeLibrary decides (BOM, built-in re-import, cap, same-name replace).
-    val importThemePresetText: (String) -> Unit = { text ->
-        val result = FlashThemeLibrary.import(text, importedThemePresets)
-        scope.launch {
+    fun saveThemeDocument(text: String, create: Boolean) {
+        var feedback: String? = null
+        engine.updateSettings {
+            val importedThemePresets = FlashThemeLibrary.decodeImported(it.themePresetImported)
+            val result = if (create) FlashColourTheme.insert(text, importedThemePresets)
+                else FlashThemeLibrary.import(text, importedThemePresets)
+            feedback = FlashThemeLibrary.importMessage(result)
             when (result) {
-                is FlashThemeLibrary.ImportResult.Saved -> engine.updateSettings {
-                    it.copy(
-                        themePreset = FlashThemePresetCodec.encodeSelection(result.preset),
-                        themePresetImported = FlashThemeLibrary.encodeImported(result.imported),
-                    )
-                }
-                is FlashThemeLibrary.ImportResult.SelectBuiltIn -> engine.updateSettings {
+                is FlashThemeLibrary.ImportResult.Saved -> it.copy(
+                    themePreset = FlashThemePresetCodec.encodeSelection(result.preset),
+                    themePresetImported = FlashThemeLibrary.encodeImported(result.imported),
+                )
+                is FlashThemeLibrary.ImportResult.SelectBuiltIn ->
                     it.copy(themePreset = FlashThemePresetCodec.encodeSelection(result.preset))
-                }
-                else -> Unit
-            }
-            FlashThemeLibrary.importMessage(result)?.let { message ->
-                snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
+                else -> it
             }
         }
+        feedback?.let { message -> scope.launch { snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short) } }
     }
+    val importThemePresetText: (String) -> Unit = { saveThemeDocument(it, false) }
 
     FlashSettingsScreen(
         model = settings,
@@ -5051,6 +5126,7 @@ private fun DesktopSettingsDestination(
             }
         },
         onImportThemePreset = importThemePresetText,
+        onCreateThemePreset = { saveThemeDocument(it, true) },
         onDeleteThemePreset = { name ->
             scope.launch {
                 engine.updateSettings {
@@ -5070,6 +5146,11 @@ private fun DesktopSettingsDestination(
         },
         // C1: a picked step applies at once (plan D3); the window's minimum size follows it.
         onUiScaleSelected = { scale -> engine.storeUiScale(scale) },
+        onFolderLayoutChanged = { choice -> engine.updateSettings { it.copy(folderLayout = choice.token) } },
+        onPowerEffectsChanged = { choice -> engine.updateSettings { it.copy(powerSaverEffects = choice.token) } },
+        onChatDensityChanged = { choice ->
+            engine.updateSettings { it.copy(chatListDensity = choice?.token.orEmpty()) }
+        },
         onSendByEnterChanged = { choice ->
             scope.launch { engine.updateSettings { it.copy(sendByEnter = choice) } }
         },

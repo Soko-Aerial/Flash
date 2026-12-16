@@ -9771,3 +9771,31 @@ software frame. No field trial, platform assumption or post-start monitor substi
 A native distribution that excludes the software H.264 encoder while retaining hardware encode and H.264 decode,
 or an upstream strict factory, could make `hwv1` eligible. Repeat CALLHW-09..12 before rollout. Do not substitute
 a different native binary under the pinned Maven checksums. See `docs/plans/CALL-HARDWARE-VIDEO.md` §§4–5.
+
+### ADR-355 amendment · Per-chat wallpaper (2026-12-14)
+
+Keep All chats as the default scope and let This chat override it. A reset inherits future changes. Undo restores both opening values and the accent. Use a bounded oldest-first chat_wallpapers map instead of a Room migration or per-chat preference keys. Prune on deletion, use the app default then Graphite on misses and preserve the opaque ADR-403 ground.
+
+### ADR-374 amendment · New theme from a colour (2026-12-14)
+
+Edit the name and seed inside Settings → Appearance → Themes. Preview both light and dark palettes with the existing mini chat and tell the user when the contrast clamp changes either. Save only a validated v1 document through the eight-slot library. Refuse duplicate names and leave existing themes intact. Export and import need no separate format.
+
+### ADR-355 amendment · Local photo wallpaper (2026-12-14)
+
+Choose a photo in either scope. Sample at import, honour orientation, store bounded JPEGs by content hash and keep paths out of preferences. Use 2048 px normally, 1280 px on LOW and a flat average on ULTRA_LOW. Cache the focused crop and apply the dark-only dim during drawing. Delete orphaned images at startup and exclude the directory from backup. Keep the ADR-403 source opaque.
+
+### ADR-376 amendment · Folder icons and desktop side rail (2026-12-14)
+
+Keep five-field folders readable. Append one optional allow-listed icon to custom folders and show it beside the label on both hosts. Settings → Chats → Folders selects the top bar or side rail on desktop. Use the scrollable rail only at expanded width, outside search and archive. Reuse counts, editing, focus and selection across resize.
+
+## ADR-405 · Suggest this look (2026-12-14)
+
+Advertise lk1 on both hosts. Require the capability and mayChat before offering or sending a suggestion. Use a bounded versioned payload in the existing outbox with only a suggestion ID, preset and optional RGB values. Reject malformed data. Never send a photo, path or device detail. Retain the newest offer per chat. Apply writes local overrides once and Keep mine dismisses without changing settings.
+
+Use the authenticated direct family and its delivery receipt. A dedicated frame avoids interpreting user text as control input. The latest advertised capability permits offline queueing in this process. Only a live lk1 session permits sending. Retain one local answer per chat in preferences with the per-chat choices, capped at 200 chats. Revisit when a relay can prove recipient capabilities. See docs/protocol.md for the byte grammar.
+
+## ADR-406 · Battery-saver effects (2026-12-14)
+
+Settings → Performance → Save battery on effects defaults to Off. Read the system saver or latch below 15% until above 20%. An absent battery cannot trigger the threshold. Force reduced motion and suppress wash, glass, blur, palette crossfade and launch effects. This amends the static policy only for UI flags. Never change the tier, codecs, media, calls or transfers.
+
+The default is off. A separate presentation policy consumes a platform snapshot and the previous threshold latch. It never writes a performance mode. Keep charging independent of percentage, so connecting a cable does not toggle the effects. System mode follows the platform flag even on mains. Use the existing Advanced & Power section beside Performance mode. The alternative of changing tiers would also change camera and transfer behaviour and is excluded by Q6.

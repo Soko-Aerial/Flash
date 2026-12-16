@@ -1091,3 +1091,13 @@ Android may drop rapid updates submitted through `NotificationManagerCompat.noti
 ## 2026-12-05 — Engine and process lifetimes in a Flash app export
 
 On the Android 14 (API 34) field device, the app export shows a Flash server starting and network sessions stopping. Android's `ApplicationExitInfo.getReason()` and `getTimestamp()` are available from API 30 for distinguishing process exits from in-process engine restarts on a matching capture. WorkManager's periodic interval has a 15-minute floor and execution depends on constraints and system scheduling. A roughly ten-minute pattern in the app export is insufficient to identify its caller. A separate system log also supplies notification manager and app exit evidence outside Flash's rotating file. [ApplicationExitInfo](https://developer.android.com/reference/android/app/ApplicationExitInfo) · [WorkManager periodic work](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work#schedule-periodic-work) · [Field log review](audit/2026-12-05-android-full-log-review.md).
+
+## 2026-12-14 · C9 private wallpaper import (min API 24, compile 37)
+
+Verified [Photo Picker](https://developer.android.com/training/data-storage/shared/photopicker) — use the single-image contract and consume its temporary URI grant immediately. No broad media permission or persistent URI. [BitmapFactory.Options](https://developer.android.com/reference/android/graphics/BitmapFactory.Options) supports bounds-only reads and power-of-two sampling. [ExifInterface](https://developer.android.com/reference/android/media/ExifInterface) accepts an input stream from API 24. Read orientation on a fresh stream before the sampled decode. OEM format support and actual memory are CUST-09 checks.
+
+[Backup rules](https://developer.android.com/identity/data/autobackup) — exclude the file-domain wallpapers directory from legacy Auto Backup and Android 12+ cloud and device transfer. A missing image reference falls back to the inherited ground.
+
+## 2026-12-14 · C12 presentation only
+
+Verified for API 21+ in the [PowerManager reference](https://developer.android.com/reference/android/os/PowerManager#ACTION_POWER_SAVE_MODE_CHANGED) that saver changes require a registered receiver. Read isPowerSaveMode for the current value. The [battery monitoring guide](https://developer.android.com/training/monitoring-device-state/battery-monitoring) describes the sticky ACTION_BATTERY_CHANGED with level and scale. Read it for the initial percentage and ignore absent or invalid values. Use a composition-scoped receiver with AndroidX registration and remove it on disposal. No polling or background service on Android.

@@ -235,6 +235,7 @@ class RealFlashChatRepositoryColleagueTest {
 
     private class FakeDraftDao : DraftDao {
         override suspend fun upsert(draft: DraftEntity) {}
+        override fun observePreviews() = kotlinx.coroutines.flow.flowOf(emptyList<DraftEntity>())
         override fun observeDraft(conversationId: String): Flow<DraftEntity?> = flowOf(null)
         override suspend fun clear(conversationId: String) {}
     }

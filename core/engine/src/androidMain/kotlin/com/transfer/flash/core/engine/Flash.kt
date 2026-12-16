@@ -1297,8 +1297,10 @@ private class Wiring(
         val session = networkImpl.activeSessions.value[FlashDeviceId(targetDeviceId)] as? WsSession ?: return false
         // The five direct-chat families encode through the shared codec (slice 3);
         // DeleteForEveryone keeps its own (DirectMessageActionCodec).
+        if (wireFrame is MessageWireFrame.Look && "lk1" !in session.peer.features) return false
         val frameText = when (wireFrame) {
             is MessageWireFrame.DeleteForEveryone -> DirectMessageActionCodec.encode(wireFrame)
+            is MessageWireFrame.Look,
             is MessageWireFrame.TextMessage,
             is MessageWireFrame.DeliveryReceipt,
             is MessageWireFrame.ReadReceipt,

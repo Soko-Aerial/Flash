@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -30,9 +31,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -182,6 +186,9 @@ public fun FlashChatFoldersSheet(
                         canMoveDown = index < customFolders.lastIndex,
                         onMoveUp = { commit(FlashChatFolderMath.moveUp(draft, folder.id)) },
                         onMoveDown = { commit(FlashChatFolderMath.moveDown(draft, folder.id)) },
+                        onIcon = { icon ->
+                            commit(draft.map { if (it.id == folder.id) it.copy(icon = icon) else it })
+                        },
                         onRename = { renamingFolderId = folder.id },
                         onShowInTabBarChanged = { visible ->
                             commit(
@@ -478,6 +485,7 @@ private fun FlashChatFolderRow(
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onIcon: (FlashFolderIcon?) -> Unit,
     onRename: () -> Unit,
     onShowInTabBarChanged: (Boolean) -> Unit,
     onChooseChats: () -> Unit,
@@ -525,10 +533,18 @@ private fun FlashChatFolderRow(
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        var choosingIcon by rememberSaveable(folder.id) { mutableStateOf(false) }
+        FlowRow(Modifier.fillMaxWidth()) {
+            TextButton(
+                onClick = { choosingIcon = !choosingIcon },
+                modifier = Modifier.semantics {
+                    contentDescription = "Icon for ${folder.name}"
+                    stateDescription = folder.icon?.name ?: "No icon"
+                },
+            ) {
+                folder.icon?.let { FlashIcon(it.glyph, contentDescription = null, tint = colors.textLink) }
+                Text("Icon", color = colors.textLink)
+            }
             TextButton(onClick = onChooseChats) {
                 Text("Choose chats", color = colors.textLink)
             }
@@ -540,6 +556,27 @@ private fun FlashChatFolderRow(
                     text = if (folder.showInTabBar) "Hide from bar" else "Show in bar",
                     color = colors.textSecondary,
                 )
+            }
+        }
+        if (choosingIcon) {
+            FlowRow(Modifier.fillMaxWidth()) {
+                FlashFolderIcon.entries.forEach { icon ->
+                    IconButton(
+                        onClick = { onIcon(icon); choosingIcon = false },
+                        modifier = Modifier.size(FlashDimensions.minTouchTarget)
+                            .clip(FlashShapes.chip)
+                            .semantics { selected = folder.icon == icon }
+                            .background(if (folder.icon == icon) colors.backgroundSurfaceSubtle else Color.Transparent),
+                    ) {
+                        FlashIcon(icon.glyph, contentDescription = "Use ${icon.name} for ${folder.name}", tint = colors.textLink)
+                    }
+                }
+                TextButton(
+                    onClick = { onIcon(null); choosingIcon = false },
+                    modifier = Modifier.semantics { selected = folder.icon == null },
+                ) {
+                    Text("No icon", color = colors.textLink)
+                }
             }
         }
     }

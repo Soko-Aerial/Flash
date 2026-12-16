@@ -81,6 +81,7 @@ fun FlashChatListRow(
     onMuteToggle: (() -> Unit)? = null,
     onMarkRead: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    density: FlashChatDensity = FlashChatDensity.Compact,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -126,6 +127,7 @@ fun FlashChatListRow(
                 enableDismissFromEndToStart = true,
                 backgroundContent = {
                     FlashChatListSwipeBackground(
+                        density = density,
                         dismissValue = dismissState.dismissDirection,
                         showRestingFill = pressInset.value,
                         actionLabel = swipeActionLabel,
@@ -133,6 +135,7 @@ fun FlashChatListRow(
                 },
             ) {
                 FlashChatListRowContent(
+                    density = density,
                     item = item,
                     onClick = onClick,
                     onLongClick = onLongClick,
@@ -145,6 +148,7 @@ fun FlashChatListRow(
             }
         } else {
             FlashChatListRowContent(
+                density = density,
                 item = item,
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -171,6 +175,7 @@ fun FlashChatListRow(
 
 @Composable
 private fun FlashChatListSwipeBackground(
+    density: FlashChatDensity,
     dismissValue: SwipeToDismissBoxValue,
     showRestingFill: Boolean,
     actionLabel: String = "Archive",
@@ -189,7 +194,7 @@ private fun FlashChatListSwipeBackground(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = FlashDimensions.chatListRowHeight)
+            .heightIn(min = density.rowHeight)
             .background(if (showArchive) colors.accentFill else colors.backgroundSurfaceSubtle)
             .padding(horizontal = FlashSpacing.space16),
         contentAlignment = Alignment.CenterEnd,
@@ -216,6 +221,7 @@ private fun FlashChatListSwipeBackground(
 
 @Composable
 private fun FlashChatListRowContent(
+    density: FlashChatDensity,
     item: FlashChatListItemUi,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -228,10 +234,8 @@ private fun FlashChatListRowContent(
     val colors = FlashTheme.colors
     val typography = FlashTheme.typography
     val motion = FlashTheme.motion
-    val rowDescription = remember(item) { chatListRowContentDescription(item) }
-    val previewKey = remember(item.isTyping, item.previewText) {
-        if (item.isTyping) "typing" else item.previewText
-    }
+    val previewKey = density.preview(item)
+    val rowDescription = remember(item, density) { chatListRowContentDescription(item, previewKey) }
 
     Column(
         modifier = Modifier
@@ -261,7 +265,7 @@ private fun FlashChatListRowContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = FlashDimensions.chatListRowHeight)
+                .heightIn(min = density.rowHeight)
                 .padding(
                     start = if (selectionMode) FlashSpacing.space8 else FlashSpacing.space16,
                     end = FlashSpacing.space16,
@@ -344,10 +348,10 @@ private fun FlashChatListRowContent(
                         transitionSpec = { motion.statusCrossfade() },
                         modifier = Modifier.weight(1f),
                         label = "flashChatListPreview",
-                    ) {
+                    ) { label ->
                         FlashText(
-                            text = previewLabel(item),
-                            maxLines = 1,
+                            text = label,
+                            maxLines = density.lines,
                             overflow = TextOverflow.Ellipsis,
                             style = if (item.isTyping) typography.metadataEmphasis else typography.captionDefault,
                             color = when {
@@ -564,11 +568,6 @@ private fun FlashChatListSelectionIndicator(selected: Boolean) {
             )
         }
     }
-}
-
-private fun previewLabel(item: FlashChatListItemUi): String {
-    if (item.isTyping) return "typing…"
-    return item.previewText
 }
 
 private fun FlashListPreviewDelivery.iconSpec(): FlashIconSpec = when (this) {

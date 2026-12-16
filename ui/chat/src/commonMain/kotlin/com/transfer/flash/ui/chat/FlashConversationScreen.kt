@@ -394,6 +394,11 @@ fun FlashConversationScreen(
     /** Null keeps the row visible but inert for previews. */
     onSetChatWallpaper: ((FlashChatWallpaper) -> Unit)? = null,
     onSetChatWallpaperCustom: ((String) -> Unit)? = null,
+    localWallpaper: FlashWallpaperChoice? = null,
+    lookControls: FlashLookControls? = null,
+    photoHost: FlashPhotoHost? = null,
+    onLocalWallpaper: ((FlashWallpaperChoice?) -> Unit)? = null,
+    onGlobalWallpaper: ((FlashWallpaperChoice) -> Unit)? = null,
     /**
      * Task 7b: the optional per-conversation accent seed. The host reads it from the stored
      * `conversationId=#RRGGBB` map ([FlashChatAccentCodec]) and passes the decoded colour here; this
@@ -810,6 +815,8 @@ fun FlashConversationScreen(
         }
     }
 
+    val look = lookControls?.takeIf { !state.header.isGroup && it.peer == conversationId }
+    val incomingLook = look?.takeIf { it.offer != null && it.repository.mayAcceptLook(it.peer) }
     val currentPeerTypingName = if (state.header.presence != FlashPeerPresence.Offline) {
         state.header.typingMemberNames.firstOrNull()
             ?: if (state.header.presence == FlashPeerPresence.Typing) state.header.title else null
@@ -823,7 +830,7 @@ fun FlashConversationScreen(
         val targetIndex = FlashAlbumMath.rowIndexForMessage(rows, targetId)
         val scrollIndex = FlashChatScrollMath.targetScrollIndex(
             messageIndexInReversedList = targetIndex,
-            hasTypingBubble = FlashChatScrollMath.hasTypingBubble(currentPeerTypingName),
+            hasTypingBubble = FlashChatScrollMath.hasTypingBubble(currentPeerTypingName) || incomingLook != null,
         )
         if (scrollIndex >= 0) {
             coroutineScope.launch {
@@ -874,7 +881,12 @@ fun FlashConversationScreen(
         highTier = FlashTheme.highTier,
     )
     val conversationBackdrop = rememberFlashBackdrop(enabled = chromeGlassMode == FlashChromeGlassMode.Blur)
-    val wallpaperGround = flashChatWallpaperGround(chatWallpaper, chatWallpaperCustom)
+    val globalWallpaper = remember(chatWallpaper, chatWallpaperCustom) { FlashWallpaperChoice(chatWallpaper, chatWallpaperCustom) }
+    val photoFrame = rememberPhotoFrame(
+        photoHost, FlashChatWallpaperCodec.resolve(localWallpaper, globalWallpaper), globalWallpaper,
+    )
+    val activeWallpaper = photoFrame.choice
+    val wallpaperGround = flashChatWallpaperGround(activeWallpaper.preset, activeWallpaper.custom)
 
     CompositionLocalProvider(LocalFlashBackdrop provides conversationBackdrop) {
     Scaffold(
@@ -1540,8 +1552,9 @@ fun FlashConversationScreen(
                 onStopRadioRetry = onStopRadioRetry,
                 onOpenMessageInfo = if (messageInfoOffered) { msg -> messageInfoId = msg.id } else null,
                 highlightedMessageId = highlightedMessageId,
-                wallpaper = chatWallpaper,
-                wallpaperCustom = chatWallpaperCustom,
+                wallpaper = activeWallpaper.preset,
+                wallpaperCustom = activeWallpaper.custom,
+                wallpaperImage = photoFrame.image,
                 topBanners = if (hasScrollableBanners) {
                     {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1569,6 +1582,7 @@ fun FlashConversationScreen(
                     null
                 },
                 peerTypingName = currentPeerTypingName,
+                incomingLook = incomingLook,
                 listState = listState,
                 showSenderHeaders = state.header.isGroup,
                 reactionsAllowed = state.selfMembership == FlashSelfMembership.Active,
@@ -1585,7 +1599,7 @@ fun FlashConversationScreen(
                 // again doubles the inset (ERROR-009).
             )
 
-            if (displayedMessages.isEmpty() && !hasScrollableBanners) {
+            if (displayedMessages.isEmpty() && !hasScrollableBanners && incomingLook == null) {
                 FlashEmptyState(
                     kind = FlashStateCopy.EmptyKind.ConversationEmpty,
                     modifier = Modifier
@@ -2227,6 +2241,12 @@ fun FlashConversationScreen(
     // ADR-355: the chat wallpaper picker. Task 7b adds the per-conversation accent section to it.
     if (showChatAppearance) {
         FlashChatAppearanceSheet(
+            look = look,
+            peerName = state.header.title,
+            photoHost = photoHost,
+            localWallpaper = localWallpaper,
+            onLocalWallpaper = onLocalWallpaper,
+            onGlobalWallpaper = onGlobalWallpaper,
             wallpaper = chatWallpaper,
             custom = chatWallpaperCustom,
             onSelect = { onSetChatWallpaper?.invoke(it) },

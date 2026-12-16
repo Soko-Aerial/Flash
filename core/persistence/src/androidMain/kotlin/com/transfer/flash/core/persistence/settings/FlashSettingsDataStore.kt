@@ -109,6 +109,14 @@ public class FlashSettingsDataStore(
          * agree on the vocabulary.
          */
         public val chatAccents: Preferences.Key<String> = stringPreferencesKey("chat_accents")
+        /** Local power_saver_effects preference. */
+        public val powerSaverEffects: Preferences.Key<String> = stringPreferencesKey("power_saver_effects")
+        /** Local look_inbox preference. */
+        public val lookInbox: Preferences.Key<String> = stringPreferencesKey("look_inbox")
+        /** Local chat_list_density preference. */
+        public val chatListDensity: Preferences.Key<String> = stringPreferencesKey("chat_list_density")
+        /** Local chat_wallpapers preference. */
+        public val chatWallpapers: Preferences.Key<String> = stringPreferencesKey("chat_wallpapers")
         /**
          * Task 7c: the user's chat folders as the `FlashChatFolderCodec` string, owned by `:ui:chat`.
          * Same token as the desktop store, so the two hosts agree on the vocabulary.
@@ -122,7 +130,7 @@ public class FlashSettingsDataStore(
         public val themePreset: Preferences.Key<String> = stringPreferencesKey("theme_preset")
 
         /**
-         * Task 7a (F6): the last imported `.flashtheme` document, kept separately from
+         * Task 7a (F6): the imported library or a legacy single `.flashtheme` document, kept separately from
          * [themePreset] so choosing a built-in preset does not erase the user's own theme.
          */
         public val themePresetImported: Preferences.Key<String> = stringPreferencesKey("theme_preset_imported")
@@ -356,10 +364,23 @@ public class FlashSettingsDataStore(
 
     /** Task 7a (F6): the last imported `.flashtheme` document, or "" when nothing was imported. */
     public val themePresetImported: Flow<String> =
-        preferences.map { it[Keys.themePresetImported].orEmpty() }
+        preferences.map { it.asMap()[Keys.themePresetImported] as? String ?: "" }
 
     public suspend fun setThemePresetImported(value: String) {
         dataStore.edit { it[Keys.themePresetImported] = value }
+    }
+
+    /** Apply a library operation and its selection in one serialized read-modify-write. */
+    public suspend fun setThemePresetImported(transform: (library: String, selection: String) -> Pair<String, String>) {
+        dataStore.edit {
+            val values = it.asMap()
+            val (library, selection) = transform(
+                values[Keys.themePresetImported] as? String ?: "",
+                values[Keys.themePreset] as? String ?: "",
+            )
+            it[Keys.themePresetImported] = library
+            it[Keys.themePreset] = selection
+        }
     }
 
     public suspend fun setThemeMode(value: String) {
@@ -497,5 +518,76 @@ public class FlashSettingsDataStore(
 
     public suspend fun setDisplayName(value: String) {
         dataStore.edit { it[Keys.displayName] = value }
+    }
+
+    /** Stored chat_wallpapers token, validated by the shared UI. */
+    public val chatWallpapers: Flow<String> = preferences.map { it.asMap()[Keys.chatWallpapers] as? String ?: "" }
+
+    /** Persist the shared chat_wallpapers token. */
+    public suspend fun setChatWallpapers(value: String) {
+        dataStore.edit { it[Keys.chatWallpapers] = value }
+    }
+
+    /** Merge concurrent pane edits against the latest map. */
+    public suspend fun updateChatWallpapers(transform: (String) -> String) {
+        dataStore.edit { it[Keys.chatWallpapers] = transform(it.asMap()[Keys.chatWallpapers] as? String ?: "") }
+    }
+
+    /** Select a wallpaper and its colour in one transaction. */
+    public suspend fun setWallpaperChoice(preset: FlashChatWallpaper, custom: String) {
+        dataStore.edit {
+            it[Keys.chatWallpaper] = preset.storageKey
+            it[Keys.chatWallpaperCustom] = custom
+        }
+    }
+
+    /** Coherent global and per-chat snapshot for the first frame and Undo. */
+    public val wallpaperSettings: Flow<Triple<FlashChatWallpaper, String, String>> = preferences.map {
+        val stored = it.asMap()
+        Triple(
+            FlashChatWallpaper.fromStorageKey(stored[Keys.chatWallpaper] as? String),
+            stored[Keys.chatWallpaperCustom] as? String ?: FlashChatWallpaper.DefaultCustomColour,
+            stored[Keys.chatWallpapers] as? String ?: "",
+        )
+    }
+
+    /** Stored chat_list_density token, validated by the shared UI. */
+    public val chatListDensity: Flow<String> = preferences.map { it.asMap()[Keys.chatListDensity] as? String ?: "" }
+
+    /** Persist the shared chat_list_density token. */
+    public suspend fun setChatListDensity(value: String) {
+        dataStore.edit { it[Keys.chatListDensity] = value }
+    }
+
+    /** Stored look_inbox token, validated by the shared UI. */
+    public val lookInbox: Flow<String> = preferences.map { it.asMap()[Keys.lookInbox] as? String ?: "" }
+
+    /** Persist the shared look_inbox token. */
+    public suspend fun setLookInbox(value: String) {
+        dataStore.edit { it[Keys.lookInbox] = value }
+    }
+
+    /** One DataStore edit for the local answer, per-chat wallpaper and per-chat accent. */
+    public suspend fun answerLook(
+        transform: (String, String, String) -> Triple<String, String, String>,
+    ) {
+        dataStore.edit { prefs ->
+            val (inbox, walls, accents) = transform(
+                prefs.asMap()[Keys.lookInbox] as? String ?: "",
+                prefs.asMap()[Keys.chatWallpapers] as? String ?: "",
+                prefs.asMap()[Keys.chatAccents] as? String ?: "",
+            )
+            prefs[Keys.lookInbox] = inbox
+            prefs[Keys.chatWallpapers] = walls
+            prefs[Keys.chatAccents] = accents
+        }
+    }
+
+    /** Stored power_saver_effects token, validated by the shared UI. */
+    public val powerSaverEffects: Flow<String> = preferences.map { it.asMap()[Keys.powerSaverEffects] as? String ?: "off" }
+
+    /** Persist the shared power_saver_effects token. */
+    public suspend fun setPowerSaverEffects(value: String) {
+        dataStore.edit { it[Keys.powerSaverEffects] = value }
     }
 }
