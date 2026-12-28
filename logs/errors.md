@@ -19918,3 +19918,154 @@ Status: WORKAROUND
 **Update 2026-12-28 (ERROR-1152).** Flash now has its own Gradle user home, `~/.cache/flash-gradle-home` on the internal drive, so no other project's daemon can hold its journal lock. The previous shared home and Android SDK under `~/Projects/LinuxToolchains` are gone: `~/Projects` is a USB drive that dropped out and had file-system damage around 2026-12-24. The dependency cache was cloned copy-on-write from `~/.cache/sigtrack-gradle-home`, and `~/Projects/LinuxToolchains/android-sdk` is now a link to `~/.cache/sigtrack-android-sdk` so the existing `local.properties` files keep working. Set `GRADLE_USER_HOME=~/.cache/flash-gradle-home` and `ANDROID_HOME=~/.cache/sigtrack-android-sdk` before a Flash build.
 
 Status: FIXED (stopping another project's daemons is no longer needed)
+
+## ERROR-1153 - Gradle dependency verification failed for org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.9.3
+
+### Date
+2026-11-05
+
+### Area
+Build / Gradle dependency verification / Desktop (Linux)
+
+### Symptoms
+Running `./gradlew :desktop:run` on a Linux host failed during task graph calculation with:
+`Dependency verification failed for configuration ':desktop:detachedConfiguration9'` (and `detachedConfiguration1`, `detachedConfiguration10`)
+`One artifact failed verification: desktop-jvm-linux-x64-1.9.3.pom (org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.9.3) from repository MavenRepo`
+`Configuration cache state could not be cached ...`
+
+### Environment
+- OS: Linux x86_64 (ThinkPad E16 Gen 1)
+- Gradle: 9.5.0
+- JDK: Java 25.0.4.1
+
+### Error
+```text
+Dependency verification failed for configuration ':desktop:detachedConfiguration9'
+One artifact failed verification: desktop-jvm-linux-x64-1.9.3.pom (org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.9.3) from repository MavenRepo
+If the artifacts are trustworthy, you will need to update the gradle/verification-metadata.xml file.
+```
+
+### Root cause
+`gradle/verification-metadata.xml` had verification entries added on Windows (`desktop-jvm-windows-x64-1.9.3.pom`), but was missing `desktop-jvm-linux-x64-1.9.3.pom`. When dependency resolution (specifically the `aboutLibraries` POM batch resolution for the desktop JVM runtime classpath) resolved dependencies on a Linux machine, Gradle strictly rejected the unverified POM file.
+
+### Failed attempts
+None.
+
+### Working fix
+Added the SHA-256 checksum for `org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.9.3:desktop-jvm-linux-x64-1.9.3.pom` (`8eb6b42e9af6acb401948e41e6fdd372377d23c4aebbbb1c768f777aaf2c63e8`) to `gradle/verification-metadata.xml`.
+
+### Verification
+- `./gradlew :desktop:compileKotlinJvm`: BUILD SUCCESSFUL in 1m 45s.
+- `./gradlew :desktop:exportLibraryDefinitionsJvm`: BUILD SUCCESSFUL in 2s.
+- `./gradlew :desktop:jvmTest`: BUILD SUCCESSFUL in 2m 48s (all desktop tests passed).
+- `./gradlew :desktop:run -m`: dry run BUILD SUCCESSFUL in 3s.
+
+### Related files
+- `gradle/verification-metadata.xml`
+
+### Status
+RESOLVED
+
+_Recorded as ERROR-1018 on `codex/nearby-linux`; renumbered on 2026-12-28 because `dev` already used that number._
+
+## ERROR-1154 - Flow invariant violation in LinuxRadioDiscovery.scan during live Bluetooth discovery
+
+### Date
+2026-11-05
+
+### Area
+Radio / Bluetooth / Linux (`:core:radio`)
+
+### Symptoms
+When scanning for radios on Linux desktop, an exception crashed the coroutine worker:
+`java.lang.IllegalStateException: Flow invariant is violated: Flow was collected in [ProducerCoroutine{Active}, Dispatchers.IO], but emission happened in [UndispatchedMarker, UndispatchedCoroutine{Active}, Dispatchers.IO]. Please refer to 'flow' documentation or use 'flowOn' instead`
+
+### Environment
+- OS: Linux x86_64
+- Module: `:core:radio`
+- Component: `LinuxRadioDiscovery`
+
+### Error
+```text
+Exception in thread "DefaultDispatcher-worker-14" java.lang.IllegalStateException: Flow invariant is violated:
+                Flow was collected in [ProducerCoroutine{Active}@26dd77c7, Dispatchers.IO],
+                but emission happened in [kotlinx.coroutines.UndispatchedMarker@3db5ac68, UndispatchedCoroutine{Active}@41ef48e2, Dispatchers.IO].
+        at kotlinx.coroutines.flow.internal.SafeCollector_commonKt.checkContext(SafeCollector.common.kt:84)
+        at kotlinx.coroutines.flow.internal.SafeCollector.checkContext(SafeCollector.kt:132)
+        at kotlinx.coroutines.flow.internal.SafeCollector.emit(SafeCollector.kt:109)
+        at com.transfer.flash.core.radio.link.linux.LinuxRadioDiscovery$scan$1.invokeSuspend$emitDevice(LinuxRadioDiscovery.kt:96)
+```
+
+### Root cause
+`LinuxRadioDiscovery.scan` used the `flow { ... }` builder with `SafeCollector`, which enforces that emissions must happen strictly within the collector's original coroutine context. When `liveScanner.scan` wrapped its work in `withContext(Dispatchers.IO)`, `SafeCollector` detected a context shift and aborted.
+
+### Failed attempts
+None.
+
+### Working fix
+1. Converted `LinuxRadioDiscovery.scan` from `flow { ... }` to `channelFlow { ... }`, which is explicitly designed for asynchronous, callback-driven, and multi-context emissions via `send()`.
+2. Removed redundant `withContext(Dispatchers.IO)` from `DefaultBlueZLiveScanner.scan` as the flow is already dispatched via `flowOn(Dispatchers.IO)`.
+
+### Verification
+- `./gradlew :core:radio:jvmTest`: BUILD SUCCESSFUL (all 7 suites pass).
+- `./gradlew :desktop:compileKotlinJvm`: BUILD SUCCESSFUL.
+
+### Related files
+- `core/radio/src/jvmMain/kotlin/com/transfer/flash/core/radio/link/linux/LinuxRadioDiscovery.kt`
+
+### Status
+RESOLVED
+
+_Recorded as ERROR-1019 on `codex/nearby-linux`; renumbered on 2026-12-28 because `dev` already used that number._
+
+## ERROR-1155 — Missing jdk.security.auth module in packaged JRE broke D-Bus Secret Service, identity keys, and chat database
+
+### Date
+2026-11-09
+
+### Area
+Desktop Packaging / Linux JRE Runtime (`:desktop`)
+
+### Symptoms
+When launching the packaged Flash Linux desktop application (`.deb` or distributable app), the chat list was completely empty and never loaded.
+`desktop.log` reported:
+```text
+W/SECURITY: IDENTITY DEGRADED: persisted identity key at /home/signal/.local/share/flash/identity/id-key.bin could not be read (com/sun/security/auth/module/UnixSystem). Falling back to a FRESH IN-MEMORY identity — existing TOFU trust will not match.
+W/WS: Chat database unavailable; chats will be empty this run: com/sun/security/auth/module/UnixSystem
+```
+
+### Environment
+- OS: Linux x86_64
+- Packaging: `jpackage` / `jlink` via Compose Multiplatform `packageDeb` and `createDistributable`
+- JDK: OpenJDK 25.0.4.1
+
+### Root cause
+The Linux desktop vault uses `dbus-java` to communicate with the freedesktop.org Secret Service API to protect the device identity key (`id-key.bin`) and chat database passphrase (`db-key.bin`).
+When `dbus-java` establishes an `AUTH EXTERNAL` SASL session on the Unix domain socket, `org.freedesktop.dbus.connections.SASL` instantiates `com.sun.security.auth.module.UnixSystem` to query the operating system user's UID.
+In `desktop/build.gradle.kts`, `compose.desktop.application.nativeDistributions.modules` declared required modular packages (`java.sql`, `java.naming`, `jdk.crypto.cryptoki`, etc.) but omitted `jdk.security.auth`.
+Consequently, the stripped JRE image generated by `jlink` lacked `UnixSystem`, throwing `NoClassDefFoundError: com/sun/security/auth/module/UnixSystem`. Because `NoClassDefFoundError` is an `Error` (not an `Exception`), `KeyFileVault` could not unprotect keys or cleanly fall back, and `DesktopEngine` failed to decrypt `flash.db` (logging `Chat database unavailable` and setting `chatImpl = null`).
+
+### Failed attempts
+None.
+
+### Working fix
+1. Added `"jdk.security.auth"` to `compose.desktop.application.nativeDistributions.modules` in `desktop/build.gradle.kts`.
+2. Updated `SealedVault.protect` and `SealedVault.unprotect` in `KeyFileVault.kt` to catch `Throwable` (instead of only `Exception`) so unexpected `LinkageError` or `NoClassDefFoundError` never escapes unhandled.
+3. Rebuilt release packages using `./tools/build-release.sh`.
+
+### Verification
+- Executed the packaged binary `/home/signal/flash/desktop/build/compose/binaries/main/app/Flash/bin/Flash`.
+- Verified in `desktop.log` that:
+  - No `IDENTITY DEGRADED` warning occurred.
+  - Chat database opened successfully: `I/WS: [bring-up] chat repository opened (/home/signal/.local/share/flash/chat/flash.db) (+436ms)`.
+  - Group synchronization and chats loaded immediately without degradation.
+- `:core:security:jvmTest`: BUILD SUCCESSFUL.
+
+### Related files
+- `desktop/build.gradle.kts`
+- `core/security/src/jvmMain/kotlin/com/transfer/flash/core/security/identity/KeyFileVault.kt`
+
+### Status
+RESOLVED
+
+_Recorded as ERROR-1020 on `codex/nearby-linux`; renumbered on 2026-12-28 because `dev` already used that number._
