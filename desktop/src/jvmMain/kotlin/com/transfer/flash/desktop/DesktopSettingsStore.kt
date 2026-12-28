@@ -10,6 +10,7 @@ import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
 import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.settings.FlashThemeMode
+import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.logging.FlashLog
 import java.io.File
 import java.io.InputStream
@@ -124,6 +125,7 @@ public data class DesktopSettings(
  * is "the choice survives restart", and a `Properties` file under `~/.flash/` is a faithful
  * equivalent. State layout: `~/.flash/settings.properties`.
  */
+@OptIn(FlashInternalApi::class)
 internal class DesktopSettingsStore(
     private val stateDir: File,
     private val syncAutoStart: (Boolean) -> Unit = { enabled ->
