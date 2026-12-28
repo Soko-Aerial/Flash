@@ -3,7 +3,13 @@ plugins {
     // AGP 9+. A converted module swaps it for these two rather than adding to it.
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kotlin.multiplatform.library)
+    alias(libs.plugins.kover)
     `maven-publish`
+}
+
+// Coverage is measured only when asked for (-Pcoverage), so ordinary and CI test runs are unchanged (ADR-410).
+kover {
+    currentProject { instrumentation { disabledForAll.set(!providers.gradleProperty("coverage").isPresent) } }
 }
 
 kotlin {

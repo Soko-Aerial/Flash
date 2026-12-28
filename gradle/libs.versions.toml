@@ -36,6 +36,17 @@ coroutines = "1.10.2"
 # The compiler plugin (kotlin-serialization) is versioned with Kotlin itself.
 kotlinxSerialization = "1.9.0"
 robolectric = "4.16.1"
+# Stream TQ, stage 2 pilots (ADR-410). TEST-ONLY tools, none of them reaches a shipped classpath.
+# kotest-property: generated inputs that shrink to the smallest failing one. 6.0.5 is the last release built against
+# Kotlin 2.2.0; 6.0.6 and later ask for a stdlib newer than this build's 2.2.10.
+kotestProperty = "6.0.5"
+# turbine: waits for Flow emissions one by one, in virtual time.
+turbine = "1.2.1"
+# kover: coverage that understands Kotlin and multiplatform modules.
+kover = "0.9.11"
+# pitest: mutation testing for the plain JVM server modules. `pitest` is the engine the plugin release was tested with.
+pitestPlugin = "1.19.0"
+pitest = "1.22.1"
 hilt = "2.60.1"
 ksp = "2.3.11"
 # Phase 14 (desktop mDNS). Pinned to the version PHASE-14 names; 3.6.3 exists on
@@ -159,6 +170,8 @@ androidx-datastore-preferences = { group = "androidx.datastore", name = "datasto
 androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmarkMacroJunit4" }
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
+kotest-property = { group = "io.kotest", name = "kotest-property", version.ref = "kotestProperty" }
+turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutinesTest" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -246,6 +259,9 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 # Kotlin version) and `org.jetbrains.compose` (the `compose` dependency DSL and the
 # `composeResources/` -> `Res` accessor generation, versioned independently).
 jetbrains-compose = { id = "org.jetbrains.compose", version.ref = "jetbrainsCompose" }
+# Stream TQ (ADR-410), test tooling only; see the versions above.
+kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
+pitest = { id = "info.solidsoft.pitest", version.ref = "pitestPlugin" }
 # Audit C1 (ADR-043). BUILD-TIME ONLY: collects every shipped dependency and its licence so
 # `THIRD_PARTY_NOTICES.txt` is generated, not hand-kept. No runtime library is added (the app
 # reads the generated text file). Apache-2.0, github.com/mikepenz/AboutLibraries.

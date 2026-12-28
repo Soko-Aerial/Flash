@@ -66,6 +66,15 @@ class DelegationIssuerTest {
         assertFailsWith<IllegalArgumentException>("an end in the past") {
             DelegationIssuer.issueUntil(root.private, root.toBase64Spki(), hub.toBase64Spki(), scopes, 1, now, 2, now)
         }
+        val longest = now + DelegationIssuer.MAX_VALID_DAYS * day
+        assertEquals(
+            longest,
+            DelegationIssuer.issueUntil(root.private, root.toBase64Spki(), hub.toBase64Spki(), scopes, 1, longest, 2, now).validTo,
+            "the longest allowed delegation is allowed",
+        )
+        assertFailsWith<IllegalArgumentException>("one millisecond longer") {
+            DelegationIssuer.issueUntil(root.private, root.toBase64Spki(), hub.toBase64Spki(), scopes, 1, longest + 1, 2, now)
+        }
         assertFailsWith<IllegalArgumentException>("longer than a key tool delegation could be") {
             DelegationIssuer.issueUntil(root.private, root.toBase64Spki(), hub.toBase64Spki(), scopes, 1, now + 367 * day, 2, now)
         }
