@@ -19,7 +19,7 @@ The tables below describe the old page and are kept as the record of what had to
 | NOT SHOWN | 3 | 7 |
 
 - **Fixed:** S-13, S-32, S-40 (Android), S-46, S-47, S-64, S-66 (`ERROR-1165` to `ERROR-1168`). Desktop no longer shows S-13, which could never do anything there.
-- **Still partial on desktop:** S-40, because "Search less to save battery" does not slow the search there. S-42, because "Automatic" does not look at the hardware.
+- **Fixed the same day, after this map:** S-40 and S-42 on desktop (`ERROR-1170`, `ERROR-1171`), the tile and tray box that lost the search choice (`ERROR-1169`), and muting a chat, which silenced nothing (`ERROR-1172`). The tables and sections B and C below still describe the code as it was mapped.
 - **New:** the notification switches (messages, message text, calls, transfers, pairing, and all pop-ups on desktop).
 
 **How it was checked.** `FlashSettingsPagesTest` draws every page and fails if a setting is missing, unreachable or calls the wrong action. Dialogs, hosts and stores were followed in code. Nothing here was run on a device yet: see `SET-01` to `SET-05` in `../testing/TEST-BACKLOG.md`.

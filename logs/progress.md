@@ -1,5 +1,20 @@
 # Flash progress | 18 August – 18 December 2026
 
+## 2026-12-28 · The four settings that did not fully work
+
+The owner asked to finish the gaps the settings map left open.
+
+- **Hiding keeps the search choice** (`ERROR-1169`). The Settings switch, the Android tile and the desktop tray box all return to the last visible mode, which each host now stores beside the old value.
+- **Desktop searches less** (`ERROR-1170`). In that mode it reads announcements every 10 s instead of waking for each one. The power saved is not measured. Android is unchanged.
+- **Desktop "Automatic" reads the hardware** (`ERROR-1171`). The installed app also lacked the Java module this needs; it is packaged now.
+- **Muted chats are quiet** (`ERROR-1172`) for messages and files on both hosts. Calls and requests to join a group still alert.
+
+**Verification.** Linux, 2026-12-28, in the `ERROR-1150` namespace. 4,794 tests in `:core:discovery`, `:core:persistence`, `:core:messaging`, `:ui:chat` (JVM + Android host), `:desktop` and `:app`: 4,788 passed, 6 skipped, 0 failed. `:app:assembleDebug` builds. Lint must run in its own Gradle call: together with the tests it stops on an undeclared KSP dependency in `:core:persistence`, which is a build-plugin ordering fault and not a lint finding.
+
+**CI.** `dev` at `af152bd4` passed on GitHub (run 52317046572, 16 minutes).
+
+**Not done.** No device checks (`SET-06` to `SET-09`).
+
 ## 2026-12-28 · Settings rebuilt as short pages (ADR-409)
 
 The owner approved the drawing, asked for a map of every setting and its connections, then the rebuild, then a second check that nothing was lost.
@@ -14,7 +29,7 @@ The owner approved the drawing, asked for a map of every setting and its connect
 
 **Not done.** No device checks (`SET-01` to `SET-05` in `docs/testing/TEST-BACKLOG.md`).
 
-**Known gaps, not changed.** Desktop "Search less to save battery" does not slow the search, and desktop "Automatic" performance does not look at the hardware. Visibility and search effort are still one stored value, so the Android tile and the tray box reset the effort to Normal. Muting a chat does not silence its notifications.
+**Known gaps, closed the same day.** Desktop search effort (`ERROR-1170`), desktop "Automatic" performance (`ERROR-1171`), the tile and tray box that reset the search choice (`ERROR-1169`) and muted chats that still alerted (`ERROR-1172`). See the entry above.
 
 ## 2026-12-28 · Settings page: overlap fixed, redesign proposed
 

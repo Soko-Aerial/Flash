@@ -11182,3 +11182,31 @@ Host tests draw every page and press every setting. These need real devices.
 - **Pass:** C gets nothing from B once the switch applies, and does get pieces from B with both switches on.
 - **Source:** `ERROR-1167`.
 - **Status:** TODO.
+
+### SET-06 — Hiding keeps the search choice (ERROR-1169)
+- **Setup:** An Android phone with the Flash tile added, and a desktop with a tray. Choose "Search less to save battery" on both.
+- **Steps:** Hide and show the device from the tile and from the tray. Hide it, close Flash, open Settings, Nearby and show it there. On the phone stop Flash completely and start it from the tile.
+- **Pass:** "Search less to save battery" is still chosen every time. While hidden, the device does not appear on others.
+- **Source:** `ERROR-1169`.
+- **Status:** TODO.
+
+### SET-07 — Searching less on a desktop (ERROR-1170)
+- **Setup:** Two computers and a phone on one network. Choose "Search less to save battery" on computer A.
+- **Steps:** Open Flash on the others while watching Nearby on A. Leave all three open for ten minutes. Close Flash on one. On a laptop, compare the power use of Flash over 15 minutes in this mode and in Normal.
+- **Pass:** The others appear on A, and none disappears and returns. The closed one goes away within about two minutes. Record the power figures; there is no target yet.
+- **Source:** `ERROR-1170`.
+- **Status:** TODO.
+
+### SET-08 — Automatic performance on desktop (ERROR-1171)
+- **Setup:** The installed (packaged) app on a strong computer and on a weak one (4 GB of memory, or two processor threads).
+- **Steps:** Set Performance to Automatic and open that page. Read the line starting `Performance tier detected` in the log.
+- **Pass:** The page and the log name the same tier, and the log's memory and processor figures match the computer. The strong one says High.
+- **Source:** `ERROR-1171`.
+- **Status:** TODO.
+
+### SET-09 — A muted chat is quiet (ERROR-1172)
+- **Setup:** Phone A and desktop B, each paired with C. Mute the chat with C and one group on A and B, and put Flash in the background.
+- **Steps:** From C send a message, a photo, a voice message and a large file to the chat and to the group. Call A from C. Unmute and send again.
+- **Pass:** Nothing pops up, sounds or adds to the taskbar count while muted, and the chats show the unread messages. The call rings. After unmuting, messages alert again.
+- **Source:** `ERROR-1172`.
+- **Status:** TODO.

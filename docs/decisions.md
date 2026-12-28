@@ -9931,11 +9931,12 @@ Meshtastic's `.proto` files are GPL-3.0, and Flash is Apache-2.0. The Meshtastic
 - **Stored keys and values did not change.** Plainer names are only on screen, and search still finds the old names.
 - **Notification kinds are switches in the app, on both hosts.** Everything starts on. The background service, ongoing calls, push-to-talk, screen sharing and the radio are never silenced by them.
 - **Hidden means hidden.** Automatic changes to Eco (screen off, a call, a hidden window) never make a hidden device visible (`callQuietMode`, `ERROR-1165`).
-- **Visibility and search effort are still one stored value.** The page shows two controls and remembers the effort while hidden. Storing them apart needs a migration and is a follow-up.
+- **Visibility and search effort share one stored value, with the last visible mode beside it** (updated the same day, `ERROR-1169`). Hidden is always written as `GHOST`, so an older version stays hidden. The switch, the tile and the tray box change visibility only.
+- **A muted chat does not alert** for messages and files on either host; calls and requests to join a group do (`ERROR-1172`). The repository decides this, not each app.
 - **Reset** returns every preference to the default of that host, the notification switches included. It never touches names, files, trusted devices, imported themes or the organisation.
 
 **Alternatives.** Keep one page and close its sections: still long, and important switches stay buried. Tabs: nine do not fit a phone. Only link to Android's own notification settings: desktop has none, and message text cannot be hidden there.
 
 **Clean room.** Telegram's settings were studied for ideas only (short index, values on rows, search that opens the right page). No code, assets, icons or text were used (ADR-003).
 
-**Revisit when** visibility and effort are stored apart, or per-chat mute is added.
+**Revisit when** a hidden device should also search less, which needs the two to be separate in `DiscoveryModePolicy` and `ConnectionModePolicy`.

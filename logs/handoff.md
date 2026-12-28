@@ -12,9 +12,9 @@ The owner approved the drawing, asked for a map of every setting and its connect
 
 **Verification.** Linux, 2026-12-28, in the `ERROR-1150` namespace. 3,915 tests in the changed modules: 3,909 passed, 6 skipped, 0 failed (`:app` 266, `:desktop` 440, `:ui:chat` 1,224 + 1,114, `:core:swarm` 195 + 176, `:core:discovery` 108 + 170, `:core:engine` 222; JVM + Android host). `:app:assembleDebug` builds. As a control, one switch was removed and another wired to the wrong action: the coverage test named both, and the change was undone. 36 rendered pictures (phone, dark, large text, 320 dp, in an organisation, desktop) were compared with the approved drawing.
 
-**Not done.** No device checks (`SET-01` to `SET-05` in `docs/testing/TEST-BACKLOG.md`).
+**Not done.** No device checks (`SET-01` to `SET-09` in `docs/testing/TEST-BACKLOG.md`).
 
-**Known gaps, not changed.** Desktop "Search less to save battery" does not slow the search, and desktop "Automatic" performance does not look at the hardware. Visibility and search effort are still one stored value, so the Android tile and the tray box reset the effort to Normal. Muting a chat does not silence its notifications.
+**Known gaps, closed the same day.** Desktop search effort (`ERROR-1170`), desktop "Automatic" performance (`ERROR-1171`), the tile and tray box that reset the search choice (`ERROR-1169`) and muted chats that still alerted (`ERROR-1172`). See `logs/progress.md`.
 
 ## 2026-12-28 · Consolidated branch and worktree clean-up
 

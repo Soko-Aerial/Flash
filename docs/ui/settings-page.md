@@ -60,7 +60,17 @@ Never silenced here: the background service notice, an ongoing call, push-to-tal
 
 ## Visibility and search effort
 
-They are still **one stored value** (`discovery_mode`). The page shows two controls and remembers the chosen effort while the device is hidden, for as long as Settings is open. Storing them apart is a follow-up. The Android tile and the desktop tray box still write Standard when they turn visibility back on.
+`discovery_mode` still holds both, so an older version reads a hidden device as hidden. Beside it each host stores the last visible mode, and the switch, the Android tile and the desktop tray box all go back to that one (`DiscoveryVisibility`, `ERROR-1169`). While the device is hidden the search choices are shown but cannot be changed, and it searches as in Normal.
+
+"Search less to save battery" is not the same work on both hosts. Android stops and starts its search. Desktop reads announcements every 10 s, does not scan the network by itself, and keeps fewer, slower connections (`ERROR-1170`).
+
+## Performance: Automatic
+
+Both hosts use `FlashPerformanceClassifier`. Desktop feeds it installed memory and processor threads only (`DesktopPerformance`, `ERROR-1171`).
+
+## Muted chats
+
+Muting is per chat, not on this page. New messages and files in a muted chat do not alert; calls and requests to join a group do (`ERROR-1172`).
 
 ## Files
 

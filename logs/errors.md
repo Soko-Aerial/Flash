@@ -20275,3 +20275,42 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Android showed "Dynamic accent" on while a theme preset overrode it:** the reason is now passed, so the row is off, disabled and says why.
 - **Tests:** `DesktopSettingsStoreTest`, `FlashSettingsSearchResetTest`.
 - **Status:** FIXED in source.
+
+## ERROR-1169 — Hiding a device lost how hard it was set to search
+
+- **Date / area:** 2026-12-28, the Android Quick Settings tile, the desktop tray and Settings, Nearby.
+- **Symptom:** With "Search less to save battery" chosen, hiding and showing the device from the tile or the tray left it on Normal. Opening Settings while already hidden did the same.
+- **Cause:** Visibility and search effort share one stored value. Hiding writes `GHOST` over the effort, and the tile and the tray box wrote `STANDARD` to show the device again. The page remembered the effort only while it was open.
+- **Fix:** Both hosts store the last visible mode beside the old value and go back to it (`DiscoveryVisibility`, `setVisibleToOthers`). The old value still says `GHOST` while hidden, so an older version stays hidden. The tray's "Mode" row now steps through the three search choices only; before, it also hid the device.
+- **Tests:** `DiscoveryVisibilityTest`, `FlashTileVisibilityTest`, `DesktopVisibilityTest`, `FlashSettingsPagesTest`.
+- **Status:** FIXED in source. Device check `SET-06`.
+
+## ERROR-1170 — "Search less to save battery" did not slow the search on desktop
+
+- **Date / area:** 2026-12-28, `MulticastTransport`, `JmdnsTransport`, desktop.
+- **Symptom:** The mode already stopped the automatic network scan and kept fewer, slower connections, but both ways of finding devices ran as in Normal.
+- **Cause:** Only Android's `NsdTransport` reads the idle gap in `DiscoveryModePolicy`.
+- **Fix:** On desktop the multicast transport reads waiting announcements once every 10 s in this mode instead of waking for each one and once a second in between. Announcements wait in the socket, so none is skipped and a device appears up to 10 s later. This device announces as often as before.
+- **Not done, on purpose:** Android's stop-and-start browse was not copied. JmDNS 3.5.12 keeps refreshing its cache after its listener is removed and sends three new queries when one is added, so a pause would send more. The multicast lease is 60 s, so a 100 s pause would drop every device. The reason is in the KDoc of `JmdnsTransport.setMode`.
+- **Not measured:** the power this saves. Android keeps its own behaviour; batching there needs a measurement with the screen off first.
+- **Tests:** `MulticastEcoReadsTest`.
+- **Status:** FIXED in source. Device check `SET-07`.
+
+## ERROR-1171 — "Automatic" performance meant High on every computer
+
+- **Date / area:** 2026-12-28, desktop.
+- **Cause:** Only Android ran `FlashPerformanceClassifier`. Every desktop reader used `performanceMode ?: HIGH`.
+- **Fix:** `DesktopPerformance` reads installed memory and processor threads and uses the same classifier. The rows in Settings now say which tier was detected. An unpinned computer still sends at most the Medium camera in a call, and less when its own tier is lower.
+- **Found on the way:** the packaged app's Java runtime had no `jdk.management` module, so reading the memory would have worked in development and failed when installed (checked with `jlink`: `NoClassDefFoundError` without it, the right memory with it). `ProcessCpu` needs the same module, so its CPU figures were missing in installed builds too. The module is now packaged.
+- **Tests:** `DesktopPerformanceTest`, `DesktopCallVideoProfileTest`, `DesktopCustomizationTest`.
+- **Status:** FIXED in source. Device check `SET-08`.
+
+## ERROR-1172 — Muting a chat did not silence it
+
+- **Date / area:** 2026-12-28, chats, both hosts.
+- **Symptom:** "Mute" changed only how the row looked. Messages and files still raised a notification.
+- **Cause:** `conversations.muted` was read by the chat list and by nothing that notifies.
+- **Fix:** The repository no longer tells the host about new messages and files in a muted chat, so both apps are covered in one place. It asks the database, because the chat list may not have loaded. A failed read alerts. Cards for an incoming file of a muted chat are left out as well (`isTransferInMutedChat`).
+- **Still alerts:** calls, and requests to join a group, because they need an answer. Unread counts do not change.
+- **Tests:** `RealFlashChatRepositoryTest`, `MutedAttachmentJvmTest`, `DesktopNotificationManagerTest`, `QuietTransferNotificationTest`.
+- **Status:** FIXED in source. Device check `SET-09`.
