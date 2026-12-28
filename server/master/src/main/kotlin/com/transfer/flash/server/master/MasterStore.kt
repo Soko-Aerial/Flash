@@ -275,6 +275,9 @@ class MasterStore(val db: ServerDatabase, private val clock: () -> Long = System
 /** The slug is already used by another organisation. */
 class SlugTakenException : IllegalArgumentException(MasterStrings.SLUG_TAKEN)
 
+/** M1: every organisation id up to [OrgRules.MAX_ORG_ID] is used, so there is no loopback port pair left for another. */
+class MasterFullException : IllegalStateException(MasterStrings.MASTER_FULL)
+
 /** What [MasterStore.syncConsoleLogins] changed. */
 data class ConsoleLoginSync(val added: Int, val removed: Int, val conflicts: List<String>)
 

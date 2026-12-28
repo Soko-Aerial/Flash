@@ -199,6 +199,8 @@ class HubServices private constructor(
         runCatching { limits.sweepAll() }.onFailure { log.warn("Rate limiter sweep failed: {}", it.toString()) }
         runCatching { admins.sweepSessions() }.onFailure { log.warn("Session sweep failed: {}", it.toString()) }
         runCatching { delegations.checkExpiryWarnings() }.onFailure { log.warn("Delegation expiry check failed: {}", it.toString()) }
+        // SRV-04 (review 2026-12-17): tombstone pruning is housekeeping; the sync GET used to take the write lock for it.
+        runCatching { directory.pruneTombstones() }.onFailure { log.warn("Directory tombstone prune failed: {}", it.toString()) }
         runCatching { watchDelegationFile() }.onFailure { log.warn("Delegation reload failed: {}", it.toString()) }
         runCatching {
             announcements?.let { store ->

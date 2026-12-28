@@ -5,6 +5,7 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.server.http.ConsoleSecurityHeaders
 import com.transfer.flash.server.http.CsrfGuard
 import com.transfer.flash.server.http.StaticAssets
+import com.transfer.flash.server.http.TokenBucketLimiter
 import com.transfer.flash.server.http.installRequestPathGuard
 import com.transfer.flash.server.http.receiveBoundedText
 import com.transfer.flash.server.http.respondError
@@ -12,6 +13,7 @@ import com.transfer.flash.server.http.respondJson
 import io.ktor.http.Cookie
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.plugins.origin
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -61,6 +63,11 @@ class MasterConsoleWeb(
     private val cloudflarePool: CloudflarePool? = null,
     /** Its usage and the page's numbers (§5); null answers 404 on its routes. */
     private val cloudflareUsage: CloudflareUsage? = null,
+    /**
+     * L1 (review 2026-12-17): per client address on sign-in, the hub console's budget (burst 8, then 1 every 15 s).
+     * Every attempt verifies a 600,000-iteration PBKDF2 hash in the JVM all tenant hubs share.
+     */
+    private val loginLimiter: TokenBucketLimiter = TokenBucketLimiter(8, 1.0 / 15.0),
 ) {
     fun install(app: Application) {
         app.installRequestPathGuard()
@@ -101,6 +108,16 @@ class MasterConsoleWeb(
     private fun Route.sessionRoutes() {
         post("/session") {
             if (!call.sameOrigin()) return@post
+            val client = call.request.origin.remoteHost
+            if (!loginLimiter.tryAcquire(client)) {
+                val seconds = loginLimiter.retryAfterSeconds(client)
+                call.response.header(HttpHeaders.RetryAfter, seconds.toString())
+                return@post call.respondError(
+                    HttpStatusCode.TooManyRequests,
+                    HubErrorCodes.ERR_RATE_LIMIT,
+                    MasterStrings.fill(MasterStrings.LOGIN_LOCKED, "minutes" to (seconds + 59) / 60),
+                )
+            }
             val req = call.body<MasterLoginRequest>() ?: return@post
             when (val result = auth.login(req.username, req.password, req.code)) {
                 is MasterLogin.Ok -> {
@@ -365,7 +382,8 @@ class MasterConsoleWeb(
 
     private suspend fun auditPage(call: ApplicationCall) {
         val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, MAX_AUDIT_PAGE) ?: DEFAULT_AUDIT_PAGE
-        val offset = call.request.queryParameters["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        // L3 (review 2026-12-17): bounded, so one request cannot make the database walk the whole audit index.
+        val offset = call.request.queryParameters["offset"]?.toIntOrNull()?.coerceIn(0, MAX_AUDIT_OFFSET) ?: 0
         val chain = if (call.request.queryParameters["verify"] == "full") audit.verify() else audit.verifyCached()
         call.respondJson(
             MasterAuditPageDto(
@@ -505,3 +523,6 @@ private val MasterConsoleHeaders = createApplicationPlugin("MasterConsoleHeaders
         if (!call.response.headers.contains(HttpHeaders.CacheControl)) call.response.headers.append(HttpHeaders.CacheControl, StaticAssets.CACHE_NO_STORE)
     }
 }
+
+/** The deepest audit page the console serves (L3); older entries stay in the database. */
+private const val MAX_AUDIT_OFFSET: Int = 100_000

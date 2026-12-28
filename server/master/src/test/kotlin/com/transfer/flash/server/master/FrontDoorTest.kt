@@ -454,6 +454,16 @@ class FrontDoorTest {
         return upstream.closes.single()
     }
 
+    // L4 (review 2026-12-17): the tenant hub gets its own console cookie and never the master session.
+    @Test
+    fun theMasterCookieIsNeverForwardedToATenantHub() {
+        assertEquals(
+            "__Secure-flash_admin_acme=abc; theme=dark",
+            TenantProxy.withoutMasterCookie("__Host-flash_master=secret; __Secure-flash_admin_acme=abc; theme=dark"),
+        )
+        assertNull(TenantProxy.withoutMasterCookie("__Host-flash_master=secret"))
+    }
+
     companion object {
         const val PUBLIC = "https://flash.example"
     }

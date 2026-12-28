@@ -271,6 +271,20 @@ class DirectoryPrivacyTest {
         assertEquals(HttpStatusCode.NotFound, r.status)
     }
 
+    // SRV-01 (review 2026-12-17): /members?deviceId= returns sealing keys, so it must not out-pace /people/{deviceId}
+    // as an enumeration oracle: the same per-device miss limit and audit apply.
+    @Test
+    fun membersByDeviceIdShareTheLookupMissLimit() = testApplication {
+        val w = World()
+        mount(w)
+        val alice = w.token("alice-01")
+        val statuses = (1..15).map { client.getAs("/api/v1/directory/members?deviceId=no-such-$it", alice).status }
+        assertTrue(HttpStatusCode.TooManyRequests in statuses, "misses past the limit are refused: $statuses")
+        assertTrue(statuses.first() == HttpStatusCode.NotFound, "an ordinary miss is still a 404")
+        assertTrue(w.audit.any { it.contains("directory.lookup.missburst") })
+        assertFalse(w.audit.any { it.contains("no-such") }, "the audit names no probed id")
+    }
+
     // PRIV-U06: old /members shape unchanged for own department (backward compatible).
     @Test
     fun oldMembersRouteKeepsItsShapeForOwnDepartment() = testApplication {

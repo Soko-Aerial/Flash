@@ -233,6 +233,22 @@ class MailboxQueueTest {
         assertIs<EnqueueResult.Queued>(q.enqueue(msg("a-other", origin = "greedy", target = "carol")))
     }
 
+    // SRV-02 (review 2026-12-17): an offline group fan-out is written in batches, with each row's own rules intact.
+    @Test
+    fun aBatchedFanOutKeepsEveryRowsQuotaAndDuplicateRules() = runTest {
+        val q = queue(limits = MailboxLimits(perRecipientRows = 1))
+        assertIs<EnqueueResult.Queued>(q.enqueue(msg("old", origin = "zed", target = "full")))
+        val members = (1..150).map { "m$it" } + "full"
+        val first = q.enqueueAll(members.map { msg("g1", target = it, group = "team") })
+        assertEquals(members.size, first.size)
+        first.dropLast(1).forEach { assertIs<EnqueueResult.Queued>(it) }
+        assertEquals(QuotaScope.RECIPIENT, assertIs<EnqueueResult.QuotaExceeded>(first.last()).scope, "a full mailbox refuses only its row")
+        assertEquals(150, first.filterIsInstance<EnqueueResult.Queued>().map { it.seq }.toSet().size, "every row has its own seq")
+
+        val again = q.enqueueAll(listOf(msg("g1", target = "m1", group = "team"), msg("g1", target = "m2", group = "team")))
+        again.forEach { assertIs<EnqueueResult.DuplicateQueued>(it) }
+    }
+
     @Test
     fun theRecipientRowQuotaIsEnforcedAndNamesItsScope() = runTest {
         val q = queue(limits = MailboxLimits(perRecipientRows = 3))

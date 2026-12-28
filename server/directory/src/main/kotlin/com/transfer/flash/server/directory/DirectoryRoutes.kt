@@ -103,9 +103,8 @@ fun Route.directoryRoutes(
 
                 val actor = principal.toActor()
                 val chain = delegationChain()
-                directory.pruneTombstones()
-                val result = try {
-                    directory.getSyncChanges(
+                val page = try {
+                    directory.getSyncPage(
                         since = since,
                         cursor = cursor,
                         limit = limit,
@@ -119,8 +118,9 @@ fun Route.directoryRoutes(
                     return@get
                 }
                 // Members without a signed statement cannot be trusted offline and are left out; say so (verifier defect 8).
-                call.response.header("X-Flash-Unsigned-Members", directory.unsignedOnLastPage.toString())
-                call.respondJson(result)
+                // SRV-06: the count of this request's page, not whichever sync ran last.
+                call.response.header("X-Flash-Unsigned-Members", page.unsignedLeftOut.toString())
+                call.respondJson(page.sync)
             }
             get("/me") {
                 val principal = call.requirePrincipal(principalResolver) ?: return@get
@@ -276,17 +276,35 @@ fun Route.directoryRoutes(
                 val targetDeviceId = call.request.queryParameters["deviceId"]
                 if (targetDeviceId != null) {
                     val target = targetDeviceId.trim().take(128)
+                    // SRV-01: the same miss limit and audit as /people/{deviceId}; this route also returns sealing keys, so it
+                    // must not be the cheaper way to enumerate device ids.
+                    val missLimiter = lookupMissLimiters.forDevice(principal.deviceId)
+                    suspend fun miss() {
+                        if (!missLimiter.check(principal.deviceId, true)) {
+                            audit.record(principal.deviceId, "directory.lookup.missburst", "misses>=10/min")
+                            val retryAfter = limits.directoryPeople.retryAfterSeconds(principal.deviceId)
+                            call.response.header(HttpHeaders.RetryAfter, retryAfter.toString())
+                            call.respondError(HttpStatusCode.TooManyRequests, HubErrorCodes.ERR_RATE_LIMIT, "Too many directory requests")
+                        } else {
+                            call.respondNotFound()
+                        }
+                    }
                     val member = if (target.isBlank()) null else directory.getDepartmentMember(target)
                     if (member == null) {
-                        call.respondNotFound()
+                        miss()
                         return@get
                     }
                     val policyAllows = contactPolicy.mayContact(actor.deviceId, target)
                     val sharedGroup = !policyAllows && contactPolicy.shareHubGroup(actor.deviceId, target)
                     if (!policyAllows && !sharedGroup) {
-                        call.respondNotFound()
+                        miss()
                         return@get
                     }
+                    if (!missLimiter.check(principal.deviceId, false)) {
+                        call.respondError(HttpStatusCode.TooManyRequests, HubErrorCodes.ERR_RATE_LIMIT, "Too many directory requests")
+                        return@get
+                    }
+                    audit.record(principal.deviceId, "directory.lookup.hit", "hit=1")
                     if (sharedGroup) {
                         // Q2b / ERROR-1096: return ONLY sealing key + identity binding, never department or profile fields.
                         call.respondJson(listOf(member.toGroupRedactedMemberDto(sealingKeys)))
@@ -639,19 +657,23 @@ class LookupMissLimiters(
     private val maxEntries: Int = MAX_LOOKUP_LIMITERS,
     private val newLimiter: () -> DirectoryPrivacy.LookupMissLimiter = { DirectoryPrivacy.LookupMissLimiter() },
 ) {
-    private val limiters = java.util.concurrent.ConcurrentHashMap<String, DirectoryPrivacy.LookupMissLimiter>()
+    // SRV-07 (review 2026-12-17): least recently used goes first. Clearing the whole map at the bound gave every device,
+    // an enumerator included, a fresh miss budget whenever one new device arrived.
+    private val limiters = object : LinkedHashMap<String, DirectoryPrivacy.LookupMissLimiter>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DirectoryPrivacy.LookupMissLimiter>): Boolean =
+            size > maxEntries
+    }
 
     init {
         require(maxEntries >= 1) { "maxEntries must be at least 1" }
     }
 
     /** Devices with a limiter now (tests and diagnostics). */
-    val size: Int get() = limiters.size
+    val size: Int get() = synchronized(limiters) { limiters.size }
 
     fun forDevice(deviceId: String): DirectoryPrivacy.LookupMissLimiter {
         // SEC-D16-02: one entry per device that ever looked someone up; bounded so the map can not grow without limit.
-        if (limiters.size >= maxEntries) limiters.clear()
-        return limiters.computeIfAbsent(deviceId) { newLimiter() }
+        return synchronized(limiters) { limiters.getOrPut(deviceId) { newLimiter() } }
     }
 
     companion object {
@@ -813,11 +835,16 @@ private fun List<DepartmentMember>.withPrivacy(
     directory: OrganizationDirectory,
     contactPolicy: ContactPolicy,
 ): List<MemberDto> {
-    val keys = sealing.lookup(map { it.deviceId })
-    return map { member ->
+    // SRV-03: decide who may see keys first, then fetch sealing keys for those members only; a large department no
+    // longer pulls key rows that are thrown away for redacted members.
+    val visible = map { member ->
         val policyOk = contactPolicy.mayContact(actor.deviceId, member.deviceId) ||
             contactPolicy.shareHubGroup(actor.deviceId, member.deviceId)
-        val showKeys = DirectoryVisibility.keysVisible(actor, member, directory) && policyOk
+        DirectoryVisibility.keysVisible(actor, member, directory) && policyOk
+    }
+    val keys = sealing.lookup(filterIndexed { i, _ -> visible[i] }.map { it.deviceId })
+    return mapIndexed { i, member ->
+        val showKeys = visible[i]
         val showPresence = DirectoryVisibility.presenceVisible(actor, member, directory) &&
             contactPolicy.mayContact(actor.deviceId, member.deviceId)
         MemberDto(

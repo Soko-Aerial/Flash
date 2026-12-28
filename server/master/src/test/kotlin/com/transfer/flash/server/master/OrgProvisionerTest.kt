@@ -174,6 +174,18 @@ class OrgProvisionerTest {
         assertEquals(1, store.orgs().size, "the refused organisation's row is rolled back with the reservation")
     }
 
+    // M1 (review 2026-12-17): a full master refuses with a sentence; it used to throw into a generic 500.
+    @Test
+    fun aFullMasterRefusesWithASentence() {
+        db.withConnection { c ->
+            c.createStatement().use { st ->
+                st.execute("SELECT setval(pg_get_serial_sequence('master_orgs', 'org_id'), ${OrgRules.MAX_ORG_ID + 1}, false)")
+            }
+        }
+        assertEquals(ProvisionOutcome.Refused("name", MasterStrings.MASTER_FULL), create())
+        assertEquals(emptyList(), store.orgs())
+    }
+
     @Test
     fun withMailOffTheLinkIsOnlyShownAndARetryOfAnActiveOrganisationShowsNoLink() {
         hooks.mailOn = false

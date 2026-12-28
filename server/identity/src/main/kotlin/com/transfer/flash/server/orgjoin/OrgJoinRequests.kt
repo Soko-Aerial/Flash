@@ -106,6 +106,10 @@ class OrgJoinRequests(
      */
     fun create(body: OrgJoinRequestCreateDto, clientAddressHash: String, nowMs: Long): OrgJoinCreateOutcome {
         if (!HubIdentifiers.isValidDeviceId(body.deviceId)) return OrgJoinCreateOutcome.Invalid("deviceId")
+        // SCH-09 (review 2026-12-17): the proof's text fields are UTF-8 encoded, where a lone surrogate becomes '?'. Refuse
+        // malformed text so the signature covers exactly one value, not every string that encodes the same.
+        if (!wellFormedUtf16(body.displayName)) return OrgJoinCreateOutcome.Invalid("displayName")
+        if (!wellFormedUtf16(body.note)) return OrgJoinCreateOutcome.Invalid("note")
         val key = Spki.parseP256(body.subjectPublicKey) ?: return OrgJoinCreateOutcome.Invalid("subjectPublicKey")
         val name = HubNames.clean(body.displayName) ?: return OrgJoinCreateOutcome.Invalid("displayName")
         val note = OneLineText.clean(body.note, OrgJoinStatus.MAX_NOTE_CHARS) ?: return OrgJoinCreateOutcome.Invalid("note")
@@ -409,4 +413,21 @@ class OrgJoinRequests(
         private fun effectiveStatus(stored: String, expiresAtMs: Long, nowMs: Long): String =
             if ((stored == OrgJoinStatus.PENDING || stored == OrgJoinStatus.ACCEPTED) && expiresAtMs <= nowMs) OrgJoinStatus.EXPIRED else stored
     }
+}
+
+/** True when [text] has no unpaired UTF-16 surrogate (SCH-09). */
+internal fun wellFormedUtf16(text: String?): Boolean {
+    if (text == null) return true
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (c.isHighSurrogate()) {
+            if (i + 1 >= text.length || !text[i + 1].isLowSurrogate()) return false
+            i += 2
+        } else {
+            if (c.isLowSurrogate()) return false
+            i++
+        }
+    }
+    return true
 }

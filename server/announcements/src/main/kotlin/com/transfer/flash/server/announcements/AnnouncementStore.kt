@@ -480,14 +480,14 @@ public class AnnouncementStore(
         val sql = if (isOrgAdmin) {
             """
             SELECT * FROM announcement
-            WHERE seq > ?
+            WHERE seq > ? AND (deleted_at IS NOT NULL OR expires_at IS NULL OR expires_at > ?)
             ORDER BY seq ASC
             LIMIT ?
             """.trimIndent()
         } else {
             """
             SELECT * FROM announcement
-            WHERE seq > ?
+            WHERE seq > ? AND (deleted_at IS NOT NULL OR expires_at IS NULL OR expires_at > ?)
               AND (scope = 'org' OR (scope = 'department' AND department_id = ?))
             ORDER BY seq ASC
             LIMIT ?
@@ -498,6 +498,8 @@ public class AnnouncementStore(
         conn.prepareStatement(sql).use { stmt ->
             var idx = 1
             stmt.setLong(idx++, sinceSeq)
+            // SRV-05 (review 2026-12-17): a live item past its expiry is not sent between expiry and the purge tick.
+            stmt.setLong(idx++, nowMs)
             if (!isOrgAdmin) {
                 stmt.setString(idx++, callerDeptId ?: "")
             }
@@ -661,24 +663,24 @@ public class AnnouncementStore(
             purgedCount += stmt.executeUpdate()
         }
 
-        // 2. An announcement past its own `expires_at` is already invisible to every read (feed, search and get all
-        //    filter it out), so no client can be holding it as visible: drop the row for real.
-        conn.prepareStatement(
-            "DELETE FROM announcement WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?",
-        ).use { stmt ->
-            stmt.setLong(1, nowMs)
-            purgedCount += stmt.executeUpdate()
-        }
-
-        // 3. If retentionDays > 0, announcements older than that are RETIRED like a manual delete: a tombstone with a
-        //    new seq, so every client learns they are gone through the delta feed. A silent row delete would leave the
-        //    item visible for good on each device that had already synced it. Step 1 reclaims the row 90 days later.
-        if (retentionDays > 0) {
-            val retentionCutoff = nowMs - (retentionDays.toLong() * 24 * 60 * 60 * 1000)
-            val ids = ArrayList<String>()
-            conn.prepareStatement("SELECT id FROM announcement WHERE deleted_at IS NULL AND created_at < ?").use { stmt ->
-                stmt.setLong(1, retentionCutoff)
+        // 2. Announcements past their own `expires_at` and, if retentionDays > 0, those older than that are RETIRED like a
+        //    manual delete: a tombstone with a new seq, so every client learns they are gone through the delta feed. A
+        //    silent row delete left the item visible for good on each device that had synced it before it expired
+        //    (SRV-05, review 2026-12-17). Step 1 reclaims the row 90 days later.
+        run {
+            val ids = LinkedHashSet<String>()
+            conn.prepareStatement(
+                "SELECT id FROM announcement WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?",
+            ).use { stmt ->
+                stmt.setLong(1, nowMs)
                 stmt.executeQuery().use { rs -> while (rs.next()) ids.add(rs.getString(1)) }
+            }
+            if (retentionDays > 0) {
+                val retentionCutoff = nowMs - (retentionDays.toLong() * 24 * 60 * 60 * 1000)
+                conn.prepareStatement("SELECT id FROM announcement WHERE deleted_at IS NULL AND created_at < ?").use { stmt ->
+                    stmt.setLong(1, retentionCutoff)
+                    stmt.executeQuery().use { rs -> while (rs.next()) ids.add(rs.getString(1)) }
+                }
             }
             for (id in ids) {
                 val seq = nextSeq(conn)

@@ -86,7 +86,8 @@ class OrgProvisioner(
         val org = try {
             store.db.immediate { conn ->
                 val id = store.nextOrgId(conn)
-                check(id <= OrgRules.MAX_ORG_ID) { "the master is full: no ports are left for another organisation" }
+                // M1: a refusal with a sentence, not a 500. The id is past MAX_ORG_ID, so using it up loses nothing.
+                if (id > OrgRules.MAX_ORG_ID) throw MasterFullException()
                 store.insertProvisioning(conn, id, slug, name, maxDevices, orgsRoot.resolve(id.toString()).toString()).also {
                     // The first admin's address is held for this organisation from the start; step ADMIN reads it back.
                     if (!store.reserveConsoleLogin(conn, email, id)) throw EmailTakenException()
@@ -97,6 +98,8 @@ class OrgProvisioner(
             return ProvisionOutcome.Refused("slug", MasterStrings.SLUG_TAKEN)
         } catch (e: EmailTakenException) {
             return ProvisionOutcome.Refused("adminEmail", MasterStrings.EMAIL_TAKEN)
+        } catch (e: MasterFullException) {
+            return ProvisionOutcome.Refused("name", MasterStrings.MASTER_FULL)
         }
         onStep(org.orgId, ProvisioningStep.ROW, null)
         return advance(org.orgId, actor)

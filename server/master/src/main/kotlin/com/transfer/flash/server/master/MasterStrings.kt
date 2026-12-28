@@ -12,6 +12,7 @@ object MasterStrings {
     const val SLUG_FORMAT: String = "Use 3 to 32 lowercase letters, digits or hyphens, starting and ending with a letter or digit."
     const val SLUG_RESERVED: String = "That address is reserved. Choose another."
     const val SLUG_TAKEN: String = "Another organisation already uses that address."
+    const val MASTER_FULL: String = "This server has no room for another organisation. Add another master server to create more."
     const val NAME_REQUIRED: String = "Enter the organisation's name."
     const val NAME_TOO_LONG: String = "Use 64 characters or fewer."
     const val MAX_DEVICES_RANGE: String = "Enter a number from 1 to 100000."

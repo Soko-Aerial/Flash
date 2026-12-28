@@ -311,14 +311,27 @@ public class RelayFrameRouter(
         val preEncodedJson = RelayFrameCodec.encode(
             RelayFrame.Deliver(from = origin.deviceId, id = send.id, type = send.type, sentAt = send.sentAt, payload = send.payload, group = groupId),
         )
-        val outcomes = coroutineScope {
-            recipients.map { member ->
-                async {
-                    gate.withPermit {
-                        routeOne(origin.deviceId, member, send.id, send.type, send.sentAt, send.payload, groupId, preEncodedJson)
+        // SRV-02: live hand-offs first (in parallel), then every member that needs the mailbox in batched writes, instead of
+        // one write transaction per offline member under the database's single write lock.
+        val outcomes: List<RouteKind> = if (blocksGroupContent(send.type, groupId)) {
+            recipients.map { RouteKind.POLICY }
+        } else {
+            val liveKinds = coroutineScope {
+                recipients.map { member ->
+                    async {
+                        gate.withPermit {
+                            tryLive(origin.deviceId, member, send.id, send.type, send.sentAt, send.payload, groupId, preEncodedJson)
+                        }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
+            val offline = recipients.indices.filter { liveKinds[it] == null }
+            val stored = mailboxQueue.enqueueAll(
+                offline.map { MailboxMessage(origin.deviceId, recipients[it], send.id, send.type, send.payload, send.sentAt, groupId) },
+            )
+            val kinds = liveKinds.toMutableList()
+            offline.forEachIndexed { k, i -> kinds[i] = recordStored(recipients[i], stored[k]) }
+            kinds.map { it ?: RouteKind.FAILED }
         }
         val live = outcomes.count { it == RouteKind.LIVE }
         val queued = outcomes.count { it == RouteKind.QUEUED || it == RouteKind.DUPLICATE }
@@ -367,27 +380,43 @@ public class RelayFrameRouter(
             metrics.inc(RelayMetrics.MESSAGES, 1, "outcome" to "unknown_recipient")
             return RouteKind.UNKNOWN_RECIPIENT
         }
-        val target = connectionPool.get(recipientId)
-        if (target != null) {
-            val json = preEncodedJson ?: RelayFrameCodec.encode(
-                RelayFrame.Deliver(from = originId, id = msgId, type = type, sentAt = sentAt, payload = payload, group = group),
-            )
-            val flight = InFlight(originId, type, payload, sentAt, group, System.nanoTime())
-            when (target.handOffLive(msgId, json, flight, policy.maxInFlightPerSession)) {
-                OfferResult.OK -> {
-                    metrics.inc(RelayMetrics.FRAMES_OUT, 1, "kind" to "FLASH_DELIVER")
-                    metrics.inc(RelayMetrics.MESSAGES, 1, "outcome" to "delivered_live")
-                    return RouteKind.LIVE
-                }
-                OfferResult.FULL -> {
-                    logger.warn("Recipient '{}' is a slow consumer; closing it, the message goes to the mailbox", LogSanitizer.clean(recipientId))
-                    target.fail("slow_consumer")
-                }
-                OfferResult.CLOSED, null -> Unit // not caught up, over its in-flight cap or gone: through the mailbox
-            }
-        }
+        tryLive(originId, recipientId, msgId, type, sentAt, payload, group, preEncodedJson)?.let { return it }
+        return recordStored(recipientId, mailboxQueue.enqueue(MailboxMessage(originId, recipientId, msgId, type, payload, sentAt, group)))
+    }
 
-        val result = mailboxQueue.enqueue(MailboxMessage(originId, recipientId, msgId, type, payload, sentAt, group))
+    /** Hands the frame to [recipientId]'s live session; [RouteKind.LIVE], or null when it must go through the mailbox. */
+    private suspend fun tryLive(
+        originId: String,
+        recipientId: String,
+        msgId: String,
+        type: String,
+        sentAt: Long,
+        payload: String,
+        group: String?,
+        preEncodedJson: String?,
+    ): RouteKind? {
+        val target = connectionPool.get(recipientId) ?: return null
+        val json = preEncodedJson ?: RelayFrameCodec.encode(
+            RelayFrame.Deliver(from = originId, id = msgId, type = type, sentAt = sentAt, payload = payload, group = group),
+        )
+        val flight = InFlight(originId, type, payload, sentAt, group, System.nanoTime())
+        when (target.handOffLive(msgId, json, flight, policy.maxInFlightPerSession)) {
+            OfferResult.OK -> {
+                metrics.inc(RelayMetrics.FRAMES_OUT, 1, "kind" to "FLASH_DELIVER")
+                metrics.inc(RelayMetrics.MESSAGES, 1, "outcome" to "delivered_live")
+                return RouteKind.LIVE
+            }
+            OfferResult.FULL -> {
+                logger.warn("Recipient '{}' is a slow consumer; closing it, the message goes to the mailbox", LogSanitizer.clean(recipientId))
+                target.fail("slow_consumer")
+            }
+            OfferResult.CLOSED, null -> Unit // not caught up, over its in-flight cap or gone: through the mailbox
+        }
+        return null
+    }
+
+    /** Counts a mailbox [result] for [recipientId] and wakes its drain when the row was stored (REL-07). */
+    private fun recordStored(recipientId: String, result: EnqueueResult): RouteKind {
         val kind = when (result) {
             is EnqueueResult.Queued -> RouteKind.QUEUED
             is EnqueueResult.DuplicateQueued -> RouteKind.DUPLICATE

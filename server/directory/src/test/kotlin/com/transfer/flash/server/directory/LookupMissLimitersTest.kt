@@ -27,14 +27,16 @@ class LookupMissLimitersTest {
     }
 
     @Test
-    fun theSizeCapClearsOnlyItsOwnHub() {
+    fun theSizeCapEvictsOnlyItsOwnHubsLeastRecentDevice() {
         val acme = limiters(maxEntries = 3)
         val beta = limiters(maxEntries = 3)
         val betaLimiter = beta.forDevice("kept")
         repeat(3) { acme.forDevice("dev-$it") }
         assertEquals(3, acme.size)
+        val busy = acme.forDevice("dev-0") // used again, so dev-1 is now the least recent
         acme.forDevice("dev-3")
-        assertEquals(1, acme.size, "reaching the cap starts this hub's map again")
+        assertEquals(3, acme.size, "SRV-07: the cap evicts one device, it does not reset the map")
+        assertSame(busy, acme.forDevice("dev-0"), "a device in use keeps its budget")
         assertSame(betaLimiter, beta.forDevice("kept"), "the other hub's limiter survives")
     }
 

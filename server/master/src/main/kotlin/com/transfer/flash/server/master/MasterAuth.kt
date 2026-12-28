@@ -180,17 +180,33 @@ class MasterAuth(
         if (token.isNullOrEmpty() || token.length > 128) return null
         val now = clock()
         val hash = sha256Hex(token)
-        return db.immediate { conn ->
-            val s = conn.queryOne("SELECT username, created_at_ms, expires_at_ms, last_seen_ms FROM master_sessions WHERE session_hash = ?", hash) { rs ->
+        // M2: a console request is a read; only an expired session or a stale last_seen takes the single-writer lock, so
+        // console GETs no longer queue behind (and block) tenant writes.
+        val s = db.withConnection { conn ->
+            conn.queryOne("SELECT username, created_at_ms, expires_at_ms, last_seen_ms FROM master_sessions WHERE session_hash = ?", hash) { rs ->
                 Pair(MasterSession(rs.getString(1), rs.getLong(2), rs.getLong(3)), rs.getLong(4))
-            } ?: return@immediate null
-            if (s.first.expiresAtMs <= now || s.second <= now - IDLE_MS) {
-                conn.update("DELETE FROM master_sessions WHERE session_hash = ?", hash)
-                return@immediate null
             }
-            conn.update("UPDATE master_sessions SET last_seen_ms = ? WHERE session_hash = ?", now, hash)
-            s.first
+        } ?: return null
+        if (s.first.expiresAtMs <= now || s.second <= now - IDLE_MS) {
+            db.immediate { it.update("DELETE FROM master_sessions WHERE session_hash = ?", hash) }
+            return null
         }
+        if (now - s.second >= LAST_SEEN_WRITE_INTERVAL_MS) {
+            val touched = db.immediate {
+                it.update(
+                    "UPDATE master_sessions SET last_seen_ms = ? WHERE session_hash = ? AND last_seen_ms < ?",
+                    now, hash, now,
+                )
+            }
+            // Signed out (or ended by a newer sign-in) between the read and the write.
+            if (touched == 0 && db.withConnection { conn ->
+                    conn.queryOne("SELECT 1 FROM master_sessions WHERE session_hash = ?", hash) { 1 }
+                } == null
+            ) {
+                return null
+            }
+        }
+        return s.first
     }
 
     /** True when [csrf] is the CSRF token issued with the session of [token]; compared in constant time. */
@@ -237,6 +253,8 @@ class MasterAuth(
         const val MAX_FAILED_ATTEMPTS: Int = 5
         const val LOCKOUT_MS: Long = 15 * 60_000L
         const val IDLE_MS: Long = 30 * 60_000L
+        /** M2: how stale last_seen may get before a request writes it; far inside [IDLE_MS]. */
+        const val LAST_SEEN_WRITE_INTERVAL_MS: Long = 60_000L
         const val ABSOLUTE_MS: Long = 12 * 60 * 60_000L
         const val MAX_SESSIONS: Int = 5
         private const val MAX_UNKNOWN_TRACKED: Int = 10_000

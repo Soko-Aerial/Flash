@@ -497,10 +497,11 @@ class OrganizationDirectory(
         }
     }
 
-    /** Members of the last sync page that had no signed statement and were left out (the route reports it). */
-    @Volatile
-    var unsignedOnLastPage: Int = 0
-        private set
+    /**
+     * One sync page and how many of its members were left out for lacking a signed statement (the route reports it).
+     * SRV-06 (review 2026-12-17): the count travels with its page; a shared field let concurrent syncs swap counts.
+     */
+    class SyncPage(val sync: DirectorySyncDto, val unsignedLeftOut: Int)
 
     fun getMemberStatement(deviceId: String): OrgMemberStatement? = lock.read { memberStatements[deviceId] }
 
@@ -1480,6 +1481,13 @@ class OrganizationDirectory(
 
     private fun addMemberLocked(group: GroupCharter, deviceId: String): GroupCharter {
         if (deviceId in group.memberDeviceIds) return group
+        // SRV-08 (review 2026-12-17): the cap creation applies holds for every way in (direct add, approved request, join
+        // link). Past it the group silently lost its offline roster for every member.
+        if (deviceId !in group.adminDeviceIds &&
+            (group.memberDeviceIds + group.adminDeviceIds).distinct().size >= GroupRosterStatement.MAX_MEMBERS
+        ) {
+            throw DirectoryConflictException("Group '${group.id}' is full")
+        }
         val v = bumpVersionLocked()
         val updated = group.copy(memberDeviceIds = group.memberDeviceIds + deviceId, version = v)
         persist { c ->
@@ -1558,7 +1566,20 @@ class OrganizationDirectory(
         offlineGraceDays: Int = 30,
         requestedEpoch: String? = null,
         memberBudgetBytes: Int = HubContract.DIRECTORY_SYNC_MEMBER_BUDGET_BYTES,
-    ): DirectorySyncDto = lock.read {
+    ): DirectorySyncDto = getSyncPage(
+        since, cursor, limit, actor, activeDelegationChain, offlineGraceDays, requestedEpoch, memberBudgetBytes,
+    ).sync
+
+    fun getSyncPage(
+        since: Long,
+        cursor: String?,
+        limit: Int,
+        actor: DirectoryActor,
+        activeDelegationChain: List<DelegationCert> = emptyList(),
+        offlineGraceDays: Int = 30,
+        requestedEpoch: String? = null,
+        memberBudgetBytes: Int = HubContract.DIRECTORY_SYNC_MEMBER_BUDGET_BYTES,
+    ): SyncPage = lock.read {
         val now = clock()
         val isFullResync = since > currentVersion || (requestedEpoch != null && requestedEpoch != epochId) ||
             (since in 1 until prunedThroughVersion)
@@ -1644,7 +1665,6 @@ class OrganizationDirectory(
             Base64.getUrlEncoder().withoutPadding().encodeToString("${lastConsumed.version}_${lastConsumed.deviceId}".toByteArray())
         } else null
 
-        unsignedOnLastPage = unsigned
 
         val removedMembers = if (isFullResync) emptyList() else tombstones.values
             .filter { it.entityType == "member" && it.deletedAtVersion > effectiveSince && !tombstoneIsStale(it) && tombstoneVisibleTo(it, actor) }
@@ -1654,7 +1674,7 @@ class OrganizationDirectory(
         // unless it cannot (DIR-05): then the answer says so and the client keeps the rosters it already holds.
         val rosters = if (nextCursor == null) signedRostersFor(actor, now, offlineGraceDays) else emptyList<GroupRosterDto>() to false
 
-        DirectorySyncDto(
+        val sync = DirectorySyncDto(
             directoryEpoch = epochId,
             version = currentVersion,
             fromVersion = since,
@@ -1672,6 +1692,7 @@ class OrganizationDirectory(
             removedGroupIds = emptyList(),
             rostersTruncated = rosters.second,
         )
+        SyncPage(sync, unsigned)
     }
 
     /**

@@ -14,6 +14,12 @@ import com.transfer.flash.server.storage.ServerDatabase
 interface MailboxStore {
     suspend fun enqueue(message: MailboxMessage, ttlOverrideMs: Long? = null): EnqueueResult
 
+    /**
+     * SRV-02: [enqueue] for many messages at once (an offline group fan-out), one result per message in order. Each
+     * message gets exactly [enqueue]'s checks; a store may write them in fewer transactions. The default is one by one.
+     */
+    suspend fun enqueueAll(messages: List<MailboxMessage>): List<EnqueueResult> = messages.map { enqueue(it) }
+
     /** Up to [limit] unexpired messages for [target] with `seq > afterSeq`, oldest (lowest `seq`) first. */
     suspend fun fetchPage(target: String, afterSeq: Long, limit: Int): List<QueuedMessage>
 

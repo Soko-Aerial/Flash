@@ -52,7 +52,7 @@ public fun Route.callSfuRoutes(
         val deviceId = call.authenticateSfu(principalResolver, revocations, limits) ?: return@post
         val callId = call.parameters["callId"].orEmpty()
         val body = call.receiveBoundedText(MAX_SFU_SDP_ENVELOPE_BYTES) ?: return@post
-        val req = HubRestCodec.decodeOrNull<SfuPublishRequest>(body)
+        val req = HubRestCodec.decodeOrNull<SfuPublishRequest>(body, MAX_SFU_SDP_ENVELOPE_BYTES)
             ?: return@post call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, "Malformed SFU publish request")
         call.respondSfuOutcome(sfuService.publish(callId, deviceId, req))
     }
@@ -70,7 +70,7 @@ public fun Route.callSfuRoutes(
         val deviceId = call.authenticateSfu(principalResolver, revocations, limits) ?: return@put
         val callId = call.parameters["callId"].orEmpty()
         val body = call.receiveBoundedText(MAX_SFU_SDP_ENVELOPE_BYTES) ?: return@put
-        val req = HubRestCodec.decodeOrNull<SfuRenegotiateRequest>(body)
+        val req = HubRestCodec.decodeOrNull<SfuRenegotiateRequest>(body, MAX_SFU_SDP_ENVELOPE_BYTES)
             ?: return@put call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, "Malformed SFU renegotiate request")
         call.respondSfuOutcome(sfuService.renegotiate(callId, deviceId, req))
     }
@@ -79,7 +79,7 @@ public fun Route.callSfuRoutes(
         val deviceId = call.authenticateSfu(principalResolver, revocations, limits) ?: return@post
         val callId = call.parameters["callId"].orEmpty()
         val body = call.receiveBoundedText(MAX_SFU_SDP_ENVELOPE_BYTES) ?: return@post
-        val req = HubRestCodec.decodeOrNull<SfuUnsubscribeRequest>(body)
+        val req = HubRestCodec.decodeOrNull<SfuUnsubscribeRequest>(body, MAX_SFU_SDP_ENVELOPE_BYTES)
             ?: return@post call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, "Malformed SFU unsubscribe request")
         call.respondSfuOutcome(sfuService.unsubscribe(callId, deviceId, req))
     }

@@ -137,6 +137,68 @@ class MailboxQueue(
         return result
     }
 
+    /**
+     * SRV-02: an offline group fan-out used to cost one write transaction per member under the database's single write
+     * lock while the sender waited. The checks that need no write run first; the rows are then inserted [BATCH_ROWS] at a
+     * time, each with [insert]'s full quota, membership and duplicate rules. If a batch throws, its messages are retried
+     * one by one, so one bad row cannot fail the others.
+     */
+    override suspend fun enqueueAll(messages: List<MailboxMessage>): List<EnqueueResult> {
+        if (messages.size <= 1) return messages.map { enqueue(it) }
+        val results = arrayOfNulls<EnqueueResult>(messages.size)
+        val pending = ArrayList<Pair<Int, ByteArray>>(messages.size)
+        for ((i, message) in messages.withIndex()) {
+            val payloadBytes = message.payload.toByteArray(Charsets.UTF_8)
+            if (payloadBytes.size > limits.maxPayloadBytes) {
+                results[i] = refused(QuotaScope.PAYLOAD, "payload of ${payloadBytes.size} bytes exceeds ${limits.maxPayloadBytes}")
+                continue
+            }
+            if (message.group == null && !mayContact(message.origin, message.target)) {
+                dropped.incrementAndGet()
+                metrics?.inc(RelayMetrics.MAILBOX_EVENTS, 1, "event" to "dropped")
+                results[i] = EnqueueResult.UnknownRecipient
+                continue
+            }
+            val known = try {
+                registry.isEnrolled(message.target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                results[i] = failed("registry", t)
+                continue
+            }
+            if (!known) {
+                dropped.incrementAndGet()
+                metrics?.inc(RelayMetrics.MAILBOX_EVENTS, 1, "event" to "dropped")
+                results[i] = EnqueueResult.UnknownRecipient
+                continue
+            }
+            pending += i to payloadBytes
+        }
+        for (batch in pending.chunked(BATCH_ROWS)) {
+            val inserted = try {
+                database.ioTransaction { conn -> batch.map { (i, bytes) -> insert(conn, messages[i], bytes, null) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.warn("Mailbox batch of {} failed ({}); storing them one by one", batch.size, t.javaClass.simpleName)
+                null
+            }
+            if (inserted == null) {
+                for ((i, _) in batch) results[i] = enqueue(messages[i])
+                continue
+            }
+            for ((k, result) in inserted.withIndex()) {
+                if (result is EnqueueResult.QuotaExceeded) {
+                    dropped.incrementAndGet()
+                    metrics?.inc(RelayMetrics.MAILBOX_EVENTS, 1, "event" to "dropped")
+                }
+                results[batch[k].first] = result
+            }
+        }
+        return results.map { it ?: EnqueueResult.Failed(IllegalStateException("not stored")) }
+    }
+
     private fun refused(scope: QuotaScope, reason: String): EnqueueResult {
         dropped.incrementAndGet()
         metrics?.inc(RelayMetrics.MAILBOX_EVENTS, 1, "event" to "dropped")
@@ -615,6 +677,9 @@ class MailboxQueue(
     }
 
     private companion object {
+        /** SRV-02: rows one fan-out transaction writes, so the write lock is never held for a whole large group. */
+        const val BATCH_ROWS = 64
+
         /** Pages of a single fetch spent skipping quarantined rows; the router simply asks again after that. */
         const val MAX_QUARANTINE_ROUNDS = 20
 

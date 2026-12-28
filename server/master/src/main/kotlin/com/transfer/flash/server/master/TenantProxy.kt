@@ -74,7 +74,12 @@ class TenantProxy(
             .apply {
                 for ((name, values) in call.request.headers.entries()) {
                     if (!forwardable(name)) continue
-                    values.forEach { header(name, it) }
+                    if (name.equals("cookie", ignoreCase = true)) {
+                        // L4 (review 2026-12-17): the tenant console needs its own cookie; it never gets the master's.
+                        values.mapNotNull(::withoutMasterCookie).forEach { header(name, it) }
+                    } else {
+                        values.forEach { header(name, it) }
+                    }
                 }
                 header("X-Forwarded-For", forwarded.clientIp)
                 header("X-Forwarded-Proto", forwarded.proto)
@@ -224,6 +229,14 @@ class TenantProxy(
         )
 
         private fun forwardable(name: String): Boolean = name.lowercase().let { it !in HOP_BY_HOP && it !in NOT_FORWARDED }
+
+        /** One `Cookie` header without the master session cookie, or null when nothing else is left. */
+        internal fun withoutMasterCookie(header: String): String? =
+            header.split(';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it.substringBefore('=').trim() != MasterConsoleWeb.COOKIE }
+                .joinToString("; ")
+                .ifEmpty { null }
 
         /** 1005/1006/1015 may not be sent in a close frame; they become a normal close. */
         private fun closeCode(code: Int): Int = if (code in setOf(1005, 1006, 1015) || code < 1000) WebSocket.NORMAL_CLOSURE else code

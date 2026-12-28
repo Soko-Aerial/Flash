@@ -41,7 +41,12 @@ class OrgOperations(
             ?: return@withLock MaxDevicesOutcome.Refused(MasterStrings.fill(MasterStrings.ORG_DEGRADED, "org" to (store.org(orgId)?.displayName ?: "org $orgId"), "error" to "it is not active"))
         val runtime = runtimes.running(orgId)
             ?: return@withLock MaxDevicesOutcome.Refused(MasterStrings.fill(MasterStrings.ORG_DEGRADED, "org" to org.displayName, "error" to "its hub is stopped"))
-        val devices = runtime.admins.activeDevices()
+        // M3: a tenant database failure is a refusal with the reason, not a 500 without an audit entry.
+        val devices = runCatching { runtime.admins.activeDevices() }.getOrElse { e ->
+            return@withLock MaxDevicesOutcome.Refused(
+                MasterStrings.fill(MasterStrings.ORG_DEGRADED, "org" to org.displayName, "error" to "its device count could not be read (${e::class.simpleName})"),
+            )
+        }
         if (maxDevices < devices) {
             return@withLock MaxDevicesOutcome.Refused(MasterStrings.fill(MasterStrings.MAX_DEVICES_LOW, "org" to org.displayName, "n" to devices))
         }

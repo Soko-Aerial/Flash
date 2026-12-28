@@ -389,18 +389,22 @@ class AnnouncementStoreTest {
     }
 
     @Test
-    fun expiredAnnouncementsArePurgedForReal() {
+    fun expiredAnnouncementsAreRetiredWithATombstone() {
         val item = orgItem("Flash Sale", expiresAtMs = testClockMs + 1_000L)
+        val before = item.seq - 1
 
         testClockMs += 5_000L
+        // SRV-05 (review 2026-12-17): between expiry and the purge, a delta sync does not deliver it.
+        assertEquals(0, store.getChangesFeed(sinceSeq = before, limit = 10, callerDeptId = null, isOrgAdmin = false).items.size)
+
         val purged = store.purgeExpiredAndOldTombstones()
         assertTrue(purged >= 1)
 
         assertNull(store.getAnnouncement(item.id, callerDeptId = null, isOrgAdmin = true))
-        // Gone for real: no tombstone with a later seq is left behind for an item no client can be showing.
-        // A delta sync from the item's own seq would carry a tombstone if the purge had only soft-deleted it.
+        // A device that synced it before it expired learns it is gone: the delta from its seq carries a tombstone.
         val delta = store.getChangesFeed(sinceSeq = item.seq, limit = 10, callerDeptId = null, isOrgAdmin = true)
-        assertEquals(0, delta.items.size)
+        assertEquals(listOf(item.id), delta.items.map { it.id })
+        assertTrue(delta.items.single().deleted)
     }
 
     @Test

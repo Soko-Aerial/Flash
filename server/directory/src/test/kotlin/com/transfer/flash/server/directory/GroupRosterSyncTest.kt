@@ -13,6 +13,7 @@ import com.transfer.flash.server.auth.toBase64Spki
 import com.transfer.flash.server.storage.ServerDatabase
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import com.transfer.flash.server.testing.PostgresTestDatabase
 
@@ -81,12 +82,14 @@ class GroupRosterSyncTest {
     }
 
     @Test
-    fun aGroupAboveTheOfflineLimitHasNoStatementAndIsCounted() { // ORGT-U49 server half
+    fun aFullGroupRefusesTheNextMemberAndKeepsItsStatement() { // ORGT-U49 server half, SRV-08 (review 2026-12-17)
         val dir = directory()
         dir.createGroup("grp-big", "Everyone", "dept-eng", GroupVisibility.LISTED, JoinMode.ADMIN_ONLY, listOf("dev-head"), admin)
-        repeat(GroupRosterStatement.MAX_MEMBERS) { dir.addMemberToGroup("grp-big", "dev-m" + it.toString().padStart(4, '0'), actor = admin) }
-        assertEquals(emptyList(), statements(dir, "dev-head"))
-        assertEquals(1, dir.rostersSkippedTooLarge)
+        // The creator plus MAX_MEMBERS - 1 more fills it.
+        repeat(GroupRosterStatement.MAX_MEMBERS - 1) { dir.addMemberToGroup("grp-big", "dev-m" + it.toString().padStart(4, '0'), actor = admin) }
+        assertFailsWith<DirectoryConflictException> { dir.addMemberToGroup("grp-big", "dev-one-too-many", actor = admin) }
+        assertEquals(GroupRosterStatement.MAX_MEMBERS, statements(dir, "dev-head").single().memberDeviceIds.size)
+        assertEquals(0, dir.rostersSkippedTooLarge)
     }
 
     @Test

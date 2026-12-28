@@ -90,6 +90,30 @@ class MasterAuthTest {
         assertEquals(MasterLogin.Failed, auth.login("ghost", "wrong password!", "123456"))
     }
 
+    // M2 (review 2026-12-17): console GETs must not each take the single-writer lock to stamp last_seen.
+    @Test
+    fun lastSeenIsWrittenAtMostOncePerIntervalAndStillKeepsTheSessionAlive() {
+        admin()
+        val a = assertIs<MasterLogin.Ok>(auth.login("ops", password, nextCode()))
+        fun lastSeen(): Long = db.withConnection { c ->
+            c.queryOne("SELECT last_seen_ms FROM master_sessions") { it.getLong(1) }
+        }!!
+        val signedInAt = lastSeen()
+        now += 10_000
+        repeat(5) { assertEquals("ops", auth.session(a.token)?.username) }
+        assertEquals(signedInAt, lastSeen(), "requests inside the interval write nothing")
+
+        now += MasterAuth.LAST_SEEN_WRITE_INTERVAL_MS
+        assertEquals("ops", auth.session(a.token)?.username)
+        assertEquals(now, lastSeen(), "a stale stamp is refreshed")
+
+        // Busy every 20 minutes for an hour: never idle-expired.
+        repeat(3) { now += 20 * 60_000; assertEquals("ops", auth.session(a.token)?.username) }
+
+        auth.logout(a.token)
+        assertNull(auth.session(a.token))
+    }
+
     @Test
     fun aSessionEndsAfter30IdleMinutesOr12HoursAndOnSignOut() {
         admin()

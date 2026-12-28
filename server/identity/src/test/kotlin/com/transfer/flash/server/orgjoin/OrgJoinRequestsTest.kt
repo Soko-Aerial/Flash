@@ -118,6 +118,9 @@ class OrgJoinRequestsTest {
         assertEquals(OrgJoinCreateOutcome.Invalid("subjectPublicKey"), requests.create(body().copy(subjectPublicKey = "AAAA"), "ip", t0))
         assertEquals(OrgJoinCreateOutcome.Invalid("displayName"), requests.create(body(name = "​ \n"), "ip", t0))
         assertEquals(OrgJoinCreateOutcome.Invalid("note"), requests.create(body(note = "x".repeat(OrgJoinStatus.MAX_NOTE_CHARS + 1)), "ip", t0))
+        // SCH-09: a lone surrogate would sign as '?', so a validly signed request carrying one is still refused.
+        assertEquals(OrgJoinCreateOutcome.Invalid("displayName"), requests.create(body(name = "Ada\uD83D"), "ip", t0))
+        assertEquals(OrgJoinCreateOutcome.Invalid("note"), requests.create(body(note = "\uDE00 team"), "ip", t0))
         // The note limit is inclusive and counts after cleaning.
         created(body(note = "x".repeat(OrgJoinStatus.MAX_NOTE_CHARS) + "   \n"))
     }

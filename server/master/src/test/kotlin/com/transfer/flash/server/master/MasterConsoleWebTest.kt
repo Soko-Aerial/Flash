@@ -160,6 +160,19 @@ class MasterConsoleWebTest {
         }
     }
 
+    // L1 (review 2026-12-17): one address cannot keep the JVM busy with password hashes by rotating usernames.
+    @Test
+    fun oneAddressGetsTheHubConsolesSignInBudget() = testApplication {
+        console()
+        repeat(8) { i ->
+            val r = client.post("/master/api/v1/session") { json("""{"username":"nobody$i","password":"$password","code":"000000"}""") }
+            assertEquals(HttpStatusCode.Unauthorized, r.status, "attempt ${i + 1}")
+        }
+        val throttled = client.post("/master/api/v1/session") { json("""{"username":"ops","password":"$password","code":"${code()}"}""") }
+        assertEquals(HttpStatusCode.TooManyRequests, throttled.status)
+        assertNotNull(throttled.headers[HttpHeaders.RetryAfter])
+    }
+
     @Test
     fun fiveFailuresLockForFifteenMinutesWithTheSentence() = testApplication {
         console()

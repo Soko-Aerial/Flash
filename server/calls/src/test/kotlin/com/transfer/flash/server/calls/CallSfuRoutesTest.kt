@@ -125,6 +125,27 @@ class CallSfuRoutesTest {
         val aPubDto = HubRestCodec.decode<SfuPublishResponse>(aPub.bodyAsText())
         assertEquals("answer", aPubDto.sessionDescription?.type)
 
+        // SCH-03 (review 2026-12-17): a legal SDP near the 64 KiB cap grows past 64 KiB as JSON (each CRLF is escaped);
+        // the route reads an 80 KiB envelope and must decode it with that cap, not reject it as malformed.
+        val bigSdp = buildString {
+            append("v=0\r\n")
+            while (length < com.transfer.flash.core.hubprotocol.HubContract.MAX_SFU_SDP_BYTES - 64) append("a=candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host\r\n")
+        }
+        val bigPub = client.post(HubContract.pathCallSfuPublish("call-http")) {
+            header("Authorization", "Bearer $aliceToken")
+            contentType(ContentType.Application.Json)
+            setBody(
+                HubRestCodec.encode(
+                    SfuPublishRequest(
+                        generation = 1,
+                        sessionDescription = SfuSessionDescriptionDto("offer", bigSdp),
+                        tracks = listOf(SfuPublishTrackSpecDto("0", "audio")),
+                    ),
+                ),
+            )
+        }
+        assertTrue(bigPub.status != HttpStatusCode.BadRequest || !bigPub.bodyAsText().contains("Malformed"), "a large legal SDP is not malformed: ${bigPub.status}")
+
         // Bob creates session, subscribes to Alice, renegotiates, unsubscribes, leaves
         assertEquals(
             HttpStatusCode.OK,

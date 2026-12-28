@@ -606,12 +606,10 @@ internal fun Route.adminAccountRoutes(d: AdminApiDeps) {
             val session = call.adminSession(d) ?: return@post
             val scope = d.scopeOf(session)
             val id = call.parameters["id"].orEmpty()
-            if (scope !is ConsoleScope.Org) {
-                // A head may revoke only their own sessions.
-                val own = d.admins.listSessions(session.username).any { it.sessionId == id }
-                if (!own) return@post call.notFound()
-            }
-            if (!d.admins.revokeSession(id)) return@post call.notFound()
+            // A head may revoke only their own sessions. L5 (review 2026-12-17): one scoped delete, not a check and a
+            // second, unscoped one.
+            val owner = if (scope is ConsoleScope.Org) null else session.username
+            if (!d.admins.revokeSession(id, owner)) return@post call.notFound()
             d.audit.log(session.username, "admin.session.revoke", "session=$id")
             call.respondJson(OkDto())
         }
