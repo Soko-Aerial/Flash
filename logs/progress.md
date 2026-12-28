@@ -1,8 +1,28 @@
 # Flash progress | 18 August – 18 December 2026
 
+## 2026-12-28 · Consolidated branch and worktree clean-up
+
+All unmerged feature work is on one local branch. Nothing is pushed; `dev` and `main` have not moved.
+
+**Contains:** the review 2026-12-17 fixes (`fix/review-2026-12-17`), `codex/nearby-linux`, `feature/sigtrack-host-hooks`, `feature/telegram-audit-p1w2-p2` (plan only) and `feature/test-infrastructure`.
+
+**Renumbered on merge (old number to new).** Linux errors 1018, 1019, 1020 to `ERROR-1153`, `1154`, `1155`. Host-hook errors 1100, 1101 to `ERROR-1156`, `1157`. Test-infrastructure errors 1144, 1145, 1146 to `ERROR-1158`, `1159`, `1160`. Meshtastic ADR-401 to `ADR-408`.
+
+**Merge choices.** Nearby keeps `dev`'s multi-address version, which covers the Linux backport. The database recovery lock (`ERROR-1130`) also covers named databases. `flashLibraryVersion` is unchanged: `v2.4.0` is already tagged, so the next number is the owner's (X-01). `tools/build-release.sh` runs Gradle through the project lock.
+
+**Not merged.** `design/register-wip` (marked "not accepted by the owner"). `swarm-batch3-calling-afba35d7` is already on `dev` as `84d1c6a1`.
+
+**Worktrees.** 35 stale registrations pruned (their folders were already gone) and the finished worktrees removed. On the owner's instruction `Flash-kmp` and `session-export-transcript-review` were discarded: their 116 staged files were a separate media-downloader project, identical to a commit on `origin/main`.
+
+**Branches.** 79 local branches whose work is merged were removed. Each old tip is kept at `refs/archive/2026-12-28/<branch>`; restore one with `git branch <name> refs/archive/2026-12-28/<name>`. Merged status was judged by patch content, because the 2026-12-16 history rewrite changed every commit id. Remote branches were not touched.
+
+**Verification.** @@VERIFY@@
+
+**Test-infrastructure stream (TQ).** Stage 1 is done (156 rules: 154 covered, 2 ambiguous). Stage 2 waits for owner decisions T-1 (Kover, kotest-property, Turbine, PIT) and T-5 (A-1..A-4 in `docs/testing/BUSINESS-RULES.md`).
+
 ## 2026-12-18 · Review 2026-12-17 fixes (branch `fix/review-2026-12-17`)
 
-Branch `fix/review-2026-12-17` from `dev` at `199b9245`. Local only, uncommitted. No push, deployment or ADB. Works through the 127 findings of the 2026-12-17 review (`/tmp/opencode/flash-review-2026-12-17/CONSOLIDATED.md`) in its suggested order. Decisions are in ADR-407; device checks are `REV-*` in `docs/testing/TEST-BACKLOG.md` (section "2026-12-18 — Review 2026-12-17 fixes").
+Branch `fix/review-2026-12-17` from `dev` at `199b9245`. Local only; committed 2026-12-28. No push, deployment or ADB. Works through the 127 findings of the 2026-12-17 review (`/tmp/opencode/flash-review-2026-12-17/CONSOLIDATED.md`) in its suggested order. Decisions are in ADR-407; device checks are `REV-*` in `docs/testing/TEST-BACKLOG.md` (section "2026-12-18 — Review 2026-12-17 fixes").
 
 **Fixed (all ten Highs).** F-01, TP-01 (schema 24→25, `ChunkUnits`), J-01, E1, A-01, F1, CALL-01, CALL-02/X-03 (`sfu1` no longer advertised), TH-01/TH-02, D1/D2.
 
@@ -10,7 +30,7 @@ Branch `fix/review-2026-12-17` from `dev` at `199b9245`. Local only, uncommitted
 
 **Not changed, with reason.** F8 and F9 do not apply to the current list code (the entrance check already uses the row's own index; rows read the id set once). F-06 (an async write would race the name loop). D12 (bounds re-resolve per batch already). TH-06's premise was wrong: `isReduceMotionEnabled` is not public in any SDK through 37, so the fix logs the failed lookup once instead of calling it directly.
 
-**Owner decisions.** X-01 release version; v2.4.0 ADR-381–384 reconciliation; C3 ship-or-drop (CALL-02, CALL-05, CALL-08); SRV-09; L7; light-palette visual sign-off; MSG-01 hold policy; TH-07 navigation timing; L8 CSRF across tabs (needs a master migration or a scheme change).
+**Owner decisions.** X-01 release version; C3 ship-or-drop (CALL-02, CALL-05, CALL-08); SRV-09; L7; light-palette visual sign-off; MSG-01 hold policy; TH-07 navigation timing; L8 CSRF across tabs (needs a master migration or a scheme change).
 
 **Deferred pending measurement or devices.** DISC-01 (must keep ERROR-1132 behaviour; `REV-DISC01-01`), ENG-05, L2, SRV-03 pagination (contract change), TP-04/TP-05/L6 (migrations), CALL-12 (desktop visual).
 

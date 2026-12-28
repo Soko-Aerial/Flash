@@ -11085,8 +11085,6 @@ Host tests cover the logic of each fix below; these checks need real devices, a 
 - **Source:** Review TH-05; `FlashProgressiveSeekMath.paintedReadableFraction`.
 - **Status:** TODO.
 
-| CFSFU-01..10 | C3 | Written when C3 starts (blocked on OD-2) | — |
-
 ## 2026-12-11 — Meshtastic LoRa radios, phase L0 ([MESHTASTIC-LORA-PLAN](../plans/MESHTASTIC-LORA-PLAN.md) section 15; PLANNED, run with the stock Meshtastic app)
 
 | ID | Phase | Check | Pass |
@@ -11099,3 +11097,42 @@ Host tests cover the logic of each fix below; these checks need real devices, a 
 | MESH-B06 | L0 | BLE PIN on the screenless X1: default, set a fixed PIN, wrong PIN refused | Recorded |
 | MESH-B07 | L0 | Bell-character text to a radio with External Notification on | The X1 buzzes and vibrates |
 | MESH-B08 | L0 | Battery life at the chosen position interval | Hours recorded |
+
+## 2026-12-28 — Checks from the consolidated branches
+
+Host tests cover the logic. These need devices or an installed package. Linux package checks stay under `LNX-01..10`, `REL22-LINUX-01` and `NEARBY-NET-02`.
+
+### HOOK-01 — An existing pairing survives the alias-pinned TLS key (ADR-384, ERROR-1156)
+- **Setup:** Android host app built on the library engine (`Flash.create`), paired with a second device on a build from before this merge.
+- **Steps:** Upgrade in place, open the app and let it reconnect. Then add an unrelated EC key to the app's keystore and reconnect.
+- **Pass:** It reconnects both times with no pairing prompt and no key-change warning.
+- **Source:** `feature/sigtrack-host-hooks` progress entry of 2026-12-02; `AliasPinnedKeyManager`.
+- **Status:** TODO.
+
+### HOOK-02 — PTT frees when a talking peer drops (ERROR-1157)
+- **Setup:** Two devices on the library engine with PTT attached.
+- **Steps:** Hold to talk on A, then turn off Wi-Fi on A while it is talking.
+- **Pass:** B stops showing A as the speaker as soon as the session ends, and B can talk at once.
+- **Source:** ERROR-1157.
+- **Status:** TODO.
+
+### HOOK-03 — Two identity namespaces on one phone (ADR-384)
+- **Setup:** Host app that sets `FlashConfig.identityNamespace` per signed-in user.
+- **Steps:** Sign in as user 1 and pair a peer; sign out; sign in as user 2; delete user 2's identity; sign in as user 1 again.
+- **Pass:** Each user has a different device id and separate chats. Deleting user 2 leaves user 1's pairing and chats intact.
+- **Source:** ADR-384.
+- **Status:** TODO.
+
+### LNX-RADIO-01 — Find, pair and connect a radio on Linux
+- **Setup:** Linux desktop with BlueZ and a Bluetooth KISS radio (for example VR-N76 or UV-PRO), not yet paired.
+- **Steps:** Scan from the radio screen, pair, connect, send a test message, restart Flash and reconnect.
+- **Pass:** The radio appears during the scan, pairs without a terminal prompt, connects without root or `/dev/rfcomm0`, and reconnects after the restart.
+- **Source:** `LinuxRadioDiscovery`, `LinuxRfcommSocket`; ERROR-1154.
+- **Status:** TODO.
+
+### LNX-AUTO-01 — Start at login on Linux
+- **Setup:** Installed Linux package.
+- **Steps:** Turn on start at login, log out and in; turn it off, log out and in.
+- **Pass:** Flash starts once after the first login and not after the second. Known gap: the entry passes `--minimized`, which the desktop app ignores, so the window opens normally.
+- **Source:** `DesktopAutoStartManager`.
+- **Status:** TODO.
