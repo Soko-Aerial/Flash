@@ -7,6 +7,8 @@
 **Decision record:** ADR-173 in `docs/decisions.md` (amended by this revision).
 **Parent blueprint:** `Project Goal and Blueprint/android-lan-wifi-direct-transfer-app-plan.md`
 
+**2026-12-11 follow-up.** Meshtastic LoRa mesh radios are planned as a second radio kind in this module: [Plan L](MESHTASTIC-LORA-PLAN.md), ADR-408 (proposed). The ADR-173 amendment of 2026-12-11 allows short recorded voice messages for LoRa mesh radios only. The "no voice notes" rule below still holds for this KISS path.
+
 **2026-11-15 follow-up.** Field Companion's bidirectional text is verified between Android and Windows. Base Station Relay and Tactical Radar remain implementation work. The [radio modes implementation proposal](RADIO-MODES-IMPLEMENTATION.md) records the current code findings, research, candidate contracts and verification order. ADR-227 governs the existing direct radio fallback. Modes 3 and 5 remain parked under FO-28, with a new feasibility plan if reopened.
 **Earlier work this plan builds on:** `docs/network/BLUETOOTH-AND-RADIO-TNC-PLAN.md` (BT-0/BT-1 groundwork, ADR-101), `docs/network/RADIO-WIRE-FORMAT.md` (the byte layout), `docs/reports/2026-10-09-bluetooth-radio.md`, `docs/ui/radio-link-test.md`.
 

@@ -5761,6 +5761,21 @@ Phase R0-R6 execution begins in accordance with `docs/plans/RADIO-GATEWAY-PLAN.m
 ### Owner decision (2026-10-16)
 ADR-173 **as amended is APPROVED** by the owner (plan O-5 answered yes). The plan `docs/plans/RADIO-GATEWAY-PLAN.md` moves from "design only" to approved: the code phases R1..R6 are authorised, built by the streams of `docs/plans/RADIO-PROMPTS-2.md`. The owner also answered O-4 **yes** (R3 may add `FlashTransportType.BLUETOOTH`, one planner hook, one outbox port and small host hooks; nothing else in engine files) and adopted ADR-182 and ADR-183 (O-6, O-7). Hardware status: the radios are at the owner's workplace and available only later (O-2), so every test that needs a radio stays TODO until then. The regulatory caution stands: the encrypted profile is selectable only after the recorded authorisation confirmation, and the test radio's frequency (144.625 MHz) is an amateur band, so Profile M is not to be tested there.
 
+### Amendment (2026-12-11): voice messages allowed for LoRa mesh radios only (owner)
+Item 2 of the 2026-10-16 amendment ("voice notes are out of scope: no recorded clips, no Codec2/Opus") is **narrowed, not removed**:
+- It **still applies** to the KISS/AFSK handheld path (1200 baud), where nothing changes.
+- For **LoRa mesh radios** (Meshtastic, ADR-408, `docs/plans/MESHTASTIC-LORA-PLAN.md` section 9), short **recorded** voice messages are allowed:
+  - encoded with Codec2 (700C by default) on the host;
+  - segmented into the radio's packets, and played when complete;
+  - 6 s by default and 10 s at most;
+  - team channels only by default;
+  - refused while the channel is busy;
+  - never ahead of an SOS.
+- **Live** digital voice over the radio stays out of scope. Live PTT stays on Flash LAN PTT and internet calling, and the host's PTT button chooses the path.
+- Codec2 (LGPL-2.1, native) becomes a new dependency only when phase L5 starts, with its verification-metadata entry and licence check recorded then.
+
+Owner direction (SigTrack session, 2026-12-11): "the PTT should be built into SigTrack since SigTrack will connect through the Bluetooth", and, after being told this reverses item 2 for LoRa radios, "create the plans and the ADR change". The owner was told the delay (about 5-40 s, depending on preset and hops) and the airtime cost. The claim that it is not live comes from LoRa bandwidth (Meshtastic's own audio module docs: sub-GHz is too narrow for continuous audio).
+
 ## ADR-174 - A colleague chat becomes a pairing once both sides have written (ACCEPTED by the owner, 2026-10-16)
 
 ### Decision
@@ -9861,3 +9876,46 @@ Compatibility: an engine with the feature on advertises the `ad1` HELLO capabili
 `Flash.deleteIdentity(context, namespace)` / `FlashDesktop.deleteIdentity(namespace)` remove a namespace's storage. They refuse a blank value (the default identity cannot be deleted this way) and refuse while that namespace's engine is open.
 
 TLS now offers only the engine's identity key through `AliasPinnedKeyManager` (always on, not only with a namespace). `KeyManagerFactory.init(AndroidKeyStore)` handed TLS every key in the app's keystore, so a host's own EC key, or a second identity, could be presented and then pinned by the peer (ERROR-1156). The identity key and its certificate chain are read once from the keystore when TLS is built. Storage constructors gained optional name parameters (`KeystoreFlashCrypto`, `KeystorePassphraseProvider`, `AndroidPreferencesEnterpriseTrustStore`, a named `FlashDatabaseOpener.openEncrypted` overload) with `@JvmOverloads` defaults that keep the old signatures.
+
+## ADR-408 - Meshtastic LoRa mesh radios as a second radio kind in `:core:radio` (PROPOSED, 2026-12-11)
+
+_Written as ADR-401 on `feature/telegram-audit-p1w2-p2`; renumbered on 2026-12-28 because ADR-401 is the master service._
+
+### Decision
+1. Flash becomes a **Meshtastic client**:
+   - over BLE GATT on Android, and USB serial on desktop;
+   - the radio keeps its stock firmware;
+   - first device: Seeed SenseCAP MeshTracker X1.
+2. The code lives in **`:core:radio`** under `radio/meshtastic/`, next to the KISS driver. It reuses:
+   - find, pair and connect (Plan R section 6);
+   - remembered radios and the authorisation gate;
+   - service policy and the outbox port (ADR-201/213/227);
+   - the Mode 4 position state.
+
+   New parts: a message-based `PacketLink` beside `ByteLink`, a protobuf codec, a `MeshRadio` engine, provisioning and voice segmenting.
+3. **Native Meshtastic formats** are used for position, text, SOS alerts (bell character) and telemetry, so radio-only units, relays, stations and the Meshtastic app understand them. Flash-only data (structured SOS with acknowledgement, voice messages) uses one **private port**.
+4. **The host provisions the radio** with a `MeshRadioProfile` (region, preset, frequency slot, channels and keys, role, position interval, owner name, BLE PIN, alerts) through local admin messages:
+   - a pure `diff` plus apply and verify;
+   - drift is re-applied on connect;
+   - keys go only through the host's secret store (ADR-190) and are never logged.
+5. **Priority order on air:** SOS, then acknowledgements, then positions, then text, then voice. Voice obeys the ADR-173 amendment of 2026-12-11.
+6. **Status:** design only. Phases L0..L6 are in `docs/plans/MESHTASTIC-LORA-PLAN.md`. No code until:
+   - OD-L1 (codec licence) is answered;
+   - a build machine is available (the owner's PC is at 4 GB RAM).
+
+### Context
+SigTrack (the first host) will use these radios at sea: fishermen, relay masts, shore stations, and navy and land monitors who must see positions and SOS. Not every fisherman will carry a phone. The owner wants SigTrack to configure the radios, carry PTT and SOS, and wants the radio code in Flash so SigTrack pulls it as a library.
+
+Meshtastic's `.proto` files are GPL-3.0, and Flash is Apache-2.0. The Meshtastic Android app's AIDL service is deprecated, so binding to that app is not a viable route.
+
+### Alternatives considered
+- **Bind to the Meshtastic Android app (AIDL):** deprecated upstream, needs two apps, and limits control.
+- **Meshtastic app plus an MQTT bridge only:** members would need two apps, and SigTrack would see the mesh only through a server.
+- **Custom firmware:** a maintenance burden, and it loses interoperability with stock radios.
+- **Put it in SigTrack only:** the owner wants Flash to own radio code (as with the KISS gateway), and Flash's desktop host can serve as a station.
+- **Code generated from GPL `.proto` files, or a separate GPL module:** both kept open as OD-L1. A hand-written minimal codec is recommended, after legal advice.
+
+### Revisit when
+- Phase L0's sea test shows the channel cannot carry the planned position load.
+- The X1 cannot do something the plan assumes (BLE PIN behaviour, button SOS).
+- OD-L1 is answered differently.
