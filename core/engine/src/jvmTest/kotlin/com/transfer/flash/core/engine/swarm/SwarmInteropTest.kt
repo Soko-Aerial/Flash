@@ -13,8 +13,11 @@ import com.transfer.flash.core.swarm.driver.SwarmGroupContext
 import com.transfer.flash.core.swarm.engine.SwarmEvent
 import com.transfer.flash.core.swarm.model.Bitfield
 import com.transfer.flash.core.swarm.model.ManifestBuilder
+import com.transfer.flash.core.swarm.model.ManifestPieceStorage
 import com.transfer.flash.core.swarm.model.PieceMath
+import com.transfer.flash.core.swarm.model.SourceHandle
 import com.transfer.flash.core.transfer.model.FlashTransferState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -107,8 +110,15 @@ class SwarmInteropTest {
         val rx1Ctx = TestSwarmGroupContext(rx1Id, groupMembers, cryptoMap)
         val rx2Ctx = TestSwarmGroupContext(rx2Id, groupMembers, cryptoMap)
 
+        // The origin stops at half the file until step 4, so "about 50% uploaded" is a state, not a moment to catch.
+        val halfway = HalfwayStorage(
+            real = JvmPieceStorage(File(originStateDir, "swarm/partial"), originRecv),
+            pieceSize = manifest.pieceSize,
+            limit = 40,
+        )
         val originBinding = origin.attachSwarm(
             groupContext = originCtx,
+            storage = halfway,
             stateStore = originStore,
             seed = 1L,
         )
@@ -255,7 +265,8 @@ class SwarmInteropTest {
                 b1AfterSync.count() < 80,
             )
 
-            // Step 4: Reconnect origin
+            // Step 4: Reconnect origin, which may now serve the rest
+            halfway.release()
             val re1 = origin.network.connectManual("127.0.0.1", rx1Port)
             assertTrue("origin reconnect to rx1 must succeed: $re1", re1 is FlashResult.Success)
             val re2 = origin.network.connectManual("127.0.0.1", rx2Port)
@@ -315,6 +326,32 @@ class SwarmInteropTest {
             originStateDir.deleteRecursively()
             rx1StateDir.deleteRecursively()
             rx2StateDir.deleteRecursively()
+        }
+    }
+
+    /** Serves the first [limit] distinct pieces asked for; reads of any other piece wait for [release]. */
+    private class HalfwayStorage(
+        private val real: JvmPieceStorage,
+        private val pieceSize: Int,
+        private val limit: Int,
+    ) : ManifestPieceStorage by real {
+        private val open = CompletableDeferred<Unit>()
+        private val admitted = HashSet<Long>()
+
+        fun release() {
+            open.complete(Unit)
+        }
+
+        override suspend fun openSource(uri: String): SourceHandle? {
+            val handle = real.openSource(uri) ?: return null
+            return object : SourceHandle by handle {
+                override suspend fun readAt(offset: Long, into: ByteArray, length: Int): Int {
+                    val piece = offset / pieceSize
+                    val now = synchronized(admitted) { piece in admitted || (admitted.size < limit && admitted.add(piece)) }
+                    if (!now) open.await()
+                    return handle.readAt(offset, into, length)
+                }
+            }
         }
     }
 
