@@ -1,5 +1,9 @@
 # Flash progress | 18 August – 18 December 2026
 
+## 2026-12-28 · Settings page: overlap fixed, redesign proposed
+
+Fixed the theme card overlap (`ERROR-1164`). A UX review of the settings page is done, and a new layout (a short list of pages in place of one long page) is drawn as a proposal on a private design canvas. The owner asked to see the design first: the redesign is **not implemented** and waits for approval. `docs/ui/settings-page.md` still describes the current page.
+
 ## 2026-12-28 · Consolidated branch and worktree clean-up
 
 All finished feature work is on `feature/test-infrastructure` (worktree `Flash.worktrees/test-infra`), and local `dev` is fast-forwarded to the same commit. That includes the host hooks, whose own notes asked for the owner before a merge to `dev`; the owner asked for the branches to be brought up to date on 2026-12-28. The owner approved pushing `dev`, and `origin/dev` was fast-forwarded to `0d05281a` the same day. `main` has not moved. CI on that push failed before any test ran (`ERROR-1163`); the workflow fix is on `feature/test-infrastructure`.

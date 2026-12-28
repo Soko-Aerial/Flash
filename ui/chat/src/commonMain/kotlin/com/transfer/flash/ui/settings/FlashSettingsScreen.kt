@@ -2089,8 +2089,9 @@ private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
 private val StaggerRise = 12.dp
 
 @Composable
-private fun SettingsCard(content: @Composable () -> Unit) {
-    Box(
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    // A column, not a box: a card with two parts must stack them (ERROR-1164).
+    Column(
         Modifier
             .fillMaxWidth()
             .clip(FlashShapes.button)

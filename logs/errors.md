@@ -20232,3 +20232,12 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Fix:** CI excludes `:sample:consumer-desktop:test`; the sample has no tests. Its compile check stays manual (`ERROR-1040`).
 - **Verified:** CI's command with `--dry-run`, locally: before, the same failure and 0 test tasks planned; after, 56 planned. NOT yet confirmed on GitHub, where the full suite has not completed on `dev` in the three latest runs, so new failures may appear.
 - **Status:** FIXED in the workflow, waiting for a CI run.
+
+## ERROR-1164 — "New theme from a colour" was drawn over the Theme presets title
+
+- **Date / area:** 2026-12-28, settings page (`FlashSettingsScreen.kt`), phone and desktop. Found while rendering the page for a UX review.
+- **Symptom:** the "New theme from a colour" button covered the card's title and description. With the colour editor open, the editor covered the preset list.
+- **Cause:** `SettingsCard` was a `Box`, and `21cdcf6f` gave that card a second child. A `Box` puts its children on top of each other.
+- **Fix:** `SettingsCard` is a `Column`. Cards with one child look the same as before.
+- **Tests:** `FlashSettingsRenderTest.newThemeRowHasItsOwnSpace` fails without the fix ("must add its own height, added 0"). The settings tests pass: 51 in `:desktop`, 26 in `:ui:chat`. Checked in renders at 390 and 1100 dp, not on a device.
+- **Status:** FIXED in source.
