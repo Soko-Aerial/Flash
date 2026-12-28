@@ -86,6 +86,35 @@ public interface FlashEngine : FlashBaseEngine {
     public fun detachPtt()
 
     /**
+     * Limits push-to-talk (talk and ping) to a host-chosen set of device ids, for example a team
+     * (a talkgroup). [targets] is read on every press, so a host can return its live roster; a
+     * null provider, or a provider that returns null, means every trusted, connected peer, which
+     * is the default and today's behaviour.
+     *
+     * Sender side only: it chooses who this device talks to. It is not access control; any
+     * trusted peer can still talk to this device. No wire change, so older peers in the set join
+     * as usual. Applies to the engine [attachPtt] builds; a host-constructed [FlashPtt] chooses
+     * its own members.
+     */
+    public fun setPttTargets(targets: (() -> Set<String>?)?) {}
+
+    /** The current push-to-talk target set from [setPttTargets], or null for every trusted peer. */
+    public fun pttTargetIds(): Set<String>? = null
+
+    /**
+     * Asks [FlashConfig.trustPolicy] again about every peer it trusted (for example after the host's
+     * roster changed) and takes back the trust it no longer approves, closing those sessions. Returns
+     * the device ids that lost trust. A no-op returning an empty set when no policy is configured.
+     */
+    public fun reevaluateTrust(): Set<String> = emptySet()
+
+    /**
+     * Host-defined messages to and from trusted peers, or null unless [FlashConfig.enableAppData] is
+     * on. See [FlashAppData].
+     */
+    public val appData: FlashAppData? get() = null
+
+    /**
      * Updates the local device friendly name across the network transport, chat repository, and discovery.
      * Returns false when the name is blank or the operation fails.
      */
@@ -170,6 +199,8 @@ public open class DefaultFlashEngine(
     private val onUpdateFriendlyName: ((String) -> Boolean)? = null,
     private val swarmFactory: ((FlashSwarmConfig) -> FlashSwarm)? = null,
     override val pairing: FlashPairing? = null,
+    private val onReevaluateTrust: (() -> Set<String>)? = null,
+    override val appData: FlashAppData? = null,
 ) : FlashEngine {
     private val closeLock = PlatformLock()
     private var isClosed = false
@@ -210,6 +241,17 @@ public open class DefaultFlashEngine(
     private var attachedPtt: FlashPtt? = null
 
     override val ptt: FlashPtt? get() = attachedPtt
+
+    @Volatile
+    private var pttTargets: (() -> Set<String>?)? = null
+
+    override fun setPttTargets(targets: (() -> Set<String>?)?) {
+        pttTargets = targets
+    }
+
+    override fun pttTargetIds(): Set<String>? = pttTargets?.invoke()
+
+    override fun reevaluateTrust(): Set<String> = onReevaluateTrust?.invoke().orEmpty()
 
     @Volatile
     private var attachedCalling: FlashCalling? = null

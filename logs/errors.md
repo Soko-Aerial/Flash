@@ -20069,3 +20069,21 @@ None.
 RESOLVED
 
 _Recorded as ERROR-1020 on `codex/nearby-linux`; renumbered on 2026-12-28 because `dev` already used that number._
+
+## ERROR-1156 — TLS could present any key in the app's AndroidKeyStore
+
+- **Date / area:** 2026-12-02, Android `Flash.create` TLS setup (found in the SigTrack F-UP read-only check).
+- **Cause:** `KeyManagerFactory.init(AndroidKeyStore, null)` gives the TLS key manager every entry in the app's keystore. With only Flash's `flash_identity` EC key present this worked. A host app that keeps its own EC key, or a second Flash identity, could have that key chosen for the handshake instead; the peer then pins the wrong key and later sessions fail the pin check or look like a key change.
+- **Fix:** `AliasPinnedKeyManager` offers exactly the identity alias, for EC key types only; the key and chain are read once when TLS is built (ADR-384). Covered by `AliasPinnedKeyManagerTest`.
+- **Status:** FIXED in source on `feature/sigtrack-host-hooks`; needs a two-device handshake check on hardware (an existing pairing must still connect without a pin change).
+
+_Recorded as ERROR-1100 on `feature/sigtrack-host-hooks`; renumbered on 2026-12-28 because `dev` already used that number._
+
+## ERROR-1157 — Library engine left PTT speakers attached after a session dropped
+
+- **Date / area:** 2026-12-02, Android `Flash.create` session-down handling.
+- **Cause:** The Flash app's own wiring calls `ptt.onPeerDisconnected` when a session ends, but the library wiring in `Flash.kt` did not. A peer whose session dropped mid-transmission could stay listed as the active speaker (floor held) until a timeout.
+- **Fix:** After `FlashSessionCoordinator.onSessionDown`, the library calls `facade.ptt.onPeerDisconnected(peerId)` when no replacement session for that peer is live.
+- **Status:** FIXED in source; needs a hardware check (drop Wi-Fi on a talking peer, floor frees at once).
+
+_Recorded as ERROR-1101 on `feature/sigtrack-host-hooks`; renumbered on 2026-12-28 because `dev` already used that number._

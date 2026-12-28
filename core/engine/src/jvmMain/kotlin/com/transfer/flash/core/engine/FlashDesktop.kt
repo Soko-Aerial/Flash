@@ -64,6 +64,30 @@ public object FlashDesktop {
         defaultFactory = factory
     }
 
+    @Volatile
+    private var identityDeleter: ((String) -> Boolean)? = null
+
+    /** Registers what [deleteIdentity] runs (wired by `:desktop`'s DesktopEngine, beside the factory). */
+    @com.transfer.flash.core.common.annotation.FlashInternalApi
+    public fun registerIdentityDeleter(deleter: (namespace: String) -> Boolean) {
+        identityDeleter = deleter
+    }
+
+    /**
+     * Permanently deletes one [FlashConfig.identityNamespace]'s state directory (identity, pins, trust,
+     * chat database, settings). Received files are left alone. The default identity cannot be deleted this way.
+     *
+     * @return true when the directory is gone (also when there was nothing to delete).
+     * @throws IllegalArgumentException when [namespace] is blank.
+     * @throws IllegalStateException while an engine for [namespace] is open, or when no desktop engine is available.
+     */
+    public fun deleteIdentity(namespace: String): Boolean {
+        require(namespace.isNotBlank()) { "identityNamespace must not be blank" }
+        if (identityDeleter == null) ensureFactoryRegistered(DESKTOP_ENGINE_CLASS)
+        val deleter = identityDeleter ?: throw IllegalStateException("No FlashDesktop identity deleter registered.")
+        return deleter(namespace)
+    }
+
     /**
      * Forgets the registered factory. Test hook so tests do not leak a factory (or the absence of one) into each
      * other; production code never calls this. The registering side must call [registerFactory] again, because the

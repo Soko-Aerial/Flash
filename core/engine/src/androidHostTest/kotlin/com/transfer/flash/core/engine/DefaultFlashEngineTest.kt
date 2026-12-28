@@ -287,4 +287,27 @@ class DefaultFlashEngineTest {
         assertFalse(isCallFrameText("FLASH_MSG localId=1 text=FLASH_CALL"))
         assertFalse(isCallFrameText(""))
     }
+
+    @Test
+    fun `PTT targets default to everyone and follow the host's live set`() {
+        val engine = handAssembledEngine()
+
+        // Default: no talkgroup, so the built-in PTT engine keeps sending to every trusted peer.
+        assertNull(engine.pttTargetIds())
+
+        var roster = setOf("device-a", "device-b")
+        engine.setPttTargets { roster }
+        assertEquals(setOf("device-a", "device-b"), engine.pttTargetIds())
+
+        // Read on every press, so a roster change applies without re-registering.
+        roster = setOf("device-c")
+        assertEquals(setOf("device-c"), engine.pttTargetIds())
+
+        // A provider may answer null for "everyone"; clearing the provider restores the default.
+        engine.setPttTargets { null }
+        assertNull(engine.pttTargetIds())
+        engine.setPttTargets(setOf("device-a").let { t -> { t } })
+        engine.setPttTargets(null)
+        assertNull(engine.pttTargetIds())
+    }
 }

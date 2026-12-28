@@ -65,7 +65,6 @@ import com.transfer.flash.core.security.trust.AndroidPreferencesTrustStore
 import com.transfer.flash.core.security.trust.FlashTrustStore
 import java.security.KeyStore
 import java.security.SecureRandom
-import javax.net.ssl.KeyManagerFactory
 import com.transfer.flash.core.transfer.FileSourceOpener
 import com.transfer.flash.core.transfer.RealFlashTransferRepository
 import com.transfer.flash.core.transfer.SourceIdentity
@@ -169,8 +168,60 @@ public object Flash {
      */
     public fun create(context: Context, config: FlashConfig = FlashConfig()): FlashEngine {
         val appContext = context.applicationContext
+        val names = AndroidIdentityNames.of(config.identityNamespace)
+        val namespaced = config.identityNamespace != null
+        if (namespaced) {
+            check(openNamespaces.add(names.suffix)) {
+                "An engine for this identityNamespace is already open; close it before creating another."
+            }
+        }
+        val release = { if (namespaced) openNamespaces.remove(names.suffix) }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        return Wiring(appContext, config, scope).build()
+        return try {
+            Wiring(appContext, config, scope, names, onClosed = { release() }).build()
+        } catch (failure: Throwable) {
+            release()
+            throw failure
+        }
+    }
+
+    /** Namespaces ([FlashConfig.identityNamespace]) with an open engine. */
+    private val openNamespaces: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Permanently deletes one [FlashConfig.identityNamespace]'s Flash storage: its identity and database
+     * keys, device id, pins, trust, enterprise enrolment, chat database and settings. Peers will see a
+     * new device the next time that namespace is used. Received files are left alone.
+     *
+     * The default identity (no namespace) cannot be deleted this way.
+     *
+     * @return true when everything is gone (also when there was nothing to delete).
+     * @throws IllegalArgumentException when [namespace] is blank.
+     * @throws IllegalStateException while an engine for [namespace] is open.
+     */
+    public fun deleteIdentity(context: Context, namespace: String): Boolean {
+        val names = AndroidIdentityNames.of(namespace)
+        check(names.suffix !in openNamespaces) { "Close the engine for this identityNamespace before deleting it." }
+        val appContext = context.applicationContext
+        var complete = true
+        runCatching {
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            names.allKeyAliases.forEach { if (keyStore.containsAlias(it)) keyStore.deleteEntry(it) }
+        }.onFailure {
+            complete = false
+            Log.w(TAG, "deleteIdentity: keystore entries not removed", it)
+        }
+        names.allPrefs.forEach { if (!appContext.deleteSharedPreferences(it)) complete = false }
+        val dbFile = appContext.getDatabasePath(names.databaseName)
+        appContext.deleteDatabase(names.databaseName)
+        // Quarantined copies of an unreadable database (EncryptedDatabaseRecovery) belong to this identity too.
+        dbFile.parentFile?.listFiles { f -> f.name.startsWith(names.databaseName + ".unrecoverable-") }?.forEach { it.delete() }
+        if (dbFile.exists()) complete = false
+        val settings = File(appContext.filesDir, names.settingsFile)
+        if (settings.exists() && !settings.delete()) complete = false
+        val hub = File(appContext.noBackupFilesDir, names.hubRevocationsDir)
+        if (hub.exists() && !hub.deleteRecursively()) complete = false
+        return complete
     }
 }
 
@@ -205,6 +256,10 @@ private class Wiring(
     private val appContext: Context,
     private val config: FlashConfig,
     private val scope: CoroutineScope,
+    /** Storage names for [FlashConfig.identityNamespace]; the original names for the default. */
+    private val names: AndroidIdentityNames,
+    /** Runs once the engine is closed. */
+    private val onClosed: () -> Unit,
 ) {
     // Receive-side shared state (see DiscoveryEngineHolder for the rationale of each map).
     private val openHandles = ConcurrentHashMap<String, RandomAccessSinkHandle>()
@@ -240,6 +295,7 @@ private class Wiring(
     @Volatile private var facade: FlashEngine? = null
     @Volatile private var trustStoreRef: FlashTrustStore? = null
     @Volatile private var pairingRef: FlashPairingCoordinator? = null
+    @Volatile private var appDataRef: DefaultFlashAppData? = null
 
     /** Presence sharing (PC4, ADR-046); the text router hands it every FLASH_PRES frame. */
     @Volatile private var presenceRef: PresenceExchange? = null
@@ -267,7 +323,9 @@ private class Wiring(
     }
 
     fun build(): FlashEngine {
-        val stored = AndroidPreferencesIdentityStore(appContext).getIdentity()
+        val stored = AndroidPreferencesIdentityStore(
+            appContext.getSharedPreferences(names.identityPrefs, Context.MODE_PRIVATE),
+        ).getIdentity()
         val identity = FlashAdvertisedIdentity(
             deviceId = FlashDeviceId(stored.deviceId.value.ifBlank { UUID.randomUUID().toString() }),
             friendlyName = (config.displayName?.ifBlank { null }
@@ -292,10 +350,11 @@ private class Wiring(
             ),
             sourceLog = { Log.i(TAG, it) },
         )
-        val trustStore = AndroidPreferencesTrustStore(appContext)
+        val trustStore = AndroidPreferencesTrustStore(appContext.getSharedPreferences(names.trustPrefs, Context.MODE_PRIVATE))
         this.trustStoreRef = trustStore
-        val enterpriseTrustStore = com.transfer.flash.core.enterprise.AndroidPreferencesEnterpriseTrustStore(appContext)
-        val crypto = KeystoreFlashCrypto(appContext)
+        val enterpriseTrustStore =
+            com.transfer.flash.core.enterprise.AndroidPreferencesEnterpriseTrustStore(appContext, names.enterprisePrefs)
+        val crypto = KeystoreFlashCrypto(appContext, names.identityAlias)
         // SEC-D02-02: the key an unsolicited inbound connection presented, kept for the pairing check only.
         val observedPeerPins = com.transfer.flash.core.security.trust.ObservedPeerPins()
         // Audit S3: TLS is mandatory. No plaintext fallback — failure throws out of Flash.create.
@@ -304,8 +363,14 @@ private class Wiring(
         ) {
             val ownCertificate = crypto.selfSignedCertificate()
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
-            kmf.init(ks, null)
+            // Offer only this engine's identity key: a key manager over the whole keystore could present
+            // a host key or another identity's key instead (it then gets pinned by the peer).
+            val identityKey = ks.getKey(names.identityAlias, null) as? java.security.PrivateKey
+                ?: error("Flash identity private key missing")
+            val identityChain = ks.getCertificateChain(names.identityAlias)
+                ?.map { it as java.security.cert.X509Certificate }?.toTypedArray()
+                ?: arrayOf(ownCertificate)
+            val keyManager = com.transfer.flash.core.engine.tls.AliasPinnedKeyManager(names.identityAlias, identityKey, identityChain)
             val pinVerifier = TofuPinVerifier(
                 lookupPin = { peerId -> trustStore.getPin(FlashDeviceId(peerId)) },
                 recordPin = { peerId, pin -> trustStore.savePin(FlashDeviceId(peerId), pin) },
@@ -316,7 +381,7 @@ private class Wiring(
             )
             TlsOptions(
                 pinVerifier = pinVerifier,
-                keyManagers = kmf.keyManagers,
+                keyManagers = arrayOf(keyManager),
             )
         }
 
@@ -334,11 +399,13 @@ private class Wiring(
             // PC5 (ADR-048): keepalive and redial pacing follow the discovery mode (ECO / BOOST).
             transportProfile = { connectionPolicy(engine).transport },
             localFeatures = {
-            if (facade?.swarm != null) {
+            val base = if (facade?.swarm != null) {
                 setOf("sw1", "gs1", "cv1", "hrs1", PairingWireCodec.FEATURE_PAIR_REVOKE, HubRevocationGossip.FEATURE)
             } else {
                 setOf("gs1", "cv1", "hrs1", PairingWireCodec.FEATURE_PAIR_REVOKE, HubRevocationGossip.FEATURE)
             }
+            // ad1 = host app data (FlashAppData), only when the host turned it on.
+            if (config.enableAppData) base + AppDataCodec.FEATURE else base
         }, // cv1 = FEATURE_VIDEO_UPGRADE (ADR-078); pr1 = PAIR_REVOKE (ADR-351)
             onUsableNetwork = {
                 presenceChat?.onNetworkChanged()
@@ -355,9 +422,13 @@ private class Wiring(
         )
 
         // Audit B7: a lost keystore key no longer crash-loops the app on an unopenable DB.
-        val db = EncryptedDatabaseRecovery.openRecoveringLostKey(appContext)
+        val db = EncryptedDatabaseRecovery.openRecoveringLostKey(
+            appContext,
+            provider = com.transfer.flash.core.engine.store.KeystorePassphraseProvider(appContext, names.dbSecurePrefs, names.dbKeyAlias),
+            databaseName = names.databaseName,
+        )
         val settings = FlashSettingsDataStore(
-            produceFile = { File(appContext.filesDir, "flash_settings.preferences_pb") },
+            produceFile = { File(appContext.filesDir, names.settingsFile) },
             scope = scope,
         )
         val receivedDir = (config.receivedFilesDir
@@ -563,7 +634,7 @@ private class Wiring(
         autoConnectorRef = autoConnector
         val verifier = com.transfer.flash.core.security.enterprise.FlashCryptoEcdsaVerifier(crypto)
         val hubRevocations = HubRevocationCache(
-            directory = File(appContext.noBackupFilesDir, "hub-revocations").path,
+            directory = File(appContext.noBackupFilesDir, names.hubRevocationsDir).path,
             credentials = enterpriseTrustStore::getCredentials,
             verifier = verifier,
         )
@@ -777,6 +848,33 @@ private class Wiring(
             peerNameResolver = peerNameDirectory::nameOf,
         )
         this.pairingRef = pairingCoordinator
+        val appDataImpl = if (config.enableAppData) {
+            DefaultFlashAppData(
+                isTrusted = { peerId -> trustStore.isTrusted(FlashDeviceId(peerId)) },
+                peerFeatures = { peerId -> networkImpl.activeSessions.value[FlashDeviceId(peerId)]?.peer?.features.orEmpty() },
+                sessionKey = { peerId -> trustStore.getSessionKey(FlashDeviceId(peerId)) },
+                sendText = { peerId, text ->
+                    val session = networkImpl.activeSessions.value[FlashDeviceId(peerId)] as? WsSession
+                    session != null && session.connection.sendText(text)
+                },
+            )
+        } else {
+            null
+        }
+        this.appDataRef = appDataImpl
+        // Host trust policy (opt-in, FlashTrustPolicy): null keeps pairing-only trust exactly as before.
+        val trustPolicyGate = config.trustPolicy?.let { policy ->
+            com.transfer.flash.core.engine.trust.TrustPolicyGate(
+                policy = policy,
+                trustStore = trustStore,
+                ledger = AndroidPolicyTrustLedger(appContext.getSharedPreferences(names.trustPolicyPrefs, Context.MODE_PRIVATE)),
+                grant = { peerId, name -> pairingCoordinator.pairVerifiedColleague(peerId, name) },
+                onRemoved = { peerId ->
+                    pairingCoordinator.reloadTrusted()
+                    scope.launch { networkImpl.disconnect(FlashDeviceId(peerId)) }
+                },
+            )
+        }
         val cleanupInbound: (String, String) -> Unit = { transferId, reason ->
             receivePipeline.cancelSession(transferId)
             openHandles.remove(transferId)?.let { handle -> runCatching { handle.close() } }
@@ -897,9 +995,26 @@ private class Wiring(
                         peerDeviceId = stale.peerDeviceId.value,
                         onSignalingLost = { pid -> facade?.onCallSignalingLost(pid) },
                     )
+                    // A talker whose session drops must not leave this device stuck "listening"
+                    // (the app and desktop hosts already did this; the library did not). A session
+                    // superseded by a newer one to the same peer is not a disconnect.
+                    if (stale.peerDeviceId !in sessions) {
+                        facade?.ptt?.onPeerDisconnected(stale.peerDeviceId.value)
+                    }
                 }
                 sessions.values.forEach { session ->
                     if (session is WsSession && !sessionJobs.containsKey(session)) {
+                        // Off this collector: the host policy must not hold up session bookkeeping.
+                        trustPolicyGate?.let { gate ->
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val outcome = gate.onSessionUp(
+                                    peerId = session.peerDeviceId.value,
+                                    name = session.peer.friendlyName,
+                                    identityKey = session.connection.peerPublicKeyEncoded,
+                                )
+                                Log.i(TAG, "Trust policy peer=${session.peerDeviceId.value} outcome=$outcome")
+                            }
+                        }
                         FlashSessionCoordinator.onSessionUp(
                             peerDeviceId = session.peerDeviceId.value,
                             chatRepository = chatImpl,
@@ -1018,9 +1133,11 @@ private class Wiring(
                     localName = { currentFriendlyName },
                     isTrustedPeer = { peerId -> trustStore.isTrusted(FlashDeviceId(peerId)) },
                     snapshotMembers = {
+                        val targets = facade?.pttTargetIds() // a talkgroup, or null for everyone
                         networkImpl.activeSessions.value.keys
                             .map { it.value }
                             .filter { it != localId && trustStore.isTrusted(FlashDeviceId(it)) }
+                            .filter { targets == null || it in targets }
                     },
                     // Blocking socket writes by contract, exactly like the app host: the engine
                     // calls these from its own IO-dispatched loops, never from main or capture.
@@ -1081,6 +1198,8 @@ private class Wiring(
                 }
             },
             pairing = pairingCoordinator,
+            onReevaluateTrust = trustPolicyGate?.let { gate -> { gate.reevaluate() } },
+            appData = appDataImpl,
             swarmFactory = { swarmConfig ->
                 val groupGate = chatImpl.groupGate
                 val groupContext = com.transfer.flash.core.engine.swarm.MessagingSwarmGroupContext(
@@ -1124,6 +1243,7 @@ private class Wiring(
                 }
                 runCatching { db.closeWithTrim() }
                 scope.cancel()
+                onClosed()
             },
         )
         // Inbound session collectors below close over this wiring, so they read the seam through
@@ -1151,6 +1271,7 @@ private class Wiring(
             transferRepository = transferImpl,
             incomingOwners = incomingOwners,
             onUnreadableSecuredFrame = onUnreadableSecuredFrame,
+            appDataHandler = appDataRef?.let { impl -> { pid, txt -> impl.onInboundText(pid, txt) } },
         )
     }
 
