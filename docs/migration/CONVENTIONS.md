@@ -291,6 +291,29 @@ Phase 13B-1 for `:core:transfer`'s fourth: between them, the contention cases in
 `AutoConnectGateTest` and `RollingRateMeterTest` are the only tests in the repo that assert a lock
 actually excludes, and all three run on both targets.
 
+**Relocating an existing `androidHostTest` suite into `commonTest`** (measured by 13B-3e and Phase
+15-1). Five things repeat every time:
+
+1. `commonTest` compiles into **both** test compilations, so a moved suite keeps running on the
+   Android host-test JVM and *additionally* runs on the desktop one. The correct expectation is
+   `testAndroidHostTest` **unchanged** — same test count, and usually the same XML count too, since
+   the file merely moved between two source sets that feed the same compilation — with the whole gain
+   landing in `jvmTest`. A drop on the Android side means something stopped compiling or running
+   there, not that the move worked.
+2. `kotlin.test` puts the assertion message **last**; `org.junit.Assert` put it **first**. A missed
+   flip compiles silently and neuters the assertion: `assertTrue(nonEmptyString)` always passes, and
+   a 3-argument `assertEquals` quietly compares the message against the expected value.
+3. But `assertEquals("some literal", actual)` is a **two-argument value comparison**, not a message.
+   Flipping those inverts expected and actual. Grepping for `assertEquals\("` finds both kinds and
+   distinguishes neither; read the call.
+4. An **import-based** hazard grep is not sufficient. A suite living in the same package as an
+   `androidMain` declaration references it with no import line at all — Phase 15-1 found
+   `WsKeepaliveTest` reading `WsConnection.DEFAULT_PING_INTERVAL_MS`, invisible to every import grep.
+   Scan each candidate suite for the *names* of the `androidMain` declarations in its own package.
+5. JUnit's `assertEquals(long, long)` accepted a widened `Int`; `kotlin.test`'s generic
+   `assertEquals<T>` does not, unless the narrow side is an integer *literal* (those adapt). A
+   non-literal `Int` expression compared against a `Long` becomes a compile error on the move.
+
 
 ## R4 — Never edit two modules' build files in one commit unless the phase says to
 
