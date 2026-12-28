@@ -47,7 +47,6 @@ internal fun FlashQuickReactionEditor(items: List<String>, onChange: (List<Strin
     val commit by rememberUpdatedState(onChange)
     val preview = FlashQuickReactionsCodec.move(items, dragFrom ?: -1, dragTo ?: -1)
     Column {
-        FlashText("Quick reactions", style = typography.bodyDefault)
         FlashText(
             "Tap to change an emoji. Hold and drag to reorder, or use the arrows.",
             style = typography.captionDefault,

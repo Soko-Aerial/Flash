@@ -161,17 +161,6 @@ class FlashCustomizationSettingsTest {
     // ---- Settings page integration -------------------------------------------------------------
 
     @Test
-    fun `the new rows are found by search only where the host shows them`() {
-        val appearance = FlashSettingsMath.Section.APPEARANCE
-        assertFalse(FlashSettingsMath.sectionVisible("zoom", appearance))
-        assertTrue(FlashSettingsMath.sectionVisible("zoom", appearance, showInterfaceSize = true))
-        assertTrue(FlashSettingsMath.sectionVisible("interface size", appearance, showInterfaceSize = true))
-        assertFalse(FlashSettingsMath.sectionVisible("reduce motion", appearance))
-        assertTrue(FlashSettingsMath.sectionVisible("reduce motion", appearance, showAnimations = true))
-        assertTrue(FlashSettingsMath.sectionVisible("animations", appearance, showAnimations = true))
-    }
-
-    @Test
     fun `reset to defaults counts the interface size and the animations choice`() {
         val defaults = FlashSettingsModel()
         assertEquals(FlashInterfaceScale.DEFAULT, defaults.uiScale)
@@ -196,7 +185,7 @@ class FlashCustomizationSettingsTest {
             FlashSettingsMath.chromeGlassSubtitle(available = true),
         )
         assertEquals(
-            "Off while reduced motion or a power-saving performance mode is on",
+            "Off while animations are reduced or performance mode is low",
             FlashSettingsMath.chromeGlassSubtitle(available = false),
         )
     }
@@ -217,21 +206,18 @@ class FlashCustomizationSettingsTest {
             FlashSettingsMath.chromeGlassSubtitle(available = false, systemTransparency = false, mode = com.transfer.flash.ui.theme.FlashChromeGlassMode.Blur),
         )
         assertEquals(
-            "Off while reduced motion or a power-saving performance mode is on",
+            "Off while animations are reduced or performance mode is low",
             FlashSettingsMath.chromeGlassSubtitle(available = false, mode = com.transfer.flash.ui.theme.FlashChromeGlassMode.None),
         )
     }
 
     @Test
-    fun enterTokensSearchAndReset() {
+    fun enterTokensAndReset() {
         assertEquals(listOf("platform", "enter", "ctrl_enter"), FlashEnterMode.entries.map { it.token })
         for (mode in FlashEnterMode.entries) assertEquals(mode, FlashEnterMode.fromToken(mode.token))
         for (bad in listOf(null, "", "ENTER", " ctrl_enter")) {
             assertEquals(FlashEnterMode.Platform, FlashEnterMode.fromToken(bad))
         }
-        val chats = FlashSettingsMath.Section.CHATS
-        assertTrue(FlashSettingsMath.sectionVisible("keyboard", chats))
-        assertFalse(FlashSettingsMath.sectionVisible("keyboard", chats, showEnter = false))
         assertFalse(FlashSettingsMath.isAtDefaults(FlashSettingsModel(sendByEnter = FlashEnterMode.Enter)))
     }
 
@@ -255,10 +241,7 @@ class FlashCustomizationSettingsTest {
     }
 
     @Test
-    fun quickReactionsSearchAndReset() {
-        val chats = FlashSettingsMath.Section.CHATS
-        assertTrue(FlashSettingsMath.sectionVisible("emoji", chats, showQuick = true))
-        assertTrue(FlashSettingsMath.sectionVisible("double tap", chats, showDoubleTap = true))
+    fun quickReactionsAndReset() {
         val model = FlashSettingsModel()
         assertTrue(model.doubleTapReact)
         assertFalse(FlashSettingsMath.isAtDefaults(model.copy(doubleTapReact = false)))
@@ -266,10 +249,7 @@ class FlashCustomizationSettingsTest {
     }
 
     @Test
-    fun chatTextSearchAndReset() {
-        val chats = FlashSettingsMath.Section.CHATS
-        assertTrue(FlashSettingsMath.sectionVisible("font", chats, showChatText = true))
-        assertFalse(FlashSettingsMath.sectionVisible("font", chats, showChatText = false))
+    fun chatTextAndReset() {
         val model = FlashSettingsModel()
         assertEquals(FlashChatTextScale.Normal, model.chatTextScale)
         assertFalse(FlashSettingsMath.isAtDefaults(model.copy(chatTextScale = FlashChatTextScale.Small)))

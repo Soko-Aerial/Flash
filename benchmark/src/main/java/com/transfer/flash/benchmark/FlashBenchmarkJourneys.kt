@@ -47,7 +47,7 @@ internal object FlashBenchmarkJourneys {
      * and visits every shell tab in order, asserting each tab exists and becomes selected.
      *
      * With [scroll] enabled, scrolls down and back up on each scrollable tab so `rememberAutoNavVisible` restores the
-     * floating bottom bar before the next tab tap, and asserts `Settings` exposes a scrollable list.
+     * floating bottom bar before the next tab tap. The Settings list can fit without scrolling (ADR-409).
      */
     fun MacrobenchmarkScope.navigateAllTabs(scroll: Boolean = true) {
         val secondTab = when {
@@ -59,7 +59,7 @@ internal object FlashBenchmarkJourneys {
         val tabs = listOf(secondTab, "Nearby", "Settings", "Chats")
         for (tabLabel in tabs) {
             selectTabAndAssert(tabLabel)
-            if (scroll) scrollIfPresent(requireScrollable = tabLabel == "Settings", tabLabel = tabLabel)
+            if (scroll) scrollIfPresent()
         }
     }
 
@@ -240,17 +240,8 @@ internal object FlashBenchmarkJourneys {
         device.waitForIdle()
     }
 
-    private fun MacrobenchmarkScope.scrollIfPresent(
-        requireScrollable: Boolean,
-        tabLabel: String,
-    ) {
-        val scrollable = device.findObject(By.scrollable(true))
-        if (scrollable == null) {
-            check(!requireScrollable) {
-                "Expected a scrollable container on '$tabLabel' tab"
-            }
-            return
-        }
+    private fun MacrobenchmarkScope.scrollIfPresent() {
+        val scrollable = device.findObject(By.scrollable(true)) ?: return
         scrollable.setGestureMargin(device.displayWidth / 5)
         scrollable.fling(Direction.DOWN)
         device.waitForIdle()

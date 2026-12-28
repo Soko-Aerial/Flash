@@ -2,13 +2,9 @@
 
 package com.transfer.flash.ui.settings
 
-import com.transfer.flash.ui.chat.FlashChatTextScale
-import com.transfer.flash.ui.chat.FlashChatDensity
-import com.transfer.flash.ui.theme.FlashPowerSaverEffects
-import com.transfer.flash.ui.chat.FlashFolderLayout
-import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -17,10 +13,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,12 +22,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,27 +36,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -72,46 +72,54 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
+import com.transfer.flash.core.enterprise.HubLinkState
+import com.transfer.flash.ui.adaptive.FlashAdaptiveMath
+import com.transfer.flash.ui.adaptive.rememberFlashAdaptiveWindowWidthDp
+import com.transfer.flash.ui.chat.FlashChatDensity
+import com.transfer.flash.ui.chat.FlashChatTextScale
+import com.transfer.flash.ui.chat.FlashConfirmHost
+import com.transfer.flash.ui.chat.FlashFolderLayout
+import com.transfer.flash.ui.chat.FlashOrgStrings
+import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import com.transfer.flash.ui.icons.FlashIcon
 import com.transfer.flash.ui.icons.FlashIconSpec
-import com.transfer.flash.ui.chat.FlashConfirmHost
-import com.transfer.flash.ui.chat.FlashOrgStrings
 import com.transfer.flash.ui.icons.FlashIcons
+import com.transfer.flash.ui.orgs.FlashOrgJoinCopy
+import com.transfer.flash.ui.orgs.FlashOrgPendingCard
+import com.transfer.flash.ui.radio.FlashRadioCopy
+import com.transfer.flash.ui.shims.FlashBackHandler
 import com.transfer.flash.ui.theme.FlashChromeGlassMode
 import com.transfer.flash.ui.theme.FlashChromeGlassPolicy
 import com.transfer.flash.ui.theme.FlashColors
 import com.transfer.flash.ui.theme.FlashDimensions
-import com.transfer.flash.ui.theme.FlashThemePreset
-import com.transfer.flash.ui.theme.FlashThemePresetMath
 import com.transfer.flash.ui.theme.FlashHaptic
+import com.transfer.flash.ui.theme.FlashPowerSaverEffects
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
+import com.transfer.flash.ui.theme.FlashThemePreset
+import com.transfer.flash.ui.theme.FlashThemePresetMath
 import com.transfer.flash.ui.theme.flashPressScale
 import com.transfer.flash.ui.theme.rememberFlashHaptics
+import kotlin.math.roundToInt
 
-/**
- * P5 Settings tab (UI-049, docs/ui/settings-page.md): five grouped sections of Flash-owned
- * rows — no Material ListItems/switches. Demo model today; C1.4 DataStore substitutes at wiring.
- */
 enum class FlashThemeMode { System, Light, Dark }
 
 /**
@@ -149,10 +157,21 @@ data class FlashSettingsModel(
      * of a switch that reads ON while nothing happens.
      */
     val dynamicAccentBlockedBy: String? = null,
-    /** "Translucent chat bars" (ADR-380 amendment 2026-12-01). Default on. */
+    /** "See-through chat bars" (ADR-380 amendment 2026-12-01). Default on. */
     val chromeGlass: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val backgroundTransfers: Boolean = false,
+    /** What a new install of this app has for [backgroundTransfers]: desktop closes to the tray, Android does not stay on. */
+    val backgroundTransfersDefault: Boolean = false,
+    /** Notification switches ([FlashNotificationSetting]). All default to on. */
+    val notificationsEnabled: Boolean = true,
+    val notifyMessages: Boolean = true,
+    val notifyMessageText: Boolean = true,
+    val notifyCalls: Boolean = true,
+    val notifyTransfers: Boolean = true,
+    val notifyPairing: Boolean = true,
+    /** The operating system blocks every notification from Flash, whatever the switches say. */
+    val notificationsBlocked: Boolean = false,
     /** Discovery presence mode: STANDARD (Discoverable), GHOST (Hidden), ECO, BOOST. */
     val discoveryMode: String = "STANDARD",
     /** Whether Windows Explorer context menu ("Send with Flash") is enabled. */
@@ -187,7 +206,7 @@ data class FlashSettingsModel(
      */
     val smallerVideoForMany: Boolean = false,
     /**
-     * Settings → Calling → "Calls only through a relay": the user's privacy choice. Forces
+     * Settings → Privacy and security → "Hide my IP address in calls": the user's privacy choice. Forces
      * `IceTransportPolicy.Relay`, and a call is refused when no relay is configured.
      */
     val callsRelayOnly: Boolean = false,
@@ -273,6 +292,16 @@ data class FlashSettingsModel(
     val radioGatewayEnabled: Boolean = false,
 )
 
+/** The stored value of one notification switch. */
+fun FlashSettingsModel.notification(setting: FlashNotificationSetting): Boolean = when (setting) {
+    FlashNotificationSetting.ALL -> notificationsEnabled
+    FlashNotificationSetting.MESSAGES -> notifyMessages
+    FlashNotificationSetting.MESSAGE_TEXT -> notifyMessageText
+    FlashNotificationSetting.CALLS -> notifyCalls
+    FlashNotificationSetting.TRANSFERS -> notifyTransfers
+    FlashNotificationSetting.PAIRING -> notifyPairing
+}
+
 /** Pure helpers backing the settings page (JVM-testable). */
 object FlashSettingsMath {
 
@@ -289,18 +318,6 @@ object FlashSettingsMath {
     /** True when the user can open the local display-name editor from Settings. */
     fun isDeviceNameEditable(status: FlashDeviceNameSyncStatus): Boolean =
         status != FlashDeviceNameSyncStatus.ADMIN_LOCKED
-
-    /** Search terms matched against the Settings identity row. */
-    fun identityRowTerms(
-        displayName: String,
-        syncStatus: FlashDeviceNameSyncStatus = FlashDeviceNameSyncStatus.IDLE,
-    ): List<String> = listOfNotNull(
-        FlashOrgStrings.DEVICE_NAME_TITLE,
-        displayName,
-        "Name",
-        FlashOrgStrings.DEVICE_NAME_SUBTITLE,
-        deviceNameSyncStatusText(syncStatus),
-    )
 
     /** TalkBack content description for the Settings identity row. */
     fun identityContentDescription(
@@ -344,26 +361,40 @@ object FlashSettingsMath {
             "Flash opens straight away"
         }
 
-    fun trustedPeersSubtitle(count: Int): String = when {
-        count <= 0 -> "No verified devices yet"
-        count == 1 -> "1 device verified"
-        else -> "$count devices verified"
-    }
+    /** The count on the Trusted devices row. */
+    fun trustedDevicesValue(count: Int): String = if (count <= 0) "None" else count.toString()
 
     /**
-     * Explains the battery-optimisation row (ERROR-031 / D7). Deliberately states the consequence
-     * rather than the setting's name: "restricted" is the state that silently kills the mesh after
-     * the screen goes off, and the user has no way to guess that from "battery optimisation".
+     * The line under "Keep running in the background" and "Run with the screen off" (ERROR-031 / D7), or null when both are
+     * allowed. It names the consequence, because nobody can guess that from a battery setting.
      */
-    fun batteryExemptionSubtitle(exempt: Boolean): String =
-        if (exempt) {
-            "Flash can stay connected while the screen is off"
-        } else {
-            "Android may disconnect Flash when the screen is off — tap to allow"
-        }
+    fun backgroundFooter(background: Boolean, batteryExempt: Boolean): String? =
+        if (background && batteryExempt) null else "Android may disconnect Flash until you allow both."
 
-    /** Trailing value for the same row: the state at a glance, with no jargon. */
-    fun batteryExemptionValue(exempt: Boolean): String = if (exempt) "Allowed" else "Restricted"
+    /** The state of the battery row at a glance, with no jargon. */
+    fun batteryExemptionValue(exempt: Boolean): String = if (exempt) "Allowed" else "Not allowed"
+
+    /** The Notifications row of the short list. */
+    fun notificationsValue(model: FlashSettingsModel): String {
+        val kinds = listOf(model.notifyMessages, model.notifyCalls, model.notifyTransfers, model.notifyPairing)
+        return when {
+            model.notificationsBlocked || !model.notificationsEnabled || kinds.none { it } -> "Off"
+            kinds.all { it } -> "On"
+            else -> "Some off"
+        }
+    }
+
+    /** The Company hub row of the short list, or null when there is nothing to say. [waiting] is a request to join. */
+    fun hubValue(state: HubLinkState?, waiting: Boolean): String? = when (state) {
+        HubLinkState.ONLINE -> "Connected"
+        HubLinkState.CONNECTING, HubLinkState.AUTHENTICATING -> "Connecting"
+        HubLinkState.OFFLINE, HubLinkState.DISCONNECTED -> "Offline"
+        HubLinkState.CERT_EXPIRING -> "Renew soon"
+        HubLinkState.CERT_EXPIRED -> "Access expired"
+        HubLinkState.REVOKED -> "Removed"
+        HubLinkState.SERVER_MISMATCH -> "Needs a check"
+        HubLinkState.NOT_ENROLLED, null -> if (waiting) "Waiting" else null
+    }
 
     /**
      * Explains the calls row (ERROR-031 / D8) in terms of the trade the user is actually making.
@@ -374,17 +405,17 @@ object FlashSettingsMath {
      */
     fun prioritiseVoiceSubtitle(enabled: Boolean): String =
         if (enabled) {
-            "Video quality drops first when a call gets choppy"
+            "When a call gets choppy, video quality drops first."
         } else {
-            "Voice and video share bandwidth equally"
+            "Voice and video share the connection equally."
         }
 
     /** Explains the "Send smaller video in groups" row (ADR-053): what shrinks, and when. */
     fun smallerVideoForManySubtitle(enabled: Boolean): String =
         if (enabled) {
-            "Your video goes at 360p to everyone. Uses less processor"
+            "Your video goes to everyone at 360p, which uses less processor power on this device."
         } else {
-            "Your video goes at 540p (360p on lower-end devices) to everyone in a group call"
+            "Your video goes to everyone at 540p, or 360p on slower devices."
         }
 
     /**
@@ -402,13 +433,13 @@ object FlashSettingsMath {
             "No relay is configured right now, so calls will be refused. Turn this off to allow direct calls."
         !relayAvailable ->
             "No relay is configured, so calls can only go direct. Ask your hub administrator for a TURN relay."
-        enabled -> "Calls go through the relay only - others cannot see your IP address. Video and voice may use more data."
-        else -> "Calls may connect directly, which reveals your IP address to the other device"
+        enabled -> "Calls go through the relay only, so others cannot see your IP address. They may use more data."
+        else -> "Calls may connect directly, which reveals your IP address to the other device."
     }
 
-    /** Segment labels for the performance picker. Null is the Auto segment (ERROR-033). */
+    /** Labels for the performance choices. Null lets Flash choose (ERROR-033). */
     fun performanceModeLabel(mode: FlashPerformanceMode?): String = when (mode) {
-        null -> "Auto"
+        null -> "Automatic"
         FlashPerformanceMode.ULTRA_LOW -> "Ultra Low"
         FlashPerformanceMode.LOW -> "Low"
         FlashPerformanceMode.MEDIUM -> "Medium"
@@ -443,99 +474,11 @@ object FlashSettingsMath {
         return parts.joinToString(" · ")
     }
 
-    /**
-     * The searchable sections of the page. [rows] lists the baseline keywords for each section;
-     * [sectionVisible] filters conditional rows via the same row terms used by [rowVisible] so
-     * searching never opens an empty section card.
-     */
-    enum class Section(val title: String, val subtitle: String, val rows: List<String>) {
-        APPEARANCE(
-            "Appearance & Feedback",
-            "Theme, accent, and launch animation",
-            listOf(
-                "Theme", "System", "Light", "Dark", "Dynamic accent", "Haptics", "Launch animation",
-                "Theme presets", "Import theme", "Export theme", ".flashtheme",
-            ),
-        ),
-        CHATS("Chats", "Message preferences", listOf("Enter key", "Quick reactions", "Double-tap to react 👍", "Message text size")),
-        STORAGE(
-            "Storage & Downloads",
-            "Received files and auto-download rules",
-            listOf(
-                "Save location", "Received files", "Clear received files", "Auto-download voice",
-                "Auto-download images", "Auto-download videos", "Auto-download files",
-            ),
-        ),
-        NETWORK(
-            "Network & Background",
-            "Background behaviour and system controls",
-            listOf(
-                "Keep listening in the background", "Close to tray", "Background transfers",
-                "File Explorer context menu", "Unrestricted battery",
-            ),
-        ),
-        CALLING(
-            "Calling & Video",
-            "Bandwidth prioritization, group video resolution, and call privacy",
-            listOf("Prioritise voice quality", "Send smaller video in groups", "Calls only through a relay", "Relay", "IP address", "privacy", "TURN"),
-        ),
-        SECURITY(
-            "Security & Trusted Devices",
-            "Cryptographic protection and verified peers",
-            listOf("Encryption", "Trusted peers"),
-        ),
-        ADVANCED(
-            "Advanced & Power",
-            "Discovery mode, performance, and group file sharing",
-            listOf(
-                "Discovery mode", "Standard", "Ghost", "Eco", "Boost",
-                "Radio gateway (beta)",
-                "Performance mode", "Auto", "Ultra Low", "Low", "Medium", "High",
-                "Group file sharing (swarm, experimental)", "Swarm",
-                "Help share group files", "Keep finished files available for others",
-                "Export logs",
-            ),
-        ),
-        ENTERPRISE(
-            "Enterprise & Organization",
-            "Corporate hub relay and account",
-            listOf(
-                "Organization hub", "Colleague trust", "Department", "Directory", "Role",
-                "Enrolment", "Root fingerprint", "Disconnect", "Messages through the hub",
-                "Connection", "Status", "Approve admin requests",
-            ),
-        ),
-    }
+    /** Why "Use wallpaper colours" is paused, or null when it is not. */
+    fun wallpaperColoursPaused(blockedBy: String?): String? =
+        blockedBy?.let { "Paused while the $it colours are selected. Choose Default to use your wallpaper's." }
 
-    internal val themeRowTerms = listOf("Theme", "System", "Light", "Dark", "Appearance")
-    internal val themePresetRowTerms = listOf(
-        "New theme from a colour", "hex", "hue", "swatches",
-        "Theme presets",
-        "Theme preset",
-        ".flashtheme",
-        "Import theme",
-        "Export theme",
-    )
-    internal fun appIconRowTerms(iconLabels: List<String> = emptyList()): List<String> =
-        listOf("App icon", "Launcher icon", "Home screen icon") + iconLabels
-    internal val dynamicAccentRowTerms = listOf("Dynamic accent", "Tint Flash with your wallpaper colors where supported", "Wallpaper")
-    internal val chromeGlassRowTerms = listOf(
-        "Translucent chat bars",
-        "Glass",
-        "Header",
-        "Composer",
-        "Transparency",
-    )
-
-    /** The Dynamic accent subtitle: the usual line, or why the switch is paused. */
-    fun dynamicAccentSubtitle(blockedBy: String?): String =
-        if (blockedBy == null) {
-            "Tint Flash with your wallpaper colors where supported"
-        } else {
-            "Paused while the $blockedBy theme is selected. Choose Default to use wallpaper colors."
-        }
-
-    /** The Translucent chat bars subtitle, honest about the tier and motion gates. */
+    /** The See-through chat bars subtitle, honest about the tier and motion gates. */
     fun chromeGlassSubtitle(
         available: Boolean,
         systemTransparency: Boolean = true,
@@ -550,120 +493,8 @@ object FlashSettingsMath {
         } else if (available) {
             "Let messages show softly behind the chat header and composer"
         } else {
-            "Off while reduced motion or a power-saving performance mode is on"
+            "Off while animations are reduced or performance mode is low"
         }
-    internal val interfaceSizeRowTerms = listOf(
-        FlashCustomizationCopy.INTERFACE_SIZE_TITLE,
-        "Interface",
-        "Size",
-        "Scale",
-        "Zoom",
-    )
-    internal val quickRowTerms = listOf("Quick reactions", "emoji", "reorder")
-    internal val doubleTapRowTerms = listOf("Double-tap to react 👍", "double tap", "thumbs up")
-    internal val chatTextRowTerms = listOf("Message text size", "font", "bubbles", "zoom text")
-    internal val folderLayoutTerms = listOf("Folders", "top bar", "side rail")
-    internal val densityRowTerms = listOf("Chat list", "density", "compact", "comfortable", "two-line preview")
-    internal val enterRowTerms = listOf("Enter key", "keyboard", "Ctrl+Enter", "send", "new line", "platform default")
-    internal val animationsRowTerms = listOf(
-        FlashCustomizationCopy.ANIMATIONS_TITLE,
-        "Motion",
-        "Reduce motion",
-        "Reduced",
-        "Full",
-    )
-    internal val hapticsRowTerms = listOf("Haptics", "Subtle vibration feedback on actions", "Vibration")
-    internal val launchAnimationRowTerms = listOf(
-        "Launch animation",
-        "Splash",
-        "Writes the Flash name when the app starts",
-        "Flash opens straight away",
-    )
-
-    internal fun saveLocationRowTerms(saveLocationLabel: String?): List<String> =
-        listOfNotNull("Save location", "Choose where received files go", "Folder", saveLocationLabel?.takeIf { it.isNotBlank() })
-
-    internal val receivedFilesRowTerms = listOf("Received files", "Clear received files", "Storage usage", "Refresh", "Delete files", "Cache")
-    internal val autoVoiceRowTerms = listOf("Auto-download voice", "Accept incoming voice messages automatically")
-    internal val autoImageRowTerms = listOf("Auto-download images", "Accept incoming images automatically")
-    internal val autoVideoRowTerms = listOf("Auto-download videos", "Accept incoming videos automatically")
-    internal val autoFileRowTerms = listOf("Auto-download files", "Accept incoming files automatically")
-
-    internal fun backgroundRowTerms(backgroundListenTitle: String, backgroundListenSubtitle: String): List<String> =
-        listOf(backgroundListenTitle, backgroundListenSubtitle, "Background transfers")
-
-    internal val windowsMenuRowTerms = listOf("File Explorer context menu", "Right-click any file or folder to send with Flash")
-    internal val batteryRowTerms = listOf("Unrestricted battery", "Battery optimization", "Battery optimisation", "Android may disconnect Flash when the screen is off")
-
-    internal val prioritiseVoiceRowTerms = listOf("Prioritise voice quality", "Prioritize voice quality", "Video quality drops first")
-    internal val smallerVideoRowTerms = listOf("Send smaller video in groups", "360p", "540p", "Group call")
-    internal val relayOnlyRowTerms = listOf("Calls only through a relay", "Relay", "IP address", "privacy", "TURN")
-
-    internal val encryptionRowTerms = listOf("Encryption", "How Flash protects your transfers")
-    internal val trustedPeersRowTerms = listOf("Trusted peers", "Verified devices", "devices verified", "No verified devices yet")
-
-    internal val discoveryRowTerms = listOf("Discovery mode", "Standard", "Ghost", "Eco", "Boost", "Presence mode", "Discoverable", "Browse only", "Battery saver")
-
-    internal fun radioGatewayRowTerms(): List<String> = listOf(
-        "Radio gateway (beta)",
-        "Radio",
-        "Gateway",
-        com.transfer.flash.ui.radio.FlashRadioCopy.SETTINGS_ROW_TITLE,
-        com.transfer.flash.ui.radio.FlashRadioCopy.SETTINGS_ROW_SUBTITLE,
-    )
-
-    internal val powerEffectsTerms = listOf("Save battery on effects", "system battery saver", "Below 15%", "power saving")
-    internal val performanceRowTerms = listOf("Performance mode", "Performance tuning", "Auto", "Ultra Low", "Low", "Medium", "High", "Hardware capability")
-    internal val swarmMasterRowTerms = listOf("Group file sharing (swarm, experimental)", "Group file sharing", "Swarm", "Cooperative transfers")
-    internal val swarmHelpShareRowTerms = listOf("Help share group files", "Share received file pieces")
-    internal val swarmKeepFinishedRowTerms = listOf("Keep finished files available for others", "Keep completed group files")
-    internal val exportLogsRowTerms = listOf("Export logs", "Diagnostics", "Share Flash's recent log")
-
-    internal fun enterpriseHubRowTerms(
-        enrolled: Boolean,
-        hubName: String? = null,
-        hubUrl: String? = null,
-        rootFingerprint: String? = null,
-    ): List<String> = if (enrolled) {
-        listOfNotNull(
-            "Organization hub", "Organisation hub", "Status", "Connection",
-            "Root fingerprint", "Organisation key",
-            hubName?.takeIf { it.isNotBlank() },
-            hubUrl?.takeIf { it.isNotBlank() },
-            rootFingerprint?.takeIf { it.isNotBlank() },
-        )
-    } else {
-        listOf("Organization hub", "Organisation hub", "Enrol", "Enrolment", "Enrollment", "Invitation link", "flash://enroll")
-    }
-
-    internal val enterpriseTrustRowTerms = listOf("Colleague trust")
-    internal val enterpriseRelinkRowTerms = listOf("Restore", "Linked groups")
-    internal val enterpriseContentRowTerms = listOf("Messages through the hub")
-    internal val enterpriseAnnouncementNotificationsRowTerms = listOf("Announcement notifications", "System notifications", "Mute")
-    internal fun enterpriseDepartmentRowTerms(department: String? = null): List<String> =
-        listOfNotNull("Department", "Directory", "Authorized organization directory scope", department?.takeIf { it.isNotBlank() })
-
-    internal fun enterpriseRoleRowTerms(role: String? = null): List<String> =
-        listOfNotNull("Role", "Delegated permission level inside company", role?.takeIf { it.isNotBlank() })
-
-    internal val enterpriseApprovalsRowTerms = listOf("Approve admin requests", "Approver")
-    internal val findOrganisationRowTerms = listOf(
-        com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_FIND_ORG,
-        com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_FIND_ORG_SUB,
-        "Organisation list", "Join",
-    )
-    internal val masterOverrideRowTerms = listOf(
-        com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_SERVER,
-        com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_NOTE,
-    )
-    internal val enterpriseDisconnectRowTerms = listOf("Disconnect from Organization", "Disconnect", "Remove corporate certificates")
-
-    /** True when [query] is blank or case-insensitively contained in any of [texts]. */
-    fun matches(query: String, vararg texts: String): Boolean {
-        val q = query.trim()
-        if (q.isEmpty()) return true
-        return texts.any { it.contains(q, ignoreCase = true) }
-    }
 
     /** True when the host supplies at least one launcher icon preset and a selection handler (Android-only). */
     fun isAppIconPickerAvailable(
@@ -671,129 +502,8 @@ object FlashSettingsMath {
         hasSelectHandler: Boolean,
     ): Boolean = appIcons.isNotEmpty() && hasSelectHandler
 
-    /** Whether the section card shows at all for [query]: at least one row is visible and either the section or a visible row matches. */
-    fun sectionVisible(
-        query: String,
-        section: Section,
-        showRadioGateway: Boolean = true,
-        showWindowsContextMenu: Boolean = true,
-        showHaptics: Boolean = true,
-        showThemePreset: Boolean = true,
-        showAppIcon: Boolean = false,
-        appIconLabels: List<String> = emptyList(),
-        showInterfaceSize: Boolean = false,
-        showAnimations: Boolean = false,
-        showEnter: Boolean = true,
-        showFolderLayout: Boolean = false,
-        showDensity: Boolean = false,
-        showChatText: Boolean = false,
-        showQuick: Boolean = false,
-        showDoubleTap: Boolean = false,
-        showBattery: Boolean = true,
-        showSaveLocation: Boolean = true,
-        showEncryption: Boolean = true,
-        showTrustedPeers: Boolean = true,
-        showPowerEffects: Boolean = false,
-        showExportLogs: Boolean = true,
-        isEnterpriseEnrolled: Boolean = true,
-        showColleagueTrust: Boolean = isEnterpriseEnrolled,
-        showRelinkOffer: Boolean = false,
-        showContentViaHub: Boolean = isEnterpriseEnrolled,
-        showAnnouncementNotifications: Boolean = isEnterpriseEnrolled,
-        showApprovals: Boolean = isEnterpriseEnrolled,
-        showRelayOnly: Boolean = true,
-        saveLocationLabel: String? = null,
-        backgroundListenTitle: String = "Keep listening in the background",
-        backgroundListenSubtitle: String = "Stay reachable with nobody connected; the system may still stop it",
-        enterpriseHubName: String? = null,
-        enterpriseHubUrl: String? = null,
-        enterpriseRootFingerprint: String? = null,
-        enterpriseDepartment: String? = null,
-        enterpriseRole: String? = null,
-        bannerTerms: List<String> = emptyList(),
-        orgJoinTerms: List<String> = emptyList(),
-    ): Boolean {
-        val rowTermGroups: List<List<String>> = when (section) {
-            Section.APPEARANCE -> buildList {
-                add(themeRowTerms)
-                if (showThemePreset) add(themePresetRowTerms)
-                if (showAppIcon) add(appIconRowTerms(appIconLabels))
-                if (showInterfaceSize) add(interfaceSizeRowTerms)
-                add(dynamicAccentRowTerms)
-                if (showAnimations) add(animationsRowTerms)
-                add(chromeGlassRowTerms)
-                if (showHaptics) add(hapticsRowTerms)
-                add(launchAnimationRowTerms)
-            }
-            Section.CHATS -> buildList {
-                if (showEnter) add(enterRowTerms)
-                if (showFolderLayout) add(folderLayoutTerms)
-                if (showDensity) add(densityRowTerms)
-                if (showChatText) add(chatTextRowTerms)
-                if (showQuick) add(quickRowTerms)
-                if (showDoubleTap) add(doubleTapRowTerms)
-            }
-            Section.STORAGE -> buildList {
-                if (showSaveLocation) add(saveLocationRowTerms(saveLocationLabel))
-                add(receivedFilesRowTerms)
-                add(autoVoiceRowTerms)
-                add(autoImageRowTerms)
-                add(autoVideoRowTerms)
-                add(autoFileRowTerms)
-            }
-            Section.NETWORK -> buildList {
-                add(backgroundRowTerms(backgroundListenTitle, backgroundListenSubtitle))
-                if (showWindowsContextMenu) add(windowsMenuRowTerms)
-                if (showBattery) add(batteryRowTerms)
-            }
-            Section.CALLING -> buildList {
-                add(prioritiseVoiceRowTerms)
-                add(smallerVideoRowTerms)
-                if (showRelayOnly) add(relayOnlyRowTerms)
-            }
-            Section.SECURITY -> buildList {
-                if (showEncryption) add(encryptionRowTerms)
-                if (showTrustedPeers) add(trustedPeersRowTerms)
-            }
-            Section.ADVANCED -> buildList {
-                add(discoveryRowTerms)
-                if (showRadioGateway) add(radioGatewayRowTerms())
-                add(performanceRowTerms)
-                if (showPowerEffects) add(powerEffectsTerms)
-                add(swarmMasterRowTerms)
-                add(swarmHelpShareRowTerms)
-                add(swarmKeepFinishedRowTerms)
-                if (showExportLogs) add(exportLogsRowTerms)
-            }
-            Section.ENTERPRISE -> buildList {
-                if (bannerTerms.isNotEmpty()) add(bannerTerms)
-                if (orgJoinTerms.isNotEmpty()) add(orgJoinTerms)
-                if (isEnterpriseEnrolled) {
-                    add(enterpriseHubRowTerms(true, enterpriseHubName, enterpriseHubUrl, enterpriseRootFingerprint))
-                    if (showColleagueTrust) add(enterpriseTrustRowTerms)
-                    if (showRelinkOffer) add(enterpriseRelinkRowTerms)
-                    if (showContentViaHub) add(enterpriseContentRowTerms)
-                    if (showAnnouncementNotifications) add(enterpriseAnnouncementNotificationsRowTerms)
-                    add(enterpriseDepartmentRowTerms(enterpriseDepartment))
-                    add(enterpriseRoleRowTerms(enterpriseRole))
-                    if (showApprovals) add(enterpriseApprovalsRowTerms)
-                    add(enterpriseDisconnectRowTerms)
-                } else {
-                    add(enterpriseHubRowTerms(false))
-                }
-            }
-        }
-        if (rowTermGroups.isEmpty()) return false
-        if (matches(query, section.title, section.subtitle)) return true
-        return rowTermGroups.any { terms -> matches(query, *terms.toTypedArray()) }
-    }
-
-    /** Whether one row shows: everything in a section whose own title matches, else just the matching rows. */
-    fun rowVisible(query: String, section: Section, vararg rowTexts: String): Boolean =
-        matches(query, section.title, section.subtitle) || matches(query, *rowTexts)
-
     /**
-     * True when every preference that "Reset to defaults" would change is already at its default.
+     * True when every preference that "Reset settings" would change is already at its default.
      * Identity (display name), save location, trusted peers and read-only values are never reset.
      * [FlashSettingsModel.windowsContextMenu] only counts where the host shows that row.
      */
@@ -819,7 +529,14 @@ object FlashSettingsMath {
             model.chatListDensity == d.chatListDensity &&
             (!showHaptics || model.hapticsEnabled == d.hapticsEnabled) &&
             model.launchAnimation == d.launchAnimation &&
-            model.backgroundTransfers == d.backgroundTransfers &&
+            model.backgroundTransfers == model.backgroundTransfersDefault &&
+            model.notificationsEnabled == d.notificationsEnabled &&
+            model.notifyMessages == d.notifyMessages &&
+            model.notifyMessageText == d.notifyMessageText &&
+            model.notifyCalls == d.notifyCalls &&
+            model.notifyTransfers == d.notifyTransfers &&
+            model.notifyPairing == d.notifyPairing &&
+            (!model.isEnterpriseEnrolled || model.announcementNotifications == d.announcementNotifications) &&
             model.discoveryMode.equals(d.discoveryMode, ignoreCase = true) &&
             (!model.showWindowsContextMenu || model.windowsContextMenu == d.windowsContextMenu) &&
             model.autoDownloadVoice == d.autoDownloadVoice &&
@@ -836,21 +553,36 @@ object FlashSettingsMath {
             model.swarmEnabled == d.swarmEnabled
     }
 
+    /** How hard Flash looks for devices. "Hidden" is not one of these: it is the visibility switch above them. */
+    val searchModes: List<String> = listOf("STANDARD", "ECO", "BOOST")
+
+    fun isHidden(mode: String): Boolean = mode.equals("GHOST", ignoreCase = true)
+
+    /** The name of a stored discovery mode, short enough for the tray. */
     fun discoveryModeShortLabel(mode: String): String = when (mode.uppercase()) {
-        "GHOST" -> "Ghost"
-        "ECO" -> "Eco"
-        "BOOST" -> "Boost"
-        else -> "Standard"
+        "GHOST" -> "Hidden"
+        "ECO" -> "Saving battery"
+        "BOOST" -> "Searching harder"
+        else -> "Normal"
     }
 
-    fun discoveryModeSubtitle(mode: String): String = when (mode.uppercase()) {
-        "GHOST" -> "Browse only — other devices cannot see this phone"
-        "ECO" -> "Battery saver — duty-cycled presence and browsing"
-        "BOOST" -> "High responsiveness for crowded or flaky networks"
-        else -> "Discoverable — nearby devices can find and reach this phone"
+    fun searchModeLabel(mode: String): String = when (mode.uppercase()) {
+        "ECO" -> "Search less to save battery"
+        "BOOST" -> "Search harder"
+        else -> "Normal"
+    }
+
+    fun searchModeHint(mode: String): String? = when (mode.uppercase()) {
+        "ECO" -> "Devices can take longer to appear or connect"
+        "BOOST" -> "For crowded or weak networks"
+        else -> null
     }
 }
 
+/**
+ * Settings (UI-049, ADR-409, docs/ui/settings-page.md): a short list of nine pages, or, in a wide window, that list beside
+ * the open page. [FlashSettingId] is the one list of what exists; a row here, a search result and the tests all come from it.
+ */
 @Composable
 fun FlashSettingsScreen(
     model: FlashSettingsModel,
@@ -867,7 +599,7 @@ fun FlashSettingsScreen(
     onPrioritiseVoiceQualityChanged: (Boolean) -> Unit = {},
     onSmallerVideoForManyChanged: (Boolean) -> Unit = {},
     /**
-     * Settings → Calling → "Calls only through a relay". Null hides the row; a host that cannot reach
+     * Settings → Privacy and security → "Hide my IP address in calls". Null hides the row; a host that cannot reach
      * a TURN relay passes null so the page never offers a privacy switch that can only refuse calls.
      * [FlashSettingsModel.relayAvailable] carries whether a relay exists (it disables the switch).
      */
@@ -892,7 +624,7 @@ fun FlashSettingsScreen(
     themePresetNotice: String? = null,
     /** Deletes an imported preset by name. Null hides Delete. */
     onDeleteThemePreset: ((String) -> Unit)? = null,
-    /** Settings → Appearance → "Translucent chat bars". Null hides the row. */
+    /** Settings → Appearance → "See-through chat bars". Null hides the row. */
     onChromeGlassChanged: ((Boolean) -> Unit)? = null,
     /** C1: Settings → Appearance → "Interface size" (desktop). Null hides the row. */
     onUiScaleSelected: ((Float) -> Unit)? = null,
@@ -988,8 +720,10 @@ fun FlashSettingsScreen(
      * there — hold the foreground service up while the mesh is idle (ADR-232). Windows wires the same model field to
      * close-to-tray, where "the system may still stop it" describes nothing, so the host passes its own words.
      */
-    backgroundListenTitle: String = "Keep listening in the background",
-    backgroundListenSubtitle: String = "Stay reachable with nobody connected; the system may still stop it",
+    backgroundListenTitle: String = FlashSettingId.BACKGROUND.title,
+    backgroundListenSubtitle: String? = null,
+    /** False where the system cannot do it, such as a desktop with no notification area. */
+    backgroundListenEnabled: Boolean = true,
     /** Visibility flags; null callbacks hide or render read-only by default. */
     showHapticsToggle: Boolean = onHapticsChanged != null,
     showBatteryOptimization: Boolean = onOpenBatterySettings != null,
@@ -1002,8 +736,18 @@ fun FlashSettingsScreen(
     selectedAppIconId: String = FlashLauncherIconPresets.DEFAULT_ID,
     /** Called when the user picks a different launcher icon. Null hides the App Icon picker. */
     onSelectAppIcon: ((String) -> Unit)? = null,
+    /** The open page. A host that keeps it can open a page itself and come back to the same place. */
+    navigation: FlashSettingsNavigation = rememberFlashSettingsNavigation(),
+    /** Stores one notification switch. Null hides them. */
+    onNotificationSettingChanged: ((FlashNotificationSetting, Boolean) -> Unit)? = null,
+    /** Offers one switch for every notification. Android has its own for the whole app, so only desktop passes true. */
+    showNotificationMaster: Boolean = false,
+    /** Opens the operating system's notification settings for Flash. Null hides the row. */
+    onOpenNotificationSettings: (() -> Unit)? = null,
+    /** Offers "Use wallpaper colours". False where the system has no wallpaper palette. */
+    showWallpaperColours: Boolean = true,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var showRadioGateway by remember { mutableStateOf(false) }
     // The entry exists only when a host supplied a real controller (or its own opener): a build without a
     // radio backend must never show a screen that plays fake states. Fakes live in demo entry points only.
@@ -1020,7 +764,6 @@ fun FlashSettingsScreen(
         return
     }
     var showResetConfirmation by remember { mutableStateOf(false) }
-    val searching = query.isNotBlank()
     // Non-null only on a host that can offer the privacy switch; one local so every use below smart-casts.
     val relayOnlyCallback = onCallsRelayOnlyChanged
     var showClearStorageConfirmation by remember { mutableStateOf(false) }
@@ -1087,7 +830,18 @@ fun FlashSettingsScreen(
                     onHapticsChanged(d.hapticsEnabled)
                 }
                 if (model.launchAnimation != d.launchAnimation) onLaunchAnimationChanged(d.launchAnimation)
-                if (model.backgroundTransfers != d.backgroundTransfers) onBackgroundTransfersChanged(d.backgroundTransfers)
+                if (model.backgroundTransfers != model.backgroundTransfersDefault) {
+                    onBackgroundTransfersChanged(model.backgroundTransfersDefault)
+                }
+                if (onNotificationSettingChanged != null) {
+                    for (setting in FlashNotificationSetting.entries) {
+                        val default = d.notification(setting)
+                        if (model.notification(setting) != default) onNotificationSettingChanged(setting, default)
+                    }
+                }
+                if (model.isEnterpriseEnrolled && model.announcementNotifications != d.announcementNotifications) {
+                    onAnnouncementNotificationsChanged?.invoke(d.announcementNotifications)
+                }
                 if (!model.discoveryMode.equals(d.discoveryMode, ignoreCase = true)) onDiscoveryModeChanged(d.discoveryMode)
                 if (model.showWindowsContextMenu && model.windowsContextMenu != d.windowsContextMenu) {
                     onWindowsContextMenuChanged(d.windowsContextMenu)
@@ -1168,264 +922,734 @@ fun FlashSettingsScreen(
         FlashApprovalsDialog(load = onLoadApprovals, approve = onApprove, onDismiss = { showApprovals = false })
     }
 
+    val hubName = hubStatus?.hubName?.takeIf { it.isNotBlank() }
     if (showDisconnectEnterpriseConfirmation && onDisconnectEnterprise != null) {
-        val colors = FlashTheme.colors
-        FlashConfirmHost(
+        LeaveHubDialog(
+            hubName = hubName,
+            onConfirm = {
+                showDisconnectEnterpriseConfirmation = false
+                onDisconnectEnterprise()
+            },
             onDismiss = { showDisconnectEnterpriseConfirmation = false },
-            containerColor = colors.backgroundSurface,
-            title = {
-                FlashText(
-                    text = "Disconnect from Organization?",
-                    style = FlashTheme.typography.headingMedium,
-                    color = colors.textPrimary,
-                )
-            },
-            text = {
-                FlashText(
-                    text = "This will remove corporate certificates and stop hub relay messaging.",
-                    style = FlashTheme.typography.bodyDefault,
-                    color = colors.textSecondary,
-                )
-            },
-            confirmButton = {
-                FlashSettingsTextButton(
-                    label = "Disconnect",
-                    color = colors.textError,
-                    onClick = {
-                        showDisconnectEnterpriseConfirmation = false
-                        onDisconnectEnterprise()
-                    },
-                )
-            },
-            dismissButton = {
-                FlashSettingsTextButton(
-                    label = "Cancel",
-                    color = colors.textSecondary,
-                    onClick = { showDisconnectEnterpriseConfirmation = false },
-                )
-            },
         )
     }
 
     val hubBanner = hubStatus?.let { FlashHubStatusMath.banner(it, hubNow) }
         ?: model.orgTrustState?.let { FlashHubStatusMath.orgTrustBanner(it) }
     val showRelinkOffer = model.isEnterpriseEnrolled && model.hubRelinkableGroups > 0 && onRestoreHubGroups != null && onForgetHubGroups != null
-    val showHapticsRow = showHapticsToggle && onHapticsChanged != null
-    val showAppIconRow = FlashSettingsMath.isAppIconPickerAvailable(
-        appIcons = appIcons,
-        hasSelectHandler = onSelectAppIcon != null,
-    )
-    val appIconLabels = remember(appIcons) { appIcons.map { it.label } }
-    // Task 7a: the preset card exists only when the host can at least select a preset.
-    val showThemePresetRow = onSelectThemePreset != null
-    val showBatteryRow = showBatteryOptimization && onOpenBatterySettings != null
-    val showEncryptionRow = showEncryption && onOpenEncryption != null
-    val showTrustedPeersRow = showTrustedPeers
-    val showAppearanceSection = FlashSettingsMath.sectionVisible(
-        query,
-        FlashSettingsMath.Section.APPEARANCE,
-        showHaptics = showHapticsRow,
-        showThemePreset = showThemePresetRow,
-        showAppIcon = showAppIconRow,
-        appIconLabels = appIconLabels,
-        showInterfaceSize = onUiScaleSelected != null,
-        showAnimations = onMotionPreferenceSelected != null,
-    )
-    val showChatsSection = FlashSettingsMath.sectionVisible(
-        query, FlashSettingsMath.Section.CHATS,
-        showEnter = onSendByEnterChanged != null,
-        showFolderLayout = onFolderLayoutChanged != null,
-        showDensity = onChatDensityChanged != null,
-        showChatText = onChatTextScaleChanged != null,
-        showQuick = onQuickReactionsChanged != null,
-        showDoubleTap = onDoubleTapReactChanged != null,
-    )
-    val showStorageSection = FlashSettingsMath.sectionVisible(
-        query,
-        FlashSettingsMath.Section.STORAGE,
-        showSaveLocation = showSaveLocation,
-        saveLocationLabel = model.saveLocationLabel,
-    )
-    val showNetworkSection = FlashSettingsMath.sectionVisible(
-        query,
-        FlashSettingsMath.Section.NETWORK,
-        showWindowsContextMenu = model.showWindowsContextMenu,
-        showBattery = showBatteryRow,
-        backgroundListenTitle = backgroundListenTitle,
-        backgroundListenSubtitle = backgroundListenSubtitle,
-    )
-    val showCallingSection = FlashSettingsMath.sectionVisible(
-        query,
-        FlashSettingsMath.Section.CALLING,
-        showRelayOnly = relayOnlyCallback != null,
-    )
-    val showSecuritySection = FlashSettingsMath.sectionVisible(
-        query,
-        FlashSettingsMath.Section.SECURITY,
-        showEncryption = showEncryptionRow,
-        showTrustedPeers = showTrustedPeersRow,
-    )
-    val showAdvancedSection = FlashSettingsMath.sectionVisible(
-        query,
-        FlashSettingsMath.Section.ADVANCED,
-        showRadioGateway = radioGatewayAvailable,
-        showPowerEffects = onPowerEffectsChanged != null,
-        showExportLogs = onExportLogs != null,
-    )
-    val bannerTerms = listOfNotNull(hubBanner?.title, hubBanner?.body)
     val orgCard = orgJoin?.card?.takeIf { onOrgCardAction != null && orgLogoFiles != null }
-    val showFindOrganisation = orgJoin?.canFind == true && onFindOrganisation != null && !model.isEnterpriseEnrolled
-    val showMasterOverride = masterOverride != null && onEditMasterOverride != null
-    val orgJoinTerms = buildList {
-        if (orgCard != null) addAll(listOfNotNull(orgCard.title, orgCard.line))
-        if (showFindOrganisation) addAll(FlashSettingsMath.findOrganisationRowTerms)
-        if (showMasterOverride) addAll(FlashSettingsMath.masterOverrideRowTerms)
-    }
-    val showEnterpriseSection = FlashSettingsMath.sectionVisible(
-        query,
-        FlashSettingsMath.Section.ENTERPRISE,
-        isEnterpriseEnrolled = model.isEnterpriseEnrolled,
-        showColleagueTrust = model.orgTrustState != null,
-        showRelinkOffer = showRelinkOffer,
-        showContentViaHub = onSetHubContentViaHub != null,
-        showAnnouncementNotifications = onAnnouncementNotificationsChanged != null,
-        showApprovals = onLoadApprovals != null && onApprove != null,
-        enterpriseHubName = hubStatus?.hubName,
-        enterpriseHubUrl = model.enterpriseHubUrl,
-        enterpriseRootFingerprint = model.enterpriseRootFingerprint,
-        enterpriseDepartment = model.enterpriseDepartment,
-        enterpriseRole = model.enterpriseRole,
-        bannerTerms = bannerTerms,
-        orgJoinTerms = orgJoinTerms,
+    val offers = FlashSettingsOffers(
+        textSize = onChatTextScaleChanged != null,
+        chatList = onChatDensityChanged != null,
+        folders = onFolderLayoutChanged != null,
+        enterKey = onSendByEnterChanged != null,
+        quickReactions = onQuickReactionsChanged != null,
+        doubleTap = onDoubleTapReactChanged != null,
+        notifications = onNotificationSettingChanged != null,
+        notificationMaster = showNotificationMaster,
+        notificationSound = onOpenNotificationSettings != null,
+        announcements = onAnnouncementNotificationsChanged != null,
+        saveLocation = showSaveLocation,
+        screenOff = showBatteryOptimization && onOpenBatterySettings != null,
+        radio = radioGatewayAvailable,
+        trustedDevices = showTrustedPeers,
+        encryption = showEncryption && onOpenEncryption != null,
+        hideIp = relayOnlyCallback != null,
+        hubNotice = hubBanner != null,
+        hubRequest = orgCard != null,
+        hubMessages = onSetHubContentViaHub != null,
+        hubApprovals = onLoadApprovals != null && onApprove != null,
+        hubGroups = showRelinkOffer,
+        hubFind = orgJoin?.canFind == true && onFindOrganisation != null,
+        hubListServer = masterOverride != null && onEditMasterOverride != null,
+        colours = onSelectThemePreset != null,
+        wallpaperColours = showWallpaperColours,
+        appIcon = FlashSettingsMath.isAppIconPickerAvailable(appIcons, hasSelectHandler = onSelectAppIcon != null),
+        interfaceSize = onUiScaleSelected != null,
+        animations = onMotionPreferenceSelected != null,
+        seeThrough = onChromeGlassChanged != null,
+        vibration = showHapticsToggle && onHapticsChanged != null,
+        saveEffects = onPowerEffectsChanged != null,
+        exportLogs = onExportLogs != null,
     )
-    val showIdentity = FlashSettingsMath.matches(
-        query,
-        *FlashSettingsMath.identityRowTerms(model.displayName, model.deviceNameSyncStatus).toTypedArray(),
-    )
-    val showAbout = FlashSettingsMath.matches(
-        query,
-        "About",
-        "Version",
-        model.appVersion,
-        "Protocol",
-        model.protocolVersion,
-        "Device id",
-        model.deviceIdShort.take(8),
-    )
+    val visible = remember(model, offers) { FlashSettingsSearch.visible(model, offers) }
+    fun shows(vararg ids: FlashSettingId): Boolean = ids.any { it in visible }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize().statusBarsPadding(),
-        state = listState,
-        contentPadding = PaddingValues(
-            start = FlashSpacing.space16,
-            end = FlashSpacing.space16,
-            top = FlashSpacing.space16,
-            bottom = FlashSpacing.space16 + bottomInset,
-        ),
-        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-    ) {
-        item(key = "header", contentType = "header") {
-            StaggerIn(0) {
-                FlashText(
-                    text = "Settings",
-                    style = FlashTheme.typography.headingMedium,
-                    color = FlashTheme.colors.textPrimary,
-                )
+    val results = remember(query, visible, hubBanner, orgCard) {
+        FlashSettingsSearch.find(
+            query = query,
+            visible = visible,
+            // Words only the running app knows.
+            extra = mapOf(
+                FlashSettingId.NAME to
+                    listOfNotNull(model.displayName, FlashSettingsMath.deviceNameSyncStatusText(model.deviceNameSyncStatus)),
+                FlashSettingId.SAVE_LOCATION to listOfNotNull(model.saveLocationLabel),
+                FlashSettingId.BACKGROUND to listOfNotNull(backgroundListenTitle, backgroundListenSubtitle),
+                FlashSettingId.APP_ICON to appIcons.map { it.label },
+                FlashSettingId.COLOURS to model.themePresets,
+                FlashSettingId.HUB_NOTICE to listOfNotNull(hubBanner?.title, hubBanner?.body),
+                FlashSettingId.HUB_REQUEST to listOfNotNull(orgCard?.title, orgCard?.line),
+                FlashSettingId.HUB_CONNECTION to
+                    listOfNotNull(hubName, model.enterpriseHubUrl, model.enterpriseRootFingerprint),
+                FlashSettingId.HUB_LEAVE to listOfNotNull(hubName),
+                FlashSettingId.HUB_DEPARTMENT to listOfNotNull(model.enterpriseDepartment),
+                FlashSettingId.HUB_ROLE to listOfNotNull(model.enterpriseRole),
+                FlashSettingId.VERSION to listOf(model.appVersion),
+                FlashSettingId.PROTOCOL to listOf(model.protocolVersion),
+                FlashSettingId.DEVICE_ID to listOf(model.deviceIdShort.take(8)),
+            ),
+        )
+    }
+
+    // The mode to go back to when the device becomes visible again. "Hidden" and the search effort share one stored value.
+    var lastSearchMode by rememberSaveable { mutableStateOf("STANDARD") }
+    val hidden = FlashSettingsMath.isHidden(model.discoveryMode)
+    LaunchedEffect(model.discoveryMode) {
+        if (!FlashSettingsMath.isHidden(model.discoveryMode)) lastSearchMode = model.discoveryMode.uppercase()
+    }
+
+    LaunchedEffect(Unit) {
+        // The host does not measure received files at start-up (OPT-O01-02), so the short list asks once for its figure.
+        if (model.receivedFilesBytes == null && !model.storageUsageLoading) onRefreshStorageUsage()
+    }
+
+    val pageContent: @Composable (FlashSettingsPage) -> Unit = { page ->
+        when (page) {
+            FlashSettingsPage.CHATS -> {
+                if (shows(FlashSettingId.CHAT_TEXT_SIZE, FlashSettingId.CHAT_LIST, FlashSettingId.FOLDERS)) {
+                    SettingsGroup(label = "Reading") {
+                        if (shows(FlashSettingId.CHAT_TEXT_SIZE)) {
+                            SettingsRow(
+                                id = null,
+                                title = FlashSettingsPage.TEXT_SIZE.title,
+                                value = "${model.chatTextScale.percent}%",
+                                opens = FlashSettingsPage.TEXT_SIZE,
+                                onClick = { navigation.open(FlashSettingsPage.TEXT_SIZE) },
+                            )
+                        }
+                        if (onChatDensityChanged != null) {
+                            SettingsChoiceRow(
+                                id = FlashSettingId.CHAT_LIST,
+                                options = FlashChatDensity.entries,
+                                selected = model.chatListDensity ?: model.defaultChatDensity,
+                                labelFor = { it.name },
+                                hintFor = {
+                                    when (it) {
+                                        FlashChatDensity.Compact -> "One line of each message"
+                                        FlashChatDensity.Comfortable -> "Up to two lines, with the sender's name in groups"
+                                    }
+                                },
+                                onSelected = onChatDensityChanged,
+                            )
+                        }
+                        if (onFolderLayoutChanged != null) {
+                            SettingsChoiceRow(
+                                id = FlashSettingId.FOLDERS,
+                                options = FlashFolderLayout.entries,
+                                selected = model.folderLayout,
+                                labelFor = { it.label },
+                                explain = "The side rail switches to the top bar in narrow windows.",
+                                onSelected = onFolderLayoutChanged,
+                            )
+                        }
+                    }
+                }
+                if (onSendByEnterChanged != null) {
+                    SettingsGroup(label = "Writing", footer = "Shift+Enter always adds a line.") {
+                        SettingsChoiceRow(
+                            id = FlashSettingId.ENTER_KEY,
+                            options = FlashEnterMode.entries,
+                            selected = model.sendByEnter,
+                            labelFor = { it.label },
+                            explain = "When Enter adds a line, Ctrl+Enter sends.",
+                            onSelected = onSendByEnterChanged,
+                        )
+                    }
+                }
+                if (shows(FlashSettingId.QUICK_REACTIONS, FlashSettingId.DOUBLE_TAP)) {
+                    SettingsGroup(label = "Reactions") {
+                        if (shows(FlashSettingId.QUICK_REACTIONS)) {
+                            SettingsRow(
+                                id = null,
+                                title = FlashSettingsPage.QUICK_REACTIONS.title,
+                                value = "${model.quickReactions.size} emoji",
+                                opens = FlashSettingsPage.QUICK_REACTIONS,
+                                onClick = { navigation.open(FlashSettingsPage.QUICK_REACTIONS) },
+                            )
+                        }
+                        if (onDoubleTapReactChanged != null) {
+                            SettingsSwitchRow(
+                                id = FlashSettingId.DOUBLE_TAP,
+                                checked = model.doubleTapReact,
+                                onCheckedChange = onDoubleTapReactChanged,
+                            )
+                        }
+                    }
+                }
             }
-        }
-        item(key = "search", contentType = "search") {
-            StaggerIn(1) { SettingsSearchField(query = query, onQueryChange = { query = it }) }
-        }
-        if (showIdentity) {
-            item(key = "identity", contentType = "identity") {
-                StaggerIn(1) {
-                    IdentityRow(
-                        name = model.displayName,
-                        syncStatus = model.deviceNameSyncStatus,
-                        onEdit = onEditDisplayName,
+
+            FlashSettingsPage.TEXT_SIZE -> if (onChatTextScaleChanged != null) {
+                SettingRendered(FlashSettingId.CHAT_TEXT_SIZE)
+                FlashMessageTextPreview(model.chatTextScale)
+                SettingsGroup(modifier = Modifier.selectableGroup(), footer = "Applies to messages, captions and replies.") {
+                    FlashChatTextScale.entries.forEach { scale ->
+                        SettingsRadioRow(
+                            title = "${scale.percent}%",
+                            selected = scale == model.chatTextScale,
+                            onSelect = { if (scale != model.chatTextScale) onChatTextScaleChanged(scale) },
+                        )
+                    }
+                }
+            }
+
+            FlashSettingsPage.QUICK_REACTIONS -> if (onQuickReactionsChanged != null) {
+                SettingRendered(FlashSettingId.QUICK_REACTIONS)
+                SettingsGroup {
+                    SettingsGroupBlock { FlashQuickReactionEditor(model.quickReactions, onQuickReactionsChanged) }
+                }
+            }
+
+            FlashSettingsPage.NOTIFICATIONS -> {
+                if (shows(FlashSettingId.NOTIFY_BLOCKED)) {
+                    SettingsGroup(footer = "Your system blocks every notification from Flash, so the choices below do nothing yet.") {
+                        SettingsRow(
+                            id = FlashSettingId.NOTIFY_BLOCKED,
+                            title = FlashSettingId.NOTIFY_BLOCKED.title,
+                            onClick = onOpenNotificationSettings,
+                        )
+                    }
+                }
+                val change = onNotificationSettingChanged
+                val on = model.notificationsEnabled || !showNotificationMaster
+                if (change != null && shows(FlashSettingId.NOTIFY_ALL)) {
+                    SettingsGroup {
+                        SettingsSwitchRow(
+                            id = FlashSettingId.NOTIFY_ALL,
+                            checked = model.notificationsEnabled,
+                            onCheckedChange = { change(FlashNotificationSetting.ALL, it) },
+                        )
+                    }
+                }
+                if (change != null) {
+                    SettingsGroup {
+                        SettingsSwitchRow(
+                            id = FlashSettingId.NOTIFY_MESSAGES,
+                            checked = model.notifyMessages,
+                            enabled = on,
+                            onCheckedChange = { change(FlashNotificationSetting.MESSAGES, it) },
+                        )
+                        SettingsSwitchRow(
+                            id = FlashSettingId.NOTIFY_MESSAGE_TEXT,
+                            subtitle = "Off shows only who it is from",
+                            checked = model.notifyMessageText,
+                            enabled = on && model.notifyMessages,
+                            onCheckedChange = { change(FlashNotificationSetting.MESSAGE_TEXT, it) },
+                        )
+                    }
+                }
+                if (change != null || shows(FlashSettingId.NOTIFY_ANNOUNCEMENTS)) {
+                    SettingsGroup(label = "Also notify me about") {
+                        if (change != null) {
+                            SettingsSwitchRow(
+                                id = FlashSettingId.NOTIFY_CALLS,
+                                subtitle = if (model.notifyCalls) null else "Calls ring only while Flash is open",
+                                checked = model.notifyCalls,
+                                enabled = on,
+                                onCheckedChange = { change(FlashNotificationSetting.CALLS, it) },
+                            )
+                            SettingsSwitchRow(
+                                id = FlashSettingId.NOTIFY_TRANSFERS,
+                                subtitle = if (model.notifyTransfers) null else "Open Flash to accept files that need your OK",
+                                checked = model.notifyTransfers,
+                                enabled = on,
+                                onCheckedChange = { change(FlashNotificationSetting.TRANSFERS, it) },
+                            )
+                            SettingsSwitchRow(
+                                id = FlashSettingId.NOTIFY_PAIRING,
+                                subtitle = if (model.notifyPairing) null else "Open Flash to answer them",
+                                checked = model.notifyPairing,
+                                enabled = on,
+                                onCheckedChange = { change(FlashNotificationSetting.PAIRING, it) },
+                            )
+                        }
+                        if (onAnnouncementNotificationsChanged != null && model.isEnterpriseEnrolled) {
+                            SettingsSwitchRow(
+                                id = FlashSettingId.NOTIFY_ANNOUNCEMENTS,
+                                subtitle = "Shows only the title",
+                                checked = model.announcementNotifications,
+                                enabled = on,
+                                onCheckedChange = onAnnouncementNotificationsChanged,
+                            )
+                        }
+                    }
+                }
+                if (shows(FlashSettingId.NOTIFY_SOUND)) {
+                    SettingsGroup(footer = "Opens your system's settings for Flash, where each kind has its own sound.") {
+                        SettingsRow(
+                            id = FlashSettingId.NOTIFY_SOUND,
+                            title = FlashSettingId.NOTIFY_SOUND.title,
+                            onClick = onOpenNotificationSettings,
+                        )
+                    }
+                }
+            }
+
+            FlashSettingsPage.CALLS -> {
+                SettingsGroup(footer = FlashSettingsMath.prioritiseVoiceSubtitle(model.prioritiseVoiceQuality)) {
+                    SettingsSwitchRow(
+                        id = FlashSettingId.VOICE_FIRST,
+                        checked = model.prioritiseVoiceQuality,
+                        onCheckedChange = onPrioritiseVoiceQualityChanged,
+                    )
+                }
+                SettingsGroup(footer = FlashSettingsMath.smallerVideoForManySubtitle(model.smallerVideoForMany)) {
+                    SettingsSwitchRow(
+                        id = FlashSettingId.SMALLER_VIDEO,
+                        checked = model.smallerVideoForMany,
+                        onCheckedChange = onSmallerVideoForManyChanged,
                     )
                 }
             }
-        }
 
-        // 1. Appearance & Feedback
-        if (showAppearanceSection) item(key = "section-appearance", contentType = "section_appearance") {
-            StaggerIn(2) {
-                ExpandableSettingsSection(
-                    title = FlashSettingsMath.Section.APPEARANCE.title,
-                    subtitle = FlashSettingsMath.Section.APPEARANCE.subtitle,
-                    iconSpec = FlashIcons.Gallery,
-                    initiallyExpanded = true,
-                    forceExpanded = searching,
-                ) {
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.themeRowTerms.toTypedArray())) SettingsCard {
-                        ThemeModeSegmented(
-                            selected = model.themeMode,
-                            onSelected = onThemeModeSelected,
+            FlashSettingsPage.TRANSFERS -> {
+                SettingsGroup {
+                    if (shows(FlashSettingId.SAVE_LOCATION)) {
+                        SettingsRow(
+                            id = FlashSettingId.SAVE_LOCATION,
+                            title = FlashSettingId.SAVE_LOCATION.title,
+                            subtitle = model.saveLocationLabel?.takeIf { it.isNotBlank() } ?: "Choose where received files go",
+                            onClick = onPickSaveLocation,
                         )
                     }
-                    if (showThemePresetRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.themePresetRowTerms.toTypedArray())) SettingsCard {
-                        ThemePresetCard(
-                            presets = model.themePresets,
-                            catalog = model.themePresetCatalog,
-                            selected = model.selectedThemePreset,
-                            onSelect = { onSelectThemePreset?.invoke(it) },
-                            onDelete = onDeleteThemePreset?.takeIf {
-                                model.selectedThemePreset != null &&
-                                    model.selectedThemePreset in model.deletableThemePresets
-                            },
-                            onImport = if (onImportThemePreset != null) {
-                                { showThemeImportDialog = true }
-                            } else {
-                                null
-                            },
-                            onExport = onExportThemePreset,
-                            notice = themePresetNotice,
+                    SettingsRow(
+                        id = null,
+                        title = FlashSettingsPage.RECEIVED_FILES.title,
+                        value = model.receivedFilesBytes?.let(FlashStorageMath::formatBytes),
+                        opens = FlashSettingsPage.RECEIVED_FILES,
+                        onClick = { navigation.open(FlashSettingsPage.RECEIVED_FILES) },
+                    )
+                }
+                SettingsGroup(
+                    label = "Download automatically",
+                    footer = "Only from devices you trust. You'll be asked before anything else is downloaded.",
+                ) {
+                    SettingsSwitchRow(
+                        id = FlashSettingId.AUTO_VOICE,
+                        title = "Voice messages",
+                        checked = model.autoDownloadVoice,
+                        onCheckedChange = onAutoDownloadVoiceChanged,
+                    )
+                    SettingsSwitchRow(
+                        id = FlashSettingId.AUTO_IMAGES,
+                        title = "Images",
+                        checked = model.autoDownloadImage,
+                        onCheckedChange = onAutoDownloadImageChanged,
+                    )
+                    SettingsSwitchRow(
+                        id = FlashSettingId.AUTO_VIDEOS,
+                        title = "Videos",
+                        checked = model.autoDownloadVideo,
+                        onCheckedChange = onAutoDownloadVideoChanged,
+                    )
+                    SettingsSwitchRow(
+                        id = FlashSettingId.AUTO_FILES,
+                        title = "Other files",
+                        checked = model.autoDownloadFile,
+                        onCheckedChange = onAutoDownloadFileChanged,
+                    )
+                }
+                SettingsGroup(
+                    label = "Groups",
+                    footer = "People in a group fetch pieces from each other, so large files arrive sooner. " +
+                        "Turning this on or off takes effect after Flash restarts.",
+                ) {
+                    SettingsSwitchRow(
+                        id = FlashSettingId.GROUP_SHARING,
+                        badge = "Beta",
+                        checked = model.swarmEnabled,
+                        onCheckedChange = {
+                            onSwarmEnabledChanged(it)
+                            if (onRestartApp != null) showRestartPrompt = true
+                        },
+                    )
+                    SettingsSwitchRow(
+                        id = FlashSettingId.GROUP_HELP,
+                        subtitle = "Pass on pieces this device already has",
+                        checked = model.swarmHelpShare,
+                        enabled = model.swarmEnabled,
+                        onCheckedChange = onSwarmHelpShareChanged,
+                    )
+                    SettingsSwitchRow(
+                        id = FlashSettingId.GROUP_KEEP,
+                        subtitle = "For members who come online later",
+                        checked = model.swarmKeepFinishedFiles,
+                        enabled = model.swarmEnabled && model.swarmHelpShare,
+                        onCheckedChange = onSwarmKeepFinishedFilesChanged,
+                    )
+                }
+                if (model.showWindowsContextMenu) {
+                    SettingsGroup(label = "This computer", footer = "Right-click any file or folder to send it.") {
+                        SettingsSwitchRow(
+                            id = FlashSettingId.EXPLORER_MENU,
+                            checked = model.windowsContextMenu,
+                            onCheckedChange = onWindowsContextMenuChanged,
                         )
-                        if (onCreateThemePreset != null) {
-                            FlashColourEditor(model.themePresetCatalog, onCreateThemePreset)
+                    }
+                }
+            }
+
+            FlashSettingsPage.RECEIVED_FILES -> {
+                SettingRendered(FlashSettingId.RECEIVED_FILES)
+                LaunchedEffect(Unit) { onRefreshStorageUsage() }
+                val busy = model.storageUsageLoading || model.clearingReceivedFiles
+                SettingsGroup {
+                    SettingsRow(
+                        id = null,
+                        title = "On this device",
+                        subtitle = FlashStorageMath.usageSummary(
+                            totalBytes = model.receivedFilesBytes,
+                            isLoading = model.storageUsageLoading,
+                            hasError = model.storageUsageError,
+                        ),
+                        onClick = null,
+                        trailing = if (busy) {
+                            { FlashSettingsSpinner(size = FlashDimensions.iconMd, tint = FlashTheme.colors.accentFill) }
+                        } else {
+                            null
+                        },
+                    )
+                    SettingsRow(id = null, title = "Check again", enabled = !busy, chevron = false, onClick = onRefreshStorageUsage)
+                }
+                SettingsGroup(footer = "Deletes every file Flash has received on this device. This can't be undone.") {
+                    SettingsRow(
+                        id = null,
+                        title = "Clear received files",
+                        danger = true,
+                        enabled = FlashStorageMath.canClearReceivedFiles(
+                            totalBytes = model.receivedFilesBytes,
+                            isLoading = model.storageUsageLoading,
+                            hasError = model.storageUsageError,
+                            isClearing = model.clearingReceivedFiles,
+                        ),
+                        onClick = { showClearStorageConfirmation = true },
+                    )
+                }
+            }
+
+            FlashSettingsPage.NEARBY -> {
+                SettingsGroup(footer = "When off, you can see other devices but they can't see this one.") {
+                    SettingsSwitchRow(
+                        id = FlashSettingId.VISIBLE,
+                        checked = !hidden,
+                        onCheckedChange = { onDiscoveryModeChanged(if (it) lastSearchMode else "GHOST") },
+                    )
+                }
+                SettingsGroup(
+                    modifier = Modifier.selectableGroup(),
+                    label = FlashSettingId.LOOKING.title,
+                    footer = if (hidden) "Make this device visible to change how it looks for others." else null,
+                ) {
+                    SettingRendered(FlashSettingId.LOOKING)
+                    val current = if (hidden) lastSearchMode else model.discoveryMode.uppercase()
+                    FlashSettingsMath.searchModes.forEach { mode ->
+                        SettingsRadioRow(
+                            title = FlashSettingsMath.searchModeLabel(mode),
+                            subtitle = FlashSettingsMath.searchModeHint(mode),
+                            selected = mode == current,
+                            enabled = !hidden,
+                            onSelect = { if (mode != current) onDiscoveryModeChanged(mode) },
+                        )
+                    }
+                }
+                SettingsGroup(
+                    label = "When Flash is closed",
+                    footer = if (shows(FlashSettingId.SCREEN_OFF)) {
+                        FlashSettingsMath.backgroundFooter(model.backgroundTransfers, model.ignoringBatteryOptimizations)
+                    } else {
+                        null
+                    },
+                ) {
+                    SettingsSwitchRow(
+                        id = FlashSettingId.BACKGROUND,
+                        title = backgroundListenTitle,
+                        subtitle = backgroundListenSubtitle,
+                        checked = model.backgroundTransfers && backgroundListenEnabled,
+                        enabled = backgroundListenEnabled,
+                        onCheckedChange = onBackgroundTransfersChanged,
+                    )
+                    if (shows(FlashSettingId.SCREEN_OFF)) {
+                        SettingsRow(
+                            id = FlashSettingId.SCREEN_OFF,
+                            title = FlashSettingId.SCREEN_OFF.title,
+                            value = FlashSettingsMath.batteryExemptionValue(model.ignoringBatteryOptimizations),
+                            onClick = onOpenBatterySettings,
+                        )
+                    }
+                }
+                if (radioGatewayAvailable) {
+                    SettingsGroup(label = "Without a network") {
+                        SettingsRow(
+                            id = FlashSettingId.RADIO,
+                            title = FlashSettingId.RADIO.title,
+                            badge = "Beta",
+                            value = if (model.radioGatewayEnabled) FlashRadioCopy.VALUE_ON else FlashRadioCopy.VALUE_OFF,
+                            onClick = {
+                                if (onOpenRadioGateway != null) {
+                                    onOpenRadioGateway()
+                                } else {
+                                    showRadioGateway = radioGatewayController != null
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            FlashSettingsPage.PRIVACY -> {
+                if (shows(FlashSettingId.TRUSTED_DEVICES, FlashSettingId.ENCRYPTION)) {
+                    SettingsGroup {
+                        if (shows(FlashSettingId.TRUSTED_DEVICES)) {
+                            SettingsRow(
+                                id = FlashSettingId.TRUSTED_DEVICES,
+                                title = FlashSettingId.TRUSTED_DEVICES.title,
+                                value = FlashSettingsMath.trustedDevicesValue(model.trustedPeerCount),
+                                onClick = onOpenTrustedPeers,
+                            )
+                        }
+                        if (shows(FlashSettingId.ENCRYPTION)) {
+                            SettingsRow(
+                                id = FlashSettingId.ENCRYPTION,
+                                title = FlashSettingId.ENCRYPTION.title,
+                                onClick = onOpenEncryption,
+                            )
                         }
                     }
-                    val appIconTerms = FlashSettingsMath.appIconRowTerms(appIconLabels)
-                    if (showAppIconRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *appIconTerms.toTypedArray())) SettingsCard {
-                        AppIconPicker(
-                            icons = appIcons,
-                            selectedId = selectedAppIconId,
-                            onSelected = onSelectAppIcon!!,
+                }
+                if (relayOnlyCallback != null) {
+                    SettingsGroup(
+                        label = "Calls",
+                        footer = FlashSettingsMath.relayOnlySubtitle(
+                            enabled = model.callsRelayOnly,
+                            relayAvailable = model.relayAvailable,
+                        ),
+                    ) {
+                        SettingsSwitchRow(
+                            id = FlashSettingId.HIDE_IP,
+                            // The stored value is shown as it is: a stale "true" whose relay has gone
+                            // must still be turnable OFF, or the only escape is Reset.
+                            checked = model.callsRelayOnly,
+                            enabled = model.relayAvailable || model.callsRelayOnly,
+                            onCheckedChange = relayOnlyCallback,
                         )
                     }
-                    if (onUiScaleSelected != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.interfaceSizeRowTerms.toTypedArray())) SettingsCard {
-                        InterfaceSizeOptions(
-                            current = model.uiScale,
-                            onSelected = onUiScaleSelected,
-                        )
-                    }
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.dynamicAccentRowTerms.toTypedArray())) SwitchRow(
-                        title = "Dynamic accent",
-                        subtitle = FlashSettingsMath.dynamicAccentSubtitle(model.dynamicAccentBlockedBy),
-                        // 2026-12-01: a selected preset wins over the wallpaper accent, so the switch
-                        // shows what is actually applied and is disabled with the reason.
-                        checked = model.dynamicAccent && model.dynamicAccentBlockedBy == null,
-                        onCheckedChange = onDynamicAccentChanged,
-                        enabled = model.dynamicAccentBlockedBy == null,
+                }
+                SettingsGroup(label = "This device", footer = "Tells this device apart from others with the same name.") {
+                    SettingsRow(
+                        id = FlashSettingId.DEVICE_ID,
+                        title = FlashSettingId.DEVICE_ID.title,
+                        value = model.deviceIdShort.take(8),
+                        onClick = null,
                     )
-                    if (onMotionPreferenceSelected != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.animationsRowTerms.toTypedArray())) SettingsCard {
+                }
+            }
+
+            FlashSettingsPage.HUB -> {
+                if (hubBanner != null) {
+                    SettingRendered(FlashSettingId.HUB_NOTICE)
+                    FlashHubBannerCard(
+                        banner = hubBanner,
+                        onPrimary = {
+                            when (hubBanner.primary) {
+                                FlashHubBannerAction.RETRY_NOW -> onRetryHub?.invoke()
+                                FlashHubBannerAction.RE_ENROL -> {
+                                    onDismissHubRevoked?.invoke()
+                                    showEnrollDialog = true
+                                }
+                                FlashHubBannerAction.DISMISS -> onDismissHubRevoked?.invoke()
+                                FlashHubBannerAction.NONE -> Unit
+                            }
+                        },
+                        onDismiss = { onDismissHubRevoked?.invoke() },
+                    )
+                }
+                if (orgCard != null) {
+                    SettingRendered(FlashSettingId.HUB_REQUEST)
+                    FlashOrgPendingCard(
+                        card = orgCard,
+                        orgName = orgJoin?.cardOrgName.orEmpty(),
+                        onAction = onOrgCardAction!!,
+                        logoFiles = orgLogoFiles!!,
+                        busy = orgJoin?.cardBusy == true,
+                        margin = 0.dp,
+                    )
+                }
+                if (model.isEnterpriseEnrolled) {
+                    if (showRelinkOffer) {
+                        SettingRendered(FlashSettingId.HUB_GROUPS)
+                        FlashHubRelinkOffer(count = model.hubRelinkableGroups, onRestore = onRestoreHubGroups!!, onForget = onForgetHubGroups!!)
+                    }
+                    SettingsGroup {
+                        if (hubStatus != null) {
+                            FlashHubStatusRow(status = hubStatus, nowMs = hubNow)
+                        } else {
+                            SettingsRow(
+                                id = FlashSettingId.HUB_CONNECTION,
+                                title = "Organisation hub",
+                                subtitle = model.enterpriseHubUrl?.takeIf { it.isNotBlank() },
+                                onClick = null,
+                            )
+                        }
+                        if (model.orgTrustState != null) FlashOrgTrustStatusRow(state = model.orgTrustState)
+                        SettingsRow(
+                            id = FlashSettingId.HUB_DEPARTMENT,
+                            title = FlashSettingId.HUB_DEPARTMENT.title,
+                            value = model.enterpriseDepartment?.takeIf { it.isNotBlank() } ?: "None",
+                            onClick = null,
+                        )
+                        SettingsRow(
+                            id = FlashSettingId.HUB_ROLE,
+                            title = FlashSettingId.HUB_ROLE.title,
+                            value = model.enterpriseRole?.takeIf { it.isNotBlank() } ?: "Member",
+                            onClick = null,
+                        )
+                    }
+                    if (onSetHubContentViaHub != null) {
+                        SettingsGroup(footer = FlashHubStatusMath.CONTENT_VIA_HUB_SUBTITLE) {
+                            SettingsSwitchRow(
+                                id = FlashSettingId.HUB_MESSAGES,
+                                checked = model.hubContentViaHub,
+                                onCheckedChange = { next ->
+                                    if (next) showHubContentDisclosure = true else onSetHubContentViaHub(false)
+                                },
+                                // Turning this on only asks for confirmation, so the switch must not move until
+                                // the setting really changed: a cancelled disclosure would otherwise leave it
+                                // on while messages still do not go through the hub.
+                                optimistic = false,
+                            )
+                        }
+                    }
+                    if (shows(FlashSettingId.HUB_APPROVALS) || hubStatus != null) {
+                        SettingsGroup {
+                            if (shows(FlashSettingId.HUB_APPROVALS)) {
+                                SettingsRow(
+                                    id = FlashSettingId.HUB_APPROVALS,
+                                    title = FlashSettingId.HUB_APPROVALS.title,
+                                    subtitle = "For administrators who chose this device as their approver",
+                                    onClick = { showApprovals = true },
+                                )
+                            }
+                            if (hubStatus != null) {
+                                SettingsRow(id = null, title = "Connection details", onClick = { showHubDetails = true })
+                            }
+                        }
+                    }
+                    SettingsGroup(footer = "Stops messages through the hub and removes your work certificate from this device.") {
+                        SettingsRow(
+                            id = FlashSettingId.HUB_LEAVE,
+                            title = "Leave ${hubName ?: "the company hub"}",
+                            danger = true,
+                            enabled = onDisconnectEnterprise != null,
+                            onClick = { showDisconnectEnterpriseConfirmation = true },
+                        )
+                    }
+                } else {
+                    SettingsGroup {
+                        SettingsRow(
+                            id = FlashSettingId.HUB_JOIN,
+                            title = FlashSettingId.HUB_JOIN.title,
+                            subtitle = "Your administrator can send you one",
+                            onClick = { showEnrollDialog = true },
+                        )
+                        if (shows(FlashSettingId.HUB_FIND)) {
+                            SettingsRow(
+                                id = FlashSettingId.HUB_FIND,
+                                title = FlashSettingId.HUB_FIND.title,
+                                subtitle = FlashOrgJoinCopy.SETTINGS_FIND_ORG_SUB,
+                                onClick = onFindOrganisation,
+                            )
+                        }
+                    }
+                }
+                if (shows(FlashSettingId.HUB_LIST_SERVER)) {
+                    SettingsGroup(footer = FlashOrgJoinCopy.SETTINGS_MASTER_NOTE) {
+                        SettingsRow(
+                            id = FlashSettingId.HUB_LIST_SERVER,
+                            title = FlashSettingId.HUB_LIST_SERVER.title,
+                            value = masterOverride.orEmpty().ifEmpty { FlashOrgJoinCopy.SETTINGS_MASTER_BUILTIN },
+                            onClick = onEditMasterOverride,
+                        )
+                    }
+                }
+            }
+
+            FlashSettingsPage.APPEARANCE -> {
+                SettingRendered(FlashSettingId.THEME)
+                ThemeModeSegmented(selected = model.themeMode, onSelected = onThemeModeSelected)
+                if (shows(
+                        FlashSettingId.COLOURS,
+                        FlashSettingId.WALLPAPER_COLOURS,
+                        FlashSettingId.APP_ICON,
+                        FlashSettingId.INTERFACE_SIZE,
+                    )
+                ) {
+                    SettingsGroup {
+                        if (shows(FlashSettingId.COLOURS)) {
+                            SettingsRow(
+                                id = null,
+                                title = FlashSettingsPage.COLOURS.title,
+                                value = model.selectedThemePreset ?: "Default",
+                                opens = FlashSettingsPage.COLOURS,
+                                onClick = { navigation.open(FlashSettingsPage.COLOURS) },
+                            )
+                        }
+                        if (showWallpaperColours) {
+                            SettingsSwitchRow(
+                                id = FlashSettingId.WALLPAPER_COLOURS,
+                                subtitle = FlashSettingsMath.wallpaperColoursPaused(model.dynamicAccentBlockedBy),
+                                // 2026-12-01: selected colours win over the wallpaper's, so the switch shows what is
+                                // really applied and is disabled with the reason.
+                                checked = model.dynamicAccent && model.dynamicAccentBlockedBy == null,
+                                enabled = model.dynamicAccentBlockedBy == null,
+                                onCheckedChange = onDynamicAccentChanged,
+                            )
+                        }
+                        if (shows(FlashSettingId.APP_ICON)) {
+                            SettingsRow(
+                                id = null,
+                                title = FlashSettingsPage.APP_ICON.title,
+                                value = appIcons.firstOrNull { it.id.equals(selectedAppIconId, ignoreCase = true) }?.label,
+                                opens = FlashSettingsPage.APP_ICON,
+                                onClick = { navigation.open(FlashSettingsPage.APP_ICON) },
+                            )
+                        }
+                        if (onUiScaleSelected != null) {
+                            SettingsChoiceRow(
+                                id = FlashSettingId.INTERFACE_SIZE,
+                                options = FlashInterfaceScale.STEPS,
+                                selected = FlashInterfaceScale.nearestStep(model.uiScale),
+                                labelFor = FlashInterfaceScale::label,
+                                explain = FlashCustomizationCopy.INTERFACE_SIZE_SUBTITLE,
+                                onSelected = onUiScaleSelected,
+                            )
+                        }
+                    }
+                }
+                SettingsGroup(label = "Effects") {
+                    if (onMotionPreferenceSelected != null) {
                         val tier = model.performanceMode ?: model.detectedPerformanceMode
-                        SettingsModeOptions(
-                            title = FlashCustomizationCopy.ANIMATIONS_TITLE,
+                        val locked = FlashCustomizationCopy.motionLockedByTier(tier)
+                        SettingsChoiceRow(
+                            id = FlashSettingId.ANIMATIONS,
                             options = FlashMotionPreference.entries,
                             selected = model.motionPreference,
                             labelFor = FlashCustomizationCopy::motionLabel,
-                            subtitle = FlashCustomizationCopy.motionSubtitle(
-                                preference = model.motionPreference,
-                                tier = tier,
-                                systemReduceMotion = model.systemReduceMotion,
-                            ),
+                            subtitle = if (locked) FlashCustomizationCopy.ANIMATIONS_TIER_LOCKED else null,
+                            hintFor = { FlashCustomizationCopy.motionSubtitle(it, tier, model.systemReduceMotion) },
+                            enabled = !locked,
                             onSelected = onMotionPreferenceSelected,
-                            enabled = !FlashCustomizationCopy.motionLockedByTier(tier),
                         )
                     }
-                    if (onChromeGlassChanged != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.chromeGlassRowTerms.toTypedArray())) {
+                    if (onChromeGlassChanged != null) {
                         val systemTransparency = FlashTheme.systemTransparency
                         val glassAvailable = FlashChromeGlassPolicy.available(
                             minimalChrome = FlashTheme.minimalChrome,
@@ -1442,662 +1666,482 @@ fun FlashSettingsScreen(
                             blurCapability = FlashTheme.blurCapability,
                             highTier = FlashTheme.highTier,
                         )
-                        SwitchRow(
-                            title = "Translucent chat bars",
+                        SettingsSwitchRow(
+                            id = FlashSettingId.SEE_THROUGH,
                             subtitle = FlashSettingsMath.chromeGlassSubtitle(glassAvailable, systemTransparency, glassMode),
                             checked = model.chromeGlass && glassAvailable,
-                            onCheckedChange = onChromeGlassChanged,
                             enabled = glassAvailable,
+                            onCheckedChange = onChromeGlassChanged,
                         )
                     }
-                    if (showHapticsRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.hapticsRowTerms.toTypedArray())) SwitchRow(
-                        title = "Haptics",
-                        subtitle = "Subtle vibration feedback on actions",
-                        checked = model.hapticsEnabled,
-                        onCheckedChange = { onHapticsChanged?.invoke(it) },
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.APPEARANCE, *FlashSettingsMath.launchAnimationRowTerms.toTypedArray())) SwitchRow(
-                        title = "Launch animation",
+                    if (onHapticsChanged != null && showHapticsToggle) {
+                        SettingsSwitchRow(
+                            id = FlashSettingId.VIBRATION,
+                            checked = model.hapticsEnabled,
+                            onCheckedChange = onHapticsChanged,
+                        )
+                    }
+                    SettingsSwitchRow(
+                        id = FlashSettingId.LAUNCH_ANIMATION,
                         subtitle = FlashSettingsMath.launchAnimationSubtitle(model.launchAnimation),
                         checked = model.launchAnimation,
                         onCheckedChange = onLaunchAnimationChanged,
                     )
                 }
-            }
-        }
-
-        if (showChatsSection) item(key = "section-chats", contentType = "section_chats") {
-            val section = FlashSettingsMath.Section.CHATS
-            ExpandableSettingsSection(
-                title = section.title,
-                subtitle = section.subtitle,
-                iconSpec = FlashIcons.Chat,
-                initiallyExpanded = true,
-                forceExpanded = searching,
-            ) {
-                if (onFolderLayoutChanged != null &&
-                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.folderLayoutTerms.toTypedArray())
-                ) SettingsCard {
-                    SettingsModeOptions(
-                        title = "Folders",
-                        options = FlashFolderLayout.entries,
-                        selected = model.folderLayout,
-                        labelFor = { it.label },
-                        subtitle = "The side rail switches to the top bar in narrow windows.",
-                        onSelected = onFolderLayoutChanged,
-                    )
-                }
-                if (onChatDensityChanged != null &&
-                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.densityRowTerms.toTypedArray())
-                ) SettingsCard {
-                    SettingsModeOptions(
-                        title = "Chat list",
-                        options = FlashChatDensity.entries,
-                        selected = model.chatListDensity ?: model.defaultChatDensity,
-                        labelFor = { it.name },
-                        subtitle = "Compact shows one preview line. Comfortable shows up to two and names group senders.",
-                        onSelected = onChatDensityChanged,
-                    )
-                }
-                if (onSendByEnterChanged != null &&
-                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.enterRowTerms.toTypedArray())
-                ) SettingsCard {
-                    SettingsModeOptions(
-                        title = "Enter key",
-                        options = FlashEnterMode.entries,
-                        selected = model.sendByEnter,
-                        labelFor = { it.label },
-                        subtitle = "Shift+Enter always adds a line. When Enter adds a line, Ctrl+Enter sends.",
-                        onSelected = onSendByEnterChanged,
-                    )
-                }
-                if (onQuickReactionsChanged != null &&
-                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.quickRowTerms.toTypedArray())
-                ) SettingsCard {
-                    FlashQuickReactionEditor(model.quickReactions, onQuickReactionsChanged)
-                }
-                if (onDoubleTapReactChanged != null &&
-                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.doubleTapRowTerms.toTypedArray())
-                ) SwitchRow(
-                    title = "Double-tap to react 👍",
-                    subtitle = "Double-tap a message to add or remove a thumbs up",
-                    checked = model.doubleTapReact,
-                    onCheckedChange = onDoubleTapReactChanged,
-                )
-                if (onChatTextScaleChanged != null &&
-                    FlashSettingsMath.rowVisible(query, section, *FlashSettingsMath.chatTextRowTerms.toTypedArray())
-                ) SettingsCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space12)) {
-                        SettingsModeOptions(
-                            title = "Message text size",
-                            options = FlashChatTextScale.entries,
-                            selected = model.chatTextScale,
-                            labelFor = { it.token + "%" },
-                            subtitle = "Applies to messages, captions and replies.",
-                            onSelected = onChatTextScaleChanged,
-                        )
-                        FlashMessageTextPreview(model.chatTextScale)
-                    }
-                }
-            }
-        }
-
-        // 2. Storage & Downloads
-        if (showStorageSection) item(key = "section-storage", contentType = "section_storage") {
-            StaggerIn(3) {
-                ExpandableSettingsSection(
-                    title = FlashSettingsMath.Section.STORAGE.title,
-                    subtitle = FlashSettingsMath.Section.STORAGE.subtitle,
-                    iconSpec = FlashIcons.Download,
-                    initiallyExpanded = true,
-                    forceExpanded = searching,
-                ) {
-                    val saveTerms = FlashSettingsMath.saveLocationRowTerms(model.saveLocationLabel)
-                    if (showSaveLocation && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.STORAGE, *saveTerms.toTypedArray())) ValueRow(
-                        iconSpec = FlashIcons.Download,
-                        title = "Save location",
-                        subtitle = model.saveLocationLabel ?: "Choose where received files go",
-                        value = null,
-                        onClick = onPickSaveLocation,
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.STORAGE, *FlashSettingsMath.receivedFilesRowTerms.toTypedArray())) StorageUsageCard(
-                        model = model,
-                        onRefresh = onRefreshStorageUsage,
-                        onClear = { showClearStorageConfirmation = true },
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.STORAGE, *FlashSettingsMath.autoVoiceRowTerms.toTypedArray())) SwitchRow(
-                        title = "Auto-download voice",
-                        subtitle = "Accept incoming voice messages automatically",
-                        checked = model.autoDownloadVoice,
-                        onCheckedChange = onAutoDownloadVoiceChanged,
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.STORAGE, *FlashSettingsMath.autoImageRowTerms.toTypedArray())) SwitchRow(
-                        title = "Auto-download images",
-                        subtitle = "Accept incoming images automatically",
-                        checked = model.autoDownloadImage,
-                        onCheckedChange = onAutoDownloadImageChanged,
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.STORAGE, *FlashSettingsMath.autoVideoRowTerms.toTypedArray())) SwitchRow(
-                        title = "Auto-download videos",
-                        subtitle = "Accept incoming videos automatically",
-                        checked = model.autoDownloadVideo,
-                        onCheckedChange = onAutoDownloadVideoChanged,
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.STORAGE, *FlashSettingsMath.autoFileRowTerms.toTypedArray())) SwitchRow(
-                        title = "Auto-download files",
-                        subtitle = "Accept incoming files automatically",
-                        checked = model.autoDownloadFile,
-                        onCheckedChange = onAutoDownloadFileChanged,
-                    )
-                }
-            }
-        }
-
-        // 3. Network & Background (everyday background & system behaviour)
-        if (showNetworkSection) item(key = "section-network", contentType = "section_network") {
-            StaggerIn(4) {
-                ExpandableSettingsSection(
-                    title = FlashSettingsMath.Section.NETWORK.title,
-                    subtitle = FlashSettingsMath.Section.NETWORK.subtitle,
-                    iconSpec = FlashIcons.Wifi,
-                    initiallyExpanded = true,
-                    forceExpanded = searching,
-                ) {
-                    // ADR-232: the old row promised "keep sending when you leave the app", which no foreground service can
-                    // guarantee on every handset (EXP-002: 90 % alive on Samsung, 4 % on Infinix). The row now names what
-                    // the switch actually does — hold the service up while idle — and says so.
-                    val bgTerms = FlashSettingsMath.backgroundRowTerms(backgroundListenTitle, backgroundListenSubtitle)
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.NETWORK, *bgTerms.toTypedArray())) SwitchRow(
-                        title = backgroundListenTitle,
-                        subtitle = backgroundListenSubtitle,
-                        checked = model.backgroundTransfers,
-                        onCheckedChange = onBackgroundTransfersChanged,
-                    )
-                    if (model.showWindowsContextMenu && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.NETWORK, *FlashSettingsMath.windowsMenuRowTerms.toTypedArray())) SwitchRow(
-                        title = "File Explorer context menu",
-                        subtitle = "Right-click any file or folder to send with Flash",
-                        checked = model.windowsContextMenu,
-                        onCheckedChange = onWindowsContextMenuChanged,
-                    )
-                    if (showBatteryRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.NETWORK, *FlashSettingsMath.batteryRowTerms.toTypedArray())) ValueRow(
-                        iconSpec = FlashIcons.Bolt,
-                        title = "Unrestricted battery",
-                        subtitle = FlashSettingsMath.batteryExemptionSubtitle(model.ignoringBatteryOptimizations),
-                        value = FlashSettingsMath.batteryExemptionValue(model.ignoringBatteryOptimizations),
-                        onClick = onOpenBatterySettings,
-                    )
-                }
-            }
-        }
-
-        // 4. Calling & Video
-        if (showCallingSection) item(key = "section-calling", contentType = "section_calling") {
-            StaggerIn(5) {
-                ExpandableSettingsSection(
-                    title = FlashSettingsMath.Section.CALLING.title,
-                    subtitle = FlashSettingsMath.Section.CALLING.subtitle,
-                    iconSpec = FlashIcons.VideoCall,
-                    initiallyExpanded = true,
-                    forceExpanded = searching,
-                ) {
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.CALLING, *FlashSettingsMath.prioritiseVoiceRowTerms.toTypedArray())) SwitchRow(
-                        title = "Prioritise voice quality",
-                        subtitle = FlashSettingsMath.prioritiseVoiceSubtitle(model.prioritiseVoiceQuality),
-                        checked = model.prioritiseVoiceQuality,
-                        onCheckedChange = onPrioritiseVoiceQualityChanged,
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.CALLING, *FlashSettingsMath.smallerVideoRowTerms.toTypedArray())) SwitchRow(
-                        title = "Send smaller video in groups",
-                        subtitle = FlashSettingsMath.smallerVideoForManySubtitle(model.smallerVideoForMany),
-                        checked = model.smallerVideoForMany,
-                        onCheckedChange = onSmallerVideoForManyChanged,
-                    )
-                    if (relayOnlyCallback != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.CALLING, *FlashSettingsMath.relayOnlyRowTerms.toTypedArray())) SwitchRow(
-                        title = "Calls only through a relay",
-                        subtitle = FlashSettingsMath.relayOnlySubtitle(
-                            enabled = model.callsRelayOnly,
-                            relayAvailable = model.relayAvailable,
-                        ),
-                        // The stored value is shown as it is: a stale "true" whose relay has gone
-                        // must still be turnable OFF, or the only escape is Reset.
-                        checked = model.callsRelayOnly,
-                        enabled = model.relayAvailable || model.callsRelayOnly,
-                        onCheckedChange = relayOnlyCallback,
-                    )
-                }
-            }
-        }
-
-        // 5. Security & Trusted Devices
-        if (showSecuritySection) item(key = "section-security", contentType = "section_security") {
-            StaggerIn(6) {
-                ExpandableSettingsSection(
-                    title = FlashSettingsMath.Section.SECURITY.title,
-                    subtitle = FlashSettingsMath.Section.SECURITY.subtitle,
-                    iconSpec = FlashIcons.Verified,
-                    initiallyExpanded = true,
-                    forceExpanded = searching,
-                ) {
-                    if (showEncryptionRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.SECURITY, *FlashSettingsMath.encryptionRowTerms.toTypedArray())) ValueRow(
-                        iconSpec = FlashIcons.Encryption,
-                        title = "Encryption",
-                        subtitle = "How Flash protects your transfers",
-                        value = null,
-                        onClick = onOpenEncryption,
-                    )
-                    if (showTrustedPeersRow && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.SECURITY, *FlashSettingsMath.trustedPeersRowTerms.toTypedArray())) ValueRow(
-                        iconSpec = FlashIcons.Verified,
-                        title = "Trusted peers",
-                        subtitle = FlashSettingsMath.trustedPeersSubtitle(model.trustedPeerCount),
-                        value = null,
-                        onClick = onOpenTrustedPeers,
-                    )
-                }
-            }
-        }
-
-        // 6. Advanced & Power (collapsed by default for progressive disclosure)
-        if (showAdvancedSection) item(key = "section-advanced", contentType = "section_advanced") {
-            StaggerIn(7) {
-                ExpandableSettingsSection(
-                    title = FlashSettingsMath.Section.ADVANCED.title,
-                    subtitle = FlashSettingsMath.Section.ADVANCED.subtitle,
-                    iconSpec = FlashIcons.Connection,
-                    initiallyExpanded = false,
-                    forceExpanded = searching,
-                ) {
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.discoveryRowTerms.toTypedArray())) SettingsCard {
-                        DiscoveryModeSegmented(
-                            selected = model.discoveryMode,
-                            onSelected = onDiscoveryModeChanged,
-                        )
-                    }
-                    if (radioGatewayAvailable && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.radioGatewayRowTerms().toTypedArray())) ValueRow(
-                        iconSpec = FlashIcons.Bluetooth,
-                        title = com.transfer.flash.ui.radio.FlashRadioCopy.SETTINGS_ROW_TITLE,
-                        subtitle = com.transfer.flash.ui.radio.FlashRadioCopy.SETTINGS_ROW_SUBTITLE,
-                        value = if (model.radioGatewayEnabled) com.transfer.flash.ui.radio.FlashRadioCopy.VALUE_ON else com.transfer.flash.ui.radio.FlashRadioCopy.VALUE_OFF,
-                        onClick = {
-                            if (onOpenRadioGateway != null) onOpenRadioGateway() else showRadioGateway = radioGatewayController != null
-                        },
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.performanceRowTerms.toTypedArray())) SettingsCard {
-                        PerformanceModeSegmented(
-                            selected = model.performanceMode,
-                            detected = model.detectedPerformanceMode,
-                            onSelected = onPerformanceModeSelected,
-                        )
-                    }
-                    if (onPowerEffectsChanged != null &&
-                        FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.powerEffectsTerms.toTypedArray())
-                    ) SettingsCard {
-                        SettingsModeOptions(
-                            title = "Save battery on effects",
+                SettingsGroup(label = "Speed and battery") {
+                    if (onPowerEffectsChanged != null) {
+                        SettingsChoiceRow(
+                            id = FlashSettingId.SAVE_EFFECTS,
                             options = FlashPowerSaverEffects.entries,
                             selected = model.powerSaverEffects,
                             labelFor = { it.label },
-                            subtitle = if (FlashTheme.powerEffects.saving) {
-                                "Saving battery now. Motion is reduced and chat bars are solid."
-                            } else {
-                                "Reduces motion and visual effects. Below 15% stays on until the battery rises above 20%."
-                            },
+                            subtitle = if (FlashTheme.powerEffects.saving) "Saving now" else null,
+                            explain = "Reduces motion and visual effects. Below 15% stays on until the battery rises above 20%.",
                             onSelected = onPowerEffectsChanged,
                         )
                     }
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.swarmMasterRowTerms.toTypedArray())) SwitchRow(
-                        title = "Group file sharing (swarm, experimental)",
-                        subtitle = "Enable multi-device cooperative transfers in groups. Applies after restart",
-                        checked = model.swarmEnabled,
-                        onCheckedChange = {
-                            onSwarmEnabledChanged(it)
-                            if (onRestartApp != null) showRestartPrompt = true
-                        },
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.swarmHelpShareRowTerms.toTypedArray())) SwitchRow(
-                        title = "Help share group files",
-                        subtitle = "Share received file pieces with other group members on your local network",
-                        checked = model.swarmHelpShare,
-                        onCheckedChange = onSwarmHelpShareChanged,
-                        enabled = model.swarmEnabled,
-                        modifier = Modifier.padding(start = FlashSpacing.space16),
-                    )
-                    if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.swarmKeepFinishedRowTerms.toTypedArray())) SwitchRow(
-                        title = "Keep finished files available for others",
-                        subtitle = "Keep completed group files available to help members who come online later",
-                        checked = model.swarmKeepFinishedFiles,
-                        onCheckedChange = onSwarmKeepFinishedFilesChanged,
-                        enabled = model.swarmEnabled,
-                        modifier = Modifier.padding(start = FlashSpacing.space16),
-                    )
-                    if (onExportLogs != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ADVANCED, *FlashSettingsMath.exportLogsRowTerms.toTypedArray())) ValueRow(
-                        iconSpec = FlashIcons.Share,
-                        title = "Export logs",
-                        subtitle = "Share Flash's recent log to help find a problem. It holds no message text or keys",
-                        value = null,
-                        onClick = onExportLogs,
+                    SettingsChoiceRow(
+                        id = FlashSettingId.PERFORMANCE,
+                        options = listOf(null) + FlashPerformanceMode.entries,
+                        selected = model.performanceMode,
+                        labelFor = FlashSettingsMath::performanceModeLabel,
+                        hintFor = { FlashSettingsMath.performanceModeSubtitle(pinned = it, detected = model.detectedPerformanceMode) },
+                        onSelected = onPerformanceModeSelected,
                     )
                 }
             }
-        }
 
-        // 7. Enterprise & Organization
-        if (showEnterpriseSection) item(key = "section-enterprise", contentType = "section_enterprise") {
-            StaggerIn(8) {
-                ExpandableSettingsSection(
-                    title = FlashSettingsMath.Section.ENTERPRISE.title,
-                    subtitle = FlashSettingsMath.Section.ENTERPRISE.subtitle,
-                    iconSpec = FlashIcons.Relay,
-                    initiallyExpanded = false,
-                    forceExpanded = searching,
-                ) {
-                    if (hubBanner != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, hubBanner.title, hubBanner.body)) {
-                        FlashHubBannerCard(
-                            banner = hubBanner,
-                            onPrimary = {
-                                when (hubBanner.primary) {
-                                    FlashHubBannerAction.RETRY_NOW -> onRetryHub?.invoke()
-                                    FlashHubBannerAction.RE_ENROL -> {
-                                        onDismissHubRevoked?.invoke()
-                                        showEnrollDialog = true
-                                    }
-                                    FlashHubBannerAction.DISMISS -> onDismissHubRevoked?.invoke()
-                                    FlashHubBannerAction.NONE -> Unit
-                                }
+            FlashSettingsPage.COLOURS -> if (onSelectThemePreset != null) {
+                SettingRendered(FlashSettingId.COLOURS)
+                SettingsGroup {
+                    SettingsGroupBlock {
+                        ThemePresetCard(
+                            presets = model.themePresets,
+                            catalog = model.themePresetCatalog,
+                            selected = model.selectedThemePreset,
+                            onSelect = onSelectThemePreset,
+                            onDelete = onDeleteThemePreset?.takeIf {
+                                model.selectedThemePreset != null &&
+                                    model.selectedThemePreset in model.deletableThemePresets
                             },
-                            onDismiss = { onDismissHubRevoked?.invoke() },
-                        )
-                    }
-                    if (orgCard != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, orgCard.title, orgCard.line.orEmpty())) {
-                        com.transfer.flash.ui.orgs.FlashOrgPendingCard(
-                            card = orgCard,
-                            orgName = orgJoin?.cardOrgName.orEmpty(),
-                            onAction = onOrgCardAction!!,
-                            logoFiles = orgLogoFiles!!,
-                            busy = orgJoin?.cardBusy == true,
-                            margin = 0.dp,
-                            cardColor = FlashTheme.colors.backgroundSurfaceSubtle,
-                        )
-                    }
-                    if (model.isEnterpriseEnrolled) {
-                        val hubTerms = FlashSettingsMath.enterpriseHubRowTerms(
-                            enrolled = true,
-                            hubName = hubStatus?.hubName,
-                            hubUrl = model.enterpriseHubUrl,
-                            rootFingerprint = model.enterpriseRootFingerprint,
-                        )
-                        if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *hubTerms.toTypedArray())) {
-                            if (hubStatus != null) {
-                                FlashHubStatusRow(status = hubStatus, nowMs = hubNow, onOpenDetails = { showHubDetails = true })
+                            onImport = if (onImportThemePreset != null) {
+                                { showThemeImportDialog = true }
                             } else {
-                                ValueRow(
-                                    iconSpec = FlashIcons.Relay,
-                                    title = "Organization hub",
-                                    subtitle = "Connected to corporate relay for remote & offline messaging",
-                                    value = model.enterpriseHubUrl.orEmpty(),
-                                    onClick = null,
-                                )
-                            }
-                        }
-                        if (model.orgTrustState != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.enterpriseTrustRowTerms.toTypedArray())) {
-                            FlashOrgTrustStatusRow(state = model.orgTrustState)
-                        }
-                        if (showRelinkOffer && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.enterpriseRelinkRowTerms.toTypedArray())) {
-                            FlashHubRelinkOffer(count = model.hubRelinkableGroups, onRestore = onRestoreHubGroups!!, onForget = onForgetHubGroups!!)
-                        }
-                        if (onSetHubContentViaHub != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.enterpriseContentRowTerms.toTypedArray())) SwitchRow(
-                            title = "Messages through the hub",
-                            subtitle = FlashHubStatusMath.CONTENT_VIA_HUB_SUBTITLE,
-                            checked = model.hubContentViaHub,
-                            onCheckedChange = { next ->
-                                if (next) showHubContentDisclosure = true else onSetHubContentViaHub(false)
+                                null
                             },
-                            // Turning this on only asks for confirmation, so the row must not move until
-                            // the setting really changed: a cancelled disclosure would otherwise leave the
-                            // switch on while messages still do not go through the hub.
-                            optimistic = false,
-                        )
-                        if (onAnnouncementNotificationsChanged != null && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.enterpriseAnnouncementNotificationsRowTerms.toTypedArray())) SwitchRow(
-                            title = "Announcement notifications",
-                            subtitle = "Show title-only system notifications for new announcements",
-                            checked = model.announcementNotifications,
-                            onCheckedChange = onAnnouncementNotificationsChanged,
-                        )
-                        val deptTerms = FlashSettingsMath.enterpriseDepartmentRowTerms(model.enterpriseDepartment)
-                        if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *deptTerms.toTypedArray())) ValueRow(
-                            iconSpec = FlashIcons.Device,
-                            title = "Department",
-                            subtitle = "Authorized organization directory scope",
-                            value = model.enterpriseDepartment ?: "None",
-                            onClick = null,
-                        )
-                        val roleTerms = FlashSettingsMath.enterpriseRoleRowTerms(model.enterpriseRole)
-                        if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *roleTerms.toTypedArray())) ValueRow(
-                            iconSpec = FlashIcons.Verified,
-                            title = "Role",
-                            subtitle = "Delegated permission level inside company",
-                            value = model.enterpriseRole ?: "Member",
-                            onClick = null,
-                        )
-                        if (onLoadApprovals != null && onApprove != null &&
-                            FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.enterpriseApprovalsRowTerms.toTypedArray())
-                        ) ValueRow(
-                            iconSpec = FlashIcons.Relay,
-                            title = "Approve admin requests",
-                            subtitle = "If you set this phone as your approver, approve dangerous admin console actions here",
-                            value = "Open",
-                            onClick = { showApprovals = true },
-                        )
-                        if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.enterpriseDisconnectRowTerms.toTypedArray())) ValueRow(
-                            iconSpec = FlashIcons.Close,
-                            title = "Disconnect from Organization",
-                            subtitle = "Remove corporate certificates and stop hub relay",
-                            value = "Disconnect",
-                            onClick = { showDisconnectEnterpriseConfirmation = true },
-                            destructive = true,
-                        )
-                    } else {
-                        val unenrolledHubTerms = FlashSettingsMath.enterpriseHubRowTerms(enrolled = false)
-                        if (FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *unenrolledHubTerms.toTypedArray())) ValueRow(
-                            iconSpec = FlashIcons.Relay,
-                            title = "Organization hub",
-                            subtitle = "Enrol with an invitation link (flash://enroll) from your admin",
-                            value = "Enrol",
-                            onClick = { showEnrollDialog = true },
-                        )
-                        if (showFindOrganisation && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.findOrganisationRowTerms.toTypedArray())) ValueRow(
-                            iconSpec = FlashIcons.Search,
-                            title = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_FIND_ORG,
-                            subtitle = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_FIND_ORG_SUB,
-                            value = null,
-                            onClick = onFindOrganisation,
+                            onExport = onExportThemePreset,
+                            notice = themePresetNotice,
                         )
                     }
-                    if (showMasterOverride && FlashSettingsMath.rowVisible(query, FlashSettingsMath.Section.ENTERPRISE, *FlashSettingsMath.masterOverrideRowTerms.toTypedArray())) {
-                        ValueRow(
-                            iconSpec = FlashIcons.Relay,
-                            title = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_SERVER,
-                            subtitle = com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_NOTE,
-                            value = masterOverride!!.ifEmpty { com.transfer.flash.ui.orgs.FlashOrgJoinCopy.SETTINGS_MASTER_BUILTIN },
-                            onClick = onEditMasterOverride,
-                        )
+                    if (onCreateThemePreset != null) {
+                        SettingsGroupBlock { FlashColourEditor(model.themePresetCatalog, onCreateThemePreset) }
                     }
                 }
             }
-        }
 
-        val anySection = showAppearanceSection || showChatsSection || showStorageSection || showNetworkSection ||
-            showCallingSection || showSecuritySection || showAdvancedSection || showEnterpriseSection
-        if (searching && !anySection && !showAbout && !showIdentity) {
-            item(key = "no-results", contentType = "no_results") {
-                FlashText(
-                    text = "No settings match \"${query.trim()}\"",
-                    style = FlashTheme.typography.bodyDefault,
-                    color = FlashTheme.colors.textTertiary,
-                    modifier = Modifier.padding(vertical = FlashSpacing.space16),
-                )
+            FlashSettingsPage.APP_ICON -> if (onSelectAppIcon != null) {
+                SettingRendered(FlashSettingId.APP_ICON)
+                SettingsGroup {
+                    SettingsGroupBlock {
+                        AppIconPicker(icons = appIcons, selectedId = selectedAppIconId, onSelected = onSelectAppIcon)
+                    }
+                }
             }
-        }
-        if (!searching) {
-            item(key = "reset-defaults", contentType = "reset_defaults") {
-                StaggerIn(9) {
-                    ResetDefaultsRow(
-                        enabled = !FlashSettingsMath.isAtDefaults(
-                            model,
-                            showHaptics = showHapticsRow,
-                            showAppIcon = showAppIconRow,
-                            selectedAppIconId = selectedAppIconId,
-                        ),
+
+            FlashSettingsPage.HELP -> {
+                if (onExportLogs != null) {
+                    SettingsGroup(footer = "Sends Flash's recent log to someone you choose. It holds no message text or keys.") {
+                        SettingsRow(id = FlashSettingId.EXPORT_LOGS, title = FlashSettingId.EXPORT_LOGS.title, onClick = onExportLogs)
+                    }
+                }
+                SettingsGroup(label = "About") {
+                    SettingsRow(
+                        id = FlashSettingId.VERSION,
+                        title = FlashSettingId.VERSION.title,
+                        value = model.appVersion,
+                        onClick = null,
+                    )
+                    SettingsRow(
+                        id = FlashSettingId.PROTOCOL,
+                        title = FlashSettingId.PROTOCOL.title,
+                        value = model.protocolVersion,
+                        onClick = null,
+                    )
+                }
+                val atDefaults = FlashSettingsMath.isAtDefaults(
+                    model,
+                    showHaptics = shows(FlashSettingId.VIBRATION),
+                    showAppIcon = shows(FlashSettingId.APP_ICON),
+                    selectedAppIconId = selectedAppIconId,
+                )
+                SettingsGroup(
+                    footer = if (atDefaults) {
+                        "Every setting is as Flash first came."
+                    } else {
+                        "Your chats, files and trusted devices stay as they are."
+                    },
+                ) {
+                    SettingsRow(
+                        id = FlashSettingId.RESET,
+                        title = FlashSettingId.RESET.title,
+                        danger = true,
+                        enabled = !atDefaults,
                         onClick = { showResetConfirmation = true },
                     )
                 }
             }
         }
-        if (showAbout) item(key = "about", contentType = "about") { StaggerIn(10) { AboutCard(model) } }
+    }
+
+    // ── The short list, the open page, and how they sit together ────────────────────────────────────────────────
+    val twoPane = FlashAdaptiveMath.isTwoPaneAllowed(
+        FlashAdaptiveMath.windowSizeForWidth(rememberFlashAdaptiveWindowWidthDp()),
+    )
+    val topPages = FlashSettingsPage.entries.filter { page -> page.parent == null && visible.any { it.page?.top == page } }
+    // A page whose settings the app stopped offering (left the hub, say) falls back to the list.
+    val open = navigation.page?.takeIf { page -> visible.any { it.page == page || it.page?.top == page } }
+    val pageStates = rememberSaveableStateHolder()
+
+    FlashBackHandler(enabled = (open != null && navigation.canGoBack(twoPane)) || query.isNotEmpty()) {
+        if (open != null && navigation.canGoBack(twoPane)) navigation.back() else query = ""
+    }
+
+    val index: @Composable (Modifier, FlashSettingsPage?) -> Unit = { indexModifier, selected ->
+        SettingsIndex(
+            model = model,
+            pages = topPages,
+            valueFor = { page ->
+                when (page) {
+                    FlashSettingsPage.NOTIFICATIONS ->
+                        if (onNotificationSettingChanged != null) FlashSettingsMath.notificationsValue(model) else null
+                    FlashSettingsPage.TRANSFERS -> model.receivedFilesBytes?.let(FlashStorageMath::formatBytes)
+                    FlashSettingsPage.NEARBY -> if (hidden) "Hidden" else "Visible"
+                    FlashSettingsPage.HUB -> FlashSettingsMath.hubValue(hubStatus?.state, waiting = orgCard != null)
+                    FlashSettingsPage.APPEARANCE -> FlashSettingsMath.themeModeLabel(model.themeMode)
+                    else -> null
+                }
+            },
+            hubProblem = hubStatus != null && FlashHubStatusMath.dot(hubStatus) == FlashHubDot.BAD,
+            query = query,
+            onQueryChange = { query = it },
+            results = results,
+            selected = selected,
+            asPane = twoPane,
+            listState = listState,
+            bottomInset = bottomInset,
+            onEditName = onEditDisplayName,
+            onOpenPage = { page ->
+                pageStates.removeState(page.name)
+                navigation.open(page)
+            },
+            onOpenSetting = { id ->
+                val target = id.page
+                if (target == null) {
+                    if (FlashSettingsMath.isDeviceNameEditable(model.deviceNameSyncStatus)) onEditDisplayName()
+                } else {
+                    pageStates.removeState(target.name)
+                    navigation.openSetting(id)
+                }
+            },
+            modifier = indexModifier,
+        )
+    }
+    val pageView: @Composable (FlashSettingsPage, Modifier) -> Unit = { page, pageModifier ->
+        pageStates.SaveableStateProvider(page.name) {
+            SettingsPageView(
+                page = page,
+                onBack = if (twoPane && page.parent == null) null else navigation::back,
+                asPane = twoPane,
+                bottomInset = bottomInset,
+                modifier = pageModifier,
+            ) { pageContent(page) }
+        }
+    }
+
+    CompositionLocalProvider(LocalFlashSettingsPage provides FlashSettingsPageScope(navigation, bottomInset)) {
+        val root = modifier.fillMaxSize().background(FlashTheme.colors.backgroundApp).statusBarsPadding()
+        if (twoPane) {
+            val shown = open ?: topPages.first()
+            Row(root) {
+                index(Modifier.width(SettingsPaneWidth).fillMaxHeight(), shown.top)
+                Box(Modifier.width(FlashDimensions.borderHairline).fillMaxHeight().background(FlashTheme.colors.borderSubtle))
+                Box(Modifier.weight(1f).fillMaxHeight()) { key(shown) { pageView(shown, Modifier.fillMaxSize()) } }
+            }
+        } else {
+            val motion = FlashTheme.motion
+            val still = motion.reduceMotion || FlashTheme.ultraLowUi
+            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+            AnimatedContent(
+                targetState = open,
+                modifier = root,
+                transitionSpec = {
+                    when {
+                        still -> EnterTransition.None togetherWith ExitTransition.None
+                        settingsDepth(targetState) > settingsDepth(initialState) ->
+                            motion.screenPushEnter(rtl) togetherWith motion.screenPushExit(rtl)
+                        else -> motion.screenPopEnter(rtl) togetherWith motion.screenPopExit(rtl)
+                    }
+                },
+                label = "settingsPage",
+            ) { page ->
+                if (page == null) index(Modifier.fillMaxSize(), null) else pageView(page, Modifier.fillMaxSize())
+            }
+        }
     }
 }
 
-@Composable
-private fun ExpandableSettingsSection(
-    title: String,
-    iconSpec: FlashIconSpec,
-    subtitle: String? = null,
-    initiallyExpanded: Boolean = true,
-    /** While a search is active every section opens so a match is never hidden behind a collapsed card. */
-    forceExpanded: Boolean = false,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    var userExpanded by remember { mutableStateOf(initiallyExpanded) }
-    val expanded = userExpanded || forceExpanded
-    val colors = FlashTheme.colors
-    val motion = FlashTheme.motion
-    val haptics = rememberFlashHaptics()
-    val reduceMotion = motion.reduceMotion || FlashTheme.ultraLowUi
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else motion.tweenNormalSpec(),
-        label = "expandChevronRotation",
-    )
+private val SettingsPaneWidth = 300.dp
+private val SettingsMaxWidth = 640.dp
+private val SettingsPaneMaxWidth = 560.dp
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
+private fun settingsDepth(page: FlashSettingsPage?): Int = if (page == null) 0 else if (page.parent == null) 1 else 2
+
+/** As wide as the screen up to [max], then centred, so a switch never sits a whole window away from its label. */
+private fun Modifier.settingsColumn(max: Dp): Modifier =
+    fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = max).fillMaxWidth()
+
+private fun settingsIcon(page: FlashSettingsPage): FlashIconSpec = when (page.top) {
+    FlashSettingsPage.CHATS -> FlashIcons.Chat
+    FlashSettingsPage.NOTIFICATIONS -> FlashIcons.Announcement
+    FlashSettingsPage.CALLS -> FlashIcons.Call
+    FlashSettingsPage.TRANSFERS -> FlashIcons.Transfer
+    FlashSettingsPage.NEARBY -> FlashIcons.Nearby
+    FlashSettingsPage.PRIVACY -> FlashIcons.Encryption
+    FlashSettingsPage.HUB -> FlashIcons.Hub
+    FlashSettingsPage.APPEARANCE -> FlashIcons.Sliders
+    else -> FlashIcons.Device
+}
+
+/** The three cards of the short list: what you use Flash for, who can reach you, and the app itself. */
+private val SettingsIndexGroups = listOf(
+    listOf(FlashSettingsPage.CHATS, FlashSettingsPage.NOTIFICATIONS, FlashSettingsPage.CALLS, FlashSettingsPage.TRANSFERS),
+    listOf(FlashSettingsPage.NEARBY, FlashSettingsPage.PRIVACY, FlashSettingsPage.HUB),
+    listOf(FlashSettingsPage.APPEARANCE, FlashSettingsPage.HELP),
+)
+
+@Composable
+private fun SettingsIndex(
+    model: FlashSettingsModel,
+    pages: List<FlashSettingsPage>,
+    valueFor: (FlashSettingsPage) -> String?,
+    hubProblem: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    results: FlashSettingsResults,
+    /** The page open beside the list. Null when the list is the whole screen. */
+    selected: FlashSettingsPage?,
+    asPane: Boolean,
+    listState: LazyListState,
+    bottomInset: Dp,
+    onEditName: () -> Unit,
+    onOpenPage: (FlashSettingsPage) -> Unit,
+    onOpenSetting: (FlashSettingId) -> Unit,
+    modifier: Modifier,
+) {
+    val colors = FlashTheme.colors
+    val side = if (asPane) FlashSpacing.space12 else FlashSpacing.space16
+    val column = Modifier.settingsColumn(SettingsMaxWidth)
+    LazyColumn(
+        modifier = if (asPane) modifier.background(colors.backgroundSurface) else modifier,
+        state = listState,
+        contentPadding = PaddingValues(
+            start = side,
+            end = side,
+            top = if (asPane) FlashSpacing.space20 else FlashSpacing.space16,
+            bottom = FlashSpacing.space16 + bottomInset,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (asPane) FlashSpacing.space8 else FlashSpacing.space16),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = FlashDimensions.minTouchTarget)
-                .clip(FlashShapes.button)
-                .background(colors.backgroundSurface)
-                .border(
-                    width = FlashDimensions.borderHairline,
-                    color = colors.borderSubtle.copy(alpha = 0.4f),
-                    shape = FlashShapes.button,
-                )
-                .clickable(role = Role.Button) {
-                    haptics(FlashHaptic.Tick)
-                    userExpanded = !userExpanded
-                }
-                .semantics {
-                    stateDescription = if (expanded) "Expanded" else "Collapsed"
-                }
-                .padding(FlashSpacing.space12),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(FlashDimensions.avatarMd)
-                    .clip(CircleShape)
-                    .background(colors.accentFill.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                FlashIcon(
-                    icon = iconSpec,
-                    tint = colors.textLink,
-                    size = FlashDimensions.iconSm,
-                    contentDescription = null,
-                )
-            }
-            Spacer(Modifier.width(FlashSpacing.space12))
-            Column(modifier = Modifier.weight(1f)) {
-                FlashText(
-                    text = title,
-                    style = FlashTheme.typography.bodyEmphasis,
-                    color = colors.textPrimary,
-                )
-                if (subtitle != null) {
+        item(key = "header", contentType = "header") {
+            FlashText(
+                text = "Settings",
+                style = FlashTheme.typography.display,
+                color = colors.textPrimary,
+                modifier = column.then(if (asPane) Modifier.padding(horizontal = FlashSpacing.space12) else Modifier).semantics { heading() },
+            )
+        }
+        item(key = "search", contentType = "search") {
+            Box(column) { SettingsSearchField(query = query, onQueryChange = onQueryChange) }
+        }
+        if (query.isNotBlank()) {
+            if (results.isEmpty) {
+                item(key = "no-results", contentType = "no_results") {
                     FlashText(
-                        text = subtitle,
-                        style = FlashTheme.typography.captionDefault,
+                        text = "No settings match “${query.trim()}”",
+                        style = FlashTheme.typography.bodyDefault,
                         color = colors.textSecondary,
+                        modifier = column.padding(FlashSpacing.space16),
                     )
                 }
             }
-            FlashIcon(
-                icon = FlashIcons.ChevronDown,
-                tint = colors.textSecondary,
-                size = FlashDimensions.iconSm,
-                contentDescription = null,
-                modifier = Modifier.graphicsLayer { rotationZ = rotation },
-            )
-        }
-
-        if (reduceMotion) {
-            if (expanded) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-                ) {
-                    content()
+            if (results.pages.isNotEmpty()) {
+                item(key = "result-pages", contentType = "results") {
+                    SettingsGroup(column) {
+                        results.pages.forEach { page ->
+                            SettingsRow(id = null, title = page.title, icon = settingsIcon(page), onClick = { onOpenPage(page) })
+                        }
+                    }
                 }
+            }
+            if (results.settings.isNotEmpty()) {
+                item(key = "result-settings", contentType = "results") {
+                    SettingsGroup(column) {
+                        results.settings.forEach { id ->
+                            SettingsRow(
+                                id = null,
+                                title = id.title,
+                                subtitle = id.page?.top?.title ?: "Your profile",
+                                icon = id.page?.let(::settingsIcon) ?: FlashIcons.Edit,
+                                onClick = { onOpenSetting(id) },
+                            )
+                        }
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+        item(key = "identity", contentType = "identity") {
+            Box(column) {
+                IdentityRow(
+                    name = model.displayName,
+                    syncStatus = model.deviceNameSyncStatus,
+                    onEdit = onEditName,
+                )
+            }
+        }
+        if (asPane) {
+            items(pages, key = { it.name }, contentType = { "page" }) { page ->
+                SettingsPaneRow(
+                    title = page.title,
+                    icon = settingsIcon(page),
+                    value = valueFor(page).takeIf { page == FlashSettingsPage.HUB && hubProblem },
+                    selected = page == selected,
+                    onClick = { onOpenPage(page) },
+                )
             }
         } else {
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-                ) {
-                    content()
+            SettingsIndexGroups.forEachIndexed { index, group ->
+                val shown = group.filter { it in pages }
+                if (shown.isNotEmpty()) {
+                    item(key = "group-$index", contentType = "group") {
+                        SettingsGroup(column) {
+                            shown.forEach { page ->
+                                SettingsRow(
+                                    id = null,
+                                    title = page.title,
+                                    icon = settingsIcon(page),
+                                    value = valueFor(page),
+                                    valueIsProblem = page == FlashSettingsPage.HUB && hubProblem,
+                                    opens = page,
+                                    onClick = { onOpenPage(page) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/**
- * UI-050 entrance: alpha + a short rise driven by the shared stagger progress, read inside
- * `graphicsLayer` so the reveal is a render pass and never recomposes the row.
- */
+/** One page in the list beside the open one. */
 @Composable
-private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
-    if (FlashTheme.ultraLowUi || FlashTheme.motion.reduceMotion) {
-        content()
-        return
-    }
-    val progress = FlashTheme.motion.rememberStaggerProgress(index = index, key = Unit)
-    Box(
-        Modifier.graphicsLayer {
-            alpha = progress.value
-            translationY = (1f - progress.value) * StaggerRise.toPx()
-        },
-    ) { content() }
-}
-
-private val StaggerRise = 12.dp
-
-@Composable
-private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    // A column, not a box: a card with two parts must stack them (ERROR-1164).
-    Column(
-        Modifier
+private fun SettingsPaneRow(title: String, icon: FlashIconSpec, value: String?, selected: Boolean, onClick: () -> Unit) {
+    val colors = FlashTheme.colors
+    val type = FlashTheme.typography
+    val source = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
             .fillMaxWidth()
             .clip(FlashShapes.button)
-            .background(FlashTheme.colors.backgroundSurface)
-            .padding(FlashSpacing.space12),
-    ) { content() }
+            .background(if (selected) colors.accentPrimary.copy(alpha = 0.12f) else Color.Transparent)
+            .settingsInk(source)
+            .selectable(
+                selected = selected,
+                interactionSource = source,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .heightIn(min = FlashSpacing.space44)
+            .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space8),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space12),
+    ) {
+        FlashIcon(
+            icon = icon,
+            tint = if (selected) colors.textLink else colors.textSecondary,
+            size = FlashSpacing.space20,
+            contentDescription = null,
+        )
+        FlashText(
+            text = title,
+            style = if (selected) type.bodyEmphasis else type.bodyDefault,
+            color = colors.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        if (value != null) FlashText(text = value, style = type.captionDefault, color = colors.textError)
+    }
+}
+
+/** A page: its name (with the way back, where there is one) above its scrolling groups. */
+@Composable
+private fun SettingsPageView(
+    page: FlashSettingsPage,
+    onBack: (() -> Unit)?,
+    asPane: Boolean,
+    bottomInset: Dp,
+    modifier: Modifier,
+    content: @Composable () -> Unit,
+) {
+    val colors = FlashTheme.colors
+    val max = if (asPane) SettingsPaneMaxWidth else SettingsMaxWidth
+    val side = if (asPane) FlashSpacing.space24 else FlashSpacing.space16
+    Column(modifier.background(colors.backgroundApp)) {
+        Row(
+            modifier = Modifier
+                .padding(start = side, end = side, top = if (asPane) FlashSpacing.space16 else FlashSpacing.space4)
+                .settingsColumn(max)
+                .heightIn(min = FlashDimensions.minTouchTarget),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                val source = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        // The arrow itself lines up with the cards; its touch area reaches into the margin.
+                        .offset(x = -FlashSpacing.space12)
+                        .size(FlashDimensions.minTouchTarget)
+                        .clip(CircleShape)
+                        .settingsInk(source)
+                        .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onBack)
+                        .semantics { contentDescription = "Back" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FlashIcon(icon = FlashIcons.Back, tint = colors.textPrimary, size = FlashDimensions.iconMd, contentDescription = null)
+                }
+            }
+            FlashText(
+                text = page.title,
+                style = FlashTheme.typography.headingLarge,
+                color = colors.textPrimary,
+                modifier = Modifier
+                    .weight(1f)
+                    // Room around a name that needs two lines at a large text size.
+                    .padding(start = if (onBack == null) FlashSpacing.space16 else 0.dp, top = FlashSpacing.space8, bottom = FlashSpacing.space8)
+                    .semantics { heading() },
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(start = side, end = side, top = FlashSpacing.space8, bottom = FlashSpacing.space24 + bottomInset)
+                .settingsColumn(max),
+            verticalArrangement = Arrangement.spacedBy(FlashSpacing.space20),
+        ) { content() }
+    }
 }
 
 @Composable
@@ -2107,35 +2151,34 @@ private fun IdentityRow(
     onEdit: () -> Unit,
 ) {
     val colors = FlashTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
+    val source = remember { MutableInteractionSource() }
     val editable = FlashSettingsMath.isDeviceNameEditable(syncStatus)
     val statusText = FlashSettingsMath.deviceNameSyncStatusText(syncStatus)
-    val contentDesc = FlashSettingsMath.identityContentDescription(name, syncStatus)
-    val clickModifier = if (editable) {
-        Modifier
-            .flashPressScale(interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClickLabel = "Edit display name",
-                onClick = onEdit,
-            )
-    } else {
-        Modifier
-    }
+    val description = FlashSettingsMath.identityContentDescription(name, syncStatus)
+    SettingRendered(FlashSettingId.NAME, onEdit.takeIf { editable })
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = FlashDimensions.minTouchTarget)
-            .clip(FlashShapes.button)
+            .clip(RoundedCornerShape(FlashShapes.radius20))
             .background(colors.backgroundSurface)
-            .then(clickModifier)
-            .padding(FlashSpacing.space12)
-            .semantics(mergeDescendants = true) {
-                contentDescription = contentDesc
-            },
+            .then(
+                if (editable) {
+                    Modifier.settingsInk(source).clickable(
+                        interactionSource = source,
+                        indication = null,
+                        role = Role.Button,
+                        onClickLabel = "Edit name",
+                        onClick = onEdit,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .heightIn(min = 80.dp)
+            .padding(horizontal = FlashSpacing.space16, vertical = FlashSpacing.space12)
+            .semantics(mergeDescendants = true) { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space14),
     ) {
         Box(
             Modifier
@@ -2150,27 +2193,13 @@ private fun IdentityRow(
                 color = colors.textLink,
             )
         }
-        Spacer(Modifier.width(FlashSpacing.space12))
         Column(Modifier.weight(1f)) {
             FlashText(text = name, style = FlashTheme.typography.bodyEmphasis, color = colors.textPrimary)
             FlashText(
-                text = FlashOrgStrings.DEVICE_NAME_SUBTITLE,
-                style = FlashTheme.typography.metadataDefault,
-                color = colors.textTertiary,
+                text = statusText ?: FlashOrgStrings.DEVICE_NAME_SUBTITLE,
+                style = FlashTheme.typography.captionDefault,
+                color = if (syncStatus == FlashDeviceNameSyncStatus.QUEUED) colors.textLink else colors.textSecondary,
             )
-            if (statusText != null) {
-                FlashText(
-                    text = statusText,
-                    style = FlashTheme.typography.metadataDefault,
-                    color = if (syncStatus == FlashDeviceNameSyncStatus.QUEUED) {
-                        colors.textLink
-                    } else {
-                        colors.textSecondary
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
         FlashIcon(
             icon = if (editable) FlashIcons.Edit else FlashIcons.Encryption,
@@ -2204,8 +2233,8 @@ private fun ThemeModeSegmented(
         Modifier
             .fillMaxWidth()
             .height(SegmentTrackHeight)
-            .clip(FlashShapes.navBar)
-            .background(colors.backgroundSurfaceSubtle)
+            .clip(SegmentTrackShape)
+            .background(colors.backgroundSurface)
             .selectableGroup(),
     ) {
         Box(
@@ -2223,7 +2252,7 @@ private fun ThemeModeSegmented(
                         placeable.placeRelative(x, pad4Px)
                     }
                 }
-                .clip(FlashShapes.navBar)
+                .clip(FlashShapes.button)
                 .background(colors.accentFill),
         )
         Row(Modifier.fillMaxSize()) {
@@ -2257,7 +2286,8 @@ private fun ThemeModeSegmented(
     }
 }
 
-private val SegmentTrackHeight = FlashDimensions.minTouchTarget
+private val SegmentTrackHeight = 52.dp
+private val SegmentTrackShape = RoundedCornerShape(FlashShapes.radius16)
 
 /**
  * Task 7a: one accent-preset picker. "Default" means the authored Flash palette; every other chip
@@ -2288,14 +2318,11 @@ private fun ThemePresetCard(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space2)) {
-            FlashText(text = "Theme presets", style = typography.bodyDefault, color = colors.textPrimary)
-            FlashText(
-                text = "Shareable accent presets. Surfaces and text stay Flash's own.",
-                style = typography.metadataDefault,
-                color = colors.textSecondary,
-            )
-        }
+        FlashText(
+            text = "Changes the accent. Backgrounds and text keep Flash's own colours.",
+            style = typography.captionDefault,
+            color = colors.textSecondary,
+        )
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2559,18 +2586,11 @@ private fun AppIconPicker(
             .testTag("app_icon_picker"),
         verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space2)) {
-            FlashText(
-                text = "App icon",
-                style = typography.bodyDefault,
-                color = colors.textPrimary,
-            )
-            FlashText(
-                text = "Choose the Flash icon shown on your home screen",
-                style = typography.metadataDefault,
-                color = colors.textSecondary,
-            )
-        }
+        FlashText(
+            text = "Shown on your home screen.",
+            style = typography.captionDefault,
+            color = colors.textSecondary,
+        )
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2675,476 +2695,6 @@ private fun AppIconPreviewBadge(icon: FlashLauncherIconOption) {
                 }
             },
     )
-}
-
-/** C1: the six interface-size steps plus "Reset to 100 %"; a step applies when it is picked (plan D3). */
-@Composable
-private fun InterfaceSizeOptions(current: Float, onSelected: (Float) -> Unit) {
-    val shown = FlashInterfaceScale.nearestStep(current)
-    Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space4)) {
-        SettingsModeOptions(
-            title = FlashCustomizationCopy.INTERFACE_SIZE_TITLE,
-            options = FlashInterfaceScale.STEPS,
-            selected = shown,
-            labelFor = FlashInterfaceScale::label,
-            subtitle = FlashCustomizationCopy.INTERFACE_SIZE_SUBTITLE,
-            onSelected = onSelected,
-        )
-        if (shown != FlashInterfaceScale.DEFAULT) {
-            FlashSettingsTextButton(
-                label = FlashCustomizationCopy.INTERFACE_SIZE_RESET,
-                color = FlashTheme.colors.textLink,
-                onClick = { onSelected(FlashInterfaceScale.DEFAULT) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun PerformanceModeSegmented(
-    selected: FlashPerformanceMode?,
-    detected: FlashPerformanceMode,
-    onSelected: (FlashPerformanceMode?) -> Unit,
-) {
-    SettingsModeOptions(
-        title = "Performance mode",
-        options = listOf(null, FlashPerformanceMode.ULTRA_LOW, FlashPerformanceMode.LOW,
-            FlashPerformanceMode.MEDIUM, FlashPerformanceMode.HIGH),
-        selected = selected,
-        labelFor = FlashSettingsMath::performanceModeLabel,
-        subtitle = FlashSettingsMath.performanceModeSubtitle(pinned = selected, detected = detected),
-        onSelected = onSelected,
-    )
-}
-
-@Composable
-private fun DiscoveryModeSegmented(selected: String, onSelected: (String) -> Unit) {
-    SettingsModeOptions(
-        title = "Discovery mode",
-        options = listOf("STANDARD", "GHOST", "ECO", "BOOST"),
-        selected = selected.uppercase(),
-        labelFor = FlashSettingsMath::discoveryModeShortLabel,
-        subtitle = FlashSettingsMath.discoveryModeSubtitle(selected),
-        onSelected = onSelected,
-    )
-}
-
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun <T> SettingsModeOptions(
-    title: String,
-    options: List<T>,
-    selected: T,
-    labelFor: (T) -> String,
-    subtitle: String,
-    onSelected: (T) -> Unit,
-    enabled: Boolean = true,
-) {
-    val colors = FlashTheme.colors
-    val typography = FlashTheme.typography
-    val haptics = rememberFlashHaptics()
-    Column(verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8)) {
-        FlashText(title, style = typography.bodyDefault, color = if (enabled) colors.textPrimary else colors.textTertiary)
-        Layout(
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            content = {
-                options.forEach { option ->
-                    val checked = option == selected
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = FlashDimensions.minTouchTarget)
-                            .clip(FlashShapes.bubbleGrouped)
-                            .background(
-                                when {
-                                    checked && enabled -> colors.accentFill
-                                    checked -> colors.backgroundSurfaceStrong
-                                    else -> colors.backgroundSurfaceSubtle
-                                },
-                            )
-                            .selectable(selected = checked, enabled = enabled, role = Role.RadioButton) {
-                                if (!checked) {
-                                    haptics(FlashHaptic.Tick)
-                                    onSelected(option)
-                                }
-                            }
-                            .padding(horizontal = FlashSpacing.space8, vertical = FlashSpacing.space4),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        FlashText(
-                            text = labelFor(option),
-                            style = typography.captionEmphasis,
-                            color = when {
-                                !enabled -> colors.textTertiary
-                                checked -> colors.onAccentFill
-                                else -> colors.textPrimary
-                            },
-                        )
-                    }
-                }
-            },
-        ) { measurables, constraints ->
-            val n = measurables.size
-            if (n == 0) {
-                layout(0, 0) {}
-            } else {
-                val gap2Px = FlashSpacing.space2.roundToPx()
-                val gap8Px = FlashSpacing.space8.roundToPx()
-                val minTouchPx = FlashDimensions.minTouchTarget.roundToPx()
-                val minNeeded = measurables.maxOf { it.maxIntrinsicWidth(constraints.maxHeight) }
-                    .coerceAtLeast(minTouchPx)
-                val clampedMinW = minTouchPx.coerceAtMost(constraints.maxWidth)
-                val clampedMinH = minTouchPx.coerceAtMost(constraints.maxHeight)
-                val inline = constraints.hasBoundedWidth &&
-                    constraints.maxWidth >= minNeeded * n + gap2Px * (n - 1)
-                if (inline) {
-                    val totalGap = gap2Px * (n - 1)
-                    val available = (constraints.maxWidth - totalGap).coerceAtLeast(0)
-                    val baseSlot = available / n
-                    val remainder = available % n
-                    val placeables = measurables.mapIndexed { index, measurable ->
-                        val slotW = baseSlot + if (index < remainder) 1 else 0
-                        measurable.measure(
-                            constraints.copy(minWidth = slotW, maxWidth = slotW, minHeight = clampedMinH),
-                        )
-                    }
-                    val height = placeables.maxOf { it.height }
-                        .coerceAtLeast(clampedMinH)
-                        .coerceIn(constraints.minHeight, constraints.maxHeight)
-                    layout(constraints.maxWidth, height) {
-                        var x = 0
-                        for (p in placeables) {
-                            p.placeRelative(x, (height - p.height) / 2)
-                            x += p.width + gap2Px
-                        }
-                    }
-                } else {
-                    val childConstraints = constraints.copy(minWidth = clampedMinW, minHeight = clampedMinH)
-                    val placeables = measurables.map { it.measure(childConstraints) }
-                    val maxW = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
-                    val rows = mutableListOf<List<Placeable>>()
-                    var currentRow = mutableListOf<Placeable>()
-                    var rowWidth = 0
-                    for (p in placeables) {
-                        val needed = if (currentRow.isEmpty()) p.width else rowWidth + gap8Px + p.width
-                        if (currentRow.isNotEmpty() && needed > maxW) {
-                            rows.add(currentRow)
-                            currentRow = mutableListOf(p)
-                            rowWidth = p.width
-                        } else {
-                            currentRow.add(p)
-                            rowWidth = needed
-                        }
-                    }
-                    if (currentRow.isNotEmpty()) rows.add(currentRow)
-                    val totalHeight = (
-                        rows.sumOf { row -> row.maxOf { it.height } } +
-                            gap8Px * (rows.size - 1).coerceAtLeast(0)
-                        ).coerceIn(constraints.minHeight, constraints.maxHeight)
-                    val layoutWidth = if (constraints.hasBoundedWidth) {
-                        constraints.maxWidth
-                    } else {
-                        rows.maxOf { row -> row.sumOf { it.width } + gap8Px * (row.size - 1).coerceAtLeast(0) }
-                    }
-                    layout(layoutWidth, totalHeight) {
-                        var y = 0
-                        for (row in rows) {
-                            val rowH = row.maxOf { it.height }
-                            var x = 0
-                            for (p in row) {
-                                p.placeRelative(x, y + (rowH - p.height) / 2)
-                                x += p.width + gap8Px
-                            }
-                            y += rowH + gap8Px
-                        }
-                    }
-                }
-            }
-        }
-        FlashText(subtitle, style = typography.captionDefault, color = colors.textSecondary)
-    }
-}
-
-@Composable
-private fun SwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    /**
-     * OPT-O24-05: whether toggling this row writes the setting immediately.
-     *
-     * True (the normal case) moves the thumb on the spot and drops the local value as soon as the
-     * stored value arrives. False is for a toggle whose change is not the write itself — a row that
-     * only opens a confirmation dialog — because the switch must never show a state that no write is
-     * behind: a cancelled or never-issued write would otherwise leave it on the new position for good
-     * while the stored setting stayed where it was.
-     */
-    optimistic: Boolean = true,
-) {
-    val colors = FlashTheme.colors
-    val haptics = rememberFlashHaptics()
-    val interactionSource = remember { MutableInteractionSource() }
-    // The latch only exists for a row that writes; it re-syncs whenever the stored value arrives.
-    var optimisticChecked by remember(checked) { mutableStateOf(checked) }
-    val shownChecked = if (optimistic) optimisticChecked else checked
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = FlashDimensions.minTouchTarget)
-            .then(if (enabled) Modifier.flashPressScale(interactionSource) else Modifier)
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurface)
-            // Role.Switch + toggleable gives TalkBack the real on/off state and the
-            // "double-tap to toggle" affordance; a clickable + contentDescription pair
-            // announced the state only at first read and never on change.
-            .toggleable(
-                value = shownChecked,
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Switch,
-                onValueChange = { next ->
-                    if (optimistic) optimisticChecked = next
-                    haptics(FlashHaptic.Tick)
-                    onCheckedChange(next)
-                },
-            )
-            .padding(horizontal = FlashSpacing.space12, vertical = FlashSpacing.space12)
-            .semantics(mergeDescendants = true) {
-                contentDescription = title
-                stateDescription = if (shownChecked) "on" else "off"
-            },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            FlashText(
-                text = title,
-                style = FlashTheme.typography.bodyDefault,
-                color = if (enabled) colors.textPrimary else colors.textTertiary,
-            )
-            FlashText(
-                text = subtitle,
-                style = FlashTheme.typography.metadataDefault,
-                color = colors.textTertiary,
-            )
-        }
-        Spacer(Modifier.width(FlashSpacing.space8))
-        FlashSwitch(checked = shownChecked, enabled = enabled)
-    }
-}
-
-/** Flash-drawn switch: pill track + spring thumb, no Material Switch. */
-@Composable
-private fun FlashSwitch(checked: Boolean, enabled: Boolean = true) {
-    val colors = FlashTheme.colors
-    val motion = FlashTheme.motion
-    val thumbOffset = animateDpAsState(
-        targetValue = if (checked) SwitchThumbTravel else FlashSpacing.space2,
-        animationSpec = motion.springSnappySpec(),
-        label = "flashSwitchThumb",
-    )
-    val baseTrack = if (checked) colors.accentFill else colors.borderStrong
-    val baseThumb = if (checked) colors.onAccentFill else colors.backgroundSurface
-    val trackTint by animateColorAsState(
-        targetValue = if (enabled) baseTrack else baseTrack.copy(alpha = 0.45f),
-        animationSpec = motion.tweenFastSpec(),
-        label = "flashSwitchTrack",
-    )
-    val thumbTint by animateColorAsState(
-        targetValue = if (enabled) baseThumb else baseThumb.copy(alpha = 0.75f),
-        animationSpec = motion.tweenFastSpec(),
-        label = "flashSwitchThumbTint",
-    )
-    Box(
-        Modifier
-            .width(SwitchTrackWidth)
-            .height(SwitchTrackHeight)
-            .clip(FlashShapes.navBar)
-            .background(trackTint),
-    ) {
-        Box(
-            Modifier
-                .offset {
-                    IntOffset(thumbOffset.value.roundToPx(), FlashSpacing.space2.roundToPx())
-                }
-                .size(SwitchTrackHeight - FlashSpacing.space4)
-                .clip(CircleShape)
-                .background(thumbTint),
-        )
-    }
-}
-
-private val SwitchTrackWidth = 44.dp
-private val SwitchTrackHeight = 24.dp
-private val SwitchThumbTravel = SwitchTrackWidth - SwitchTrackHeight + FlashSpacing.space2
-
-@Composable
-private fun ValueRow(
-    iconSpec: com.transfer.flash.ui.icons.FlashIconSpec,
-    title: String,
-    subtitle: String,
-    value: String?,
-    onClick: (() -> Unit)? = null,
-    destructive: Boolean = false,
-) {
-    val colors = FlashTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val clickModifier = if (onClick != null) {
-        Modifier
-            .flashPressScale(interactionSource)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClickLabel = title,
-                onClick = onClick,
-            )
-    } else {
-        Modifier
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = FlashDimensions.minTouchTarget)
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurface)
-            .then(clickModifier)
-            .padding(FlashSpacing.space12)
-            .semantics(mergeDescendants = true) {
-                contentDescription = listOfNotNull(title, subtitle, value).joinToString(", ")
-            },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FlashIcon(
-            icon = iconSpec,
-            tint = if (destructive) colors.textError else colors.textSecondary,
-            size = FlashDimensions.iconMd,
-            contentDescription = null,
-        )
-        Spacer(Modifier.width(FlashSpacing.space12))
-        Column(Modifier.weight(1f)) {
-            FlashText(
-                text = title,
-                style = FlashTheme.typography.bodyDefault,
-                color = if (destructive) colors.textError else colors.textPrimary,
-            )
-            FlashText(
-                text = subtitle,
-                style = FlashTheme.typography.metadataDefault,
-                color = colors.textTertiary,
-            )
-        }
-        if (value != null) {
-            Spacer(Modifier.width(FlashSpacing.space8))
-            FlashText(
-                text = value,
-                style = FlashTheme.typography.metadataDefault,
-                color = colors.textSecondary,
-            )
-        }
-        if (onClick != null) {
-            Spacer(Modifier.width(FlashSpacing.space4))
-            FlashIcon(
-                icon = FlashIcons.ChevronDown,
-                tint = if (destructive) colors.textError else colors.textTertiary,
-                size = FlashDimensions.iconSm,
-                contentDescription = null,
-                modifier = Modifier.rotate(-90f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun StorageUsageCard(
-    model: FlashSettingsModel,
-    onRefresh: () -> Unit,
-    onClear: () -> Unit,
-) {
-    val colors = FlashTheme.colors
-    // The host no longer measures received storage during activity start-up (OPT-O01-02 moved that database work off the
-    // main thread), so the card asks for a fresh figure when it appears instead of showing "0 B" until Refresh is tapped.
-    LaunchedEffect(Unit) { onRefresh() }
-    val clearEnabled = FlashStorageMath.canClearReceivedFiles(
-        totalBytes = model.receivedFilesBytes,
-        isLoading = model.storageUsageLoading,
-        hasError = model.storageUsageError,
-        isClearing = model.clearingReceivedFiles,
-    )
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurface)
-            .padding(FlashSpacing.space12),
-        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FlashIcon(
-                icon = FlashIcons.Archive,
-                tint = colors.textSecondary,
-                size = FlashDimensions.iconMd,
-                contentDescription = null,
-            )
-            Spacer(Modifier.width(FlashSpacing.space12))
-            Column(Modifier.weight(1f)) {
-                FlashText(
-                    text = "Received files",
-                    style = FlashTheme.typography.bodyEmphasis,
-                    color = colors.textPrimary,
-                )
-                FlashText(
-                    text = FlashStorageMath.usageSummary(
-                        totalBytes = model.receivedFilesBytes,
-                        isLoading = model.storageUsageLoading,
-                        hasError = model.storageUsageError,
-                    ),
-                    style = FlashTheme.typography.metadataDefault,
-                    color = if (model.storageUsageError) colors.textError else colors.textTertiary,
-                )
-            }
-            if (model.storageUsageLoading || model.clearingReceivedFiles) {
-                FlashSettingsSpinner(
-                    size = FlashDimensions.iconMd,
-                    tint = colors.accentFill,
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(FlashSpacing.space8, Alignment.End),
-        ) {
-            val refreshEnabled = !model.storageUsageLoading && !model.clearingReceivedFiles
-            FlashSettingsTextButton(
-                label = "Refresh",
-                color = if (refreshEnabled) colors.textLink else colors.textTertiary,
-                enabled = refreshEnabled,
-                onClick = onRefresh,
-                modifier = Modifier.semantics {
-                    contentDescription = if (model.storageUsageLoading) {
-                        "Refreshing received files storage usage"
-                    } else {
-                        "Refresh received files storage usage"
-                    }
-                },
-            )
-            FlashSettingsTextButton(
-                label = "Clear received files",
-                color = if (clearEnabled) colors.textError else colors.textTertiary,
-                enabled = clearEnabled,
-                onClick = onClear,
-                modifier = Modifier.semantics {
-                    contentDescription = if (clearEnabled) {
-                        "Clear all received files"
-                    } else {
-                        "Clear received files unavailable"
-                    }
-                },
-            )
-        }
-    }
 }
 
 @Composable
@@ -3263,25 +2813,6 @@ private fun SettingsSearchField(
 }
 
 @Composable
-private fun ResetDefaultsRow(enabled: Boolean, onClick: () -> Unit) {
-    val colors = FlashTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        FlashSettingsTextButton(
-            label = "Reset to defaults",
-            color = if (enabled) colors.textError else colors.textTertiary,
-            enabled = enabled,
-            onClick = onClick,
-            modifier = Modifier.semantics {
-                contentDescription = if (enabled) "Reset settings to defaults" else "Settings are already at their defaults"
-            },
-        )
-    }
-}
-
-@Composable
 private fun ResetDefaultsDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val colors = FlashTheme.colors
     FlashConfirmHost(
@@ -3289,15 +2820,15 @@ private fun ResetDefaultsDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
         containerColor = colors.backgroundSurface,
         title = {
             FlashText(
-                text = "Reset to defaults?",
+                text = "Reset settings?",
                 style = FlashTheme.typography.headingMedium,
                 color = colors.textPrimary,
             )
         },
         text = {
             FlashText(
-                text = "Appearance, downloads, network, calling, performance and group sharing options go back to " +
-                    "how Flash first shipped. Your name, save location and trusted devices stay as they are.",
+                text = "Every setting goes back to how Flash first came. Your chats, files, name, save location, " +
+                    "trusted devices and company hub stay as they are.",
                 style = FlashTheme.typography.bodyDefault,
                 color = colors.textSecondary,
             )
@@ -3326,7 +2857,7 @@ private fun RestartForSwarmDialog(onRestart: () -> Unit, onLater: () -> Unit) {
         },
         text = {
             FlashText(
-                text = "Group file sharing changes when Flash starts. Restart now to apply it; " +
+                text = "Faster group sharing changes when Flash starts. Restart now to apply it; " +
                     "transfers and calls in progress will stop.",
                 style = FlashTheme.typography.bodyDefault,
                 color = colors.textSecondary,
@@ -3342,43 +2873,33 @@ private fun RestartForSwarmDialog(onRestart: () -> Unit, onLater: () -> Unit) {
 }
 
 @Composable
-private fun AboutCard(model: FlashSettingsModel) {
+private fun LeaveHubDialog(hubName: String?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val colors = FlashTheme.colors
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurface)
-            .padding(FlashSpacing.space12),
-        verticalArrangement = Arrangement.spacedBy(FlashSpacing.space4),
-    ) {
-        AboutLine("Version", model.appVersion)
-        AboutLine("Protocol", model.protocolVersion)
-        AboutLine("Device id", model.deviceIdShort.take(8))
-        FlashText(
-            text = "Flash keeps your files on your network — no cloud, no accounts.",
-            style = FlashTheme.typography.metadataDefault,
-            color = colors.textTertiary,
-        )
-    }
-}
-
-@Composable
-private fun AboutLine(label: String, value: String) {
-    val colors = FlashTheme.colors
-    Row {
-        FlashText(
-            text = label,
-            style = FlashTheme.typography.captionDefault,
-            color = colors.textTertiary,
-            modifier = Modifier.width(FlashSpacing.space40 * 2),
-        )
-        FlashText(
-            text = value,
-            style = FlashTheme.typography.captionDefault,
-            color = colors.textSecondary,
-        )
-    }
+    FlashConfirmHost(
+        onDismiss = onDismiss,
+        containerColor = colors.backgroundSurface,
+        title = {
+            FlashText(
+                text = "Leave ${hubName ?: "the company hub"}?",
+                style = FlashTheme.typography.headingMedium,
+                color = colors.textPrimary,
+            )
+        },
+        text = {
+            FlashText(
+                text = "This removes your work certificate from this device and stops messages through the hub. " +
+                    "To come back, you need to join again.",
+                style = FlashTheme.typography.bodyDefault,
+                color = colors.textSecondary,
+            )
+        },
+        confirmButton = {
+            FlashSettingsTextButton(label = "Leave", color = colors.textError, onClick = onConfirm)
+        },
+        dismissButton = {
+            FlashSettingsTextButton(label = "Cancel", color = colors.textSecondary, onClick = onDismiss)
+        },
+    )
 }
 
 /** Shared Flash-themed text button (`>= 48.dp` hit target, zero M3 `TextButton`/`Text` leakage). */

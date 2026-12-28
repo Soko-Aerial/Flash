@@ -610,6 +610,28 @@ class DesktopShellBehaviorTest {
                 showRadioGateway = true,
             ),
         )
+        // An open settings page goes back one level, but the radio screen drawn over it closes first.
+        for ((radio, expected) in listOf(
+            false to DesktopEscapeAction.SettingsBack,
+            true to DesktopEscapeAction.CloseRadioGateway,
+        )) {
+            assertEquals(
+                expected,
+                resolveDesktopEscapeAction(
+                    pttActive = false,
+                    isSearching = false,
+                    destination = FlashDestination.Settings,
+                    hubEnrolled = false,
+                    stackSize = 1,
+                    twoPane = false,
+                    selectedChatConversationId = null,
+                    hasSelectedTransferItem = false,
+                    hasSelectedNearbyPeer = false,
+                    showRadioGateway = radio,
+                    settingsCanGoBack = true,
+                ),
+            )
+        }
     }
 
     @Test

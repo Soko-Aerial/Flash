@@ -10,6 +10,7 @@ import com.transfer.flash.core.transfer.model.FlashTransfer
 import com.transfer.flash.core.transfer.model.FlashTransferDirection
 import com.transfer.flash.core.transfer.model.FlashTransferId
 import com.transfer.flash.core.transfer.model.FlashTransferState
+import com.transfer.flash.ui.settings.FlashNotificationSetting
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -247,6 +248,80 @@ class DesktopNotificationManagerTest {
         manager.handleTransfersUpdate(listOf(other))
         manager.handleTransfersUpdate(listOf(other.copy(state = FlashTransferState.Completed, bytesDone = 1000L)))
         assertEquals(listOf("test 1", "Transfer Complete", "Transfer Complete"), notifications.map { it.title })
+    }
+
+    @Test
+    fun eachNotificationSwitchSilencesOnlyItsOwnKind() {
+        val transfer = FlashTransfer(
+            id = FlashTransferId("tx-kind"),
+            peerName = "Phone",
+            direction = FlashTransferDirection.Receiving,
+            fileName = "movie.mp4",
+            bytesTotal = 1000L,
+            bytesDone = 500L,
+            state = FlashTransferState.Transferring,
+        )
+        val call = FlashCallUiState(
+            callId = "call-kind", peerId = "peer-1", peerName = "Alice",
+            direction = FlashCallDirection.INCOMING, video = false, state = FlashCallState.RINGING,
+        )
+        val pairing = FlashPairingCoordinator.PairingUi(
+            peerName = "Pixel 8", phase = PairingPhase.RequestReceived, secondsLeft = 60, numericCode = "123456",
+        )
+        fun titlesWithout(off: FlashNotificationSetting?): List<String> {
+            val notifications = mutableListOf<Notification>()
+            val manager = DesktopNotificationManager(
+                engine = testDesktopEngine(stateDir = tempFolder.newFolder()),
+                scope = testScope,
+                sendNotification = { notifications.add(it) },
+                isWindowVisible = { false },
+                activeConversationId = { null },
+                isNotificationsEnabled = { true },
+                isKindEnabled = { it != off },
+            )
+            manager.handleInboundMessage("conv-1", "Alice", "Hello", null)
+            manager.handleTransfersUpdate(listOf(transfer))
+            manager.handleTransfersUpdate(listOf(transfer.copy(state = FlashTransferState.Completed, bytesDone = 1000L)))
+            manager.handleCallUpdate(call)
+            manager.handlePairingUpdate(pairing)
+            return notifications.map { it.title }
+        }
+
+        val all = titlesWithout(null)
+        assertEquals(listOf("Alice", "Transfer Complete", "Incoming Voice Call", "Pairing request from Pixel 8"), all)
+        for ((kind, title) in listOf(
+            FlashNotificationSetting.MESSAGES to "Alice",
+            FlashNotificationSetting.TRANSFERS to "Transfer Complete",
+            FlashNotificationSetting.CALLS to "Incoming Voice Call",
+            FlashNotificationSetting.PAIRING to "Pairing request from Pixel 8",
+        )) {
+            assertEquals("$kind off", all - title, titlesWithout(kind))
+        }
+    }
+
+    @Test
+    fun hiddenMessageTextNamesTheSenderAndNothingElse() {
+        val notifications = mutableListOf<Notification>()
+        val manager = DesktopNotificationManager(
+            engine = testDesktopEngine(stateDir = tempFolder.newFolder("desktop_state")),
+            scope = testScope,
+            sendNotification = { notifications.add(it) },
+            isWindowVisible = { false },
+            activeConversationId = { null },
+            isNotificationsEnabled = { true },
+            isKindEnabled = { it != FlashNotificationSetting.MESSAGE_TEXT },
+        )
+
+        manager.handleInboundMessage("conv-1", "Alice", "the secret plan", null)
+        manager.handleInboundMessage("group-1", "Bob", "the secret plan", "Dev Team")
+        manager.handleInboundAttachment("conv-2", "Cleo", "secret.pdf", "application/pdf", null)
+
+        assertEquals(
+            listOf("Alice" to "New message", "Dev Team" to "Bob: New message", "Cleo" to "Sent a file"),
+            notifications.map { it.title to it.message },
+        )
+        val cards = manager.toastCards.value.joinToString { listOf(it.title, it.detail, it.fileType).toString() }
+        assertFalse(cards, cards.contains("secret") || cards.contains("PDF"))
     }
 
     @Test

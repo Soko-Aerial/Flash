@@ -656,6 +656,8 @@ public class DesktopEngine(
                 chatRepository = chat,
                 isCallActive = { callsImpl?.activeCall?.value?.let { it.state != FlashCallState.ENDED } == true },
                 isServingEnabled = { _discoveryMode.value != FlashDiscoveryMode.ECO },
+                isHelpingOthers = { _settings.value.swarmHelpShare },
+                isKeepingFinished = { _settings.value.swarmKeepFinishedFiles },
             )
             swarmBinding = binding
             scope.launch {

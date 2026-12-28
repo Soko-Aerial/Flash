@@ -27,6 +27,7 @@ import com.transfer.flash.core.transfer.model.FlashTransfer
 import com.transfer.flash.core.transfer.model.FlashTransferDirection
 import com.transfer.flash.core.transfer.model.FlashTransferState
 import com.transfer.flash.ui.navigation.FlashDestination
+import com.transfer.flash.ui.settings.FlashNotificationSetting
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
@@ -165,6 +166,9 @@ object FlashNotificationManager {
     /** How many recent lines a conversation notification carries; Android caps the retained set anyway. */
     private const val MESSAGING_STYLE_MAX_MESSAGES = 6
 
+    /** Stands in for what was written, on the lock screen and wherever "Show message text" is off. */
+    private const val HIDDEN_MESSAGE_BODY = "New message"
+
     private const val TRANSFER_NOTIFICATION_TAG_PREFIX = "flash.transfer:"
 
     /**
@@ -280,6 +284,7 @@ object FlashNotificationManager {
     ): Unit = synchronized(conversationLock) {
         // Suppression first: the person is reading this exact thread, so nothing is added to the history
         // either — otherwise the next unrelated notification would replay a message they already saw.
+        if (!FlashNotificationPrefs.isOn(context, FlashNotificationSetting.MESSAGES)) return@synchronized
         if (isSuppressed(conversationId)) return@synchronized
         restoreTranscriptIfLost(context, conversationId)
         val resolution = resolveConversation(conversationId, senderName, groupTitle)
@@ -300,7 +305,7 @@ object FlashNotificationManager {
             val content = messageBodyForNotice(
                 conversationId,
                 if (resolution.isGroup) senderName else resolution.title,
-                text,
+                if (showsMessageText(context)) text else HIDDEN_MESSAGE_BODY,
                 if (resolution.isGroup) resolution.title else groupTitle,
             )
             postNotice(context, conversationId, content.title, content.body)
@@ -315,6 +320,7 @@ object FlashNotificationManager {
         mimeType: String,
         groupTitle: String? = null,
     ): Unit = synchronized(conversationLock) {
+        if (!FlashNotificationPrefs.isOn(context, FlashNotificationSetting.MESSAGES)) return@synchronized
         if (isSuppressed(conversationId)) return@synchronized
         restoreTranscriptIfLost(context, conversationId)
         val resolution = resolveConversation(conversationId, senderName, groupTitle)
@@ -330,13 +336,13 @@ object FlashNotificationManager {
         }
         if (posted.isFailure) {
             posted.exceptionOrNull()?.let { Log.w(TAG, "Falling back to a plain attachment notice", it) }
-            val content = attachmentNotificationContent(
-                conversationId,
-                if (resolution.isGroup) senderName else resolution.title,
-                fileName,
-                mimeType,
-                if (resolution.isGroup) resolution.title else groupTitle,
-            )
+            val sender = if (resolution.isGroup) senderName else resolution.title
+            val group = if (resolution.isGroup) resolution.title else groupTitle
+            val content = if (showsMessageText(context)) {
+                attachmentNotificationContent(conversationId, sender, fileName, mimeType, group)
+            } else {
+                messageBodyForNotice(conversationId, sender, HIDDEN_MESSAGE_BODY, group)
+            }
             postNotice(context, conversationId, content.title, content.body)
         }
     }
@@ -355,6 +361,7 @@ object FlashNotificationManager {
         groupName: String,
         applicantName: String,
     ) {
+        if (!FlashNotificationPrefs.isOn(context, FlashNotificationSetting.MESSAGES)) return
         val title = groupName.ifBlank { "Group" }
         val body = "$applicantName wants to join"
         postNotice(context, groupId, title, body)
@@ -510,8 +517,9 @@ object FlashNotificationManager {
     @SuppressLint("MissingPermission")
     fun showTransferProgress(context: Context, transfer: FlashTransfer) {
         val appContext = context.applicationContext
-        initChannels(appContext)
         val transferId = transfer.id.value
+        if (transfersMuted(appContext, transferId)) return
+        initChannels(appContext)
         val isReceiving = transfer.direction == FlashTransferDirection.Receiving
         val content = transferProgressNotificationContent(
             fileName = transfer.fileName,
@@ -569,6 +577,7 @@ object FlashNotificationManager {
     fun showTransferCompleted(context: Context, transfer: FlashTransfer) {
         val appContext = context.applicationContext
         val transferId = transfer.id.value
+        if (transfersMuted(appContext, transferId)) return
 
         // Immediate dismissal if user is already viewing Transfers screen in foreground
         if (appForeground && currentDestination == FlashDestination.Transfers) {
@@ -644,8 +653,9 @@ object FlashNotificationManager {
     @SuppressLint("MissingPermission")
     fun showTransferFailed(context: Context, transfer: FlashTransfer) {
         val appContext = context.applicationContext
-        initChannels(appContext)
         val transferId = transfer.id.value
+        if (transfersMuted(appContext, transferId)) return
+        initChannels(appContext)
         val isReceiving = transfer.direction == FlashTransferDirection.Receiving
         val content = transferFailedNotificationContent(
             fileName = transfer.fileName,
@@ -696,8 +706,9 @@ object FlashNotificationManager {
     @SuppressLint("MissingPermission")
     fun showTransferOffered(context: Context, transfer: FlashTransfer) {
         val appContext = context.applicationContext
-        initChannels(appContext)
         val transferId = transfer.id.value
+        if (transfersMuted(appContext, transferId)) return
+        initChannels(appContext)
         val content = transferOfferedNotificationContent(
             fileName = transfer.fileName,
             bytesTotal = transfer.bytesTotal,
@@ -741,8 +752,9 @@ object FlashNotificationManager {
     @SuppressLint("MissingPermission")
     fun showTransferPaused(context: Context, transfer: FlashTransfer) {
         val appContext = context.applicationContext
-        initChannels(appContext)
         val transferId = transfer.id.value
+        if (transfersMuted(appContext, transferId)) return
+        initChannels(appContext)
         val isReceiving = transfer.direction == FlashTransferDirection.Receiving
         val content = transferPausedNotificationContent(
             fileName = transfer.fileName,
@@ -895,6 +907,7 @@ object FlashNotificationManager {
     @SuppressLint("MissingPermission")
     fun showPairingRequest(context: Context, peerName: String?, peerDeviceId: String? = null) {
         val appContext = context.applicationContext
+        if (!FlashNotificationPrefs.isOn(appContext, FlashNotificationSetting.PAIRING)) return
         initChannels(appContext)
         val resolved = peerDeviceId?.let { runCatching { peerNameResolver?.invoke(it) }.getOrNull() }?.ifBlank { null }
         val name = resolved ?: peerName?.ifBlank { null } ?: "Nearby device"
@@ -1004,10 +1017,11 @@ object FlashNotificationManager {
         rememberDescriptor(conversationId, title, isGroup)
 
         val entries = history.entries(conversationId).takeLast(MESSAGING_STYLE_MAX_MESSAGES)
+        val showText = showsMessageText(appContext)
         val messages = entries.map {
             FlashConversationMessageSpec(
                 senderName = it.senderName,
-                body = it.body,
+                body = if (showText || it.fromSelf) it.body else HIDDEN_MESSAGE_BODY,
                 timestampMs = it.timestampMs,
                 fromSelf = it.fromSelf,
                 notSent = it.state == NotificationLineState.NotSent,
@@ -1068,12 +1082,23 @@ object FlashNotificationManager {
         }.onFailure { Log.w(TAG, "Failed to post conversation notification", it) }
     }
 
+    /** "Show message text". Off names the sender and keeps what they wrote inside the app. */
+    private fun showsMessageText(context: Context): Boolean =
+        FlashNotificationPrefs.isOn(context, FlashNotificationSetting.MESSAGE_TEXT)
+
+    /** True when transfer notifications are off; an older one for the same file is then taken down. */
+    private fun transfersMuted(context: Context, transferId: String): Boolean {
+        if (FlashNotificationPrefs.isOn(context, FlashNotificationSetting.TRANSFERS)) return false
+        clearTransfer(context, transferId)
+        return true
+    }
+
     /** What the lock screen shows for a message notification: that something arrived, never who or what. */
     private fun publicMessageVersion(context: Context): Notification =
         NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification_flash)
             .setContentTitle("Flash")
-            .setContentText("New message")
+            .setContentText(HIDDEN_MESSAGE_BODY)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .build()
 

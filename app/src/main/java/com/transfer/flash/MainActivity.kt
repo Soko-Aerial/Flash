@@ -139,6 +139,7 @@ import com.transfer.flash.core.network.sweep.SweepState
 import com.transfer.flash.core.common.perf.FlashMotionPolicy
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.common.perf.UiScrollGovernor
+import com.transfer.flash.core.common.protocol.FlashProtocol
 import com.transfer.flash.core.common.result.getOrNull
 import com.transfer.flash.core.discovery.FlashDiscoveredEndpoint
 import com.transfer.flash.core.discovery.FlashDiscoveryState
@@ -202,8 +203,10 @@ import com.transfer.flash.ui.settings.FlashLauncherIconOption
 import com.transfer.flash.ui.settings.FlashLauncherIconPresets
 import com.transfer.flash.ui.settings.FlashSettingsModel
 import com.transfer.flash.ui.settings.FlashSettingsMath
+import com.transfer.flash.ui.settings.FlashSettingsPage
 import com.transfer.flash.ui.settings.FlashSettingsScreen
 import com.transfer.flash.ui.settings.FlashThemeMode
+import com.transfer.flash.ui.settings.rememberFlashSettingsNavigation
 import com.transfer.flash.core.common.model.FlashChatWallpaper
 import com.transfer.flash.core.persistence.settings.FlashSettingsDataStore
 import com.transfer.flash.ui.shell.FlashBottomNav
@@ -219,6 +222,7 @@ import com.transfer.flash.ui.throttleLatest
 import com.transfer.flash.core.transfer.model.FlashTransfer
 import com.transfer.flash.core.transfer.model.FlashTransferId
 import com.transfer.flash.notifications.FlashNotificationManager
+import com.transfer.flash.notifications.FlashNotificationPrefs
 import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.core.messaging.model.FlashChatListItemUi
 import com.transfer.flash.core.messaging.model.FlashChatSearchResultsUi
@@ -231,6 +235,7 @@ import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.rememberFlashMotion
 import com.transfer.flash.ui.theme.rememberSystemReduceMotion
 import com.transfer.flash.ui.settings.FlashMotionPreference
+import com.transfer.flash.ui.settings.FlashNotificationSetting
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import java.io.IOException
@@ -1583,6 +1588,8 @@ private fun FlashShell(
     val transfersScroll = rememberLazyListState()
     val nearbyScroll = rememberLazyListState()
     val settingsScroll = rememberLazyListState()
+    // The open Settings page, kept here so leaving the tab and coming back returns to it (ADR-409).
+    val settingsNav = rememberFlashSettingsNavigation()
 
     val isAnyListScrolling by remember {
         derivedStateOf {
@@ -3354,6 +3361,8 @@ private fun FlashShell(
         val callsRelayOnly by store.callsRelayOnly.collectAsStateWithLifecycle(initialValue = false)
         val pinnedPerformanceMode by store.performanceMode.collectAsStateWithLifecycle(initialValue = null)
         val batteryExempt by ignoringBatteryOptimizations.collectAsStateWithLifecycle()
+        val notificationsAllowed by hasNotificationPermission.collectAsStateWithLifecycle()
+        val notificationsOff by remember { FlashNotificationPrefs.off(settingsContext) }.collectAsStateWithLifecycle()
         val receivedStorage by receivedStorageState.collectAsStateWithLifecycle()
         val swarmHelpShare by store.swarmHelpShare.collectAsStateWithLifecycle(initialValue = true)
         val swarmKeepFinishedFiles by store.swarmKeepFinishedFiles.collectAsStateWithLifecycle(initialValue = true)
@@ -3473,6 +3482,14 @@ private fun FlashShell(
             trustedPeerCount = trustedPeers.size,
             saveLocationLabel = "App storage / FlashReceived",
             appVersion = engine.appVersionName,
+            protocolVersion = "FLASH_XFER/${FlashProtocol.VERSION}",
+            dynamicAccentBlockedBy = themePreset?.name,
+            notifyMessages = FlashNotificationSetting.MESSAGES !in notificationsOff,
+            notifyMessageText = FlashNotificationSetting.MESSAGE_TEXT !in notificationsOff,
+            notifyCalls = FlashNotificationSetting.CALLS !in notificationsOff,
+            notifyTransfers = FlashNotificationSetting.TRANSFERS !in notificationsOff,
+            notifyPairing = FlashNotificationSetting.PAIRING !in notificationsOff,
+            notificationsBlocked = !notificationsAllowed,
             deviceIdShort = engine.localDeviceId.take(8).ifBlank { "00000000" },
             receivedFilesBytes = receivedStorage.totalBytes,
             storageUsageLoading = receivedStorage.isLoading,
@@ -3748,6 +3765,11 @@ private fun FlashShell(
             appIcons = appIcons,
             selectedAppIconId = selectedAppIconId,
             onSelectAppIcon = onSelectAppIcon,
+            navigation = settingsNav,
+            onNotificationSettingChanged = { setting, on -> FlashNotificationPrefs.set(settingsContext, setting, on) },
+            onOpenNotificationSettings = onOpenNotificationSettings,
+            // Android 12 brought the wallpaper palette; before that the switch would change nothing.
+            showWallpaperColours = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
             modifier = Modifier.fillMaxSize(),
             listState = settingsScroll,
             bottomInset = tabBottomInset,
@@ -3997,7 +4019,10 @@ private fun FlashShell(
             } else 0,
             pendingApprovals = hubPendingJoins.entries.map { it.key to it.value },
             orgRequest = orgWaitingCard,
-            onOpenOrgRequest = if (orgWaitingCard != null) ({ nav.selectTab(FlashDestination.Settings) }) else null,
+            onOpenOrgRequest = if (orgWaitingCard != null) ({
+                settingsNav.open(FlashSettingsPage.HUB)
+                nav.selectTab(FlashDestination.Settings)
+            }) else null,
             // Task 7c: folders are stored through the shared codec; the screen applies a change
             // immediately and this write makes it survive a restart.
             folders = chatFolders,
@@ -4155,6 +4180,7 @@ private fun FlashShell(
                     },
                     onProfileClick = {
                         selectedChatConversationId = null
+                        settingsNav.open(null)
                         nav.selectTab(FlashDestination.Settings)
                     },
                 )
@@ -4420,6 +4446,7 @@ private fun FlashShell(
                     transfersScroll = transfersScroll,
                     nearbyScroll = nearbyScroll,
                     settingsScroll = settingsScroll,
+                    settingsNav = settingsNav,
                     onClearSelectedConversation = { selectedChatConversationId = null },
                     onReselectHub = { hubReselectTick++ },
                 )
@@ -4503,7 +4530,10 @@ private fun FlashShell(
                 },
                 deviceName = engine.localFriendlyName,
                 currentOrg = enterpriseCreds?.let { it.hubName.ifBlank { it.hubUrl } },
-                onLeave = { nav.selectTab(FlashDestination.Settings) },
+                onLeave = {
+                    settingsNav.open(FlashSettingsPage.HUB)
+                    nav.selectTab(FlashDestination.Settings)
+                },
                 onUseInvite = enrollWithLink,
             )
         }
@@ -4948,6 +4978,7 @@ private fun ShellBottomNavHost(
     transfersScroll: androidx.compose.foundation.lazy.LazyListState,
     nearbyScroll: androidx.compose.foundation.lazy.LazyListState,
     settingsScroll: androidx.compose.foundation.lazy.LazyListState,
+    settingsNav: com.transfer.flash.ui.settings.FlashSettingsNavigation,
     onClearSelectedConversation: () -> Unit,
     onReselectHub: () -> Unit,
 ) {
@@ -4968,7 +4999,8 @@ private fun ShellBottomNavHost(
         FlashDestination.ChatList -> chatListScroll
         FlashDestination.Transfers -> transfersScroll
         FlashDestination.NearbyDevices -> nearbyScroll
-        FlashDestination.Settings -> settingsScroll
+        // An open page scrolls on its own. Following the list behind it would leave the bar hidden with no way to bring it back.
+        FlashDestination.Settings -> settingsScroll.takeIf { settingsNav.page == null }
         else -> null
     }
     val autoNavVisible by rememberAutoNavVisible(activeListScroll)
@@ -4994,6 +5026,10 @@ private fun ShellBottomNavHost(
                 }
                 if (destination == FlashDestination.Hub) {
                     onReselectHub()
+                    return@FlashBottomNav
+                }
+                if (destination == FlashDestination.Settings && settingsNav.page != null) {
+                    settingsNav.open(null)
                     return@FlashBottomNav
                 }
                 val listState = when (destination) {
@@ -5696,9 +5732,12 @@ private fun ActiveCallOverlayHost(
     LaunchedEffect(holdToEar) { proximity.hold(holdToEar) }
     DisposableEffect(proximity) { onDispose { proximity.hold(false) } }
     LaunchedEffect(activeCall) {
-        when (activeCall?.state) {
+        when (val phase = activeCall?.state) {
             FlashCallState.DIALING, FlashCallState.RINGING -> {
-                FlashCallService.start(callContext)
+                val callsOn = FlashNotificationPrefs.isOn(callContext, FlashNotificationSetting.CALLS)
+                if (com.transfer.flash.debug.callMayAlert(phase, callsOn, FlashNotificationManager.appForeground)) {
+                    FlashCallService.start(callContext)
+                }
             }
             null -> FlashCallService.stop(callContext)
             else -> { /* keep FGS running */ }

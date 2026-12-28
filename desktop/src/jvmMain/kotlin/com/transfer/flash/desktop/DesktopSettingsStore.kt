@@ -5,6 +5,7 @@ import com.transfer.flash.ui.chat.FlashQuickReactionsCodec
 import com.transfer.flash.ui.settings.FlashEnterMode
 import com.transfer.flash.ui.settings.FlashInterfaceScale
 import com.transfer.flash.ui.settings.FlashMotionPreference
+import com.transfer.flash.ui.settings.FlashNotificationSetting
 import com.transfer.flash.core.common.model.FlashChatWallpaper
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
@@ -41,7 +42,14 @@ public data class DesktopSettings(
     val dynamicAccent: Boolean = false,
     val performanceMode: FlashPerformanceMode? = null,
     val closeToTray: Boolean = true,
+    /** Settings, Notifications: every pop-up at once. The kinds below only count while this is on. */
     val showNotifications: Boolean = true,
+    val notifyMessages: Boolean = true,
+    /** Off names the sender and leaves out what they wrote. */
+    val notifyMessageText: Boolean = true,
+    val notifyCalls: Boolean = true,
+    val notifyTransfers: Boolean = true,
+    val notifyPairing: Boolean = true,
     val autoStartOnBoot: Boolean = false,
     val windowsContextMenu: Boolean = true,
     val uiScale: Float = 1.0f,
@@ -115,7 +123,26 @@ public data class DesktopSettings(
     val quickReactions: List<String> = FlashQuickReactionsCodec.defaults,
     /** Local send_by_enter preference. */
     val sendByEnter: FlashEnterMode = FlashEnterMode.Platform,
-)
+) {
+    /** The stored value of one switch on the Notifications page. */
+    public fun notification(setting: FlashNotificationSetting): Boolean = when (setting) {
+        FlashNotificationSetting.ALL -> showNotifications
+        FlashNotificationSetting.MESSAGES -> notifyMessages
+        FlashNotificationSetting.MESSAGE_TEXT -> notifyMessageText
+        FlashNotificationSetting.CALLS -> notifyCalls
+        FlashNotificationSetting.TRANSFERS -> notifyTransfers
+        FlashNotificationSetting.PAIRING -> notifyPairing
+    }
+
+    public fun withNotification(setting: FlashNotificationSetting, on: Boolean): DesktopSettings = when (setting) {
+        FlashNotificationSetting.ALL -> copy(showNotifications = on)
+        FlashNotificationSetting.MESSAGES -> copy(notifyMessages = on)
+        FlashNotificationSetting.MESSAGE_TEXT -> copy(notifyMessageText = on)
+        FlashNotificationSetting.CALLS -> copy(notifyCalls = on)
+        FlashNotificationSetting.TRANSFERS -> copy(notifyTransfers = on)
+        FlashNotificationSetting.PAIRING -> copy(notifyPairing = on)
+    }
+}
 
 /**
  * File-backed settings for the desktop shell.
@@ -214,6 +241,11 @@ internal class DesktopSettingsStore(
             performanceMode = performanceModeFromKey(props.getProperty(KEY_PERFORMANCE_MODE)),
             closeToTray = props.getProperty(KEY_CLOSE_TO_TRAY, "true").toBoolean(),
             showNotifications = props.getProperty(KEY_SHOW_NOTIFICATIONS, "true").toBoolean(),
+            notifyMessages = props.getProperty(FlashNotificationSetting.MESSAGES.key, "true").toBoolean(),
+            notifyMessageText = props.getProperty(FlashNotificationSetting.MESSAGE_TEXT.key, "true").toBoolean(),
+            notifyCalls = props.getProperty(FlashNotificationSetting.CALLS.key, "true").toBoolean(),
+            notifyTransfers = props.getProperty(FlashNotificationSetting.TRANSFERS.key, "true").toBoolean(),
+            notifyPairing = props.getProperty(FlashNotificationSetting.PAIRING.key, "true").toBoolean(),
             autoStartOnBoot = props.getProperty(KEY_AUTO_START_ON_BOOT, "false").toBoolean(),
             windowsContextMenu = props.getProperty(KEY_WINDOWS_CONTEXT_MENU, "true").toBoolean(),
             // C1: NaN / Infinity in a hand-edited file used to pass coerceIn and reach the density.
@@ -281,7 +313,9 @@ internal class DesktopSettingsStore(
             props.setProperty(KEY_CALLS_RELAY_ONLY, settings.callsRelayOnly.toString())
             props.setProperty(KEY_DYNAMIC_ACCENT, settings.dynamicAccent.toString())
             props.setProperty(KEY_CLOSE_TO_TRAY, settings.closeToTray.toString())
-            props.setProperty(KEY_SHOW_NOTIFICATIONS, settings.showNotifications.toString())
+            for (kind in FlashNotificationSetting.entries) {
+                props.setProperty(kind.key, settings.notification(kind).toString())
+            }
             props.setProperty(KEY_AUTO_START_ON_BOOT, settings.autoStartOnBoot.toString())
             props.setProperty(KEY_WINDOWS_CONTEXT_MENU, settings.windowsContextMenu.toString())
             props.setProperty(KEY_UI_SCALE, FlashInterfaceScale.sanitize(settings.uiScale).toString())
@@ -369,6 +403,7 @@ internal class DesktopSettingsStore(
         const val KEY_DYNAMIC_ACCENT: String = "dynamic_accent"
         const val KEY_PERFORMANCE_MODE: String = "performance_mode"
         const val KEY_CLOSE_TO_TRAY: String = "close_to_tray"
+        /** The same as `FlashNotificationSetting.ALL.key`; the other kinds use their own keys. */
         const val KEY_SHOW_NOTIFICATIONS: String = "show_notifications"
         const val KEY_AUTO_START_ON_BOOT: String = "auto_start_on_boot"
         const val KEY_WINDOWS_CONTEXT_MENU: String = "windows_context_menu"
@@ -429,12 +464,9 @@ internal class DesktopSettingsStore(
             FlashThemeMode.System -> THEME_MODE_SYSTEM
         }
 
-        fun performanceModeFromKey(key: String?): FlashPerformanceMode? = when (key?.trim()?.uppercase()) {
-            "LOW" -> FlashPerformanceMode.LOW
-            "MEDIUM" -> FlashPerformanceMode.MEDIUM
-            "HIGH" -> FlashPerformanceMode.HIGH
-            else -> null
-        }
+        /** Every tier by name, so a new one cannot be saved and then read back as Automatic (ULTRA_LOW was). */
+        fun performanceModeFromKey(key: String?): FlashPerformanceMode? =
+            FlashPerformanceMode.entries.firstOrNull { it.name == key?.trim()?.uppercase() }
 
         fun discoveryModeFromKey(key: String?): FlashDiscoveryMode = runCatching {
             if (key != null) FlashDiscoveryMode.valueOf(key.trim().uppercase()) else FlashDiscoveryMode.STANDARD

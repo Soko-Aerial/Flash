@@ -22,13 +22,9 @@ class FlashSettingsLogicTest {
     }
 
     @Test
-    fun `trusted peers subtitle pluralizes honestly`() {
-        assertEquals(
-            "No verified devices yet",
-            FlashSettingsMath.trustedPeersSubtitle(0),
-        )
-        assertEquals("1 device verified", FlashSettingsMath.trustedPeersSubtitle(1))
-        assertEquals("4 devices verified", FlashSettingsMath.trustedPeersSubtitle(4))
+    fun `the trusted devices row shows a plain count`() {
+        assertEquals("None", FlashSettingsMath.trustedDevicesValue(0))
+        assertEquals("4", FlashSettingsMath.trustedDevicesValue(4))
     }
 
     @Test
@@ -44,26 +40,17 @@ class FlashSettingsLogicTest {
     }
 
     /**
-     * ERROR-031 / D7. The restricted copy has to name the *consequence* — a user who reads
-     * "battery optimisation" has no way to connect it to messages not arriving overnight — and it
-     * has to be the one that asks for a tap, because the exempt state needs no action.
+     * ERROR-031 / D7: a user who reads "battery optimisation" has no way to connect it to messages not arriving overnight, so
+     * the note names the consequence, and goes away once nothing is left to do.
      */
     @Test
-    fun `the battery row explains the screen-off consequence and only asks for a tap when restricted`() {
-        val restricted = FlashSettingsMath.batteryExemptionSubtitle(exempt = false)
-        val exempt = FlashSettingsMath.batteryExemptionSubtitle(exempt = true)
-
-        assertNotEquals(exempt, restricted)
-        assertTrue(restricted.contains("screen"), "restricted copy must mention the screen: $restricted")
-        assertTrue(exempt.contains("screen"), "exempt copy must mention the screen: $exempt")
-        assertTrue(restricted.contains("tap"), "restricted copy must ask for a tap: $restricted")
-        assertFalse(exempt.contains("tap"), "exempt copy must not ask for a tap: $exempt")
-    }
-
-    @Test
-    fun `the battery row value states the exemption at a glance`() {
+    fun `the background note names the consequence until both are allowed`() {
+        val note = "Android may disconnect Flash until you allow both."
+        assertEquals(note, FlashSettingsMath.backgroundFooter(background = false, batteryExempt = true))
+        assertEquals(note, FlashSettingsMath.backgroundFooter(background = true, batteryExempt = false))
+        assertNull(FlashSettingsMath.backgroundFooter(background = true, batteryExempt = true))
         assertEquals("Allowed", FlashSettingsMath.batteryExemptionValue(exempt = true))
-        assertEquals("Restricted", FlashSettingsMath.batteryExemptionValue(exempt = false))
+        assertEquals("Not allowed", FlashSettingsMath.batteryExemptionValue(exempt = false))
     }
 
     /**
@@ -145,7 +132,7 @@ class FlashSettingsLogicTest {
     /** ERROR-033. Auto is the absence of a pin, so it needs a label of its own alongside the tiers. */
     @Test
     fun `the performance picker labels auto separately from the four tiers`() {
-        assertEquals("Auto", FlashSettingsMath.performanceModeLabel(null))
+        assertEquals("Automatic", FlashSettingsMath.performanceModeLabel(null))
         assertEquals("Ultra Low", FlashSettingsMath.performanceModeLabel(FlashPerformanceMode.ULTRA_LOW))
         assertEquals("Low", FlashSettingsMath.performanceModeLabel(FlashPerformanceMode.LOW))
         assertEquals("Medium", FlashSettingsMath.performanceModeLabel(FlashPerformanceMode.MEDIUM))
@@ -221,50 +208,16 @@ class FlashSettingsLogicTest {
     }
 
     @Test
-    fun `theme preset terms belong to Appearance only`() {
-        for (term in FlashSettingsMath.themePresetRowTerms) {
-            assertEquals(
-                listOf(FlashSettingsMath.Section.APPEARANCE),
-                FlashSettingsMath.Section.entries.filter { FlashSettingsMath.sectionVisible(term, it) },
-                "term '$term'",
-            )
-            assertTrue(
-                FlashSettingsMath.rowVisible(
-                    term,
-                    FlashSettingsMath.Section.APPEARANCE,
-                    *FlashSettingsMath.themePresetRowTerms.toTypedArray(),
-                ),
-                "row '$term'",
-            )
-        }
-        // A host that cannot persist presets hides the row, and then the term matches nothing.
-        assertFalse(
-            FlashSettingsMath.sectionVisible(
-                ".flashtheme",
-                FlashSettingsMath.Section.APPEARANCE,
-                showThemePreset = false,
-            ),
-        )
-        assertTrue(
-            FlashSettingsMath.sectionVisible(
-                ".flashtheme",
-                FlashSettingsMath.Section.APPEARANCE,
-                showThemePreset = true,
-            ),
-        )
-    }
+    fun `discovery modes read as visibility and effort`() {
+        assertEquals("Normal", FlashSettingsMath.discoveryModeShortLabel("STANDARD"))
+        assertEquals("Hidden", FlashSettingsMath.discoveryModeShortLabel("GHOST"))
+        assertEquals("Saving battery", FlashSettingsMath.discoveryModeShortLabel("ECO"))
+        assertEquals("Searching harder", FlashSettingsMath.discoveryModeShortLabel("BOOST"))
 
-    @Test
-    fun `discovery mode labels and subtitles match known modes`() {
-        assertEquals("Standard", FlashSettingsMath.discoveryModeShortLabel("STANDARD"))
-        assertEquals("Ghost", FlashSettingsMath.discoveryModeShortLabel("GHOST"))
-        assertEquals("Eco", FlashSettingsMath.discoveryModeShortLabel("ECO"))
-        assertEquals("Boost", FlashSettingsMath.discoveryModeShortLabel("BOOST"))
-
-        assertTrue(FlashSettingsMath.discoveryModeSubtitle("STANDARD").contains("Discoverable"))
-        assertTrue(FlashSettingsMath.discoveryModeSubtitle("GHOST").contains("Browse only"))
-        assertTrue(FlashSettingsMath.discoveryModeSubtitle("ECO").contains("Battery saver"))
-        assertTrue(FlashSettingsMath.discoveryModeSubtitle("BOOST").contains("responsiveness"))
+        // Being hidden is the switch above the choices, never one of them.
+        assertTrue(FlashSettingsMath.isHidden("ghost"))
+        assertTrue(FlashSettingsMath.searchModes.none(FlashSettingsMath::isHidden))
+        assertEquals(3, FlashSettingsMath.searchModes.map(FlashSettingsMath::searchModeLabel).toSet().size)
     }
 
     @Test
@@ -287,7 +240,7 @@ class FlashSettingsLogicTest {
     }
 
     @Test
-    fun `device name sync status updates TalkBack description, search terms, and leaves Reset defaults untouched`() {
+    fun `device name sync status updates the TalkBack description and leaves Reset defaults untouched`() {
         val idleDesc = FlashSettingsMath.identityContentDescription("Aurora", FlashDeviceNameSyncStatus.IDLE)
         val queuedDesc = FlashSettingsMath.identityContentDescription("Aurora", FlashDeviceNameSyncStatus.QUEUED)
         val lockedDesc = FlashSettingsMath.identityContentDescription("Aurora", FlashDeviceNameSyncStatus.ADMIN_LOCKED)
@@ -297,12 +250,7 @@ class FlashSettingsLogicTest {
         assertTrue(lockedDesc.contains(FlashOrgStrings.DEVICE_NAME_ADMIN_LOCKED) && lockedDesc.contains("locked"))
         assertFalse(lockedDesc.contains("edit button"))
 
-        val lockedTerms = FlashSettingsMath.identityRowTerms("Aurora", FlashDeviceNameSyncStatus.ADMIN_LOCKED).toTypedArray()
-        assertTrue(FlashSettingsMath.matches("organisation", *lockedTerms))
-        assertTrue(FlashSettingsMath.matches("Display name", *lockedTerms))
-
-        val queuedTerms = FlashSettingsMath.identityRowTerms("Aurora", FlashDeviceNameSyncStatus.QUEUED).toTypedArray()
-        assertTrue(FlashSettingsMath.matches("connected to your hub", *queuedTerms))
+        assertTrue(FlashSettingId.NAME in FlashSettingsSearch.find("Display name", setOf(FlashSettingId.NAME)).settings)
 
         val d = FlashSettingsModel()
         assertTrue(FlashSettingsMath.isAtDefaults(d.copy(deviceNameSyncStatus = FlashDeviceNameSyncStatus.QUEUED)))

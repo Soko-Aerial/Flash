@@ -138,6 +138,8 @@ import com.transfer.flash.identity.AppIdentity
 import com.transfer.flash.MainActivity
 import com.transfer.flash.notifications.FlashConversationDescriptor
 import com.transfer.flash.notifications.FlashNotificationManager
+import com.transfer.flash.notifications.FlashNotificationPrefs
+import com.transfer.flash.ui.settings.FlashNotificationSetting
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -519,6 +521,12 @@ object DiscoveryEngineHolder {
     @Volatile
     var smallerVideoForMany: Boolean = false
 
+    /** "Help share group files" and "Keep finished files available" (ERROR-1167), mirrored the same way. */
+    @Volatile
+    var swarmHelpShare: Boolean = true
+    @Volatile
+    var swarmKeepFinishedFiles: Boolean = true
+
     /**
      * Settings → Calling → "Calls only through a relay", mirrored from `FlashSettingsDataStore` by
      * `AppEngine` and read by the call ICE resolver for every call.
@@ -637,6 +645,8 @@ object DiscoveryEngineHolder {
                 chatRepository = chat,
                 isCallActive = { calling?.activeCall?.value?.let { it.state != FlashCallState.ENDED } == true },
                 isServingEnabled = { userDiscoveryMode != FlashDiscoveryMode.ECO },
+                isHelpingOthers = { swarmHelpShare },
+                isKeepingFinished = { swarmKeepFinishedFiles },
             )
             swarmBinding = binding
             return binding.swarm
@@ -693,7 +703,7 @@ object DiscoveryEngineHolder {
      * Set inside [ensureStarted] to capture the local [acceptOffer] lambda.
      */
     @Volatile
-    var onIncomingOffer: ((String) -> Unit)? = null
+    var onIncomingOffer: ((transferId: String, peerDeviceId: String?) -> Unit)? = null
 
     @Volatile
     private var sendXferControl: ((peerDeviceId: String, action: String, transferId: String) -> Unit)? = null
@@ -780,6 +790,17 @@ object DiscoveryEngineHolder {
 
     fun isOrgPeer(deviceId: String): Boolean =
         if (enterpriseTrustStoreRef?.isEnrolled == true) orgPeerResolverRef?.isOrgPeer(deviceId) == true else false
+
+    /** Whether a file of type [mime] from [peerId] is accepted without asking: the person's settings, for trusted senders only. */
+    private fun mayAutoDownload(peerId: String, mime: String): Boolean = shouldAutoDownload(
+        peerTrusted = trustStoreRef?.isTrusted(FlashDeviceId(peerId)) == true,
+        verifiedColleague = isOrgPeer(peerId),
+        mime = mime,
+        voice = autoDownloadVoice,
+        image = autoDownloadImage,
+        video = autoDownloadVideo,
+        file = autoDownloadFile,
+    )
 
     fun isKnownColleague(deviceId: String): Boolean =
         if (enterpriseTrustStoreRef?.isEnrolled == true) orgPeerResolverRef?.isKnownColleague(deviceId) == true else false
@@ -2577,18 +2598,13 @@ object DiscoveryEngineHolder {
         // Bug 3: auto-download policy. AppEngine mirrors the per-MIME toggles into
         // autoDownloadVoice/Image/Video/File; when an offer arrives whose MIME category is enabled,
         // accept it immediately (same path as a manual Accept). Otherwise the offer stays pending
-        // for the user to accept/decline in the chat bubble.
-        onIncomingOffer = { transferId ->
+        // for the user to accept/decline in the chat bubble. ERROR-1166: the sender must be trusted
+        // first, exactly as on desktop and for files that arrive through the hub.
+        onIncomingOffer = { transferId, peerDeviceId ->
             val meta = incomingMeta[transferId]
             if (meta != null) {
                 val mime = guessMimeType(meta.fileName)
-                val auto = when {
-                    mime.startsWith("audio/") -> autoDownloadVoice
-                    mime.startsWith("image/") -> autoDownloadImage
-                    mime.startsWith("video/") -> autoDownloadVideo
-                    else -> autoDownloadFile
-                }
-                if (auto) {
+                if (peerDeviceId != null && mayAutoDownload(peerDeviceId, mime)) {
                     Log.i(TAG_TRANSFER, "Auto-accepting '${meta.fileName}' (mime=$mime) transferId=$transferId")
                     acceptOffer(transferId)
                 }
@@ -2797,15 +2813,7 @@ object DiscoveryEngineHolder {
                     engine.discoveredEndpoints.value.any { it.deviceId.value == peerId }
             },
             peerName = peerNames::nameOf,
-            autoDownload = { peerId, mime ->
-                // Voice notes follow their own setting for a verified hub colleague too; every other kind needs a paired sender.
-                (mime.startsWith("audio/") && autoDownloadVoice && orgPeerResolver.isOrgPeer(peerId)) || trustStore.isTrusted(peerId) && when {
-                    mime.startsWith("audio/") -> autoDownloadVoice
-                    mime.startsWith("image/") -> autoDownloadImage
-                    mime.startsWith("video/") -> autoDownloadVideo
-                    else -> autoDownloadFile
-                }
-            },
+            autoDownload = ::mayAutoDownload,
             continuityCoordinator = transferRouteCoordinator,
             continuityPort = routeContinuityPort,
             localDeviceId = { identity.deviceId.value },
@@ -3068,12 +3076,20 @@ object DiscoveryEngineHolder {
         // activeCall goes null, and it de-duplicates repeated starts internally.
         callRinger = FlashCallRinger(appContext)
         callRingJob = appScope.launch {
+            var callServiceAsked = false
             callCoordinator.activeCall.collect { state ->
-                callRinger?.onCallState(state)
-                if (state?.state == FlashCallState.DIALING || state?.state == FlashCallState.RINGING) {
-                    FlashCallService.start(appContext)
-                }
+                // "Incoming calls" off (Settings, Notifications): the invite stays silent unless Flash is on screen.
+                val alerts = state != null && callMayAlert(
+                    state = state.state,
+                    callsOn = FlashNotificationPrefs.isOn(appContext, FlashNotificationSetting.CALLS),
+                    appOpen = FlashNotificationManager.appForeground,
+                )
+                callRinger?.onCallState(state.takeIf { alerts })
                 val callOwnsAudio = state != null && state.state != FlashCallState.ENDED
+                val starting = state?.state == FlashCallState.DIALING || state?.state == FlashCallState.RINGING
+                // A call answered after a silent invite has no service yet, and needs one to keep the microphone.
+                if (alerts && callOwnsAudio && (starting || !callServiceAsked)) FlashCallService.start(appContext)
+                callServiceAsked = callOwnsAudio && (alerts || callServiceAsked)
                 busyPeerIds = state?.busyPeerIds.orEmpty()
                 setCallActive(callOwnsAudio, engine)
                 updatePowerLocksState()
@@ -3106,10 +3122,9 @@ object DiscoveryEngineHolder {
         // the mic. Voice-message capture uses the same engine-owned gate in MainActivity.
         if (active) pttEngine?.onCallStarted()
         (transferRepo as? RealFlashTransferRepository)?.voiceCallActive = active
-        runCatching {
-            engine.setMode(if (active) FlashDiscoveryMode.ECO else userDiscoveryMode)
-        }.onFailure { t ->
-            Log.w(TAG_WS, "Call-quiet setMode(${if (active) "ECO" else userDiscoveryMode.name}) failed: ${t.message}")
+        val mode = callQuietMode(active, userDiscoveryMode)
+        runCatching { engine.setMode(mode) }.onFailure { t ->
+            Log.w(TAG_WS, "Call-quiet setMode(${mode.name}) failed: ${t.message}")
         }
     }
 
@@ -3532,7 +3547,7 @@ object DiscoveryEngineHolder {
                     // Bug 3: auto-download hook. AppEngine sets onIncomingOffer to accept the offer
                     // only when the file's MIME category is enabled in settings (voice/image default
                     // on; video/file default off). When null or policy says no, it stays Offered.
-                    onIncomingOffer?.invoke(frame.transferId)
+                    onIncomingOffer?.invoke(frame.transferId, peerDeviceId)
                     Log.i(TAG_TRANSFER, "Offered '${frame.fileName}' (${frame.totalBytes} bytes, ${frame.totalChunks} chunks) from $peerLabel — awaiting accept")
                 }
                 is ReceiveEvent.AckBatchReady -> {

@@ -4,44 +4,36 @@ package com.transfer.flash.ui.settings
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.time.SystemTimeSource
 import com.transfer.flash.core.enterprise.HubStatus
 import com.transfer.flash.ui.chat.FlashConfirmHost
-import com.transfer.flash.ui.icons.FlashIcon
-import com.transfer.flash.ui.icons.FlashIcons
 import com.transfer.flash.ui.theme.FlashDimensions
 import com.transfer.flash.ui.theme.FlashShapes
 import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
-import com.transfer.flash.ui.theme.flashPressScale
 import kotlinx.coroutines.delay
 
 /** A clock for relative texts ("Trying again in 20 seconds"). Ticks every second, and only while [active]. */
@@ -54,13 +46,12 @@ internal fun rememberHubNow(active: Boolean): State<Long> = produceState(initial
     }
 }
 
-/** The live dot + one-line status for the organisation hub. Tap or long-press opens the connection details. */
+/** The coloured dot at the end of a status row. The words beside it always say the same thing. */
 @Composable
-internal fun FlashHubStatusRow(status: HubStatus, nowMs: Long, onOpenDetails: () -> Unit) {
+private fun HubStatusDot(dot: FlashHubDot) {
     val colors = FlashTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
     val dotColor by animateColorAsState(
-        when (FlashHubStatusMath.dot(status)) {
+        when (dot) {
             FlashHubDot.GOOD -> colors.statusOnline
             FlashHubDot.PROGRESS -> colors.accentFill
             FlashHubDot.WARNING -> colors.statusTransfer
@@ -69,76 +60,34 @@ internal fun FlashHubStatusRow(status: HubStatus, nowMs: Long, onOpenDetails: ()
         },
         label = "hubDot",
     )
-    val text = FlashHubStatusMath.statusText(status, nowMs)
-    val title = status.hubName.ifBlank { "Organisation hub" }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = FlashDimensions.minTouchTarget)
-            .flashPressScale(interactionSource)
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurface)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClickLabel = "Show connection details",
-                onLongClickLabel = "Show connection details",
-                onClick = onOpenDetails,
-                onLongClick = onOpenDetails,
-            )
-            .padding(FlashSpacing.space12)
-            .semantics(mergeDescendants = true) { contentDescription = "$title, $text" },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FlashIcon(icon = FlashIcons.Relay, tint = colors.textSecondary, size = FlashDimensions.iconMd, contentDescription = null)
-        Spacer(Modifier.width(FlashSpacing.space12))
-        Column(Modifier.weight(1f)) {
-            FlashText(text = title, style = FlashTheme.typography.bodyDefault, color = colors.textPrimary)
-            FlashText(text = text, style = FlashTheme.typography.metadataDefault, color = colors.textTertiary)
-        }
-        Spacer(Modifier.width(FlashSpacing.space8))
-        Box(Modifier.size(10.dp).clip(CircleShape).background(dotColor))
-    }
+    Box(Modifier.size(10.dp).clip(CircleShape).background(dotColor))
 }
 
-/** Plan B Phase B3: The Colleague trust row displaying the lease state with a status dot. */
+/** The organisation's name and the live state of the hub link. */
+@Composable
+internal fun FlashHubStatusRow(status: HubStatus, nowMs: Long) {
+    SettingsRow(
+        id = FlashSettingId.HUB_CONNECTION,
+        title = status.hubName.ifBlank { "Organisation hub" },
+        subtitle = FlashHubStatusMath.statusText(status, nowMs),
+        onClick = null,
+        trailing = { HubStatusDot(FlashHubStatusMath.dot(status)) },
+    )
+}
+
+/** Plan B Phase B3: whether colleagues can be trusted without pairing, and until when. */
 @Composable
 internal fun FlashOrgTrustStatusRow(
     state: FlashHubStatusMath.OrgTrustState,
     formatDate: (Long) -> String = { FlashHubStatusMath.formatEpochDate(it) },
 ) {
-    val colors = FlashTheme.colors
-    val dotColor by animateColorAsState(
-        when (FlashHubStatusMath.orgTrustDot(state)) {
-            FlashHubDot.GOOD -> colors.statusOnline
-            FlashHubDot.PROGRESS -> colors.accentFill
-            FlashHubDot.WARNING -> colors.statusTransfer
-            FlashHubDot.BAD -> colors.textError
-            FlashHubDot.NEUTRAL -> colors.statusOffline
-        },
-        label = "orgTrustDot",
+    SettingsRow(
+        id = FlashSettingId.HUB_TRUST,
+        title = FlashSettingId.HUB_TRUST.title,
+        subtitle = FlashHubStatusMath.orgTrustStatusText(state, formatDate),
+        onClick = null,
+        trailing = { HubStatusDot(FlashHubStatusMath.orgTrustDot(state)) },
     )
-    val text = FlashHubStatusMath.orgTrustStatusText(state, formatDate)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = FlashDimensions.minTouchTarget)
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurface)
-            .padding(FlashSpacing.space12)
-            .semantics(mergeDescendants = true) { contentDescription = "Colleague trust, $text" },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FlashIcon(icon = FlashIcons.Verified, tint = colors.textSecondary, size = FlashDimensions.iconMd, contentDescription = null)
-        Spacer(Modifier.width(FlashSpacing.space12))
-        Column(Modifier.weight(1f)) {
-            FlashText(text = "Colleague trust", style = FlashTheme.typography.bodyDefault, color = colors.textPrimary)
-            FlashText(text = text, style = FlashTheme.typography.metadataDefault, color = colors.textTertiary)
-        }
-        Spacer(Modifier.width(FlashSpacing.space8))
-        Box(Modifier.size(10.dp).clip(CircleShape).background(dotColor))
-    }
 }
 
 /** A short banner for a state that needs the user (revoked, expiring, offline ...). */
@@ -153,9 +102,9 @@ internal fun FlashHubBannerCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurfaceSubtle)
-            .padding(FlashSpacing.space12)
+            .clip(RoundedCornerShape(FlashShapes.radius20))
+            .background(colors.backgroundSurface)
+            .padding(FlashSpacing.space16)
             .semantics(mergeDescendants = false) { },
         verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
     ) {
@@ -236,9 +185,9 @@ internal fun FlashHubRelinkOffer(count: Int, onRestore: () -> Unit, onForget: ()
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(FlashShapes.button)
-            .background(colors.backgroundSurfaceSubtle)
-            .padding(FlashSpacing.space12),
+            .clip(RoundedCornerShape(FlashShapes.radius20))
+            .background(colors.backgroundSurface)
+            .padding(FlashSpacing.space16),
         verticalArrangement = Arrangement.spacedBy(FlashSpacing.space8),
     ) {
         FlashText(text = FlashHubStatusMath.relinkOfferText(count), style = FlashTheme.typography.bodyDefault, color = colors.textPrimary)

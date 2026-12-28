@@ -185,6 +185,8 @@ kotlin {
             implementation(libs.junit)
             // Virtual time for the organisation list's debounce (FlashOrgListControllerTest).
             implementation(libs.kotlinx.coroutines.test)
+            // Draws every Settings page off screen (FlashSettingsPagesTest), as :ui:callui does for its call controls.
+            implementation(compose.desktop.currentOs)
         }
     }
 }

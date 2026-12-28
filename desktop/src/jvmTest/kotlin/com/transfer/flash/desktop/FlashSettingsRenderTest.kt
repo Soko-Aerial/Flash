@@ -10,9 +10,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
+import com.transfer.flash.core.enterprise.HubLinkState
+import com.transfer.flash.core.enterprise.HubStatus
+import com.transfer.flash.ui.settings.FlashHubStatusMath
 import com.transfer.flash.ui.settings.FlashLauncherIconPresets
 import com.transfer.flash.ui.settings.FlashSettingsModel
+import com.transfer.flash.ui.settings.FlashSettingsPage
 import com.transfer.flash.ui.settings.FlashSettingsScreen
+import com.transfer.flash.ui.settings.rememberFlashSettingsNavigation
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.FlashThemeLibrary
 import com.transfer.flash.ui.theme.rememberFlashMotion
@@ -31,6 +36,7 @@ class FlashSettingsRenderTest {
         val height: Int,
         val dark: Boolean = false,
         val fontScale: Float = 1f,
+        val page: FlashSettingsPage? = null,
     )
 
     @Test fun renderSettings() {
@@ -47,26 +53,45 @@ class FlashSettingsRenderTest {
             relayAvailable = true,
             appVersion = "2.3.2",
             deviceIdShort = "a1b2c3d4",
+            backgroundTransfers = true,
         )
-        listOf(
-            Case("phone-first", phone = true, width = 390, height = 844),
-            Case("phone-first-dark", phone = true, width = 390, height = 844, dark = true),
-            Case("phone-full", phone = true, width = 390, height = 9000),
-            Case("phone-large-text", phone = true, width = 390, height = 844, fontScale = 1.6f),
-            Case("desktop-first", phone = false, width = 1100, height = 760),
-            Case("desktop-full", phone = false, width = 1100, height = 9000),
-        ).forEach { case ->
-            render(case, model) { image ->
-                image.encodeToData()!!.use { File(directory, "${case.name}.png").writeBytes(it.bytes) }
-            }
+        val enrolled = model.copy(
+            isEnterpriseEnrolled = true,
+            enterpriseDepartment = "Operations",
+            hubRelinkableGroups = 2,
+            orgTrustState = FlashHubStatusMath.OrgTrustState.Expired,
+            hubStatus = HubStatus(state = HubLinkState.CERT_EXPIRED, hubName = "Acme", hubHost = "hub.acme.test", role = "member"),
+        )
+        val pages = FlashSettingsPage.entries.flatMap { page ->
+            val name = page.name.lowercase()
+            listOf(Case("phone-$name", phone = true, width = 390, height = 844, page = page)) +
+                if (page == FlashSettingsPage.APP_ICON) emptyList()
+                else listOf(Case("desktop-$name", phone = false, width = 1100, height = 760, page = page))
         }
+        val cases = listOf(
+            Case("phone-list", phone = true, width = 390, height = 844),
+            Case("phone-list-dark", phone = true, width = 390, height = 844, dark = true),
+            Case("phone-list-large-text", phone = true, width = 390, height = 844, fontScale = 1.6f),
+            Case("phone-nearby-dark", phone = true, width = 390, height = 844, dark = true, page = FlashSettingsPage.NEARBY),
+            Case("phone-transfers-large-text", phone = true, width = 390, height = 844, fontScale = 1.6f, page = FlashSettingsPage.TRANSFERS),
+            Case("phone-narrow-privacy", phone = true, width = 320, height = 640, page = FlashSettingsPage.PRIVACY),
+            Case("desktop-dark", phone = false, width = 1100, height = 760, dark = true, page = FlashSettingsPage.NOTIFICATIONS),
+        ) + pages
+        cases.map { it to model }
+            .plus(Case("phone-hub-enrolled", phone = true, width = 390, height = 1100, page = FlashSettingsPage.HUB) to enrolled)
+            .plus(Case("phone-list-enrolled", phone = true, width = 390, height = 844) to enrolled)
+            .forEach { (case, shown) ->
+                render(case, shown) { image ->
+                    image.encodeToData()!!.use { File(directory, "${case.name}.png").writeBytes(it.bytes) }
+                }
+            }
     }
 
     // ERROR-1164: the row was drawn over the preset list, so it added no height and its editor covered the presets.
     @Test fun newThemeRowHasItsOwnSpace() {
         val catalog = FlashThemeLibrary.catalog(emptyList())
         val model = FlashSettingsModel(themePresets = catalog.map { it.name }, themePresetCatalog = catalog)
-        val case = Case("height", phone = true, width = 390, height = 9000)
+        val case = Case("height", phone = true, width = 390, height = 9000, page = FlashSettingsPage.COLOURS)
         fun height(newTheme: Boolean): Int {
             var result = 0
             render(case, model, newTheme) { image ->
@@ -88,6 +113,11 @@ class FlashSettingsRenderTest {
                     Box(Modifier.fillMaxSize().background(FlashTheme.colors.backgroundApp)) {
                         FlashSettingsScreen(
                             model = if (case.phone) model else model.copy(displayName = "Amara’s laptop", showWindowsContextMenu = true, saveLocationLabel = "Downloads/Flash"),
+                            navigation = rememberFlashSettingsNavigation(case.page),
+                            onNotificationSettingChanged = { _, _ -> },
+                            showNotificationMaster = !case.phone,
+                            onOpenNotificationSettings = if (case.phone) ({}) else null,
+                            showWallpaperColours = case.phone,
                             onThemeModeSelected = {},
                             onHapticsChanged = if (case.phone) ({}) else null,
                             onChromeGlassChanged = {},
@@ -113,6 +143,11 @@ class FlashSettingsRenderTest {
                             onRestartApp = {},
                             onExportLogs = {},
                             onEnrollDevice = {},
+                            onDisconnectEnterprise = {},
+                            onRetryHub = {},
+                            onSetHubContentViaHub = {},
+                            onRestoreHubGroups = {},
+                            onForgetHubGroups = {},
                             onOpenRadioGateway = {},
                             appIcons = if (case.phone) FlashLauncherIconPresets.all else emptyList(),
                             onSelectAppIcon = if (case.phone) ({}) else null,

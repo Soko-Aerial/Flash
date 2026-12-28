@@ -14,6 +14,7 @@ import com.transfer.flash.core.transfer.model.FlashTransfer
 import com.transfer.flash.core.transfer.model.FlashTransferDirection
 import com.transfer.flash.core.transfer.model.FlashTransferId
 import com.transfer.flash.core.transfer.model.FlashTransferState
+import com.transfer.flash.ui.settings.FlashNotificationSetting
 import com.transfer.flash.ui.settings.FlashStorageMath
 import com.transfer.flash.core.common.result.FlashResult
 import java.util.concurrent.ConcurrentHashMap
@@ -51,6 +52,8 @@ public class DesktopNotificationManager(
     private val isWindowFocused: () -> Boolean = { true },
     private val currentTimeMillis: () -> Long = { System.currentTimeMillis() },
     private val isAnnouncementNotificationsEnabled: () -> Boolean = { engine.settings.value.announcementNotifications },
+    /** The kinds on the Notifications page. [isNotificationsEnabled] still switches off everything. */
+    private val isKindEnabled: (FlashNotificationSetting) -> Boolean = { engine.settings.value.notification(it) },
 ) {
     public var onBackgroundMessageReceived: ((conversationId: String) -> Unit)? = null
     public var onOpenAnnouncement: ((announcementId: String) -> Unit)? = null
@@ -198,6 +201,8 @@ public class DesktopNotificationManager(
         }
     }
 
+    private fun notifies(kind: FlashNotificationSetting): Boolean = isNotificationsEnabled() && isKindEnabled(kind)
+
     private fun checkPendingTransfersUpdate() {
         val transfers = engine.transfers?.activeTransfers?.value?.takeIf { it.isNotEmpty() }
             ?: lastKnownTransfers
@@ -215,12 +220,13 @@ public class DesktopNotificationManager(
         val inForeground = isWindowForegroundAndActive()
         val shouldSuppress = inForeground && activeConversationId() == conversationId
 
-        if (!shouldSuppress && isNotificationsEnabled()) {
+        if (!shouldSuppress && notifies(FlashNotificationSetting.MESSAGES)) {
             val title = groupTitle ?: (senderName?.ifBlank { null } ?: "Flash Message")
+            val shownText = if (isKindEnabled(FlashNotificationSetting.MESSAGE_TEXT)) text else HIDDEN_MESSAGE_BODY
             val body = if (groupTitle != null) {
-                "${senderName?.ifBlank { null } ?: "Member"}: $text"
+                "${senderName?.ifBlank { null } ?: "Member"}: $shownText"
             } else {
-                text
+                shownText
             }
             val now = currentTimeMillis()
             val card = DesktopToastCard(
@@ -254,14 +260,16 @@ public class DesktopNotificationManager(
         val inForeground = isWindowForegroundAndActive()
         val shouldSuppress = inForeground && activeConversationId() == conversationId
 
-        if (!shouldSuppress && isNotificationsEnabled()) {
+        if (!shouldSuppress && notifies(FlashNotificationSetting.MESSAGES)) {
             val title = groupTitle ?: (senderName?.ifBlank { null } ?: "Flash Message")
+            val showName = isKindEnabled(FlashNotificationSetting.MESSAGE_TEXT)
+            val shownFile = if (showName) fileName else "a file"
             val body = if (groupTitle != null) {
-                "${senderName?.ifBlank { null } ?: "Member"} sent $fileName"
+                "${senderName?.ifBlank { null } ?: "Member"} sent $shownFile"
             } else {
-                "Sent $fileName"
+                "Sent $shownFile"
             }
-            val ext = if (fileName.contains('.')) fileName.substringAfterLast('.').uppercase().take(4) else ""
+            val ext = if (showName && fileName.contains('.')) fileName.substringAfterLast('.').uppercase().take(4) else ""
             val card = DesktopToastCard(
                 id = "att-$conversationId-$fileName-$now",
                 title = title,
@@ -290,7 +298,7 @@ public class DesktopNotificationManager(
         val inForeground = isWindowForegroundAndActive()
         val shouldSuppress = inForeground && activeConversationId() == groupId
 
-        if (!shouldSuppress && isNotificationsEnabled()) {
+        if (!shouldSuppress && notifies(FlashNotificationSetting.MESSAGES)) {
             val title = groupTitle.ifBlank { "Group" }
             val body = "$requesterName wants to join"
             val now = currentTimeMillis()
@@ -398,7 +406,7 @@ public class DesktopNotificationManager(
                 if (transfer.state == FlashTransferState.Offered && prev == null) {
                     if (!inForeground) {
                         previousTransferStates[transfer.id] = transfer.state
-                        if (isNotificationsEnabled()) {
+                        if (notifies(FlashNotificationSetting.TRANSFERS)) {
                             dispatchTransferOffer(transfer)
                         }
                     }
@@ -409,7 +417,7 @@ public class DesktopNotificationManager(
                 // Indeterminate integrity verification state (Phase 3: 100% linger fix)
                 if (transfer.state == FlashTransferState.Verifying) {
                     previousTransferStates[transfer.id] = transfer.state
-                    if (!inForeground && isNotificationsEnabled()) {
+                    if (!inForeground && notifies(FlashNotificationSetting.TRANSFERS)) {
                         dispatchTransferVerifying(transfer)
                     }
                     return@forEach
@@ -430,13 +438,13 @@ public class DesktopNotificationManager(
                         // focused so losing focus or minimizing later never replays a finished result.
                         previousTransferStates[transfer.id] = transfer.state
                         deferredCompletionTimes.remove(transfer.id)
-                        if (!inForeground && isNotificationsEnabled()) {
+                        if (!inForeground && notifies(FlashNotificationSetting.TRANSFERS)) {
                             dispatchTransferCompleted(transfer)
                         }
                     } else if (transfer.state == FlashTransferState.Failed) {
                         previousTransferStates[transfer.id] = transfer.state
                         deferredCompletionTimes.remove(transfer.id)
-                        if (!inForeground && isNotificationsEnabled()) {
+                        if (!inForeground && notifies(FlashNotificationSetting.TRANSFERS)) {
                             dispatchTransferFailed(transfer)
                         }
                     } else {
@@ -561,7 +569,7 @@ public class DesktopNotificationManager(
             previousRingingCallId = ringingId
             _toastCards.update { list -> list.filter { it.kind != ToastKind.IncomingCall } }
             if (ringing != null) {
-                if (!isWindowForegroundAndActive() && isNotificationsEnabled()) {
+                if (!isWindowForegroundAndActive() && notifies(FlashNotificationSetting.CALLS)) {
                     val callType = if (ringing.video) "Video" else "Voice"
                     val card = DesktopToastCard(
                         id = "call-${ringing.callId}",
@@ -591,7 +599,7 @@ public class DesktopNotificationManager(
         if (currentPhase != previousPairingPhase) {
             previousPairingPhase = currentPhase
             if (pairingUi != null && currentPhase == PairingPhase.RequestReceived) {
-                if (!isWindowForegroundAndActive() && isNotificationsEnabled()) {
+                if (!isWindowForegroundAndActive() && notifies(FlashNotificationSetting.PAIRING)) {
                     val peer = pairingUi.peerName ?: "device"
                     val card = DesktopToastCard(
                         id = "pairing-request",
@@ -714,6 +722,9 @@ public class DesktopNotificationManager(
 
     public companion object {
         private const val TAG: String = "DesktopNotify"
+
+        /** Stands in for what was written while "Show message text" is off. */
+        private const val HIDDEN_MESSAGE_BODY: String = "New message"
         public const val DEFERRED_REPLAY_WINDOW_MS: Long = 60_000L
     }
 }

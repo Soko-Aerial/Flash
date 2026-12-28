@@ -56,7 +56,7 @@ class FlashCustomizationWiringTest {
         val quote = source("chat/FlashQuotedReplyCard")
         assertTrue(source("chat/FlashChatTextScale").contains("textDirection = TextDirection.Content"))
         assertTrue(settings.contains("FlashMessageTextPreview(model.chatTextScale)"))
-        assertTrue(settings.contains("onSelected = onChatTextScaleChanged"))
+        assertTrue(settings.contains("onSelect = { if (scale != model.chatTextScale) onChatTextScaleChanged(scale) }"))
         assertTrue(preview.split("FlashMessageBubble(").size == 3 && preview.contains("FlashQuotedReplyUi("))
         assertTrue(screen.split("chatTextScale = chatTextScale").size == 3)
         for (path in listOf("chat/FlashMessageList", "chat/FlashMessageContextMenu")) {

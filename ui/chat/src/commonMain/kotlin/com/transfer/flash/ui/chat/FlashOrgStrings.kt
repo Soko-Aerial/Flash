@@ -30,7 +30,7 @@ public object FlashOrgStrings {
 
     // Device display name & Hub sync status (NAME-CHANGE-INTEGRATION Phase 3 step 6 / A3.8).
     public const val DEVICE_NAME_TITLE: String = "Display name"
-    public const val DEVICE_NAME_SUBTITLE: String = "Visible to nearby devices"
+    public const val DEVICE_NAME_SUBTITLE: String = "The name other people see"
     public const val DEVICE_NAME_ADMIN_LOCKED: String = "Name set by your organisation"
     public const val DEVICE_NAME_QUEUED: String = "Will update when connected to your hub"
     public const val DEVICE_NAME_INVALID: String = "Enter a valid name"

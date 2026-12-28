@@ -30,6 +30,7 @@ import com.transfer.flash.core.common.logging.FlashLog
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
 import com.transfer.flash.ui.settings.FlashInterfaceScale
+import com.transfer.flash.ui.settings.FlashSettingId
 import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.theme.FlashLaunchSplashGate
 import com.transfer.flash.ui.theme.FlashLaunchSplashOverlay
@@ -556,7 +557,7 @@ private fun ApplicationScope.DesktopTrayHost(
             )
             Separator()
             CheckboxItem(
-                text = "Discoverable",
+                text = FlashSettingId.VISIBLE.title,
                 checked = currentMode != FlashDiscoveryMode.GHOST,
                 onCheckedChange = { isDiscoverable ->
                     engine.setDiscoveryMode(

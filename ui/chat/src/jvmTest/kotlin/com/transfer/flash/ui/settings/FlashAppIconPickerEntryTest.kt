@@ -19,7 +19,7 @@ class FlashAppIconPickerEntryTest {
         val src = settingsScreenSource()
         assertTrue(src.contains("appIcons: List<FlashLauncherIconOption> = emptyList()"))
         assertTrue(src.contains("onSelectAppIcon: ((String) -> Unit)? = null"))
-        assertTrue(src.contains("if (showAppIconRow && FlashSettingsMath.rowVisible("))
+        assertTrue(src.contains("if (shows(FlashSettingId.APP_ICON))"))
         assertTrue(src.contains("AppIconPicker("))
     }
 

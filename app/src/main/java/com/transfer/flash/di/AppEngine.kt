@@ -307,6 +307,12 @@ class AppEngine @Inject constructor(
                             }
                         }
                         scope.launch {
+                            settingsStore.swarmHelpShare.collect { DiscoveryEngineHolder.swarmHelpShare = it }
+                        }
+                        scope.launch {
+                            settingsStore.swarmKeepFinishedFiles.collect { DiscoveryEngineHolder.swarmKeepFinishedFiles = it }
+                        }
+                        scope.launch {
                             settingsStore.smallerVideoForMany.collect {
                                 DiscoveryEngineHolder.smallerVideoForMany = it
                             }

@@ -929,6 +929,8 @@ public fun DesktopShell(
     val transfersScroll = rememberLazyListState()
     val nearbyScroll = rememberLazyListState()
     val settingsScroll = rememberLazyListState()
+    // The open Settings page, kept here so another tab or the radio screen comes back to it (ADR-409).
+    val settingsNav = com.transfer.flash.ui.settings.rememberFlashSettingsNavigation()
 
     // UI-058: the Hub tab replaces Transfers for an enrolled device. Enrolment is trusted only once the
     // engine is ready; the saved navigation state carries the last known value across a restart.
@@ -1015,6 +1017,9 @@ public fun DesktopShell(
     fun selectDesktopShellTab(destination: FlashDestination) {
         if (twoPane && destination == FlashDestination.Hub) {
             nav.current.conversationId?.let { selectedChatConversationId = it }
+        }
+        if (destination == FlashDestination.Settings && nav.current.destination == FlashDestination.Settings) {
+            settingsNav.open(null)
         }
         selectDesktopShellTab(
             destination = destination,
@@ -1172,7 +1177,10 @@ public fun DesktopShell(
                         },
                         onOpenSearchHit = openSearchHit,
                         orgController = args.orgController,
-                        onOpenOrgRequest = { nav.selectTab(FlashDestination.Settings) },
+                        onOpenOrgRequest = {
+                            settingsNav.open(com.transfer.flash.ui.settings.FlashSettingsPage.HUB)
+                            nav.selectTab(FlashDestination.Settings)
+                        },
                         onSelectNearbyTab = { nav.selectTab(FlashDestination.NearbyDevices) },
                         onOpenTransfers = { nav.openTransfers() },
                         onOpenCreateGroup = { showCreateGroup = true },
@@ -1302,6 +1310,7 @@ public fun DesktopShell(
                         snackbarHostState = snackbarHostState,
                         scope = scope,
                         settingsScroll = settingsScroll,
+                        settingsNav = settingsNav,
                         tabBottomInset = args.tabBottomInset,
                         window = window,
                         radioGatewayController = radioGatewayController,
@@ -1502,6 +1511,7 @@ public fun DesktopShell(
                                 hasEndedCallOverlay = activeCallForKey?.state == com.transfer.flash.core.calling.model.FlashCallState.ENDED,
                                 hasActiveCallOverlay = activeCallForKey != null && activeCallForKey.state != com.transfer.flash.core.calling.model.FlashCallState.ENDED,
                                 showRadioGateway = showRadioGateway,
+                                settingsCanGoBack = settingsNav.canGoBack(twoPane),
                             )
                         ) {
                             DesktopEscapeAction.DismissEndedCall -> {
@@ -1511,6 +1521,10 @@ public fun DesktopShell(
                             DesktopEscapeAction.ConsumeInCall -> true
                             DesktopEscapeAction.CloseRadioGateway -> {
                                 showRadioGateway = false
+                                true
+                            }
+                            DesktopEscapeAction.SettingsBack -> {
+                                settingsNav.back()
                                 true
                             }
                             DesktopEscapeAction.StopPtt -> {
@@ -1865,6 +1879,7 @@ public fun DesktopShell(
                         selectedTransferId = null
                         selectedNearbyPeerId = null
                         showRadioGateway = false
+                        settingsNav.open(null)
                         nav.selectTab(FlashDestination.Settings)
                     },
                     onPttToggle = onPttToggle,
@@ -1898,6 +1913,7 @@ public fun DesktopShell(
                     transfersScroll = transfersScroll,
                     nearbyScroll = nearbyScroll,
                     settingsScroll = settingsScroll,
+                    settingsNav = settingsNav,
                     scope = scope,
                     onTabSelected = ::selectDesktopShellTab,
                     onHubReselect = { hubReselectTick++ },
@@ -1923,7 +1939,10 @@ public fun DesktopShell(
                     enrollDeviceError = null
                     showDeepLinkEnrollDialog = true
                 },
-                onLeave = { nav.selectTab(FlashDestination.Settings) },
+                onLeave = {
+                    settingsNav.open(com.transfer.flash.ui.settings.FlashSettingsPage.HUB)
+                    nav.selectTab(FlashDestination.Settings)
+                },
             )
         }
 
@@ -2458,6 +2477,7 @@ internal enum class DesktopEscapeAction {
     DismissEndedCall,
     ConsumeInCall,
     CloseRadioGateway,
+    SettingsBack,
     StopPtt,
     CloseSearch,
     ClearTransferDetail,
@@ -2480,6 +2500,7 @@ internal fun resolveDesktopEscapeAction(
     hasEndedCallOverlay: Boolean = false,
     hasActiveCallOverlay: Boolean = false,
     showRadioGateway: Boolean = false,
+    settingsCanGoBack: Boolean = false,
 ): DesktopEscapeAction = when {
     hasEndedCallOverlay -> DesktopEscapeAction.DismissEndedCall
     hasActiveCallOverlay -> DesktopEscapeAction.ConsumeInCall
@@ -2487,6 +2508,8 @@ internal fun resolveDesktopEscapeAction(
     isSearching -> DesktopEscapeAction.CloseSearch
     destination == FlashDestination.Settings && showRadioGateway ->
         DesktopEscapeAction.CloseRadioGateway
+    destination == FlashDestination.Settings && settingsCanGoBack ->
+        DesktopEscapeAction.SettingsBack
     destination == FlashDestination.Transfers && hasSelectedTransferItem ->
         DesktopEscapeAction.ClearTransferDetail
     destination == FlashDestination.Transfers && hubEnrolled && stackSize > 1 ->
@@ -2796,6 +2819,7 @@ private fun DesktopCompactBottomBarSlot(
     transfersScroll: androidx.compose.foundation.lazy.LazyListState,
     nearbyScroll: androidx.compose.foundation.lazy.LazyListState,
     settingsScroll: androidx.compose.foundation.lazy.LazyListState,
+    settingsNav: com.transfer.flash.ui.settings.FlashSettingsNavigation,
     scope: kotlinx.coroutines.CoroutineScope,
     onTabSelected: (FlashDestination) -> Unit,
     onHubReselect: () -> Unit,
@@ -2824,6 +2848,10 @@ private fun DesktopCompactBottomBarSlot(
                 }
                 if (destination == FlashDestination.Hub) {
                     onHubReselect()
+                    return@FlashBottomNav
+                }
+                if (destination == FlashDestination.Settings && settingsNav.page != null) {
+                    settingsNav.open(null)
                     return@FlashBottomNav
                 }
                 val listState = when (destination) {
@@ -4852,6 +4880,7 @@ private fun DesktopSettingsDestination(
     snackbarHostState: SnackbarHostState,
     scope: kotlinx.coroutines.CoroutineScope,
     settingsScroll: androidx.compose.foundation.lazy.LazyListState,
+    settingsNav: com.transfer.flash.ui.settings.FlashSettingsNavigation,
     tabBottomInset: androidx.compose.ui.unit.Dp,
     window: java.awt.Window?,
     radioGatewayController: com.transfer.flash.ui.radio.RadioGatewayController,
@@ -4953,6 +4982,7 @@ private fun DesktopSettingsDestination(
         if (ready) receivedBytes = withContext(Dispatchers.IO) { DesktopHelpers.receivedFilesBytes(engine) }
     }
     val radioUiState by radioGatewayController.state.collectAsState()
+    val trayAvailable = remember { java.awt.SystemTray.isSupported() }
     // "Calls only through a relay": whether the hub offers any TURN relay, read synchronously from the
     // cached ICE config (the suspending refresh belongs to the call path, never to composition).
     val hubIceConfigFallback = remember {
@@ -5013,6 +5043,7 @@ private fun DesktopSettingsDestination(
             relayAvailable = relayAvailable,
             performanceMode = desktopSettings.performanceMode,
             backgroundTransfers = desktopSettings.closeToTray,
+            backgroundTransfersDefault = DesktopSettings().closeToTray,
             saveLocationLabel = desktopSettings.saveLocation ?: engine.canonicalRoot.absolutePath,
             swarmHelpShare = desktopSettings.swarmHelpShare,
             swarmKeepFinishedFiles = desktopSettings.swarmKeepFinishedFiles,
@@ -5026,6 +5057,12 @@ private fun DesktopSettingsDestination(
             hubStatus = hubStatus,
             hubContentViaHub = desktopSettings.hubContentViaHub,
             announcementNotifications = desktopSettings.announcementNotifications,
+            notificationsEnabled = desktopSettings.showNotifications,
+            notifyMessages = desktopSettings.notifyMessages,
+            notifyMessageText = desktopSettings.notifyMessageText,
+            notifyCalls = desktopSettings.notifyCalls,
+            notifyTransfers = desktopSettings.notifyTransfers,
+            notifyPairing = desktopSettings.notifyPairing,
             hubSealing = if (hubObject?.sealingKeys == null) null else com.transfer.flash.ui.settings.FlashHubSealingUi(
                 keyState = hubSealingKeyState,
                 unverified = hubDropped.unverified,
@@ -5267,7 +5304,17 @@ private fun DesktopSettingsDestination(
             scope.launch { engine.updateSettings { it.copy(closeToTray = next) } }
         },
         backgroundListenTitle = "Close to tray",
-        backgroundListenSubtitle = "Closing the window keeps Flash running in the notification area",
+        backgroundListenSubtitle = if (trayAvailable) {
+            "Closing the window keeps Flash running in the notification area"
+        } else {
+            "This desktop has no notification area, so closing the window quits Flash"
+        },
+        backgroundListenEnabled = trayAvailable,
+        navigation = settingsNav,
+        showNotificationMaster = true,
+        onNotificationSettingChanged = { setting, on -> engine.updateSettings { it.withNotification(setting, on) } },
+        // No desktop system hands Flash a wallpaper palette, so the switch would change nothing.
+        showWallpaperColours = false,
         onSwarmHelpShareChanged = { next ->
             scope.launch { engine.updateSettings { it.copy(swarmHelpShare = next) } }
         },

@@ -145,7 +145,7 @@ object FlashCustomizationCopy {
 
 /** Stable send_by_enter values for both hosts. */
 enum class FlashEnterMode(val token: String, val label: String) {
-    Platform("platform", "Platform default"),
+    Platform("platform", "Automatic"),
     Enter("enter", "Enter sends"),
     CtrlEnter("ctrl_enter", "Enter adds a line");
 

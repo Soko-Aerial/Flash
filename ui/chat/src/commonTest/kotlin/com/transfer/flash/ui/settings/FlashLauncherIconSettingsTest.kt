@@ -35,47 +35,17 @@ class FlashLauncherIconSettingsTest {
     }
 
     @Test
-    fun `search only matches app icon terms when host exposes the picker`() {
-        val labels = FlashLauncherIconPresets.all.map { it.label }
-
-        assertFalse(
-            FlashSettingsMath.sectionVisible(
-                query = "App icon",
-                section = FlashSettingsMath.Section.APPEARANCE,
-                showAppIcon = false,
-            ),
-        )
-        assertFalse(
-            FlashSettingsMath.sectionVisible(
-                query = "Midnight",
-                section = FlashSettingsMath.Section.APPEARANCE,
-                showAppIcon = false,
-            ),
-        )
-
-        assertTrue(
-            FlashSettingsMath.sectionVisible(
-                query = "App icon",
-                section = FlashSettingsMath.Section.APPEARANCE,
-                showAppIcon = true,
-                appIconLabels = labels,
-            ),
-        )
-        assertTrue(
-            FlashSettingsMath.sectionVisible(
-                query = "Midnight",
-                section = FlashSettingsMath.Section.APPEARANCE,
-                showAppIcon = true,
-                appIconLabels = labels,
-            ),
-        )
-        assertTrue(
-            FlashSettingsMath.rowVisible(
-                query = "Signal",
-                section = FlashSettingsMath.Section.APPEARANCE,
-                *FlashSettingsMath.appIconRowTerms(labels).toTypedArray(),
-            ),
-        )
+    fun `search only matches app icon names when the host exposes the picker`() {
+        val names = mapOf(FlashSettingId.APP_ICON to FlashLauncherIconPresets.all.map { it.label })
+        fun find(query: String, offered: Boolean) = FlashSettingsSearch.find(
+            query,
+            FlashSettingsSearch.visible(FlashSettingsModel(), FlashSettingsOffers(appIcon = offered)),
+            names,
+        ).settings
+        for (query in listOf("App icon", "Midnight", "Signal")) {
+            assertTrue(FlashSettingId.APP_ICON in find(query, offered = true), query)
+            assertFalse(FlashSettingId.APP_ICON in find(query, offered = false), query)
+        }
     }
 
     @Test

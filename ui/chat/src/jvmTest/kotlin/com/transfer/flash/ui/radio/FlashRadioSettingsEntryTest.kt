@@ -27,7 +27,7 @@ class FlashRadioSettingsEntryTest {
             "FlashSettingsScreen must not fall back to FakeRadioGatewayController: fakes belong to demo entry points",
         )
         assertTrue(
-            file.readText().contains("if (radioGatewayAvailable && FlashSettingsMath.rowVisible("),
+            file.readText().contains("if (radioGatewayAvailable) {"),
             "the radio row must be gated by radioGatewayAvailable (hidden without a real controller)",
         )
     }
