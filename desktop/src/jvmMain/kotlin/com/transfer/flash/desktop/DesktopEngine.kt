@@ -30,6 +30,7 @@ import com.transfer.flash.core.calling.protocol.CallFrameCodec
 import com.transfer.flash.core.calling.protocol.CallWireFrame
 import com.transfer.flash.core.discovery.core.CompositeDiscovery
 import com.transfer.flash.core.discovery.core.FlashAdvertisedIdentity
+import com.transfer.flash.core.discovery.core.DiscoveryVisibility
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
 import com.transfer.flash.core.discovery.core.StandardEndpointDirectory
 import com.transfer.flash.core.discovery.jmdns.JmdnsTransport
@@ -296,8 +297,8 @@ public class DesktopEngine(
      * Updates active window state (OPT-O19-07).
      * An idle, hidden window asks CompositeDiscovery for its ECO preset, except in GHOST:
      * hiding the window must never turn a browse-only desktop into an advertised device.
-     * The desktop transports/planner do not yet consume every ECO knob; this is not a
-     * claim of reduced browsing, session count or power usage.
+     * On the desktop ECO reads announcements in batches, stops the automatic network scan and keeps
+     * fewer, slower connections (ERROR-1170); the power this saves has not been measured.
      */
     public fun setWindowActive(active: Boolean) {
         if (isWindowActive == active) return
@@ -782,11 +783,18 @@ public class DesktopEngine(
     /** Updates the discovery mode in memory, applies it to the active discovery transport, and persists it. */
     public fun setDiscoveryMode(mode: FlashDiscoveryMode) {
         _discoveryMode.value = mode
-        updateSettings { it.copy(discoveryMode = mode) }
+        updateSettings {
+            it.copy(discoveryMode = mode, lastVisibleMode = DiscoveryVisibility.remember(mode, it.lastVisibleMode))
+        }
         scope.launch {
             discoveryImpl?.setMode(mode)
             evaluateDiscoveryActiveState()
         }
+    }
+
+    /** Shows or hides this device and leaves how hard it searches as the person set it (ERROR-1169). */
+    public fun setVisibleToOthers(visible: Boolean) {
+        setDiscoveryMode(DiscoveryVisibility.modeFor(visible, _settings.value.lastVisibleMode))
     }
 
     /** Inbound chat text notification hook (for DesktopNotificationManager). */
@@ -1286,7 +1294,7 @@ public class DesktopEngine(
 
     /** The connection policy for the current mode and performance tier; read per use. */
     private fun connectionPolicy(): ConnectionModePolicy =
-        ConnectionModePolicy.of(_discoveryMode.value, _settings.value.performanceMode ?: FlashPerformanceMode.HIGH)
+        ConnectionModePolicy.of(_discoveryMode.value, _settings.value.effectivePerformance())
 
     private var started = false
     private val startMutex = Any()
@@ -1611,6 +1619,7 @@ public class DesktopEngine(
                 MulticastTransport(
                     socketFactory = JvmMulticastSocketFactory(includeVirtual = { _settings.value.includeVirtualAdapters }),
                     directory = StandardEndpointDirectory(),
+                    batchReadsInEco = true,
                 ),
             ),
             // DR5: one line saying which source sees which peer, so a field report names the path that failed.
@@ -1688,7 +1697,7 @@ public class DesktopEngine(
             repositoryScope = scope,
             requireReceiverAcceptance = true,
             isPeerEncrypted = { peerId -> trustStore.getSessionKey(FlashDeviceId(peerId)) != null },
-            performanceMode = { _settings.value.performanceMode ?: FlashPerformanceMode.HIGH },
+            performanceMode = { _settings.value.effectivePerformance() },
             freeSpaceBytes = { canonicalRoot.takeIf { it.exists() }?.usableSpace },
             placeReceivedFile = { path, name ->
                 val root = canonicalRoot
@@ -2380,7 +2389,7 @@ public class DesktopEngine(
             // lambdas so settings changes take immediate effect.
             prioritiseVoice = { _settings.value.prioritiseVoiceQuality },
             smallerVideoForMany = { _settings.value.smallerVideoForMany },
-            performanceMode = { _settings.value.performanceMode ?: FlashPerformanceMode.HIGH },
+            performanceMode = { _settings.value.effectivePerformance() },
             // ADR-390: keep 540p24 unless the user pinned a tier.
             callVideoProfile = { desktopCallVideoProfile(_settings.value.performanceMode) },
             localHardwareVideo = hardwareVideo,
@@ -2447,7 +2456,7 @@ public class DesktopEngine(
             hasMicPermission = { true },
             isCallActive = { callsImpl?.activeCall?.value?.let { it.state != FlashCallState.ENDED } == true },
             audioRateHz = {
-                if ((_settings.value.performanceMode ?: FlashPerformanceMode.HIGH) == FlashPerformanceMode.LOW) 8_000 else 16_000
+                if (_settings.value.effectivePerformance() == FlashPerformanceMode.LOW) 8_000 else 16_000
             },
         )
         // Mic exclusivity (ADR-032): a call becoming active tears any PTT session down; the press path refuses
@@ -3525,7 +3534,11 @@ internal object DesktopTransferSources {
 
 /**
  * The camera profile for a desktop 1:1 call (audit 2026-12-04 §3 item 1): the pinned tier's, or
- * MEDIUM when no tier is pinned, including on the VP8 fallback path.
+ * MEDIUM when no tier is pinned, including on the VP8 fallback path. A computer detected below MEDIUM sends what its
+ * own tier allows (ERROR-1171); a fast one still needs the person to pick High for more than MEDIUM.
  */
-internal fun desktopCallVideoProfile(pinned: FlashPerformanceMode?): com.transfer.flash.core.common.perf.FlashVideoProfile =
-    pinned?.video ?: FlashPerformanceMode.MEDIUM.video
+internal fun desktopCallVideoProfile(
+    pinned: FlashPerformanceMode?,
+    detected: FlashPerformanceMode = DesktopPerformance.detected.mode,
+): com.transfer.flash.core.common.perf.FlashVideoProfile =
+    (pinned ?: minOf(detected, FlashPerformanceMode.MEDIUM)).video

@@ -153,6 +153,19 @@ public class MulticastTransport(
      * dispatcher.
      */
     private val receiveRetryDelayMs: Long = RECEIVE_RETRY_DELAY_MS,
+    /**
+     * While the mode asks for less searching (a policy with an idle gap, i.e. ECO), read what has arrived once every
+     * [ECO_READ_INTERVAL_MS] instead of waking for each announcement and once a second in between (ERROR-1170).
+     *
+     * This is not Android's stop-and-start browse, on purpose. A socket that is not read keeps its datagrams in the
+     * kernel, so nothing is missed: a new device appears up to one interval late, and a lease still rests on a real
+     * announcement. Closing the ears for the policy's 100 s idle gap would outlast [peerLeaseMs] and drop every peer.
+     * Announcing keeps its normal cadence, because the peers' leases on this device depend on it.
+     *
+     * Off by default; only the desktop turns it on. On a phone with the screen off a pending delay does not run while
+     * the processor sleeps, and an incoming datagram no longer wakes the reader, so it needs a measurement there first.
+     */
+    private val batchReadsInEco: Boolean = false,
     /** Injectable for deterministic tests; production takes the process-wide RNG. */
     private val random: Random = Random.Default,
     private val logInfo: (String) -> Unit = { FlashLog.i(TAG, it) },
@@ -267,6 +280,8 @@ public class MulticastTransport(
     override suspend fun setMode(policy: DiscoveryModePolicy) {
         val previous = modePolicy
         modePolicy = policy
+        // Leaving ECO: a loop may be waiting out its interval. Entering it needs nothing, the loop asks before each read.
+        if (browsing && batchesReads(previous) && !batchesReads(policy)) startReceiveLoops()
         if (previous.advertises == policy.advertises) return
         if (!policy.advertises) {
             announceJob?.cancel()
@@ -495,13 +510,12 @@ public class MulticastTransport(
             val loops = sockets.map { binding ->
                 launch(dispatcher) {
                     while (isActive && browsing) {
-                        val datagram = runCatching { binding.receive(RECEIVE_TIMEOUT_MS) }
-                            .getOrElse { error ->
-                                // A transient receive error is not a dead socket (on Windows the
-                                // next receive surfaces a previous send's ICMP error).
-                                logWarn("Receive failed on ${binding.label}: ${error.message}", error)
-                                null
-                            }
+                        if (batchesReads(modePolicy)) {
+                            readWaiting(binding)
+                            delay(ECO_READ_INTERVAL_MS)
+                            continue
+                        }
+                        val datagram = receiveOrNull(binding, RECEIVE_TIMEOUT_MS)
                         if (datagram != null) handleDatagram(datagram, binding.label) else delay(receiveRetryDelayMs)
                     }
                 }
@@ -509,6 +523,24 @@ public class MulticastTransport(
             loops.forEach { it.join() }
         }
     }
+
+    private fun batchesReads(policy: DiscoveryModePolicy): Boolean = batchReadsInEco && policy.idleDutyCycleMs != null
+
+    /** Handles every datagram already waiting on [binding]. Bounded, so a host that floods the group cannot hold the loop. */
+    private fun readWaiting(binding: MulticastSocketBinding) {
+        repeat(maxPeers * DATAGRAMS_PER_PEER_AND_READ) {
+            val datagram = receiveOrNull(binding, DRAIN_TIMEOUT_MS) ?: return
+            handleDatagram(datagram, binding.label)
+        }
+    }
+
+    private fun receiveOrNull(binding: MulticastSocketBinding, timeoutMs: Int): MulticastDatagram? =
+        runCatching { binding.receive(timeoutMs) }.getOrElse { error ->
+            // A transient receive error is not a dead socket (on Windows the next receive surfaces a previous send's
+            // ICMP error).
+            logWarn("Receive failed on ${binding.label}: ${error.message}", error)
+            null
+        }
 
     private fun startAnnounceLoop(burst: Boolean) {
         val active = scope ?: return
@@ -729,6 +761,18 @@ public class MulticastTransport(
 
         /** Pause after an empty receive, so a failing socket cannot be polled in a tight loop. */
         internal const val RECEIVE_RETRY_DELAY_MS: Long = 50L
+
+        /**
+         * How often waiting announcements are read while searching less. Half the announce cadence, so one lost datagram
+         * (a gap of up to 48 s between announcements) still renews a [DEFAULT_PEER_LEASE_MS] lease in time.
+         */
+        internal const val ECO_READ_INTERVAL_MS: Long = 10_000L
+
+        /** The shortest wait a socket accepts: a waiting datagram returns at once, an empty socket ends the read. */
+        private const val DRAIN_TIMEOUT_MS: Int = 1
+
+        /** Each announcement arrives up to twice (multicast and broadcast); a join burst adds a few more. */
+        private const val DATAGRAMS_PER_PEER_AND_READ: Int = 8
 
         /** Delays of the start-up announcement burst. */
         private val ANNOUNCE_BURST_GAPS_MS: List<Long> = listOf(0L, 300L, 1_000L)

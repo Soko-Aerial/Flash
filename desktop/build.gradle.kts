@@ -244,6 +244,8 @@ compose.desktop {
                 "java.naming",
                 "jdk.unsupported",
                 "java.management",
+                // com.sun.management: installed memory (DesktopPerformance) and process CPU time (ProcessCpu).
+                "jdk.management",
                 "java.instrument",
                 "jdk.crypto.cryptoki",
                 "jdk.security.auth",

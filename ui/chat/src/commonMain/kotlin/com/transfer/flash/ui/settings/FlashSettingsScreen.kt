@@ -174,6 +174,8 @@ data class FlashSettingsModel(
     val notificationsBlocked: Boolean = false,
     /** Discovery presence mode: STANDARD (Discoverable), GHOST (Hidden), ECO, BOOST. */
     val discoveryMode: String = "STANDARD",
+    /** How hard this device searched when it was last visible; what "Visible" goes back to. Kept by the host. */
+    val lastVisibleMode: String = "STANDARD",
     /** Whether Windows Explorer context menu ("Send with Flash") is enabled. */
     val windowsContextMenu: Boolean = true,
     val showWindowsContextMenu: Boolean = false,
@@ -1001,12 +1003,7 @@ fun FlashSettingsScreen(
         )
     }
 
-    // The mode to go back to when the device becomes visible again. "Hidden" and the search effort share one stored value.
-    var lastSearchMode by rememberSaveable { mutableStateOf("STANDARD") }
     val hidden = FlashSettingsMath.isHidden(model.discoveryMode)
-    LaunchedEffect(model.discoveryMode) {
-        if (!FlashSettingsMath.isHidden(model.discoveryMode)) lastSearchMode = model.discoveryMode.uppercase()
-    }
 
     LaunchedEffect(Unit) {
         // The host does not measure received files at start-up (OPT-O01-02), so the short list asks once for its figure.
@@ -1341,7 +1338,7 @@ fun FlashSettingsScreen(
                     SettingsSwitchRow(
                         id = FlashSettingId.VISIBLE,
                         checked = !hidden,
-                        onCheckedChange = { onDiscoveryModeChanged(if (it) lastSearchMode else "GHOST") },
+                        onCheckedChange = { onDiscoveryModeChanged(if (it) model.lastVisibleMode else "GHOST") },
                     )
                 }
                 SettingsGroup(
@@ -1350,7 +1347,7 @@ fun FlashSettingsScreen(
                     footer = if (hidden) "Make this device visible to change how it looks for others." else null,
                 ) {
                     SettingRendered(FlashSettingId.LOOKING)
-                    val current = if (hidden) lastSearchMode else model.discoveryMode.uppercase()
+                    val current = (if (hidden) model.lastVisibleMode else model.discoveryMode).uppercase()
                     FlashSettingsMath.searchModes.forEach { mode ->
                         SettingsRadioRow(
                             title = FlashSettingsMath.searchModeLabel(mode),

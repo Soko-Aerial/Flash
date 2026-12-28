@@ -225,6 +225,7 @@ class RealFlashChatRepositoryTest {
                 .sortedByDescending { it.sentAt }
                 .take(limit)
 
+        override suspend fun attachmentInMutedChat(transferId: String): Boolean = false
         override suspend fun existsAttachment(transferId: String): Boolean =
             messages.values.any { it.attachmentTransferId == transferId }
 
@@ -1050,6 +1051,55 @@ class RealFlashChatRepositoryTest {
             kotlinx.coroutines.delay(100)
             assertEquals(1, notified.size)
         }
+
+    /** ERROR-1172: "Mute" was stored and shown, and every message still raised a notification. */
+    @Test
+    fun `a muted chat takes its messages and files in without alerting`() = runBlocking {
+        val messageDao = FakeMessageDao()
+        val conversationDao = FakeConversationDao()
+        val alerts = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val repository = RealFlashChatRepository(
+            localDeviceId = "my-device-id",
+            localDisplayName = "Kali",
+            messageDao = messageDao,
+            conversationDao = conversationDao,
+            outboxDao = FakeOutboxDao(),
+            receiptDao = FakeReceiptDao(),
+            draftDao = FakeDraftDao(),
+            recentSearchDao = FakeRecentSearchDao(),
+            reactionDao = FakeReactionDao(),
+            transportSink = null,
+            // Everything runs in the caller, so when a call returns its alert was given or withheld.
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+            isTrustedPeer = { true },
+            onInboundTextMessage = { _, _, text -> alerts += text },
+            onInboundAttachment = { _, _, fileName, _ -> alerts += fileName },
+        )
+        suspend fun receive(n: Int) {
+            repository.onInboundWireFrame(
+                MessageWireFrame.TextMessage(
+                    localId = "text-$n", conversationId = "my-device-id", senderId = "peer-1", senderName = "Alex",
+                    text = "text $n", sentAt = System.currentTimeMillis(),
+                ),
+            )
+            repository.onInboundAttachment("peer-1", "transfer-$n", "photo-$n.jpg", "image/jpeg", 1024)
+            assertTrue(messageDao.getByLocalId("text-$n") != null && messageDao.existsAttachment("transfer-$n"))
+        }
+
+        receive(1)
+        assertEquals(setOf("text 1", "photo-1.jpg"), alerts.toSet())
+
+        conversationDao.setMuted("peer-1", true)
+        assertTrue("a file whose message has not arrived yet", repository.isTransferInMutedChat("transfer-next", "peer-1"))
+        assertFalse("someone else's file", repository.isTransferInMutedChat("transfer-next", "peer-2"))
+        receive(2)
+        assertEquals("muted: stored, not announced", 2, alerts.size)
+        assertTrue("a new message must not unmute the chat", conversationDao.get("peer-1")!!.muted)
+
+        conversationDao.setMuted("peer-1", false)
+        receive(3)
+        assertEquals(setOf("text 1", "photo-1.jpg", "text 3", "photo-3.jpg"), alerts.toSet())
+    }
 
     @Test
     fun `racing receive callbacks insert one bubble per attachment transfer`() = runBlocking {

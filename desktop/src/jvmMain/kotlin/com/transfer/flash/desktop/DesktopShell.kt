@@ -3140,8 +3140,8 @@ private fun DesktopConversationPane(args: DesktopConversationPaneArgs) {
     // Task 7b: one collector carries the whole chat appearance (wallpaper + per-conversation
     // accents), so the pane keeps the same number of collectors as before.
     val photoTier by remember(engine) {
-        engine.settings.map { it.performanceMode ?: FlashPerformanceMode.HIGH }.distinctUntilChanged()
-    }.collectAsState(initial = engine.settings.value.performanceMode ?: FlashPerformanceMode.HIGH)
+        engine.settings.map { it.effectivePerformance() }.distinctUntilChanged()
+    }.collectAsState(initial = engine.settings.value.effectivePerformance())
     val lookInbox by remember(engine) {
         engine.settings.map { it.lookInbox }.distinctUntilChanged()
     }.collectAsState(initial = engine.settings.value.lookInbox)
@@ -4364,8 +4364,8 @@ private fun DesktopPttOverlayHost(
     }.collectAsState()
     if (ptt != null && pttState !is PttFloorState.Idle) {
         val performanceMode by remember(engine) {
-            engine.settings.map { it.performanceMode ?: FlashPerformanceMode.HIGH }.distinctUntilChanged()
-        }.collectAsState(initial = engine.settings.value.performanceMode ?: FlashPerformanceMode.HIGH)
+            engine.settings.map { it.effectivePerformance() }.distinctUntilChanged()
+        }.collectAsState(initial = engine.settings.value.effectivePerformance())
         PttSessionOverlayContent(
             engine = ptt,
             state = pttState,
@@ -5030,6 +5030,7 @@ private fun DesktopSettingsDestination(
             defaultChatDensity = defaultDensity,
             systemReduceMotion = osReduceMotion,
             discoveryMode = desktopSettings.discoveryMode.name,
+            lastVisibleMode = desktopSettings.lastVisibleMode.name,
             windowsContextMenu = desktopSettings.windowsContextMenu,
             showWindowsContextMenu = WindowsContextMenuManager.isSupported,
             dynamicAccent = desktopSettings.dynamicAccent,
@@ -5042,6 +5043,7 @@ private fun DesktopSettingsDestination(
             callsRelayOnly = desktopSettings.callsRelayOnly,
             relayAvailable = relayAvailable,
             performanceMode = desktopSettings.performanceMode,
+            detectedPerformanceMode = DesktopPerformance.detected.mode,
             backgroundTransfers = desktopSettings.closeToTray,
             backgroundTransfersDefault = DesktopSettings().closeToTray,
             saveLocationLabel = desktopSettings.saveLocation ?: engine.canonicalRoot.absolutePath,

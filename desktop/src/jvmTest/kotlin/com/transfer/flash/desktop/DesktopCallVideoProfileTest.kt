@@ -10,10 +10,17 @@ class DesktopCallVideoProfileTest {
 
     @Test
     fun `an unpinned desktop sends the MEDIUM camera and a pinned tier keeps its own`() {
-        assertEquals(FlashPerformanceMode.MEDIUM.video, desktopCallVideoProfile(null))
-        for (tier in FlashPerformanceMode.entries) {
-            assertEquals(tier.video, desktopCallVideoProfile(tier), "tier=$tier")
+        for (fast in listOf(FlashPerformanceMode.MEDIUM, FlashPerformanceMode.HIGH)) {
+            assertEquals(FlashPerformanceMode.MEDIUM.video, desktopCallVideoProfile(null, detected = fast))
         }
+        for (tier in FlashPerformanceMode.entries) {
+            assertEquals(tier.video, desktopCallVideoProfile(tier, detected = FlashPerformanceMode.LOW), "tier=$tier")
+        }
+    }
+
+    @Test
+    fun `an unpinned slow computer sends no more than its own tier`() {
+        assertEquals(FlashPerformanceMode.LOW.video, desktopCallVideoProfile(null, detected = FlashPerformanceMode.LOW))
     }
 
     @Test

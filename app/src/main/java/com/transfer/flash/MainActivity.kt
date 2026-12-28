@@ -3379,6 +3379,7 @@ private fun FlashShell(
             ?: remember { MutableStateFlow(emptyList<NearbyTrustedPeerUi>()) }
             ).collectAsStateWithLifecycle()
         val currentDiscoveryMode by DiscoveryEngineHolder.discoveryMode.collectAsStateWithLifecycle()
+        val lastVisibleMode by DiscoveryEngineHolder.lastVisibleMode.collectAsStateWithLifecycle()
         val hubObject = remember(ready) { engine.enterpriseHub }
         val deviceNameSyncFallback = remember { MutableStateFlow(DeviceNameSyncState.IDLE) }
         val deviceNameSyncState by (hubObject?.deviceNameSyncState ?: deviceNameSyncFallback)
@@ -3468,6 +3469,7 @@ private fun FlashShell(
             hapticsEnabled = hapticsEnabled,
             backgroundTransfers = backgroundTransfers,
             discoveryMode = currentDiscoveryMode.name,
+            lastVisibleMode = lastVisibleMode.name,
             autoDownloadVoice = autoDownloadVoice,
             autoDownloadImage = autoDownloadImage,
             autoDownloadVideo = autoDownloadVideo,

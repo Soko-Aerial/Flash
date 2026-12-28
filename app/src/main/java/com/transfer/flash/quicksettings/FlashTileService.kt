@@ -40,7 +40,7 @@ class FlashTileService : TileService() {
             val mode = DiscoveryEngineHolder.currentDiscoveryMode()
             when (FlashTileMath.tapAction(running, mode)) {
                 FlashTileTapAction.START_DISCOVERABLE -> {
-                    DiscoveryEngineHolder.setDiscoveryMode(FlashDiscoveryMode.STANDARD, applicationContext)
+                    DiscoveryEngineHolder.setVisibleToOthers(true, applicationContext)
                     FlashBackgroundService.start(applicationContext)
                     // A-02: say "Starting…" and then what is really running; the service can be refused or slow to start.
                     showSpec(FlashTileMath.startingSpec())
@@ -50,7 +50,7 @@ class FlashTileService : TileService() {
                     updateTileState()
                 }
                 FlashTileTapAction.HIDE -> {
-                    DiscoveryEngineHolder.setDiscoveryMode(FlashDiscoveryMode.GHOST, applicationContext)
+                    DiscoveryEngineHolder.setVisibleToOthers(false, applicationContext)
                     updateTileState()
                 }
             }

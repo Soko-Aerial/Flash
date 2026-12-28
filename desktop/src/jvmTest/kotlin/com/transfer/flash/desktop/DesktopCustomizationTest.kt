@@ -72,8 +72,10 @@ class DesktopCustomizationTest {
         // The tier is a floor.
         val low = DesktopSettings(performanceMode = FlashPerformanceMode.LOW, reduceMotionOverride = "off")
         assertTrue(desktopReduceMotion(low, osReduceMotion = false))
-        // No pinned tier means HIGH on the desktop, as before.
-        assertFalse(desktopReduceMotion(DesktopSettings(performanceMode = null), osReduceMotion = false))
+        // No pinned tier means what the hardware says (ERROR-1171), never the machine this test runs on.
+        val automatic = DesktopSettings(performanceMode = null)
+        assertFalse(desktopReduceMotion(automatic, osReduceMotion = false, detected = FlashPerformanceMode.HIGH))
+        assertTrue(desktopReduceMotion(automatic, osReduceMotion = false, detected = FlashPerformanceMode.LOW))
     }
 
     // ---- keyboard --------------------------------------------------------------------------------

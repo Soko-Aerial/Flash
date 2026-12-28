@@ -121,6 +121,7 @@ class RealFlashChatRepositoryPagingAndIdentityTest {
             size: Long,
         ): Int = 0
 
+        override suspend fun attachmentInMutedChat(transferId: String): Boolean = false
         override suspend fun existsAttachment(transferId: String): Boolean = false
         override suspend fun updateAttachmentPath(transferId: String, path: String): Int = 0
         override suspend fun updateGroupContext(

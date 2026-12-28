@@ -1179,4 +1179,43 @@ class DesktopNotificationManagerTest {
         )
         assertEquals(0, notifications.size)
     }
+
+    /** ERROR-1172: a file from a muted chat used to pop up through the transfer cards. */
+    @Test
+    fun aFileFromAMutedChatShowsNoTransferCard() = runBlocking {
+        val notifications = mutableListOf<Notification>()
+        val manager = DesktopNotificationManager(
+            engine = testDesktopEngine(stateDir = tempFolder.newFolder()),
+            scope = testScope,
+            sendNotification = { notifications.add(it) },
+            isWindowVisible = { false },
+            activeConversationId = { null },
+            isNotificationsEnabled = { true },
+        )
+        fun transfer(id: String, direction: FlashTransferDirection, state: FlashTransferState) = FlashTransfer(
+            id = FlashTransferId(id), peerName = id, peerDeviceId = id, direction = direction, fileName = "$id.mp4",
+            bytesTotal = 1000L, bytesDone = 500L, state = state,
+        )
+        val muted = mutableSetOf("quiet", "mine")
+        suspend fun update(state: FlashTransferState) {
+            val transfers = listOf(
+                transfer("quiet", FlashTransferDirection.Receiving, state),
+                transfer("loud", FlashTransferDirection.Receiving, state),
+                transfer("mine", FlashTransferDirection.Sending, state), // a file I send is my own doing: still reported
+            )
+            manager.refreshQuietTransfers(transfers) { id, _ -> id in muted }
+            manager.handleTransfersUpdate(transfers)
+        }
+        update(FlashTransferState.Transferring)
+        update(FlashTransferState.Completed)
+        assertEquals(2, notifications.size)
+        assertTrue(notifications.none { "quiet" in it.message || "quiet" in it.title })
+
+        // Unmuted while a later file is on its way.
+        notifications.clear()
+        update(FlashTransferState.Transferring)
+        muted -= "quiet"
+        update(FlashTransferState.Failed)
+        assertEquals(3, notifications.size)
+    }
 }

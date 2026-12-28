@@ -8,6 +8,7 @@ import com.transfer.flash.ui.settings.FlashMotionPreference
 import com.transfer.flash.ui.settings.FlashNotificationSetting
 import com.transfer.flash.core.common.model.FlashChatWallpaper
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
+import com.transfer.flash.core.discovery.core.DiscoveryVisibility
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
 import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.settings.FlashThemeMode
@@ -26,6 +27,8 @@ import java.util.concurrent.Executors
 public data class DesktopSettings(
     val themeMode: FlashThemeMode = FlashThemeMode.System,
     val discoveryMode: FlashDiscoveryMode = FlashDiscoveryMode.STANDARD,
+    /** The search choice to go back to when a hidden device is shown again; never GHOST ([DiscoveryVisibility]). */
+    val lastVisibleMode: FlashDiscoveryMode = FlashDiscoveryMode.STANDARD,
     val saveLocation: String = runCatching { DesktopPaths.receivedRoot().canonicalPath }.getOrDefault("FlashReceived"),
     val autoDownloadVoice: Boolean = true,
     val autoDownloadImage: Boolean = true,
@@ -229,6 +232,10 @@ internal class DesktopSettingsStore(
         DesktopSettings(
             themeMode = themeModeFromKey(props.getProperty(KEY_THEME_MODE)),
             discoveryMode = discoveryModeFromKey(props.getProperty(KEY_DISCOVERY_MODE)),
+            lastVisibleMode = DiscoveryVisibility.restore(
+                stored = props.getProperty(KEY_LAST_VISIBLE_MODE)?.let(::discoveryModeFromKey),
+                current = discoveryModeFromKey(props.getProperty(KEY_DISCOVERY_MODE)),
+            ),
             saveLocation = props.getProperty(KEY_SAVE_LOCATION, defaultSaveLocation),
             autoDownloadVoice = props.getProperty(KEY_AUTO_DOWNLOAD_VOICE, "true").toBoolean(),
             autoDownloadImage = props.getProperty(KEY_AUTO_DOWNLOAD_IMAGE, "true").toBoolean(),
@@ -303,6 +310,7 @@ internal class DesktopSettingsStore(
 
             props.setProperty(KEY_THEME_MODE, themeModeToKey(settings.themeMode))
             props.setProperty(KEY_DISCOVERY_MODE, settings.discoveryMode.name)
+            props.setProperty(KEY_LAST_VISIBLE_MODE, settings.lastVisibleMode.name)
             props.setProperty(KEY_SAVE_LOCATION, settings.saveLocation)
             props.setProperty(KEY_AUTO_DOWNLOAD_VOICE, settings.autoDownloadVoice.toString())
             props.setProperty(KEY_AUTO_DOWNLOAD_IMAGE, settings.autoDownloadImage.toString())
@@ -391,6 +399,7 @@ internal class DesktopSettingsStore(
         const val KEY_HUB_CONTENT_VIA_HUB: String = "hub_content_via_hub"
         const val KEY_ANNOUNCEMENT_NOTIFICATIONS: String = "announcement_notifications"
         const val KEY_DISCOVERY_MODE: String = "discovery_mode"
+        const val KEY_LAST_VISIBLE_MODE: String = "discovery_mode_when_visible"
         const val KEY_SAVE_LOCATION: String = "save_location"
         const val KEY_AUTO_DOWNLOAD_VOICE: String = "auto_download_voice"
         const val KEY_AUTO_DOWNLOAD_IMAGE: String = "auto_download_image"

@@ -365,7 +365,7 @@ public fun main(args: Array<String> = emptyArray()) {
             themePreset?.let { FlashThemePresetMath.apply(it, darkTheme) }
                 ?: if (darkTheme) FlashColors.dark() else FlashColors.light()
         }
-        val effectivePerformanceMode = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
+        val effectivePerformanceMode = desktopSettings.effectivePerformance()
         // CHROME-BACKDROP-BLUR: Skiko resolves its renderer on the first frames; retry with short
         // stepped delays and exit as soon as a concrete GraphicsApi is known. A failed or software
         // probe keeps the tint.
@@ -559,23 +559,13 @@ private fun ApplicationScope.DesktopTrayHost(
             CheckboxItem(
                 text = FlashSettingId.VISIBLE.title,
                 checked = currentMode != FlashDiscoveryMode.GHOST,
-                onCheckedChange = { isDiscoverable ->
-                    engine.setDiscoveryMode(
-                        if (isDiscoverable) FlashDiscoveryMode.STANDARD else FlashDiscoveryMode.GHOST
-                    )
-                },
+                onCheckedChange = engine::setVisibleToOthers,
             )
             Item(
                 text = "Mode: $modeLabel (Switch)",
-                onClick = {
-                    val next = when (currentMode) {
-                        FlashDiscoveryMode.STANDARD -> FlashDiscoveryMode.GHOST
-                        FlashDiscoveryMode.GHOST -> FlashDiscoveryMode.ECO
-                        FlashDiscoveryMode.ECO -> FlashDiscoveryMode.BOOST
-                        FlashDiscoveryMode.BOOST, FlashDiscoveryMode.RECEIVE_KIOSK -> FlashDiscoveryMode.STANDARD
-                    }
-                    engine.setDiscoveryMode(next)
-                },
+                // As in Settings: the box above decides who sees this device, this row only how hard it searches.
+                enabled = currentMode != FlashDiscoveryMode.GHOST,
+                onClick = { engine.setDiscoveryMode(nextTraySearchMode(currentMode)) },
             )
             Separator()
             trayNavItems.forEach { navItem ->
@@ -591,6 +581,14 @@ private fun ApplicationScope.DesktopTrayHost(
             )
         },
     )
+}
+
+/** The next of Settings' three search choices; hiding is the tray's own checkbox and is never one of them. */
+internal fun nextTraySearchMode(current: FlashDiscoveryMode): FlashDiscoveryMode = when (current) {
+    FlashDiscoveryMode.STANDARD -> FlashDiscoveryMode.ECO
+    FlashDiscoveryMode.ECO -> FlashDiscoveryMode.BOOST
+    FlashDiscoveryMode.BOOST, FlashDiscoveryMode.RECEIVE_KIOSK -> FlashDiscoveryMode.STANDARD
+    FlashDiscoveryMode.GHOST -> FlashDiscoveryMode.GHOST
 }
 
 @Composable
@@ -614,7 +612,7 @@ private fun DesktopToastWindowHost(
         toastPreset?.let { FlashThemePresetMath.apply(it, toastDark) }
             ?: if (toastDark) FlashColors.dark() else FlashColors.light()
     }
-    val toastPerformance = desktopSettings.performanceMode ?: FlashPerformanceMode.HIGH
+    val toastPerformance = desktopSettings.effectivePerformance()
     val toastBaseDensity = androidx.compose.ui.platform.LocalDensity.current
     val toastEffectiveDensity = remember(toastBaseDensity, desktopSettings.uiScale) {
         androidx.compose.ui.unit.Density(
@@ -745,9 +743,13 @@ private fun installDesktopLogSink() {
  * main window and the toast window. LOW and ULTRA_LOW always reduce; then the user's "Animations"
  * choice ("Full" overrides the OS, owner Q2); then the OS setting.
  */
-internal fun desktopReduceMotion(settings: DesktopSettings, osReduceMotion: Boolean): Boolean =
+internal fun desktopReduceMotion(
+    settings: DesktopSettings,
+    osReduceMotion: Boolean,
+    detected: FlashPerformanceMode = DesktopPerformance.detected.mode,
+): Boolean =
     com.transfer.flash.core.common.perf.FlashMotionPolicy.resolveReduceMotion(
-        mode = settings.performanceMode ?: FlashPerformanceMode.HIGH,
+        mode = settings.effectivePerformance(detected),
         overrideForcesReduce = com.transfer.flash.ui.settings.FlashMotionPreference
             .fromToken(settings.reduceMotionOverride).forcesReduce,
         systemReduceMotion = osReduceMotion,

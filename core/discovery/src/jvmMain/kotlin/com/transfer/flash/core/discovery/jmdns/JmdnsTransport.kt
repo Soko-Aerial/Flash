@@ -355,6 +355,16 @@ public class JmdnsTransport(
         )
     }
 
+    /**
+     * Applies visibility and the retry base; the ECO browse gap is deliberately NOT applied here (ERROR-1170).
+     *
+     * JmDNS does not search on a timer that a gap could save: after three queries it only listens, and asks again when a
+     * cached record nears expiry. That refresh hangs off its per-type service collector, which `removeServiceListener`
+     * leaves in place, while `addServiceListener` sends the three queries again (jmdns 3.5.12, `JmDNSImpl`). Stopping and
+     * starting the browse would therefore send more, not less; closing the responder would also withdraw this device's
+     * own advertisement, which ECO keeps. On the desktop "search less" is the multicast transport's batched reads, no
+     * automatic network scan, and fewer, slower connections.
+     */
     override suspend fun setMode(policy: DiscoveryModePolicy) {
         val previous = modePolicy
         modePolicy = policy

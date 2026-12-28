@@ -93,6 +93,13 @@ public interface MessageDao {
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE attachmentTransferId = :transferId)")
     public suspend fun existsAttachment(transferId: String): Boolean
 
+    /** True when the attachment [transferId] sits in a muted chat. Starts from the muted chats, so it costs nothing without one. */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM conversations AS c INNER JOIN messages AS m ON m.conversationId = c.id " +
+            "WHERE c.muted = 1 AND m.attachmentTransferId = :transferId)",
+    )
+    public suspend fun attachmentInMutedChat(transferId: String): Boolean
+
     /**
      * Stamps the on-disk location of a finished attachment onto its row.
      *

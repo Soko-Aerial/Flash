@@ -320,6 +320,7 @@ public class RealFlashChatRepository(
      * Host callback fired when a brand-new inbound TEXT message row lands in Room (Room did
      * NOT dedupe it — the insert result was a real row id, not -1). Lets the app post a
      * system notification without the messaging library ever depending on Android UI.
+     * Not called for a chat the person muted, and neither are the three callbacks below.
      * Default no-op keeps every existing constructor site (tests, shared engine) compiling
      * unchanged. [conversationId] is the peer's device id (the local thread id),
      * [senderName] the wire-carried author name (nullable), [text] the message body.
@@ -4332,7 +4333,7 @@ public class RealFlashChatRepository(
                     touchGroupConversation(media.groupId, now)
                     if (insertedRowId != -1L) {
                         runCatching {
-                            onInboundAttachmentWithGroupTitle(
+                            alertInboundAttachment(
                                 media.groupId,
                                 media.senderName,
                                 media.fileName.ifBlank { fileName },
@@ -4367,7 +4368,7 @@ public class RealFlashChatRepository(
             if (insertedRowId != -1L) {
                 touchConversation(peerDeviceId, now)
                 runCatching {
-                    onInboundAttachmentWithGroupTitle(
+                    alertInboundAttachment(
                         peerDeviceId,
                         resolvedDirectSender,
                         fileName,
@@ -4711,7 +4712,7 @@ public class RealFlashChatRepository(
                     "stored" to (inserted != -1L),
                 )
                 if (inserted != -1L) {
-                    onInboundTextMessageWithGroupTitle(
+                    alertInboundText(
                         frame.groupId,
                         senderName,
                         frame.text,
@@ -4944,7 +4945,7 @@ public class RealFlashChatRepository(
                             touchGroupConversation(frame.groupId, now)
                             if (insertedRowId != -1L) {
                                 runCatching {
-                                    onInboundAttachmentWithGroupTitle(
+                                    alertInboundAttachment(
                                         frame.groupId,
                                         senderName,
                                         frame.fileName,
@@ -5054,7 +5055,7 @@ public class RealFlashChatRepository(
                         touchGroupConversation(frame.groupId, now)
                         if (insertedRowId != -1L) {
                             runCatching {
-                                onInboundAttachmentWithGroupTitle(
+                                alertInboundAttachment(
                                     frame.groupId,
                                     senderName,
                                     frame.fileName,
@@ -6665,7 +6666,7 @@ public class RealFlashChatRepository(
             recordCatchUpArrival(frame.groupId)
             val groupTitle = conversationDao.get(frame.groupId)?.title?.ifBlank { null }
             if (swarmFile != null) {
-                onInboundAttachmentWithGroupTitle(frame.groupId, senderName, swarmFile.fileName, swarmFile.mimeType, groupTitle)
+                alertInboundAttachment(frame.groupId, senderName, swarmFile.fileName, swarmFile.mimeType, groupTitle)
             }
             if (swarmFile != null && listener != null) {
                 listener.onSwarmAnnouncement(
@@ -6682,7 +6683,7 @@ public class RealFlashChatRepository(
                     rootSig = swarmFile.rootSig,
                 )
             } else if (swarmFile == null) {
-                onInboundTextMessageWithGroupTitle(frame.groupId, senderName, message.text, groupTitle)
+                alertInboundText(frame.groupId, senderName, message.text, groupTitle)
             }
         }
         groupTransportSink?.send(
@@ -7228,7 +7229,7 @@ public class RealFlashChatRepository(
         val stored = files.accept(accepted, from) as? HubFileMessages.Accepted.Stored ?: return false
         if (groupId != null) {
             if (stored.fresh) {
-                runCatching { onInboundAttachmentWithGroupTitle(groupId, accepted.senderName.ifBlank { null }, stored.fileName, stored.mime, conversationDao.get(groupId)?.title?.ifBlank { null }) }
+                runCatching { alertInboundAttachment(groupId, accepted.senderName.ifBlank { null }, stored.fileName, stored.mime, conversationDao.get(groupId)?.title?.ifBlank { null }) }
             }
             groupTransportSink?.send(
                 from,
@@ -7237,7 +7238,7 @@ public class RealFlashChatRepository(
             return true
         }
         if (stored.fresh) {
-            runCatching { onInboundAttachmentWithGroupTitle(from, frame.senderName.ifBlank { null }, stored.fileName, stored.mime, null) }
+            runCatching { alertInboundAttachment(from, frame.senderName.ifBlank { null }, stored.fileName, stored.mime, null) }
             maybeAutoPairColleague(from)
         }
         transportSink?.send(
@@ -7336,7 +7337,7 @@ public class RealFlashChatRepository(
                 }
                 if (insertedRowId != -1L) {
                     runCatching {
-                        onInboundTextMessageWithGroupTitle(threadId, cleanedSenderName, frame.text, null)
+                        alertInboundText(threadId, cleanedSenderName, frame.text, null)
                     }
                     maybeAutoPairColleague(threadId)
                 }
@@ -8572,6 +8573,42 @@ public class RealFlashChatRepository(
             ids.forEach { conversationDao.setPinned(it, pinned) }
         }
         clearListSelection()
+    }
+
+    /** Tells the host about a new message, unless the person muted that chat: it still counts as unread (ERROR-1172). */
+    private suspend fun alertInboundText(conversationId: String, senderName: String?, text: String, groupTitle: String?) {
+        if (!isMuted(conversationId)) onInboundTextMessageWithGroupTitle(conversationId, senderName, text, groupTitle)
+    }
+
+    /** [alertInboundText] for a file. */
+    private suspend fun alertInboundAttachment(
+        conversationId: String,
+        senderName: String?,
+        fileName: String,
+        mimeType: String,
+        groupTitle: String?,
+    ) {
+        if (!isMuted(conversationId)) {
+            onInboundAttachmentWithGroupTitle(conversationId, senderName, fileName, mimeType, groupTitle)
+        }
+    }
+
+    /** Asks the database, not the chat list, which may not have loaded yet. A failed read alerts rather than hides. */
+    private suspend fun isMuted(conversationId: String): Boolean = try {
+        conversationDao.get(conversationId)?.muted == true
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        FlashLog.w("CHAT", "Could not read whether a chat is muted; alerting", error)
+        false
+    }
+
+    override suspend fun isTransferInMutedChat(transferId: String, peerDeviceId: String?): Boolean {
+        // Read before the row check: the intro is dropped just before its message is written.
+        val introducedGroup = pendingGroupMedia[transferId]?.groupId
+        if (messageDao.attachmentInMutedChat(transferId)) return true
+        if (messageDao.existsAttachment(transferId)) return false
+        return (introducedGroup ?: peerDeviceId)?.let { isMuted(it) } == true
     }
 
     override fun setConversationsMuted(ids: Set<String>, muted: Boolean) {

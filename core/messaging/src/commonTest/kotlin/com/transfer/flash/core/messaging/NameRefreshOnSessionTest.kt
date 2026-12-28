@@ -198,6 +198,7 @@ class NameRefreshOnSessionTest {
         override suspend fun historyAfter(conversationId: String, cursorSentAt: Long, cursorLocalId: String, limit: Int): List<MessageEntity> = emptyList()
         override suspend fun getByLocalId(localId: String): MessageEntity? = messages[localId]
         override suspend fun attachHubFileToBare(localId: String, senderId: String, groupId: String, transferId: String, name: String, mime: String, size: Long): Int = 0
+        override suspend fun attachmentInMutedChat(transferId: String): Boolean = false
         override suspend fun existsAttachment(transferId: String): Boolean = false
         override suspend fun updateAttachmentPath(transferId: String, path: String): Int = 0
         override suspend fun updateGroupContext(transferId: String, groupId: String, messageId: String, senderId: String, senderName: String): Int = 0

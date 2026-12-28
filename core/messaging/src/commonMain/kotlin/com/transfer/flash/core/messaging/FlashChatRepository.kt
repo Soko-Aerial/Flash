@@ -616,6 +616,12 @@ public interface FlashChatRepository {
     /** Mute or unmute the selected conversations. */
     public fun setConversationsMuted(ids: Set<String>, muted: Boolean) {}
 
+    /**
+     * True when the incoming transfer [transferId] from [peerDeviceId] belongs to a muted chat, so a host shows it without
+     * alerting. A transfer with no message yet counts as part of the direct chat with that peer.
+     */
+    public suspend fun isTransferInMutedChat(transferId: String, peerDeviceId: String?): Boolean = false
+
     /** Persist this direct chat's outbound radio-fallback choice. */
     public fun setRadioPolicy(conversationId: String, policy: FlashRadioPolicy) {}
 

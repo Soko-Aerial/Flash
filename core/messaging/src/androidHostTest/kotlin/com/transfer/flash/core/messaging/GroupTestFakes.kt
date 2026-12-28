@@ -127,6 +127,7 @@ internal class InMemoryMessageDao : MessageDao {
         return 1
     }
 
+    override suspend fun attachmentInMutedChat(transferId: String): Boolean = false
     override suspend fun existsAttachment(transferId: String): Boolean =
         messages.values.any { it.attachmentTransferId == transferId }
 

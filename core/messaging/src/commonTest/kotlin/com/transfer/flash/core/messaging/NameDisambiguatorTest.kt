@@ -233,6 +233,7 @@ class NameDisambiguatorTest {
             override suspend fun historyAfter(conversationId: String, cursorSentAt: Long, cursorLocalId: String, limit: Int) = emptyList<MessageEntity>()
             override suspend fun getByLocalId(localId: String): MessageEntity? = null
             override suspend fun attachHubFileToBare(localId: String, senderId: String, groupId: String, transferId: String, name: String, mime: String, size: Long) = 0
+            override suspend fun attachmentInMutedChat(transferId: String): Boolean = false
             override suspend fun existsAttachment(transferId: String) = false
             override suspend fun updateAttachmentPath(transferId: String, path: String) = 0
             override suspend fun updateGroupContext(transferId: String, groupId: String, messageId: String, senderId: String, senderName: String) = 0

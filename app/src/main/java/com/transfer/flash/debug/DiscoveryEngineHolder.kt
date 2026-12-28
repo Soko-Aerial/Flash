@@ -21,6 +21,7 @@ import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.common.protocol.FlashTextFraming
 import com.transfer.flash.core.discovery.core.CompositeDiscovery
 import com.transfer.flash.core.discovery.core.FlashAdvertisedIdentity
+import com.transfer.flash.core.discovery.core.DiscoveryVisibility
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
 import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.messaging.DefaultPeerNameDirectory
@@ -879,6 +880,7 @@ object DiscoveryEngineHolder {
 
     private const val PREFS_DISCOVERY_MODE = "flash_discovery_mode"
     private const val KEY_MODE = "mode"
+    private const val KEY_LAST_VISIBLE_MODE = "last_visible_mode"
 
     /** Cold-process copy of the "Keep listening in the background" opt-in; see [backgroundTransfers]. */
     private const val PREFS_FLAGS = "flash_flags"
@@ -896,11 +898,26 @@ object DiscoveryEngineHolder {
 
     fun currentDiscoveryMode(): FlashDiscoveryMode = userDiscoveryMode
 
+    private val _lastVisibleMode = MutableStateFlow(FlashDiscoveryMode.STANDARD)
+
+    /** How hard this device searched when it was last visible (ERROR-1169); see [DiscoveryVisibility]. */
+    val lastVisibleMode: kotlinx.coroutines.flow.StateFlow<FlashDiscoveryMode> = _lastVisibleMode
+
+    /**
+     * Shows or hides this device and leaves how hard it searches as the person set it. Reads the stored choice rather
+     * than [lastVisibleMode], because the Quick Settings tile can call this before the engine has loaded anything.
+     */
+    suspend fun setVisibleToOthers(visible: Boolean, context: Context) {
+        setDiscoveryMode(DiscoveryVisibility.modeFor(visible, loadLastVisibleMode(context)), context)
+    }
+
     suspend fun setDiscoveryMode(mode: FlashDiscoveryMode, context: Context? = appContextRef) {
         userDiscoveryMode = mode
         _discoveryMode.value = mode
         val ctx = context ?: appContextRef
-        ctx?.let { saveDiscoveryMode(it, mode) }
+        val remembered = DiscoveryVisibility.remember(mode, ctx?.let(::loadLastVisibleMode) ?: _lastVisibleMode.value)
+        _lastVisibleMode.value = remembered
+        ctx?.let { saveDiscoveryMode(it, mode, remembered) }
         val engine = composite ?: return
         if (!callActive) {
             engine.setMode(mode)
@@ -913,9 +930,16 @@ object DiscoveryEngineHolder {
         return runCatching { FlashDiscoveryMode.valueOf(name) }.getOrDefault(FlashDiscoveryMode.STANDARD)
     }
 
-    private fun saveDiscoveryMode(context: Context, mode: FlashDiscoveryMode) {
+    private fun loadLastVisibleMode(context: Context): FlashDiscoveryMode {
+        val stored = context.getSharedPreferences(PREFS_DISCOVERY_MODE, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_VISIBLE_MODE, null)
+            ?.let { name -> runCatching { FlashDiscoveryMode.valueOf(name) }.getOrNull() }
+        return DiscoveryVisibility.restore(stored = stored, current = loadSavedDiscoveryMode(context))
+    }
+
+    private fun saveDiscoveryMode(context: Context, mode: FlashDiscoveryMode, lastVisible: FlashDiscoveryMode) {
         val prefs = context.getSharedPreferences(PREFS_DISCOVERY_MODE, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_MODE, mode.name).apply()
+        prefs.edit().putString(KEY_MODE, mode.name).putString(KEY_LAST_VISIBLE_MODE, lastVisible.name).apply()
     }
 
     private fun writeKeepListeningFlag(context: Context, enabled: Boolean) {
@@ -1172,6 +1196,7 @@ object DiscoveryEngineHolder {
         val initialMode = loadSavedDiscoveryMode(appContext)
         userDiscoveryMode = initialMode
         _discoveryMode.value = initialMode
+        _lastVisibleMode.value = loadLastVisibleMode(appContext)
         engine.setMode(initialMode)
         val result = engine.startAll(serverPort, identity)
         // A partial transport failure must NOT abort the bring-up — see the sibling comment in

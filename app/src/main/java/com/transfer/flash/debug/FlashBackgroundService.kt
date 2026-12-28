@@ -369,17 +369,44 @@ class FlashBackgroundService : Service() {
         return types
     }
 
-    private fun handleTransfersChanged(transfers: List<FlashTransfer>) {
+    /**
+     * Incoming transfers that belong to a muted chat (ERROR-1172). They get no card at all, as if the Transfers switch
+     * were off: even a progress card sounds when it is first posted. Asked again on every change of state, so muting or
+     * unmuting a chat takes effect while a file is on its way.
+     */
+    private val quietTransfers = HashSet<String>()
+
+    private suspend fun refreshQuietTransfers(
+        transfers: List<FlashTransfer>,
+        isMuted: suspend (transferId: String, peerDeviceId: String?) -> Boolean,
+    ) {
+        quietTransfers.retainAll(transfers.mapTo(HashSet()) { it.id.value })
+        for (transfer in transfers) {
+            val id = transfer.id.value
+            if (transfer.direction != FlashTransferDirection.Receiving || previousTransferStates[id] == transfer.state) continue
+            if (isMuted(id, transfer.peerDeviceId)) quietTransfers += id else quietTransfers -= id
+        }
+    }
+
+    internal suspend fun handleTransfersChanged(
+        transfers: List<FlashTransfer>,
+        isMuted: suspend (transferId: String, peerDeviceId: String?) -> Boolean = { id, peer ->
+            DiscoveryEngineHolder.currentChats()?.isTransferInMutedChat(id, peer) == true
+        },
+    ) {
+        refreshQuietTransfers(transfers, isMuted)
         if (isFirstTransferCollection) {
             isFirstTransferCollection = false
             FlashNotificationManager.reconcileTransferNotifications(
                 this,
                 transfers.filter {
-                    isObservableActiveTransfer(it) || it.state == FlashTransferState.Offered
+                    it.id.value !in quietTransfers &&
+                        (isObservableActiveTransfer(it) || it.state == FlashTransferState.Offered)
                 }.mapTo(HashSet()) { it.id.value },
             )
             for (transfer in transfers) {
                 previousTransferStates[transfer.id.value] = transfer.state
+                if (transfer.id.value in quietTransfers) continue
                 if (FlashRestorationCleanupPolicy.shouldClearRestoredNotification(transfer)) {
                     FlashNotificationManager.clearTransfer(this, transfer.id.value)
                 } else if (isObservableActiveTransfer(transfer)) {
@@ -396,6 +423,15 @@ class FlashBackgroundService : Service() {
             val id = transfer.id.value
             val prevState = previousTransferStates[id]
             previousTransferStates[id] = transfer.state
+
+            if (id in quietTransfers) {
+                if (prevState != transfer.state) {
+                    lastProgressPostMs.remove(id)
+                    lastProgressPercent.remove(id)
+                    FlashNotificationManager.clearTransfer(this, id)
+                }
+                continue
+            }
 
             val percent = if (transfer.bytesTotal > 0L) {
                 ((transfer.bytesDone * 100) / transfer.bytesTotal).toInt().coerceIn(0, 100)

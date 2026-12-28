@@ -67,6 +67,27 @@ public class DesktopNotificationManager(
     // Track transfer states by ID to fire transitions only once
     private val previousTransferStates = ConcurrentHashMap<FlashTransferId, FlashTransferState>()
 
+    /**
+     * Incoming transfers that belong to a muted chat (ERROR-1172): no pop-up, as for its messages. Asked again on every
+     * change of state, so muting or unmuting a chat takes effect while a file is on its way.
+     */
+    private val quietTransfers: MutableSet<FlashTransferId> = ConcurrentHashMap.newKeySet()
+
+    internal suspend fun refreshQuietTransfers(
+        transfers: List<FlashTransfer>,
+        isMuted: suspend (transferId: String, peerDeviceId: String?) -> Boolean = engine.chats::isTransferInMutedChat,
+    ) {
+        quietTransfers.retainAll(transfers.mapTo(HashSet()) { it.id })
+        for (transfer in transfers) {
+            if (transfer.direction != FlashTransferDirection.Receiving) continue
+            if (previousTransferStates[transfer.id] == transfer.state) continue
+            if (isMuted(transfer.id.value, transfer.peerDeviceId)) quietTransfers += transfer.id else quietTransfers -= transfer.id
+        }
+    }
+
+    private fun notifiesTransfer(transfer: FlashTransfer): Boolean =
+        transfer.id !in quietTransfers && notifies(FlashNotificationSetting.TRANSFERS)
+
     // Timestamps when transfers transitioned to terminal state while suppressed by window focus
     private val deferredCompletionTimes = ConcurrentHashMap<FlashTransferId, Long>()
 
@@ -122,6 +143,7 @@ public class DesktopNotificationManager(
                             }
                         }
                         ?.collect { transfers ->
+                            refreshQuietTransfers(transfers)
                             handleTransfersUpdate(transfers)
                         }
                 }
@@ -406,7 +428,7 @@ public class DesktopNotificationManager(
                 if (transfer.state == FlashTransferState.Offered && prev == null) {
                     if (!inForeground) {
                         previousTransferStates[transfer.id] = transfer.state
-                        if (notifies(FlashNotificationSetting.TRANSFERS)) {
+                        if (notifiesTransfer(transfer)) {
                             dispatchTransferOffer(transfer)
                         }
                     }
@@ -417,7 +439,7 @@ public class DesktopNotificationManager(
                 // Indeterminate integrity verification state (Phase 3: 100% linger fix)
                 if (transfer.state == FlashTransferState.Verifying) {
                     previousTransferStates[transfer.id] = transfer.state
-                    if (!inForeground && notifies(FlashNotificationSetting.TRANSFERS)) {
+                    if (!inForeground && notifiesTransfer(transfer)) {
                         dispatchTransferVerifying(transfer)
                     }
                     return@forEach
@@ -438,13 +460,13 @@ public class DesktopNotificationManager(
                         // focused so losing focus or minimizing later never replays a finished result.
                         previousTransferStates[transfer.id] = transfer.state
                         deferredCompletionTimes.remove(transfer.id)
-                        if (!inForeground && notifies(FlashNotificationSetting.TRANSFERS)) {
+                        if (!inForeground && notifiesTransfer(transfer)) {
                             dispatchTransferCompleted(transfer)
                         }
                     } else if (transfer.state == FlashTransferState.Failed) {
                         previousTransferStates[transfer.id] = transfer.state
                         deferredCompletionTimes.remove(transfer.id)
-                        if (!inForeground && notifies(FlashNotificationSetting.TRANSFERS)) {
+                        if (!inForeground && notifiesTransfer(transfer)) {
                             dispatchTransferFailed(transfer)
                         }
                     } else {

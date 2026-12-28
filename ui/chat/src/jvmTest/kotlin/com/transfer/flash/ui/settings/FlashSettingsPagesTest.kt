@@ -272,18 +272,13 @@ class FlashSettingsPagesTest {
         }
     }
 
-    /** Being hidden and how hard to look share one stored value, so the page has to remember the second while hidden. */
+    /** Hidden from the tile, the tray or an earlier visit: the page was not open to see the search choice (ERROR-1169). */
     @Test
     fun `a hidden device goes back to the way it was looking for others`() {
-        var model by mutableStateOf(modelFor(Host.PHONE).copy(discoveryMode = "ECO"))
+        val hidden = modelFor(Host.PHONE).copy(discoveryMode = "GHOST", lastVisibleMode = "ECO")
         val log = FlashSettingsRenderLog()
-        draw({ Screen(Host.PHONE, model, FlashSettingsPage.NEARBY, log) }) { scene ->
-            log.actions.getValue(FlashSettingId.VISIBLE)()
-            model = model.copy(discoveryMode = "GHOST")
-            repeat(3) { scene.render(nanoTime = 2_000_000_000L + it * 50_000_000L).close() }
-            log.actions.getValue(FlashSettingId.VISIBLE)()
-        }
-        assertEquals(listOf("discovery=GHOST", "discovery=ECO"), calls.toList())
+        draw({ Screen(Host.PHONE, hidden, FlashSettingsPage.NEARBY, log) }) { log.actions.getValue(FlashSettingId.VISIBLE)() }
+        assertEquals(listOf("discovery=ECO"), calls.toList())
     }
 
     /** The device is no longer in the organisation, so the notice must not depend on being in one. */
