@@ -85,6 +85,9 @@ public object FlashMigrations {
     /** v23 -> v24: persist invite group name and dial hints across restarts (L-IF-35). */
     public val MIGRATION_23_24: Migration = SupportSqlMigration(FlashSchemaSteps.STEP_23_24)
 
+    /** v24 -> v25: the chunk size a done-set was recorded with (TP-01, ADR-407). */
+    public val MIGRATION_24_25: Migration = SupportSqlMigration(FlashSchemaSteps.STEP_24_25)
+
     /** Every migration, in order, for the open path. */
     public val ALL: Array<Migration> = FlashSchemaSteps.ALL.map { SupportSqlMigration(it) }.toTypedArray()
 }

@@ -85,8 +85,8 @@ class GroupRosterSyncTest {
     fun aFullGroupRefusesTheNextMemberAndKeepsItsStatement() { // ORGT-U49 server half, SRV-08 (review 2026-12-17)
         val dir = directory()
         dir.createGroup("grp-big", "Everyone", "dept-eng", GroupVisibility.LISTED, JoinMode.ADMIN_ONLY, listOf("dev-head"), admin)
-        // The creator plus MAX_MEMBERS - 1 more fills it.
-        repeat(GroupRosterStatement.MAX_MEMBERS - 1) { dir.addMemberToGroup("grp-big", "dev-m" + it.toString().padStart(4, '0'), actor = admin) }
+        // It starts with the creator and the group admin, so MAX_MEMBERS - 2 more fill it.
+        repeat(GroupRosterStatement.MAX_MEMBERS - 2) { dir.addMemberToGroup("grp-big", "dev-m" + it.toString().padStart(4, '0'), actor = admin) }
         assertFailsWith<DirectoryConflictException> { dir.addMemberToGroup("grp-big", "dev-one-too-many", actor = admin) }
         assertEquals(GroupRosterStatement.MAX_MEMBERS, statements(dir, "dev-head").single().memberDeviceIds.size)
         assertEquals(0, dir.rostersSkippedTooLarge)
