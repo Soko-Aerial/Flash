@@ -609,7 +609,8 @@ fun FlashJoinRequestRow(
                         FlashText(
                             text = "Previously removed",
                             style = FlashTheme.typography.metadataEmphasis,
-                            color = colors.accentSecondary,
+                            // TH-01: amber text uses statusTransfer (AA); raw accentSecondary is only clamped to 3:1.
+                            color = colors.statusTransfer,
                         )
                     }
                 }
@@ -621,7 +622,7 @@ fun FlashJoinRequestRow(
                     request.isKnownDevice,
                 ),
                 style = FlashTheme.typography.metadataDefault,
-                color = if (request.isKnownDevice) colors.textTertiary else colors.accentSecondary,
+                color = if (request.isKnownDevice) colors.textTertiary else colors.statusTransfer,
             )
         }
 

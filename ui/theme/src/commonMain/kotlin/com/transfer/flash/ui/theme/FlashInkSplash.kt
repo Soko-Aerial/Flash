@@ -239,14 +239,15 @@ internal data class FlashInkSplashPalette(
             val dark = colors.backgroundApp.luminance() < 0.5f
             val groundCenter = if (dark) Color(0xFF151A26) else FlashPalette.white
             val groundEdge = if (dark) FlashPalette.void else Color(0xFFE6EAF0)
-            val brandAccent = if (dark) FlashPalette.pulse400 else FlashPalette.pulse500
+            // The light theme's accent is pulse600 for contrast (TH-02); the ink is decoration and keeps the demo's stops.
+            val brandAccent = if (dark) FlashPalette.pulse400 else FlashPalette.pulse600
             val accent = colors.accentPrimary
             return if (accent == brandAccent) {
                 FlashInkSplashPalette(
                     groundCenter = groundCenter,
                     groundEdge = groundEdge,
                     a1 = if (dark) FlashBrandPalette.boltStart else FlashPalette.pulse400,
-                    a2 = accent,
+                    a2 = if (dark) FlashPalette.pulse400 else FlashPalette.pulse500,
                     a3 = if (dark) FlashPalette.pulse500 else FlashPalette.pulse600,
                     a4 = FlashPalette.spark500,
                 )

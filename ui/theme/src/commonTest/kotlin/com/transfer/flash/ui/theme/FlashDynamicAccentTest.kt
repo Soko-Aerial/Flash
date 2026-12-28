@@ -130,10 +130,16 @@ class FlashDynamicAccentTest {
                 lightResolved.backgroundChat,
                 lightResolved.backgroundSurface,
                 lightResolved.backgroundSurfaceSubtle,
+                lightResolved.backgroundSurfaceStrong,
             ).forEach { bg ->
                 assertTrue(
                     flashContrastRatio(lightResolved.textLink, bg) >= 4.5f,
                     "Light textLink contrast failed on $bg for $accent",
+                )
+                // TH-02: the raw accent is the selected-row indicator; it must clear 3:1 on the strong surface too.
+                assertTrue(
+                    flashContrastRatio(lightResolved.accentPrimary, bg) >= 3f,
+                    "Light accentPrimary contrast failed on $bg for $accent",
                 )
             }
 
@@ -182,5 +188,30 @@ class FlashDynamicAccentTest {
         val darkResolved = FlashColors.dark().withAccent(m3DarkPurple)
         assertEquals(m3DarkPurple, darkResolved.accentFill)
         assertEquals(m3DarkPurple, darkResolved.textLink)
+    }
+
+    // TH-01/TH-02 (review 2026-12-17): the shipped palettes, not only imported accents.
+    @Test
+    fun `shipped accents clear 3 to 1 and amber text clears AA on the surfaces it is drawn over`() {
+        for (colors in listOf(FlashColors.light(), FlashColors.dark())) {
+            val surfaces = listOf(
+                colors.backgroundApp,
+                colors.backgroundChat,
+                colors.backgroundSurface,
+                colors.backgroundSurfaceSubtle,
+                colors.backgroundSurfaceStrong,
+            )
+            for (bg in surfaces) {
+                assertTrue(flashContrastRatio(colors.accentPrimary, bg) >= 3f, "accentPrimary on $bg")
+            }
+            // TH-03: links are text; the shipped default must clear AA where imported themes are clamped to.
+            for (bg in listOf(colors.backgroundApp, colors.backgroundChat, colors.backgroundSurface)) {
+                assertTrue(flashContrastRatio(colors.textLink, bg) >= 4.5f, "textLink on $bg: ${flashContrastRatio(colors.textLink, bg)}")
+            }
+            // Amber labels (members sheet, Hub tones) are on sheets and the app background.
+            for (bg in listOf(colors.backgroundApp, colors.backgroundSurface, colors.backgroundSurfaceSubtle)) {
+                assertTrue(flashContrastRatio(colors.statusTransfer, bg) >= 4.5f, "statusTransfer text on $bg")
+            }
+        }
     }
 }

@@ -110,6 +110,18 @@ class FlashAudioPlayerJvmTest {
         player.release()
     }
 
+    // SH-02 (review 2026-12-17): a seek after the file vanished drains instead of throwing.
+    @Test
+    fun `a seek after the file vanished leaves the reader drained`() {
+        val wav = sineWav("vanishing.wav")
+        val reader = JdkPcmReader(wav)
+        // Windows refuses to delete a file a stream has open; the case under test is the POSIX one.
+        if (!wav.delete()) return reader.close()
+        reader.seekToFrame(10L)
+        assertEquals(0, reader.read(ShortArray(256), 128))
+        reader.close()
+    }
+
     @Test
     fun `a missing source leaves every method silent`() {
         val player = JvmAudioPlayer(File(tempDir, "never-arrived.wav").absolutePath)

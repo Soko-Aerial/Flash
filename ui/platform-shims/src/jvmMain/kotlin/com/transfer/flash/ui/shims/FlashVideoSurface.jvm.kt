@@ -53,7 +53,22 @@ public actual fun FlashVideoSurface(
     val reportSeek by rememberUpdatedState(onSeekHandled)
     val reportFirstFrame by rememberUpdatedState(onFirstFrame)
     val reportBuffering by rememberUpdatedState(onBuffering)
+    val reportHostPaused by rememberUpdatedState(onHostPaused)
     var frame by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
+
+    // SH-01 (review 2026-12-17): the desktop counterpart of Android's ON_STOP. Minimising the window tells the card to
+    // pause, so its own state (and the next `isPlaying`) agrees with what the person can see.
+    val window = androidx.compose.ui.window.LocalWindow.current
+    androidx.compose.runtime.DisposableEffect(window) {
+        val frameWindow = window as? java.awt.Frame
+        val listener = object : java.awt.event.WindowAdapter() {
+            override fun windowIconified(e: java.awt.event.WindowEvent?) {
+                if (playing) reportHostPaused()
+            }
+        }
+        frameWindow?.addWindowListener(listener)
+        onDispose { frameWindow?.removeWindowListener(listener) }
+    }
 
     LaunchedEffect(uri) {
         // Only Windows ships an inline Media Foundation backend in this batch; Linux/macOS

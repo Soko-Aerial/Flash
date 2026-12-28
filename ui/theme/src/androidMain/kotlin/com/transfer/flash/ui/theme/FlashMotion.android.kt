@@ -66,10 +66,23 @@ fun FlashMotion.Companion.isReduceMotionEnabled(context: Context): Boolean {
     return false
 }
 
+/**
+ * TH-06 (review 2026-12-17): `isReduceMotionEnabled` is not in the public SDK (checked through android-37), so it is
+ * reached by reflection. When that fails the animator scale is the only signal left; say so once in the log instead of
+ * dropping the accessibility setting silently, and stop retrying the lookup.
+ */
 private fun AccessibilityManager.isReduceMotionEnabledCompat(): Boolean {
+    if (reduceMotionLookupFailed) return false
     return runCatching {
         AccessibilityManager::class.java
             .getMethod("isReduceMotionEnabled")
             .invoke(this) as Boolean
-    }.getOrDefault(false)
+    }.getOrElse { error ->
+        reduceMotionLookupFailed = true
+        android.util.Log.w("FlashMotion", "Reduce-motion setting is unreadable here (${error.javaClass.simpleName}); using the animator scale only")
+        false
+    }
 }
+
+@Volatile
+private var reduceMotionLookupFailed: Boolean = false

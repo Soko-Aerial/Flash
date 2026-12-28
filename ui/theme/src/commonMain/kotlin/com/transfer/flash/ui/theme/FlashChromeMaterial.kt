@@ -126,7 +126,8 @@ public object FlashChromeGlassPolicy {
         userEnabled: Boolean,
         systemTransparency: Boolean = true,
         blurCapability: FlashBlurCapability = FlashBlurCapability.Unsupported,
-        highTier: Boolean = !minimalChrome && !ultraLowUi,
+        // TH-04: only the HIGH tier may blur, so a call site that does not say must not get it.
+        highTier: Boolean = false,
     ): FlashChromeGlassMode = when {
         !userEnabled || !available(minimalChrome, ultraLowUi, reduceMotion, systemTransparency) ->
             FlashChromeGlassMode.None

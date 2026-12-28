@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +65,7 @@ import com.transfer.flash.ui.theme.FlashSpacing
 import com.transfer.flash.ui.theme.FlashText
 import com.transfer.flash.ui.theme.FlashTheme
 import com.transfer.flash.ui.theme.flashAnimateItem
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -260,8 +262,12 @@ fun FlashMessageList(
         unseenCount = timelineUpdate.unseenCount
     }
 
-    anchorHolder.pendingMessages = messages
-    anchorHolder.pendingHasTyping = hasTypingBubble
+    // F2 (review 2026-12-17): written when the composition is applied, not while it runs, so an abandoned composition
+    // cannot leave `pending` ahead of `settled` and latch isMutating() true.
+    SideEffect {
+        anchorHolder.pendingMessages = messages
+        anchorHolder.pendingHasTyping = hasTypingBubble
+    }
 
     // Capture the live (messageId, pixelOffset) anchor while the list is settled so a subsequent
     // prepend or simultaneous prepend + tail arrival restores the exact reading position.
@@ -296,15 +302,35 @@ fun FlashMessageList(
     LaunchedEffect(conversationKey, messages, hasTypingBubble) {
         val newTail = timelineUpdate.newTailMessage
         val preMutationAtBottom = anchorHolder.lastAnchorWasAtBottom
-        if (newTail != null && shouldAutoScrollToNewMessage(isMine = newTail.isMine, atBottom = preMutationAtBottom)) {
-            if (motion.reduceMotion) {
-                listState.scrollToItem(0)
-            } else {
-                listState.animateScrollToItem(0)
+        val autoScrollNewTail = newTail != null &&
+            shouldAutoScrollToNewMessage(isMine = newTail.isMine, atBottom = preMutationAtBottom)
+        val decision = FlashChatScrollMath.settleDecision(
+            autoScrollNewTail = autoScrollNewTail,
+            autoScrollPending = anchorHolder.autoScrollPending,
+            shouldRestoreAnchor = timelineUpdate.shouldRestoreAnchor,
+        )
+        if (decision == FlashScrollSettle.AutoScroll || decision == FlashScrollSettle.FinishAutoScroll) {
+            // F1: a status, receipt or typing emission restarts this effect and cancels the scroll. The flag survives
+            // the restart, so the next run finishes the scroll instead of restoring the pre-send anchor.
+            anchorHolder.autoScrollPending = true
+            val reachedBottom = try {
+                if (motion.reduceMotion || decision == FlashScrollSettle.FinishAutoScroll) {
+                    listState.scrollToItem(0)
+                } else {
+                    listState.animateScrollToItem(0)
+                }
+                true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Still active: a drag interrupted the animation, and the person's own scroll wins.
+                if (!isActive) throw e
+                false
             }
-            timelineTracker.clearUnseen()
-            unseenCount = 0
-        } else if (timelineUpdate.shouldRestoreAnchor) {
+            anchorHolder.autoScrollPending = false
+            if (reachedBottom) {
+                timelineTracker.clearUnseen()
+                unseenCount = 0
+            }
+        } else if (decision == FlashScrollSettle.RestoreAnchor) {
             val anchor = anchorHolder.lastAnchor
             if (anchor != null) {
                 // Task 7d (part two): an album row holds several messages, so the saved anchor is
@@ -434,7 +460,11 @@ fun FlashMessageList(
                 .flashChatWallpaper(wallpaper, wallpaperCustom, wallpaperImage)
                 .padding(horizontal = FlashSpacing.space12),
             state = listState,
-            contentPadding = flashListContentPadding(contentPadding, chromePadding),
+            contentPadding = flashListContentPadding(
+                contentPadding,
+                chromePadding,
+                androidx.compose.ui.platform.LocalLayoutDirection.current,
+            ),
             reverseLayout = useReverseLayout,
         ) {
         if (!useReverseLayout && topBanners != null) {
@@ -812,6 +842,22 @@ internal fun FlashNewMessagesPill(
 
 /** Pure scroll math for the conversation list (UI-021 / UI-022). Unit-tested. */
 object FlashChatScrollMath {
+    /**
+     * F1: a new tail that qualifies scrolls to it; otherwise a scroll an effect restart cancelled is finished, and
+     * only when neither applies is the reading anchor restored. Restoring while a scroll to the newest message was
+     * pending pushed the message the person just sent off screen.
+     */
+    internal fun settleDecision(
+        autoScrollNewTail: Boolean,
+        autoScrollPending: Boolean,
+        shouldRestoreAnchor: Boolean,
+    ): FlashScrollSettle = when {
+        autoScrollNewTail -> FlashScrollSettle.AutoScroll
+        autoScrollPending -> FlashScrollSettle.FinishAutoScroll
+        shouldRestoreAnchor -> FlashScrollSettle.RestoreAnchor
+        else -> FlashScrollSettle.None
+    }
+
     /** Counter transition for one list update. Own sends auto-scroll → reset; at bottom → reset. */
     fun nextUnseenCount(
         current: Int,
@@ -890,6 +936,9 @@ private class FlashScrollAnchorHolder {
     var lastAnchor: FlashScrollAnchor? = null
     var lastAnchorWasAtBottom: Boolean = true
 
+    /** F1: a scroll to the newest message started and has not finished yet (an effect restart cancelled it). */
+    var autoScrollPending: Boolean = false
+
     fun isMutating(): Boolean =
         pendingMessages !== settledMessages || pendingHasTyping != settledHasTyping
 }
@@ -921,6 +970,10 @@ internal class FlashTimelineStateTracker {
         private set
     private var baselineSeeded: Boolean = false
 
+    private var lastInput: List<FlashMessageUi>? = null
+    private var lastWasAtBottom: Boolean = false
+    private var lastUpdate: FlashTimelineUpdate? = null
+
     fun reset() {
         initialMessageIds.clear()
         knownIds.clear()
@@ -928,13 +981,32 @@ internal class FlashTimelineStateTracker {
         previousTailId = null
         unseenCount = 0
         baselineSeeded = false
+        lastInput = null
+        lastUpdate = null
     }
 
     fun clearUnseen() {
         unseenCount = 0
     }
 
+    /**
+     * F2 (review 2026-12-17): called from a `remember` calculation, which Compose may run again for the same list when a
+     * composition is retried. The same list answers the same update instead of finding its arrival already known.
+     */
     fun onMessagesUpdated(
+        messages: List<FlashMessageUi>,
+        wasAtBottom: Boolean,
+    ): FlashTimelineUpdate {
+        val cached = lastUpdate
+        if (cached != null && messages === lastInput && wasAtBottom == lastWasAtBottom) return cached
+        return computeUpdate(messages, wasAtBottom).also {
+            lastInput = messages
+            lastWasAtBottom = wasAtBottom
+            lastUpdate = it
+        }
+    }
+
+    private fun computeUpdate(
         messages: List<FlashMessageUi>,
         wasAtBottom: Boolean,
     ): FlashTimelineUpdate {
@@ -1076,6 +1148,9 @@ internal fun shouldAnimateMessageEnter(
     return layoutIndex == 0
 }
 
+/** F1: what the settle effect does after the thread changed. */
+internal enum class FlashScrollSettle { AutoScroll, FinishAutoScroll, RestoreAnchor, None }
+
 internal fun shouldAutoScrollToNewMessage(
     isMine: Boolean,
     atBottom: Boolean,
@@ -1097,10 +1172,16 @@ internal fun isAtBottom(
  * chrome is added; horizontal chrome padding (none today) is ignored on purpose because the list
  * already pads itself horizontally.
  */
-internal fun flashListContentPadding(base: PaddingValues, chrome: PaddingValues): PaddingValues =
+internal fun flashListContentPadding(
+    base: PaddingValues,
+    chrome: PaddingValues,
+    layoutDirection: androidx.compose.ui.unit.LayoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr,
+): PaddingValues =
+    // F7 (review 2026-12-17): start and end read in the screen's direction, so an asymmetric base pads the right side
+    // in a right-to-left locale.
     PaddingValues(
-        start = base.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-        end = base.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+        start = base.calculateStartPadding(layoutDirection),
+        end = base.calculateEndPadding(layoutDirection),
         top = base.calculateTopPadding() + chrome.calculateTopPadding(),
         bottom = base.calculateBottomPadding() + chrome.calculateBottomPadding(),
     )

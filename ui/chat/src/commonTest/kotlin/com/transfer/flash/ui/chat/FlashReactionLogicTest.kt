@@ -107,4 +107,20 @@ class FlashReactionLogicTest {
         assertEquals("🚀", updated[0].reactions[0].emoji)
         assertTrue(updated[1].reactions.isEmpty())
     }
+
+    // F3 (review 2026-12-17): a toggle survives a reseed from a durable list that has not echoed it yet.
+    @Test
+    fun `a pending toggle survives a reseed and settles on the echo`() {
+        val pending = FlashPendingReactions.record(emptyMap(), "msg-1", "❤️", selfReacted = true)
+        val reseeded = listOf(sampleMessage.copy(timeLabel = "10:01 AM"), sampleMessage.copy(id = "msg-2"))
+
+        val shown = FlashPendingReactions.apply(reseeded, pending)
+        assertTrue(shown[0].reactions.single().isSelfReacted, "the local toggle is still on screen")
+        assertEquals(pending, FlashPendingReactions.settle(reseeded, pending), "not echoed yet")
+
+        val echoed = listOf(sampleMessage.copy(reactions = listOf(FlashReaction(emoji = "❤️", count = 1, isSelfReacted = true))))
+        assertEquals(echoed, FlashPendingReactions.apply(echoed, pending), "applying an echoed toggle changes nothing")
+        assertTrue(FlashPendingReactions.settle(echoed, pending).isEmpty())
+        assertTrue(FlashPendingReactions.settle(emptyList(), pending).isEmpty(), "a deleted message drops its toggles")
+    }
 }

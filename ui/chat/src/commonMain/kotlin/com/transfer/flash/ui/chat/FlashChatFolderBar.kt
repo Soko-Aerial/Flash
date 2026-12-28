@@ -68,6 +68,8 @@ import com.transfer.flash.ui.theme.FlashTheme
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -536,6 +538,7 @@ internal fun FlashFolderRail(
                     .clip(FlashShapes.chip)
                     .background(if (selected) colors.accentFill else Color.Transparent)
                     .revealFolder(selected, selectedFocus)
+                    .revealOnFocus()
                     .selectable(selected, role = Role.RadioButton) {
                         onSelect(folder.id.takeUnless { folder.kind == FlashChatFolderKind.All })
                     }
@@ -551,6 +554,19 @@ internal fun FlashFolderRail(
             }
         }
         if (onManage != null) FlashChatFolderManageChip(onClick = onManage)
+    }
+}
+
+/**
+ * D5 (review 2026-12-17): the rail moves focus with the arrow keys, and a scrolling parent does not follow focus by
+ * itself, so with many folders the focus ring could leave the visible part of the rail. Scroll the focused chip in.
+ */
+@Composable
+private fun Modifier.revealOnFocus(): Modifier {
+    val reveal = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    return bringIntoViewRequester(reveal).onFocusChanged { state ->
+        if (state.isFocused) scope.launch { reveal.bringIntoView() }
     }
 }
 

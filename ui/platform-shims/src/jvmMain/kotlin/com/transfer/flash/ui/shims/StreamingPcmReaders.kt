@@ -97,7 +97,9 @@ internal class JdkPcmReader(private val file: File) : PcmReader {
         val target = frame.coerceAtLeast(0L)
         runCatching { stream?.close() }
         stream = null
-        stream = open(startFrame = target)
+        // SH-02: a file that vanished mid-note (download cleaned up, drive removed) leaves the reader drained, as documented,
+        // instead of throwing into the player and ending the note as Failed.
+        stream = runCatching { open(startFrame = target) }.getOrNull()
     }
 
     override fun totalFrames(): Long {

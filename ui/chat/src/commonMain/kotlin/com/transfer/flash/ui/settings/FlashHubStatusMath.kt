@@ -101,7 +101,13 @@ public object FlashHubStatusMath {
             HubOfflineReason.NO_NETWORK -> "Offline, no connection"
             HubOfflineReason.HUB_NOT_ANSWERING -> "Offline, the hub is not answering"
             HubOfflineReason.REFUSED -> "Offline, the hub refused this device"
-            HubOfflineReason.KICKED -> "Offline, signed in on another device"
+            // E4 (review 2026-12-17): no hub kicks for a sign-in elsewhere; say what the hub actually said.
+            HubOfflineReason.KICKED -> when (status.kickReason) {
+                "server_shutdown" -> "Offline, the hub is restarting"
+                "department_changed" -> "Offline, your department changed"
+                "re_enrolled" -> "Offline, this device was set up again"
+                else -> "Offline, the hub closed the connection"
+            }
             HubOfflineReason.UPDATE_NEEDED -> "Offline, update Flash to reconnect"
             HubOfflineReason.OTHER, null -> "Offline"
         }

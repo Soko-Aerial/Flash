@@ -114,6 +114,20 @@ class FlashChromeGlassPolicyTest {
         assertTrue(FlashChromeMaterial.Composer.surfaceAlpha >= FlashChromeMaterial.Header.surfaceAlpha)
     }
 
+    // TH-04 (review 2026-12-17): a call site that does not name the tier never gets blur.
+    @Test
+    fun `leaving out highTier never blurs`() {
+        val mode = FlashChromeGlassPolicy.mode(
+            minimalChrome = false,
+            ultraLowUi = false,
+            reduceMotion = false,
+            userEnabled = true,
+            systemTransparency = true,
+            blurCapability = FlashBlurCapability(true),
+        )
+        assertEquals(FlashChromeGlassMode.Tint, mode)
+    }
+
     @Test
     fun `the full truth table never returns Blur while the renderer is not shipped and obeys every gate once it is`() {
         val flags = listOf(false, true)
@@ -157,6 +171,7 @@ class FlashChromeGlassPolicyTest {
                 userEnabled = true,
                 systemTransparency = true,
                 blurCapability = FlashBlurCapability.Supported,
+                highTier = true, // TH-04: blur is asked for, never a default
             ),
         )
     }

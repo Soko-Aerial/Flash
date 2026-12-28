@@ -120,4 +120,31 @@ class FlashChatScrollLogicTest {
         assertTrue(FlashChatScrollMath.shouldUseReverseLayout(1))
         assertTrue(FlashChatScrollMath.shouldUseReverseLayout(25))
     }
+
+    // F1 (review 2026-12-17): sending while scrolled up, then a status change restarts the settle effect.
+    @Test
+    fun `a restart during the scroll to a sent message finishes it instead of restoring the old anchor`() {
+        // Run 1: own message arrives while scrolled up -> scroll to it.
+        assertEquals(
+            FlashScrollSettle.AutoScroll,
+            FlashChatScrollMath.settleDecision(autoScrollNewTail = true, autoScrollPending = false, shouldRestoreAnchor = true),
+        )
+        // Run 2 (queued -> sent restarted the effect mid-scroll): no new tail, the old anchor would be restored.
+        assertEquals(
+            FlashScrollSettle.FinishAutoScroll,
+            FlashChatScrollMath.settleDecision(autoScrollNewTail = false, autoScrollPending = true, shouldRestoreAnchor = true),
+        )
+    }
+
+    @Test
+    fun `without a pending scroll the reading anchor is restored or left alone`() {
+        assertEquals(
+            FlashScrollSettle.RestoreAnchor,
+            FlashChatScrollMath.settleDecision(autoScrollNewTail = false, autoScrollPending = false, shouldRestoreAnchor = true),
+        )
+        assertEquals(
+            FlashScrollSettle.None,
+            FlashChatScrollMath.settleDecision(autoScrollNewTail = false, autoScrollPending = false, shouldRestoreAnchor = false),
+        )
+    }
 }

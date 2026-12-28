@@ -74,7 +74,8 @@ data class FlashColors(
      * [accentPrimary] and [accentSecondary] are adjusted the same way, but only to the 3:1 WCAG
      * non-text minimum: they are used for icons, indicators and fills over the theme surfaces, so an
      * imported `#FFFFFF` in the light theme (or `#000000` in the dark one) can never disappear. Text
-     * call sites use [textLink] (4.5:1) rather than the raw accent.
+     * call sites use [textLink] (4.5:1) rather than the raw accent, and amber text uses [statusTransfer]
+     * rather than [accentSecondary] (TH-01).
      */
     fun withAccent(accent: Color, secondary: Color = accent): FlashColors {
         val opaqueAccent = accent.copy(alpha = 1f)
@@ -89,11 +90,13 @@ data class FlashColors(
             backgroundSurfaceSubtle,
             backgroundSurfaceStrong,
         )
+        // TH-02: selected rows and panes sit on backgroundSurfaceStrong in light too; it must be in the set.
         val lightSurfaces = listOf(
             backgroundApp,
             backgroundChat,
             backgroundSurface,
             backgroundSurfaceSubtle,
+            backgroundSurfaceStrong,
         )
         val adaptedFill: Color
         val adaptedOnFill: Color
@@ -229,7 +232,8 @@ data class FlashColors(
         )
 
         fun light(): FlashColors = FlashColors(
-            accentPrimary = FlashPalette.pulse500,
+            // TH-02: pulse500 is 2.72:1 on backgroundSurfaceStrong (selected rows); pulse600 is >= 3.79:1 on every light surface.
+            accentPrimary = FlashPalette.pulse600,
             accentSecondary = FlashPalette.spark500,
             accentFill = FlashPalette.pulse600,
             onAccentFill = FlashPalette.white,
@@ -237,7 +241,8 @@ data class FlashColors(
             textSecondary = FlashPalette.graphite700,
             textTertiary = FlashPalette.graphite600,
             textOnAccent = FlashPalette.white,
-            textLink = FlashPalette.pulse600,
+            // TH-03: pulse600 was 4.45:1 on backgroundChat (graphite100), under AA; pulse700 clears it on every light surface.
+            textLink = FlashPalette.pulse700,
             textError = FlashPalette.error600,
             textSuccess = FlashPalette.success700,
             backgroundApp = FlashPalette.graphite50,

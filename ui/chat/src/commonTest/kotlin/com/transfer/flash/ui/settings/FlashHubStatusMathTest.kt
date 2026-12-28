@@ -40,6 +40,19 @@ class FlashHubStatusMathTest {
         }
     }
 
+    // E4 (review 2026-12-17): a kick says what the hub said, never "signed in on another device".
+    @Test
+    fun aKickIsExplainedByTheHubsReason() {
+        fun kicked(reason: String?) = FlashHubStatusMath.statusText(
+            status(HubLinkState.OFFLINE) { copy(offlineReason = HubOfflineReason.KICKED, kickReason = reason) },
+            now,
+        )
+        assertEquals("Offline, the hub is restarting", kicked("server_shutdown"))
+        assertEquals("Offline, your department changed", kicked("department_changed"))
+        assertEquals("Offline, this device was set up again", kicked("re_enrolled"))
+        assertEquals("Offline, the hub closed the connection", kicked(null))
+    }
+
     @Test
     fun dotColoursFollowSeverity() {
         assertEquals(FlashHubDot.GOOD, FlashHubStatusMath.dot(status(HubLinkState.ONLINE)))

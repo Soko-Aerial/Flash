@@ -549,7 +549,19 @@ fun FlashConversationScreen(
     // emit are still in flight. It is presentation only — the durable row is still written by
     // onSendText / onSendReply below, and nothing here claims a message was stored.
     var pendingOptimisticEchoes by remember(conversationId) { mutableStateOf<List<FlashOptimisticEcho>>(emptyList()) }
-    var localMessages by remember(state.messages) { mutableStateOf(state.messages) }
+    // F3 (review 2026-12-17): reaction toggles not yet echoed by the durable list. A reseed (any new message or status)
+    // used to drop them until the echo arrived, so the reaction blinked off or reverted on a slow write.
+    var pendingReactions by remember(conversationId) { mutableStateOf<Map<String, Map<String, Boolean>>>(emptyMap()) }
+    var localMessages by remember(state.messages) { mutableStateOf(FlashPendingReactions.apply(state.messages, pendingReactions)) }
+    fun toggleReactionLocally(messageId: String, emoji: String) {
+        val updated = toggleMessageReaction(localMessages, messageId, emoji)
+        localMessages = updated
+        val selfNow = updated.firstOrNull { it.id == messageId }?.reactions?.any { it.emoji == emoji && it.isSelfReacted } ?: return
+        pendingReactions = FlashPendingReactions.record(pendingReactions, messageId, emoji, selfNow)
+    }
+    LaunchedEffect(state.messages) {
+        if (pendingReactions.isNotEmpty()) pendingReactions = FlashPendingReactions.settle(state.messages, pendingReactions)
+    }
     // The echoes and the rows are combined in the same derivation that renders the list, so an echo
     // and its own durable row can never be on screen in the same frame. `localMessages` is the durable
     // list (a local reaction toggle never changes ids), and it is a key, so the captured list cannot
@@ -1442,7 +1454,7 @@ fun FlashConversationScreen(
                 },
                 morphTargetId = sendMorph?.takeIf { it.to != null }?.targetId,
                 onToggleReaction = { messageId, emoji ->
-                    localMessages = toggleMessageReaction(localMessages, messageId, emoji)
+                    toggleReactionLocally(messageId, emoji)
                     onToggleReaction(messageId, emoji)
                 },
                 onOpenReactionDetails = { msg, reaction ->
@@ -1716,7 +1728,7 @@ fun FlashConversationScreen(
             message = localMessages.firstOrNull { it.id == msg.id } ?: msg,
             onDismiss = { focusedMessage = null },
             onReactionSelect = { reaction ->
-                localMessages = toggleMessageReaction(localMessages, msg.id, reaction)
+                toggleReactionLocally(msg.id, reaction)
                 onToggleReaction(msg.id, reaction)
                 launchReactionFlight(msg.id, reaction, emojiBounds[reaction])
                 showMessage("Reacted $reaction")
@@ -1801,7 +1813,7 @@ fun FlashConversationScreen(
     emojiPickerMessage?.let { targetMsg ->
         FlashExtendedEmojiPickerSheet(
             onSelectEmoji = { emoji ->
-                localMessages = toggleMessageReaction(localMessages, targetMsg.id, emoji)
+                toggleReactionLocally(targetMsg.id, emoji)
                 onToggleReaction(targetMsg.id, emoji)
                 showMessage("Reacted $emoji")
             },
@@ -1824,7 +1836,7 @@ fun FlashConversationScreen(
                 peerTitle = state.header.title,
                 isGroup = state.header.isGroup,
                 onToggleReaction = { emoji ->
-                    localMessages = toggleMessageReaction(localMessages, liveMsg.id, emoji)
+                    toggleReactionLocally(liveMsg.id, emoji)
                     onToggleReaction(liveMsg.id, emoji)
                 },
                 onDismiss = { reactionDetailsTarget = null },
@@ -2302,10 +2314,14 @@ fun FlashConversationScreen(
             },
             onOpenUrl = { url ->
                 // A tap on a link opens it. It used to call the share chooser, which sent the link away instead.
-                try {
-                    uriHandler.openUri(url)
-                } catch (_: Exception) {
-                    showMessage("No app can open this link")
+                // F4: the same confirm sheet as a link in a bubble (ADR-355: scheme and punycode checks), never a bare open.
+                val span = FlashLinkify.find(url).firstOrNull { it.rawUrl.trim() == url.trim() } ?: FlashLinkify.find(url).firstOrNull()
+                if (span == null) {
+                    showMessage("This link can't be opened")
+                } else if (span.kind == FlashLinkify.Kind.INVITE && onJoinInviteGroup != null) {
+                    onJoinInviteGroup(span.normalizedUri)
+                } else {
+                    pendingLinkConfirm = FlashLinkConfirmMath.build(span)
                 }
             },
             onJoinInviteGroup = onJoinInviteGroup,
@@ -2478,6 +2494,41 @@ fun FlashConversationScreen(
 /**
  * UI-009 Pure reaction toggling logic for message list.
  */
+/**
+ * F3: the local reaction toggles the durable list has not echoed yet, as `messageId → emoji → self reacted`.
+ * [apply] is idempotent: it only toggles where the durable row still differs, so an echoed entry is a no-op until
+ * [settle] drops it.
+ */
+internal object FlashPendingReactions {
+    fun record(pending: Map<String, Map<String, Boolean>>, messageId: String, emoji: String, selfReacted: Boolean): Map<String, Map<String, Boolean>> =
+        pending + (messageId to (pending[messageId].orEmpty() + (emoji to selfReacted)))
+
+    fun apply(messages: List<FlashMessageUi>, pending: Map<String, Map<String, Boolean>>): List<FlashMessageUi> {
+        if (pending.isEmpty()) return messages
+        var out = messages
+        for ((messageId, wanted) in pending) {
+            for ((emoji, self) in wanted) {
+                val msg = out.firstOrNull { it.id == messageId } ?: break
+                if (selfReacted(msg, emoji) != self) out = toggleMessageReaction(out, messageId, emoji)
+            }
+        }
+        return out
+    }
+
+    /** Drops what the durable list now shows, and toggles on messages that are gone. */
+    fun settle(messages: List<FlashMessageUi>, pending: Map<String, Map<String, Boolean>>): Map<String, Map<String, Boolean>> {
+        val byId = messages.associateBy { it.id }
+        return pending.mapNotNull { (messageId, wanted) ->
+            val msg = byId[messageId] ?: return@mapNotNull null
+            val left = wanted.filter { (emoji, self) -> selfReacted(msg, emoji) != self }
+            if (left.isEmpty()) null else messageId to left
+        }.toMap()
+    }
+
+    private fun selfReacted(msg: FlashMessageUi, emoji: String): Boolean =
+        msg.reactions.any { it.emoji == emoji && it.isSelfReacted }
+}
+
 fun toggleMessageReaction(
     messages: List<FlashMessageUi>,
     messageId: String,

@@ -203,16 +203,24 @@ public object FlashChatSearchHits {
     ): List<FlashChatSearchHit> {
         val query = FlashChatSearchMath.normalizeQuery(rawQuery)
         if (query.isEmpty()) return emptyList()
+        // F6 (review 2026-12-17): each scope computes only what decides it; the link scan (the costly one) runs only for
+        // Links, or in All when no file already made the row a File hit.
+        val wantsText = scope != FlashSearchScope.Files && scope != FlashSearchScope.Links
+        val wantsFiles = scope != FlashSearchScope.Messages && scope != FlashSearchScope.Links
         return messages.mapNotNull { message ->
-            val textMatch = message.text.contains(query, ignoreCase = true)
-            val matchingFile = message.fileAttachments.firstOrNull {
+            val textMatch = wantsText && message.text.contains(query, ignoreCase = true)
+            val matchingFile = if (!wantsFiles) null else message.fileAttachments.firstOrNull {
                 it.name.contains(query, ignoreCase = true)
             }?.name
-            val matchingCaption = message.images
+            val matchingCaption = if (!wantsFiles || matchingFile != null) null else message.images
                 .mapNotNull { it.caption }
                 .firstOrNull { it.contains(query, ignoreCase = true) }
             val fileMatch = matchingFile != null || matchingCaption != null
-            val linkMatch = FlashSearchText.matchesLink(message.text, query)
+            val linkMatch = when (scope) {
+                FlashSearchScope.Links -> FlashSearchText.matchesLink(message.text, query)
+                FlashSearchScope.Files, FlashSearchScope.Messages -> false
+                else -> !fileMatch && FlashSearchText.matchesLink(message.text, query)
+            }
             val include = when (scope) {
                 FlashSearchScope.Files -> fileMatch
                 FlashSearchScope.Links -> linkMatch

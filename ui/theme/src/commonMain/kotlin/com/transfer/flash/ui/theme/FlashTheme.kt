@@ -152,7 +152,8 @@ fun FlashTheme(
     chromeGlass: Boolean = true,
     systemTransparency: Boolean = true,
     blurCapability: FlashBlurCapability = FlashBlurCapability.Unsupported,
-    highTier: Boolean = !minimalChrome && !ultraLowUi,
+    // TH-04: only the HIGH tier may blur; hosts pass their performance mode, everything else stays off.
+    highTier: Boolean = false,
     animatePalette: Boolean = false,
     powerEffects: FlashEffects = LocalPowerEffects.current,
     content: @Composable () -> Unit,

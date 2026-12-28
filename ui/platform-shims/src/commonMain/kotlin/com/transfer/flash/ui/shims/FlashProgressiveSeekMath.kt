@@ -44,11 +44,25 @@ public object FlashProgressiveSeekMath {
     ): Long {
         val current = currentMs.coerceAtLeast(0L)
         if (durationMs <= 0L || totalBytes <= 0L) return 0L
+        return minOf(current, safeUntilMs(durationMs, contiguousBytes, totalBytes))
+    }
+
+    /** The furthest media time a seek may land on: the byte estimate less the VBR margin. Needs a duration and size. */
+    private fun safeUntilMs(durationMs: Long, contiguousBytes: Long, totalBytes: Long): Long {
         val safeBytes = (contiguousBytes.coerceIn(0L, totalBytes) - MARGIN_BYTES).coerceAtLeast(0L)
         val estimated = (durationMs.toDouble() * safeBytes / totalBytes).toLong()
         val margin = maxOf(MARGIN_MS, (durationMs * MARGIN_FRACTION).toLong())
-        val safe = (estimated - margin).coerceIn(0L, durationMs)
-        return minOf(current, safe)
+        return (estimated - margin).coerceIn(0L, durationMs)
+    }
+
+    /**
+     * TH-05 (review 2026-12-17): the fraction the scrubber paints as playable. With a duration it is the same safe
+     * position the recovery seek uses, so scrubbing to the painted edge does not jump back; without one it is the raw
+     * byte fraction (the only estimate there is).
+     */
+    public fun paintedReadableFraction(durationMs: Long, contiguousBytes: Long, totalBytes: Long): Float {
+        if (durationMs <= 0L || totalBytes <= 0L) return readableFraction(contiguousBytes, totalBytes)
+        return (safeUntilMs(durationMs, contiguousBytes, totalBytes).toDouble() / durationMs).toFloat()
     }
 
     /**
@@ -57,6 +71,6 @@ public object FlashProgressiveSeekMath {
      */
     public fun readableUntilMs(durationMs: Long, contiguousBytes: Long, totalBytes: Long): Long {
         if (durationMs <= 0L || totalBytes <= 0L) return 0L
-        return (durationMs.toDouble() * readableFraction(contiguousBytes, totalBytes)).toLong()
+        return safeUntilMs(durationMs, contiguousBytes, totalBytes)
     }
 }

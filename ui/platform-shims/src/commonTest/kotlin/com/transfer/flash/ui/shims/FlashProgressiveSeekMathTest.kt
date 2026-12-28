@@ -61,7 +61,12 @@ class FlashProgressiveSeekMathTest {
         assertEquals(0f, FlashProgressiveSeekMath.readableFraction(10L, 0L))
         assertEquals(1f, FlashProgressiveSeekMath.readableFraction(200L, 100L))
         assertEquals(0.25f, FlashProgressiveSeekMath.readableFraction(25L, 100L))
-        assertEquals(15_000L, FlashProgressiveSeekMath.readableUntilMs(60_000L, 25L, 100L))
+        // TH-05: the painted edge is where the recovery seek may land, margin included.
+        val total = 100L * 1024 * 1024
+        val until = FlashProgressiveSeekMath.readableUntilMs(60_000L, total / 2, total)
+        assertEquals(FlashProgressiveSeekMath.safeRecoveryPositionMs(Long.MAX_VALUE, 60_000L, total / 2, total), until)
+        assertEquals(until.toFloat() / 60_000L, FlashProgressiveSeekMath.paintedReadableFraction(60_000L, total / 2, total), 1e-6f)
+        assertEquals(0.25f, FlashProgressiveSeekMath.paintedReadableFraction(0L, 25L, 100L), "no duration: the byte fraction")
         assertEquals(0L, FlashProgressiveSeekMath.readableUntilMs(0L, 25L, 100L))
     }
 }

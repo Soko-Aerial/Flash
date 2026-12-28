@@ -498,7 +498,11 @@ fun FlashMediaViewer(
                 runCatching { source.contiguousBytes() to source.isComplete() }.getOrDefault(0L to false)
             }
             val total = source.totalBytes
-            target.readableFraction = if (complete) 1f else FlashProgressiveSeekMath.readableFraction(contiguous, total)
+            target.readableFraction = if (complete) {
+                1f
+            } else {
+                FlashProgressiveSeekMath.paintedReadableFraction(target.durationMs, contiguous, total)
+            }
             target.receivedFraction = if (complete || total <= 0L) 1f else (contiguous.toFloat() / total).coerceIn(0f, 1f)
             if (complete) break
             delay(PROGRESS_POLL_MS)

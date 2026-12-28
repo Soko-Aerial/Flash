@@ -32,6 +32,21 @@ class FlashChatPagingAndAnchorTest {
         sentAtMs = sentAtMs,
     )
 
+    // F2 (review 2026-12-17): a retried composition hands the tracker the same list again; the arrival must survive it.
+    @Test
+    fun `a retried composition with the same list keeps the arrival`() {
+        val tracker = FlashTimelineStateTracker()
+        tracker.onMessagesUpdated((1..10).map { msg("m$it") }, wasAtBottom = false)
+        val withArrival = (1..11).map { msg("m$it", isMine = false) }
+
+        val first = tracker.onMessagesUpdated(withArrival, wasAtBottom = false)
+        val retried = tracker.onMessagesUpdated(withArrival, wasAtBottom = false)
+
+        assertEquals("m11", first.newTailMessage?.id)
+        assertEquals(first, retried)
+        assertEquals(1, retried.unseenCount, "counted once")
+    }
+
     @Test
     fun `DT-05 simultaneous prepend and live peer arrival preserves classification, unseen count, and anchor`() {
         val tracker = FlashTimelineStateTracker()

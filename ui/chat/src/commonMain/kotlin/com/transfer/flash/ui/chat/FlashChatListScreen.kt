@@ -98,6 +98,8 @@ fun FlashChatListScreen(
     errorMessage: String? = null,
     isErrorEnvironmental: Boolean = false,
     onRetryLoad: () -> Unit = {},
+    /** The label of the error state's action; a host whose only recovery is a relaunch names it (E1). */
+    retryLoadLabel: String = "Retry",
     onFindDevicesClick: () -> Unit = {},
     // UI-024 global / chat-list search
     isSearching: Boolean = false,
@@ -299,11 +301,16 @@ fun FlashChatListScreen(
         val allowedIds = if (viewingArchived || effectiveFolder != null) {
             remember(visibleItems) { visibleItems.mapTo(HashSet()) { it.id } }
         } else null
-        val visibleSearchResults = if (allowedIds == null) searchResults else {
-            remember(searchResults, allowedIds) {
+        // F5: the inbox's message and file hits respect the archive boundary like its chat section does.
+        val archivedIds = if (allowedIds == null) {
+            remember(state.archivedItems) { state.archivedItems.mapTo(HashSet()) { it.id } }
+        } else null
+        val visibleSearchResults = if (allowedIds == null && archivedIds.isNullOrEmpty()) searchResults else {
+            remember(searchResults, allowedIds, archivedIds) {
+                val keep: (String) -> Boolean = { id -> if (allowedIds != null) id in allowedIds else id !in archivedIds.orEmpty() }
                 FlashChatSearchResultsUi(
-                    messageHits = searchResults.messageHits.filter { it.conversationId in allowedIds },
-                    fileHits = searchResults.fileHits.filter { it.conversationId in allowedIds },
+                    messageHits = searchResults.messageHits.filter { keep(it.conversationId) },
+                    fileHits = searchResults.fileHits.filter { keep(it.conversationId) },
                 )
             }
         }
@@ -438,6 +445,7 @@ fun FlashChatListScreen(
                             FlashErrorSeverity.Failure
                         },
                         onRetry = onRetryLoad,
+                        retryLabel = retryLoadLabel,
                     )
                     // UI-026 layout-matched skeletons while data resolves.
                     ChatListPageState.Loading -> FlashSkeletonChatList()

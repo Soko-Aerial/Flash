@@ -75,7 +75,7 @@ internal fun apexTone(tone: ApexTone): ApexToneColors {
         ApexTone.STANDBY -> ApexToneColors(
             wash = c.accentSecondary.copy(alpha = 0.12f),
             border = c.accentSecondary.copy(alpha = 0.30f),
-            text = c.accentSecondary,
+            text = c.statusTransfer, // TH-01: AA amber text; accentSecondary is a 3:1 non-text token
             indicator = c.accentSecondary,
             glow = c.accentSecondary.copy(alpha = 0.20f),
         )
@@ -117,7 +117,7 @@ internal fun apexTone(tone: ApexTone): ApexToneColors {
         ApexTone.SPECIAL -> ApexToneColors(
             wash = c.accentSecondary.copy(alpha = 0.18f),
             border = c.accentSecondary.copy(alpha = 0.42f),
-            text = c.accentSecondary,
+            text = c.statusTransfer, // TH-01: AA amber text; accentSecondary is a 3:1 non-text token
             indicator = c.accentSecondary,
             glow = c.accentSecondary.copy(alpha = 0.30f),
         )
