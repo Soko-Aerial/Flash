@@ -121,9 +121,9 @@ class FlashBackgroundServiceNotificationTest {
     @Test
     fun `main activity wires current destination to notification manager`() {
         val mainActivity = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
-        assertTrue(
-            mainActivity.contains("FlashNotificationManager.currentDestination = nav.current.destination")
-        )
+        // A-07: written from a SideEffect, from the destination the composition used.
+        assertTrue(mainActivity.contains("val currentDestinationForNotifications = nav.current.destination"))
+        assertTrue(mainActivity.contains("FlashNotificationManager.currentDestination = currentDestinationForNotifications"))
     }
 
     @Test

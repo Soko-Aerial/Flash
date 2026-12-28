@@ -194,7 +194,8 @@ class AndroidEntryShellWiringTest {
     @Test
     fun `MainActivity wires Phase 4 nearby, transfers, pairing retry, and call dismiss`() {
         val main = repoFile("app/src/main/java/com/transfer/flash/MainActivity.kt")
-        val nearbyState = main.substringAfter("val nearby by remember").substringBefore("val activeSessionPeerIds")
+        // X-05: bounded by the screen call that follows the state, not by a dead allocation kept only for this test.
+        val nearbyState = main.substringAfter("val nearby by remember").substringBefore("FlashNearbyScreen(")
         assertTrue(nearbyState.contains("localAddresses = localLanAddresses"))
         assertTrue(nearbyState.contains("radiosAvailable = !ready || localLanAddresses.isNotEmpty()"))
         assertTrue(main.contains("override fun onLinkPropertiesChanged("))

@@ -42,4 +42,12 @@ class FlashTileServiceTest {
         assertEquals("Discoverable", specs.getValue(FlashDiscoveryMode.STANDARD).subtitle)
         assertEquals("Hidden", specs.getValue(FlashDiscoveryMode.GHOST).subtitle)
     }
+
+    // A-02 (review 2026-12-17): between a tap and a running service the tile must not claim "Discoverable".
+    @Test
+    fun startingIsNotShownAsDiscoverable() {
+        val spec = FlashTileMath.startingSpec()
+        assertFalse(spec.isActive)
+        assertEquals("Starting…", spec.subtitle)
+    }
 }

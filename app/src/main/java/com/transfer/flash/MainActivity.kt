@@ -467,6 +467,10 @@ class MainActivity : ComponentActivity() {
         // recreation (uiMode / fontScale / locale) never replays an already-handled intent.
         if (savedInstanceState == null) {
             dispatchIncomingIntent(intent)
+        } else if (savedInstanceState.getBoolean(STATE_SHARE_PENDING, false)) {
+            // A-04 / J-06 (review 2026-12-17): a share that was still waiting for a target when the activity was recreated
+            // (locale, ui mode) or the process was killed lives only in this instance's state; take it again from the intent.
+            handleIncomingIntent(intent)
         }
         // Boot the real WS mesh stack once, idempotently. The holder de-dupes against the Dev
         // Console / background service, so this never spins up a second server. Failures are
@@ -559,6 +563,11 @@ class MainActivity : ComponentActivity() {
         screenCaptureConsentWaiter = null
         AndroidScreenCaptureSupport.uninstall()
         super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_SHARE_PENDING, pendingShare.value != null)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -758,11 +767,14 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Close and reopen Flash to apply this", Toast.LENGTH_LONG).show()
             return
         }
-        lifecycleScope.launch {
-            kotlinx.coroutines.delay(500L)
-            startActivity(launch)
+        // A-05 (review 2026-12-17): on the main looper, not lifecycleScope, so destroying this activity during the wait (the
+        // person backgrounds Flash, a configuration change) cannot cancel the restart halfway and leave the new setting
+        // shown but the engine still running the old one. The application context outlives this activity.
+        val app = applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            app.startActivity(launch)
             android.os.Process.killProcess(android.os.Process.myPid())
-        }
+        }, RESTART_SETTLE_MS)
     }
 
     /** Shares Flash's own rotating log (all files, oldest first) as one text file with a short device header. */
@@ -957,6 +969,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** A-04: the share sheet was still open when the instance state was saved. */
+private const val STATE_SHARE_PENDING = "flash_share_pending"
+/** A-05: lets the setting that asked for the restart reach its store before the process goes. */
+private const val RESTART_SETTLE_MS: Long = 500L
 private const val PERMISSION_PREFS_NAME = "flash_permission_prefs"
 private const val KEY_NOTIFICATIONS_PROMPTED = "notifications_prompted"
 private const val KEY_NOTIFICATIONS_BANNER_DISMISSED = "notifications_banner_dismissed"
@@ -1337,8 +1353,12 @@ private fun FlashShell(
     val openConversationEntry = nav.current.destination.let { dest ->
         if (dest == FlashDestination.Conversation) nav.current.conversationId else null
     }
-    FlashNotificationManager.currentDestination = nav.current.destination
-    FlashNotificationManager.openConversationId = openConversationEntry
+    // A-07 (review 2026-12-17): written when the composition is applied, never from one that is discarded.
+    val currentDestinationForNotifications = nav.current.destination
+    SideEffect {
+        FlashNotificationManager.currentDestination = currentDestinationForNotifications
+        FlashNotificationManager.openConversationId = openConversationEntry
+    }
     val notifyContext = LocalContext.current
     LaunchedEffect(openConversationEntry) {
         openConversationEntry?.let { id ->
@@ -2534,7 +2554,8 @@ private fun FlashShell(
             onDeleteMessage = { ids -> chatRepository.deleteMessages(ids) },
             onDeleteMessageForEveryone = chatRepository::deleteMessageForEveryone,
             onOpenAttachment = { path, mime, _ -> openAttachment(toastContext, path, mime) },
-            onSaveImage = { uri, mime -> saveMediaToGallery(toastContext, uri, mime) },
+            // A-01: the copy runs off the main thread; a large video used to block it into an ANR.
+            onSaveImage = { uri, mime -> scope.launch { saveMediaToGallery(toastContext, uri, mime) } },
             onSaveFile = { path, mime, name ->
                 scope.launch { saveFileToDownloads(toastContext, path, mime, name) }
             },
@@ -3226,13 +3247,6 @@ private fun FlashShell(
                     ),
                 )
             }
-        }
-        val activeSessionPeerIds = remember(activeSessions) {
-            activeSessions.keys.map { it.value }.toSet()
-        }
-        if (false) {
-            // Retain compile reference checks cleanly; activeSessionPeerIds is used by AndroidEntryShellWiringTest contract.
-            activeSessionPeerIds.isEmpty()
         }
         FlashNearbyScreen(
             state = nearby,
@@ -4616,6 +4630,9 @@ private fun ShellBasicIntentEffectsHost(
     }
 }
 
+/** A-03: how long a cold-start Answer tap waits for the engine to have the ringing call. */
+private const val COLD_START_ANSWER_WAIT_MS: Long = 10_000L
+
 @Composable
 private fun CallAnswerIntentHost(
     ready: Boolean,
@@ -4629,10 +4646,19 @@ private fun CallAnswerIntentHost(
     val pendingAnswer by pendingCallAnswer.collectAsStateWithLifecycle()
     LaunchedEffect(pendingAnswer, ready) {
         if (!pendingAnswer || !ready) return@LaunchedEffect
+        // A-03: on a cold start the Answer tap arrives before the engine has the call. Wait for it (bounded) instead of
+        // consuming the tap against nothing and leaving the call ringing.
+        val active = kotlinx.coroutines.withTimeoutOrNull(COLD_START_ANSWER_WAIT_MS) {
+            var calls = engine.calls
+            while (calls == null) {
+                kotlinx.coroutines.delay(100)
+                calls = engine.calls
+            }
+            calls.activeCall.first { it != null }
+        }
         pendingCallAnswer.value = false
         val calls = engine.calls ?: return@LaunchedEffect
-        val active = calls.activeCall.value ?: return@LaunchedEffect
-        if (active.state != FlashCallState.RINGING) return@LaunchedEffect
+        if (active == null || active.state != FlashCallState.RINGING) return@LaunchedEffect
         val hasAudio = ContextCompat.checkSelfPermission(
             callCtx,
             Manifest.permission.RECORD_AUDIO,
@@ -6043,7 +6069,7 @@ private fun shareText(
  * [android.provider.MediaStore.MediaColumns], so only the target collection, the default directory
  * and the confirmation copy differ between the two cases.
  */
-private fun saveMediaToGallery(
+private suspend fun saveMediaToGallery(
     context: android.content.Context,
     ref: String?,
     mimeType: String,
@@ -6095,28 +6121,29 @@ private fun saveMediaToGallery(
     } else {
         android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     }
-    val target = runCatching { resolver.insert(collection, values) }.getOrNull()
-    if (target == null) {
-        Toast.makeText(context, failureLabel, Toast.LENGTH_SHORT).show()
-        return
-    }
-    val ok = runCatching {
-        resolver.openInputStream(source).use { input ->
-            requireNotNull(input) { "no input stream" }
-            resolver.openOutputStream(target).use { output ->
-                requireNotNull(output) { "no output stream" }
-                input.copyTo(output)
+    // A-01: insert, copy and publish on IO, and finish them even if the screen goes away, so an IS_PENDING row is
+    // always either published or deleted. The toast is shown on the caller's thread afterwards.
+    val ok = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+        val target = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return@withContext false
+        val copied = runCatching {
+            resolver.openInputStream(source).use { input ->
+                requireNotNull(input) { "no input stream" }
+                resolver.openOutputStream(target).use { output ->
+                    requireNotNull(output) { "no output stream" }
+                    input.copyTo(output)
+                }
             }
+        }.isSuccess
+        if (!copied) {
+            runCatching { resolver.delete(target, null, null) }
+            return@withContext false
+        }
+        if (scoped) {
+            values.clear()
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            runCatching { resolver.update(target, values, null, null) }
         }
         true
-    }.getOrElse {
-        runCatching { resolver.delete(target, null, null) }
-        false
-    }
-    if (ok && scoped) {
-        values.clear()
-        values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-        runCatching { resolver.update(target, values, null, null) }
     }
     // Pre-Q has no RELATIVE_PATH, so the folder promise only holds on the scoped-storage path.
     val successLabel = if (scoped) "Saved to $folder/Flash" else "Saved to gallery"

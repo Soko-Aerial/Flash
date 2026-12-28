@@ -42,7 +42,12 @@ class FlashTileService : TileService() {
                 FlashTileTapAction.START_DISCOVERABLE -> {
                     DiscoveryEngineHolder.setDiscoveryMode(FlashDiscoveryMode.STANDARD, applicationContext)
                     FlashBackgroundService.start(applicationContext)
-                    updateTileState(mode = FlashDiscoveryMode.STANDARD, running = true)
+                    // A-02: say "Starting…" and then what is really running; the service can be refused or slow to start.
+                    showSpec(FlashTileMath.startingSpec())
+                    kotlinx.coroutines.withTimeoutOrNull(START_WAIT_MS) {
+                        while (!DiscoveryEngineHolder.isRunning()) kotlinx.coroutines.delay(200)
+                    }
+                    updateTileState()
                 }
                 FlashTileTapAction.HIDE -> {
                     DiscoveryEngineHolder.setDiscoveryMode(FlashDiscoveryMode.GHOST, applicationContext)
@@ -56,8 +61,11 @@ class FlashTileService : TileService() {
         mode: FlashDiscoveryMode = DiscoveryEngineHolder.currentDiscoveryMode(),
         running: Boolean = DiscoveryEngineHolder.isRunning(),
     ) {
+        showSpec(FlashTileMath.tileSpec(running = running, mode = mode))
+    }
+
+    private fun showSpec(spec: FlashTileUiSpec) {
         val tile = qsTile ?: return
-        val spec = FlashTileMath.tileSpec(running = running, mode = mode)
         tile.state = spec.tileState()
         tile.label = spec.label
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -66,6 +74,9 @@ class FlashTileService : TileService() {
         tile.updateTile()
     }
 }
+
+/** A-02: how long a tap waits for the discovery service before the tile shows what is really running. */
+private const val START_WAIT_MS: Long = 5_000L
 
 internal enum class FlashTileTapAction {
     START_DISCOVERABLE,
@@ -84,6 +95,9 @@ internal object FlashTileMath {
     fun tapAction(isRunning: Boolean, mode: FlashDiscoveryMode): FlashTileTapAction =
         if (isRunning && mode != FlashDiscoveryMode.GHOST) FlashTileTapAction.HIDE
         else FlashTileTapAction.START_DISCOVERABLE
+
+    /** Shown between a tap and the service actually running (A-02). */
+    fun startingSpec(): FlashTileUiSpec = FlashTileUiSpec(isActive = false, label = "Flash Share", subtitle = "Starting…")
 
     fun tileSpec(running: Boolean, mode: FlashDiscoveryMode): FlashTileUiSpec {
         if (!running) {

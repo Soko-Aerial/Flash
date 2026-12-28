@@ -34,6 +34,7 @@ import com.transfer.flash.core.messaging.protocol.DirectChatFamily
 import com.transfer.flash.core.messaging.protocol.DirectMessageActionCodec
 import com.transfer.flash.core.messaging.protocol.GroupFrameCodec
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
+import com.transfer.flash.core.messaging.protocol.dialsOnDemand
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.ptt.protocol.PttFrameCodec
 import com.transfer.flash.core.ptt.protocol.PttAudioFrame
@@ -1129,11 +1130,14 @@ object DiscoveryEngineHolder {
             // redial without restarting the engine; live sessions are re-timed by modeController.
             transportProfile = { connectionPolicy().transport },
             localFeatures = {
-            if (swarmBinding != null) {
-                setOf("sw1", "gs1", "hrs1", "lk1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
+            // J-07: hwv1 only when this phone really has hardware H.264 (probed once), as the desktop does (ADR-404).
+            val hardwareVideo = com.transfer.flash.calling.AndroidHardwareVideo.supportsHardwareH264
+            val base = if (swarmBinding != null) {
+                setOf("sw1", "gs1", "hrs1", "lk1", FEATURE_VIDEO_UPGRADE, "pr1", HubRevocationGossip.FEATURE)
             } else {
-                setOf("gs1", "hrs1", "lk1", FEATURE_VIDEO_UPGRADE, FEATURE_HW_VIDEO, "pr1", HubRevocationGossip.FEATURE)
+                setOf("gs1", "hrs1", "lk1", FEATURE_VIDEO_UPGRADE, "pr1", HubRevocationGossip.FEATURE)
             }
+            if (hardwareVideo) base + FEATURE_HW_VIDEO else base
         },
         )
         binderJob = DiscoveryRouteBinder.observe(appScope, engine.discoveredEndpoints, networkImpl)
@@ -1445,6 +1449,18 @@ object DiscoveryEngineHolder {
             },
             routeContinuity = routeContinuityPort,
         )
+        // J-02: like the desktop host, load the persisted resume set and the restored rows before anything can seed
+        // or admit an inbound re-offer. Fire-and-forget left a window in which a resumed FILE_START started from zero
+        // and an unrestored row skipped the free-space gate.
+        try {
+            transferImpl.preloadReceiverProgress()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w(TAG_TRANSFER, "Resume set preload failed: ${e::class.simpleName}")
+        }
+        transferImpl.awaitRestoredTransfers()
+        transferForResume = transferImpl
 
         // PC4 (ADR-046): presence sharing. Built before the chat repository, whose Online set it
         // feeds; the repository is handed back for group rosters once it exists.
@@ -1807,6 +1823,8 @@ object DiscoveryEngineHolder {
         )
         orgSnapshotCoordinatorRef = orgSnapshotCoordinator
         orgSnapshotCoordinator.start()
+        // E2: the chat repository is built below; DIR_SYNC hands it this device's refreshed hub record once it exists.
+        var hubSelfSink: RealFlashChatRepository? = null
         appScope.launch {
             hub.relay.metaEvents.collect { meta ->
                 if (meta.from != null || meta.to != null) return@collect
@@ -1814,6 +1832,11 @@ object DiscoveryEngineHolder {
                     groupPolicyMonitor.invalidate()
                 } else if (meta.action == "DIR_SYNC" && meta.conversationId == "__dir__") {
                     orgSnapshotCoordinator.requestSync("ws_dir_bump", force = true)
+                    // E2/E3: a move, promotion, rename or name lock bumps the directory: re-read this device's record.
+                    appScope.launch {
+                        val me = hub.syncDeviceNameFromHub()
+                        hubSelfSink?.onHubSelf(me)
+                    }
                 }
             }
         }
@@ -2032,7 +2055,7 @@ object DiscoveryEngineHolder {
                 sent
             },
             groupTransportSink = { targetDeviceId, wireFrame ->
-                if (wireFrame !is GroupWireFrame.Receipt && wireFrame !is GroupWireFrame.Read) {
+                if (wireFrame.dialsOnDemand()) {
                     autoConnector?.ensureSession(targetDeviceId)
                 }
                 val session = networkImpl.activeSessions.value[FlashDeviceId(targetDeviceId)] as? WsSession
@@ -2126,6 +2149,7 @@ object DiscoveryEngineHolder {
             groupE2eeMode = { groupPolicyMonitor.currentPolicy().groupE2eeMode },
             onRequestOrgSync = { reason, force -> orgSnapshotCoordinator.requestSync(reason, force) },
         )
+        hubSelfSink = chatImpl
         chatImpl.onJoinRequestNotification = { groupId, groupTitle, requesterName ->
             FlashNotificationManager.showJoinRequest(
                 appContext,
@@ -2316,7 +2340,7 @@ object DiscoveryEngineHolder {
             peerFeatures = { peerId -> networkImpl.activeSessions.value[FlashDeviceId(peerId)]?.peer?.features.orEmpty() },
             // ADR-390: MediaCodec H.264 (DefaultVideoEncoderFactory) is preferred on a leg whose peer
             // advertised hwv1 too (desktop eligibility is gated by ADR-404).
-            localHardwareVideo = true,
+            localHardwareVideo = com.transfer.flash.calling.AndroidHardwareVideo.supportsHardwareH264,
             // Read per sample, not captured once: flipping the switch mid-call has to take effect
             // on that call, not the next one.
             prioritiseVoice = { prioritiseVoiceQuality },
@@ -2465,10 +2489,12 @@ object DiscoveryEngineHolder {
         // outgoingControl collector and the offer-accept path (which must RESUME the sender only
         // AFTER the local sink is resolved, so it cannot go through the fire-and-forget flow).
         // `reason` carries a refusal token or REASON_SENDER_INTERRUPTED; older peers ignore it.
-        val sendXferWithReason: (String, String, String, String?) -> Unit = { peerId, action, transferId, reason ->
+        // Returns whether the frame left the device (J-01: an undelivered RESUME is replayed on session-up).
+        val sendXferWithReason: (String, String, String, String?) -> Boolean = { peerId, action, transferId, reason ->
             val session = networkImpl.activeSessions.value[FlashDeviceId(peerId)] as? WsSession
             if (session == null) {
                 Log.w(TAG_TRANSFER, "Cannot deliver XFER $action: no session for $peerId")
+                false
             } else {
                 val frame = FlashTextFraming.encodeFields(
                     XFER_PREFIX,
@@ -2480,6 +2506,7 @@ object DiscoveryEngineHolder {
                 )
                 val ok = session.connection.sendText(frame)
                 Log.i(TAG_TRANSFER, "XFER $action → $peerId (sent=$ok) transferId=$transferId")
+                ok
             }
         }
         val sendXfer: (String, String, String) -> Unit = { peerId, action, transferId ->
@@ -2506,9 +2533,19 @@ object DiscoveryEngineHolder {
             if (!transferImpl.admitIncoming(transferId)) return@acceptOffer
             val meta = incomingMeta[transferId]
             val pid = transferImpl.activeTransfers.value.find { it.id.value == transferId }?.peerDeviceId
+            val outcome = if (meta == null) null else receivePipeline.acceptSessionOutcome(transferId)
             if (meta == null) {
                 Log.w(TAG_TRANSFER, "Accept for unknown offer transferId=$transferId")
-            } else if (receivePipeline.acceptSession(transferId)) {
+            } else if (outcome == com.transfer.flash.core.transfer.chunked.ReceivePipeline.AcceptOutcome.SINK_FAILED) {
+                // J-04: the file could not be created. Fail the row and tell the sender, instead of a silent no-op
+                // that leaves both sides waiting (the desktop host already does this).
+                incomingMeta.remove(transferId)
+                receivedPaths.remove(transferId)
+                openHandles.remove(transferId)?.let { runCatching { it.close() } }
+                transferImpl.onIncomingFailed(transferId, "write_failed")
+                pid?.let { sendXferRefuseControl?.invoke(it, transferId, com.transfer.flash.core.transfer.TransferFailureText.REFUSE_WRITE_FAILED) }
+                Log.w(TAG_TRANSFER, "Accept failed: destination not created transferId=$transferId")
+            } else if (outcome == com.transfer.flash.core.transfer.chunked.ReceivePipeline.AcceptOutcome.ACCEPTED) {
                 transferImpl.onIncomingStarted(
                     transferId = transferId,
                     fileId = meta.fileId,
@@ -2598,8 +2635,7 @@ object DiscoveryEngineHolder {
         // Wire-level control plane: deliver repo control intents to the counterpart peer as
         // FLASH_XFER text frames over its WebSocket session (ADR-018).
         appScope.launch {
-            transferImpl.outgoingControl.collect { control ->
-                val peerId = control.peerDeviceId ?: return@collect
+            transferImpl.deliverOutgoingControl { peerId, control ->
                 sendXferWithReason(peerId, control.action, control.transferId, control.reason)
             }
         }
@@ -2628,6 +2664,8 @@ object DiscoveryEngineHolder {
                         // outbox now so messages queued while this peer was offline send. The peer
                         // id additionally makes that member's group deliveries retryable.
                         chatImpl.notifyPeerSessionUp(session.peerDeviceId.value)
+                        // J-01: a retried receive's RESUME that found no session goes now.
+                        transferImpl.onPeerSessionUp(session.peerDeviceId.value)
                         // F3: ask the returning peer to push any group messages it holds that we
                         // lack (holder-coordinated catch-up, FLASH_GSYNC).
                         chatImpl.sendGroupSyncRequests(session.peerDeviceId.value)
@@ -2882,9 +2920,7 @@ object DiscoveryEngineHolder {
                 sizeBytes = totalBytes,
             )
         }
-        transferForResume = transferImpl
-        // Warm the receiver done-set so a resumed inbound FILE_START seeds its bit-vector (#20).
-        appScope.launch { runCatching { transferImpl.preloadReceiverProgress() } }
+        // #20 / J-02: the receiver done-set was warmed (and awaited) right after the repository was built.
         dataServer = dcServer
 
         // Proactively hold a full-duplex session with every discovered peer, dialing from both ends so
@@ -3164,11 +3200,9 @@ object DiscoveryEngineHolder {
         hint: String,
     ): Boolean {
         if (network.hasLiveSession(peerId)) return true
-        val sep = hint.lastIndexOf(':')
-        val host = if (sep > 0) hint.substring(0, sep) else hint
-        val port = (if (sep > 0) hint.substring(sep + 1).toIntOrNull() else null)
-            ?: com.transfer.flash.core.network.ws.WsTransferServer.PREFERRED_PORT
-        val res = network.connectManual(host, port, peerId)
+        // NET-01: hints come from invites other people wrote; dial only what the shared policy accepts, never a default port.
+        val endpoint = com.transfer.flash.core.security.group.AddressHint.parse(hint) ?: return false
+        val res = network.connectManual(endpoint.host, endpoint.port, peerId)
         return res is com.transfer.flash.core.common.result.FlashResult.Success || network.hasLiveSession(peerId)
     }
 
@@ -3636,8 +3670,16 @@ object DiscoveryEngineHolder {
      * Keeping path construction here prevents the host scanner/deleter from drifting to a guessed
      * directory. Callers may inspect or clear only descendants of this returned root.
      */
-    fun receivedFilesRoot(context: Context): File =
-        File(context.applicationContext.getExternalFilesDir(null), RECEIVED_FILES_DIRECTORY)
+    /**
+     * J-05 (review 2026-12-17): app-specific external storage, or the internal files directory when it is unavailable
+     * (unmounted or removed shared storage). Both are FileProvider roots (`file_paths.xml`); before, a null external dir gave
+     * a relative path, the sink could not be created and every receive failed.
+     */
+    fun receivedFilesRoot(context: Context): File {
+        val app = context.applicationContext
+        return app.getExternalFilesDir(null)?.let { File(it, RECEIVED_FILES_DIRECTORY) }
+            ?: File(app.filesDir, RECEIVED_FILES_DIRECTORY)
+    }
 
     // The shared sanitizer (SEC-D04-01): this file used to carry an older private copy without the bidi/zero-width,
     // Unicode-aware length and reserved-name rules, so Android accepted names the desktop refused.
