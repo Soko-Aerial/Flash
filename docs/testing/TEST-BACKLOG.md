@@ -11143,3 +11143,42 @@ Host tests cover the logic. These need devices or an installed package. Linux pa
 - **Pass:** Flash starts once after the first login and not after the second. Known gap: the entry passes `--minimized`, which the desktop app ignores, so the window opens normally.
 - **Source:** `DesktopAutoStartManager`.
 - **Status:** TODO.
+
+## 2026-12-28 — Settings pages (ADR-409)
+
+Host tests draw every page and press every setting. These need real devices.
+
+### SET-01 — The pages on a phone and a desktop
+- **Setup:** Android phone and a desktop build with existing settings from before this change.
+- **Steps:** Upgrade in place. Open Settings, open every page, go back with the system back gesture and with the arrow. Search "ghost" and "swarm" and tap the results. Repeat at the largest system font and in dark mode. On desktop resize across 840 dp and use Escape.
+- **Pass:** Every old choice is unchanged. Back always goes up one level. A result opens its page and tints the row. Nothing is clipped, and the last row clears the bottom bar.
+- **Source:** ADR-409, `docs/ui/settings-page.md`.
+- **Status:** TODO.
+
+### SET-02 — A hidden device stays hidden (ERROR-1165)
+- **Setup:** Phones A and B on one Wi-Fi, not connected to each other. Turn "Visible to nearby devices" off on A.
+- **Steps:** Watch Nearby on B. Turn A's screen off for two minutes. Turn it on and take a call on A from a third, paired device.
+- **Pass:** A never appears on B. The call still works.
+- **Source:** `ERROR-1165`.
+- **Status:** TODO.
+
+### SET-03 — Notification switches
+- **Setup:** Phone A and a paired device B, Flash closed on A. Repeat on desktop with the window in the tray.
+- **Steps:** Turn one switch off at a time and send a message, a file, a call and a pairing request. With "Incoming calls" off, call A, open Flash while it rings and answer. With "Show message text" off, send a message and a photo.
+- **Pass:** Only the switched-off kind is silent. The answered call has sound both ways and keeps running with the screen off. No message text or file name shows in the notification or on the lock screen.
+- **Source:** ADR-409.
+- **Status:** TODO.
+
+### SET-04 — Files from unpaired devices wait for approval (ERROR-1166)
+- **Setup:** Android phone A with image downloads on, and device B that is not paired with A.
+- **Steps:** Send an image from B to A. Pair them and send another.
+- **Pass:** The first waits for approval. The second downloads by itself.
+- **Source:** `ERROR-1166`.
+- **Status:** TODO.
+
+### SET-05 — Group sharing switches (ERROR-1167)
+- **Setup:** A group of three devices A, B and C, and a file of 500 MB or more.
+- **Steps:** A sends the file. On B turn off "Keep finished files available". When B has the file, take A offline and let C continue. Repeat with "Help share group files" off on B.
+- **Pass:** C gets nothing from B once the switch applies, and does get pieces from B with both switches on.
+- **Source:** `ERROR-1167`.
+- **Status:** TODO.

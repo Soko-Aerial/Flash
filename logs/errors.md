@@ -20230,8 +20230,8 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Symptom:** `Could not determine the dependencies of task ':sample:consumer-desktop:test'`: `com.transfer.flash:core-engine:2.3.0-beta.1` not found. No test task ran, `--continue` included.
 - **Cause:** the unqualified `test` task also selects the desktop sample, which resolves the library only from `mavenLocal()`. That is empty on a CI runner, and the failure happens while Gradle plans the build.
 - **Fix:** CI excludes `:sample:consumer-desktop:test`; the sample has no tests. Its compile check stays manual (`ERROR-1040`).
-- **Verified:** CI's command with `--dry-run`, locally: before, the same failure and 0 test tasks planned; after, 56 planned. NOT yet confirmed on GitHub, where the full suite has not completed on `dev` in the three latest runs, so new failures may appear.
-- **Status:** FIXED in the workflow, waiting for a CI run.
+- **Verified:** CI's command with `--dry-run`, locally: before, the same failure and 0 test tasks planned; after, 56 planned.
+- **Status:** FIXED. GitHub run `52294167097` on `dev` (`fed79a9d`) passed on 2026-12-28 in 18 min 32 s: unit tests, debug build and Android lint.
 
 ## ERROR-1164 — "New theme from a colour" was drawn over the Theme presets title
 
@@ -20240,4 +20240,38 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Cause:** `SettingsCard` was a `Box`, and `21cdcf6f` gave that card a second child. A `Box` puts its children on top of each other.
 - **Fix:** `SettingsCard` is a `Column`. Cards with one child look the same as before.
 - **Tests:** `FlashSettingsRenderTest.newThemeRowHasItsOwnSpace` fails without the fix ("must add its own height, added 0"). The settings tests pass: 51 in `:desktop`, 26 in `:ui:chat`. Checked in renders at 390 and 1100 dp, not on a device.
+- **Status:** FIXED in source.
+
+## ERROR-1165 — A hidden device became visible when the screen turned off or a call started
+
+- **Date / area:** 2026-12-28, discovery on Android and desktop. Found while mapping the settings page.
+- **Cause:** the automatic change to Eco (screen off, any call) replaced the stored mode, and Eco announces the device. It did not check for Ghost.
+- **Fix:** `callQuietMode` and `CompositeDiscovery` keep Ghost. Only a visible device changes to Eco.
+- **Tests:** `DiscoveryHostPoliciesTest`, `CompositeDiscoveryTest`.
+- **Status:** FIXED in source. Device check `SET-02`.
+
+## ERROR-1166 — Android downloaded files automatically from devices that were not paired
+
+- **Date / area:** 2026-12-28, transfers on Android (`DiscoveryEngineHolder`). Desktop already asked first.
+- **Cause:** the automatic download rule looked at the file type only.
+- **Fix:** `shouldAutoDownload` also needs a trusted sender. Other files wait for approval, as the page says.
+- **Tests:** `DiscoveryHostPoliciesTest`.
+- **Status:** FIXED in source. Device check `SET-04`.
+
+## ERROR-1167 — Two group sharing switches did nothing
+
+- **Date / area:** 2026-12-28, "Help share group files" and "Keep finished files available", both hosts.
+- **Cause:** the values were stored and shown, but the swarm engine never read them.
+- **Fix:** `SwarmHostBinding` passes both to the engine as `SharingChanged`. Turning help off stops serving pieces while downloading; turning keep off stops serving a finished file.
+- **Tests:** `SwarmSharingChoicesTest`.
+- **Status:** FIXED in source. Device check `SET-05`.
+
+## ERROR-1168 — Smaller faults on the settings page
+
+- **Date / area:** 2026-12-28, found by the same map.
+- **Desktop "Ultra Low" was lost at restart:** `performanceModeFromKey` knew three of the modes. It now matches every mode.
+- **Desktop Reset turned "Close to tray" off:** the page compared with Android's default. Each host now passes its own default.
+- **Android showed protocol version 1:** the row had a fixed text. It now shows the real version.
+- **Android showed "Dynamic accent" on while a theme preset overrode it:** the reason is now passed, so the row is off, disabled and says why.
+- **Tests:** `DesktopSettingsStoreTest`, `FlashSettingsSearchResetTest`.
 - **Status:** FIXED in source.

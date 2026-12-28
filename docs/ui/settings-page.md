@@ -1,133 +1,77 @@
-# Settings Page (P5 tab)
+# Settings (UI-049)
 
-**Status:** IMPLEMENTED
-**Component ID:** UI-049
-**Last updated:** 2026-08-25
-**Owner phase:** Phase 8 / App Shell & Pages Integration (`../ui-page-plan.md` P5)
-**Depends on:** UI-001/002/037 tokens, UI-035/036 theme APIs, UI-039 haptics toggle, C1.4 DataStore at wiring
+**Status:** IMPLEMENTED on Android and desktop, 2026-12-28. Device review pending (`SET-*` in `../testing/TEST-BACKLOG.md`).
+**Decision:** ADR-409. The owner approved the drawing on 2026-12-28.
+**Every setting, its store and what reads it:** `settings-map.md`. This file describes the page only.
 
----
+This replaces the one-page layout of 2026-08-25. The old page was about five screens long, opened most sections by default, and gave every row the same weight.
 
-## Component
+## Structure
 
-`FlashSettingsScreen` (`ui/chat/src/main/java/com/transfer/flash/ui/settings/FlashSettingsScreen.kt`)
-+ `FlashSettingsModel` demo-shaped for C1.4 substitution.
+A short list opens small pages. In a window of 840 dp or more, the list stays on the left (300 dp) and the page opens beside it.
 
-## Purpose
+| Page | Holds | Value on its row |
+| --- | --- | --- |
+| (list) | Name, search, the nine pages | |
+| Chats | Message text size (own page), chat list, folders (desktop), Enter key, quick reactions (own page), double-tap | |
+| Notifications | Show notifications (desktop), blocked notice and sound (Android), messages, message text, incoming calls, transfers, pairing requests, company announcements | On, Off or Some off |
+| Calls | Voice first, smaller group video | |
+| Transfers and storage | Save location, received files (own page, with Clear), automatic downloads, faster group sharing and its two switches, File Explorer menu (Windows) | Size of received files |
+| Nearby and connections | Visible to nearby devices, looking for devices, background, screen off (Android), handheld radio | Visible or Hidden |
+| Privacy and security | Trusted devices, how chats are protected, hide my IP address in calls, device ID | |
+| Company hub | Hub notice, join request, status, trust, department, role, messages through the hub, approvals, linked groups, leave, join, find | State of the hub |
+| Appearance | Theme, colours (own page), wallpaper colours (Android), app icon (own page, Android), interface size (desktop), effects, speed and battery | System, Light or Dark |
+| Help and about | Problem report (Android), version, protocol, reset | |
 
-The few switches that matter (page-plan §What-makes-this-Flash): appearance, identity, security entries,
-data retention, about. Pure consumption of Phase-1 stores — nothing blocking.
+## Rules
 
-## Research sources
+- **`FlashSettingId` is the one list of settings.** It gives each one its name, its page and its search words. A row, a search result and the coverage test all read it. A new setting starts there.
+- **`FlashSettingsOffers` says what this app can offer.** A setting that is not offered is neither drawn nor found by search.
+- **Value on the row, explanation only where the effect is not obvious.** Rows in one group share a card with hairlines. A group's footer explains the whole group.
+- **A setting with a few named answers opens a small list.** On or off is a switch. The whole row is the control.
+- **Rows that cannot apply stay visible, disabled, with the reason.** For example animations under a low performance mode.
+- **Plain names.** Ghost is "Visible to nearby devices" (off). Relay-only calls are "Hide my IP address in calls". Swarm is "Faster group sharing". Search still finds the old names.
+- **Risky actions sit apart.** Clearing received files is inside its own page. Reset and Leave are red and last on their pages.
+- **Saves stay one field at a time.** The page calls one callback per setting; hosts must not write the whole model.
 
-- Telegram Android settings: grouped plain rows, icon+label+value pattern, section headers uppercase;
-  identity shown as avatar+name header block opening editor.
-- Signal iOS privacy screens: destructive actions styled red text-buttons, explainer sublabels under titles.
-- M3 guidance: switches carry state via color+position (never color alone); rows ≥48dp; grouped lists with
-  headers beat tabbed settings on phones.
-- In-repo: FlashTheme APIs (theme mode/dynamic accent from UI-035/036), FlashFeedback choke point (haptics),
-  trust store revoke pattern from Nearby trusted rows.
+## Navigation
 
-## Existing approaches studied
+- `FlashSettingsNavigation` is owned by the host, next to the scroll state, so a tab change keeps the open page. Android's back, desktop's Escape and the arrow all call `back()`.
+- Tapping the Settings tab again, or the profile, returns to the list.
+- An organisation request opens Company hub directly.
+- The radio screen still replaces the whole page and closes first.
+- A search result opens the page, scrolls to the row and tints it for a moment.
+- A page whose settings are no longer offered falls back to the list.
 
-1. **Tabbed/sub-page-heavy settings** (WhatsApp): overkill for 5 groups; extra nav depth.
-2. **Single scrolling list with sticky section headers** (Telegram lineage): chosen.
-3. **Dashboard cards** (OEM-style big tiles): decorative; hides values behind taps.
+## Notifications
 
-## What worked / did not
+Each switch silences its own kind (`FlashNotificationSetting`). All start on.
 
-Worked: uppercase section labels, value-preview trailing text, red destructive styling, switch+label
-semantic merge. Did not: burying version/about (kept visible), modal-only editors for single-line fields
-(inline dialog planned post-v1).
+| Switch | Off means |
+| --- | --- |
+| Show notifications (desktop) | No pop-ups at all |
+| Messages | No message, file-in-chat or join-request notices |
+| Show message text | The sender is named; the text and file names stay in the app |
+| Incoming calls | No ringing and no notice while Flash is closed. The call still shows when Flash is open |
+| Transfers | No progress, offer or result notices. An older notice for the same file is taken down |
+| Pairing requests | No notice. The request still waits in the app |
 
-## Chosen approach
+Never silenced here: the background service notice, an ongoing call, push-to-talk, screen sharing and the radio, because the system or safety needs them. Android stores the switches in the SharedPreferences file `flash_notification_settings`, because a message can arrive in a process that has just started. Desktop stores them in `settings.properties`.
 
-```text
-FlashSettingsScreen(model, callbacks)
-├── IDENTITY: avatar-medallion + display name row (tap → onEditDisplayName; editor lands with C1.4)
-├── APPEARANCE: Theme mode segmented [System|Light|Dark]; Dynamic accent Switch; Haptics Switch
-├── SECURITY: Encryption entry row (→ UI-031 sheet host); Trusted peers count row (→ Nearby)
-├── DATA: Save location row (SAF picker host); Background transfers Switch; Retention days slider (v2)
-└── ABOUT: Version · Protocol · Device id · "Flash is a local-first messenger" note
-```
+## Visibility and search effort
 
-Models:
+They are still **one stored value** (`discovery_mode`). The page shows two controls and remembers the chosen effort while the device is hidden, for as long as Settings is open. Storing them apart is a follow-up. The Android tile and the desktop tray box still write Standard when they turn visibility back on.
 
-```kotlin
-enum class FlashThemeMode { System, Light, Dark }
-data class FlashSettingsModel(
-    displayName: String,
-    themeMode: FlashThemeMode = System,
-    dynamicAccent: Boolean = false,
-    hapticsEnabled: Boolean = true,
-    backgroundTransfers: Boolean = false,
-    trustedPeerCount: Int = 0,
-    saveLocationLabel: String? = null,
-    appVersion: String = "dev",
-    protocolVersion: String = "FLASH_XFER/1",
-    deviceIdShort: String = "00000000",
-)
-```
+## Files
 
-## Why chosen / Visual spec
+- `FlashSettingsIndex.kt`: pages, settings, offers, search, navigation.
+- `FlashSettingsRows.kt`: groups, rows, switches, choices.
+- `FlashSettingsScreen.kt`: the model, the pages, dialogs, the two-pane layout.
+- Hosts: `MainActivity.kt`, `DesktopShell.kt`, `DesktopSettingsStore.kt`, `FlashNotificationPrefs.kt`.
 
-Assembly of existing primitives only. Rows: 56dp min, icon 20dp textSecondary, title bodyDefault,
-sublabel metadataDefault textTertiary, trailing Switch/value textSecondary; section labels captionEmphasis
-textTertiary uppercase; cards radius12 backgroundSurface; destructive textError. Dark mode token-driven.
-Segmented control: custom pill-in-track (accentPrimary fill springs between options, springSnappy).
+## Tests
 
-## Interaction / Animation / A11y
-
-Rows merged semantics ("Theme mode, System, segmented"); switches announce state; 48dp targets; segment
-fill animates x-offset springSnappy (snap under reduce-motion); switch ticks Tick haptic via
-rememberFlashHaptics when enabled flag true. Slider deferred (v2) — not present to a11y-audit yet.
-
-Shell-motion pass (2026-08-25) adds an entrance stagger: all 15 items (section labels included) are
-wrapped in a private `StaggerIn(index)` helper backed by `motion.rememberStaggerProgress(index, key = Unit)`,
-read inside `graphicsLayer` as alpha + a small rise so the reveal costs a render pass, never a
-recomposition. **Indices are literal, not a captured counter** — lazy item lambdas compose lazily and out
-of order, so an incrementing variable would hand out arbitrary delays. The delay is capped at
-`MaxStaggerSteps` (6) so the list does not cascade for seconds, and `rememberStaggerProgress` reports 1f
-immediately under reduce-motion. Every tappable row also carries `Modifier.flashPressScale(interactionSource)`
-with `indication = null`, matching the chat-list and header buttons.
-
-## Performance / Implementation notes
-
-Static LazyColumn; one animatable per animated control (segment offset, switch thumb, tints) plus one
-stagger `Animatable` per item, all read in `graphicsLayer`/`offset { }`. Files:
-`ui/settings/FlashSettingsScreen.kt` (+math/test `FlashSettingsLogicTest.kt`). Dependencies: none.
-The screen takes `listState: LazyListState` and `bottomInset: Dp` from `MainActivity`: the scroll state
-is hoisted because `FlashAnimatedScreen` disposes the outgoing page on a tab hop, and `bottomInset` is
-added to the `LazyColumn` `contentPadding` bottom so rows scroll under the hanging capsule.
-Known limitations: rename editor, SAF picker, retention slider are host callbacks only (v1);
-DataStore binding at wiring step 5 (selections are in-memory and reset on process death).
-**Appearance and Haptics are live as of 2026-08-25:** `FlashApp` hoists `FlashSettingsModel` above
-the theme and feeds `FlashSettingsMath.resolveDarkTheme(mode, systemDark)` into both
-`FlashMaterialTheme(darkTheme, dynamicColor)` and `FlashTheme(darkTheme, dynamicAccent,
-hapticsEnabled)`; the haptics flag rides a new `LocalFlashHapticsEnabled` composition local that
-`rememberFlashHaptics` passes to `FlashHapticPolicy.enabled(systemHapticsEnabled = …)`, so one
-provider silences every call site. The previously nested `FlashTheme { }` scopes (Conversation, dev
-console, bottom nav) were removed — with default arguments each one reset `darkTheme` to the OS
-value and undid the user's choice.
-Post-UI-046 fix pass (2026-08-25): page owns its status-bar inset; `SwitchRow` is a real
-`toggleable(role = Role.Switch)` with `stateDescription` and a Tick haptic on **both** edges (it
-previously fired only when switching off, and its `enabledHaptics` parameter was dead); the segmented
-control is a `selectableGroup()` of `Role.RadioButton` segments whose indicator slides via
-`Modifier.offset { }` (placement pass only); `FlashSwitch` reads its thumb offset inside `offset { }`
-and cross-fades track/thumb tint with `animateColorAsState`.
-
-## Testing checklist
-
-- [x] JVM: segment label mapping, subtitle formatting, model defaults
-- [x] JVM: `resolveDarkTheme` — System follows OS, Light/Dark override it
-- [ ] Preview light/dark; large font; reduced motion (segment snaps, stagger collapses)
-- [ ] Device: Light/Dark/System repaints the whole shell incl. the hanging nav capsule
-- [ ] Device: Haptics OFF silences taps app-wide (nav, switches, transfer row icons)
-- [ ] Device: entrance stagger plays top-to-bottom once, and does not replay on scroll
-- [ ] Device: scroll position survives a tab hop; re-selecting Settings scrolls to top
-- [ ] Device: store-bound persistence post-wiring
-
-## What makes this Flash?
-
-Five calm groups, our own segmented pill that glides like the nav indicator it siblings, and honest
-protocol/version lines printed right on the face — settings as spec-sheet, not maze.
+- `FlashSettingsPagesTest` (`:ui:chat`, JVM) draws every page for a phone, a phone in an organisation and a desktop. It fails if a setting is lost, is on the wrong page, cannot be reached, or calls the wrong action.
+- `FlashSettingsSearchResetTest`: old and new search words, hidden settings stay unfindable, reset defaults.
+- `FlashSettingsRenderTest` (`:desktop`): set `FLASH_SETTINGS_RENDER_DIR` to write a picture of every page.
+- `FlashNotificationSwitchesTest` (Android) and `DesktopNotificationManagerTest`: each switch silences only its own kind.
