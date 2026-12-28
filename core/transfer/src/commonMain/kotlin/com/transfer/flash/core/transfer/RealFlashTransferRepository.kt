@@ -163,7 +163,20 @@ public class RealFlashTransferRepository(
      */
     private val dismissedFinishedIds = MutableStateFlow<Set<String>>(emptySet())
 
+    /**
+     * Reading the inputs and publishing the result is one step: an update that read earlier must not publish later, or
+     * it puts back rows a newer update already changed, and a finished row gets no further update to correct it
+     * (ERROR-1159).
+     */
+    private val mergeLock = PlatformLock()
+
     private fun updateMergedTransfers() {
+        val revived = mergeLock.withLock { mergeAndPublish() }
+        if (revived.isNotEmpty()) persistUndismissed(revived)
+    }
+
+    /** Returns the ids that were cleared and are shown again, for the caller to forget outside the lock. */
+    private fun mergeAndPublish(): List<String> {
         val internal = _internalTransfers.value
         val external = _externalRows.value.values.flatten()
         val merged = if (external.isEmpty()) {
@@ -180,13 +193,10 @@ public class RealFlashTransferRepository(
             // shows again, and its id is forgotten below so a later failure is not hidden by an old dismissal.
             merged.filterNot { it.state.isFinished() && it.id.value in dismissed }
         }
-        if (dismissed.isNotEmpty()) {
-            val revived = merged.filter { !it.state.isFinished() && it.id.value in dismissed }.mapTo(HashSet()) { it.id.value }
-            if (revived.isNotEmpty()) {
-                dismissedFinishedIds.update { it - revived }
-                persistUndismissed(revived.toList())
-            }
-        }
+        if (dismissed.isEmpty()) return emptyList()
+        val revived = merged.filter { !it.state.isFinished() && it.id.value in dismissed }.mapTo(HashSet()) { it.id.value }
+        if (revived.isNotEmpty()) dismissedFinishedIds.update { it - revived }
+        return revived.toList()
     }
 
     override fun clearFinishedHistory() {

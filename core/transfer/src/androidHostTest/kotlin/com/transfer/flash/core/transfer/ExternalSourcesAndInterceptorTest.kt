@@ -12,7 +12,10 @@ import com.transfer.flash.core.transfer.model.FlashTransferState
 import com.transfer.flash.core.transfer.multistream.StreamChannel
 import com.transfer.flash.core.transfer.multistream.StreamChannelFactory
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -144,6 +147,46 @@ class ExternalSourcesAndInterceptorTest {
         assertFalse(repository.isExternalRow("a-1"))
         repository.pauseTransfer(FlashTransferId("a-2"))
         assertEquals(listOf("pause:a-2"), secondControl.calls.toList())
+    }
+
+    /** A list whose first reader waits, so one update can be held between reading its rows and publishing them. */
+    private class HeldRows(private val rows: List<FlashTransfer>) : AbstractList<FlashTransfer>() {
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        private val first = AtomicBoolean(true)
+        override val size: Int get() = rows.size
+        override fun get(index: Int): FlashTransfer {
+            if (first.compareAndSet(true, false)) {
+                reading.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            return rows[index]
+        }
+    }
+
+    @Test
+    fun `a slow update never puts back rows a newer update has replaced`() = runBlocking {
+        val repository = repo()
+        val held = HeldRows(listOf(row("a-1")))
+        val slow = MutableStateFlow<List<FlashTransfer>>(held)
+        val other = MutableStateFlow(listOf(row("b-1")))
+        repository.attachExternalRows(slow, RecordingControl("a", other), source = "a")
+        assertTrue(held.reading.await(10, TimeUnit.SECONDS))
+
+        // The first update knows only "a". Without an order between updates the second publishes both rows now and the
+        // first then puts "a" alone back; with one, the second has to wait, so this simply runs out.
+        repository.attachExternalRows(other, RecordingControl("b", other), source = "b")
+        waitAtMost(300) { repository.activeTransfers.value.any { it.id.value == "b-1" } }
+        held.release.countDown()
+
+        awaitUntil({ repository.activeTransfers.value.toString() }) { repository.activeTransfers.value.size == 2 }
+        waitAtMost(300) { repository.activeTransfers.value.size != 2 }
+        assertEquals(setOf("a-1", "b-1"), repository.activeTransfers.value.map { it.id.value }.toSet())
+    }
+
+    private fun waitAtMost(millis: Long, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + millis
+        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(5)
     }
 
     @Test

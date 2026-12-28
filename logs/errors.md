@@ -20151,22 +20151,22 @@ java.lang.IllegalStateException: timed out: [FlashTransfer(id=FlashTransferId(va
 Linux workstation (22 GiB RAM), Temurin JDK 21, branch `feature/test-infrastructure`.
 
 ### Root cause
-Unresolved (pre-existing flake). Two back-to-back `attachExternalRows` calls launch collectors concurrently; under load the initial emission of `first` (`a-1`) can be missed or overwritten before `awaitUntil` observes both rows. Passes when run in isolation (`:core:transfer:testAndroidHostTest --tests "*ExternalSourcesAndInterceptorTest*" --rerun`).
+**A bug in the app, not in the test.** `RealFlashTransferRepository.updateMergedTransfers` read its inputs and published the merged list without any order between callers. An update that had read earlier could publish later and put back rows a newer update had already changed. The next update corrected it, but a finished transfer gets none, so its row could keep an old state, or be missing, until something else changed.
 
 ### Failed attempts
 None (recorded per TQ plan §5 / §7.1 without adding retries or raising timeouts).
 
 ### Working fix
-Pending deterministic synchronization fix (Stage 6 flaky-test audit).
+Reading and publishing are one step under a lock (2026-12-28). Storing the ids that are shown again happens after the lock is released.
 
 ### Verification
-Passed in isolation (1/1 class green in 20 s). Kept OPEN until fixed deterministically and verified across 10 consecutive full-group runs.
+`ExternalSourcesAndInterceptorTest`, "a slow update never puts back rows a newer update has replaced", holds one update between reading and publishing. It failed without the fix; in the same run the original flake failed by itself. With the fix `:core:transfer` passes on JVM and Android host.
 
 ### Related files
 - `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/ExternalSourcesAndInterceptorTest.kt`
 
 ### Status
-OPEN
+FIXED in source, 2026-12-28
 
 _Recorded as ERROR-1145 on `feature/test-infrastructure`; renumbered on 2026-12-28 because `dev` already used that number._
 
@@ -20188,13 +20188,13 @@ java.lang.AssertionError: the late bind is released by the boot's tail
 Linux workstation (22 GiB RAM, 18 GiB available), Temurin JDK 21, branch `feature/test-infrastructure`.
 
 ### Root cause
-Unresolved (pre-existing timing flake). Passes when `FlashDesktopEngineTest` runs in isolation (`:desktop:jvmTest --tests "*FlashDesktopEngineTest*" --rerun`, 63 s).
+Unresolved. On 2026-12-28 the case was repeated 35 times: alone, right after another engine was closed while starting, and beside an engine that was starting. It did not fail. One explanation that fits but is not shown: the engine under test had the preferred port 45822, and an engine left over from an earlier test took it in the moment between the release and the check.
 
 ### Failed attempts
 None (recorded per TQ plan §5 / §7.1 without adding retries or raising timeouts).
 
 ### Working fix
-Pending deterministic synchronization fix (Stage 6 flaky-test audit).
+None yet. The assertion now lists the sockets on that port, so the next failure shows whether this engine or another one holds it.
 
 ### Verification
 Passed in isolation (green in 63 s). Kept OPEN until fixed deterministically and verified across 10 consecutive runs.

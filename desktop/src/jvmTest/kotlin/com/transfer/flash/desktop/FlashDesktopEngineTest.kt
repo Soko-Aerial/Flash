@@ -298,7 +298,7 @@ class FlashDesktopEngineTest {
         val port = desktop.boundPort
         assertTrue(port > 0, "the boot did bind after the close")
         assertFalse(desktop.ready.value)
-        assertTrue(canBind(port), "the late bind is released by the boot's tail")
+        assertTrue(canBind(port), "the late bind is released by the boot's tail; port $port: ${socketsOn(port)}")
     }
 
     @Test
@@ -609,6 +609,15 @@ class FlashDesktopEngineTest {
     private fun canBind(port: Int): Boolean = runCatching {
         ServerSocket().use { it.bind(InetSocketAddress(port)) }
     }.isSuccess
+
+    /**
+     * What still holds [port], for ERROR-1160: that failure was seen once in a full run and its message did not say
+     * whether this engine or something else had the port. Linux only; the fourth column is the state (0A = listening).
+     */
+    private fun socketsOn(port: Int): String = runCatching {
+        val local = ":%04X ".format(port)
+        listOf("/proc/net/tcp", "/proc/net/tcp6").flatMap { File(it).readLines() }.filter { local in it }.toString()
+    }.getOrDefault("not available here")
 
     private fun fakeSwarm(): FlashSwarm = object : FlashSwarm {
         override val rows: StateFlow<List<FlashTransfer>> = MutableStateFlow(emptyList())

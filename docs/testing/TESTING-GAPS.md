@@ -62,8 +62,11 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **156 catal
 
 ### Observed flakes (OPEN)
 
-- **`ERROR-1159`:** `:core:transfer:testAndroidHostTest` — `ExternalSourcesAndInterceptorTest.attaching a source again replaces only that source and the old flow stops counting` timed out after 10 s waiting for `activeTransfers.value.size == 2` (passed in isolation in 20 s). Tracked for Stage 6 flaky-test audit.
-- **`ERROR-1160`:** `:desktop:jvmTest` — `FlashDesktopEngineTest.a close that lands before the server binds does not leave the late bind behind` failed `the late bind is released by the boot's tail` during full `:desktop:jvmTest` (passed in isolation in 63 s). Tracked for Stage 6 flaky-test audit.
+- **`ERROR-1160`:** `:desktop:jvmTest` — `FlashDesktopEngineTest.a close that lands before the server binds does not leave the late bind behind`. Seen once in a full run (2026-12-13), not reproduced in 35 targeted rounds on 2026-12-28. The assertion now names the sockets on the port.
+
+### Fixed flakes
+
+- **`ERROR-1159`** (`ExternalSourcesAndInterceptorTest`) was a lost update in the transfer list of the app itself. Fixed 2026-12-28 with a test that forces the order.
 
 ---
 
