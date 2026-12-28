@@ -393,6 +393,8 @@ public fun main(args: Array<String> = emptyArray()) {
 
         CompositionLocalProvider(
             androidx.compose.ui.platform.LocalDensity provides effectiveDensity,
+            // SH-01: an inline video pauses while this window is minimised.
+            com.transfer.flash.ui.shims.LocalFlashHostWindow provides window,
         ) {
             FlashMaterialTheme(
                 darkTheme = darkTheme,

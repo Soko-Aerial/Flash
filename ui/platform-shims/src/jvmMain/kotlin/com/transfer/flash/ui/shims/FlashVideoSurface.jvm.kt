@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ImageBitmap
@@ -29,6 +30,14 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
+
+/**
+ * The AWT window hosting this composition, so an inline video can pause while the window is minimised (SH-01). The host
+ * provides it inside its `Window`. Null (the default, and in an offscreen scene) means no pause on minimise: Compose keeps
+ * its own window local internal, and its lifecycle owner is absent offscreen.
+ */
+public val LocalFlashHostWindow: androidx.compose.runtime.ProvidableCompositionLocal<java.awt.Window?> =
+    staticCompositionLocalOf { null }
 
 @Composable
 public actual fun FlashVideoSurface(
@@ -58,7 +67,7 @@ public actual fun FlashVideoSurface(
 
     // SH-01 (review 2026-12-17): the desktop counterpart of Android's ON_STOP. Minimising the window tells the card to
     // pause, so its own state (and the next `isPlaying`) agrees with what the person can see.
-    val window = androidx.compose.ui.window.LocalWindow.current
+    val window = LocalFlashHostWindow.current
     androidx.compose.runtime.DisposableEffect(window) {
         val frameWindow = window as? java.awt.Frame
         val listener = object : java.awt.event.WindowAdapter() {
