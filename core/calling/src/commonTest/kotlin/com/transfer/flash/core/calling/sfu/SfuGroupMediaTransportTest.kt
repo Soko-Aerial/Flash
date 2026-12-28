@@ -68,7 +68,11 @@ class SfuGroupMediaTransportTest {
             return SfuSdp("answer", "v=0\r\ns=ans-$generation\r\n")
         }
 
-        override suspend fun updateConfiguration(config: RtcConfiguration) = Unit
+        val configurations = mutableListOf<RtcConfiguration>()
+
+        override suspend fun updateConfiguration(config: RtcConfiguration) {
+            configurations += config
+        }
 
         override fun installEpochKey(epoch: Long, keyBytes: ByteArray) {
             installedEpochs += epoch
@@ -79,7 +83,7 @@ class SfuGroupMediaTransportTest {
         }
     }
 
-    private class FakeSfuClient : SfuSignalingClient {
+    private class FakeSfuClient(private val leaveHangs: Boolean = false) : SfuSignalingClient {
         private var nextMid = 10
         val createdGenerations = mutableListOf<Int>()
         val publishGenerations = mutableListOf<Int>()
@@ -166,6 +170,7 @@ class SfuGroupMediaTransportTest {
 
         override suspend fun leave(callId: String, generation: Int): Boolean {
             leftGenerations += generation
+            if (leaveHangs) kotlinx.coroutines.awaitCancellation()
             return true
         }
     }
@@ -184,6 +189,67 @@ class SfuGroupMediaTransportTest {
             keyId = "k-$epoch",
             keyBytes = ByteArray(32) { (it + epoch.toInt()).toByte() },
         )
+
+    // CALL-03 (review 2026-12-17): JSEP forbids changing the ICE pool after setLocalDescription; a TURN renewal that
+    // recomputes it must still carry the pool the connection was created with, or the renewed credentials are refused.
+    @Test
+    fun iceRenewalKeepsThePoolTheConnectionWasCreatedWith() = runTest {
+        val client = FakeSfuClient()
+        val handles = mutableListOf<FakePcHandle>()
+        var resolutions = 0
+        val transport = SfuGroupMediaTransport(
+            callId = "call-pool",
+            groupId = "grp-1",
+            localDeviceId = "me",
+            video = false,
+            scope = backgroundScope,
+            sfuClient = client,
+            keyProvider = FakeKeyProvider(epochKey(1)),
+            resolveIceConfig = {
+                resolutions++
+                readyIce().copy(
+                    rtcConfiguration = RtcConfiguration(
+                        iceTransportPolicy = IceTransportPolicy.All,
+                        iceServers = emptyList(),
+                        iceCandidatePoolSize = if (resolutions == 1) 2 else 0,
+                    ),
+                    ttlSeconds = 60L,
+                )
+            },
+            pcFactory = { gen, _, _, _, key, cb -> FakePcHandle(gen, key, cb).also(handles::add) },
+        )
+        assertTrue(transport.start(null))
+        advanceTimeBy(60_000L)
+        runCurrent()
+        val refreshed = handles.single().configurations
+        assertTrue(refreshed.isNotEmpty(), "the renewal ran")
+        assertTrue(refreshed.all { it.iceCandidatePoolSize == 2 }, "pool stayed latched: ${refreshed.map { it.iceCandidatePoolSize }}")
+        transport.close()
+    }
+
+    // CALL-07 (review 2026-12-17): a hub that never answers `leave` must not hold the media open; it is released first.
+    @Test
+    fun aHungLeaveDoesNotHoldTheConnectionOpen() = runTest {
+        val client = FakeSfuClient(leaveHangs = true)
+        val handles = mutableListOf<FakePcHandle>()
+        val transport = SfuGroupMediaTransport(
+            callId = "call-leave",
+            groupId = "grp-1",
+            localDeviceId = "me",
+            video = false,
+            scope = backgroundScope,
+            sfuClient = client,
+            keyProvider = FakeKeyProvider(epochKey(1)),
+            resolveIceConfig = { readyIce() },
+            pcFactory = { gen, _, _, _, key, cb -> FakePcHandle(gen, key, cb).also(handles::add) },
+        )
+        assertTrue(transport.start(null))
+        val started = testScheduler.currentTime
+        transport.close()
+        assertTrue(handles.single().closed, "the connection is closed")
+        assertTrue(client.leftGenerations.isNotEmpty(), "leave was still asked for")
+        assertTrue(testScheduler.currentTime - started <= 2_000L, "bounded: ${testScheduler.currentTime - started} ms")
+    }
 
     @Test
     fun startFailsClosedWhenGroupMediaKeyIsMissing() = runTest {
@@ -367,5 +433,41 @@ class SfuGroupMediaTransportTest {
         assertEquals(listOf(FlashCallEndReason.INTERNET_CALL_LOST), fatalReasons)
         assertTrue(handles[2].closed)
         assertEquals(listOf(3), client.leftGenerations)
+    }
+
+    // CALL-04 (review 2026-12-17): libwebrtc reports PC and ICE failure together; that is one outage, not two.
+    @Test
+    fun pcAndIceFailureOfOneGenerationCountOnce() = runTest {
+        var fakeNow = 10_000L
+        val client = FakeSfuClient()
+        val handles = mutableListOf<FakePcHandle>()
+        val fatalReasons = mutableListOf<FlashCallEndReason>()
+        val transport = SfuGroupMediaTransport(
+            callId = "call-dup",
+            groupId = "grp-1",
+            localDeviceId = "me",
+            video = false,
+            scope = backgroundScope,
+            sfuClient = client,
+            keyProvider = FakeKeyProvider(epochKey(1)),
+            resolveIceConfig = { readyIce() },
+            pcFactory = { gen, _, _, _, key, cb -> FakePcHandle(gen, key, cb).also(handles::add) },
+            nowMs = { fakeNow },
+            onFatalFailure = { fatalReasons += it },
+        )
+        assertTrue(transport.start(null))
+
+        handles[0].callbacks.onConnectionState(1, PeerConnectionState.Failed)
+        handles[0].callbacks.onIceConnectionState(1, IceConnectionState.Failed)
+        runCurrent()
+        assertEquals(2, transport.currentGeneration, "one recreate for one outage")
+
+        fakeNow += 5_000L
+        handles[1].callbacks.onConnectionState(2, PeerConnectionState.Failed)
+        handles[1].callbacks.onIceConnectionState(2, IceConnectionState.Failed)
+        runCurrent()
+        assertEquals(3, transport.currentGeneration)
+        assertTrue(fatalReasons.isEmpty(), "two outages are under the three-in-a-minute budget")
+        transport.close()
     }
 }

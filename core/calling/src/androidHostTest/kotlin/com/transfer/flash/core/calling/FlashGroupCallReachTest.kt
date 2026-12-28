@@ -67,6 +67,66 @@ class FlashGroupCallReachTest {
         runCurrent()
     }
 
+    // CALL-06 (review 2026-12-17): an SFU that cannot be set up before anyone rang must not end the call; nobody is on
+    // the SFU yet, so the whole call takes the mesh route instead.
+    @Test
+    fun `an outgoing call whose SFU cannot start rings its members over mesh`() = runTest {
+        val noSfu = object : com.transfer.flash.core.calling.sfu.SfuSignalingClient {
+            override suspend fun createSession(callId: String, groupId: String?, generation: Int, video: Boolean) = null
+            override suspend fun publish(
+                callId: String,
+                generation: Int,
+                offer: com.transfer.flash.core.calling.sfu.SfuSdp,
+                tracks: List<com.transfer.flash.core.calling.sfu.SfuLocalTrackSpec>,
+            ) = null
+            override suspend fun subscribe(
+                callId: String,
+                generation: Int,
+                tracks: List<com.transfer.flash.core.calling.sfu.SfuRemoteTrackSpec>,
+            ) = null
+            override suspend fun renegotiate(callId: String, generation: Int, answer: com.transfer.flash.core.calling.sfu.SfuSdp) = false
+            override suspend fun unsubscribe(
+                callId: String,
+                generation: Int,
+                mids: List<String>,
+                offer: com.transfer.flash.core.calling.sfu.SfuSdp?,
+                force: Boolean,
+            ) = null
+            override suspend fun leave(callId: String, generation: Int) = true
+        }
+        val noKey = object : com.transfer.flash.core.calling.e2ee.GroupMediaKeyProvider {
+            override suspend fun currentKey(groupId: String) = null
+        }
+        val s = FlashGroupCallSession(
+            callId = callId,
+            groupId = groupId,
+            groupName = "G",
+            direction = FlashCallDirection.OUTGOING,
+            video = false,
+            localDeviceId = "me",
+            localName = "Me",
+            scope = backgroundScope,
+            sendFrame = { frame, peer ->
+                sent += frame to peer
+                true
+            },
+            onEnded = {},
+            nowMs = { BASE + testScheduler.currentTime },
+            sfuEnabled = true,
+            sfuClient = noSfu,
+            groupMediaKeyProvider = noKey,
+        )
+        s.markMediaAcquiredForTesting()
+        assertTrue(s.isSfuMode)
+
+        assertTrue(s.startOutgoing(listOf("a")))
+        runCurrent()
+
+        assertFalse("fell back to mesh", s.isSfuMode)
+        val invite = sent.first { (f, p) -> f is CallWireFrame.GroupInvite && p == "a" }.first as CallWireFrame.GroupInvite
+        assertFalse("the invite does not ask for the SFU", invite.sfu)
+    }
+
     @Test
     fun `an invite that found no session is offered again by the presence tick until it is delivered`() = runTest {
         val s = session()

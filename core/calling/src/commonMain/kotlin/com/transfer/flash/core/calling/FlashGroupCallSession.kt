@@ -135,6 +135,8 @@ public class FlashGroupCallSession(
     private val iceTransportPolicy: IceTransportPolicy = IceTransportPolicy.All,
     /** HR9: Per-peer ICE resolver so LAN and off-LAN legs in the same group call use their own route policy. */
     private val iceConfigForPeer: (suspend (peerId: String) -> CallIceResolution)? = null,
+    /** CALL-01: ICE for the SFU connection, given the call's members; null falls back to the first off-LAN leg route. */
+    private val sfuIceConfig: (suspend (peerIds: Collection<String>) -> CallIceResolution)? = null,
     /**
      * ADR-390: whether the leg to [peerId] may prefer hardware H.264 (both ends advertised
      * [FEATURE_HW_VIDEO]). Each mesh leg negotiates independently.
@@ -148,7 +150,11 @@ public class FlashGroupCallSession(
 ) : FlashCallMedia {
 
     public val isSfuMode: Boolean
-        get() = sfuEnabled && sfuClient != null && groupMediaKeyProvider != null
+        get() = sfuEnabled && !sfuSetupFailed && sfuClient != null && groupMediaKeyProvider != null
+
+    /** CALL-06: set when an outgoing call could not set up the SFU before inviting anyone; the call runs as mesh. */
+    @Volatile
+    private var sfuSetupFailed: Boolean = false
 
     @Volatile
     private var sfuTransport: SfuGroupMediaTransport? = null
@@ -537,8 +543,12 @@ public class FlashGroupCallSession(
         }
 
         if (!startSfuIfEnabled()) {
-            endSession(FlashCallEndReason.ERROR)
-            return false
+            // CALL-06: nobody has been invited yet, so the whole call can still take the mesh route (one call never
+            // splits across routes). A hub hiccup must not turn into "Call ended" before anyone rang.
+            FlashLog.w("GROUP_CALL", "SFU setup failed before inviting call=${callId.take(8)}; continuing as mesh")
+            sfuTransport?.let { runCatching { it.close() } }
+            sfuTransport = null
+            sfuSetupFailed = true
         }
 
         routeVideo { startReceiving() }
@@ -626,7 +636,10 @@ public class FlashGroupCallSession(
         }
 
         if (!startSfuIfEnabled()) {
-            endSession(FlashCallEndReason.ERROR)
+            // CALL-06: the others are on the SFU, so mesh would split the call; end with the reason that names it.
+            sfuTransport?.let { runCatching { it.close() } }
+            sfuTransport = null
+            endSession(FlashCallEndReason.INTERNET_CALL_LOST)
             return false
         }
 
@@ -708,7 +721,10 @@ public class FlashGroupCallSession(
         }
 
         if (!startSfuIfEnabled()) {
-            endSession(FlashCallEndReason.ERROR)
+            // CALL-06: the others are on the SFU, so mesh would split the call; end with the reason that names it.
+            sfuTransport?.let { runCatching { it.close() } }
+            sfuTransport = null
+            endSession(FlashCallEndReason.INTERNET_CALL_LOST)
             return false
         }
 
@@ -1221,6 +1237,22 @@ public class FlashGroupCallSession(
     }
 
     internal suspend fun resolveLegIceForTesting(peerId: String): CallIceResolution = resolveLegIce(peerId)
+
+    internal suspend fun resolveSfuIceForTesting(members: List<String>): CallIceResolution = resolveSfuIce(members)
+
+    /** CALL-01: the SFU is never on the LAN, so a leg that resolves to "no servers" must not configure it. */
+    private suspend fun resolveSfuIce(
+        members: List<String> = (legs.keysSnapshot() + announceMembers).filter { it != localDeviceId }.distinct(),
+    ): CallIceResolution {
+        sfuIceConfig?.let { return it(members.ifEmpty { listOf(localDeviceId) }) }
+        var first: CallIceResolution? = null
+        for (peer in members.ifEmpty { listOf(localDeviceId) }) {
+            val resolved = resolveLegIce(peer)
+            if (resolved is CallIceResolution.Ready && resolved.iceServers.isNotEmpty()) return resolved
+            if (first == null) first = resolved
+        }
+        return first ?: CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE)
+    }
 
     private suspend fun resolveLegIce(peerId: String): CallIceResolution {
         val resolver = iceConfigForPeer
@@ -2800,10 +2832,7 @@ public class FlashGroupCallSession(
             scope = scope,
             sfuClient = client,
             keyProvider = keyProv,
-            resolveIceConfig = {
-                val samplePeer = legs.keysSnapshot().firstOrNull() ?: announceMembers.firstOrNull() ?: localDeviceId
-                resolveLegIce(samplePeer)
-            },
+            resolveIceConfig = { resolveSfuIce() },
             pcFactory = sfuPcFactory ?: WebRtcSfuPeerConnectionFactory(callId, groupId, localDeviceId, scope),
             nowMs = nowMs,
             onGenerationPublished = { gen ->

@@ -23,6 +23,7 @@ import com.shepeliev.webrtckmp.onTrack
 import com.shepeliev.webrtckmp.videoTracks
 import com.transfer.flash.core.calling.CallIceResolution
 import com.transfer.flash.core.calling.callMediaDispatcher
+import com.transfer.flash.core.calling.latchedLegIceConfig
 import com.transfer.flash.core.calling.e2ee.GroupMediaEpochKey
 import com.transfer.flash.core.calling.e2ee.GroupMediaKeyProvider
 import com.transfer.flash.core.calling.e2ee.PlatformFrameCryptorSession
@@ -185,7 +186,9 @@ public class WebRtcSfuPeerConnectionFactory(
                 }
 
             override suspend fun updateConfiguration(config: RtcConfiguration) = withContext(callMediaDispatcher) {
+                // CALL-03: a refused configuration drops renewed TURN credentials; say so instead of swallowing it.
                 runCatching { pc.setConfiguration(config) }
+                    .onFailure { FlashLog.w("SFU_CALL", "SFU configuration refresh refused: ${it::class.simpleName}") }
                 Unit
             }
 
@@ -244,6 +247,10 @@ public class SfuGroupMediaTransport(
     private val disconnectedRestartDelayMs: Long = DISCONNECTED_RESTART_DELAY_MS,
     private val failureWindowMs: Long = FAILURE_WINDOW_MS,
     private val maxFailuresInWindow: Int = MAX_FAILURES_IN_WINDOW,
+    /** CALL-04: wait before retrying after a recreate that itself failed, so one hub hiccup is not three failures. */
+    private val failedRecreateBackoffMs: Long = FAILED_RECREATE_BACKOFF_MS,
+    /** CALL-07: the most a hangup waits for the hub to hear `leave`; media is released before it. */
+    private val leaveTimeoutMs: Long = LEAVE_TIMEOUT_MS,
     private val onConnected: suspend (generation: Int) -> Unit = {},
     private val onGenerationPublished: suspend (generation: Int) -> Unit = {},
     private val onRemoteVideoTrack: (publisherDeviceId: String, track: VideoStreamTrack?) -> Unit = { _, _ -> },
@@ -257,9 +264,15 @@ public class SfuGroupMediaTransport(
     private val publisherGenerations = HashMap<String, Int>()
     private val failureTimestamps = ArrayDeque<Long>()
 
+    /** CALL-04: libwebrtc reports PC and ICE `Failed` together; one generation is one failure. */
+    private var lastFailedGeneration: Int = 0
+
     private var localStream: MediaStream? = null
     private var currentKey: GroupMediaEpochKey? = null
     private var pcHandle: SfuPeerConnectionHandle? = null
+
+    /** CALL-03: the configuration the current connection was created with; its ICE pool is latched (JSEP). */
+    private var pcConfig: RtcConfiguration? = null
     private var cfSessionId: String? = null
     private var disconnectedJob: Job? = null
     private var keyRotationJob: Job? = null
@@ -421,7 +434,7 @@ public class SfuGroupMediaTransport(
         iceRenewalJob = null
 
         val genToLeave = _generation
-        mutationMutex.withLock {
+        val leave = mutationMutex.withLock {
             runCatching { pcHandle?.close() }
             pcHandle = null
             val peers = activeVideoByPeer.keysSnapshot()
@@ -429,14 +442,19 @@ public class SfuGroupMediaTransport(
             subscriptionsByMid.clear()
             pendingVideoTracksByMid.clear()
             peers.forEach { onRemoteVideoTrack(it, null) }
-            if (genToLeave > 0 && cfSessionId != null) {
-                runCatching { sfuClient.leave(callId, genToLeave) }
-            }
+            val hadSession = genToLeave > 0 && cfSessionId != null
             cfSessionId = null
+            hadSession
         }
         currentKey?.wipe()
         currentKey = null
         (pcFactory as? WebRtcSfuPeerConnectionFactory)?.disposeCryptor()
+        // CALL-07: everything local is released first, and the hub `leave` is bounded. Teardown runs NonCancellable, so an
+        // unbounded call to a dead hub held the camera and microphone for the client's whole timeout (20 s or more).
+        if (leave) {
+            withTimeoutOrNull(leaveTimeoutMs) { runCatching { sfuClient.leave(callId, genToLeave) } }
+                ?: FlashLog.w("SFU_CALL", "SFU leave timed out after ${leaveTimeoutMs}ms; the hub ends the session on its own")
+        }
     }
 
     private fun startKeyRotationWatcher() {
@@ -470,7 +488,7 @@ public class SfuGroupMediaTransport(
         return@withLock try {
             val ice = resolveIceConfig()
             if (ice is CallIceResolution.Ready) {
-                handle.updateConfiguration(ice.rtcConfiguration)
+                handle.updateConfiguration(latchedLegIceConfig(pcConfig, ice.rtcConfiguration))
             }
             val (offer, tracks) = handle.createPublishOffer(iceRestart = true)
             if (tracks.isEmpty()) return@withLock false
@@ -487,34 +505,43 @@ public class SfuGroupMediaTransport(
     }
 
     private suspend fun handleTransportFailure(failedGeneration: Int, reason: String) {
-        if (closed || failedGeneration != _generation) return
-        val now = nowMs()
-        val exhausted = mutationMutex.withLock {
-            if (closed || failedGeneration != _generation) return
-            while (failureTimestamps.isNotEmpty() && now - failureTimestamps.first() > failureWindowMs) {
-                failureTimestamps.removeFirst()
+        var generation = failedGeneration
+        var why = reason
+        while (true) {
+            if (closed || generation != _generation) return
+            val now = nowMs()
+            val count = mutationMutex.withLock {
+                if (closed || generation != _generation || generation <= lastFailedGeneration) return
+                lastFailedGeneration = generation
+                while (failureTimestamps.isNotEmpty() && now - failureTimestamps.first() > failureWindowMs) {
+                    failureTimestamps.removeFirst()
+                }
+                failureTimestamps.addLast(now)
+                failureTimestamps.size
             }
-            failureTimestamps.addLast(now)
-            failureTimestamps.size >= maxFailuresInWindow
-        }
-        FlashProbe.emit(
-            "cf.sfu",
-            "call" to FlashProbe.short(callId),
-            "op" to "failure",
-            "gen" to failedGeneration,
-            "reason" to reason,
-            "count" to failureTimestamps.size,
-        )
-        if (exhausted) {
-            FlashLog.w("SFU_CALL", "SFU call=${callId.take(8)} reached $maxFailuresInWindow failures in ${failureWindowMs / 1000}s; ending")
-            close()
-            onFatalFailure(FlashCallEndReason.INTERNET_CALL_LOST)
-            return
-        }
-        val nextGen = failedGeneration + 1
-        val recreated = establishGeneration(nextGen, reason = reason)
-        if (!recreated && !closed) {
-            handleTransportFailure(nextGen, "recreate_failed")
+            FlashProbe.emit(
+                "cf.sfu",
+                "call" to FlashProbe.short(callId),
+                "op" to "failure",
+                "gen" to generation,
+                "reason" to why,
+                "count" to count,
+            )
+            if (count >= maxFailuresInWindow) {
+                FlashLog.w("SFU_CALL", "SFU call=${callId.take(8)} reached $maxFailuresInWindow failures in ${failureWindowMs / 1000}s; ending")
+                close()
+                onFatalFailure(FlashCallEndReason.INTERNET_CALL_LOST)
+                return
+            }
+            if (why == RECREATE_FAILED) delay(failedRecreateBackoffMs)
+            if (closed || generation != _generation) return
+            val nextGen = generation + 1
+            if (establishGeneration(nextGen, reason = why) || closed) return
+            // A recreate that failed before it took the generation (ICE or key unavailable) still consumed it: adopt it,
+            // so the failure is counted against the budget instead of leaving the call on a dead connection.
+            mutationMutex.withLock { if (!closed && _generation < nextGen) _generation = nextGen }
+            generation = nextGen
+            why = RECREATE_FAILED
         }
     }
 
@@ -556,6 +583,7 @@ public class SfuGroupMediaTransport(
                 callbacks = this@SfuGroupMediaTransport,
             )
             pcHandle = handle
+            pcConfig = ice.rtcConfiguration
 
             val (offer, localTracks) = handle.createPublishOffer(iceRestart = false)
             if (localTracks.isNotEmpty()) {
@@ -663,7 +691,7 @@ public class SfuGroupMediaTransport(
                 if (refreshed is CallIceResolution.Ready) {
                     mutationMutex.withLock {
                         if (!closed && generation == _generation) {
-                            pcHandle?.updateConfiguration(refreshed.rtcConfiguration)
+                            pcHandle?.updateConfiguration(latchedLegIceConfig(pcConfig, refreshed.rtcConfiguration))
                         }
                     }
                     ttl = refreshed.ttlSeconds?.takeIf { it > 0L } ?: ttl
@@ -680,5 +708,8 @@ public class SfuGroupMediaTransport(
         public const val FAILURE_WINDOW_MS: Long = 60_000L
         public const val MAX_FAILURES_IN_WINDOW: Int = 3
         private const val MIN_ICE_RENEWAL_MS: Long = 30_000L
+        private const val FAILED_RECREATE_BACKOFF_MS: Long = 2_000L
+        private const val LEAVE_TIMEOUT_MS: Long = 2_000L
+        private const val RECREATE_FAILED: String = "recreate_failed"
     }
 }

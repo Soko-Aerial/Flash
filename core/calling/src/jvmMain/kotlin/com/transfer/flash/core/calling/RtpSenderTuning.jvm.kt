@@ -44,9 +44,13 @@ internal fun RTCRtpSendParameters.applyDesktopVideoTuning(tuning: VideoSendTunin
         encoding.minBitrate = tuning.minBitrateBps
         tuning.maxFramerate?.let { encoding.maxFramerate = it }
         tuning.scaleResolutionDownBy?.let { encoding.scaleResolutionDownBy = it }
-        if (tuning.demoteForVoice) {
+        if (tuning.demoteForVoice == true) {
             encoding.networkPriority = RTCPriorityType.LOW
             encoding.bitratePriority = VIDEO_BITRATE_PRIORITY
+        } else if (tuning.demoteForVoice == false) {
+            // CALL-11 (review 2026-12-17): "prioritise voice" is read per sample; turning it off mid-call gives video its
+            // share back instead of leaving it at half for the rest of the call.
+            encoding.bitratePriority = DEFAULT_BITRATE_PRIORITY
         }
     }
 }

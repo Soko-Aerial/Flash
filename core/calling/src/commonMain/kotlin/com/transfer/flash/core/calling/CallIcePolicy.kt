@@ -100,8 +100,9 @@ public object CallIcePolicy {
     /**
      * The pool for a resolved leg, derived from the servers it actually gathered against.
      *
-     * Desktop's `webrtc-java` 0.19 has no `iceCandidatePoolSize` field, so the value is honoured on
-     * Android only; the coordinator still computes it uniformly so both hosts agree on the policy.
+     * Both backends honour it (desktop `webrtc-java` 1.0.2 has `iceCandidatePoolSize`). JSEP forbids changing the pool
+     * after `setLocalDescription`, so a connection keeps the value it was created with for its whole life on every
+     * platform, ICE restarts and TURN renewals included (CALL-03, CALL-13).
      */
     public fun poolForRoute(
         lowPower: Boolean,

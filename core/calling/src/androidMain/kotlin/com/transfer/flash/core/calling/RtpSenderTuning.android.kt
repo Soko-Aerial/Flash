@@ -49,9 +49,12 @@ internal actual fun RtpSender.applyVideoTuning(tuning: VideoSendTuning): Boolean
         // still carry the earlier tune's framerate cap and must not wipe it with null.
         tuning.maxFramerate?.let { encoding.maxFramerate = it.toInt() } // org.webrtc takes Int
         tuning.scaleResolutionDownBy?.let { encoding.scaleResolutionDownBy = it }
-        if (tuning.demoteForVoice) {
+        if (tuning.demoteForVoice == true) {
             encoding.networkPriority = Priority.LOW
             encoding.bitratePriority = VIDEO_BITRATE_PRIORITY
+        } else if (tuning.demoteForVoice == false) {
+            // CALL-11: turning "prioritise voice" off mid-call gives video its share back.
+            encoding.bitratePriority = DEFAULT_BITRATE_PRIORITY
         }
     }
     return native.setParameters(params)

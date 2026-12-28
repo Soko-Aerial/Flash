@@ -33,4 +33,17 @@ class DesktopSenderTuningTest {
         params.applyDesktopVideoTuning(camera)
         assertEquals(RTCDegradationPreference.MAINTAIN_FRAMERATE, params.degradationPreference)
     }
+
+    // CALL-11 (review 2026-12-17): switching voice-first off mid-call gives video its share back; a ladder retune that
+    // does not decide it leaves the demotion alone.
+    @Test
+    fun voiceFirstOffRestoresVideoAndALadderRetuneKeepsIt() {
+        val params = RTCRtpSendParameters().apply { encodings = listOf(RTCRtpEncodingParameters()) }
+        val encoding = params.encodings.single()
+        params.applyDesktopVideoTuning(VideoSendTuning(900_000, demoteForVoice = true))
+        params.applyDesktopVideoTuning(VideoSendTuning(450_000))
+        assertEquals(VIDEO_BITRATE_PRIORITY, encoding.bitratePriority, "a ladder step keeps voice first")
+        params.applyDesktopVideoTuning(VideoSendTuning(900_000, demoteForVoice = false))
+        assertEquals(DEFAULT_BITRATE_PRIORITY, encoding.bitratePriority)
+    }
 }

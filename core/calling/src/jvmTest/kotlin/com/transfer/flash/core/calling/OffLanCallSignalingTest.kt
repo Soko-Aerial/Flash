@@ -790,6 +790,12 @@ class OffLanCallSignalingTest {
             assertEquals(1, carolIce.iceServers.size)
             assertEquals(600L, carolIce.ttlSeconds)
 
+            // CALL-01 (review 2026-12-17): the SFU is never on the LAN. A LAN member listed first must not hand the SFU
+            // connection an empty server list; the first route that carries servers configures it.
+            val sfuIce = groupSession.resolveSfuIceForTesting(listOf("lan-bob", "hub-carol")) as CallIceResolution.Ready
+            assertEquals(1, sfuIce.iceServers.size)
+            assertTrue(sfuIce.isOffLan)
+
             val badIce = groupSession.resolveLegIceForTesting("bad-dave")
             assertTrue(badIce is CallIceResolution.Unavailable)
         } finally {

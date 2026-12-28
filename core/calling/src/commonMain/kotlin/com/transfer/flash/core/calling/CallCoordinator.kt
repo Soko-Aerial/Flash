@@ -360,6 +360,32 @@ public class CallCoordinator(
 
         suspend fun resolve(peerId: String): CallIceResolution =
             pending.remove(peerId) ?: resolveCallIce(peerId, groupLegs = groupLegs, relayOnly = relayOnly)
+
+        /**
+         * CALL-01: the ICE configuration for the one connection to the Cloudflare SFU, which is never on the LAN. A member's
+         * route is not it: a member reachable on the LAN resolves to `All` with no servers, which can never reach the SFU.
+         * The first member route that carries ICE servers is used; when every member is on the LAN, the relayed route is
+         * asked for (it carries the hub's TURN servers) and keeps `All` unless the person forced relay.
+         */
+        suspend fun resolveSfu(peerIds: Collection<String>): CallIceResolution {
+            var first: CallIceResolution? = null
+            for (id in peerIds) {
+                val resolved = resolveCallIce(id, groupLegs = groupLegs, relayOnly = relayOnly)
+                if (resolved is CallIceResolution.Ready && resolved.iceServers.isNotEmpty()) return resolved
+                if (first == null) first = resolved
+            }
+            for (id in peerIds) {
+                val relayed = resolveCallIce(id, groupLegs = groupLegs, relayOnly = true)
+                if (relayed !is CallIceResolution.Ready || relayed.iceServers.isEmpty()) continue
+                if (relayOnly == true) return relayed
+                return relayed.copy(
+                    rtcConfiguration = relayed.rtcConfiguration.copy(iceTransportPolicy = IceTransportPolicy.All),
+                    isOffLan = true,
+                    mediaPolicy = CallMediaPathPolicy.DIRECT_PREFERRED_RELAY_FALLBACK,
+                )
+            }
+            return first ?: CallIceResolution.Unavailable(OffLanCallEligibility.Unavailable.Reason.NO_COMPATIBLE_ROUTE)
+        }
     }
 
     /** ADR-390: H.264-first only when both ends have hardware video ([FEATURE_HW_VIDEO]). */
@@ -480,6 +506,7 @@ public class CallCoordinator(
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
+            sfuIceConfig = iceSource::resolveSfu,
             hardwareVideoCodecs = ::hardwareVideoFor,
             sfuEnabled = useSfu,
             sfuClient = sfuClient,
@@ -551,6 +578,7 @@ public class CallCoordinator(
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
+            sfuIceConfig = iceSource::resolveSfu,
             hardwareVideoCodecs = ::hardwareVideoFor,
             sfuEnabled = joinRoute == GroupCallRoute.CLOUDFLARE_SFU,
             sfuClient = sfuClient,
@@ -692,6 +720,12 @@ public class CallCoordinator(
         // 3. Neither 1:1 nor group call is active
         if (frame is CallWireFrame.Invite) {
             if (!isTrustedPeer(peerId)) {
+                sendFrame(CallWireFrame.Decline(callId = frame.callId, from = localDeviceId), peerId)
+                return true
+            }
+            if (isEndedGroupCall(frame.callId)) {
+                // CALL-10 (review 2026-12-17): a replayed invite for a call already refused here is declined again, quietly;
+                // it used to write a second missed-call row.
                 sendFrame(CallWireFrame.Decline(callId = frame.callId, from = localDeviceId), peerId)
                 return true
             }
@@ -1044,6 +1078,8 @@ public class CallCoordinator(
         if (iceRes is CallIceResolution.Unavailable) {
             FlashLog.w("CALL_OFFLAN", "Incoming call ${frame.callId} from $peerId declined: ${iceRes.reason}")
             sendFrame(CallWireFrame.Decline(callId = frame.callId, from = localDeviceId), peerId)
+            // CALL-10: remembered like a group refusal, so a duplicate invite is not a second missed call.
+            rememberEndedGroupCall(frame.callId)
             // The local user must learn a call was turned away for them: a missed-call row in the thread.
             publishRefusedIncoming(frame.callId, peerId, resolvedName, frame.video, groupId = null)
             return
@@ -1257,8 +1293,11 @@ public class CallCoordinator(
     private suspend fun startIncomingGroup(peerId: String, frame: CallWireFrame.GroupInvite) {
         // The legs this device would open: every other member the invite names (at least the caller).
         val groupLegs = frame.members.count { it != localDeviceId }.coerceAtLeast(1)
-        val iceSource = CallIceSource(relayOnly = userRelayOnly(), groupLegs = groupLegs)
-        val firstIce = iceSource.resolve(peerId)
+        val probe = CallIceSource(relayOnly = userRelayOnly(), groupLegs = groupLegs)
+        val firstIce = probe.resolve(peerId)
+        // CALL-09 (review 2026-12-17): the caller's leg uses the resolution this check validated, not a second fetch that
+        // could carry different credentials or TTL.
+        val iceSource = CallIceSource(relayOnly = userRelayOnly(), initial = mapOf(peerId to firstIce), groupLegs = groupLegs)
         if (firstIce is CallIceResolution.Unavailable) {
             FlashLog.w("GROUP_CALL", "Incoming group call ${frame.callId} from $peerId declined: ICE route unavailable (reason=${firstIce.reason})")
             sendFrame(CallWireFrame.GroupDecline(callId = frame.callId, from = localDeviceId, groupId = frame.groupId), peerId)
@@ -1312,6 +1351,7 @@ public class CallCoordinator(
             prioritiseVoice = prioritiseVoice,
             screenCapture = screenCapture,
             iceConfigForPeer = iceSource::resolve,
+            sfuIceConfig = iceSource::resolveSfu,
             hardwareVideoCodecs = ::hardwareVideoFor,
             sfuEnabled = inboundRoute == GroupCallRoute.CLOUDFLARE_SFU,
             sfuClient = sfuClient,

@@ -50,7 +50,7 @@ class GroupVideoTuningTest {
         val tuning = groupVideoTuning(high, height = 360, concession = VideoConcession.FULL, active = true)
         assertEquals(2.0, tuning.scaleResolutionDownBy)
         assertTrue(tuning.maintainFramerate)
-        assertTrue(tuning.demoteForVoice)
+        assertEquals(true, tuning.demoteForVoice)
     }
 
     @Test

@@ -291,7 +291,7 @@ class ScreenShareTest {
         assertEquals(2_500_000, t.maxBitrateBps)
         assertEquals(400_000, t.minBitrateBps)
         assertEquals(1440.0 / 1080, t.scaleResolutionDownBy)
-        assertTrue(t.demoteForVoice)
+        assertEquals(true, t.demoteForVoice)
     }
 
     // ---- strain
