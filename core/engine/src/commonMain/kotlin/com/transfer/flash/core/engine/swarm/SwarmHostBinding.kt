@@ -58,6 +58,10 @@ public class SwarmHostBinding(
     private val isServingEnabled: (() -> Boolean)? = null,
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
     seed: Long = 42L,
+    /** "Help share group files": false keeps this device from passing on files other members sent. */
+    private val isHelpingOthers: (() -> Boolean)? = null,
+    /** "Keep finished files available": false stops passing a file on once this device has all of it. */
+    private val isKeepingFinished: (() -> Boolean)? = null,
 ) {
 
     /**
@@ -267,6 +271,7 @@ public class SwarmHostBinding(
 
     private var lastCallActive: Boolean? = null
     private var lastServingEnabled: Boolean? = null
+    private var lastSharing: Pair<Boolean, Boolean> = true to true
     private var lastThermalStatus: com.transfer.flash.core.common.perf.FlashThermalStatus? = null
 
     /**
@@ -286,6 +291,11 @@ public class SwarmHostBinding(
                 lastServingEnabled = now
                 driver.onServingEnabled(now)
             }
+        }
+        val sharing = (isHelpingOthers?.invoke() ?: true) to (isKeepingFinished?.invoke() ?: true)
+        if (sharing != lastSharing) {
+            lastSharing = sharing
+            driver.onSharingChanged(helpOthers = sharing.first, keepFinished = sharing.second)
         }
         // OPT-O08-06: the thermal governor is a process-wide singleton with a no-op default, so this costs nothing on a
         // host that has no sensor and needs no new host wiring. It applies its own hysteresis; the swarm only follows.

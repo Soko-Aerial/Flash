@@ -1131,6 +1131,11 @@ public class SwarmDriver(
         post(SwarmEvent.ServingEnabled(enabled, now()))
     }
 
+    /** The person's group-sharing choices; see [SwarmEvent.SharingChanged]. */
+    public fun onSharingChanged(helpOthers: Boolean, keepFinished: Boolean) {
+        post(SwarmEvent.SharingChanged(helpOthers, keepFinished, now()))
+    }
+
     public fun onCallActive(active: Boolean) {
         post(SwarmEvent.CallActive(active, now()))
     }

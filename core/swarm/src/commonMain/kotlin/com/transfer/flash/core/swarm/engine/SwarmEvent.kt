@@ -309,6 +309,17 @@ public sealed interface SwarmEvent {
         override val nowMs: Long,
     ) : SwarmEvent
 
+    /**
+     * The person's group-sharing choices (ERROR-1167). They cover only files other members sent: a file this device
+     * sent itself is always served, or nobody could receive it. [helpOthers] false serves no received pieces;
+     * [keepFinished] false stops serving a received file once this device holds all of it.
+     */
+    public data class SharingChanged(
+        public val helpOthers: Boolean,
+        public val keepFinished: Boolean,
+        override val nowMs: Long,
+    ) : SwarmEvent
+
     public data class CallActive(
         public val active: Boolean,
         override val nowMs: Long,

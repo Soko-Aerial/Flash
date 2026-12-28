@@ -16,6 +16,7 @@ internal class PeerHandler(
     private val peers: MutableMap<String, PeerConnectionState>,
     private val contents: MutableMap<Pair<String, ContentRoot>, ContentState>,
     private val tombstones: MutableMap<Pair<String, String>, SwarmTombstone>,
+    private val sharesContent: (ContentState) -> Boolean,
     private val applyTombstone: (SwarmTombstone, MutableList<SwarmCommand>) -> Unit,
 ) {
     fun handlePeerUp(
@@ -223,7 +224,7 @@ internal class PeerHandler(
                 SwarmFrame.Summary.Entry(
                     root = content.root,
                     state = state,
-                    servingEnabled = localServingEnabled && !systemSuspended,
+                    servingEnabled = localServingEnabled && !systemSuspended && sharesContent(content),
                 )
             )
         }

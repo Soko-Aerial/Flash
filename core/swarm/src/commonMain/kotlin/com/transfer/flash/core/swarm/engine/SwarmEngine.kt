@@ -39,6 +39,8 @@ public class SwarmEngine(
     private var systemSuspended: Boolean = false
     private var callActive: Boolean = false
     private var localServingEnabled: Boolean = config.servingEnabled
+    private var helpOthers: Boolean = true
+    private var keepFinished: Boolean = true
     private var freeStorageBytes: Long = Long.MAX_VALUE
 
     /** Thermal step-down state (OPT-O08-06); the profile and budget the engine is actually running with. */
@@ -49,10 +51,14 @@ public class SwarmEngine(
     private val serveHandler = ServeHandler(servePolicy, requestWindow, config)
     private val transferScheduler = TransferScheduler(piecePicker, sourceSelector, requestWindow, strikeBook, telemetry)
     private val contentLifecycleHandler = ContentLifecycleHandler(localDeviceId, config, strikeBook)
-    private val peerHandler = PeerHandler(peers, contents, tombstones) { tb, cmds -> applyTombstone(tb, cmds) }
+    private val peerHandler = PeerHandler(peers, contents, tombstones, ::sharesContent) { tb, cmds -> applyTombstone(tb, cmds) }
 
     /** Time of the newest event; lets [snapshot] age a rate without a clock of its own. */
     private var lastEventMs: Long = 0L
+
+    /** Whether the person's choices allow passing [content] on. Our own files always are ([SwarmEvent.SharingChanged]). */
+    private fun sharesContent(content: ContentState): Boolean =
+        content.role == SwarmRole.ORIGIN || (helpOthers && (keepFinished || !content.isComplete))
 
     public fun handle(event: SwarmEvent): List<SwarmCommand> {
         if (event.nowMs > lastEventMs) lastEventMs = event.nowMs
@@ -324,7 +330,7 @@ public class SwarmEngine(
                     e = event,
                     content = content,
                     isTombstoned = isTombstoned,
-                    localServingEnabled = localServingEnabled,
+                    localServingEnabled = localServingEnabled && (content == null || sharesContent(content)),
                     systemSuspended = systemSuspended,
                     callActive = callActive,
                     countPeerCopies = { idx -> countPeerCopies(content, idx, requesterPeerId = event.peerId) },
@@ -448,6 +454,10 @@ public class SwarmEngine(
             }
             is SwarmEvent.ServingEnabled -> {
                 localServingEnabled = event.enabled
+            }
+            is SwarmEvent.SharingChanged -> {
+                helpOthers = event.helpOthers
+                keepFinished = event.keepFinished
             }
             is SwarmEvent.CallActive -> {
                 callActive = event.active

@@ -403,7 +403,7 @@ public class CompositeDiscovery(
 
     /**
      * Screen-off/on seam: downscales to [FlashDiscoveryMode.ECO] while the display is off and restores
-     * the user's last [setMode] choice when it comes back.
+     * the user's last [setMode] choice when it comes back. A device in GHOST stays in GHOST ([modeFor]).
      *
      * **Android calls it since 2026-11-01** (wave 3, Stream G, `OPT-O10-01`): the screen-state
      * receivers, plus a re-check when a transfer finishes with the screen already off. The `desktop`
@@ -421,14 +421,17 @@ public class CompositeDiscovery(
     override fun setScreenActive(active: Boolean) {
         if (screenActive == active) return
         screenActive = active
-        scope.launch {
-            if (!active) {
-                setModeInternal(FlashDiscoveryMode.ECO)
-            } else {
-                setModeInternal(userPreferredMode)
-            }
-        }
+        scope.launch { setModeInternal(modeFor(userPreferredMode)) }
     }
+
+    /**
+     * The mode to run for [preferred] with the screen as it is now.
+     *
+     * GHOST is never downscaled (ERROR-1165): ECO advertises, so a person who chose to be hidden would become visible to
+     * everyone nearby each time their screen went off.
+     */
+    private fun modeFor(preferred: FlashDiscoveryMode): FlashDiscoveryMode =
+        if (screenActive || preferred == FlashDiscoveryMode.GHOST) preferred else FlashDiscoveryMode.ECO
 
     /**
      * Switches the discovery mode: stores the mode's [DiscoveryModePolicy],
@@ -440,12 +443,13 @@ public class CompositeDiscovery(
      *
      * Also records the mode as the user's preference, which [setScreenActive] restores on screen-on.
      * While the screen is off the requested mode is remembered but NOT applied — the screen-off
-     * downscale wins until the screen comes back.
+     * downscale wins until the screen comes back. GHOST is the exception: hiding applies at once.
      */
     public suspend fun setMode(mode: FlashDiscoveryMode) {
         userPreferredMode = mode
-        if (screenActive) {
-            setModeInternal(mode)
+        val effective = modeFor(mode)
+        if (screenActive || effective != _discoveryMode.value) {
+            setModeInternal(effective)
         }
     }
 

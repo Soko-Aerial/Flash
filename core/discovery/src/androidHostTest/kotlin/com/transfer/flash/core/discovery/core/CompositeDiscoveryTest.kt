@@ -516,6 +516,29 @@ class CompositeDiscoveryTest {
         assertEquals(FlashDiscoveryMode.BOOST, harness.composite.discoveryMode.value)
     }
 
+    /** ERROR-1165: ECO advertises, so downscaling a hidden device to it would show it to everyone nearby. */
+    @Test
+    fun setScreenActive_keepsAHiddenDeviceHidden() = runBlocking {
+        harness = Harness("LAN", "WIFI_DIRECT")
+        harness.composite.startAll(40_000, identity)
+        harness.composite.setMode(FlashDiscoveryMode.GHOST)
+
+        harness.composite.setScreenActive(false)
+        kotlinx.coroutines.yield()
+        assertEquals(FlashDiscoveryMode.GHOST, harness.composite.discoveryMode.value)
+        harness.transports.forEach { transport -> assertTrue(transport.policies.none { it.advertises }) }
+
+        // Leaving GHOST with the screen still off goes to the screen-off mode, not to full power.
+        harness.composite.setMode(FlashDiscoveryMode.BOOST)
+        assertEquals(FlashDiscoveryMode.ECO, harness.composite.discoveryMode.value)
+        // Hiding again applies at once instead of waiting for the screen.
+        harness.composite.setMode(FlashDiscoveryMode.GHOST)
+        assertEquals(FlashDiscoveryMode.GHOST, harness.composite.discoveryMode.value)
+        harness.composite.setScreenActive(true)
+        kotlinx.coroutines.yield()
+        assertEquals(FlashDiscoveryMode.GHOST, harness.composite.discoveryMode.value)
+    }
+
     @Test
     fun setMode_reflectedInStateMessagePrefix_withoutBreakingSuffix() = runBlocking {
         harness = Harness("LAN")
