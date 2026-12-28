@@ -56,11 +56,18 @@ public class DefaultPeerNameDirectory(
 
     override fun nameOf(id: String): String? {
         if (id.isBlank()) return null
-        return localAliasName(id)
-            ?: orgDirectoryName(id)
-            ?: trustStoreName(id)
+        return verifiedNameOf(id)
             ?: liveSessionName(id)
             ?: nsdDiscoveredName(id)
+    }
+
+    /**
+     * Levels 1-3 only: names this device can vouch for (alias, Hub directory, stored at pairing). Levels 4-5 are what the
+     * peer said about itself earlier, so a pairing prompt must not prefer them to the name in the request (SCH-11).
+     */
+    public fun verifiedNameOf(id: String): String? {
+        if (id.isBlank()) return null
+        return localAliasName(id) ?: orgDirectoryName(id) ?: trustStoreName(id)
     }
 
     /**

@@ -133,6 +133,58 @@ class PairingCoordinatorNameTest {
         }
     }
 
+    // SCH-11 (review 2026-12-17): the receiving side's prompt prefers a verified name to the device's own claim, and for
+    // an unknown device prefers the claim in the request to a live name from before a rename.
+    @Test
+    fun thePromptPrefersAVerifiedNameThenTheRequestThenALiveName() = runBlocking {
+        assertEquals("Alice Hub Corp", promptNameFor(claimed = "Your Bank", verified = "Alice Hub Corp", stored = "Existing Alice"))
+        assertEquals("Existing Alice", promptNameFor(claimed = "Your Bank", stored = "Existing Alice"))
+        assertEquals("Ada Desktop", promptNameFor(claimed = "Ada Desktop"))
+    }
+
+    /** Sends a pairing request from a device calling itself [claimed] and returns the name on the other device's prompt. */
+    private suspend fun promptNameFor(claimed: String, verified: String? = null, stored: String? = null): String {
+        val senderId = "sender-device"
+        val receiverId = "receiver-device"
+        val senderFp = "aa".repeat(32)
+        val receiverFp = "bb".repeat(32)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            lateinit var sender: PairingCoordinator
+            val receiver = PairingCoordinator(
+                localFingerprintHex = receiverFp,
+                localDeviceId = receiverId,
+                localName = "Receiver",
+                localModel = "Pixel",
+                ephemeralPublicKey = byteArrayOf(4, 5, 6),
+                trustStore = FakeTrustStore().apply {
+                    pins[FlashDeviceId(senderId)] = senderFp
+                    stored?.let { trusted[FlashDeviceId(senderId)] = it }
+                },
+                scope = scope,
+                sendToPeer = { _, text -> sender.onInbound(receiverId, text); true },
+                peerNameResolver = { "Name Before Rename" },
+                verifiedNameResolver = { verified },
+            )
+            sender = PairingCoordinator(
+                localFingerprintHex = senderFp,
+                localDeviceId = senderId,
+                localName = claimed,
+                localModel = "Pixel",
+                ephemeralPublicKey = byteArrayOf(1, 2, 3),
+                trustStore = FakeTrustStore().apply { pins[FlashDeviceId(receiverId)] = receiverFp },
+                scope = scope,
+                sendToPeer = { _, text -> receiver.onInbound(senderId, text); true },
+            )
+            sender.onSessionUp(receiverId)
+            receiver.onSessionUp(senderId)
+            sender.beginPair(receiverId, "Receiver")
+            return withTimeout(5_000L) { receiver.pairing.first { it != null } }!!.request.peerName
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test
     fun updateLocalNameCleansAndRejectsControlOnlyInput() = runBlocking {
         val store = FakeTrustStore()

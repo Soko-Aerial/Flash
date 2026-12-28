@@ -99,6 +99,8 @@ class PairingCoordinator(
     private val onPeerRevoked: (peerId: String, initiatedLocally: Boolean) -> Unit = { _, _ -> },
     /** Optional display-name resolver (e.g. `PeerNameDirectory::nameOf`); falls back to [trustStore]. */
     private val peerNameResolver: (peerId: String) -> String? = { null },
+    /** Names this device can vouch for (`DefaultPeerNameDirectory::verifiedNameOf`); they outrank the name in a request. */
+    private val verifiedNameResolver: (peerId: String) -> String? = { null },
 ) {
     private val lastRevokeNoticeAt = mutableMapOf<String, Long>()
 
@@ -309,7 +311,8 @@ class PairingCoordinator(
      * its hub-signed statement. Records the same local trust as a code pairing, without a session key.
      */
     fun pairVerifiedColleague(peerId: String, name: String): Boolean {
-        val safeName = resolvePeerDisplayName(peerId, name)
+        // The caller's name comes from the hub directory, which outranks a stored one; only a blank falls back.
+        val safeName = HubNames.clean(name) ?: resolvePeerDisplayName(peerId, null)
         val r = trustStore.trustPeer(FlashDeviceId(peerId), safeName)
         if (r !is com.transfer.flash.core.common.result.FlashResult.Success) return false
         trustStore.markVerified(FlashDeviceId(peerId))
@@ -598,9 +601,11 @@ class PairingCoordinator(
         return trustStore.getTrustedPeers().entries.firstOrNull { it.key == target }?.value
     }
 
+    /** SCH-11: verified names first, then the request's own claim, then older live names (see `FlashPairingCoordinator`). */
     private fun resolvePeerDisplayName(peerId: String, rawName: String?): String =
-        rawName?.let(HubNames::clean)
+        verifiedNameResolver(peerId)?.let(HubNames::clean)
             ?: storedTrustedName(peerId)?.let(HubNames::clean)
+            ?: rawName?.let(HubNames::clean)
             ?: peerNameResolver(peerId)?.let(HubNames::clean)
             ?: peerId.take(SHORT_ID)
 

@@ -2291,6 +2291,7 @@ object DiscoveryEngineHolder {
                 }
             },
             peerNameResolver = peerNames::nameOf,
+            verifiedNameResolver = peerNames::verifiedNameOf,
         )
 
         // ---- calling (C7 / ADR-025 / UI-050): WebRTC voice/video, signaling over the same WS

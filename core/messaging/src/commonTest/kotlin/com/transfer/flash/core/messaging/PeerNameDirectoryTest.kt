@@ -168,6 +168,17 @@ class PeerNameDirectoryTest {
     )
 
     @Test
+    fun verifiedNamesLeaveOutWhatThePeerSaidAboutItself() { // SCH-11 (review 2026-12-17)
+        val trust = FakeTrustStore().apply { trusted[FlashDeviceId("paired")] = "Stored Name" }
+        val org = FakeOrgPeerResolver().apply { members["colleague"] = "Hub Name" }
+        val names = DefaultPeerNameDirectory(trust, org, sessionName = { "Live Name" }, discoveredName = { "Advert Name" })
+        assertEquals("Hub Name", names.verifiedNameOf("colleague"))
+        assertEquals("Stored Name", names.verifiedNameOf("paired"))
+        assertEquals(null, names.verifiedNameOf("stranger"))
+        assertEquals("Live Name", names.nameOf("stranger"))
+    }
+
+    @Test
     fun `D8 six-level precedence table across isolated and combined sources`() {
         val cases = listOf(
             PrecedenceCase(

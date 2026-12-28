@@ -95,6 +95,7 @@ class FlashPairingCoordinatorTest {
         /** True: both sides advertise `pr1`, so a local revoke sends the ADR-351 notice. */
         pr1: Boolean = false,
         peerNameResolverB: (String) -> String? = { null },
+        verifiedNameResolverB: (String) -> String? = { null },
         rewriteAToB: (String) -> String = { it },
     ) {
         val trustA = RecordingTrustStore()
@@ -152,6 +153,7 @@ class FlashPairingCoordinatorTest {
                 peerFeatures = { if (pr1) setOf(PairingWireCodec.FEATURE_PAIR_REVOKE) else emptySet() },
                 onPeerRevoked = { revokedB += it },
                 peerNameResolver = peerNameResolverB,
+                verifiedNameResolver = verifiedNameResolverB,
                 sendToPeer = { _, text ->
                     a.onInbound(ID_B, text)
                     true
@@ -578,7 +580,7 @@ class FlashPairingCoordinatorTest {
     // SCH-11 (review 2026-12-17): for a known peer the prompt shows the verified name, not the one the device sends.
     @Test
     fun aKnownPeerIsNamedByTheDirectoryAndTrustStoreNotByItsOwnClaim() = runBlocking {
-        val pair = Pair(peerNameResolverB = { id -> if (id == ID_A) "Alice Hub Corp" else null })
+        val pair = Pair(verifiedNameResolverB = { id -> if (id == ID_A) "Alice Hub Corp" else null })
         pair.trustB.trustPeer(FlashDeviceId(ID_A), "Existing Alice")
         pair.a.onSessionUp(ID_B)
         pair.b.onSessionUp(ID_A)
@@ -587,6 +589,18 @@ class FlashPairingCoordinatorTest {
 
         waitUntil("B must see the request") { pair.b.pairing.value?.phase == PairingPhase.RequestReceived }
         assertEquals("Alice Hub Corp", pair.b.pairing.value?.peerName)
+    }
+
+    @Test
+    fun anUnknownPeerIsNamedByItsRequestNotByAnOlderLiveName() = runBlocking {
+        val pair = Pair(peerNameResolverB = { id -> if (id == ID_A) "Name Before Rename" else null })
+        pair.a.onSessionUp(ID_B)
+        pair.b.onSessionUp(ID_A)
+        pair.a.updateLocalName("Ada Desktop")
+        pair.a.beginPair(ID_B, "Harness B")
+
+        waitUntil("B must see the request") { pair.b.pairing.value?.phase == PairingPhase.RequestReceived }
+        assertEquals("Ada Desktop", pair.b.pairing.value?.peerName)
     }
 
     @Test

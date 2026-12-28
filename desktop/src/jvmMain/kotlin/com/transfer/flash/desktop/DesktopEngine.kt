@@ -535,6 +535,7 @@ public class DesktopEngine(
             crypto = crypto,
             ephemeralKeyPair = ephemeralKeyPair,
             peerNameResolver = peerNames::nameOf,
+            verifiedNameResolver = peerNames::verifiedNameOf,
         )
     }
 

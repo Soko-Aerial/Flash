@@ -20203,3 +20203,20 @@ Passed in isolation (green in 63 s). Kept OPEN until fixed deterministically and
 OPEN
 
 _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-28 because `dev` already used that number._
+
+## ERROR-1161 — `SwarmInteropTest` origin-drop case times out although the transfer succeeds
+
+- **Date / area:** 2026-12-28, `:core:engine:jvmTest` (seen since at least v2.3.2).
+- **Symptom:** `testSwarmInteropThreeEndpointsOriginDropAndRejoin` fails with `Timed out waiting for 45000 ms`. It failed 2 of 4 runs on the consolidated branch, once in the full suite and once alone.
+- **Cause:** the test, not the swarm. It polled the saved bitfields every 50 ms for a moment when 30 to 55 of 80 pieces were stored. Saves are coalesced, so the count could jump past that window; the loop then waited for something already over. In the failing run both receivers finished in 5.6 s with `finalize ok=true badPieces=0`.
+- **Fix:** the origin's storage in the test serves 40 distinct pieces and holds the rest until the rejoin step, so "about half uploaded" is a state the test can wait for.
+- **Status:** FIXED in the test. An older note about a `piece 68 hash mismatch` in the same test on v2.3.2 was not reproduced here.
+
+## ERROR-1162 — Pairing prompt showed the peer's name from before its rename
+
+- **Date / area:** 2026-12-28, pairing (`FlashPairingCoordinator`, and `:app`'s `PairingCoordinator`). Found by `DesktopEngineRenameTest` and `DesktopNameRefreshTest`; introduced by the first SCH-11 fix and never released.
+- **Cause:** SCH-11 put `PeerNameDirectory.nameOf` ahead of the name in the request. `nameOf` also returns the live session and advertised names (ADR-387 levels 4 and 5), which are the peer's own older claims, so an unknown peer that had just renamed itself was shown under its old name.
+- **Also found:** SCH-11 had not been applied to the Android app's own coordinator, so there a known device could still choose its own label in the prompt.
+- **Fix:** `DefaultPeerNameDirectory.verifiedNameOf` returns levels 1 to 3 only. Both coordinators now use: verified name, stored name, the name in the request, then an older live name.
+- **Tests:** `FlashPairingCoordinatorTest`, `PairingCoordinatorNameTest`, `PeerNameDirectoryTest`, and the two desktop tests above.
+- **Status:** FIXED in source.

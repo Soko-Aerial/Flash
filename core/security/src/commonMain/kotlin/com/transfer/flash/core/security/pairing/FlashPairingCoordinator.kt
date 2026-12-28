@@ -125,6 +125,8 @@ public class FlashPairingCoordinator(
     private val onPeerRevoked: (peerId: String) -> Unit = {},
     /** Optional display-name resolver (e.g. `PeerNameDirectory::nameOf`); falls back to [trustStore]. */
     private val peerNameResolver: (peerId: String) -> String? = { null },
+    /** Names this device can vouch for (`DefaultPeerNameDirectory::verifiedNameOf`); they outrank the name in a request. */
+    private val verifiedNameResolver: (peerId: String) -> String? = { null },
 ) : FlashPairing {
 
     /** UI snapshot for a pairing pane; null when no pairing is in flight. */
@@ -379,17 +381,21 @@ public class FlashPairingCoordinator(
     }
 
     /**
-     * SCH-11 (review 2026-12-17): ADR-387 D8 order, the same as [loadTrusted]: the directory name, then the name the
-     * person stored when they paired, and only then what the peer says about itself. The prompt is where the name is a
-     * decision input, so a device presenting a known id must not choose its own label there.
+     * SCH-11 (review 2026-12-17): the prompt is where the name is a decision input, so a device presenting a known id must
+     * not choose its own label: the directory name, then the name stored at pairing, come first (ADR-387 D8). For an
+     * unknown peer every name is its own claim, and the one in the request is the newest, so it beats a live or
+     * advertised name from before a rename.
      */
     private fun resolvePeerDisplayName(peerId: String, rawName: String?, fallbackPeerId: String? = null): String =
-        peerNameResolver(peerId)?.let(HubNames::clean)
-            ?: storedTrustedName(peerId)?.let(HubNames::clean)
-            ?: fallbackPeerId?.let { peerNameResolver(it)?.let(HubNames::clean) }
-            ?: fallbackPeerId?.let { storedTrustedName(it)?.let(HubNames::clean) }
+        verifiedName(peerId)
+            ?: fallbackPeerId?.let(::verifiedName)
             ?: rawName?.let(HubNames::clean)
+            ?: peerNameResolver(peerId)?.let(HubNames::clean)
+            ?: fallbackPeerId?.let { peerNameResolver(it)?.let(HubNames::clean) }
             ?: peerId.take(SHORT_ID)
+
+    private fun verifiedName(peerId: String): String? =
+        verifiedNameResolver(peerId)?.let(HubNames::clean) ?: storedTrustedName(peerId)?.let(HubNames::clean)
 
     private fun loadTrusted(): List<FlashTrustedPeer> =
         trustStore.getTrustedPeers()
