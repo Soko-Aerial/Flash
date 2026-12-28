@@ -49,6 +49,7 @@ import com.transfer.flash.core.messaging.protocol.DirectChatFamily
 import com.transfer.flash.core.messaging.protocol.DirectMessageActionCodec
 import com.transfer.flash.core.messaging.protocol.GroupFrameCodec
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
+import com.transfer.flash.core.messaging.protocol.dialsOnDemand
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.ptt.floor.PttFloorState
 import com.transfer.flash.core.ptt.protocol.PttAudioFrame
@@ -247,6 +248,15 @@ public class DesktopEngine(
     /** Why the boot failed, or that the engine was closed before it finished; null while booting or healthy. */
     override val startError: StateFlow<Throwable?> = _startError.asStateFlow()
 
+    private val _chatsUnavailable = MutableStateFlow<String?>(null)
+
+    /**
+     * E1: why chats could not be opened this run (the encrypted database or its key was unavailable), or null when
+     * they are open. Messages are not deleted: the database files are preserved, and the hub keeps unacknowledged
+     * messages for the next run.
+     */
+    public val chatsUnavailable: StateFlow<String?> = _chatsUnavailable.asStateFlow()
+
     /** Set once by [close] / [stop]; a closed engine never becomes ready and cannot be started again. */
     @Volatile
     private var closed = false
@@ -313,11 +323,28 @@ public class DesktopEngine(
         discovery.setScreenActive(screenActive)
     }
 
+    /**
+     * D9/D10 (review 2026-12-17): the file is written on one background thread, newest value only. Settings rows call this
+     * from the UI thread and inbound look frames from wherever they arrive; a whole-file rewrite (fsync and atomic move,
+     * D8) there stalled the window on a slow home directory, and a burst of frames wrote once per frame.
+     */
+    private val settingsWriter = java.util.concurrent.Executors.newSingleThreadExecutor { work ->
+        Thread(work, "flash-settings-writer").apply { isDaemon = true }
+    }
+    private val pendingSettingsWrite = java.util.concurrent.atomic.AtomicReference<DesktopSettings?>(null)
+
+    private fun writePendingSettings() {
+        pendingSettingsWrite.getAndSet(null)?.let(settingsStore::saveSettings)
+    }
+
     @Synchronized
     public fun updateSettings(transform: (DesktopSettings) -> DesktopSettings) {
         val updated = transform(_settings.value)
         _settings.value = updated
-        settingsStore.saveSettings(updated)
+        if (pendingSettingsWrite.getAndSet(updated) == null) {
+            runCatching { settingsWriter.execute(::writePendingSettings) }
+                .onFailure { writePendingSettings() } // after shutdown: write here rather than lose it
+        }
         val newDir = File(updated.saveLocation).canonicalFile
         if (newDir.path != _canonicalRoot.path) {
             _canonicalRoot = newDir.apply { mkdirs() }
@@ -981,11 +1008,9 @@ public class DesktopEngine(
         hint: String,
     ): Boolean {
         if (network.hasLiveSession(peerId)) return true
-        val sep = hint.lastIndexOf(':')
-        val host = if (sep > 0) hint.substring(0, sep) else hint
-        val port = (if (sep > 0) hint.substring(sep + 1).toIntOrNull() else null)
-            ?: WsTransferServer.PREFERRED_PORT
-        val res = network.connectManual(host, port, peerId)
+        // NET-01: hints come from invites other people wrote; dial only what the shared policy accepts, never a default port.
+        val endpoint = com.transfer.flash.core.security.group.AddressHint.parse(hint) ?: return false
+        val res = network.connectManual(endpoint.host, endpoint.port, peerId)
         return res is FlashResult.Success || network.hasLiveSession(peerId)
     }
 
@@ -1367,6 +1392,10 @@ public class DesktopEngine(
             _startError.value = IllegalStateException("DesktopEngine was closed before it finished starting.")
         }
         releaseSubsystems()
+        // D9: a settings change still queued for the writer is saved before the process can exit.
+        settingsWriter.shutdown()
+        runCatching { settingsWriter.awaitTermination(SETTINGS_FLUSH_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        writePendingSettings()
         liveStateDirs.entries.removeIf { it.value === this }
     }
 
@@ -1915,6 +1944,8 @@ public class DesktopEngine(
                         groupPolicyMonitor.invalidate()
                     } else if (meta.action == "DIR_SYNC" && meta.conversationId == "__dir__") {
                         orgSnapshotCoordinator.requestSync("ws_dir_bump", force = true)
+                        // E2/E3: a move, promotion, rename or name lock bumps the directory: re-read this device's record.
+                        scope.launch { chatImpl?.onHubSelf(hub.syncDeviceNameFromHub()) }
                     }
                 }
             }
@@ -2055,7 +2086,7 @@ public class DesktopEngine(
                     sendChatFrame(network, targetDeviceId, wireFrame)
                 },
                 groupTransportSink = { targetDeviceId, wireFrame ->
-                    if (wireFrame !is GroupWireFrame.Receipt && wireFrame !is GroupWireFrame.Read) {
+                    if (wireFrame.dialsOnDemand()) {
                         autoConnector?.ensureSession(targetDeviceId)
                     }
                     val session = network.activeSessions.value[FlashDeviceId(targetDeviceId)] as? WsSession
@@ -2254,6 +2285,8 @@ public class DesktopEngine(
             FlashLog.w(TAG_WS, "Chat database unavailable; chats will be empty this run: ${e.message}")
             chatImpl = null
         }
+        // E1: a database that did not open is not "no conversations". The shell shows this instead of an empty list.
+        _chatsUnavailable.value = if (chatImpl == null) CHATS_UNAVAILABLE_MESSAGE else null
 
         // ---- voice/video calling, 33a: audio-only, outgoing only ----
         //
@@ -2671,6 +2704,8 @@ public class DesktopEngine(
                             onSignalingRestored = { callsImpl?.onSignalingRestored(it) },
                             onPairingHello = { pairing.onSessionUp(it) },
                         )
+                        // J-01: a retried receive's RESUME that found no session goes now.
+                        transferImpl?.onPeerSessionUp(session.peerDeviceId.value)
                         scope.launch {
                             runCatching {
                                 refreshPeerNameOnSession(
@@ -2745,8 +2780,7 @@ public class DesktopEngine(
             }
         }
         scope.launch {
-            transfer.outgoingControl.collect { control ->
-                val peerId = control.peerDeviceId ?: return@collect
+            transfer.deliverOutgoingControl { peerId, control ->
                 sendXfer(peerId, control.action, control.transferId, control.reason)
             }
         }
@@ -2797,10 +2831,11 @@ public class DesktopEngine(
         }
     }
 
-    private fun sendXfer(peerId: String, action: String, transferId: String, reason: String? = null) {
-        val network = networkImpl ?: return
-        val session = network.activeSessions.value[FlashDeviceId(peerId)] as? WsSession ?: return
-        session.connection.sendText(
+    /** Returns whether the frame left the device (J-01: an undelivered RESUME is replayed on session-up). */
+    private fun sendXfer(peerId: String, action: String, transferId: String, reason: String? = null): Boolean {
+        val network = networkImpl ?: return false
+        val session = network.activeSessions.value[FlashDeviceId(peerId)] as? WsSession ?: return false
+        return session.connection.sendText(
             FlashTextFraming.encodeFields(
                 "FLASH_XFER",
                 listOfNotNull("action" to action, "transferId" to transferId, reason?.let { "reason" to it }),
@@ -3228,6 +3263,9 @@ public class DesktopEngine(
         /** How long detaching the calling engine waits for the hang-up of a call in progress. */
         const val CALL_END_TIMEOUT_MS: Long = 3_000L
 
+        /** D9: how long a shutdown waits for the settings writer before writing what is left itself. */
+        const val SETTINGS_FLUSH_TIMEOUT_MS: Long = 2_000L
+
         /** State directories owned by an engine built through [FlashDesktop.create], released by close(). */
         private val liveStateDirs = ConcurrentHashMap<String, DesktopEngine>()
 
@@ -3305,6 +3343,11 @@ public class DesktopEngine(
 
         /** AGENTS.md §24 tag for the WS mesh; matches the app host's `TAG_WS`. */
         const val TAG_WS = "WS"
+
+        /** E1: shown in place of the chat list when the chat database could not be opened. */
+        const val CHATS_UNAVAILABLE_MESSAGE: String =
+            "Your chats are still saved on this computer, but Flash couldn't open them this time. " +
+                "Nothing has been deleted. Quit Flash and open it again."
 
         /** AGENTS.md §24 tag for Discovery; matches the app host's `TAG_DISCOVERY`. */
         const val TAG_DISCOVERY = "DISCOVERY"

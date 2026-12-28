@@ -212,6 +212,8 @@ public fun DesktopShell(
     trayNavTick: Int = 0,
     externalShareFiles: List<java.io.File> = emptyList(),
     onClearExternalShareFiles: () -> Unit = {},
+    /** Quits the app; the recovery offered when the chat database could not be opened this run (E1). */
+    onQuitApp: () -> Unit = {},
     /** UI-058 H9: a Hub route (`hub/announcement/<id>`, `hub/person/<deviceId>`) to open, set at launch or by a notification. */
     pendingHubRoute: kotlinx.coroutines.flow.MutableStateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(null),
     /** Application-owned in DesktopMain: a tab or tray transition must not recreate a stored-ON radio. */
@@ -700,26 +702,18 @@ public fun DesktopShell(
 
     LaunchedEffect(externalShareFiles) {
         if (externalShareFiles.isNotEmpty()) {
-            val shareItems = externalShareFiles.flatMap { file ->
-                if (file.isDirectory) {
-                    file.walkTopDown().filter { it.isFile }.map { f ->
-                        FlashShareItemUi(
-                            uri = f.toURI().toString(),
-                            name = file.name + "/" + f.relativeTo(file).path.replace('\\', '/'),
-                            sizeBytes = f.length(),
-                            mimeType = DesktopHelpers.guessMimeType(f.name),
-                        )
-                    }.toList()
-                } else {
-                    listOf(
-                        FlashShareItemUi(
-                            uri = file.toURI().toString(),
-                            name = file.name,
-                            sizeBytes = file.length(),
-                            mimeType = DesktopHelpers.guessMimeType(file.name),
-                        )
-                    )
-                }
+            // D2: folders are expanded off the UI thread, without following links.
+            val expansion = withContext(Dispatchers.IO) { DroppedFiles.expand(externalShareFiles) }
+            val shareItems = expansion.entries.map { entry ->
+                FlashShareItemUi(
+                    uri = entry.file.toURI().toString(),
+                    name = entry.relativeName,
+                    sizeBytes = entry.sizeBytes,
+                    mimeType = DesktopHelpers.guessMimeType(entry.file.name),
+                )
+            }
+            if (expansion.truncated) {
+                scope.launch { snackbarHostState.showSnackbar(message = folderTruncatedMessage(), duration = SnackbarDuration.Short) }
             }
             if (shareItems.isNotEmpty()) {
                 val existing = pendingDesktopShare?.items ?: emptyList()
@@ -824,69 +818,60 @@ public fun DesktopShell(
                                 selectedChatConversationId = currentSelectedChatId,
                                 twoPane = currentTwoPane,
                             )
-                            val allFiles = fileList.flatMap { file ->
-                                if (file.isDirectory) {
-                                    file.walkTopDown().filter { it.isFile }.map { subFile ->
-                                        val relPath = "${file.name}/${subFile.relativeTo(file).path.replace('\\', '/')}"
-                                        Pair(subFile, relPath)
-                                    }.toList()
-                                } else {
-                                    listOf(Pair(file, file.name))
+                            // D2: the drop completes now; folders are expanded off the AWT thread, without following links.
+                            dtde.dropComplete(true)
+                            scope.launch {
+                                val expansion = withContext(Dispatchers.IO) { DroppedFiles.expand(fileList) }
+                                val allFiles = expansion.entries
+                                if (expansion.truncated) {
+                                    launch { snackbarHostState.showSnackbar(message = folderTruncatedMessage(), duration = SnackbarDuration.Short) }
                                 }
-                            }
-                            if (allFiles.isEmpty()) {
-                                scope.launch {
+                                if (allFiles.isEmpty()) {
                                     snackbarHostState.showSnackbar(
                                         message = EMPTY_FOLDER_SHARE_MESSAGE,
                                         duration = SnackbarDuration.Short,
                                     )
+                                    return@launch
                                 }
-                                dtde.dropComplete(true)
-                                return
-                            }
-                            if (activePeerId != null) {
-                                val targetTitle = activeConversationHeaderRef.title
-                                val targetIsGroup = activeConversationHeaderRef.isGroup
-                                allFiles.forEach { (file, relPath) ->
-                                    currentDropSender(
-                                        activePeerId,
-                                        targetTitle,
-                                        targetIsGroup,
-                                        file.toURI().toString(),
-                                        relPath,
-                                        file.length(),
-                                        DesktopHelpers.guessMimeType(relPath),
-                                        0L,
-                                        emptyList(),
-                                    )
-                                }
-                                val targetName = targetTitle.takeIf { it.isNotBlank() }
-                                scope.launch {
-                                    val fileLabel = if (allFiles.size == 1) allFiles[0].first.name else "${allFiles.size} files"
+                                if (activePeerId != null) {
+                                    val targetTitle = activeConversationHeaderRef.title
+                                    val targetIsGroup = activeConversationHeaderRef.isGroup
+                                    allFiles.forEach { entry ->
+                                        currentDropSender(
+                                            activePeerId,
+                                            targetTitle,
+                                            targetIsGroup,
+                                            entry.file.toURI().toString(),
+                                            entry.relativeName,
+                                            entry.sizeBytes,
+                                            DesktopHelpers.guessMimeType(entry.relativeName),
+                                            0L,
+                                            emptyList(),
+                                        )
+                                    }
+                                    val targetName = targetTitle.takeIf { it.isNotBlank() }
+                                    val fileLabel = if (allFiles.size == 1) allFiles[0].file.name else "${allFiles.size} files"
                                     val msg = if (targetName != null) "Sending $fileLabel to $targetName" else "Sending $fileLabel"
                                     snackbarHostState.showSnackbar(
                                         message = msg,
                                         duration = SnackbarDuration.Short,
                                     )
-                                }
-                                dtde.dropComplete(true)
-                                return
-                            } else {
-                                val shareItems = allFiles.map { (file, relPath) ->
-                                    FlashShareItemUi(
-                                        uri = file.toURI().toString(),
-                                        name = relPath,
-                                        sizeBytes = file.length(),
-                                        mimeType = DesktopHelpers.guessMimeType(file.name),
+                                } else {
+                                    val shareItems = allFiles.map { entry ->
+                                        FlashShareItemUi(
+                                            uri = entry.file.toURI().toString(),
+                                            name = entry.relativeName,
+                                            sizeBytes = entry.sizeBytes,
+                                            mimeType = DesktopHelpers.guessMimeType(entry.file.name),
+                                        )
+                                    }
+                                    pendingDesktopShare = mergeDesktopSharePayload(
+                                        existing = pendingDesktopShare,
+                                        incomingItems = shareItems,
                                     )
                                 }
-                                pendingDesktopShare = mergeDesktopSharePayload(
-                                    existing = pendingDesktopShare,
-                                    incomingItems = shareItems,
-                                )
-                                dtde.dropComplete(true)
-                                return
                             }
+                            return
                         }
                         dtde.dropComplete(true)
                     } else {
@@ -1199,6 +1184,7 @@ public fun DesktopShell(
                             showJoinGroupDialog = true
                         },
                         onCloseDeletedConversations = closeDeletedConversationIfActive,
+                        onQuitApp = onQuitApp,
                     )
                     // UI-058 (H7/H8/H9): the Hub tab. Scoped inside DesktopHubDestinationScope so
                     // hubStatusFlow / pendingHubRoute emissions do not invalidate sibling tabs or root.
@@ -2342,6 +2328,10 @@ internal fun SweepState.toNearbyScan(): NearbyNetworkScan = when (this) {
 
 internal const val EMPTY_FOLDER_SHARE_MESSAGE = "That folder doesn't contain any files to send."
 
+/** D2: shown when a dropped folder held more files than one drop sends. */
+internal fun folderTruncatedMessage(): String =
+    "Only the first ${DroppedFiles.MAX_FILES} files were added. Send the rest in a second drop."
+
 internal fun visibleChatTargetForDrop(
     destination: FlashDestination,
     navConversationId: String?,
@@ -2896,7 +2886,10 @@ private fun DesktopChatListPane(
     onOpenCreateGroup: () -> Unit,
     onOpenJoinGroup: () -> Unit,
     onCloseDeletedConversations: (Set<String>) -> Unit,
+    onQuitApp: () -> Unit,
 ) {
+    // E1: a chat database that did not open is shown as such, never as an empty list.
+    val chatsUnavailable by engine.chatsUnavailable.collectAsState()
     val chatListState by remember(chatRepository, isActive) {
         if (isActive) chatRepository.chatListState else flowOf(chatRepository.chatListState.value)
     }.collectAsState(initial = chatRepository.chatListState.value)
@@ -3052,13 +3045,15 @@ private fun DesktopChatListPane(
             }
             onCloseDeletedConversations(deletedIds)
         },
-        isLoading = (!ready || !chatListState.hasLoaded) && startError == null,
+        isLoading = (!ready || !chatListState.hasLoaded) && startError == null && chatsUnavailable == null,
         errorMessage = startError?.let { error ->
             error.message?.takeIf { it.isNotBlank() }
                 ?: error::class.simpleName
                 ?: "Unknown startup failure"
-        },
-        onRetryLoad = { engine.start() },
+        } ?: chatsUnavailable,
+        // E1: the chat database is opened once per run, so the honest recovery is a relaunch, not a no-op retry.
+        onRetryLoad = if (startError == null && chatsUnavailable != null) onQuitApp else ({ engine.start() }),
+        retryLoadLabel = if (startError == null && chatsUnavailable != null) "Quit Flash" else "Retry",
         onNewGroupClick = onOpenCreateGroup,
         onJoinWithLinkClick = onOpenJoinGroup,
         onBrowseOrgGroupsClick = null,

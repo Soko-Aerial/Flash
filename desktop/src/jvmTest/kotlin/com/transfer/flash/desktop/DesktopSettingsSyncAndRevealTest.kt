@@ -50,6 +50,19 @@ class DesktopSettingsSyncAndRevealTest {
         assertEquals(listOf(true, false), contextMenuCalls.toList())
     }
 
+    // D8 (review 2026-12-17): saves replace the file atomically, and an unreadable file falls back to the previous copy.
+    @Test
+    fun `an unreadable settings file falls back to the previous copy instead of defaults`() {
+        val store = DesktopSettingsStore(stateDir = tempDir, syncAutoStart = {}, syncContextMenu = { _, _ -> })
+        store.saveSettings(store.loadSettings().copy(themeMode = FlashThemeMode.Dark))
+        store.saveSettings(store.loadSettings().copy(themeMode = FlashThemeMode.Dark))
+        assertTrue(File(tempDir, "settings.properties.bak").isFile, "the previous good copy is kept")
+        assertTrue(!File(tempDir, "settings.properties.tmp").exists(), "no temporary file is left behind")
+
+        File(tempDir, "settings.properties").writeText("theme_mode=\\u12")
+        assertEquals(FlashThemeMode.Dark, store.loadSettings().themeMode)
+    }
+
     @Test
     fun `the imported theme document survives a preset switch and a restart`() {
         val store = DesktopSettingsStore(stateDir = tempDir, syncAutoStart = {}, syncContextMenu = { _, _ -> })

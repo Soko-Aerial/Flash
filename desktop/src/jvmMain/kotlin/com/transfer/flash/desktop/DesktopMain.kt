@@ -143,7 +143,9 @@ public fun main(args: Array<String> = emptyArray()) {
             }
             launchSplash.decide(
                 enabled = shouldPlayDesktopLaunchSplash(
-                    launchAnimationEnabled = engine.settings.value.launchAnimation && launchEffects?.skipLaunch == false,
+                    // D3: a slow first power probe (powerprofilesctl/pmset) must not cancel the splash for the whole run:
+                    // only a probe that answered "skip" does.
+                    launchAnimationEnabled = engine.settings.value.launchAnimation && launchEffects?.skipLaunch != true,
                     hasInitialShareFiles = pendingFilesToShare.isNotEmpty(),
                 ),
             )
@@ -428,6 +430,7 @@ public fun main(args: Array<String> = emptyArray()) {
                                 trayNavTick = trayNavTick,
                                 externalShareFiles = pendingFilesToShare,
                                 onClearExternalShareFiles = { pendingFilesToShare = emptyList() },
+                                onQuitApp = { exitApplication() },
                                 pendingHubRoute = pendingHubRoute,
                                 radioGatewayController = radioGatewayController,
                                 notificationActionError = toastActionError,

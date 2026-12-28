@@ -219,13 +219,18 @@ internal fun DesktopRetainedTabHost(
         } else {
             val active = DesktopActiveTransition(from = prev, to = activeEntry, kind = kind)
             runningTransition = active
-            transitionProgress.snapTo(0f)
-            transitionProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
-            )
-            if (runningTransition == active) {
-                runningTransition = null
+            try {
+                transitionProgress.snapTo(0f)
+                transitionProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+                )
+            } finally {
+                // D6: animateTo throws when a newer tab interrupts it; clearing only after it returned left the abandoned
+                // transition in place, so returning to that tab later drew a frame or two at a frozen partial alpha.
+                if (runningTransition == active) {
+                    runningTransition = null
+                }
             }
         }
     }

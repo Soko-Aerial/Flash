@@ -137,8 +137,11 @@ internal fun DesktopTransferToastWindow(
     }
 
     // Individual ticker-based auto-dismissal: per-card deadline timestamps prevent timer restarts/starvation.
-    LaunchedEffect(Unit) {
-        while (true) {
+    // D11 (review 2026-12-17): only while a card waits to time out; the window host is always composed, so an unkeyed
+    // loop woke the UI thread four times a second for the life of the process.
+    val anyAutoDismiss = cards.any { it.autoDismissAtMs != null && it.id !in dismissed }
+    LaunchedEffect(anyAutoDismiss) {
+        while (anyAutoDismiss) {
             delay(250L)
             if (currentCards.any { it.autoDismissAtMs != null }) {
                 val now = System.currentTimeMillis()

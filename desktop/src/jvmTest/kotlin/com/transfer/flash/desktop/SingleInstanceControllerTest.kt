@@ -57,6 +57,28 @@ class SingleInstanceControllerTest {
         SingleInstanceController.release()
     }
 
+    // D1 (review 2026-12-17): a crash leaves the old port and token behind; a second launch must reach this run.
+    @Test
+    fun aStalePortFileFromACrashedRunDoesNotSwallowTheSecondLaunch() {
+        val testDir = tempFolder.newFolder("single_inst_test_stale")
+        val stalePort = java.net.ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        File(testDir, "app.port").writeText("$stalePort\nold-run-token")
+
+        assertTrue(SingleInstanceController.acquireOrActivate(testDir))
+        val published = File(testDir, "app.port").readText().lines()
+        assertTrue("this run replaced the stale file", published.getOrNull(1) != "old-run-token")
+        val latch = CountDownLatch(1)
+        SingleInstanceController.onActivate = { latch.countDown() }
+
+        assertFalse(SingleInstanceController.acquireOrActivate(testDir))
+        assertTrue("the second launch activated the running instance", latch.await(3, TimeUnit.SECONDS))
+        assertTrue(
+            "no temp file is left next to app.port",
+            testDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") },
+        )
+        SingleInstanceController.release()
+    }
+
     @Test
     fun aRequestWithoutTheInstanceTokenIsIgnored() {
         // SEC-D12-01: another local process that finds the port must not be able to focus the window or stage files.

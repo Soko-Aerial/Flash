@@ -44,6 +44,7 @@ internal data class OsCommandResult(
 public object DesktopOsReduceMotion {
     private const val SPI_GETCLIENTAREAANIMATION = 0x1042
     private const val PROBE_TIMEOUT_MS = 1_500L
+    private const val READER_JOIN_MS = 250L
     private const val PROBE_CACHE_TTL_MS = 4_000L
     private const val MAX_OUTPUT_CHARS = 4_096
 
@@ -114,17 +115,26 @@ public object DesktopOsReduceMotion {
         var process: Process? = null
         return try {
             process = ProcessBuilder(command).start()
-            val stdout = readBoundedStream(process.inputStream)
-            val stderr = readBoundedStream(process.errorStream)
+            // D4: the streams are drained on daemon threads and the timeout applies to the process. Reading them to the end
+            // first meant a hung gsettings/kreadconfig/defaults blocked this thread forever and the timeout never ran.
+            val stdout = java.util.concurrent.atomic.AtomicReference("")
+            val stderr = java.util.concurrent.atomic.AtomicReference("")
+            val running = process
+            val readers = listOf(
+                Thread({ stdout.set(runCatching { readBoundedStream(running.inputStream) }.getOrDefault("")) }, "flash-os-probe-out"),
+                Thread({ stderr.set(runCatching { readBoundedStream(running.errorStream) }.getOrDefault("")) }, "flash-os-probe-err"),
+            )
+            readers.forEach { it.isDaemon = true; it.start() }
             val finished = process.waitFor(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             if (!finished) {
                 process.destroyForcibly()
                 return null
             }
+            readers.forEach { it.join(READER_JOIN_MS) }
             OsCommandResult(
                 exitCode = process.exitValue(),
-                stdout = stdout,
-                stderr = stderr,
+                stdout = stdout.get(),
+                stderr = stderr.get(),
             )
         } catch (_: IOException) {
             // Missing binary or non-executable tool: avoid re-spawning it on every poll tick.

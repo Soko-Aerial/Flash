@@ -262,6 +262,14 @@ internal object DesktopHelpers {
         if (!Desktop.isDesktopSupported()) {
             return "Opening files is not supported on this desktop."
         }
+        if (runsAsProgram(file.name)) {
+            // D7: a received program or script would run on click. Show it in its folder instead; the person decides.
+            val shown = runCatching {
+                val desktop = Desktop.getDesktop()
+                if (desktop.isSupported(Desktop.Action.BROWSE_FILE_DIR)) desktop.browseFileDirectory(file) else desktop.open(file.parentFile)
+            }.isSuccess
+            return if (shown) programNotOpenedMessage(file.name) else "Flash doesn't run programs it received. ${file.name} is in ${file.parent}."
+        }
         return runCatching {
             Desktop.getDesktop().open(file)
             null
@@ -270,6 +278,30 @@ internal object DesktopHelpers {
             "Couldn't open ${file.name}."
         }
     }
+
+    /**
+     * D7: names the system would run rather than open: programs, installers, scripts and shortcuts on Windows, macOS and
+     * Linux. Matched on every extension of the name, so `report.pdf.exe` and `notes.txt.lnk` count. A false positive
+     * only means the file is shown in its folder instead of opened.
+     */
+    internal fun runsAsProgram(fileName: String): Boolean {
+        val parts = fileName.trim().trimEnd('.', ' ').lowercase().split('.')
+        if (parts.size < 2) return false
+        return parts.drop(1).any { it in PROGRAM_EXTENSIONS }
+    }
+
+    internal fun programNotOpenedMessage(fileName: String): String =
+        "Flash doesn't run programs it received. $fileName is shown in its folder; open it from there only if you trust the sender."
+
+    private val PROGRAM_EXTENSIONS: Set<String> = setOf(
+        // Windows
+        "exe", "com", "bat", "cmd", "ps1", "psm1", "msi", "msp", "msix", "appx", "scr", "pif", "cpl", "msc", "vbs", "vbe",
+        "js", "jse", "wsf", "wsh", "hta", "lnk", "url", "reg", "inf", "scf", "jar", "application", "gadget", "chm",
+        // macOS
+        "app", "command", "pkg", "mpkg", "workflow", "terminal", "scpt",
+        // Linux and Unix
+        "sh", "bash", "zsh", "run", "bin", "appimage", "desktop", "deb", "rpm", "py", "pl",
+    )
 
     // ---- received-storage helpers (Settings tab; `:app` scans DiscoveryEngineHolder's root,
     // the desktop equivalent scans DesktopEngine's received root) ----

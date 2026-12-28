@@ -213,6 +213,9 @@ public object SingleInstanceController {
 
         val acquired = tryAcquireLock()
         if (acquired) {
+            // D1: a crash leaves the previous run's port and token behind. Drop them the moment this run owns the lock,
+            // so a second launch waits for this run's file instead of knocking on a dead (or foreign) port.
+            portFile?.let { runCatching { java.nio.file.Files.deleteIfExists(it.toPath()) } }
             if (files.isNotEmpty()) {
                 pendingInitialFiles.addAll(files)
             }
@@ -254,11 +257,7 @@ public object SingleInstanceController {
             // process that merely finds the port cannot stage files or steal focus. The file is created owner-only
             // BEFORE the token is written, so it is never readable by another user even for an instant.
             val token = newToken()
-            portFile?.let { file ->
-                runCatching { if (!file.exists()) file.createNewFile() }
-                restrictToOwner(file)
-                file.writeText(port.toString() + "\n" + token)
-            }
+            portFile?.let { file -> publishPortFile(file, port.toString() + "\n" + token) }
 
             thread(name = "FlashSingleInstanceListener", isDaemon = true) {
                 while (!server.isClosed) {
@@ -346,13 +345,66 @@ public object SingleInstanceController {
         }
     }
 
+    /**
+     * D1: writes the port file whole or not at all. The text goes to an owner-only temp file next to [file] (created
+     * owner-only BEFORE the token is written, SEC-D12-01) and is moved over it, so a reader never sees a truncated
+     * token or a mix of two runs.
+     */
+    internal fun publishPortFile(file: File, text: String) {
+        val tmp = File(file.parentFile, file.name + "." + newToken().take(12) + ".tmp")
+        try {
+            tmp.createNewFile()
+            restrictToOwner(tmp)
+            tmp.writeText(text)
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            runCatching { java.nio.file.Files.deleteIfExists(tmp.toPath()) }
+        }
+    }
+
+    /**
+     * Hands this launch's request to the primary. D1: if the port file was a previous run's (dead port, or a token the
+     * primary refuses), the primary has not published its own yet: wait for the file to change and try that one.
+     */
     private fun notifyRunningInstance(
         files: List<File> = emptyList(),
         invite: String? = null,
         hasInvalidInvite: Boolean = false,
     ) {
+        val deadline = System.currentTimeMillis() + PORT_FILE_WAIT_MS
+        var tried: List<String>? = null
+        while (true) {
+            val lines = awaitPortFileLines(deadline, differentFrom = tried)
+            if (tried != null && lines == tried) {
+                FlashLog.w(TAG, "The running instance did not take the request, and app.port did not change.")
+                return
+            }
+            if (sendToRunningInstance(lines, files, invite, hasInvalidInvite)) return
+            tried = lines
+            if (System.currentTimeMillis() >= deadline) {
+                FlashLog.w(TAG, "The running instance did not take the request before the wait ended.")
+                return
+            }
+        }
+    }
+
+    /** One attempt; true when the primary answered [RESPONSE_OK]. */
+    private fun sendToRunningInstance(
+        lines: List<String>,
+        files: List<File>,
+        invite: String?,
+        hasInvalidInvite: Boolean,
+    ): Boolean {
         try {
-            val lines = awaitPortFileLines()
             val port = lines.getOrNull(0)?.trim()?.toIntOrNull()
             val token = lines.getOrNull(1)?.trim().orEmpty()
             if (port != null && port in 1..65535 && token.isNotEmpty()) {
@@ -379,6 +431,7 @@ public object SingleInstanceController {
                     }
                     val resp = socket.getInputStream().bufferedReader().readLine()
                     FlashLog.i(TAG, "Primary instance response: $resp")
+                    return resp?.trim() == RESPONSE_OK
                 }
             } else {
                 FlashLog.w(TAG, "Existing instance running but app.port is missing or invalid.")
@@ -386,6 +439,7 @@ public object SingleInstanceController {
         } catch (t: Throwable) {
             FlashLog.w(TAG, "Failed to send activation/send ping to running instance: ${t.message}")
         }
+        return false
     }
 
     private fun newToken(): String {
@@ -399,11 +453,10 @@ public object SingleInstanceController {
      * Without this wait, a second launch in that window found no file, logged "app.port is missing or invalid" and
      * exited without activating anything: the user's click did nothing at all.
      */
-    private fun awaitPortFileLines(): List<String> {
-        val deadline = System.currentTimeMillis() + PORT_FILE_WAIT_MS
+    private fun awaitPortFileLines(deadline: Long, differentFrom: List<String>? = null): List<String> {
         while (true) {
-            val lines = portFile?.takeIf { it.exists() }?.readText()?.lines().orEmpty()
-            if (lines.size >= 2 && lines[1].isNotBlank()) return lines
+            val lines = runCatching { portFile?.takeIf { it.exists() }?.readText()?.lines() }.getOrNull().orEmpty()
+            if (lines.size >= 2 && lines[1].isNotBlank() && lines != differentFrom) return lines
             if (System.currentTimeMillis() >= deadline) return lines
             try {
                 Thread.sleep(PORT_POLL_MS)

@@ -10,6 +10,7 @@ import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
 import com.transfer.flash.ui.settings.FlashSettingsMath
 import com.transfer.flash.ui.settings.FlashThemeMode
+import com.transfer.flash.core.common.logging.FlashLog
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -145,18 +146,51 @@ internal class DesktopSettingsStore(
         runCatching { stateDir.mkdirs() }
     }
 
+    private val backup = File(stateDir, "settings.properties.bak")
+
+    /**
+     * D8: [save] replaces the file atomically, so a crash or power cut mid-write can no longer leave half a file that
+     * reads as "defaults" (folders, wallpapers, accents, theme library and look inbox all live here). If the file still
+     * cannot be read, the previous good copy is used instead of silently starting from defaults.
+     */
     private fun load(): Properties {
-        val props = Properties()
-        runCatching {
-            if (file.isFile) file.inputStream().use { input: InputStream -> props.load(input) }
+        readProperties(file)?.let { return it }
+        if (file.exists()) {
+            FlashLog.w("SETTINGS", "settings.properties could not be read; using the previous copy")
+            readProperties(backup)?.let { return it }
         }
-        return props
+        return Properties()
+    }
+
+    private fun readProperties(source: File): Properties? {
+        if (!source.isFile) return null
+        return runCatching {
+            Properties().also { props -> source.inputStream().use { input: InputStream -> props.load(input) } }
+        }.getOrNull()
     }
 
     private fun save(props: Properties) {
         runCatching {
-            file.outputStream().use { output: OutputStream -> props.store(output, "Flash desktop settings") }
-        }
+            val temp = File(stateDir, "settings.properties.tmp")
+            java.io.FileOutputStream(temp).use { output: OutputStream ->
+                props.store(output, "Flash desktop settings")
+                output.flush()
+                (output as java.io.FileOutputStream).fd.sync()
+            }
+            if (file.isFile) {
+                runCatching { java.nio.file.Files.copy(file.toPath(), backup.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+            }
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }.onFailure { FlashLog.w("SETTINGS", "settings could not be saved: ${it::class.simpleName}") }
     }
 
     /** Loads all persisted desktop settings with sensible defaults. */
