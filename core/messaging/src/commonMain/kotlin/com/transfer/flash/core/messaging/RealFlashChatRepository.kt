@@ -12,6 +12,7 @@ import com.transfer.flash.core.common.model.FlashPeerPresence
 import com.transfer.flash.core.common.model.FlashRadioPolicy
 import com.transfer.flash.core.common.result.FlashError
 import com.transfer.flash.core.common.result.FlashResult
+import com.transfer.flash.core.common.result.runSuspendCatching
 import com.transfer.flash.core.common.perf.FlashPerformanceMode
 import com.transfer.flash.core.common.protocol.FlashEnvelope
 import com.transfer.flash.core.common.time.FlashTimeSource
@@ -213,6 +214,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -553,14 +555,67 @@ public class RealFlashChatRepository(
         } ?: flowOf(0)
 
     /** Reactive capability descriptor for the compose FAB (Plan A3 §4.3). */
+    /**
+     * E2/J-03: the hub's own record of this device (`/directory/me`). The hub authorises from its registry, not from the
+     * certificate, so after a department move or a promotion this is the truth until the certificate is renewed.
+     */
+    private val hubSelf = MutableStateFlow<com.transfer.flash.core.hubprotocol.rest.MeDto?>(null)
+
     override val canPostHubAnnouncement: Flow<HubPostingRights> =
-        enterpriseTrustStore?.credentials?.map { creds ->
-            derivePostingRights(creds)
+        enterpriseTrustStore?.credentials?.let { credentials ->
+            combine(credentials, hubSelf) { creds, me -> derivePostingRights(creds, me) }
+                .onStart { refreshHubSelf() }
+                .distinctUntilChanged()
         } ?: flowOf(HubPostingRights.None)
 
-    private fun derivePostingRights(creds: EnrollmentCredentials?): HubPostingRights {
+    /**
+     * Re-reads this device's record from the hub (E2/J-03). Hosts call it when the hub bumps the directory (DIR_SYNC),
+     * which it does on a move, a promotion or a rename. Returns the record, or null when it could not be read (the
+     * last known record is kept).
+     */
+    public suspend fun refreshHubSelf(): com.transfer.flash.core.hubprotocol.rest.MeDto? {
+        val client = enterpriseDirectoryClient ?: return null
+        val credentials = enterpriseTrustStore?.getCredentials() ?: run {
+            hubSelf.value = null
+            return null
+        }
+        val me = runSuspendCatching { client.fetchMe(credentials.hubUrl) }.getOrNull()
+            ?.let { (it as? FlashResult.Success)?.value }
+            ?.takeIf { it.deviceId == credentials.deviceId }
+            ?: return null
+        hubSelf.value = me
+        return me
+    }
+
+    /** Records a `/directory/me` another component already read (the hub's name sync), saving a request. */
+    public fun onHubSelf(me: com.transfer.flash.core.hubprotocol.rest.MeDto?) {
+        val credentials = enterpriseTrustStore?.credentials?.value ?: return
+        if (me != null && me.deviceId == credentials.deviceId) hubSelf.value = me
+    }
+
+    /** "My department": the hub's live record first, the certificate as the fallback (J-03). */
+    private fun myDepartment(credentials: EnrollmentCredentials): String? =
+        hubSelf.value?.takeIf { it.deviceId == credentials.deviceId }?.departmentId?.takeIf { it.isNotBlank() }
+            ?: credentials.department?.takeIf { it.isNotBlank() }
+
+    private fun derivePostingRights(
+        creds: EnrollmentCredentials?,
+        me: com.transfer.flash.core.hubprotocol.rest.MeDto? = null,
+    ): HubPostingRights {
         if (creds == null || creds.isExpiredAt(timeSource.nowMs())) {
             return HubPostingRights.None
+        }
+        if (me != null && me.deviceId == creds.deviceId) {
+            return when (me.role.uppercase()) {
+                com.transfer.flash.core.hubprotocol.rest.HubDirectoryValues.ROLE_ORG_ADMIN, "ADMIN" ->
+                    HubPostingRights.OrgWide(allDepartments = emptyList())
+                com.transfer.flash.core.hubprotocol.rest.HubDirectoryValues.ROLE_DEPT_ADMIN -> {
+                    val departments = me.adminOfDepartments.filter { it.isNotBlank() }
+                        .ifEmpty { listOfNotNull(me.departmentId.takeIf { it.isNotBlank() }) }
+                    if (departments.isEmpty()) HubPostingRights.None else HubPostingRights.Department(departments)
+                }
+                else -> HubPostingRights.None
+            }
         }
         return when (creds.role) {
             "org_admin", "admin" -> HubPostingRights.OrgWide(allDepartments = emptyList())
@@ -3648,6 +3703,7 @@ public class RealFlashChatRepository(
         localId: String,
         replyToId: String?,
         replyToPreview: String?,
+        presigned: String? = null,
     ): QueuedText.Group? {
         val members = groupMemberDao ?: return null
         val deliveries = groupDeliveryDao ?: return null
@@ -3671,7 +3727,7 @@ public class RealFlashChatRepository(
                 FlashLog.w("CHAT", "Group message not sent: ${conversation.id} is a signed group but this device cannot sign")
                 return null
             }
-            signed.signMessage(conversation.id, localId, now, replyToId, replyToPreview, text)
+            presigned ?: signed.signMessage(conversation.id, localId, now, replyToId, replyToPreview, text)
         } else {
             null
         }
@@ -3715,6 +3771,14 @@ public class RealFlashChatRepository(
         idempotent: Boolean = false,
     ): QueuedText? {
         var queued: QueuedText? = null
+        // MSG-03 (review 2026-12-17): the v2 author signature needs only values known now, so it is made before the write
+        // transaction instead of holding SQLite's one writer across an EC signature. The transaction still decides
+        // whether the row is a v2 group and signs there only if this guess was wrong.
+        val presigned = signedGroups?.let { signed ->
+            conversationDao.get(conversationId)
+                ?.takeIf { it.isGroup && it.groupProto == GroupPolicy.V2_PROTOCOL }
+                ?.let { runCatching { signed.signMessage(conversationId, localId, now, replyToId, replyToPreview, text) }.getOrNull() }
+        }
         runInTransaction {
             // A retried notification reply carries the id of its first attempt. Checked inside the
             // transaction so two racing attempts cannot both commit a row and an outbox entry.
@@ -3744,7 +3808,7 @@ public class RealFlashChatRepository(
                 }
             }
             queued = if (conversation?.isGroup == true) {
-                enqueueGroupTextInTransaction(conversation, text, now, localId, replyToId, replyToPreview)
+                enqueueGroupTextInTransaction(conversation, text, now, localId, replyToId, replyToPreview, presigned)
             } else {
                 enqueueDirectTextInTransaction(conversationId, text, now, localId, replyToId, replyToPreview)
                 QueuedText.Direct
@@ -3782,7 +3846,9 @@ public class RealFlashChatRepository(
     private fun liveLookPeer(peer: String): Boolean =
         FlashLookCodec.FEATURE in peerFeatures(peer) && mayAcceptLook(peer)
 
-    override fun canSuggestLook(peer: String): Boolean = mayAcceptLook(peer) &&
+    // ENG-03 (review 2026-12-17): receivers accept a look only from a sender that advertises lk1, which a host does only when
+    // it handles looks itself ([receiveLook]). A host without it (the library engine) would send frames every receiver drops.
+    override fun canSuggestLook(peer: String): Boolean = receiveLook != null && mayAcceptLook(peer) &&
         (FlashLookCodec.FEATURE in peerFeatures(peer) || (!isPeerOnline(peer) && peer in lookPeers))
 
     override fun suggestLook(peer: String, preset: String, custom: String?, accent: String?) {
@@ -7202,8 +7268,14 @@ public class RealFlashChatRepository(
                 val commit = receiveLook ?: return
                 if (!vetSender || !liveLookPeer(peer) || FlashLookCodec.encode(frame) == null) return
                 lookInboxMutex.withLock {
-                    if (conversationDao.get(peer)?.isGroup != false || !liveLookPeer(peer)) return
-                    commit(peer, frame)
+                    // MSG-02 (review 2026-12-17): no direct chat with this peer (never opened, deleted, or a group) will never
+                    // change by retrying, so it is acknowledged and settles on the sender. A dropped session stays silent and
+                    // the sender tries again.
+                    val applicable = conversationDao.get(peer)?.isGroup == false
+                    if (applicable) {
+                        if (!liveLookPeer(peer)) return
+                        commit(peer, frame)
+                    }
                 }
                 lanTransportSink?.send(peer, MessageWireFrame.DeliveryReceipt(frame.id, peer, localDeviceId, timeSource.nowMs()))
             }
@@ -9517,7 +9589,7 @@ public class RealFlashChatRepository(
             ?: return FlashResult.Failure(FlashError.Unknown("Enterprise directory client unavailable"))
         val credentials = enterpriseTrustStore?.getCredentials()
             ?: return FlashResult.Failure(FlashError.Unknown("Device not enrolled"))
-        val targetDept = departmentId ?: credentials.department?.takeIf { it.isNotBlank() }
+        val targetDept = departmentId ?: myDepartment(credentials)
         if (targetDept == null) {
             val deptsResult = client.fetchDepartments(credentials.hubUrl)
             if (deptsResult is FlashResult.Success && deptsResult.value.isNotEmpty()) {
@@ -9540,7 +9612,7 @@ public class RealFlashChatRepository(
             ?: return FlashResult.Failure(FlashError.Unknown("Enterprise directory client unavailable"))
         val credentials = enterpriseTrustStore?.getCredentials()
             ?: return FlashResult.Failure(FlashError.Unknown("Device not enrolled"))
-        val targetDept = department ?: credentials.department
+        val targetDept = department ?: myDepartment(credentials)
         return client.fetchVisibleGroups(credentials.hubUrl, credentials.deviceId, targetDept)
     }
 
@@ -9882,11 +9954,11 @@ public class RealFlashChatRepository(
             return@withContext FlashResult.Failure(HubAnnouncementError.Offline.toFlashError())
         }
 
-        val role = creds.role
-        val allowed = when (role) {
-            "org_admin", "admin" -> true
-            "dept_admin" -> draft.scope == "department" && draft.departmentId == creds.department
-            else -> false
+        // E2: the same rights the composer shows, from the hub's live record (read again now) when available.
+        val allowed = when (val rights = derivePostingRights(creds, refreshHubSelf() ?: hubSelf.value)) {
+            is HubPostingRights.OrgWide -> true
+            is HubPostingRights.Department -> draft.scope == "department" && draft.departmentId in rights.departmentIds
+            HubPostingRights.None -> false
         }
         if (!allowed) {
             return@withContext FlashResult.Failure(HubAnnouncementError.NotAllowed.toFlashError())

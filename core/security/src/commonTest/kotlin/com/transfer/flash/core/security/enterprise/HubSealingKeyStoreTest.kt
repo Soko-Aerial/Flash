@@ -181,10 +181,10 @@ class HubSealingKeyStoreTest {
         assertTrue(restarted.confirm("bob", "k2"))
         assertEquals(HubSealingPin(pinned = "k2"), restarted.pinOf("bob"))
 
-        // rotate carries the new identity, or keeps the recorded one when none is given.
+        // rotate carries the new identity; SCH-06: without one it records none rather than the old key's.
         restarted.bindIdentity("bob", "ID2")
         assertTrue(restarted.rotate("bob", "k2", "k3"))
-        assertEquals(HubSealingPin(pinned = "k3", identity = "ID2"), restarted.pinOf("bob"))
+        assertEquals(HubSealingPin(pinned = "k3"), restarted.pinOf("bob"))
         assertTrue(restarted.rotate("bob", "k3", "k4", newIdentity = "ID3"))
         assertEquals(HubSealingPin(pinned = "k4", identity = "ID3"), HubSealingPins(store).pinOf("bob"))
     }
@@ -203,5 +203,51 @@ class HubSealingKeyStoreTest {
         assertEquals(mapOf("x" to HubSealingPin("p1"), "y" to HubSealingPin("p2", pending = "q2")), old)
         // More than four fields is not a line this build wrote.
         assertTrue(HubSealingPinCodec.decode("z\tp\tq\tid\textra").isEmpty())
+    }
+
+    // SCH-02: a damaged store is not a smaller one.
+    @Test
+    fun theStrictPinDecoderRejectsDamageButReadsEveryValidForm() {
+        assertEquals(emptyMap(), HubSealingPinCodec.decodeOrNull(null))
+        assertEquals(emptyMap(), HubSealingPinCodec.decodeOrNull("  \n"))
+        assertNull(HubSealingPinCodec.decodeOrNull("ok\tx\ngarbage"))
+        assertNull(HubSealingPinCodec.decodeOrNull("\tx"))
+        assertEquals(
+            mapOf("x" to HubSealingPin("p1"), "z" to HubSealingPin("p", pending = "q", identity = "id")),
+            HubSealingPinCodec.decodeOrNull("x\tp1\n\nz\tp\tq\tid\tfrom-a-newer-build"),
+        )
+    }
+
+    private class FlakyPinStore(var stored: Map<String, HubSealingPin>) : HubSealingPinStore {
+        var unreadable = true
+        override suspend fun load(): Map<String, HubSealingPin> {
+            if (unreadable) throw HubSealingPinsUnavailableException("disk busy")
+            return stored
+        }
+        override suspend fun save(pins: Map<String, HubSealingPin>) {
+            stored = pins
+        }
+    }
+
+    @Test
+    fun anUnreadablePinStoreNeverTurnsAKnownColleagueIntoAFirstUse() = runTest {
+        val store = FlakyPinStore(mapOf("bob" to HubSealingPin("old-key")))
+        val pins = HubSealingPins(store)
+        val refused = runCatching { pins.check("bob", "hub-served-key") }.exceptionOrNull()
+        assertTrue(refused is HubSealingPinsUnavailableException, "no verdict while the pins cannot be read")
+        assertEquals(mapOf("bob" to HubSealingPin("old-key")), store.stored, "nothing was written over the real pins")
+
+        store.unreadable = false
+        assertEquals(HubKeyVerdict.CHANGED, pins.check("bob", "hub-served-key"), "the retry reads the real pin")
+        assertTrue(pins.isBlocked("bob"))
+    }
+
+    @Test
+    fun anOtherwiseFailingStoreIsReportedAsUnavailable() = runTest {
+        val pins = HubSealingPins(object : HubSealingPinStore {
+            override suspend fun load(): Map<String, HubSealingPin> = error("boom")
+            override suspend fun save(pins: Map<String, HubSealingPin>) = Unit
+        })
+        assertTrue(runCatching { pins.load() }.exceptionOrNull() is HubSealingPinsUnavailableException)
     }
 }

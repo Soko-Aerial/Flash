@@ -77,7 +77,13 @@ public class AndroidHubSealingPinStore(
     )
 
     override suspend fun load(): Map<String, HubSealingPin> = withContext(ioDispatcher) {
-        HubSealingPinCodec.decode(preferences.getString(KEY_PINS, null))
+        // SCH-02: a damaged value is an error, never "no pins".
+        val text = try {
+            preferences.getString(KEY_PINS, null)
+        } catch (e: ClassCastException) {
+            throw HubSealingPinsUnavailableException("the key pins have the wrong type", e)
+        }
+        HubSealingPinCodec.decodeOrNull(text) ?: throw HubSealingPinsUnavailableException("the key pins are damaged")
     }
 
     override suspend fun save(pins: Map<String, HubSealingPin>): Unit = withContext(ioDispatcher) {

@@ -71,7 +71,7 @@ public class MasterDirectoryClient(
      */
     public suspend fun search(query: String, cursor: String? = null, limit: Int = PAGE_SIZE): OrgListResult {
         val q = query.trim().take(MAX_QUERY_CHARS)
-        val answer = rest.exchange(endpoint.url, HubContract.MAX_REST_BODY_BYTES) { base ->
+        val answer = rest.exchange(endpoint.url, HubContract.MAX_ORG_LIST_BODY_BYTES) { base ->
             httpClient.get("$base${HubContract.PATH_ORGS}") {
                 if (q.isNotEmpty()) parameter("q", q)
                 if (cursor != null) parameter("cursor", cursor)
@@ -82,7 +82,8 @@ public class MasterDirectoryClient(
             OrgRest.Answer.Offline, OrgRest.Answer.Insecure -> OrgListResult.Offline
             is OrgRest.Answer.Reply -> when (answer.status) {
                 200 -> {
-                    val page = HubRestCodec.decodeOrNull<OrgListingPageDto>(answer.text()) ?: return OrgListResult.Offline
+                    val page = HubRestCodec.decodeOrNull<OrgListingPageDto>(answer.text(), HubContract.MAX_ORG_LIST_BODY_BYTES)
+                        ?: return OrgListResult.Offline
                     val now = clock()
                     val kept = page.entries.mapNotNull { accept(it, now) }
                     OrgListResult.Page(kept, page.nextCursor?.takeIf { it.isNotEmpty() }, page.entries.size - kept.size)

@@ -315,7 +315,8 @@ public class FlashPairingCoordinator(
 
     /** One-tap pairing for a peer whose key a directory already verified; records the same local trust. */
     public fun pairVerifiedColleague(peerId: String, name: String): Boolean {
-        val safeName = resolvePeerDisplayName(peerId, name)
+        // The caller's name comes from the hub directory, which outranks a stored one; only a blank falls back.
+        val safeName = HubNames.clean(name) ?: resolvePeerDisplayName(peerId, null)
         val r = trustStore.trustPeer(FlashDeviceId(peerId), safeName)
         if (r !is com.transfer.flash.core.common.result.FlashResult.Success) return false
         trustStore.markVerified(FlashDeviceId(peerId))
@@ -372,12 +373,17 @@ public class FlashPairingCoordinator(
         return trustStore.getTrustedPeers().entries.firstOrNull { it.key == target }?.value
     }
 
+    /**
+     * SCH-11 (review 2026-12-17): ADR-387 D8 order, the same as [loadTrusted]: the directory name, then the name the
+     * person stored when they paired, and only then what the peer says about itself. The prompt is where the name is a
+     * decision input, so a device presenting a known id must not choose its own label there.
+     */
     private fun resolvePeerDisplayName(peerId: String, rawName: String?, fallbackPeerId: String? = null): String =
-        rawName?.let(HubNames::clean)
-            ?: storedTrustedName(peerId)?.takeIf { it.isNotBlank() }
-            ?: fallbackPeerId?.let { storedTrustedName(it)?.takeIf { name -> name.isNotBlank() } }
-            ?: peerNameResolver(peerId)?.let(HubNames::clean)
+        peerNameResolver(peerId)?.let(HubNames::clean)
+            ?: storedTrustedName(peerId)?.let(HubNames::clean)
             ?: fallbackPeerId?.let { peerNameResolver(it)?.let(HubNames::clean) }
+            ?: fallbackPeerId?.let { storedTrustedName(it)?.let(HubNames::clean) }
+            ?: rawName?.let(HubNames::clean)
             ?: peerId.take(SHORT_ID)
 
     private fun loadTrusted(): List<FlashTrustedPeer> =

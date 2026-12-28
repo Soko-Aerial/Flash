@@ -223,7 +223,9 @@ public class KtorRelayTransport(
             val hello = RelayFrame.Hello(
                 deviceId = identity.deviceId,
                 clientNonce = clientNonce,
-                name = (HubNames.clean(liveName) ?: liveName).take(HubContract.MAX_NAME_LENGTH),
+                // SCH-04 (review 2026-12-17): hubs count this field in UTF-16 units, so the wire keeps that bound for every
+                // hub version, but the cut never lands between the two halves of a surrogate pair.
+                name = takeUtf16Whole(HubNames.clean(liveName) ?: liveName, HubContract.MAX_NAME_LENGTH),
                 deviceCert = identity.deviceCert,
                 delegationChain = identity.delegationChain,
                 signature = signature,
@@ -231,7 +233,8 @@ public class KtorRelayTransport(
                     HubContract.FEATURE_ANNOUNCEMENTS_V1,
                     HubContract.FEATURE_HUB_CALLING,
                     HubContract.FEATURE_GROUP_E2EE,
-                    HubContract.FEATURE_CALL_SFU,
+                    // CALL-02/X-03: `sfu1` is not advertised until a host wires the C3 client (SFU signalling client,
+                    // group media key provider); claiming it would tell the hub this build can join SFU calls.
                 ),
             )
             send(Frame.Text(RelayFrameCodec.encode(hello)))
@@ -296,7 +299,8 @@ public class KtorRelayTransport(
                 if (kind == RelayFailureKind.REVOKED) _state.value = RelaySessionState.REVOKED
                 recordFailure(kind, frame.code)
             }
-            is RelayFrame.Kick -> recordFailure(RelayFailureKind.KICKED)
+            // E4 (review 2026-12-17): keep the hub's reason; the status line explains a restart differently from a move.
+            is RelayFrame.Kick -> recordFailure(RelayFailureKind.KICKED, frame.reason.take(MAX_KICK_REASON_CHARS).ifBlank { null })
             else -> Unit
         }
         if (frame is RelayFrame.Deliver && deliveryChannel.trySend(frame).isFailure) {
@@ -366,6 +370,8 @@ public class KtorRelayTransport(
         }
 
         public fun createDefaultHttpClient(): HttpClient = HttpClient(CIO) {
+            // F-11: the relay URL is the pinned hub's; never follow a redirect elsewhere with the handshake.
+            followRedirects = false
             install(WebSockets) {
                 maxFrameSize = HubContract.MAX_FRAME_BYTES.toLong()
             }
@@ -397,3 +403,13 @@ public class KtorRelayTransport(
         }
     }
 }
+
+/** The first [max] UTF-16 units of [text], one fewer when the last would be a lone high surrogate (SCH-04). */
+internal fun takeUtf16Whole(text: String, max: Int): String {
+    if (text.length <= max) return text
+    val end = if (max > 0 && text[max - 1].isHighSurrogate()) max - 1 else max
+    return text.substring(0, end)
+}
+
+/** A kick reason is a short code ("server_shutdown"); anything longer is cut before it is kept (E4). */
+private const val MAX_KICK_REASON_CHARS: Int = 64

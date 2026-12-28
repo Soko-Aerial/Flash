@@ -625,6 +625,68 @@ class RealFlashChatRepositoryAnnouncementsTest {
         assertTrue(repo.canPostHubAnnouncement.first() is HubPostingRights.Department)
     }
 
+    /** A directory whose `/directory/me` says what the hub's registry says now (E2/J-03). */
+    private class MeDirectory(var me: com.transfer.flash.core.hubprotocol.rest.MeDto) : com.transfer.flash.core.enterprise.HubDirectoryApi {
+        override suspend fun fetchVisibleGroups(hubUrl: String, deviceId: String, department: String?) =
+            FlashResult.Success(emptyList<com.transfer.flash.core.enterprise.EnterpriseDirectoryGroup>())
+        override suspend fun fetchDepartmentMembers(hubUrl: String, departmentId: String) =
+            FlashResult.Success(emptyList<com.transfer.flash.core.enterprise.EnterpriseDirectoryMember>())
+        override suspend fun fetchDepartments(hubUrl: String) =
+            FlashResult.Success(emptyList<com.transfer.flash.core.enterprise.EnterpriseDepartment>())
+        override suspend fun requestJoin(hubUrl: String, groupId: String, message: String?) =
+            FlashResult.Failure(FlashError.Unknown("unused"))
+        override suspend fun fetchJoinRequests(hubUrl: String, groupId: String?) =
+            FlashResult.Success(emptyList<com.transfer.flash.core.enterprise.EnterpriseJoinRequest>())
+        override suspend fun decideJoinRequest(hubUrl: String, requestId: String, approve: Boolean, reason: String?) =
+            FlashResult.Failure(FlashError.Unknown("unused"))
+        override suspend fun fetchMe(hubUrl: String) = FlashResult.Success(me)
+    }
+
+    // E2/J-03 (review 2026-12-17): the hub authorises from its registry; the certificate lags until renewal.
+    @Test
+    fun `a department head moved on the hub posts to the new department, not the one in the certificate`(): Unit = runBlocking {
+        val db = openDatabase(dbFile)
+        val api = FakeHubAnnouncementsApi()
+        val directory = MeDirectory(
+            com.transfer.flash.core.hubprotocol.rest.MeDto(
+                deviceId = "dev-self",
+                role = com.transfer.flash.core.hubprotocol.rest.HubDirectoryValues.ROLE_DEPT_ADMIN,
+                departmentId = "Sales",
+                adminOfDepartments = listOf("Sales"),
+            ),
+        )
+        val repo = RealFlashChatRepository(
+            localDeviceId = "dev-self",
+            localDisplayName = "Self",
+            scope = repositoryScope(db),
+            messageDao = db.messageDao(),
+            conversationDao = db.conversationDao(),
+            outboxDao = db.outboxDao(),
+            receiptDao = db.receiptDao(),
+            draftDao = db.draftDao(),
+            recentSearchDao = db.recentSearchDao(),
+            reactionDao = db.reactionDao(),
+            runInTransaction = { block -> db.runInWriteTransaction(block) },
+            enterpriseTrustStore = MemoryEnterpriseTrustStore(sampleCredentials(role = "dept_admin", department = "Design")),
+            enterpriseDirectoryClient = directory,
+            hubAnnouncementDao = db.hubAnnouncementDao(),
+            hubAnnouncementsApi = api,
+            hubAnnouncementEvents = MutableSharedFlow<RelayFrame.AnnouncementEvent>(),
+        )
+        assertEquals(HubPostingRights.Department(listOf("Sales")), repo.canPostHubAnnouncement.first())
+
+        val refused = repo.postHubAnnouncement(
+            HubAnnouncementDraft(scope = "department", departmentId = "Design", title = "Old", body = "Old team"),
+        )
+        assertTrue(refused is FlashResult.Failure, "the old department is refused locally, as the hub would")
+
+        // Demoted on the hub: the composer must not stay open until a 403.
+        directory.me = directory.me.copy(role = com.transfer.flash.core.hubprotocol.rest.HubDirectoryValues.ROLE_MEMBER, adminOfDepartments = emptyList())
+        repo.onHubSelf(repo.refreshHubSelf())
+        assertEquals(HubPostingRights.None, repo.canPostHubAnnouncement.first())
+        closeDatabase(db)
+    }
+
     @Test
     fun `HR7 initial sync silently populates feed without firing notifications`(): Unit = runBlocking {
         val db = openDatabase(dbFile)

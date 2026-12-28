@@ -575,6 +575,20 @@ class FlashPairingCoordinatorTest {
         assertEquals("Bob Corp", pair.trustA.trusted[FlashDeviceId(ID_B)])
     }
 
+    // SCH-11 (review 2026-12-17): for a known peer the prompt shows the verified name, not the one the device sends.
+    @Test
+    fun aKnownPeerIsNamedByTheDirectoryAndTrustStoreNotByItsOwnClaim() = runBlocking {
+        val pair = Pair(peerNameResolverB = { id -> if (id == ID_A) "Alice Hub Corp" else null })
+        pair.trustB.trustPeer(FlashDeviceId(ID_A), "Existing Alice")
+        pair.a.onSessionUp(ID_B)
+        pair.b.onSessionUp(ID_A)
+        pair.a.updateLocalName("Your Bank")
+        pair.a.beginPair(ID_B, "Harness B")
+
+        waitUntil("B must see the request") { pair.b.pairing.value?.phase == PairingPhase.RequestReceived }
+        assertEquals("Alice Hub Corp", pair.b.pairing.value?.peerName)
+    }
+
     @Test
     fun revokeNotice_usesPeerNameResolverWhenProvided() = runBlocking {
         val pair = Pair(

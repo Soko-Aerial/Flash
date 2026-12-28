@@ -46,10 +46,26 @@ class AndroidPendingOrgJoinStoreTest {
         assertFalse(store.hasRecord())
     }
 
+    // F-05 (review 2026-12-17): a keystore that fails once (locked, restarting, StrongBox busy) must not lose the request.
     @Test
-    fun aRecordWhoseKeyIsGoneIsNoneAndRemoved() = runTest {
+    fun aTransientKeystoreFailureKeepsTheRequest() = runTest {
         store.put(join)
         keyGone = true
+        assertNull(store.get())
+        assertTrue(store.hasRecord(), "kept after one failed launch")
+        keyGone = false
+        assertEquals(join, store.get())
+        assertEquals(1, prefs.values.size, "the failure count was reset")
+    }
+
+    @Test
+    fun aRecordWhoseKeyIsGoneIsNoneAndRemovedAfterThreeLaunches() = runTest {
+        store.put(join)
+        keyGone = true
+        repeat(2) {
+            assertNull(store.get())
+            assertTrue(store.hasRecord())
+        }
         assertNull(store.get())
         assertTrue(prefs.values.isEmpty())
     }
@@ -62,7 +78,7 @@ class AndroidPendingOrgJoinStoreTest {
         override fun contains(key: String?): Boolean = key in values
         override fun getAll(): MutableMap<String, *> = values.toMutableMap()
         override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
-        override fun getInt(key: String?, defValue: Int): Int = defValue
+        override fun getInt(key: String?, defValue: Int): Int = values[key] as Int? ?: defValue
         override fun getLong(key: String?, defValue: Long): Long = defValue
         override fun getFloat(key: String?, defValue: Float): Float = defValue
         override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue

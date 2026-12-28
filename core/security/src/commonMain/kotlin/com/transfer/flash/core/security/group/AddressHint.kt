@@ -11,6 +11,20 @@ package com.transfer.flash.core.security.group
  */
 public object AddressHint {
 
+    /** A hint that passed [isDialable], split into what a socket needs. */
+    public data class Endpoint(val host: String, val port: Int)
+
+    /**
+     * NET-01: the one parser hosts use before dialing a hint. Null for anything [isDialable] refuses, so a host can never
+     * fall back to a default port or dial a host the policy would have rejected, whichever caller handed it the hint.
+     */
+    public fun parse(hint: String): Endpoint? {
+        if (!isDialable(hint)) return null
+        val trimmed = hint.trim()
+        val colon = trimmed.lastIndexOf(':')
+        return Endpoint(trimmed.substring(0, colon), trimmed.substring(colon + 1).toInt())
+    }
+
     public fun isDialable(hint: String): Boolean {
         val trimmed = hint.trim()
         if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it == '/' || it == '@' || it == '?' || it == '#' || it == '[' }) return false

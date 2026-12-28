@@ -62,7 +62,14 @@ public class FileHubSealingPinStore(
 ) : HubSealingPinStore {
 
     override suspend fun load(): Map<String, HubSealingPin> = withContext(ioDispatcher) {
-        if (!file.isFile) emptyMap() else HubSealingPinCodec.decode(runCatching { file.readText() }.getOrNull())
+        if (!file.exists()) return@withContext emptyMap()
+        // SCH-02: present but unreadable or damaged is an error, never "no pins".
+        val text = try {
+            file.readText()
+        } catch (e: java.io.IOException) {
+            throw HubSealingPinsUnavailableException("the key pin file cannot be read", e)
+        }
+        HubSealingPinCodec.decodeOrNull(text) ?: throw HubSealingPinsUnavailableException("the key pin file is damaged")
     }
 
     override suspend fun save(pins: Map<String, HubSealingPin>): Unit = withContext(ioDispatcher) {

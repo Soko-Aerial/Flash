@@ -82,6 +82,12 @@ public enum class HubSealingStatus {
      * directly. Nothing may be sent through the hub, and the user cannot confirm it away (ADR-164b).
      */
     IDENTITY_MISMATCH,
+
+    /**
+     * This device cannot read its remembered keys right now (SCH-02). Nothing is sealed or sent through the hub, sealed
+     * or readable, until they can be read again, so a served key is never mistaken for a first use.
+     */
+    PINS_UNAVAILABLE,
 }
 
 /**
@@ -333,6 +339,7 @@ public class HubChatBridge(
         HubSealingStatus.KEY_CHANGED -> HubWaitReason.KEY_CHANGED
         HubSealingStatus.IDENTITY_MISMATCH -> HubWaitReason.IDENTITY_MISMATCH
         HubSealingStatus.NOT_VISIBLE -> HubWaitReason.NOT_VISIBLE
+        HubSealingStatus.PINS_UNAVAILABLE -> HubWaitReason.SWITCHED_OFF
         HubSealingStatus.NOT_PUBLISHED, HubSealingStatus.AVAILABLE ->
             if (sealing != null) HubWaitReason.NEEDS_UPDATE else HubWaitReason.SWITCHED_OFF
     }
@@ -472,6 +479,10 @@ public class HubChatBridge(
             status == HubSealingStatus.NOT_VISIBLE -> {
                 setWaiting(recipientDeviceId, HubWaitReason.NOT_VISIBLE)
                 false to HubWaitReason.NOT_VISIBLE.name
+            }
+            status == HubSealingStatus.PINS_UNAVAILABLE -> {
+                setWaiting(recipientDeviceId, HubWaitReason.SWITCHED_OFF)
+                false to HubWaitReason.SWITCHED_OFF.name
             }
             status == HubSealingStatus.AVAILABLE -> {
                 setWaiting(recipientDeviceId, null)
@@ -697,6 +708,12 @@ public class HubChatBridge(
         if (status == HubSealingStatus.NOT_VISIBLE) {
             FlashLog.i("HUB", "peer not visible in directory, not sending id=${id.take(8)}")
             setWaiting(to, HubWaitReason.NOT_VISIBLE)
+            return false
+        }
+        if (status == HubSealingStatus.PINS_UNAVAILABLE) {
+            // SCH-02: not sealed and not readable: the remembered keys must be readable before anything goes out.
+            FlashLog.w("HUB", "key pins unreadable, not sending id=${id.take(8)}")
+            setWaiting(to, HubWaitReason.SWITCHED_OFF)
             return false
         }
         if (status == HubSealingStatus.AVAILABLE) {

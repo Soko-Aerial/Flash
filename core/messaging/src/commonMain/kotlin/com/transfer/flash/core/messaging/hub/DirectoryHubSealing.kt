@@ -14,6 +14,7 @@ import com.transfer.flash.core.security.enterprise.HubSealingKeyPair
 import com.transfer.flash.core.security.enterprise.HubKeyVerdict
 import com.transfer.flash.core.security.enterprise.HubSealingPin
 import com.transfer.flash.core.security.enterprise.HubSealingPins
+import com.transfer.flash.core.security.enterprise.HubSealingPinsUnavailableException
 import com.transfer.flash.core.security.enterprise.UnsealedPayload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
@@ -195,7 +196,21 @@ public class DirectoryHubSealing(
         return pinStore.isBlocked(deviceId)
     }
 
-    private suspend fun resolveStatusAndKey(deviceId: String): Pair<HubSealingStatus, ByteArray?> {
+    /** SCH-02: while the pins cannot be read nothing is sealed or accepted as a first use; the bridge holds. */
+    private inline fun guardPins(block: () -> Pair<HubSealingStatus, ByteArray?>): Pair<HubSealingStatus, ByteArray?> = try {
+        block()
+    } catch (e: HubSealingPinsUnavailableException) {
+        FlashLog.w("HUB", "key pins unreadable, holding hub sends: ${e.message}")
+        HubSealingStatus.PINS_UNAVAILABLE to null
+    }
+
+    private suspend fun resolveStatusAndKey(deviceId: String): Pair<HubSealingStatus, ByteArray?> =
+        guardPins { resolveStatusAndKeyUnguarded(deviceId) }
+
+    private suspend fun resolveGroupMemberStatusAndKey(groupId: String, deviceId: String): Pair<HubSealingStatus, ByteArray?> =
+        guardPins { resolveGroupMemberStatusAndKeyUnguarded(groupId, deviceId) }
+
+    private suspend fun resolveStatusAndKeyUnguarded(deviceId: String): Pair<HubSealingStatus, ByteArray?> {
         val member = lookup(deviceId)
         val identity = member?.identityKey()
         if (identityMismatch(deviceId, identity)) return HubSealingStatus.IDENTITY_MISMATCH to null
@@ -212,7 +227,7 @@ public class DirectoryHubSealing(
         return sealingStatus(deviceId, member, identity, key) to key
     }
 
-    private suspend fun resolveGroupMemberStatusAndKey(groupId: String, deviceId: String): Pair<HubSealingStatus, ByteArray?> {
+    private suspend fun resolveGroupMemberStatusAndKeyUnguarded(groupId: String, deviceId: String): Pair<HubSealingStatus, ByteArray?> {
         val primary = lookup(deviceId)
         val member = primary ?: groupMemberLookup?.invoke(groupId, deviceId)
         if (member != null) {
@@ -253,10 +268,16 @@ public class DirectoryHubSealing(
 
     override suspend fun canSealFor(recipientDeviceId: String): Boolean = statusFor(recipientDeviceId) == HubSealingStatus.AVAILABLE
 
-    override suspend fun hasPendingKeyChange(recipientDeviceId: String): Boolean = pins?.isBlocked(recipientDeviceId) == true
+    override suspend fun hasPendingKeyChange(recipientDeviceId: String): Boolean = try {
+        pins?.isBlocked(recipientDeviceId) == true
+    } catch (_: HubSealingPinsUnavailableException) {
+        false
+    }
 
-    override suspend fun confirmKeyChange(recipientDeviceId: String, expectedFingerprint: String): Boolean {
-        return pins?.confirm(recipientDeviceId, expectedFingerprint) == true
+    override suspend fun confirmKeyChange(recipientDeviceId: String, expectedFingerprint: String): Boolean = try {
+        pins?.confirm(recipientDeviceId, expectedFingerprint) == true
+    } catch (_: HubSealingPinsUnavailableException) {
+        false
     }
 
     override suspend fun seal(recipientDeviceId: String, msgId: String, sentAt: Long, innerType: String, body: String): String? {

@@ -24,6 +24,7 @@ import com.transfer.flash.core.hubprotocol.rest.SfuUnsubscribeRequest
 import com.transfer.flash.core.hubprotocol.rest.SfuUnsubscribeResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -121,5 +122,14 @@ class SfuCallDtosTest {
         assertEquals("/api/v1/calls/c1/sfu/renegotiate", HubContract.pathCallSfuRenegotiate("c1"))
         assertEquals("/api/v1/calls/c1/sfu/unsubscribe", HubContract.pathCallSfuUnsubscribe("c1"))
         assertEquals("/api/v1/calls/c1/sfu/leave", HubContract.pathCallSfuLeave("c1"))
+    }
+
+    // SCH-07 (review 2026-12-17): a call id is one path segment; anything that would reach another endpoint is refused.
+    @Test
+    fun sfuPathHelpersRefuseAnIdThatLeavesItsSegment() {
+        assertEquals("${HubContract.PATH_CALLS}/call-1/sfu/publish", HubContract.pathCallSfuPublish("call-1"))
+        for (hostile in listOf("", " ", ".", "..", "a/b", "../admin", "x?y=1", "x#y", "x%2F", "x\\y", "a".repeat(HubContract.MAX_ID_LENGTH + 1))) {
+            assertFailsWith<IllegalArgumentException>(hostile) { HubContract.pathCallSfuLeave(hostile) }
+        }
     }
 }

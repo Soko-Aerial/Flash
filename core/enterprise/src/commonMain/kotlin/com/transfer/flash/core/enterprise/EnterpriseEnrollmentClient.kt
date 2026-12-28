@@ -150,6 +150,9 @@ public class EnterpriseEnrollmentClient(
     public companion object {
         /** One HTTP client for the hub's REST routes: timeouts so a dead hub cannot hang a tap for ever. */
         public fun createDefaultClient(): HttpClient = HttpClient(CIO) {
+            // F-11 (review 2026-12-17): HubUrlPolicy checks the pinned hub before a request is sent; a redirect would
+            // carry the bearer, poll or enrolment token to an address nobody checked. The hub API never redirects.
+            followRedirects = false
             install(HttpTimeout) {
                 connectTimeoutMillis = 10_000L
                 requestTimeoutMillis = 20_000L

@@ -16,8 +16,9 @@ import kotlinx.coroutines.withContext
  * preferences file is excluded from backup (`backup_rules.xml`, `data_extraction_rules.xml`). This is stronger than the
  * plain enterprise trust store on purpose (MASTER-MULTITENANT-PLAN §15, M7 explain-back decision 4).
  *
- * A record that cannot be opened (the keystore key is gone after a reset or a restore onto another phone) is removed and
- * reported as none, so the person can simply send a new request.
+ * A record that cannot be opened (the keystore key is gone after a reset or a restore onto another phone) is reported as
+ * none and, after [UNREADABLE_LIMIT] launches in a row that could not open it, removed, so the person can send a new
+ * request. F-05: a single failure is not taken as "the key is gone": a busy or restarting keystore fails the same way.
  */
 @FlashInternalApi
 public class AndroidPendingOrgJoinStore(
@@ -33,15 +34,20 @@ public class AndroidPendingOrgJoinStore(
 
     override suspend fun get(): PendingOrgJoin? = withContext(ioDispatcher) {
         val sealed = preferences.getString(KEY_RECORD, null) ?: return@withContext null
-        val plain = runCatching { sealer.open(sealed) }.getOrNull()
-        val join = try {
-            plain?.let(PendingOrgJoin::decode)
-        } finally {
-            plain?.fill(0)
+        val join = openOnce(sealed) ?: run {
+            kotlinx.coroutines.delay(RETRY_DELAY_MS)
+            openOnce(sealed)
         }
         if (join == null) {
-            FlashProbe.emit(OrgJoinFlow.PROBE, "step", "store", "result", "unreadable")
-            preferences.edit().remove(KEY_RECORD).commit()
+            val failures = preferences.getInt(KEY_UNREADABLE_COUNT, 0) + 1
+            FlashProbe.emit(OrgJoinFlow.PROBE, "step", "store", "result", "unreadable", "count", failures)
+            if (failures >= UNREADABLE_LIMIT) {
+                preferences.edit().remove(KEY_RECORD).remove(KEY_UNREADABLE_COUNT).commit()
+            } else {
+                preferences.edit().putInt(KEY_UNREADABLE_COUNT, failures).commit()
+            }
+        } else if (preferences.contains(KEY_UNREADABLE_COUNT)) {
+            preferences.edit().remove(KEY_UNREADABLE_COUNT).commit()
         }
         join
     }
@@ -53,17 +59,30 @@ public class AndroidPendingOrgJoinStore(
         } finally {
             plain.fill(0)
         }
-        check(preferences.edit().putString(KEY_RECORD, sealed).commit()) { "could not write the join request" }
+        check(preferences.edit().putString(KEY_RECORD, sealed).remove(KEY_UNREADABLE_COUNT).commit()) { "could not write the join request" }
     }
 
     override suspend fun clear(): Unit = withContext(ioDispatcher) {
-        check(preferences.edit().remove(KEY_RECORD).commit()) { "could not remove the join request" }
+        check(preferences.edit().remove(KEY_RECORD).remove(KEY_UNREADABLE_COUNT).commit()) { "could not remove the join request" }
     }
 
     /** True when a sealed request is stored, without opening it (the background poll asks this before starting Flash). */
     public fun hasRecord(): Boolean = preferences.contains(KEY_RECORD)
 
+    private fun openOnce(sealed: String): PendingOrgJoin? {
+        val plain = runCatching { sealer.open(sealed) }.getOrNull() ?: return null
+        return try {
+            runCatching { PendingOrgJoin.decode(plain) }.getOrNull()
+        } finally {
+            plain.fill(0)
+        }
+    }
+
     public companion object {
+        /** F-05: launches in a row that could not open the record before it is treated as lost. */
+        internal const val UNREADABLE_LIMIT: Int = 3
+        private const val RETRY_DELAY_MS: Long = 250L
+        private const val KEY_UNREADABLE_COUNT: String = "unreadable_count"
         public const val PREFS_NAME: String = "flash_org_join"
         public const val KEY_ALIAS: String = "flash_org_join_wrap_v1"
         private const val KEY_RECORD = "pending_v1"

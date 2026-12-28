@@ -65,6 +65,8 @@ public data class HubStatus(
     public val lastConnectedAtMs: Long? = null,
     public val nextRetryAtMs: Long? = null,
     public val offlineReason: HubOfflineReason? = null,
+    /** The hub's reason code when [offlineReason] is [HubOfflineReason.KICKED] ("server_shutdown", ...), else null (E4). */
+    public val kickReason: String? = null,
     /** True while automatic renewal is due and failing. */
     public val renewalFailed: Boolean = false,
     /** True when unenrolling could not tell the hub yet and will be retried. */
@@ -139,7 +141,11 @@ public object HubStatusMath {
             RelaySessionState.AUTHENTICATING -> base.copy(state = HubLinkState.AUTHENTICATING)
             RelaySessionState.SUSPENDED, RelaySessionState.DISCONNECTED, RelaySessionState.REVOKED ->
                 if (i.relayFailure != null || i.nextRetryAtMs != null || i.authFailure != null) {
-                    base.copy(state = HubLinkState.OFFLINE, offlineReason = offlineReason(i.relayFailure, i.authFailure))
+                    base.copy(
+                        state = HubLinkState.OFFLINE,
+                        offlineReason = offlineReason(i.relayFailure, i.authFailure),
+                        kickReason = i.relayFailure?.takeIf { it.kind == RelayFailureKind.KICKED }?.code,
+                    )
                 } else {
                     base.copy(state = HubLinkState.DISCONNECTED)
                 }

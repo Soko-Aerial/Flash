@@ -61,10 +61,20 @@ public object HubSealingPinMath {
         current.pending?.let { HubSealingPin(it) } ?: current
 }
 
+/**
+ * The pins exist but cannot be read now (SCH-02): a read error, or stored text that does not decode. Distinct from
+ * "no pins", because treating it as empty would accept every colleague's next key as a first use.
+ */
+@FlashInternalApi
+public class HubSealingPinsUnavailableException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
 /** Persistence of the pins (the whole map is rewritten on each change; there are few and they are small). */
 @FlashInternalApi
 public interface HubSealingPinStore {
-    /** The stored pins, empty when there are none or they cannot be read. Never throws. */
+    /**
+     * The stored pins; empty only when none were ever stored. Throws [HubSealingPinsUnavailableException] when pins
+     * are stored but cannot be read or decoded (SCH-02).
+     */
     public suspend fun load(): Map<String, HubSealingPin>
 
     /** Replaces the stored pins. Throws when the write fails. */
@@ -103,6 +113,27 @@ public object HubSealingPinCodec {
             }.joinToString("\t")
         }
 
+    /**
+     * Strict decode for loading (SCH-02): null when any non-blank line is damaged, so a damaged store is never mistaken
+     * for one with fewer pins. Fields after the fourth are ignored, for a newer build's lines.
+     */
+    public fun decodeOrNull(text: String?): Map<String, HubSealingPin>? {
+        if (text.isNullOrBlank()) return emptyMap()
+        val out = LinkedHashMap<String, HubSealingPin>()
+        for (line in text.split('\n')) {
+            if (line.isBlank()) continue
+            val bits = line.split('\t')
+            if (bits.size < 2 || bits[0].isBlank() || bits[1].isBlank()) return null
+            out[bits[0]] = HubSealingPin(
+                pinned = bits[1],
+                pending = bits.getOrNull(2)?.takeIf { it.isNotBlank() },
+                identity = bits.getOrNull(3)?.takeIf { it.isNotBlank() },
+            )
+        }
+        return out
+    }
+
+    /** Lenient decode: damaged lines are skipped. Use [decodeOrNull] where a damaged store must not look smaller. */
     public fun decode(text: String?): Map<String, HubSealingPin> {
         if (text.isNullOrBlank()) return emptyMap()
         val out = LinkedHashMap<String, HubSealingPin>()
@@ -133,7 +164,10 @@ public class HubSealingPins(private val store: HubSealingPinStore) {
     /** The colleagues whose key changed and waits for confirmation (device id to pin). Empty until [load] ran. */
     public val blocked: StateFlow<Map<String, HubSealingPin>> = _blocked.asStateFlow()
 
-    /** Reads the stored pins so [blocked] is correct from the start. Safe to call twice. */
+    /**
+     * Reads the stored pins so [blocked] is correct from the start. Safe to call twice. Throws
+     * [HubSealingPinsUnavailableException] while the store cannot be read; every other call does too, and retries.
+     */
     public suspend fun load(): Unit = lock.withLock { ensureLoaded() }
 
     /**
@@ -175,7 +209,8 @@ public class HubSealingPins(private val store: HubSealingPinStore) {
 
     /**
      * Atomically rotates [deviceId]'s pinned key from [expectedOld] to [newFingerprint] and clears any pending
-     * unconfirmed change (D3). [newIdentity] is the identity the new key is bound to (kept as recorded when null).
+     * unconfirmed change (D3). [newIdentity] is the identity the new key is bound to; null records none. SCH-06 (review
+     * 2026-12-17): keeping the old identity claimed a binding nobody verified for the new key.
      * Returns true only for the caller that performed the transition, false if [deviceId] had no pin, its pinned key
      * no longer matches [expectedOld], or it was already [newFingerprint].
      */
@@ -188,7 +223,7 @@ public class HubSealingPins(private val store: HubSealingPinStore) {
         ensureLoaded()
         val current = pins[deviceId] ?: return@withLock false
         if (current.pinned != expectedOld || current.pinned == newFingerprint) return@withLock false
-        put(deviceId, HubSealingPin(pinned = newFingerprint, pending = null, identity = newIdentity ?: current.identity))
+        put(deviceId, HubSealingPin(pinned = newFingerprint, pending = null, identity = newIdentity))
         true
     }
 
@@ -198,9 +233,21 @@ public class HubSealingPins(private val store: HubSealingPinStore) {
         pins[deviceId]
     }
 
+    /**
+     * SCH-02: an unreadable store is not "no pins". Nothing is latched, so the next call reads again, and until then
+     * every decision throws [HubSealingPinsUnavailableException] so callers hold instead of accepting a first use.
+     */
     private suspend fun ensureLoaded() {
         if (loaded) return
-        pins = runCatching { store.load() }.getOrDefault(emptyMap())
+        pins = try {
+            store.load()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: HubSealingPinsUnavailableException) {
+            throw e
+        } catch (e: Exception) {
+            throw HubSealingPinsUnavailableException("the key pins cannot be read", e)
+        }
         loaded = true
         publish()
     }

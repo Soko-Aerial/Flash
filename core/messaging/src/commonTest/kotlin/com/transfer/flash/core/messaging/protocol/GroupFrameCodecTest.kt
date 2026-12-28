@@ -411,4 +411,17 @@ class GroupFrameCodecTest {
         val extended = base.copy(approved = true, reason = "approved", charter = charter, adminCert = adminCert)
         assertEquals(extended, GroupFrameCodec.decode(GroupFrameCodec.encode(extended)))
     }
+
+    // ENG-01 (review 2026-12-17): group fan-outs dial for user content, not for rosters a session-up re-sends.
+    @OptIn(com.transfer.flash.core.common.annotation.FlashInternalApi::class)
+    @Test
+    fun onlyContentFramesWaitForADial() {
+        val message = GroupWireFrame.Message(groupId = "g", messageId = "m", from = "a", senderName = "Alex", sentAt = 42L, text = "hi")
+        val state = GroupWireFrame.State(
+            groupId = "g", from = "a", operationId = "op", membershipVersion = 1L, name = "Team", creatorId = "a",
+            members = listOf(GroupWireFrame.RosterEntry("a", "Alex", "owner", 0L, 0L, "op", true)),
+        )
+        assertTrue(message.dialsOnDemand())
+        assertFalse(state.dialsOnDemand())
+    }
 }

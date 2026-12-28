@@ -164,7 +164,8 @@ public class HubGroupE2eeCoordinator(
             when (sealing.groupMemberStatusFor(groupId, member)) {
                 HubSealingStatus.AVAILABLE -> Unit
                 HubSealingStatus.NOT_PUBLISHED -> legacy += member
-                HubSealingStatus.NOT_VISIBLE -> notVisible += member
+                // SCH-02: a member whose key cannot be checked now is held like an invisible one.
+                HubSealingStatus.NOT_VISIBLE, HubSealingStatus.PINS_UNAVAILABLE -> notVisible += member
                 HubSealingStatus.KEY_CHANGED -> keyChanged += member
                 HubSealingStatus.IDENTITY_MISMATCH -> identityMismatch += member
             }

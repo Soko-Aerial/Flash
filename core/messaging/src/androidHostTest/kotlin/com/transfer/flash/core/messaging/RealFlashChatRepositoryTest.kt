@@ -4635,6 +4635,26 @@ class RealFlashChatRepositoryTest {
         const val OUTBOX_GIVE_UP_BUDGET_MS = 30 * 60 * 1000L
     }
 
+    // ENG-03 (review 2026-12-17): a host that cannot receive looks does not advertise lk1, so receivers would drop what it sent.
+    @Test
+    fun aHostWithoutLookSupportDoesNotOfferToSuggestOne() = runBlocking<Unit> {
+        val threads = FakeConversationDao()
+        threads.upsert(ConversationEntity("peer", "Peer", false))
+        val repo = RealFlashChatRepository(
+            localDeviceId = "me", localDisplayName = "Me", messageDao = FakeMessageDao(),
+            conversationDao = threads, outboxDao = FakeOutboxDao(), receiptDao = FakeReceiptDao(),
+            draftDao = FakeDraftDao(), recentSearchDao = FakeRecentSearchDao(), reactionDao = FakeReactionDao(),
+            ioDispatcher = testDispatcher, isTrustedPeer = { true }, peerFeatures = { setOf("lk1") },
+            transportSink = MessageTransportSink { _, _ -> true },
+        )
+        try {
+            repo.notifyPeerSessionUp("peer")
+            assertFalse(repo.canSuggestLook("peer"))
+        } finally {
+            repo.close()
+        }
+    }
+
     @Test
     fun lookRequiresTrustedDirectSessionAndDurableOutbox() = runBlocking<Unit> {
         val threads = FakeConversationDao()
@@ -4642,6 +4662,7 @@ class RealFlashChatRepositoryTest {
         val outbox = FakeOutboxDao()
         val accepted = mutableListOf<String>()
         val sent = CompletableDeferred<MessageWireFrame.Look>()
+        val receiptsTo = mutableListOf<String>()
         var trusted = false
         val features = MutableStateFlow(emptySet<String>())
         val repo = RealFlashChatRepository(
@@ -4650,8 +4671,9 @@ class RealFlashChatRepositoryTest {
             draftDao = FakeDraftDao(), recentSearchDao = FakeRecentSearchDao(), reactionDao = FakeReactionDao(),
             ioDispatcher = testDispatcher, isTrustedPeer = { trusted }, peerFeatures = { features.value },
             receiveLook = { peer, offer -> accepted += peer + offer.preset },
-            transportSink = MessageTransportSink { _, msg ->
+            transportSink = MessageTransportSink { target, msg ->
                 if (msg is MessageWireFrame.Look) sent.complete(msg)
+                if (msg is MessageWireFrame.DeliveryReceipt) receiptsTo += target
                 true
             },
         )
@@ -4670,6 +4692,8 @@ class RealFlashChatRepositoryTest {
             threads.upsert(ConversationEntity("group", "Group", true))
             repo.onInboundWireFrame(frame, "group")
             assertTrue(accepted.isEmpty())
+            // MSG-02 (review 2026-12-17): a look that can never apply is acknowledged so the sender stops resending it.
+            assertEquals(listOf("deleted", "group"), receiptsTo)
             repo.onInboundWireFrame(frame, "peer")
             assertEquals(listOf("peeraurora"), accepted)
             assertTrue(repo.canSuggestLook("peer"))
@@ -4704,6 +4728,8 @@ class RealFlashChatRepositoryTest {
                     if (msg is MessageWireFrame.Look) delivered.complete(Unit)
                     true
                 },
+                // ENG-03: a host offers looks only when it handles them itself, as both app hosts do.
+                receiveLook = { _, _ -> },
             )
             try {
                 repo.notifyPeerSessionUp("peer")

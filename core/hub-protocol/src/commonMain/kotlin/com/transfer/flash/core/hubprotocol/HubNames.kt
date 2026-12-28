@@ -8,7 +8,9 @@ import com.transfer.flash.core.common.annotation.FlashInternalApi
  * Applies, in order:
  * 1. Bounded single-pass prefix scan removing control characters (`< 0x20`, `0x7F`, `0x80..0x9F`),
  *    bidi overrides/isolates (`U+202A..202E`, `U+2066..2069`), zero-width/format characters
- *    (`U+200B`, `U+200C`, `U+200E`, `U+200F`, `U+2060`, `U+FEFF`), and unpaired UTF-16 surrogates,
+ *    (`U+200B`, `U+200E`, `U+200F`, `U+2060`, `U+FEFF`), and unpaired UTF-16 surrogates. `U+200C` (ZWNJ) is kept
+ *    only between two letters (or a letter and a mark) of the Arabic-script and Indic blocks, where it is part of the
+ *    spelling; anywhere else, Latin included, it is an invisible character and is removed (SCH-05, review 2026-12-17),
  *    while collapsing whitespace runs to a single ASCII space (`' '`).
  * 2. Unicode NFC normalisation (`Normalizer.Form.NFC`).
  * 3. `U+200D` (ZWJ, Q2) filtering: retained **only** when immediately joining two emoji code points
@@ -94,6 +96,20 @@ public object HubNames {
                 step = 1
             }
             i += step
+
+            if (cp == CP_ZWNJ) {
+                // SCH-05: the raw next code point decides; a letter is never stripped, so a second pass decides the same.
+                val next = if (i < raw.length) raw[i] else null
+                if (next != null && isZwnjScript(prevCp) && isZwnjScript(next.code)) {
+                    sb.appendCodePointCompat(cp)
+                    prevPrevCp = prevCp
+                    prevCp = cp
+                    prevWasSpace = false
+                    keptNonZwj++
+                    if (keptNonZwj >= PRE_SCAN_MAX_CODE_POINTS) break
+                }
+                continue
+            }
 
             if (isStrippedAlways(cp)) continue
 
@@ -219,13 +235,25 @@ public object HubNames {
         }
         while (cutEnd > 0) {
             val tail = s[cutEnd - 1]
-            if (tail == ' ' || tail == '\u200D') {
+            if (tail == ' ' || tail == '\u200D' || tail == '\u200C') {
                 cutEnd--
             } else {
                 break
             }
         }
         return s.substring(0, cutEnd)
+    }
+
+    /**
+     * A letter or mark of a script that spells with ZWNJ: Arabic, Syriac-adjacent Arabic supplements and presentation
+     * forms, and the Indic blocks Devanagari to Sinhala (SCH-05).
+     */
+    private fun isZwnjScript(cp: Int): Boolean {
+        val inBlock = cp in 0x0600..0x06FF || cp in 0x0750..0x077F || cp in 0x08A0..0x08FF ||
+            cp in 0xFB50..0xFDFF || cp in 0xFE70..0xFEFC || cp in 0x0900..0x0DFF
+        if (!inBlock) return false
+        val c = cp.toChar()
+        return c.isLetter() || c.category == CharCategory.NON_SPACING_MARK || c.category == CharCategory.COMBINING_SPACING_MARK
     }
 
     private fun isStrippedAlways(cp: Int): Boolean =
@@ -240,7 +268,18 @@ public object HubNames {
             cp == CP_RLM ||
             cp == CP_WORD_JOINER ||
             cp == CP_BOM ||
-            cp in 0xD800..0xDFFF
+            cp in 0xD800..0xDFFF ||
+            // SCH-01 (audit N8): invisible format characters and blank-rendering letters, so "Sam" and "Sam<mark>" cannot
+            // be two different names that look the same, and a name cannot render blank.
+            cp == 0x00AD || // soft hyphen
+            cp == 0x061C || // Arabic letter mark (a bidi mark like the ones above)
+            cp == 0x180E || // Mongolian vowel separator
+            cp in 0x2061..0x2064 || // invisible operators
+            cp in 0x206A..0x206F || // deprecated format characters
+            cp in 0xFFF9..0xFFFB || // interlinear annotation
+            cp in 0xE0000..0xE007F || // tag characters (invisible text)
+            cp == 0x115F || cp == 0x1160 || cp == 0x3164 || cp == 0xFFA0 || // Hangul fillers
+            cp == 0x2800 // braille blank
 
     private fun isValidLeftOfZwj(prevCp: Int, prevPrevCp: Int): Boolean =
         isEmojiCodePoint(prevCp) || (prevCp == CP_VS16 && isEmojiCodePoint(prevPrevCp))

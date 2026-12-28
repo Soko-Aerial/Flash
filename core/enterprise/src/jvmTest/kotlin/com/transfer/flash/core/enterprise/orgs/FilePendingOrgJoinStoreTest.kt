@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class FilePendingOrgJoinStoreTest {
     private val dir: File = Files.createTempDirectory("org-join").toFile()
@@ -47,15 +48,31 @@ class FilePendingOrgJoinStoreTest {
         assertNull(store.get())
     }
 
+    // F-05 (review 2026-12-17): one failed open is not proof the key is gone; the request survives a transient failure.
     @Test
-    fun aRecordThatCannotBeOpenedIsNoneAndRemoved() = runTest {
+    fun aTransientOpenFailureKeepsTheRequest() = runTest {
         store.put(join)
         failOpen = true
+        assertNull(store.get())
+        assertTrue(file.exists(), "kept after one failed launch")
+        failOpen = false
+        assertEquals(join, store.get(), "readable again once the vault answers")
+        assertFalse(File(file.path + ".unreadable").exists(), "the failure count was reset")
+    }
+
+    @Test
+    fun aRecordThatCannotBeOpenedOnThreeLaunchesIsNoneAndRemoved() = runTest {
+        store.put(join)
+        failOpen = true
+        repeat(2) {
+            assertNull(store.get())
+            assertTrue(file.exists())
+        }
         assertNull(store.get())
         assertFalse(file.exists())
         failOpen = false
         file.writeBytes(vault.protect("not a record".encodeToByteArray()))
-        assertNull(store.get())
+        repeat(3) { assertNull(store.get()) }
         assertFalse(file.exists())
     }
 }

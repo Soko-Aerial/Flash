@@ -14,6 +14,7 @@ import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.hubprotocol.certs.EnrollmentInvite
 import com.transfer.flash.core.hubprotocol.rest.HubIceConfigDto
+import com.transfer.flash.core.hubprotocol.rest.MeDto
 import com.transfer.flash.core.hubprotocol.rest.SfuLeaveRequest
 import com.transfer.flash.core.hubprotocol.rest.SfuLeaveResponse
 import com.transfer.flash.core.hubprotocol.rest.SfuPublishRequest
@@ -58,6 +59,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.concurrent.Volatile
@@ -526,8 +528,14 @@ public class EnterpriseHub(
                     if (ids != hubOnline.value) hubOnline.value = ids
                     if (previousRead != null && ids != previousRead) {
                         val changedIds = (ids - previousRead) + (previousRead - ids)
-                        for (id in changedIds) {
-                            if (peers.isCached(id)) peers.refresh(id)
+                        // F-09 (review 2026-12-17): refresh in parallel, at most four at a time, so a whole organisation
+                        // returning from a network blip does not hold the poll loop for one lookup per person.
+                        val cached = changedIds.filter { peers.isCached(it) }
+                        if (cached.isNotEmpty()) {
+                            val gate = kotlinx.coroutines.sync.Semaphore(PRESENCE_REFRESH_PARALLELISM)
+                            kotlinx.coroutines.coroutineScope {
+                                cached.forEach { id -> launch { gate.withPermit { peers.refresh(id) } } }
+                            }
                         }
                     }
                 } else {
@@ -869,12 +877,15 @@ public class EnterpriseHub(
      * Fetches `/api/v1/directory/me` to reconcile admin-lock / admin-rename state with the Hub.
      * When the Hub reports `nameLocked == true`, clears any pending rename, persists the lock, and
      * invokes [onAdminLockedName] if the Hub's display name differs from the local name.
+     *
+     * E3: hosts also call it when the hub bumps the directory (DIR_SYNC), so a lock, unlock or admin rename made while
+     * this device stays connected takes effect without a reconnect. Returns the record read, or null.
      */
-    public suspend fun syncDeviceNameFromHub() {
-        val creds = trustStore.credentials.value ?: return
-        if (HubUrlPolicy.check(creds.hubUrl, allowCleartext()) != HubUrlPolicy.Verdict.OK) return
+    public suspend fun syncDeviceNameFromHub(): MeDto? {
+        val creds = trustStore.credentials.value ?: return null
+        if (HubUrlPolicy.check(creds.hubUrl, allowCleartext()) != HubUrlPolicy.Verdict.OK) return null
         val meResult = runSuspendCatching { directory.fetchMe(creds.hubUrl) }.getOrNull()
-        val me = (meResult as? FlashResult.Success)?.value ?: return
+        val me = (meResult as? FlashResult.Success)?.value ?: return null
         val cleanedHubName = HubNames.clean(me.displayName)
         val localCleaned = HubNames.clean(friendlyNameProvider())
         var callbackNameToInvoke: String? = null
@@ -902,6 +913,7 @@ public class EnterpriseHub(
             }
         }
         callbackNameToInvoke?.let { onAdminLockedName?.invoke(it) }
+        return me
     }
 
     private sealed interface NameWorkItem {
@@ -1102,3 +1114,5 @@ private const val NAME_MAX_BACKOFF_MS: Long = HubSealingKeyManager.MAX_BACKOFF_M
 private const val NAME_MAX_BACKOFF_STEPS: Int = 8
 /** Minimum interval between unchanged `hub.online` presence heartbeat probes (ERROR-1114). */
 private const val PRESENCE_PROBE_HEARTBEAT_MS: Long = 300_000L
+/** F-09: directory lookups a presence change may run at once. */
+private const val PRESENCE_REFRESH_PARALLELISM: Int = 4

@@ -144,6 +144,15 @@ class HubNamesTest {
         assertTrue(elapsed3.inWholeMilliseconds < 250L, "1M nulls took ${elapsed3.inWholeMilliseconds} ms")
     }
 
+    // SCH-01 (review 2026-12-17, audit N8): look-alike and blank names.
+    @Test
+    fun invisibleMarksCannotMakeALookAlikeOrABlankName() {
+        assertEquals("Sam", HubNames.clean("Sam\u061C"))
+        assertEquals("Sam", HubNames.clean("Sa\u00ADm"))
+        assertEquals("Sam", HubNames.clean("Sam\uDB40\uDC41\uDB40\uDC42"))
+        assertEquals(null, HubNames.clean("\u2800\u3164"), "a name that renders blank is no name")
+    }
+
     @Test
     fun propertyLoop1000RandomInputsNeverThrowsBoundedNoBannedIdempotent() {
         val random = Random(20261203)
@@ -152,6 +161,8 @@ class HubNamesTest {
             "\u0301", "\u0308", "\u05D0", "\u0633", "\u200B", "\u200C", "\u200D", "\u200E",
             "\u200F", "\u202A", "\u202E", "\u2060", "\u2066", "\u2069", "\uFEFF", "\uFE0F",
             "\uD83D", "\uDE00", "\uD83D\uDE00", "\uD83D\uDC68", "\uD83D\uDC69", "\uD83C\uDF08",
+            // SCH-01
+            "\u061C", "\u00AD", "\u180E", "\u2062", "\u206B", "\uFFF9", "\uDB40\uDC41", "\u3164", "\u2800", "\u115F",
         )
 
         repeat(1_000) { iteration ->
@@ -206,10 +217,32 @@ class HubNamesTest {
             assertFalse(cp in 0x80..0x9F, "iteration $iteration has C1 control: $cp")
             assertFalse(cp in 0x202A..0x202E, "iteration $iteration has bidi override: $cp")
             assertFalse(cp in 0x2066..0x2069, "iteration $iteration has bidi isolate: $cp")
-            assertFalse(cp == 0x200B || cp == 0x200C || cp == 0x200E || cp == 0x200F, "iteration $iteration has zero-width: $cp")
+            assertFalse(cp == 0x200B || cp == 0x200E || cp == 0x200F, "iteration $iteration has zero-width: $cp")
+            if (cp == 0x200C) {
+                // SCH-05: only inside Arabic-script or Indic text, between two of its letters or marks.
+                val before = s.getOrNull(i - 1)?.code ?: -1
+                val after = s.getOrNull(i + 1)?.code ?: -1
+                assertTrue(before in 0x0600..0x0DFF && after in 0x0600..0x0DFF, "iteration $iteration has a stray ZWNJ")
+            }
             assertFalse(cp == 0x2060 || cp == 0xFEFF, "iteration $iteration has format char: $cp")
+            assertFalse(
+                cp == 0x061C || cp == 0x00AD || cp == 0x180E || cp in 0x2061..0x2064 || cp in 0x206A..0x206F ||
+                    cp in 0xFFF9..0xFFFB || cp in 0xE0000..0xE007F || cp == 0x115F || cp == 0x1160 || cp == 0x3164 ||
+                    cp == 0xFFA0 || cp == 0x2800,
+                "iteration $iteration has an invisible or blank-rendering code point: $cp (SCH-01)",
+            )
             assertFalse(cp in 0xD800..0xDFFF, "iteration $iteration has unpaired surrogate: $cp")
             i += step
         }
+    }
+
+    // SCH-05 (review 2026-12-17): ZWNJ is part of Persian and Indic spelling, and invisible in Latin.
+    @Test
+    fun zwnjIsKeptOnlyWhereItIsPartOfTheSpelling() {
+        assertEquals("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645", HubNames.clean("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"))
+        assertEquals("\u0915\u094D\u200C\u0937", HubNames.clean("\u0915\u094D\u200C\u0937"), "after a virama")
+        assertEquals("Alice", HubNames.clean("Al\u200Cice"))
+        assertEquals("\u0645\u06CC", HubNames.clean("\u0645\u06CC\u200C"), "never trailing")
+        assertEquals("\u0645 \u06CC", HubNames.clean("\u0645\u200C \u06CC"), "not next to a space")
     }
 }

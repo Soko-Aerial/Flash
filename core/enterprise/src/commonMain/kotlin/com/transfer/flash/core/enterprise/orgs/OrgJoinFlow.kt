@@ -182,6 +182,8 @@ public class OrgJoinFlow(
                 val saved = try {
                     store.put(join)
                     true
+                } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+                    throw ce // F-08: cancellation is not a storage failure.
                 } catch (e: Exception) {
                     FlashProbe.emit(PROBE, "step", "store_failed", "error", e::class.simpleName)
                     false
@@ -232,7 +234,13 @@ public class OrgJoinFlow(
                 val latest = if (answer.status.expiresAtMs > 0L && answer.status.expiresAtMs != join.expiresAtMs) {
                     join.copy(expiresAtMs = answer.status.expiresAtMs).also { updated ->
                         record.value = updated
-                        runCatching { store.put(updated) }
+                        try {
+                            store.put(updated)
+                        } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            // The new expiry lives in memory; the next status answer writes it again.
+                        }
                     }
                 } else {
                     join
@@ -365,6 +373,8 @@ public class OrgJoinFlow(
         backoffUntilMs = 0L
         try {
             store.clear()
+        } catch (ce: kotlin.coroutines.cancellation.CancellationException) {
+            throw ce
         } catch (e: Exception) {
             FlashProbe.emit(PROBE, "step", "clear_failed", "error", e::class.simpleName)
         }
@@ -377,8 +387,10 @@ public class OrgJoinFlow(
 
     private suspend fun restoreLocked() {
         if (restored) return
+        // F-07: only a read that finished marks the flow restored; a cancelled first read is retried by the next call.
+        val stored = store.get()
         restored = true
-        val stored = store.get() ?: return
+        if (stored == null) return
         record.value = stored
         mutableState.value = OrgJoinState.Pending(stored)
     }

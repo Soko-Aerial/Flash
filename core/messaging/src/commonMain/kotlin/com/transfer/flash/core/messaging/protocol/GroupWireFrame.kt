@@ -426,4 +426,19 @@ public sealed interface GroupWireFrame : ChatWireFrame {
     }
 }
 
+/**
+ * Whether a host should dial a missing session before handing this frame over (ENG-01, review 2026-12-17).
+ *
+ * Group fan-outs call the sink once per member in a serial loop, and a dial waits up to a second, so dialling for every
+ * frame made N unreachable members cost N seconds. Receipts and read marks never waited. Roster frames (`Create`,
+ * `Add`, `Leave`, `State`, `Bundle`) do not need to either: every session-up re-sends the roster
+ * (`reconcileGroupMembership`), so a frame that finds no session is delivered when the session appears.
+ */
+@com.transfer.flash.core.common.annotation.FlashInternalApi
+public fun GroupWireFrame.dialsOnDemand(): Boolean = when (this) {
+    is GroupWireFrame.Receipt, is GroupWireFrame.Read -> false
+    is GroupWireFrame.Membership, is GroupWireFrame.Bundle -> false
+    else -> true
+}
+
 public enum class GroupSyncTier { LOW, MEDIUM, HIGH }

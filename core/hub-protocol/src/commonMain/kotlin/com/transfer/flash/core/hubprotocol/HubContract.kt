@@ -124,12 +124,23 @@ public object HubContract {
     public const val PATH_CALL_SFU_UNSUBSCRIBE: String = "$PATH_CALLS/{callId}/sfu/unsubscribe"
     public const val PATH_CALL_SFU_LEAVE: String = "$PATH_CALLS/{callId}/sfu/leave"
 
-    public fun pathCallSfuSession(callId: String): String = "$PATH_CALLS/$callId/sfu/session"
-    public fun pathCallSfuPublish(callId: String): String = "$PATH_CALLS/$callId/sfu/publish"
-    public fun pathCallSfuSubscribe(callId: String): String = "$PATH_CALLS/$callId/sfu/subscribe"
-    public fun pathCallSfuRenegotiate(callId: String): String = "$PATH_CALLS/$callId/sfu/renegotiate"
-    public fun pathCallSfuUnsubscribe(callId: String): String = "$PATH_CALLS/$callId/sfu/unsubscribe"
-    public fun pathCallSfuLeave(callId: String): String = "$PATH_CALLS/$callId/sfu/leave"
+    public fun pathCallSfuSession(callId: String): String = "$PATH_CALLS/${sfuCallSegment(callId)}/sfu/session"
+    public fun pathCallSfuPublish(callId: String): String = "$PATH_CALLS/${sfuCallSegment(callId)}/sfu/publish"
+    public fun pathCallSfuSubscribe(callId: String): String = "$PATH_CALLS/${sfuCallSegment(callId)}/sfu/subscribe"
+    public fun pathCallSfuRenegotiate(callId: String): String = "$PATH_CALLS/${sfuCallSegment(callId)}/sfu/renegotiate"
+    public fun pathCallSfuUnsubscribe(callId: String): String = "$PATH_CALLS/${sfuCallSegment(callId)}/sfu/unsubscribe"
+    public fun pathCallSfuLeave(callId: String): String = "$PATH_CALLS/${sfuCallSegment(callId)}/sfu/leave"
+
+    /**
+     * SCH-07 (review 2026-12-17): the call id is one path segment. An id with `/`, `?`, `#`, `%` or `\`, a dot segment,
+     * a blank or an over-long id would reach another endpoint with the bearer, so it is refused here.
+     */
+    private fun sfuCallSegment(callId: String): String {
+        require(callId.isNotBlank() && callId.length <= MAX_ID_LENGTH) { "invalid call id" }
+        require(callId != "." && callId != "..") { "invalid call id" }
+        require(callId.none { it in "/?#%\\" || it.isWhitespace() || it.code < 0x20 }) { "invalid call id" }
+        return callId
+    }
 
     /** Feature token advertised by hubs and clients that support E2EE group calls over Cloudflare Realtime SFU (C3, ADR-398). */
     public const val FEATURE_CALL_SFU: String = "sfu1"
@@ -295,6 +306,13 @@ public object HubContract {
      * The client passes it explicitly to the decoder; every other REST body keeps the 64 KiB default.
      */
     public const val MAX_DIRECTORY_SYNC_BODY_BYTES: Int = 2 * 1024 * 1024
+
+    /**
+     * SCH-10 (review 2026-12-17): body cap for one org-listing page. Fifty entries at their declared per-field caps
+     * (2048-char hub URL, name, description, signature) reach about 195 KiB of JSON; at 64 KiB a legal page read as
+     * "offline".
+     */
+    public const val MAX_ORG_LIST_BODY_BYTES: Int = 256 * 1024
 
     /**
      * What the hub spends on `members` in one directory sync page, in encoded bytes. The rest of a page (departments,

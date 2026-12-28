@@ -598,7 +598,8 @@ internal object HubSnapshotBuilder {
                     groupCount = 0,
                     isMine = isMine(d),
                     headIds = heads,
-                    headNames = heads.mapNotNull { nameByDevice[it] },
+                    // MSG-04: the same disambiguated label as People, so two heads called "Sam" can be told apart.
+                    headNames = heads.mapNotNull { disambiguated[it] ?: nameByDevice[it] },
                     hidden = d.hidden,
                 )
             }

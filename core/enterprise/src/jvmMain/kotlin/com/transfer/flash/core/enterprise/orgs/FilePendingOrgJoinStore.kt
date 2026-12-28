@@ -26,17 +26,35 @@ public class FilePendingOrgJoinStore(
 
     override suspend fun get(): PendingOrgJoin? = withContext(ioDispatcher) {
         if (Files.notExists(file.toPath())) return@withContext null
-        val plain = runCatching { vault.unprotect(file.readBytes()) }.getOrNull()
-        val join = try {
-            plain?.let(PendingOrgJoin::decode)
-        } finally {
-            plain?.fill(0)
+        val join = openOnce() ?: run {
+            kotlinx.coroutines.delay(RETRY_DELAY_MS)
+            openOnce()
         }
+        // F-05: one failed open (a locked or busy key vault) is not proof the key is gone; delete only after
+        // [UNREADABLE_LIMIT] launches in a row could not open it.
+        val counter = File(file.path + ".unreadable")
         if (join == null) {
-            FlashProbe.emit(OrgJoinFlow.PROBE, "step", "store", "result", "unreadable")
-            runCatching { Files.deleteIfExists(file.toPath()) }
+            val failures = (runCatching { counter.readText().trim().toInt() }.getOrDefault(0)) + 1
+            FlashProbe.emit(OrgJoinFlow.PROBE, "step", "store", "result", "unreadable", "count", failures)
+            if (failures >= UNREADABLE_LIMIT) {
+                runCatching { Files.deleteIfExists(file.toPath()) }
+                runCatching { Files.deleteIfExists(counter.toPath()) }
+            } else {
+                runCatching { counter.writeText(failures.toString()) }
+            }
+        } else {
+            runCatching { Files.deleteIfExists(counter.toPath()) }
         }
         join
+    }
+
+    private fun openOnce(): PendingOrgJoin? {
+        val plain = runCatching { vault.unprotect(file.readBytes()) }.getOrNull() ?: return null
+        return try {
+            runCatching { PendingOrgJoin.decode(plain) }.getOrNull()
+        } finally {
+            plain.fill(0)
+        }
     }
 
     override suspend fun put(join: PendingOrgJoin): Unit = withContext(ioDispatcher) {
@@ -47,10 +65,18 @@ public class FilePendingOrgJoinStore(
             plain.fill(0)
         }
         writeOwnerOnly(file, blob)
+        runCatching { Files.deleteIfExists(File(file.path + ".unreadable").toPath()) }
     }
 
     override suspend fun clear(): Unit = withContext(ioDispatcher) {
         Files.deleteIfExists(file.toPath())
+        runCatching { Files.deleteIfExists(File(file.path + ".unreadable").toPath()) }
         Unit
+    }
+
+    private companion object {
+        /** F-05: launches in a row that could not open the record before it is treated as lost. */
+        const val UNREADABLE_LIMIT: Int = 3
+        const val RETRY_DELAY_MS: Long = 250L
     }
 }

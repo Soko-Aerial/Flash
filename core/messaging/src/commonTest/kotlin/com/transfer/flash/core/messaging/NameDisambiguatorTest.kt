@@ -34,6 +34,7 @@ import com.transfer.flash.core.persistence.db.entity.RecentSearchEntity
 import com.transfer.flash.core.security.enterprise.EnrollmentCredentials
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -329,4 +330,14 @@ class NameDisambiguatorTest {
         statementDelegationSerial = 1L,
         lastSyncedAtMs = 0L,
     )
+
+    // MSG-05 (review 2026-12-17): fingerprints that share their last four hex digits still give two different labels.
+    @Test
+    fun equalShortSuffixesAreWidened() {
+        data class P(val id: String, val name: String, val fp: String)
+        val people = listOf(P("device-aaaa1111", "Sam", "0123a1f3"), P("device-bbbb2222", "Sam", "9876a1f3"))
+        val names = PeerNameDisambiguator.disambiguateMap(people, { it.id }, { it.name }, { it.fp })
+        assertEquals(2, names.values.toSet().size, names.toString())
+        assertTrue(names.values.all { it.startsWith("Sam (a1f3") }, names.toString())
+    }
 }
