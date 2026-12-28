@@ -40,7 +40,9 @@ jobs:
         # red test at a time (audit B5). Hardware-only tests self-skip when CI=true (set by Actions).
         # OPT-O21-05: add `test` so standalone JVM modules like :server have their tests executed in CI.
         # OPT-O21-06: omit --no-daemon to preserve HotSpot JIT and daemon cache between steps.
-        run: ./gradlew allTests testDebugUnitTest test assembleDebug --continue --stacktrace
+        # -x: that sample resolves the library from mavenLocal(), which is empty here. It has no tests, but resolving
+        # its `test` task failed the whole build before a single test ran (runs of 2026-12-07 and 2026-12-28).
+        run: ./gradlew allTests testDebugUnitTest test assembleDebug -x :sample:consumer-desktop:test --continue --stacktrace
 
       - name: Android lint (app)
         # Lint was driven to 0 errors on 2026-09-23 (audit 4.4); this keeps it there.

@@ -20223,3 +20223,12 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Fix:** `DefaultPeerNameDirectory.verifiedNameOf` returns levels 1 to 3 only. Both coordinators now use: verified name, stored name, the name in the request, then an older live name.
 - **Tests:** `FlashPairingCoordinatorTest`, `PairingCoordinatorNameTest`, `PeerNameDirectoryTest`, and the two desktop tests above.
 - **Status:** FIXED in source.
+
+## ERROR-1163 — CI on `dev` stopped before running any test
+
+- **Date / area:** 2026-12-28, `.github/workflows/ci.yml`. Same failure on 2026-12-07; the run of 2026-12-13 stopped earlier, on a 429 from Maven Central.
+- **Symptom:** `Could not determine the dependencies of task ':sample:consumer-desktop:test'`: `com.transfer.flash:core-engine:2.3.0-beta.1` not found. No test task ran, `--continue` included.
+- **Cause:** the unqualified `test` task also selects the desktop sample, which resolves the library only from `mavenLocal()`. That is empty on a CI runner, and the failure happens while Gradle plans the build.
+- **Fix:** CI excludes `:sample:consumer-desktop:test`; the sample has no tests. Its compile check stays manual (`ERROR-1040`).
+- **Verified:** CI's command with `--dry-run`, locally: before, the same failure and 0 test tasks planned; after, 56 planned. NOT yet confirmed on GitHub, where the full suite has not completed on `dev` in the three latest runs, so new failures may appear.
+- **Status:** FIXED in the workflow, waiting for a CI run.
