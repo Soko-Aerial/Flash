@@ -19898,3 +19898,23 @@ The same UID issue prevented three Robolectric suites from creating /root/.robol
 Status: OPEN
 
 The unchanged complete desktop retry passed including this test. Keep the timing issue open pending diagnosis if reproduced.
+
+## ERROR-1152 — Flash builds in the isolated namespace cannot take the Gradle journal lock from another project's daemon
+
+2026-12-18 · Linux JVM, `ERROR-1150` network namespace, shared Gradle user home `~/Projects/LinuxToolchains/gradle`.
+
+**Symptom.** Every Flash build stopped before configuration with `Timeout waiting to lock journal cache (.../caches/journal-1). It is currently in use by another process. Owner PID: …`. The owner was an idle Gradle 9.7.1 daemon of another project on the same machine (sigtrack-android).
+
+**Cause.** Gradle hands a cross-process cache lock over by sending the owner a UDP request on loopback. A build inside `unshare -n` has its own loopback, so the owner never hears the request and the waiter times out. The Flash machine lock (`/run/user/1000/flash-gradle.lock`) does not cover other projects' daemons that share the Gradle user home.
+
+**Fix used.** With the owner's authorisation (2026-12-18), the batch runner stops that project's Gradle daemons only when they are idle (≤ 10 CPU ticks in 5 s, `PWD` in that project), then builds. A busy daemon is left alone and the runner waits. Daemons restart on that project's next build.
+
+**Options for later.** A separate Gradle user home for Flash (needs a one-time online dependency fetch), or run Gradle outside the namespace and isolate only test JVMs.
+
+**Related.** In the same run `DesktopMediaStackSmokeTest` (4 cases) failed with `Start video capture for UID usb-0000:02:00.0-1 failed`: the test opens the workstation's real USB camera, which was busy or not openable under the namespace's user mapping. Environmental; unrelated to the review fixes. Re-run on a machine with a free camera before reading it as a regression.
+
+Status: WORKAROUND
+
+**Update 2026-12-28 (ERROR-1152).** Flash now has its own Gradle user home, `~/.cache/flash-gradle-home` on the internal drive, so no other project's daemon can hold its journal lock. The previous shared home and Android SDK under `~/Projects/LinuxToolchains` are gone: `~/Projects` is a USB drive that dropped out and had file-system damage around 2026-12-24. The dependency cache was cloned copy-on-write from `~/.cache/sigtrack-gradle-home`, and `~/Projects/LinuxToolchains/android-sdk` is now a link to `~/.cache/sigtrack-android-sdk` so the existing `local.properties` files keep working. Set `GRADLE_USER_HOME=~/.cache/flash-gradle-home` and `ANDROID_HOME=~/.cache/sigtrack-android-sdk` before a Flash build.
+
+Status: FIXED (stopping another project's daemons is no longer needed)

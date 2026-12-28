@@ -1,6 +1,6 @@
 # Internet calls through Cloudflare (Stream C)
 
-**Status:** PLANNED, not built.
+**Status (corrected 2026-12-18, review findings X-02, CALL-02):** HUB SIDE BUILT, CLIENT NOT WIRED, nothing deployed. The hub serves Cloudflare TURN and the `/api/v1/calls/{callId}/sfu/...` control plane (`server/calls/`, `HubServices.kt` `sfuSupported`). The client SFU transport, route selector, subscription planner and frame cryptor exist in `core/calling`, but neither host passes an `SfuSignalingClient` or `GroupMediaKeyProvider` to `CallCoordinator`, no `GROUP_SEALED_V1` media-key provider exists, and no client advertises `sfu1` (removed from the relay HELLO on 2026-12-18), so every group call runs LAN or TURN mesh. C3 cannot pass its checks (CFSFU-01..10) until that wiring lands.
 **Order:** starts only after Stream E reaches E4 (D-7).
 **Decisions:**
 - D-8: Cloudflare is the internet media provider.

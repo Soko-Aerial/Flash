@@ -1,6 +1,6 @@
 # Cross-Department Relay Chat Fix Plan (re-enrolled device cannot be reached through the Hub)
 
-Status: **PLANNED** (written 2026-12-01, nothing implemented). Authored read-only from a code diagnosis.
+Status (corrected 2026-12-18, review finding X-02): **PARTLY IMPLEMENTED.** In code: Phase 2 D2(a), a targeted single-peer refresh before reporting `KEY_CHANGED` (`DirectoryHubSealing.kt`), and Phase 3 D3, auto-accepting a sealing-key rotation bound to an anchored identity (commit `b0e66085`). Not confirmed: Phase 0 (the diagnosis has still not been checked against logs from the failing devices) and the remaining phases; check each against section 8 before calling it done. Written 2026-12-01 read-only from a code diagnosis.
 The diagnosis has **not** been confirmed with logs from the failing devices, so Phase 0 confirms it before
 anything else is built.
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not

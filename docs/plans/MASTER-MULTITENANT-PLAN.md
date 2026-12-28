@@ -1,6 +1,6 @@
 # Master server, organisation list, request to join, simple tenant console (Stream M)
 
-**Status:** PLANNED, not built. Owner decisions D-1..D-6, D-9..D-14, D-16 and D-18 (2026-12-07) are in [`FLASH-MASTER-ROADMAP.md`](FLASH-MASTER-ROADMAP.md) §1. Do not re-ask them.
+**Status (corrected 2026-12-18, review finding X-02):** M1 host-verified, NOT deployed (see §5.9); later phases per their own reports. Owner decisions D-1..D-6, D-9..D-14, D-16 and D-18 (2026-12-07) are in [`FLASH-MASTER-ROADMAP.md`](FLASH-MASTER-ROADMAP.md) §1. Do not re-ask them.
 
 **Second round of owner answers (2026-12-07), already built into this plan:**
 - **Console:** master organisations get a simplified console with no phone proof, no approver phone, optional TOTP, and no recovery codes or key screens. Self-hosted servers keep today's strict console (D-13, §10.1).

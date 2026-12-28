@@ -1,4 +1,20 @@
-# Flash handoff | 16 December 2026
+# Flash handoff | 18 December 2026
+
+## 2026-12-18 · Review 2026-12-17 fixes (branch `fix/review-2026-12-17`)
+
+Branch `fix/review-2026-12-17` from `dev` at `199b9245`. Local only, uncommitted. No push, deployment or ADB. Works through the 127 findings of the 2026-12-17 review (`/tmp/opencode/flash-review-2026-12-17/CONSOLIDATED.md`) in its suggested order. Decisions are in ADR-407; device checks are `REV-*` in `docs/testing/TEST-BACKLOG.md` (section "2026-12-18 — Review 2026-12-17 fixes").
+
+**Fixed (all ten Highs).** F-01, TP-01 (schema 24→25, `ChunkUnits`), J-01, E1, A-01, F1, CALL-01, CALL-02/X-03 (`sfu1` no longer advertised), TH-01/TH-02, D1/D2.
+
+**Fixed (Mediums and Lows).** F-02..F-05, F-07..F-09, F-11; TP-02, TP-03/ENG-02; J-02..J-05, J-07; SCH-01..SCH-11 (including the SCH-05 ZWNJ rule, SCH-08 IPv6 hosts and SCH-09 malformed org-join text); E2..E4; A-02..A-05, A-07; F2..F7; D3..D11; NET-01; TH-03..TH-06; CALL-03, 04, 06, 07, 09, 10, 11, 13; SRV-01, SRV-02, SRV-04..SRV-08, SRV-03 (visibility before key lookup); M1..M3; L1, L3..L5; MSG-02..MSG-05; ENG-01, ENG-03, ENG-04; SH-01, SH-02; X-02, X-05. A-06 was already gone.
+
+**Not changed, with reason.** F8 and F9 do not apply to the current list code (the entrance check already uses the row's own index; rows read the id set once). F-06 (an async write would race the name loop). D12 (bounds re-resolve per batch already). TH-06's premise was wrong: `isReduceMotionEnabled` is not public in any SDK through 37, so the fix logs the failed lookup once instead of calling it directly.
+
+**Owner decisions.** X-01 release version; v2.4.0 ADR-381–384 reconciliation; C3 ship-or-drop (CALL-02, CALL-05, CALL-08); SRV-09; L7; light-palette visual sign-off; MSG-01 hold policy; TH-07 navigation timing; L8 CSRF across tabs (needs a master migration or a scheme change).
+
+**Deferred pending measurement or devices.** DISC-01 (must keep ERROR-1132 behaviour; `REV-DISC01-01`), ENG-05, L2, SRV-03 pagination (contract change), TP-04/TP-05/L6 (migrations), CALL-12 (desktop visual).
+
+**Build environment.** Flash builds in the `ERROR-1150` namespace could not take the shared Gradle journal lock from another project's idle daemon (`ERROR-1152`). With the owner's authorisation the batch runner now stops that project's daemons only when idle. `DesktopMediaStackSmokeTest` needs the workstation camera and fails when it is busy (environmental).
 
 ## 2026-12-16 · Chat customization C6–C12 final clean host check
 

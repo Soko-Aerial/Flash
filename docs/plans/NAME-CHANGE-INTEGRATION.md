@@ -1,6 +1,6 @@
 # Name-Change Integration Plan (device name -> Hub -> directory -> peers)
 
-Status: **PLANNED** (written 2026-12-01, nothing implemented). Authored read-only from four code reviews.
+Status (corrected 2026-12-18, review finding X-02): **IMPLEMENTED in code (ADR-387 D1–D8), device checks open.** `PUT /api/v1/device/name` (`DeviceNameRoutes.kt`, `DeviceNameService.kt`), the admin name lock (`name_locked_by_admin`, `MeDto.nameLocked`), the renewal name (`RenewRequest.friendlyName`) and the client name sync are in. On 2026-12-18 the client also re-reads its hub record on every directory bump (review E3), so a lock, unlock or admin rename applies without a reconnect. Written 2026-12-01 read-only from four code reviews; the steps below are kept as the record of the plan.
 Audience: an implementing agent that may be a **less capable model**. Follow this file literally. Do not
 skip a step, do not "simplify", do not mark anything done without its evidence (section 9).
 

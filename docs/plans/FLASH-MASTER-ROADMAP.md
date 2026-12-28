@@ -1,6 +1,6 @@
 # Flash master roadmap: encode once, master organisation list, internet calls
 
-**Status:** PLANNED. Nothing in this roadmap is built. Written 2026-12-07 from the owner's decisions in chat.
+**Status (corrected 2026-12-18, review finding X-02):** PARTLY BUILT, nothing deployed. Stream M: M1 (server on PostgreSQL) is host-verified and not deployed to the test server ([`MASTER-MULTITENANT-PLAN.md`](MASTER-MULTITENANT-PLAN.md) §5.9); `server/master/` holds the master server and tenant runtimes. Stream C: the hub half (`server/calls/`: Cloudflare TURN and the SFU control plane, ADR-398) is in code; the client C3 stack is not wired into either host and `sfu1` is not advertised (see [`INTERNET-CALLS-CLOUDFLARE-PLAN.md`](INTERNET-CALLS-CLOUDFLARE-PLAN.md)). Stream E (encode once, ADR-393) is not built. Written 2026-12-07 from the owner's decisions in chat.
 
 **Read first:** `AGENTS.md`, `logs/handoff.md`, [`IMPLEMENTER-EXPECTATIONS.md`](IMPLEMENTER-EXPECTATIONS.md) (what "done" means here) and `docs/plans/HUB-QUALITY-CONTRACT.md`. Both apply to every phase below. The bar they set is the minimum.
 

@@ -10912,3 +10912,175 @@ Implemented Phases 0–4 and 6 on `feature/chrome-backdrop-blur` (host-verified 
 - **Pass:** Owner explicitly marks PASS (and confirms Phase 5 is skipped or approved).
 - **Source:** `docs/plans/CHROME-BACKDROP-BLUR.md` §4 Phase 4/5, §10, Q4, ADR-403.
 - **Status:** TODO.
+
+## 2026-12-18 — Review 2026-12-17 fixes (branch `fix/review-2026-12-17`)
+
+Host tests cover the logic of each fix below; these checks need real devices, a hub or a person looking at the screen. Findings are named as in `/tmp/opencode/flash-review-2026-12-17/CONSOLIDATED.md`.
+
+### REV-F01-01 — A hub directory outage does not destroy a colleague's message (F-01)
+- **Setup:** Test hub; two enrolled devices A and B in different departments, never paired, B not yet in A's directory cache (fresh install of A).
+- **Steps:** Stop the hub's REST directory (or block `/api/v1/directory/*` at the proxy) while the relay stays up; send a 1:1 Hub message from B to A; restore the directory after 2 minutes.
+- **Pass:** A does not show or drop the message while the directory is down (the hub keeps it queued: `RETRY_LATER`, not acked); after the directory returns, A receives it once. Logs show standing `UNAVAILABLE`, never `UNKNOWN`, during the outage.
+- **Source:** Review F-01; `HubPeerDirectory.standing`, `HubChatBridge.handleInbound`.
+- **Status:** TODO.
+
+### REV-TP01-01 — Resume across a performance-profile change (TP-01, X-06)
+- **Setup:** Phone and desktop paired on LAN; a 2 GB file.
+- **Steps:** Start the send on the high profile (64 KiB chunks); interrupt at about 40 %; switch the sending device to battery saver (16 KiB chunks); resume. Repeat with the switch in the other direction, and once with a Hub-to-LAN resume.
+- **Pass:** The resume continues from about 40 % (not 0 %, not a skipped prefix), the receiver's SHA-256 check passes, and the file opens. The first launch after upgrading to schema 25 keeps existing finished transfers in History.
+- **Source:** Review TP-01, X-06; `ChunkUnits`, `RealFlashTransferRepository.resumeIndexesFor`, schema step 24→25.
+- **Status:** TODO.
+
+### REV-J01-01 — A resume tapped while the sender is away reaches it when it comes back (J-01, J-02)
+- **Setup:** Phone receiving a large file from the desktop on LAN.
+- **Steps:** Interrupt the transfer by quitting Flash on the desktop; on the phone tap Resume; start Flash on the desktop within one minute. Repeat, but leave the desktop off past the retry window. Also force-stop the phone mid-receive, restart it, and let the sender resume at once.
+- **Pass:** First case: the transfer resumes without a second tap. Second case: the row fails with "Couldn't reach the sender's device. Try again when it's nearby and connected." Third case: the receive resumes from its saved progress, not from 0 %.
+- **Source:** Review J-01, J-02; `deliverOutgoingControl`, `onPeerSessionUp`.
+- **Status:** TODO.
+
+### REV-SCH02-01 — Unreadable sealing pins fail closed and say so (SCH-02)
+- **Setup:** Desktop enrolled in the test hub with at least one Hub conversation; quit Flash.
+- **Steps:** Corrupt one line of the stored sealing-pins file (keep a backup); start Flash; try to send a Hub message; restore the file and restart.
+- **Pass:** Nothing is sent unsealed or re-pinned while the file is damaged; the conversation shows the switched-off notice. After the restore, sending works and no "key changed" warning appears.
+- **Source:** Review SCH-02; `HubSealingPinsUnavailableException`, `HubSealingStatus.PINS_UNAVAILABLE`.
+- **Status:** TODO.
+
+### REV-E1-01 — Desktop says when it could not open saved chats (E1)
+- **Setup:** Desktop with existing chats; quit Flash; make the chat database unreadable (rename the key file aside, keep a backup).
+- **Steps:** Start Flash and open Chats; then restore the file and restart.
+- **Pass:** Chats shows "Your chats are still saved on this computer, but Flash couldn't open them this time. Nothing has been deleted. Quit Flash and open it again." with a "Quit Flash" button that quits; after the restore all chats are back.
+- **Source:** Review E1; `DesktopEngine.chatsUnavailable`, `DesktopChatListPane`.
+- **Status:** TODO.
+
+### REV-A01-01 — Saving a long video to the gallery does not freeze the app (A-01)
+- **Setup:** Android phone; a received 1 GB video in a chat.
+- **Steps:** Tap Save to gallery, then scroll the chat and open another conversation while it saves.
+- **Pass:** No ANR dialog and no visible freeze; the video appears in the gallery when the save finishes.
+- **Source:** Review A-01; `MainActivity.saveMediaToGallery` (now suspend, IO).
+- **Status:** TODO.
+
+### REV-F1-01 — Sending while scrolled up keeps your message in view (F1)
+- **Setup:** Phone and desktop, a conversation with several hundred messages.
+- **Steps:** Scroll far up; send a message; then scroll up again, wait for a peer's incoming message, and drag the list while the jump-to-bottom animation runs.
+- **Pass:** After sending, the list lands on your new message and stays there (no snap back). An incoming message while scrolled up does not move the viewport. Dragging during the animation stops it where you let go.
+- **Source:** Review F1; `FlashChatScrollMath.settleDecision`.
+- **Status:** TODO.
+
+### REV-D1D2-01 — Second launch after a crash; huge and looping folder drops (D1, D2)
+- **Setup:** Desktop on Windows and Linux.
+- **Steps:** Kill Flash with the task manager, start it, then start it again from the launcher. Drop a folder with 20,000 files onto a chat; drop a folder that contains a symbolic link (or junction) to its own parent.
+- **Pass:** The second start brings the running window forward. The window stays responsive during both drops; the 20,000-file drop adds 10,000 files and says "Only the first 10000 files were added…"; the looping folder finishes with each real file once.
+- **Source:** Review D1, D2; `SingleInstanceController.publishPortFile`, `DroppedFiles`.
+- **Status:** TODO.
+
+### REV-E2E3-01 — Department move, demotion and name lock apply without a reconnect (E2, E3, J-03)
+- **Setup:** Test hub; a department head's device enrolled in Design, connected.
+- **Steps:** In the admin console move the device to Sales; then open its announcement composer and Browse groups. Demote it to member. Lock its name and rename it; then unlock.
+- **Pass:** Within a few seconds of each change and without reconnecting: the composer offers Sales (not Design) and posting to Sales works; after the demotion the composer is gone; the locked rename appears on the device and renaming is refused with the lock explained; after the unlock the person can rename again.
+- **Source:** Review E2, E3, J-03; `RealFlashChatRepository.refreshHubSelf`, DIR_SYNC handlers.
+- **Status:** TODO.
+
+### REV-TH-01 — Light theme accent and amber labels (TH-01, TH-02)
+- **Setup:** Phone and desktop in the default light theme.
+- **Steps:** Look at selected rows in the navigation rail, Settings and share sheets; open a group's join requests with a "Previously removed" requester; open the Hub status tones.
+- **Pass:** Selected-row indicators are clearly visible on the grey selected surface; amber labels are readable. Owner confirms the slightly darker light-theme teal (`pulse600`) is acceptable.
+- **Source:** Review TH-01, TH-02; `FlashColors.light().accentPrimary`, `statusTransfer` for amber text.
+- **Status:** TODO.
+
+### REV-M2-SRV02-01 — Master console and large offline group fan-out on the test server (M2, SRV-02)
+- **Setup:** Test server only (D-16); a group of 200 members, most offline.
+- **Steps:** Send a group message while browsing the master console; measure the sender's ack time and console response times; check that each offline member gets the message on reconnect.
+- **Pass:** The ack arrives well under the previous per-member cost (record the numbers in `logs/experiments.md`); console pages stay responsive; every member receives the message exactly once; sessions still expire after 30 idle minutes.
+- **Source:** Review M2, SRV-02; `MasterAuth.session`, `MailboxQueue.enqueueAll`.
+- **Status:** TODO.
+
+### REV-A02-01 — The Quick Settings tile never claims "discoverable" before it is (A-02)
+- **Setup:** Android phone with the Flash tile added; Flash not running.
+- **Steps:** Tap the tile; watch it for 5 seconds. Repeat with the phone in battery saver and once with Flash's background start blocked (deny notifications on Android 13+).
+- **Pass:** The tile reads "Starting…" (inactive) until the service runs, then shows the real state; when the start fails it returns to the off state within 5 s instead of showing "on".
+- **Source:** Review A-02; `FlashTileService`, `FlashTileMath.startingSpec`.
+- **Status:** TODO.
+
+### REV-A03-01 — Answering a call from the lock screen on a cold start (A-03)
+- **Setup:** Phone with Flash force-stopped; desktop paired.
+- **Steps:** Call the phone from the desktop; answer from the full-screen notification.
+- **Pass:** The call connects within the ring (up to 10 s of engine start), and the answer is not lost or turned into a missed call.
+- **Source:** Review A-03; `MainActivity.CallAnswerIntentHost`, `COLD_START_ANSWER_WAIT_MS`.
+- **Status:** TODO.
+
+### REV-A04-01 — A share survives the app being killed in the picker (A-04, J-06)
+- **Setup:** Phone with "Don't keep activities" on (Developer options).
+- **Steps:** Share a photo from Gallery to Flash; while the target picker is open, switch away and back.
+- **Pass:** The share sheet reopens with the same photo; nothing is sent twice.
+- **Source:** Review A-04, J-06; `STATE_SHARE_PENDING`.
+- **Status:** TODO.
+
+### REV-J07-01 — Hardware video is advertised only where it exists (J-07)
+- **Setup:** One phone with a hardware H.264 encoder and decoder, and one emulator or device with software codecs only.
+- **Steps:** Pair each with the desktop; start a video call; read the feature list in the debug view.
+- **Pass:** `hwv1` appears for the hardware phone and not for the software-only device; the video call works on both.
+- **Source:** Review J-07; `AndroidHardwareVideo`.
+- **Status:** TODO.
+
+### REV-SH01-01 — Minimising the desktop window pauses a playing video (SH-01)
+- **Setup:** Desktop; a received video open in the viewer.
+- **Steps:** Play the video; minimise the window; restore it after 10 s.
+- **Pass:** Playback (and its audio) stops when minimised and the position is where it was left.
+- **Source:** Review SH-01; `FlashVideoSurface.jvm.kt`.
+- **Status:** TODO.
+
+### REV-D8-01 — Desktop settings survive a crash during save and are written off the UI thread (D8, D9, D10)
+- **Setup:** Desktop with non-default settings; home directory on a slow disk (USB or network share) if available.
+- **Steps:** Change several settings quickly; kill Flash with `kill -9` straight after a change; restart. Separately, receive a burst of "suggested look" frames.
+- **Pass:** No setting is reset to its default after the kill (at worst the change made in the last second is lost); the window never stalls while saving; `settings.properties.bak` exists.
+- **Source:** Review D8, D9, D10; `DesktopSettingsStore`, `DesktopEngine.updateSettings`.
+- **Status:** TODO.
+
+### REV-F3-01 — Reactions do not flicker back while the server catches up (F3)
+- **Setup:** Two devices in a chat over a slow link (Hub relay with added latency if available).
+- **Steps:** Add a reaction, remove it, add another in quick succession.
+- **Pass:** The reaction bar shows each change at once and never reverts to an older state before settling.
+- **Source:** Review F3; `FlashPendingReactions`.
+- **Status:** TODO.
+
+### REV-TH03-01 — Light-theme link colour and accent (TH-03, TH-04)
+- **Setup:** Phone and desktop in the light theme, the default accent and one custom accent.
+- **Steps:** Open a chat with links, a selected chat row and a transfer in progress.
+- **Pass:** Links (pulse700) and the accent (pulse600) read clearly on every surface; the owner accepts the darker light-theme accent. No glass blur appears on a low-tier device.
+- **Source:** Review TH-01..TH-04.
+- **Status:** TODO (owner visual sign-off).
+
+### REV-E4-01 — The hub status explains why the hub closed the connection (E4)
+- **Setup:** Desktop and phone enrolled in the test hub.
+- **Steps:** Restart the hub; move a device to another department in the admin console; re-enrol a device.
+- **Pass:** Settings shows "Offline, the hub is restarting", "Offline, your department changed" and "Offline, this device was set up again" respectively; never "signed in on another device".
+- **Source:** Review E4; `HubStatus.kickReason`, `FlashHubStatusMath`.
+- **Status:** TODO.
+
+### REV-SRV05-01 — An expired announcement disappears from devices that already had it (SRV-05)
+- **Setup:** Test hub; two devices; post an announcement that expires in 3 minutes.
+- **Steps:** Let both devices sync it; wait for expiry plus one housekeeping minute; let them sync again.
+- **Pass:** The announcement is gone from both devices without a full resync.
+- **Source:** Review SRV-05; `AnnouncementStore.purgeExpiredAndOldTombstones`.
+- **Status:** TODO (test server first, D-16).
+
+### REV-CALL-01 — Group call over the SFU when every member is on the LAN (CALL-01, CALL-03, CALL-04, CALL-06, CALL-07)
+- **Setup:** Test hub with the SFU enabled; three devices on one LAN.
+- **Steps:** Start a group video call; drop the SFU mid-call (block its address); hang up while the SFU is unreachable.
+- **Pass:** The call connects through the SFU using the hub's TURN servers; when the SFU drops, the call falls back to mesh; hang-up completes within about 2 s even with the SFU unreachable.
+- **Source:** Review CALL-01..07. Blocked by the owner's C3 ship-or-drop decision (CALL-02).
+- **Status:** TODO (blocked).
+
+### REV-DISC01-01 — Rename back and forth on the LAN (DISC-01, not yet fixed)
+- **Setup:** Phone and desktop on one LAN.
+- **Steps:** Rename the phone A→B→A within a minute; watch Nearby on the desktop. Then quit Flash on the phone while B's mDNS record is still cached.
+- **Pass:** Nearby shows A after the second rename, and after the quit the phone is shown as gone, not as A.
+- **Source:** Review DISC-01 (deferred: the fix needs this check to protect the ERROR-1132 behaviour).
+- **Status:** TODO.
+
+### REV-TH05-01 — Scrubbing to the painted edge of a progressive video (TH-05)
+- **Setup:** Phone receiving a long variable-bitrate video, opened while it downloads.
+- **Steps:** Drag the scrubber to the end of the lighter "verified" band.
+- **Pass:** Playback starts there without jumping back; the band trails the received bytes by the safety margin.
+- **Source:** Review TH-05; `FlashProgressiveSeekMath.paintedReadableFraction`.
+- **Status:** TODO.
