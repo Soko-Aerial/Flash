@@ -110,7 +110,7 @@ public class RoomTransferStore(
                 )
             },
         )
-        transferDao.dismiss(transferIds)
+        transferDao.dismiss(transferIds, now)
     }
 
     override suspend fun undismissStored(transferIds: List<String>) {
@@ -120,7 +120,7 @@ public class RoomTransferStore(
     override suspend fun dismissedTransferIds(sinceMs: Long): Set<String> =
         transferDao.dismissedIds(sinceMs).toSet()
 
-    override suspend fun deleteStoredBefore(beforeMs: Long): Int = transferDao.deleteBefore(beforeMs)
+    override suspend fun deleteStoredBefore(beforeMs: Long): Int = transferDao.deleteWithChunksBefore(beforeMs)
 
     override suspend fun setBytesDone(transferId: String, bytesDone: Long) {
         transferDao.setBytesDone(transferId, bytesDone)
@@ -152,14 +152,32 @@ public class RoomTransferStore(
         transferChunkDao.doneChunks(transferId)
 
     override suspend fun markChunksDone(transferId: String, indexes: List<Int>) {
-        transferChunkDao.insertAll(indexes.map { TransferChunkEntity(transferId, it, done = true) })
+        markChunksDone(transferId, indexes, chunkSize = 0)
+    }
+
+    override suspend fun markChunksDone(transferId: String, indexes: List<Int>, chunkSize: Int) {
+        transferChunkDao.upsertAll(indexes.map { TransferChunkEntity(transferId, it, done = true, chunkSize = chunkSize.coerceAtLeast(0)) })
+    }
+
+    override suspend fun doneChunkSize(transferId: String): Int? =
+        transferChunkDao.doneChunkSizes(transferId).singleOrNull()?.takeIf { it > 0 }
+
+    override suspend fun replaceDoneChunks(transferId: String, indexes: List<Int>, chunkSize: Int) {
+        transferChunkDao.replaceChunks(
+            transferId,
+            indexes.map { TransferChunkEntity(transferId, it, done = true, chunkSize = chunkSize.coerceAtLeast(0)) },
+        )
     }
 
     /** One transaction for chunks + byte counter (OPT-O06-07) instead of two commits. */
     override suspend fun recordProgress(transferId: String, indexes: List<Int>, bytesDone: Long) {
+        recordProgress(transferId, indexes, bytesDone, chunkSize = 0)
+    }
+
+    override suspend fun recordProgress(transferId: String, indexes: List<Int>, bytesDone: Long, chunkSize: Int) {
         transferDao.recordProgress(
             transferId = transferId,
-            chunks = indexes.map { TransferChunkEntity(transferId, it, done = true) },
+            chunks = indexes.map { TransferChunkEntity(transferId, it, done = true, chunkSize = chunkSize.coerceAtLeast(0)) },
             bytesDone = bytesDone,
         )
     }
@@ -171,5 +189,5 @@ public class RoomTransferStore(
     override suspend fun purgeFinishedChunks(): Int = transferChunkDao.purgeFinishedChunks()
 
     override suspend fun allDoneChunks(): List<TransferStore.ChunkRef> =
-        transferChunkDao.allDoneChunks().map { TransferStore.ChunkRef(it.transferId, it.chunkIndex) }
+        transferChunkDao.allDoneChunks().map { TransferStore.ChunkRef(it.transferId, it.chunkIndex, it.chunkSize) }
 }

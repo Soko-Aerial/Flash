@@ -11,6 +11,7 @@ import com.transfer.flash.core.common.result.FlashResult
 import com.transfer.flash.core.common.result.runSuspendCatching
 import com.transfer.flash.core.transfer.chunked.ChunkFrame
 import com.transfer.flash.core.transfer.chunked.ChunkSource
+import com.transfer.flash.core.transfer.chunked.ChunkUnits
 import com.transfer.flash.core.transfer.chunked.Chunker
 import com.transfer.flash.core.transfer.chunked.FileMeta
 import com.transfer.flash.core.transfer.chunked.ResumeBitVector
@@ -290,6 +291,9 @@ public class RealFlashTransferRepository(
     }
 
     public companion object {
+        /** A transfer whose persisted rows disagree on their chunk size (TP-01). */
+        private const val UNIT_MIXED: Int = -1
+
         /** How long a finished or interrupted row is kept for the Transfers list after its last change (C-05). */
         public const val HISTORY_RETENTION_MS: Long = 30L * 24 * 60 * 60 * 1000
 
@@ -380,6 +384,25 @@ public class RealFlashTransferRepository(
      * dispatcher is registered.
      */
     private val pauseIntents = mutableSetOf<String>()
+
+    /**
+     * J-01: receive-side RESUME intents the host could not deliver (no session to the sender yet), by transfer id.
+     * Replayed by [onPeerSessionUp]. Guarded by [registryLock].
+     */
+    private val undeliveredResumes = mutableMapOf<String, OutgoingControl>()
+
+    /** J-01: transfers whose undelivered-RESUME timer is running. Guarded by [registryLock]. */
+    private val undeliveredResumeWatch = mutableSetOf<String>()
+
+    /**
+     * J-01: retried receives whose C-08 timer starts only once their RESUME has left the device: transfer id -> bytes at
+     * retry. Guarded by [registryLock].
+     */
+    private val retryWatchAwaitingDelivery = mutableMapOf<String, Long>()
+
+    /** True once a host runs [deliverOutgoingControl]; without one (an SDK host collecting itself) C-08 arms at once. */
+    @Volatile
+    private var hostReportsControlDelivery: Boolean = false
 
     /**
      * Voice-call quiet hint. While active, live and newly registered dispatchers reduce only their
@@ -800,7 +823,32 @@ public class RealFlashTransferRepository(
             )
             return
         }
-        val initialConfirmed = if (confirmResumeWithReceiver) emptyList() else doneIndexes
+        // TP-01: the stored indexes are bytes only in the chunk size they were confirmed in. Re-express them in this
+        // attempt's chunk size (or drop them when the unit is unknown) and store them in that unit before any progress
+        // row is added, so the set never mixes units.
+        val sendChunkSize = chunker.plan(meta, transferProfile.chunkSizeBytes).chunkSize
+        val resumableIndexes = if (doneIndexes.isEmpty()) {
+            doneIndexes
+        } else {
+            val storedUnit = runSuspendCatching { store?.doneChunkSize(transferId) }.getOrNull()
+            if (storedUnit == sendChunkSize) {
+                doneIndexes
+            } else {
+                val converted = if (storedUnit == null) {
+                    emptyList()
+                } else {
+                    ChunkUnits.convert(doneIndexes, storedUnit, sendChunkSize, fileSize)
+                }
+                FlashLog.i(
+                    "TRANSFER",
+                    "resume units transferId=$transferId stored=${storedUnit ?: "unknown"} now=$sendChunkSize " +
+                        "kept=${converted.size}/${doneIndexes.size}",
+                )
+                runSuspendCatching { store?.replaceDoneChunks(transferId, converted, sendChunkSize) }
+                converted
+            }
+        }
+        val initialConfirmed = if (confirmResumeWithReceiver) emptyList() else resumableIndexes
         val dispatcher = MultiStreamDispatcher(
             chunker = chunker,
             meta = meta,
@@ -849,7 +897,7 @@ public class RealFlashTransferRepository(
                         if (fresh.isNotEmpty()) {
                             routeContinuity?.recordLanVerifiedChunks(transferId, fileId, fresh)
                         }
-                        store?.recordProgress(transferId, fresh, progress.bytesDone)
+                        store?.recordProgress(transferId, fresh, progress.bytesDone, sendChunkSize)
                         fresh.forEach { persistedChunks.markReceived(it) }
                         persistedBytesDone = progress.bytesDone
                     }
@@ -1211,8 +1259,14 @@ public class RealFlashTransferRepository(
             } else {
                 emitIncoming(transferId.value, ACTION_RESUME)
             }
+            // J-01: when the host reports delivery, the C-08 timer starts once the RESUME has actually left, so a
+            // sender that was never asked is not blamed for not resuming.
+            val armOnDelivery = transfer.state == FlashTransferState.Failed && hostReportsControlDelivery
+            if (armOnDelivery) registryLock.withLock { retryWatchAwaitingDelivery[transferId.value] = transfer.bytesDone }
             emitOutgoing(transferId.value, transfer.peerDeviceId, ACTION_RESUME)
-            if (transfer.state == FlashTransferState.Failed) watchRetriedReceive(transferId.value, transfer.bytesDone)
+            if (transfer.state == FlashTransferState.Failed && !armOnDelivery) {
+                watchRetriedReceive(transferId.value, transfer.bytesDone)
+            }
             return FlashResult.Success(Unit)
         }
 
@@ -1423,7 +1477,9 @@ public class RealFlashTransferRepository(
     ): Boolean {
         val confirmedLanBytes = runSuspendCatching {
             val done = store?.doneChunks(transferId).orEmpty()
-            if (done.isEmpty()) 0L else minOf(fileSize, done.size.toLong() * performanceMode().transfer.chunkSizeBytes)
+            // X-06/TP-01: count in the unit the indexes were stored in; an unknown unit proves no bytes.
+            val unit = if (done.isEmpty()) null else store?.doneChunkSize(transferId)
+            if (unit == null) 0L else minOf(fileSize, done.size.toLong() * unit)
         }.getOrDefault(0L)
         val measured = if (fileSize > 0L) fileSize else measureSourceBytes(fileUri) ?: return false
         if (measured <= 0L) return false
@@ -1744,10 +1800,10 @@ public class RealFlashTransferRepository(
 
     /**
      * ERROR-1073: the chunk size in which each [receiverDone] vector's indexes were recorded, when
-     * this process knows it. The persisted done-set carries no chunk size (no schema change was
-     * made), so a vector loaded at startup has no entry here, and neither does one that saw a
-     * different FILE_START chunk size. [receiveAvailability] refuses to turn such a vector into
-     * bytes. Guarded by [receiverDoneLock].
+     * this process knows it. Since schema 25 (TP-01) the persisted rows carry their unit, so a vector
+     * loaded at startup has an entry when all its rows agree; a legacy or mixed vector has none.
+     * [receiveAvailability] refuses to turn a vector without an entry into bytes, and
+     * [resumeIndexesFor] converts or drops it. Guarded by [receiverDoneLock].
      */
     private val doneSetChunkSize = mutableMapOf<String, Int>()
 
@@ -1821,10 +1877,14 @@ public class RealFlashTransferRepository(
         }
         val rows = activeStore.allDoneChunks()
         val highest = HashMap<String, Int>()
+        // TP-01: the one unit all of a transfer's rows agree on; UNIT_MIXED (or 0 = legacy) means unknown.
+        val units = HashMap<String, Int>()
         for (row in rows) {
             if (row.chunkIndex < 0) continue
             val seen = highest[row.transferId]
             if (seen == null || row.chunkIndex > seen) highest[row.transferId] = row.chunkIndex
+            val unit = units[row.transferId]
+            if (unit == null) units[row.transferId] = row.chunkSize else if (unit != row.chunkSize) units[row.transferId] = UNIT_MIXED
         }
         val built = HashMap<String, ResumeBitVector>(highest.size * 2)
         for ((id, top) in highest) built[id] = ResumeBitVector(top + 1)
@@ -1835,16 +1895,63 @@ public class RealFlashTransferRepository(
         receiverDoneLock.withLock {
             for ((id, bits) in built) {
                 receiverDone[id]?.let { live -> bits.reconcile(live.doneIndexes()) }
+                val hadLive = receiverDone[id] != null
+                val liveUnit = doneSetChunkSize[id]
                 receiverDone[id] = bits
-                // The persisted rows carry no chunk size: units unknown until proven (ERROR-1073).
                 dropVectorCachesLocked(id)
+                // ERROR-1073/TP-01: indexes are bytes only in a known unit that a live vector does not contradict.
+                val storedUnit = units[id]?.takeIf { it > 0 }
+                if (storedUnit != null && (!hadLive || liveUnit == storedUnit)) doneSetChunkSize[id] = storedUnit
             }
         }
     }
 
-    /** Synchronous resume seed for the receive pipeline; empty when nothing was persisted. */
+    /** The raw done-set of [transferId], in whatever unit it was recorded; see [resumeIndexesFor] for a resume seed. */
     public fun receiverDoneIndexes(transferId: String): List<Int> =
         receiverDoneLock.withLock { receiverDone[transferId]?.doneIndexes() ?: emptyList() }
+
+    /**
+     * Synchronous resume seed for a FILE_START in [chunkSize]-byte chunks of a [totalBytes] file (TP-01).
+     *
+     * The done-set is converted when it was recorded in another known chunk size and dropped when its unit is unknown
+     * (a legacy row, or rows that disagree), so the receiver never pre-marks bytes it does not hold. Afterwards the
+     * vector is in [chunkSize] units, in memory and in the store. Empty when nothing usable was persisted.
+     */
+    public fun resumeIndexesFor(transferId: String, chunkSize: Int, totalBytes: Long): List<Int> {
+        if (chunkSize <= 0) return emptyList()
+        var replaced: List<Int>? = null
+        val seed = receiverDoneLock.withLock {
+            val existing = receiverDone[transferId]
+            if (existing == null) {
+                noteDoneSetUnitsLocked(transferId, chunkSize)
+                return@withLock emptyList()
+            }
+            val unit = doneSetChunkSize[transferId]
+            if (unit == chunkSize) return@withLock existing.doneIndexes()
+            val converted = if (unit == null) emptyList() else ChunkUnits.convert(existing.doneIndexes(), unit, chunkSize, totalBytes)
+            dropVectorCachesLocked(transferId)
+            if (converted.isEmpty()) {
+                receiverDone.remove(transferId)
+            } else {
+                receiverDone[transferId] = ResumeBitVector(converted.last() + 1).also { it.reconcile(converted) }
+            }
+            doneSetChunkSize[transferId] = chunkSize
+            replaced = converted
+            converted
+        }
+        replaced?.let { converted ->
+            runCatching {
+                FlashLog.i("TRANSFER", "receive resume units transferId=$transferId now=$chunkSize kept=${converted.size}")
+            }
+            val activeStore = store
+            if (activeStore != null) {
+                repositoryScope.launch(workerDispatcher) {
+                    runSuspendCatching { activeStore.replaceDoneChunks(transferId, converted, chunkSize) }
+                }
+            }
+        }
+        return seed
+    }
 
     /**
      * Task 4: how much of an in-progress receive is safe to read right now.
@@ -1923,12 +2030,10 @@ public class RealFlashTransferRepository(
                 }
                 // Desktop's checkpoint is byte-aligned to this receive's chunk size.
                 if (chunkSize > 0) doneSetChunkSize[transferId] = chunkSize
-            } else {
-                noteDoneSetUnitsLocked(transferId, chunkSize)
             }
         }
         if (verifiedIndexes != null) return verifiedIndexes
-        val lanDone = receiverDoneIndexes(transferId)
+        val lanDone = resumeIndexesFor(transferId, chunkSize, totalBytes)
         val hubCovered = routeContinuity?.coveredLanChunksFromHub(
             fileId = fileId,
             fileName = fileName,
@@ -1952,11 +2057,12 @@ public class RealFlashTransferRepository(
         chunkSize: Int,
         destPath: String,
     ): List<Int> {
+        // Hub spans are mapped into LAN chunks of exactly this size: bring any LAN done-set into that unit first
+        // (TP-01), so the merged vector never mixes units.
+        resumeIndexesFor(transferId, chunkSize, totalBytes)
         receiverDoneLock.withLock {
             if (chunkSize > 0) lanReceiveChunkSizes[transferId] = chunkSize
             if (fileId.isNotBlank()) lanReceiveFileIds[transferId] = fileId
-            // Hub spans are mapped into LAN chunks of exactly this size.
-            noteDoneSetUnitsLocked(transferId, chunkSize)
         }
         val adopted = routeContinuity?.adoptHubBytesIntoLanFile(
             transferId = transferId,
@@ -1998,7 +2104,7 @@ public class RealFlashTransferRepository(
         if (state == FlashTransferState.Completed || state == FlashTransferState.Cancelled) return
         val fresh = receiverDoneLock.withLock {
             val valid = indexes.filter { it >= 0 }
-            if (valid.isEmpty()) return@withLock emptyList()
+            if (valid.isEmpty()) return@withLock emptyList<Int>() to 0
             val requiredChunks = valid.maxOrNull()!! + 1
             val existing = receiverDone[transferId]
             val bits = if (existing == null || existing.totalChunks < requiredChunks) {
@@ -2017,14 +2123,16 @@ public class RealFlashTransferRepository(
             val marked = valid.filter { bits.markReceived(it) }
             // Incremental: the walk resumes from the cached frontier, so it is amortised O(1).
             if (marked.isNotEmpty()) advanceFrontierLocked(transferId, bits)
-            marked
+            // TP-01: persist the unit; 0 (unknown) makes a later restart discard rather than misread the set.
+            marked to (doneSetChunkSize[transferId] ?: 0)
         }
-        if (fresh.isEmpty()) return
+        val (freshIndexes, freshUnit) = fresh
+        if (freshIndexes.isEmpty()) return
         val fileId = row?.wireFileId ?: receiverDoneLock.withLock { lanReceiveFileIds[transferId] } ?: transferId
-        routeContinuity?.recordLanVerifiedChunks(transferId, fileId, fresh)
+        routeContinuity?.recordLanVerifiedChunks(transferId, fileId, freshIndexes)
         val activeStore = store ?: return
         repositoryScope.launch(workerDispatcher) {
-            activeStore.markChunksDone(transferId, fresh)
+            activeStore.markChunksDone(transferId, freshIndexes, freshUnit)
         }
     }
 
@@ -2511,6 +2619,90 @@ public class RealFlashTransferRepository(
                     speedBytesPerSec = 0L,
                     etaSeconds = 0L,
                 )
+            }
+        }
+    }
+
+    /**
+     * J-01: the host tells the repository whether an [outgoingControl] intent actually left the device. A receive-side
+     * RESUME that could not be delivered is held and replayed by [onPeerSessionUp]; if it still has not left after
+     * [retryReceiveWaitMs] the row fails with [TransferFailureText.SENDER_NOT_CONNECTED]. A delivered RESUME of a retried
+     * receive starts the C-08 timer. Other actions are best-effort, as before.
+     */
+    public fun onOutgoingControlResult(control: OutgoingControl, delivered: Boolean) {
+        if (control.action != ACTION_RESUME) return
+        val transferId = control.transferId
+        if (delivered) {
+            val bytesAtRetry = registryLock.withLock {
+                undeliveredResumes.remove(transferId)
+                retryWatchAwaitingDelivery.remove(transferId)
+            }
+            if (bytesAtRetry != null) watchRetriedReceive(transferId, bytesAtRetry)
+            return
+        }
+        val row = _activeTransfers.value.firstOrNull { it.id.value == transferId } ?: return
+        if (row.direction != FlashTransferDirection.Receiving || control.peerDeviceId == null) return
+        val armWatch = registryLock.withLock {
+            undeliveredResumes[transferId] = control
+            undeliveredResumeWatch.add(transferId)
+        }
+        runCatching { FlashLog.i("TRANSFER", "RESUME held until the sender reconnects transferId=$transferId") }
+        if (armWatch) watchUndeliveredResume(transferId)
+    }
+
+    /**
+     * The host's [outgoingControl] loop (J-01): hands every intent with a peer to [send], which returns whether the frame
+     * left the device, and records the result via [onOutgoingControlResult]. Calling it declares that this host reports
+     * delivery, so a retried receive's C-08 timer waits for its RESUME to actually leave. Never returns while collecting.
+     */
+    public suspend fun deliverOutgoingControl(send: (peerDeviceId: String, control: OutgoingControl) -> Boolean) {
+        hostReportsControlDelivery = true
+        _outgoingControl.collect { control ->
+            val peerId = control.peerDeviceId ?: return@collect
+            val delivered = try {
+                send(peerId, control)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                false
+            }
+            onOutgoingControlResult(control, delivered)
+        }
+    }
+
+    /** J-01: a session to [peerDeviceId] is up: send the RESUME intents that could not reach it before. */
+    public fun onPeerSessionUp(peerDeviceId: String) {
+        val due = registryLock.withLock {
+            val matching = undeliveredResumes.values.filter { it.peerDeviceId == peerDeviceId }
+            matching.forEach { undeliveredResumes.remove(it.transferId) }
+            matching
+        }
+        for (control in due) {
+            val row = _activeTransfers.value.firstOrNull { it.id.value == control.transferId }
+            if (row?.direction == FlashTransferDirection.Receiving && row.state == FlashTransferState.Transferring) {
+                emitOutgoing(control.transferId, control.peerDeviceId, control.action, control.reason)
+            } else {
+                registryLock.withLock { retryWatchAwaitingDelivery.remove(control.transferId) }
+            }
+        }
+    }
+
+    private fun watchUndeliveredResume(transferId: String) {
+        repositoryScope.launch {
+            delay(retryReceiveWaitMs)
+            val stillHeld = registryLock.withLock {
+                undeliveredResumeWatch.remove(transferId)
+                val held = undeliveredResumes.remove(transferId) != null
+                if (held) retryWatchAwaitingDelivery.remove(transferId)
+                held
+            }
+            if (!stillHeld) return@launch
+            updateTransferState(transferId) { row ->
+                if (row.direction == FlashTransferDirection.Receiving && row.state == FlashTransferState.Transferring) {
+                    row.copy(state = FlashTransferState.Failed, errorMessage = TransferFailureText.SENDER_NOT_CONNECTED)
+                } else {
+                    row
+                }
             }
         }
     }

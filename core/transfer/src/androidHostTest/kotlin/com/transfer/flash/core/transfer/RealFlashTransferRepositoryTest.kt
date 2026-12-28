@@ -1111,6 +1111,75 @@ class RealFlashTransferRepositoryTest {
         assertEquals(TransferFailureText.SENDER_DID_NOT_RESUME, repo.snapshot(FlashTransferId("tx-r")).errorMessage)
     }
 
+    private fun retryRepo(): RealFlashTransferRepository = RealFlashTransferRepository(
+        chunker = Chunker(),
+        streamChannelFactory = StreamChannelFactory { channelId, _ ->
+            object : StreamChannel {
+                override val id: Int = channelId
+                override suspend fun sendFrame(frameBytes: ByteArray): Boolean = true
+            }
+        },
+        fileSourceOpener = { Buffer().write(ByteArray(0)) },
+        repositoryScope = newScope(),
+        workerDispatcher = testDispatcher,
+        defaultStreams = 1,
+        retryReceiveWaitMs = 300L,
+    )
+
+    /** A host that reports each RESUME as delivered only while [online] is true (J-01). */
+    private fun hostFor(repo: RealFlashTransferRepository, online: AtomicBoolean, sent: MutableList<String>) {
+        newScope().launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            repo.deliverOutgoingControl { _, control ->
+                val delivered = online.get()
+                if (delivered) sent.add("${control.action}:${control.transferId}")
+                delivered
+            }
+        }
+    }
+
+    @Test
+    fun `a retried receive whose RESUME found no session is replayed on session-up (J-01)`() = runBlocking {
+        val repo = retryRepo()
+        val online = AtomicBoolean(false)
+        val sent = java.util.Collections.synchronizedList(mutableListOf<String>())
+        hostFor(repo, online, sent)
+        repo.onIncomingOffered("tx-j1", "fx-j1", "c.bin", 2048L, "Pixel", "peer-1")
+        repo.acceptIncoming(FlashTransferId("tx-j1"))
+        repo.onIncomingFailed("tx-j1", "boom")
+        repo.resumeTransfer(FlashTransferId("tx-j1"))
+        assertTrue("nothing could leave yet", sent.isEmpty())
+
+        delay(150L)
+        online.set(true)
+        repo.onPeerSessionUp("peer-1")
+        awaitUntil(describe = { "RESUME was not replayed" }) { sent.contains("resume:tx-j1") }
+        // The C-08 timer starts at delivery, so the row is still waiting past the original 300 ms.
+        delay(200L)
+        assertEquals(FlashTransferState.Transferring, repo.snapshot(FlashTransferId("tx-j1")).state)
+        awaitUntil(describe = { "row never returned to Failed" }) {
+            repo.snapshot(FlashTransferId("tx-j1")).state == FlashTransferState.Failed
+        }
+        assertEquals(TransferFailureText.SENDER_DID_NOT_RESUME, repo.snapshot(FlashTransferId("tx-j1")).errorMessage)
+    }
+
+    @Test
+    fun `a retried receive whose RESUME never leaves says the sender is not connected (J-01)`() = runBlocking {
+        val repo = retryRepo()
+        val sent = java.util.Collections.synchronizedList(mutableListOf<String>())
+        hostFor(repo, AtomicBoolean(false), sent)
+        repo.onIncomingOffered("tx-j2", "fx-j2", "c.bin", 2048L, "Pixel", "peer-2")
+        repo.acceptIncoming(FlashTransferId("tx-j2"))
+        repo.onIncomingFailed("tx-j2", "boom")
+        repo.resumeTransfer(FlashTransferId("tx-j2"))
+        repo.onPeerSessionUp("someone-else")
+
+        awaitUntil(describe = { "row never returned to Failed" }) {
+            repo.snapshot(FlashTransferId("tx-j2")).state == FlashTransferState.Failed
+        }
+        assertEquals(TransferFailureText.SENDER_NOT_CONNECTED, repo.snapshot(FlashTransferId("tx-j2")).errorMessage)
+        assertTrue(sent.isEmpty())
+    }
+
     @Test
     fun `a retried receive that gets bytes is left alone (C-08)`() = runBlocking {
         val repo = RealFlashTransferRepository(
@@ -1220,6 +1289,47 @@ class RealFlashTransferRepositoryTest {
         assertEquals(listOf(0, 1), repo.receiverDoneIndexes("rx-b"))
         assertEquals("an unknown transfer seeds empty, never null", emptyList<Int>(), repo.receiverDoneIndexes("rx-ghost"))
         assertTrue("warming reads, it must not write back", store.marked.isEmpty())
+    }
+
+    // TP-01: persisted indexes carry their chunk size; a resume under another profile converts or discards them.
+    @Test
+    fun `a restart under another chunk size converts the persisted receive set`() = runBlocking {
+        val k16 = 16 * 1024
+        val k64 = 64 * 1024
+        val total = 4L * k64
+        val store = RecordingStore(seed = (0..5).map { TransferStore.ChunkRef("rx-units", it, k16) })
+        val repo = receiveRepo(store)
+        repo.preloadReceiverProgress()
+
+        // 16 KiB chunks 0..5 cover 64 KiB chunk 0 entirely and chunk 1 only half: only chunk 0 may be skipped.
+        assertEquals(listOf(0), repo.resumeIndexesFor("rx-units", k64, total))
+        assertEquals("the vector now holds 64 KiB units", listOf(0), repo.receiverDoneIndexes("rx-units"))
+        // Same unit again: no further conversion.
+        assertEquals(listOf(0), repo.resumeIndexesFor("rx-units", k64, total))
+    }
+
+    @Test
+    fun `a persisted receive set in the same chunk size resumes unchanged`() = runBlocking {
+        val k16 = 16 * 1024
+        val store = RecordingStore(seed = listOf(0, 1, 3).map { TransferStore.ChunkRef("rx-same", it, k16) })
+        val repo = receiveRepo(store)
+        repo.preloadReceiverProgress()
+        assertEquals(listOf(0, 1, 3), repo.resumeIndexesFor("rx-same", k16, 10L * k16))
+    }
+
+    @Test
+    fun `a persisted receive set of unknown or mixed unit seeds nothing`() = runBlocking {
+        val k16 = 16 * 1024
+        val k64 = 64 * 1024
+        val store = RecordingStore(
+            seed = (0..3).map { TransferStore.ChunkRef("rx-legacy", it) } +
+                listOf(TransferStore.ChunkRef("rx-mixed", 0, k16), TransferStore.ChunkRef("rx-mixed", 1, k64)),
+        )
+        val repo = receiveRepo(store)
+        repo.preloadReceiverProgress()
+        assertEquals("a pre-v25 row proves no bytes", emptyList<Int>(), repo.resumeIndexesFor("rx-legacy", k16, 10L * k16))
+        assertEquals(emptyList<Int>(), repo.resumeIndexesFor("rx-mixed", k16, 10L * k64))
+        assertEquals(emptyList<Int>(), repo.receiverDoneIndexes("rx-legacy"))
     }
 
     @Test

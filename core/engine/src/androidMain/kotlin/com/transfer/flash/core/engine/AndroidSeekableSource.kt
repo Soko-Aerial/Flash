@@ -64,7 +64,14 @@ public fun openSeekableSource(uriString: String, context: Context, byteOffset: L
     // accepts position() silently on some API levels, and an IOException here is a normal,
     // expected outcome rather than a failure. The probe position is not used for reading - every
     // read below states its own position - so a channel that ignores it is still correct.
-    if (runCatching { channel.position(byteOffset) }.isFailure) {
+    // ENG-04 (review 2026-12-17): probe the way the source reads, with one positional read. A pipe whose provider reports a
+    // positive size accepts position() but refuses a positional read (ESPIPE); found here it falls back to the linear skip
+    // instead of failing the transfer on its first block. At the end of the file -1 is a valid, seekable answer.
+    val probe = runCatching {
+        channel.position(byteOffset)
+        channel.read(ByteBuffer.allocate(1), byteOffset)
+    }
+    if (probe.isFailure) {
         closeQuietly(stream)
         closeQuietly(pfd)
         return null

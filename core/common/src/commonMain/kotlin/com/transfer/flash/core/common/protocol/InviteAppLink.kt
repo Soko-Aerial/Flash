@@ -14,7 +14,8 @@ public object InviteAppLink {
     private val hubGroupToken = Regex("[A-Za-z0-9_-]{1,2048}")
     private const val ENROLL_SCHEME = "flash://enroll?"
     private const val ENROLL_SLASH_SCHEME = "flash://enroll/?"
-    private val webLink = Regex("""https://([A-Za-z0-9.-]+(?::[0-9]{1,5})?)(/invite/(?:group|enroll))#([A-Za-z0-9_-]+)""")
+    // SCH-08 (review 2026-12-17): the authority may also be a bracketed IPv6 literal, `[2001:db8::1]:8443`.
+    private val webLink = Regex("""https://((?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?)(/invite/(?:group|enroll))#([A-Za-z0-9_-]+)""")
     private val hostPattern = Regex("""[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+""")
 
     /** Unwrapped HTTPS invite link along with the validated origin `host[:port]` from the wrapper URL. */
@@ -92,9 +93,30 @@ public object InviteAppLink {
     }
 
     private fun validHost(host: String): Boolean {
+        if (host.startsWith('[')) {
+            val close = host.indexOf(']')
+            if (close < 0) return false
+            val rest = host.substring(close + 1)
+            val port = rest.removePrefix(":").toIntOrNull()
+            return validIpv6Literal(host.substring(1, close)) && (rest.isEmpty() || (rest.startsWith(':') && port != null && port in 1..65535))
+        }
         val name = host.substringBefore(':')
         val port = host.substringAfter(':', "").toIntOrNull()
         return name.length <= 253 && hostPattern.matches(name) && (':' !in host || (port != null && port in 1..65535))
+    }
+
+    /** A plausible IPv6 literal: hex groups of up to four digits, at most one `::`, optional dotted IPv4 tail (SCH-08). */
+    private fun validIpv6Literal(literal: String): Boolean {
+        if (literal.length !in 2..45 || literal.count { it == ':' } < 2) return false
+        if (literal.indexOf("::") != literal.lastIndexOf("::") || ":::" in literal) return false
+        val groups = literal.split(':')
+        val last = groups.last()
+        val v4Tail = '.' in last
+        if (v4Tail && !Regex("""(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])""").matches(last)) return false
+        val hexGroups = if (v4Tail) groups.dropLast(1) else groups
+        if (hexGroups.any { it.length > 4 || it.any { c -> !c.isDigit() && c.lowercaseChar() !in 'a'..'f' } }) return false
+        val written = hexGroups.count { it.isNotEmpty() } + if (v4Tail) 2 else 0
+        return if ("::" in literal) written <= 7 else written == 8
     }
 
     private fun isInvite(invite: String): Boolean =

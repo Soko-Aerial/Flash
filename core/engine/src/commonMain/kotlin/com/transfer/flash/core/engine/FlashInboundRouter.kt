@@ -668,9 +668,18 @@ public object FlashInboundRouter {
         val transferId = frame.transferId
         // ADR-069 / FA-2: refuse before the sink is resolved and the sender is released.
         if (!repo.admitIncoming(transferId)) return
-        if (!host.pipeline.acceptSession(transferId)) {
-            FlashLog.w(TAG, "Resumable retry transferId=$transferId: no awaiting session to accept; sender not released")
-            return
+        when (host.pipeline.acceptSessionOutcome(transferId)) {
+            com.transfer.flash.core.transfer.chunked.ReceivePipeline.AcceptOutcome.ACCEPTED -> Unit
+            com.transfer.flash.core.transfer.chunked.ReceivePipeline.AcceptOutcome.SINK_FAILED -> {
+                // J-04: the destination could not be created; say so on the row instead of leaving it waiting.
+                FlashLog.w(TAG, "Resumable retry transferId=$transferId: destination not created; failing the row")
+                repo.onIncomingFailed(transferId, "write_failed")
+                return
+            }
+            com.transfer.flash.core.transfer.chunked.ReceivePipeline.AcceptOutcome.NOT_PENDING -> {
+                FlashLog.w(TAG, "Resumable retry transferId=$transferId: no awaiting session to accept; sender not released")
+                return
+            }
         }
         repo.onIncomingStarted(
             transferId, frame.fileId, frame.fileName, frame.totalBytes,

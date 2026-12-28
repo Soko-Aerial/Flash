@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.transfer.flash.core.persistence.db.entity.TransferChunkEntity
 
 /**
@@ -16,6 +17,24 @@ public interface TransferChunkDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     public suspend fun insertAll(chunks: List<TransferChunkEntity>)
+
+    /** Inserts or overwrites rows, so a re-confirmed index takes the unit it was confirmed in (TP-01). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    public suspend fun upsertAll(chunks: List<TransferChunkEntity>)
+
+    /**
+     * The distinct units of [transferId]'s done rows (TP-01). Exactly one non-zero value means the indexes are bytes in
+     * that chunk size; anything else (legacy 0, or a mix) means the unit is unknown.
+     */
+    @Query("SELECT DISTINCT chunkSize FROM transfer_chunks WHERE transferId = :transferId AND done = 1")
+    public suspend fun doneChunkSizes(transferId: String): List<Int>
+
+    /** Replaces [transferId]'s whole done-set in one transaction, e.g. after converting it to a new chunk size. */
+    @Transaction
+    public suspend fun replaceChunks(transferId: String, chunks: List<TransferChunkEntity>) {
+        deleteChunks(transferId)
+        if (chunks.isNotEmpty()) upsertAll(chunks)
+    }
 
     @Query(
         "UPDATE transfer_chunks SET done = 1 " +
@@ -35,7 +54,7 @@ public interface TransferChunkDao {
      * (#20). Rows are role-scoped by transferId (a device is only ever sender OR receiver for a
      * given id), so send-side rows never mis-seed a receive session.
      */
-    @Query("SELECT transferId, chunkIndex FROM transfer_chunks WHERE done = 1")
+    @Query("SELECT transferId, chunkIndex, chunkSize FROM transfer_chunks WHERE done = 1")
     public suspend fun allDoneChunks(): List<ChunkIndexRef>
 
     @Query("UPDATE transfer_chunks SET done = 0 WHERE transferId = :transferId")
@@ -60,4 +79,6 @@ public interface TransferChunkDao {
 public data class ChunkIndexRef(
     val transferId: String,
     val chunkIndex: Int,
+    /** The unit of [chunkIndex]; 0 when unknown (a row from before schema 25). */
+    val chunkSize: Int = 0,
 )

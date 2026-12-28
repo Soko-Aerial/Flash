@@ -503,8 +503,20 @@ internal object FlashSchemaSteps {
         ),
     )
 
+    /**
+     * v24 -> v25: the chunk size each persisted chunk index was recorded in (TP-01). A resume under another
+     * performance profile otherwise skipped the wrong byte prefix. 0 means "written before v25, unit unknown".
+     */
+    val STEP_24_25: FlashSchemaStep = FlashSchemaStep(
+        from = 24,
+        to = 25,
+        statements = listOf(
+            "ALTER TABLE `transfer_chunks` ADD COLUMN `chunkSize` INTEGER NOT NULL DEFAULT 0",
+        ),
+    )
+
     /** Every step, in order, from version 1 to `FlashDatabase.DATABASE_VERSION`. */
     val ALL: List<FlashSchemaStep> = listOf(
-        STEP_1_2, STEP_2_3, STEP_3_4, STEP_4_5, STEP_5_6, STEP_6_7, STEP_7_8, STEP_8_9, STEP_9_10, STEP_10_11, STEP_11_12, STEP_12_13, STEP_13_14, STEP_14_15, STEP_15_16, STEP_16_17, STEP_17_18, STEP_18_19, STEP_19_20, STEP_20_21, STEP_21_22, STEP_22_23, STEP_23_24
+        STEP_1_2, STEP_2_3, STEP_3_4, STEP_4_5, STEP_5_6, STEP_6_7, STEP_7_8, STEP_8_9, STEP_9_10, STEP_10_11, STEP_11_12, STEP_12_13, STEP_13_14, STEP_14_15, STEP_15_16, STEP_16_17, STEP_17_18, STEP_18_19, STEP_19_20, STEP_20_21, STEP_21_22, STEP_22_23, STEP_23_24, STEP_24_25
     )
 }

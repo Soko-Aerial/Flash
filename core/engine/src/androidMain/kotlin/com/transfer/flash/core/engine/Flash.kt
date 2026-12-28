@@ -32,6 +32,7 @@ import com.transfer.flash.core.security.crypto.E2eFrameCodec
 import com.transfer.flash.core.messaging.protocol.DirectMessageActionCodec
 import com.transfer.flash.core.messaging.protocol.GroupFrameCodec
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
+import com.transfer.flash.core.messaging.protocol.dialsOnDemand
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
 import com.transfer.flash.core.network.bridge.DiscoveryRouteBinder
 import com.transfer.flash.core.network.mode.ConnectionModeController
@@ -259,11 +260,9 @@ private class Wiring(
         hint: String,
     ): Boolean {
         if (network.hasLiveSession(peerId)) return true
-        val sep = hint.lastIndexOf(':')
-        val host = if (sep > 0) hint.substring(0, sep) else hint
-        val port = (if (sep > 0) hint.substring(sep + 1).toIntOrNull() else null)
-            ?: com.transfer.flash.core.network.ws.WsTransferServer.PREFERRED_PORT
-        val res = network.connectManual(host, port, peerId)
+        // NET-01: hints come from invites other people wrote; dial only what the shared policy accepts, never a default port.
+        val endpoint = com.transfer.flash.core.security.group.AddressHint.parse(hint) ?: return false
+        val res = network.connectManual(endpoint.host, endpoint.port, peerId)
         return res is FlashResult.Success || network.hasLiveSession(peerId)
     }
 
@@ -386,7 +385,8 @@ private class Wiring(
             // automates that accept immediately (see the SessionStarted handler).
             requireAcceptance = true,
             resumeIndexesProvider = { start ->
-                transferRef?.receiverDoneIndexes(start.transferId) ?: emptyList()
+                // TP-01: seed in this FILE_START's chunk size, never in whatever unit was persisted.
+                transferRef?.resumeIndexesFor(start.transferId, start.chunkSize, start.totalBytes) ?: emptyList()
             },
         )
 
@@ -682,7 +682,7 @@ private class Wiring(
                 sendChatFrame(networkImpl, targetDeviceId, wireFrame)
             },
             groupTransportSink = { targetDeviceId, wireFrame ->
-                if (wireFrame !is GroupWireFrame.Receipt && wireFrame !is GroupWireFrame.Read) {
+                if (wireFrame.dialsOnDemand()) {
                     autoConnector.ensureSession(targetDeviceId)
                 }
                 val session = networkImpl.activeSessions.value[FlashDeviceId(targetDeviceId)] as? WsSession
@@ -793,7 +793,8 @@ private class Wiring(
         onPeerConnectionClosed = { peerId -> failInboundForPeer(peerId, "data channel closed") }
 
         // `reason` carries a refusal token or REASON_SENDER_INTERRUPTED; older peers ignore it.
-        val sendXferWithReason: (String, String, String, String?) -> Unit = { peerId, action, transferId, reason ->
+        // Returns whether the frame left the device (J-01: an undelivered RESUME is replayed on session-up).
+        val sendXferWithReason: (String, String, String, String?) -> Boolean = { peerId, action, transferId, reason ->
             val session = networkImpl.activeSessions.value[FlashDeviceId(peerId)] as? WsSession
             if (session != null) {
                 session.connection.sendText(
@@ -808,6 +809,7 @@ private class Wiring(
                 )
             } else {
                 Log.w(TAG, "Cannot deliver XFER $action: no session for $peerId")
+                false
             }
         }
         val sendXfer: (String, String, String) -> Unit = { peerId, action, transferId ->
@@ -834,12 +836,19 @@ private class Wiring(
             if (!transferImpl.admitIncoming(transferId)) return@acceptOffer
             val meta = incomingMeta[transferId]
             val pid = transferImpl.activeTransfers.value.find { it.id.value == transferId }?.peerDeviceId
-            if (meta != null && receivePipeline.acceptSession(transferId)) {
+            val outcome = if (meta == null) null else receivePipeline.acceptSessionOutcome(transferId)
+            if (meta != null && outcome == com.transfer.flash.core.transfer.chunked.ReceivePipeline.AcceptOutcome.ACCEPTED) {
                 transferImpl.onIncomingStarted(transferId, meta.fileId, meta.fileName, meta.totalBytes, pid ?: "", pid, receivedPaths[transferId])
                 pid?.let {
                     chatImpl.onInboundAttachment(it, transferId, meta.fileName, guessMimeType(meta.fileName), meta.totalBytes)
                     sendXfer(it, RealFlashTransferRepository.ACTION_RESUME, transferId)
                 }
+            } else if (outcome == com.transfer.flash.core.transfer.chunked.ReceivePipeline.AcceptOutcome.SINK_FAILED) {
+                // J-04: fail the row and tell the sender instead of leaving both sides waiting.
+                incomingMeta.remove(transferId)
+                receivedPaths.remove(transferId)
+                transferImpl.onIncomingFailed(transferId, "write_failed")
+                pid?.let { sendXferRefuseFrame(it, transferId, com.transfer.flash.core.transfer.TransferFailureText.REFUSE_WRITE_FAILED) }
             } else {
                 Log.w(TAG, "acceptOffer no-op transferId=$transferId")
             }
@@ -869,8 +878,7 @@ private class Wiring(
             }
         }
         scope.launch {
-            transferImpl.outgoingControl.collect { control ->
-                val peerId = control.peerDeviceId ?: return@collect
+            transferImpl.deliverOutgoingControl { peerId, control ->
                 sendXferWithReason(peerId, control.action, control.transferId, control.reason)
             }
         }
@@ -898,6 +906,8 @@ private class Wiring(
                             onSignalingRestored = { pid -> facade?.onCallSignalingRestored(pid) },
                             onPairingHello = { pid -> pairingRef?.onSessionUp(pid) },
                         )
+                        // J-01: a retried receive's RESUME that found no session goes now.
+                        transferImpl.onPeerSessionUp(session.peerDeviceId.value)
                         scope.launch {
                             refreshPeerNameIfChanged(
                                 peerId = session.peerDeviceId.value,
@@ -971,10 +981,12 @@ private class Wiring(
             val started = engine.startAll(serverPort, currentIdentity)
             if (!started.isSuccess) Log.e(TAG, "Discovery startAll failed: ${(started as? FlashResult.Failure)?.error}")
 
+            // J-02: the persisted resume set and restored rows are ready before the data channels accept a re-offer.
+            runSuspendCatching { transferImpl.preloadReceiverProgress() }
+            transferImpl.awaitRestoredTransfers()
             dataPort = runSuspendCatching { dcServer.start(preferredPort = serverPort + 1) }.getOrElse {
                 Log.w(TAG, "DataChannelServer failed to bind: ${it.message}"); 0
             }
-            runSuspendCatching { transferImpl.preloadReceiverProgress() }
 
             // PC2 (ADR-045): the same planner and driver as the app holder and the desktop engine.
             remembered.start()

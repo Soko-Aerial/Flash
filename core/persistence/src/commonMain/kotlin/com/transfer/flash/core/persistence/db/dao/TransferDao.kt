@@ -22,7 +22,8 @@ public interface TransferDao {
     @Query("UPDATE transfers SET bytesDone = :bytesDone WHERE transferId = :transferId")
     public suspend fun setBytesDone(transferId: String, bytesDone: Long)
 
-    @Insert(entity = TransferChunkEntity::class, onConflict = OnConflictStrategy.IGNORE)
+    /** REPLACE, not IGNORE: a re-confirmed index takes the unit it was confirmed in (TP-01). */
+    @Insert(entity = TransferChunkEntity::class, onConflict = OnConflictStrategy.REPLACE)
     public suspend fun insertChunks(chunks: List<TransferChunkEntity>)
 
     /**
@@ -96,8 +97,13 @@ public interface TransferDao {
     @Query("SELECT transferId FROM transfers WHERE dismissed = 1 AND updatedAtMs >= :sinceMs")
     public suspend fun dismissedIds(sinceMs: Long): List<String>
 
-    @Query("UPDATE transfers SET dismissed = 1 WHERE transferId IN (:ids)")
-    public suspend fun dismiss(ids: List<String>)
+    /**
+     * TP-03 (review 2026-12-17): a dismissal also stamps [nowMs], so the tombstone lives for the history window from the
+     * latest dismissal. Before, re-dismissing a row a swarm/Hub binding republished did not extend it, and the row came
+     * back once the first dismissal aged out.
+     */
+    @Query("UPDATE transfers SET dismissed = 1, updatedAtMs = :nowMs WHERE transferId IN (:ids)")
+    public suspend fun dismiss(ids: List<String>, nowMs: Long)
 
     @Query("UPDATE transfers SET dismissed = 0 WHERE transferId IN (:ids)")
     public suspend fun undismiss(ids: List<String>)
@@ -105,6 +111,23 @@ public interface TransferDao {
     /** The history limit (C-05): rows nobody touched since [beforeMs] go. Returns how many. */
     @Query("DELETE FROM transfers WHERE updatedAtMs > 0 AND updatedAtMs < :beforeMs")
     public suspend fun deleteBefore(beforeMs: Long): Int
+
+    /** TP-02: the chunk rows of exactly the transfers [deleteBefore] would remove. */
+    @Query(
+        "DELETE FROM transfer_chunks WHERE transferId IN " +
+            "(SELECT transferId FROM transfers WHERE updatedAtMs > 0 AND updatedAtMs < :beforeMs)",
+    )
+    public suspend fun deleteChunksOfTransfersBefore(beforeMs: Long): Int
+
+    /**
+     * The history limit with its chunk rows (TP-02): a Failed or interrupted transfer's done-set used to outlive its row
+     * forever, and the startup preload read every one of them. Returns how many transfers went.
+     */
+    @Transaction
+    public suspend fun deleteWithChunksBefore(beforeMs: Long): Int {
+        deleteChunksOfTransfersBefore(beforeMs)
+        return deleteBefore(beforeMs)
+    }
 
     /** A fresh insert of an existing id restarts its progress without touching its identity columns. */
     @Query("UPDATE transfers SET totalBytes = :totalBytes, bytesDone = 0, status = :status WHERE transferId = :transferId")

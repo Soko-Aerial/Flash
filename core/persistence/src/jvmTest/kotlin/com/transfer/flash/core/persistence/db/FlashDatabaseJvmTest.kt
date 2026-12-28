@@ -430,6 +430,36 @@ class FlashDatabaseJvmTest {
         assertEquals(0, chunks.purgeFinishedChunks(), "second run finds nothing")
     }
 
+    // TP-02 (review 2026-12-17): the history limit removed transfer rows and left their chunk rows forever.
+    @Test
+    fun `TP-02 the history limit takes a transfer's chunk rows with it and nothing else`() = runBlocking {
+        val db = openDatabase()
+        val transfers = db.transferDao()
+        val chunks = db.transferChunkDao()
+        transfers.insert(TransferEntity("old-failed", 100L, 0L, "Failed").copy(updatedAtMs = 1_000L))
+        transfers.insert(TransferEntity("recent", 100L, 0L, "Paused").copy(updatedAtMs = 9_000L))
+        for (id in listOf("old-failed", "recent")) chunks.insertAll((0 until 4).map { TransferChunkEntity(id, it, done = true) })
+        chunks.insertAll((0 until 2).map { TransferChunkEntity("orphan", it, done = true) })
+
+        assertEquals(1, transfers.deleteWithChunksBefore(5_000L))
+
+        assertEquals(emptyList(), chunks.doneChunks("old-failed"), "the trimmed transfer's done-set went with it")
+        assertEquals(listOf(0, 1, 2, 3), chunks.doneChunks("recent"), "a transfer inside the limit keeps its rows")
+        assertEquals(listOf(0, 1), chunks.doneChunks("orphan"), "rows with no transfer row are still left alone")
+    }
+
+    // TP-03 (review 2026-12-17): re-dismissing a row extends its tombstone; it no longer ages out with the first dismissal.
+    @Test
+    fun `TP-03 a dismissal stamps the row so the tombstone lives from the latest dismissal`() = runBlocking {
+        val transfers = openDatabase().transferDao()
+        transfers.insert(TransferEntity("swarm-1", 0L, 0L, "DISMISSED").copy(updatedAtMs = 1_000L))
+
+        transfers.dismiss(listOf("swarm-1"), nowMs = 50_000L)
+
+        assertEquals(listOf("swarm-1"), transfers.dismissedIds(sinceMs = 40_000L))
+        assertEquals(0, transfers.deleteBefore(40_000L), "the history limit keeps a fresh tombstone")
+    }
+
     private fun fileRow(localId: String, conversation: String, sender: String, transferId: String) = MessageEntity(
         localId = localId,
         conversationId = conversation,

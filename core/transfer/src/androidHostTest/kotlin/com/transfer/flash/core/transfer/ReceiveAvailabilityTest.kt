@@ -185,9 +185,11 @@ class ReceiveAvailabilityTest {
     }
 
     @Test
-    fun `a chunk size change between attempts makes the done-set unusable as bytes`() {
+    fun `a chunk size change between attempts converts the done-set instead of misreading it`() {
         // ERROR-1073: the done-set stores indexes, not bytes. Attempt one recorded 16 KiB chunks;
         // attempt two negotiates 64 KiB. Reading index 3 as 3 * 64 KiB would hand the player zeros.
+        // TP-01 (review 2026-12-17): the set is converted to the new unit instead of dropped, so the
+        // four 16 KiB chunks become exactly 64 KiB chunk 0, and nothing is read in the wrong unit.
         val repo = newRepo()
         repo.startReceive("t1", totalBytes = 64L * 16384, chunkSize = 16384)
         repo.onIncomingChunkConfirmed("t1", listOf(0, 1, 2, 3))
@@ -202,10 +204,33 @@ class ReceiveAvailabilityTest {
             chunkSize = 65536,
         )
 
-        assertNull(repo.receiveAvailability("t1"))
-        // Later chunks do not launder the old indexes back into the new unit.
+        val converted = repo.receiveAvailability("t1")!!
+        assertEquals(65536, converted.chunkSize)
+        assertEquals(65536L, converted.contiguousBytes)
+        // A later chunk is counted in the new unit; the old indexes never come back as 64 KiB chunks 1..3.
         repo.onIncomingChunkConfirmed("t1", listOf(4))
-        assertNull(repo.receiveAvailability("t1"))
+        val after = repo.receiveAvailability("t1")!!
+        assertEquals(65536L, after.contiguousBytes)
+        assertEquals(2L * 65536, after.doneBytes)
+    }
+
+    @Test
+    fun `a done-set that does not fill whole new chunks keeps only what it fully covers`() {
+        val repo = newRepo()
+        repo.startReceive("t1", totalBytes = 64L * 16384, chunkSize = 16384)
+        repo.onIncomingChunkConfirmed("t1", listOf(0, 1, 2))
+
+        repo.prepareLanReceiveResume(
+            transferId = "t1",
+            fileId = "file-t1",
+            fileName = "clip.mp4",
+            totalBytes = 64L * 16384,
+            senderDeviceId = "peer-1",
+            chunkSize = 65536,
+        )
+
+        // Three quarters of chunk 0 is not chunk 0: nothing is claimed, so it is received again.
+        assertEquals(0L, repo.receiveAvailability("t1")?.contiguousBytes ?: 0L)
     }
 
     @Test

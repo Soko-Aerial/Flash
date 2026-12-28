@@ -210,6 +210,6 @@ public abstract class FlashDatabase : RoomDatabase() {
         //      transfers(updatedAtMs), swarm_content(createdAtMs) (OPT-O06-05).
         // v23: source identity columns on transfers for verified resume (ADR-352).
         // v24: group_invite.groupName and addressHintsJson for restart persistence (L-IF-35).
-        public const val DATABASE_VERSION: Int = 24
+        public const val DATABASE_VERSION: Int = 25
     }
 }

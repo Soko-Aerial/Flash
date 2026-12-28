@@ -464,6 +464,21 @@ class ReceivePipelineTest {
         assertEquals(frames.size, sink.writes)
     }
 
+    // J-04 (review 2026-12-17): a host must be able to tell "could not create the file" from "nothing to accept".
+    @Test
+    fun `acceptSessionOutcome tells a failed destination from a repeat`() {
+        val pipeline = ReceivePipeline(
+            sink = RecordingSink(),
+            requireAcceptance = true,
+            sinkFactory = { throw IllegalStateException("no save location") },
+        )
+        assertEquals(ReceivePipeline.AcceptOutcome.NOT_PENDING, pipeline.acceptSessionOutcome(meta.transferId))
+        pipeline.onFrame(ChunkFrame.serialize(startFrame()))
+
+        assertEquals(ReceivePipeline.AcceptOutcome.SINK_FAILED, pipeline.acceptSessionOutcome(meta.transferId))
+        assertEquals(ReceivePipeline.AcceptOutcome.NOT_PENDING, pipeline.acceptSessionOutcome(meta.transferId), "the session was dropped")
+    }
+
     @Test
     fun `declineSession drops the offer so later chunks are unknown`() {
         val sink = RecordingSink()

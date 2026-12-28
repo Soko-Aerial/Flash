@@ -31,6 +31,26 @@ public interface TransferStore {
     public suspend fun markChunksDone(transferId: String, indexes: List<Int>)
 
     /**
+     * Marks [indexes] done, recorded in [chunkSize]-byte units (TP-01). The default drops the unit, so an adapter
+     * written before units existed keeps working and its rows read back as "unit unknown" ([doneChunkSize] null).
+     */
+    public suspend fun markChunksDone(transferId: String, indexes: List<Int>, chunkSize: Int) {
+        markChunksDone(transferId, indexes)
+    }
+
+    /**
+     * The single chunk size [doneChunks] of [transferId] were recorded in, or null when it is unknown: rows from before
+     * the unit was stored, rows that disagree, or an adapter that does not store it. Null indexes are not bytes (TP-01).
+     */
+    public suspend fun doneChunkSize(transferId: String): Int? = null
+
+    /** Replaces the whole done-set of [transferId] with [indexes] in [chunkSize] units (TP-01). */
+    public suspend fun replaceDoneChunks(transferId: String, indexes: List<Int>, chunkSize: Int) {
+        clearDoneChunks(transferId)
+        if (indexes.isNotEmpty()) markChunksDone(transferId, indexes, chunkSize)
+    }
+
+    /**
      * Records confirmed chunks together with the byte counter for [transferId].
      *
      * The default issues the two writes in sequence; a database adapter should override it with one
@@ -39,6 +59,12 @@ public interface TransferStore {
      */
     public suspend fun recordProgress(transferId: String, indexes: List<Int>, bytesDone: Long) {
         if (indexes.isNotEmpty()) markChunksDone(transferId, indexes)
+        setBytesDone(transferId, bytesDone)
+    }
+
+    /** [recordProgress] with the chunk size the [indexes] are in (TP-01). */
+    public suspend fun recordProgress(transferId: String, indexes: List<Int>, bytesDone: Long, chunkSize: Int) {
+        if (indexes.isNotEmpty()) markChunksDone(transferId, indexes, chunkSize)
         setBytesDone(transferId, bytesDone)
     }
 
@@ -109,6 +135,6 @@ public interface TransferStore {
         public val updatedAtMs: Long,
     )
 
-    /** Lightweight `(transferId, chunkIndex)` projection returned by [allDoneChunks]. */
-    public data class ChunkRef(public val transferId: String, public val chunkIndex: Int)
+    /** Lightweight `(transferId, chunkIndex, chunkSize)` projection returned by [allDoneChunks]; chunkSize 0 = unknown. */
+    public data class ChunkRef(public val transferId: String, public val chunkIndex: Int, public val chunkSize: Int = 0)
 }

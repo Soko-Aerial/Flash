@@ -197,13 +197,27 @@ public class ReceivePipeline(
      * an awaiting session existed. If the session was already open (or fully-seeded resume), this
      * is a no-op returning false.
      */
-    public fun acceptSession(transferId: String): Boolean {
+    public fun acceptSession(transferId: String): Boolean = acceptSessionOutcome(transferId) == AcceptOutcome.ACCEPTED
+
+    /** J-04: why an accept did or did not open the session, so a host can tell a dead end from a harmless repeat. */
+    public enum class AcceptOutcome {
+        /** The sink exists and the session is streaming. */
+        ACCEPTED,
+
+        /** No session was waiting (unknown, already open, declined, or an accept already in progress): nothing to do. */
+        NOT_PENDING,
+
+        /** The destination could not be created; the session was dropped. The host must fail the row and tell the sender. */
+        SINK_FAILED,
+    }
+
+    public fun acceptSessionOutcome(transferId: String): AcceptOutcome {
         val session = lock.withLock {
             val existing = sessions[transferId] ?: return@withLock null
             if (!existing.awaitingAcceptance || existing.resolvingSink) return@withLock null
             existing.resolvingSink = true
             existing
-        } ?: return false
+        } ?: return AcceptOutcome.NOT_PENDING
         val start = session.start
         val resolved = try {
             sinkFactory?.invoke(start) ?: sink
@@ -225,17 +239,17 @@ public class ReceivePipeline(
                     "sinkFactory failed in acceptSession transferId=$transferId error=${e::class.simpleName}",
                 )
             }
-            return false
+            return AcceptOutcome.SINK_FAILED
         }
         return lock.withLock {
             val current = sessions[transferId]
             if (current !== session || !current.awaitingAcceptance) {
-                false
+                AcceptOutcome.NOT_PENDING
             } else {
                 current.resolvedSink = resolved
                 current.awaitingAcceptance = false
                 current.resolvingSink = false
-                true
+                AcceptOutcome.ACCEPTED
             }
         }
     }

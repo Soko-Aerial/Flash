@@ -48,6 +48,10 @@ public object TransferFailureText {
     public const val SENDER_DID_NOT_RESUME: String =
         "The sender did not continue sending this file. Ask them to send it again."
 
+    /** A retried receive whose request to continue could not reach the sender: no connection to it (J-01). */
+    public const val SENDER_NOT_CONNECTED: String =
+        "Couldn't reach the sender's device. Try again when it's nearby and connected."
+
     public const val WAITING_FOR_ACCEPT: String = "Waiting for the other device to accept."
     internal const val RECEIVER_ACCEPT_WAIT_REASON: String = "waiting for receiver to accept"
 

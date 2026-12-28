@@ -50,4 +50,18 @@ class InviteAppLinkTest {
         assertEquals("TokenWithCase_123", InviteAppLink.hubGroupJoinToken(upperGroup))
         assertNull(InviteAppLink.extractOriginHost(upperGroup))
     }
+
+    // SCH-08 (review 2026-12-17): a hub reached by an IPv6 literal can still wrap and unwrap its invites.
+    @Test
+    fun anIpv6LiteralHostWrapsAndUnwraps() {
+        val invite = "flash://g/1/exampleCredential"
+        val link = assertNotNull(InviteAppLink.wrap("[2001:DB8::1]:8443", invite))
+        assertEquals("[2001:db8::1]:8443", InviteAppLink.extractOriginHost(link))
+        assertEquals(invite, InviteAppLink.unwrap(link, "[2001:db8::1]:8443"))
+        assertNotNull(InviteAppLink.wrap("[::ffff:192.0.2.1]", invite))
+        assertNull(InviteAppLink.wrap("[2001:db8:::1]", invite))
+        assertNull(InviteAppLink.wrap("[12345::1]", invite))
+        assertNull(InviteAppLink.wrap("[2001:db8::1]:0", invite))
+        assertNull(InviteAppLink.wrap("[2001:db8::1", invite))
+    }
 }
