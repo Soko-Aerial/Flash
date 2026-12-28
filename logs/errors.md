@@ -546,6 +546,9 @@ RESOLVED
 ### 2026-12-05 recurrence on `bb12b9b5`
 All 19 SDK publication tasks succeeded against a scratch Maven-local directory. The desktop sample's strict build rejected 20 current Flash `.module` artifacts under the same version. An offline diagnostic with lenient verification also reported JVM JAR mismatches and compiled the sample. The original resolution covered the earlier publication. Current branch publication verification is OPEN.
 
+### 2026-12-28 recurrence on the consolidated branch
+Same result: all 15 core publication tasks succeed against a scratch directory, strict verification rejects 21 `.module` files (all `com.transfer.flash`), and an offline compile with lenient verification passes. The recorded checksums are those of the published `2.3.0-beta.1`, so a local build under that number cannot match. It clears when the owner sets the next library version (X-01).
+
 ## ERROR-1041 — Desktop invite installer tasks require WiX on `PATH`
 
 ### Date

@@ -11123,6 +11123,13 @@ Host tests cover the logic. These need devices or an installed package. Linux pa
 - **Source:** ADR-384.
 - **Status:** TODO.
 
+### PAIRNAME-01 — The pairing prompt shows the right name (SCH-11, ERROR-1162)
+- **Setup:** An Android phone and a desktop on this build, connected but not paired. Separately, two devices of the same company hub that can see each other in the directory and are not paired.
+- **Steps:** Rename the desktop to `Ada Desktop`, pair from it at once and read the phone's prompt. Repeat with the phone renamed and the desktop receiving. Then disconnect one company device from the hub, rename it, and start a code pairing from it to the other.
+- **Pass:** The first two prompts show the new name. The third shows the directory name, not the one the device sends.
+- **Source:** ERROR-1162; ADR-407; `FlashPairingCoordinatorTest`, `PairingCoordinatorNameTest`.
+- **Status:** TODO.
+
 ### LNX-RADIO-01 — Find, pair and connect a radio on Linux
 - **Setup:** Linux desktop with BlueZ and a Bluetooth KISS radio (for example VR-N76 or UV-PRO), not yet paired.
 - **Steps:** Scan from the radio screen, pair, connect, send a test message, restart Flash and reconnect.

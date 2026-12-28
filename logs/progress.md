@@ -2,7 +2,7 @@
 
 ## 2026-12-28 · Consolidated branch and worktree clean-up
 
-All unmerged feature work is on one local branch. Nothing is pushed; `dev` and `main` have not moved.
+All finished feature work is on `feature/test-infrastructure` (worktree `Flash.worktrees/test-infra`), and local `dev` is fast-forwarded to the same commit. That includes the host hooks, whose own notes asked for the owner before a merge to `dev`; the owner asked for the branches to be brought up to date on 2026-12-28. Nothing is pushed, and `main` has not moved.
 
 **Contains:** the review 2026-12-17 fixes (`fix/review-2026-12-17`), `codex/nearby-linux`, `feature/sigtrack-host-hooks`, `feature/telegram-audit-p1w2-p2` (plan only) and `feature/test-infrastructure`.
 
@@ -12,11 +12,15 @@ All unmerged feature work is on one local branch. Nothing is pushed; `dev` and `
 
 **Not merged.** `design/register-wip` (marked "not accepted by the owner"). `swarm-batch3-calling-afba35d7` is already on `dev` as `84d1c6a1`.
 
-**Worktrees.** 35 stale registrations pruned (their folders were already gone) and the finished worktrees removed. On the owner's instruction `Flash-kmp` and `session-export-transcript-review` were discarded: their 116 staged files were a separate media-downloader project, identical to a commit on `origin/main`.
+**Worktrees.** 35 stale registrations pruned (their folders were already gone) and the finished worktrees removed. On the owner's instruction `Flash-kmp` and `session-export-transcript-review` were discarded: their 116 staged files were a separate media-downloader project, identical to a commit on `origin/main`. The `sdk-source` documentation check, a stray debug APK and a voice recording were deleted with the owner's approval. Two worktrees remain: the main folder on `dev`, and `test-infra`. Uncommitted changes from the 35 pruned worktrees are saved only in `~/Projects/FlashWork-saved`, on a USB drive that has dropped out before.
 
-**Branches.** 79 local branches whose work is merged were removed. Each old tip is kept at `refs/archive/2026-12-28/<branch>`; restore one with `git branch <name> refs/archive/2026-12-28/<name>`. Merged status was judged by patch content, because the 2026-12-16 history rewrite changed every commit id. Remote branches were not touched.
+**Branches.** 81 local branches whose work is merged were removed, leaving `main`, `dev`, `feature/test-infrastructure` and `design/register-wip`. Each old tip is kept at `refs/archive/2026-12-28/<branch>`; restore one with `git branch <name> refs/archive/2026-12-28/<name>`. Merged status was judged by patch content, because the 2026-12-16 history rewrite changed every commit id. Remote branches were not touched.
 
-**Verification.** @@VERIFY@@
+**Verification.** On Linux, 2026-12-28, one Gradle batch at a time in the `ERROR-1150` network namespace. 11,946 Gradle tests across every module with tests: 11,933 passed, 9 skipped, 4 failed. The 4 failures are the `DesktopMediaStackSmokeTest` cases that open this workstation's webcam (`Start video capture for UID usb-0000:02:00.0-1 failed`). They failed the same way on 2026-12-18, the cause is not known, and they have not been confirmed on a machine with a working camera. The console Node tests pass (admin 149, master 34). `:app:assembleDebug` and `:app:lintDebug` pass (0 lint errors, 154 warnings). The Android samples build. `:sample:consumer-desktop` compiles against a throwaway local publication with lenient checksum verification, as in `ERROR-1040`. No device check, release build, push or deployment was done.
+
+**Found while verifying.** The pairing prompt could show a peer's name from before its rename, a fault in the first SCH-11 fix (`ERROR-1162`, fixed on both hosts). `SwarmInteropTest` timed out although the transfer succeeded, a race in the test (`ERROR-1161`, fixed; six passes in a row alone, then a pass in the full engine suite).
+
+**Next.** Continue the test-infrastructure stream in `Flash.worktrees/test-infra`. Device checks for the merged work are in `docs/testing/TEST-BACKLOG.md` under 2026-12-18 and 2026-12-28.
 
 **Test-infrastructure stream (TQ).** Stage 1 is done (156 rules: 154 covered, 2 ambiguous). Stage 2 waits for owner decisions T-1 (Kover, kotest-property, Turbine, PIT) and T-5 (A-1..A-4 in `docs/testing/BUSINESS-RULES.md`).
 
