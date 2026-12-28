@@ -3,24 +3,23 @@ package com.transfer.flash.core.messaging.group
 import com.transfer.flash.core.common.time.FlashTimeSource
 import com.transfer.flash.core.messaging.protocol.GroupCrypto
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
+import com.transfer.flash.core.security.crypto.FlashFingerprint
 import com.transfer.flash.core.security.group.GroupSecret
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import java.security.MessageDigest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class GroupProofSessionsTest {
 
     private class TestCrypto(override val publicKey: ByteArray) : GroupCrypto {
         override fun sign(data: ByteArray): ByteArray = ByteArray(64)
         override fun verify(signature: ByteArray, data: ByteArray, publicKey: ByteArray): Boolean = true
-        override fun sha256(data: ByteArray): ByteArray =
-            MessageDigest.getInstance("SHA-256").digest(data)
+        override fun sha256(data: ByteArray): ByteArray = FlashFingerprint.fingerprint(data)
     }
 
     private class InMemoryGroupSecretStore : GroupSecretStore {
@@ -564,8 +563,8 @@ class GroupProofSessionsTest {
             async { alice.initiateProof(bobId, testGroupId, 1L) },
         ).awaitAll()
 
-        assertEquals("both callers see the one proof succeed", listOf(GroupProofResult.OK, GroupProofResult.OK), results)
-        assertEquals("only one hello went out", 1, hellos)
+        assertEquals(listOf(GroupProofResult.OK, GroupProofResult.OK), results, "both callers see the one proof succeed")
+        assertEquals(1, hellos, "only one hello went out")
         assertTrue(alice.hasProved(bobId, testGroupId))
         assertTrue(bob.hasProved(aliceId, testGroupId))
     }
@@ -581,7 +580,7 @@ class GroupProofSessionsTest {
             sendFrame = { _, _ -> true },
         )
         alice.onResult(bobId, GroupWireFrame.GsResult(testGroupId, bobId, ok = true, reason = "ok"))
-        assertFalse("no proof was started, so an ok result is unsolicited", alice.hasProved(bobId, testGroupId))
+        assertFalse(alice.hasProved(bobId, testGroupId), "no proof was started, so an ok result is unsolicited")
     }
 
     /** R-03: even with a hello out, an ok before the responder's challenge checked out is not a proof. */
@@ -599,8 +598,8 @@ class GroupProofSessionsTest {
         val pending = async { alice.initiateProof(bobId, testGroupId, 1L) }
         delay(100)
         alice.onResult(bobId, GroupWireFrame.GsResult(testGroupId, bobId, ok = true, reason = "ok"))
-        assertFalse("a forged ok must not mark the peer proved", alice.hasProved(bobId, testGroupId))
-        assertEquals("the live proof was not aborted or completed by the forged frame", GroupProofResult.TIMEOUT, pending.await())
+        assertFalse(alice.hasProved(bobId, testGroupId), "a forged ok must not mark the peer proved")
+        assertEquals(GroupProofResult.TIMEOUT, pending.await(), "the live proof was not aborted or completed by the forged frame")
         assertFalse(alice.hasProved(bobId, testGroupId))
     }
 
@@ -623,10 +622,10 @@ class GroupProofSessionsTest {
         val cap = 8
         assertEquals(8, GroupProofSessions.MAX_OPEN_HELLOS_PER_PEER)
         for (i in 0 until cap + 3) bob.onHello(aliceId, GroupWireFrame.GsHello("g2-many-$i", aliceId, 1L, nonce))
-        assertEquals("only $cap hellos are answered while they stay open", cap, challenges)
+        assertEquals(cap, challenges, "only $cap hellos are answered while they stay open")
 
         time.timeMs += GroupProofSessions.PROOF_TIMEOUT_MS + 1
         bob.onHello(aliceId, GroupWireFrame.GsHello("g2-many-20", aliceId, 1L, nonce))
-        assertEquals("expired hellos were swept, so a new one is answered again", cap + 1, challenges)
+        assertEquals(cap + 1, challenges, "expired hellos were swept, so a new one is answered again")
     }
 }

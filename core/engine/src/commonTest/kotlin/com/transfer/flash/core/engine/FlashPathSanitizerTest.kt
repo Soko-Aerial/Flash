@@ -222,4 +222,17 @@ class FlashPathSanitizerTest {
         assertEquals("doc.pdf", FlashPathSanitizer.sanitizeFileName("  doc.pdf...  "))
         assertEquals("_CON.txt", FlashPathSanitizer.sanitizeFileName("CON.txt"))
     }
+
+    @Test
+    fun error1144_leadingWhitespaceAfterSlashOrDotDotIsTrimmedIdempotently() {
+        val fromSlash = FlashPathSanitizer.sanitizeRelativePath("/ ___é_aux")
+        assertEquals("___é_aux", fromSlash)
+        assertEquals(fromSlash, FlashPathSanitizer.sanitizeRelativePath(fromSlash))
+
+        val fromDotDot = FlashPathSanitizer.sanitizeRelativePath("../  report.txt")
+        assertEquals("report.txt", fromDotDot)
+        assertEquals(fromDotDot, FlashPathSanitizer.sanitizeRelativePath(fromDotDot))
+
+        assertEquals("a/b", FlashPathSanitizer.sanitizeRelativePath("a/ .. /b"))
+    }
 }

@@ -94,8 +94,9 @@ public object FlashPathSanitizer {
         if (segments.isEmpty()) return "unnamed"
         val safeSegments = mutableListOf<String>()
         for (seg in segments) {
-            if (seg == "." || seg == "..") continue
-            val sanitized = sanitize(seg)
+            val trimmed = seg.trim()
+            if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") continue
+            val sanitized = sanitize(trimmed)
             if (sanitized.isNotBlank() && sanitized != "." && sanitized != "..") {
                 safeSegments.add(sanitized)
             }

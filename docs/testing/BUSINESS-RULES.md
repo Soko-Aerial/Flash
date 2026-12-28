@@ -1,0 +1,2971 @@
+# Business Rules — the executable specification index
+
+Stage 1 of [`docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`](../plans/TESTING-INFRASTRUCTURE-PLAN.md) (stream TQ).
+
+Each rule says what the application must do, where the code enforces it, and which tests prove it. The traceability table is
+[`TEST-MATRIX.md`](TEST-MATRIX.md), generated from this file by `python tools/testing/build_matrix.py`. The ranked gaps are in
+[`TESTING-GAPS.md`](TESTING-GAPS.md). `python tools/testing/check_matrix.py` checks that every cited file, line and test function exists.
+
+## How to read a rule
+
+- **Enforced at:** `path:line` of the code that keeps the rule (checked to exist).
+- **Tests:** `path#function` of each test that proves it (checked to exist), or `TEST-BACKLOG:<ID>` for a device test.
+- **Status:**
+  - `COVERED`: a test exists and its assertions would fail if the rule were broken (judged by reading the test).
+  - `WEAK`: a test exists but would still pass if the rule were broken; the reason is given.
+  - `NONE`: no automated test.
+  - `AMBIGUOUS`: the docs and code disagree; see §Ambiguities. The behaviour is characterised, not approved.
+  - `WRITTEN`: a new test was written on this branch but **has not run yet** (see "Not run" below).
+  - `OBSOLETE`: the rule was retired; the reason is given.
+- **Mutation:** the result of breaking the enforcing line and running the named test. `not run` means no mutation was done.
+- **Last verified:** the commit and date of the last run that executed the cited tests, with its result.
+
+## Verification note (updated 2026-12-13)
+
+- **Stage 1 build & mutation gate passed (2026-12-13, after merging `dev` `d1350707`):** all 8 previously `WRITTEN` tests + `MasterBackupScriptContractTest` (`MTEN-R-014`) + moved `SourceIdentityTest` (`XFER-R-005`) + moved `GroupProofSessionsTest` (`TRUST-R-009`) + `DesktopWholeFileIntegrityTest` (`XFER-R-004`) compiled, passed, and caught their recorded mutations (`0` `NONE`, `0` `WEAK`, `0` `WRITTEN` rules remain across all 156 rules). `FlashPathSanitizerPropertyTest` uncovered and fixed `ERROR-1158`.
+- **Reconciled & locally verified `dev` (`d1350707`) multi-tenant fixes:** `MTEN-R-014..017`, `OJR-R-014`, `LOGO-R-005`, and `OJR-R-015` (kept `AMBIGUOUS` pending A-4 confirmation) all ran and passed locally on `feature/test-infrastructure` (`:server:master:test` 158/0/0, `:server:identity:test` 73/0/0, `:server:admin:test` 223/0/0, `:server:test --tests *OrgJoinRoutesTest*` 12/0/0, `:core:enterprise:jvmTest` 381/0/0).
+- **Existing Stage 0 rules:** tests not re-run in the 2026-12-13 session still quote the Stage 0 baseline (`7e7c9b9c`, 2026-12-10, 11,357 tests, 0 failures) and `Mutation: not run`.
+
+## Priority
+
+`P0` security or data loss, `P1` wrong state or wrong user message, `P2` cosmetic (plan §5 Stage 1 task 5).
+
+---
+
+## SEC — Crypto primitives, sealing, key storage
+
+### SEC-R-001 — An E2E frame is AES-256-GCM with a fresh random 12-byte nonce and an AAD bound to the protocol version
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security`
+- **Source of the requirement:** docs/security.md (E2E frames); `E2eFrameCodec` KDoc
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodec.kt:66`, `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodec.kt:52`
+- **Preconditions:** a 32-byte session key
+- **Input:** a payload string
+- **Expected output / state change:** `nonce(12) || ciphertext+tag(16)`; two encryptions of the same payload differ
+- **Prohibited:** a reused nonce; a frame without the AAD
+- **Failure conditions:** a key that is not 32 bytes is refused by `require`
+- **Boundaries:** empty plaintext gives exactly 28 bytes
+- **Tests:** `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#nonces are random per encryption - same plaintext yields different frames`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#frame layout is nonce followed by ciphertext`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#oversized session keys are rejected`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecEmptyPlaintextTest.kt#an empty plaintext round-trips in exactly nonce plus tag bytes`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#a frame sealed under the documented AAD opens`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#a frame sealed with no AAD does not open`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#two encryptions of the same payload use different nonces on every target`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`E2eFrameCodec.aad()` returning `ByteArray(0)` failed 2/5 in `E2eFrameCodecTagBindingTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:security:jvmTest` 199/0/0, 2 Windows-only DPAPI skips; `:core:security:testAndroidHostTest` 286/0/0)
+
+### SEC-R-002 — A tampered, truncated or wrong-key E2E frame never decrypts; the wire form fails closed with null
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security`
+- **Source of the requirement:** docs/security.md; ADR-351 (a frame without a session key is negative-acked, not read)
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodec.kt:88`, `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodec.kt:115`
+- **Preconditions:** a frame produced by `encrypt`
+- **Input:** the frame with a flipped byte, a cut tail, another key, or a non-`FLASH_SEC` text
+- **Expected output / state change:** `decrypt` throws; `decryptWireFrame` returns `null`
+- **Prohibited:** returning any plaintext, even partial
+- **Failure conditions:** a frame shorter than nonce + tag is refused by the length guard
+- **Boundaries:** a frame of exactly 28 bytes reaches authentication
+- **Tests:** `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#tampered ciphertext throws AEADBadTagException`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#tampered nonce throws AEADBadTagException`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#wire frame decrypt on tampered frame fails closed returning null`, `core/security/src/androidHostTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTest.kt#wire frame decrypt with wrong key fails closed returning null`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecEmptyPlaintextTest.kt#a frame below nonce plus tag is rejected as too short`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#a frame sealed under another protocol version AAD does not open`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/crypto/E2eFrameCodecTagBindingTest.kt#the wire form of a frame with the wrong AAD fails closed with null`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`E2eFrameCodec.aad()` returning `ByteArray(0)` failed 2/5 in `E2eFrameCodecTagBindingTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:security:jvmTest` 199/0/0, 2 Windows-only DPAPI skips; `:core:security:testAndroidHostTest` 286/0/0)
+
+### SEC-R-003 — A hub file chunk is sealed with a nonce of prefix‖index and an AAD binding file id, index, chunk count and length
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security`
+- **Source of the requirement:** ADR-215; docs/protocol.md "Hub files API"
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealing.kt:170`, `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealing.kt:172`
+- **Preconditions:** a `HubFileKey` and a `HubFileLayout`
+- **Input:** chunk `i` of file `f`
+- **Expected output / state change:** the sealed bytes match the golden vectors; resealing the same chunk gives the same bytes (resume)
+- **Prohibited:** a chunk that opens under another file id, index, layout or key
+- **Failure conditions:** `openChunk` returns null, never throws
+- **Boundaries:** the last short chunk; a 50 MB file fits the 50 MB limit once tags are allowed
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealingTest.kt#sealingMatchesTheIndependentGoldenVectors`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealingTest.kt#aChunkThatWasTamperedMovedOrCutDoesNotOpen`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealingTest.kt#aDifferentKeyCannotOpenAChunk`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealingTest.kt#resealingIsDeterministicSoAResumedUploadRepeatsItsBytes`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealingTest.kt#theLayoutBoundariesAreExact`
+- **Category:** unit, security, contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SEC-R-004 — A hub file key never appears in `toString` and malformed key text decodes to null, never a throw
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security`
+- **Source of the requirement:** AGENTS.md §24 (never log secrets); ADR-215
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealing.kt:34`, `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealing.kt:46`
+- **Preconditions:** none
+- **Input:** a generated key; garbage strings
+- **Expected output / state change:** `toString()` is `HubFileKey(redacted)`; `decode(garbage)` is null
+- **Prohibited:** key bytes in logs or exceptions
+- **Failure conditions:** none
+- **Boundaries:** wrong prefix, wrong length, bad Base64
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileSealingTest.kt#malformedKeyTextsAreNullNeverAThrow`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileKeyRedactionTest.kt#the key text never appears in toString`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/enterprise/HubFileKeyRedactionTest.kt#a decoded key is redacted the same way`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`HubFileKey.toString()` returning `encode()` failed 2/2 in `HubFileKeyRedactionTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:security:jvmTest` 199/0/0, 2 Windows-only DPAPI skips; `:core:security:testAndroidHostTest` 286/0/0)
+
+### SEC-R-005 — The pairing v2 code is commit-then-reveal, role-ordered and covers both TLS identities and both ephemeral keys
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security`
+- **Source of the requirement:** ADR-042
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/pairing/PairingV2.kt:55`, `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/pairing/PairingV2.kt:65`
+- **Preconditions:** both sides hold the peer's TLS fingerprint and ephemeral public key
+- **Input:** commitments, nonces, fingerprints, keys
+- **Expected output / state change:** a deterministic six-digit code; a commitment opens only with its own nonce, identity and key
+- **Prohibited:** a symmetric code (A,B) = (B,A); a field-boundary shift giving the same code
+- **Failure conditions:** `commitMatches` false
+- **Boundaries:** every input byte changes the code
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/pairing/PairingV2Test.kt#codeCoversEveryInput`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/pairing/PairingV2Test.kt#codeIsRoleOrdered_notSymmetric`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/pairing/PairingV2Test.kt#lengthPrefixingPreventsFieldBoundaryShifts`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/pairing/PairingV2Test.kt#commitmentOpensOnlyWithTheCommittedNonceIdentityAndKey`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/pairing/PairingV2Test.kt#noncesAreFreshAndFullLength`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SEC-R-006 — A pinned identity comparison ignores formatting only (case, colons, spaces)
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security`
+- **Source of the requirement:** ADR-042
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/pairing/PairingV2.kt:90`
+- **Preconditions:** a stored pin
+- **Input:** a claimed fingerprint in another format, or one that differs in a digit
+- **Expected output / state change:** formatting differences match; any digit difference does not; a null pin does not match
+- **Prohibited:** prefix or substring matching
+- **Failure conditions:** false
+- **Boundaries:** empty strings
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/pairing/PairingV2Test.kt#pinnedIdentityComparisonNormalisesFormattingButNothingElse`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SEC-R-007 — The desktop identity vault opens only with its own master key; a tampered or short blob throws and never returns junk
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security` (JVM)
+- **Source of the requirement:** docs/security.md (desktop key storage); ADR-132 (DPAPI on Windows)
+- **Enforced at:** `core/security/src/jvmMain/kotlin/com/transfer/flash/core/security/identity/KeyFileVault.kt:144`, `core/security/src/jvmMain/kotlin/com/transfer/flash/core/security/identity/KeyFileVault.kt:165`
+- **Preconditions:** a vault key file
+- **Input:** a protected blob, altered or from another key
+- **Expected output / state change:** round trip restores the bytes; altered or foreign blobs throw; a missing key file is not created by `unprotect`
+- **Prohibited:** plain bytes inside the blob; a key file readable by others (POSIX)
+- **Failure conditions:** exception
+- **Boundaries:** a blob shorter than the header
+- **Tests:** `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/identity/KeyFileVaultTest.kt#round-trips and does not leave the plain bytes in the blob`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/identity/KeyFileVaultTest.kt#a tampered blob throws and never returns junk`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/identity/KeyFileVaultTest.kt#a blob from another master key does not open`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/identity/KeyFileVaultTest.kt#unprotect with a missing key file throws and does not create one`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/identity/KeyFileVaultTest.kt#master key file is owner-only on a POSIX file system and holds 32 bytes`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Note:** the POSIX owner-only test is skipped on Windows (TESTING-GAPS §2); it runs only on Linux CI.
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0; POSIX test skipped)
+
+### SEC-R-008 — The hub sealing private key is stored only through the vault, and a key that cannot be protected is never written
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security` (JVM)
+- **Source of the requirement:** ERROR-1105; docs/security.md
+- **Enforced at:** `core/security/src/jvmMain/kotlin/com/transfer/flash/core/security/enterprise/FileHubSealingKeyStore.kt:41`
+- **Preconditions:** a vault
+- **Input:** save, restart, tamper, foreign vault
+- **Expected output / state change:** the same key after restart; the file contains neither key in plain; a foreign vault cannot open it
+- **Prohibited:** a temporary file left behind; a plain write when protection fails
+- **Failure conditions:** load returns an unreadable marker, the file is kept
+- **Boundaries:** clear then save again
+- **Tests:** `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/enterprise/FileHubSealingKeyStoreTest.kt#aSavedKeyComesBackAfterARestartAndIsTheSameKey`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/enterprise/FileHubSealingKeyStoreTest.kt#theFileOnDiskDoesNotContainThePrivateKeyOrThePublicKey`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/enterprise/FileHubSealingKeyStoreTest.kt#aKeyThatCannotBeProtectedIsNotWrittenAtAll`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/enterprise/FileHubSealingKeyStoreTest.kt#noTemporaryFilesAreLeftBehind`
+- **Category:** unit, security, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SEC-R-009 — A hub sealing key is stored before it is published, and a retired key is never sent again
+
+- **Priority:** P0
+- **Area / module:** security / `:core:enterprise`
+- **Source of the requirement:** ADR-386; ERROR-1105
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubSealingKeyManager.kt:174`, `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubSealingKeyManager.kt:107`
+- **Preconditions:** an enrolment
+- **Input:** publish rounds, a store failure, a `retired` answer, rate limits, offline
+- **Expected output / state change:** the same key republished on repeat rounds; a new key only after `retired`; backoff bounded
+- **Prohibited:** publishing a key that was not stored; making a key without an enrolment
+- **Failure conditions:** refusal shown, not retried in a loop
+- **Boundaries:** a hub that keeps answering retired stops after a few keys
+- **Tests:** `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSealingKeyManagerTest.kt#theKeyIsStoredBeforeItIsPublishedAndAKeyThatCannotBeStoredIsNeverPublished`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSealingKeyManagerTest.kt#aKeyTheHubRetiredIsReplacedByANewOneAndNeverSentAgain`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSealingKeyManagerTest.kt#aHubThatKeepsAnsweringRetiredStopsAfterAFewNewKeysAndRetriesLater`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSealingKeyManagerTest.kt#withoutAnEnrolmentNothingIsCreatedOrPublished`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSealingKeyManagerTest.kt#theBackoffNeverExceedsItsCeiling`
+- **Category:** unit, state-machine, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SEC-R-010 — A group proof is bound to the TLS session fingerprint, the group id and the epoch, and is one-shot
+
+- **Priority:** P0
+- **Area / module:** security / `:core:security` group
+- **Source of the requirement:** GM-3; docs/security.md §10
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/group/GroupProof.kt:201`, `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/group/GroupProof.kt:314`
+- **Preconditions:** both sides hold the group secret for the epoch
+- **Input:** a proof relayed through a third party, reflected, replayed, for another epoch or group
+- **Expected output / state change:** only the direct mutual proof succeeds
+- **Prohibited:** a relayed (MITM) proof passing; reusing a transcript
+- **Failure conditions:** verification false
+- **Boundaries:** wrong epoch by one
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupProofTest.kt#endToEndMutualProofSucceeds`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupProofTest.kt#relayMitmFailsProofDueToDifferentTlsFingerprints`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupProofTest.kt#reflectionAttackFails`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupProofTest.kt#replayAttackFails`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupProofTest.kt#wrongEpochFails`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupProofTest.kt#wrongGroupIdFails`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupProofTest.kt#oneShotEnforcement`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## TRUST — Pairing, trust tiers, capability policy
+
+### TRUST-R-001 — Push-to-talk needs a PAIRED peer; an ORG colleague is never enough
+
+- **Priority:** P0
+- **Area / module:** trust / `:core:messaging`
+- **Source of the requirement:** ORGT-U25; Plan B B2.2 (PTT plays audio immediately)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicy.kt:21`
+- **Preconditions:** none
+- **Input:** (paired, org) in all four combinations
+- **Expected output / state change:** true only when paired
+- **Prohibited:** ORG-only peers transmitting PTT audio
+- **Failure conditions:** false
+- **Boundaries:** paired and org both true
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicyTest.kt#ORGT_U25_push_to_talk_strictly_requires_paired`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicyTest.kt#ORGT_MUTATION_3_mayPushToTalk_failsIfWidenedToPermitOrg`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run in TQ; the test's own name records an earlier mutation (ORGT_MUTATION_3)
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### TRUST-R-002 — Chat, reactions and rings are allowed for PAIRED or ORG peers and refused for strangers
+
+- **Priority:** P0
+- **Area / module:** trust / `:core:messaging`
+- **Source of the requirement:** ORGT-U25
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicy.kt:12`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicy.kt:15`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicy.kt:18`
+- **Preconditions:** none
+- **Input:** (paired, org) in all four combinations
+- **Expected output / state change:** true unless both are false
+- **Prohibited:** a stranger chatting or ringing
+- **Failure conditions:** false
+- **Boundaries:** both false
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicyTest.kt#ORGT_U25_parameterised_policy_matrix_across_all_capabilities`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### TRUST-R-003 — Creating a group, adding a member, administering a group, serving the swarm and vouching need a PAIRED peer
+
+- **Priority:** P0
+- **Area / module:** trust / `:core:messaging`
+- **Source of the requirement:** ORGT-U25; ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicy.kt:24`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicy.kt:30`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicy.kt:36`
+- **Preconditions:** none
+- **Input:** (paired, org) in all four combinations
+- **Expected output / state change:** true only when paired
+- **Prohibited:** an ORG-only peer administering a local group or vouching a key
+- **Failure conditions:** false
+- **Boundaries:** org true, paired false
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicyTest.kt#ORGT_U25_group_creation_and_admin_strictly_requires_paired`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/PeerTrustPolicyTest.kt#ORGT_U25_parameterised_policy_matrix_across_all_capabilities`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### TRUST-R-004 — At most 24 concurrent sessions are admitted; the 25th is refused
+
+- **Priority:** P1
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** ADR-057
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/resilience/SessionHardeningPolicy.kt:59`
+- **Preconditions:** a default policy
+- **Input:** active session counts 23, 24, 25
+- **Expected output / state change:** accept below 24, refuse at 24
+- **Prohibited:** an unbounded session table
+- **Failure conditions:** the session is disconnected "Session not admitted"
+- **Boundaries:** exactly 24
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/SessionHardeningPolicyTest.kt#admission allows up to limit and rejects beyond`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/SessionHardeningPolicyTest.kt#default concurrency limit is the documented value 24 (ADR-057)`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### TRUST-R-005 — A duplicate session to the same peer keeps the better transport; a tie keeps the existing one
+
+- **Priority:** P1
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** ADR-057; `SessionHardeningPolicy` KDoc
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/resilience/SessionHardeningPolicy.kt:66`
+- **Preconditions:** a live session
+- **Input:** a second session over LAN, Wi-Fi Direct or unknown
+- **Expected output / state change:** lower rank wins; a tie or a worse path keeps the existing session; unknown never wins
+- **Prohibited:** flapping between equal sessions
+- **Failure conditions:** the loser is closed
+- **Boundaries:** equal ranks
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/SessionHardeningPolicyTest.kt#lower rank wins - lan displaces wifi direct`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/SessionHardeningPolicyTest.kt#tie keeps existing - documented behavior`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/SessionHardeningPolicyTest.kt#unknown never wins against any known path`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### TRUST-R-006 — Only https/wss hub addresses are accepted (loopback and the development opt-in excepted), and credentials in a URL are invalid
+
+- **Priority:** P0
+- **Area / module:** trust / `:core:enterprise`
+- **Source of the requirement:** `HubUrlPolicy` KDoc; 2026-10-19 review FIX-1
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubUrlPolicy.kt:71`
+- **Preconditions:** none
+- **Input:** `https://`, `http://` to a public host, `http://127.0.0.1`, `https://user:pass@host`, garbage
+- **Expected output / state change:** secure accepted; cleartext refused unless loopback or opted in; user-info invalid
+- **Prohibited:** sending the device bearer over cleartext
+- **Failure conditions:** a refusal verdict
+- **Boundaries:** `https://trusted.example@evil.example`
+- **Tests:** `core/enterprise/src/commonTest/kotlin/com/transfer/flash/core/enterprise/HubUrlPolicyTest.kt#secureSchemesAreAccepted`, `core/enterprise/src/commonTest/kotlin/com/transfer/flash/core/enterprise/HubUrlPolicyTest.kt#cleartextIsRefusedExceptLoopbackOrTheDevelopmentOptIn`, `core/enterprise/src/commonTest/kotlin/com/transfer/flash/core/enterprise/HubUrlPolicyTest.kt#garbageAndCredentialsInTheAddressAreInvalid`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### TRUST-R-007 — Two addresses name the same hub only when host, effective port and path all match
+
+- **Priority:** P0
+- **Area / module:** trust / `:core:enterprise`
+- **Source of the requirement:** plan M2 (hubs under `/o/<slug>`); `HubUrlPolicy` KDoc
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubUrlPolicy.kt:90`
+- **Preconditions:** a pinned hub
+- **Input:** another organisation's path on the same master; a different port; ws vs https
+- **Expected output / state change:** a different path is a different hub; ws/wss map to http/https
+- **Prohibited:** a token for `/o/acme` sent to `/o/other`
+- **Failure conditions:** false
+- **Boundaries:** trailing `/flash-relay` segment stripped, nothing else
+- **Tests:** `core/enterprise/src/commonTest/kotlin/com/transfer/flash/core/enterprise/HubUrlPolicyTest.kt#sameHubComparesHostAndEffectivePort`, `core/enterprise/src/commonTest/kotlin/com/transfer/flash/core/enterprise/HubUrlPolicyTest.kt#sameHubComparesThePathToo`, `core/enterprise/src/commonTest/kotlin/com/transfer/flash/core/enterprise/HubUrlPolicyTest.kt#baseUrlKeepsTheHubPathAndStripsOnlyATrailingRelaySegment`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### TRUST-R-008 — A revoke notice removes the peer's trust on the other side, and both sides persist pairing trust only in their own store
+
+- **Priority:** P0
+- **Area / module:** trust / `:core:security`
+- **Source of the requirement:** ADR-042; ADR-351
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/pairing/FlashPairingCoordinator.kt:331`, `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/pairing/FlashPairingCoordinator.kt:347`
+- **Preconditions:** two paired coordinators
+- **Input:** a revoke from one side
+- **Expected output / state change:** the other side's trusted set no longer contains the peer
+- **Prohibited:** a revoked peer still trusted after the notice
+- **Failure conditions:** none
+- **Boundaries:** a rename during a pairing
+- **Tests:** `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/pairing/FlashPairingCoordinatorTest.kt#aRevokeNoticeRemovesThePeerOnTheOtherSide`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/pairing/FlashPairingCoordinatorTest.kt#bothSidesDeriveTheSameCode_andEachPersistsTrustInItsOwnStore`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/pairing/FlashPairingCoordinatorTest.kt#aPairingOverAnUnpinnedInboundConnection_pinsTheKeyTheCodeCovered`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### TRUST-R-009 — Group proof sessions: one in flight per peer and group, a 20 s timeout, and at most 5 failures per peer in 10 minutes
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** GM-5; `GroupProofSessions` KDoc
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessions.kt:96`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessions.kt:41`
+- **Preconditions:** a session with a `gs1` peer
+- **Input:** two simultaneous initiations; a silent peer; six wrong-secret proofs
+- **Expected output / state change:** both callers share one proof; TIMEOUT after 20 s; the sixth attempt is blocked
+- **Prohibited:** a proof result persisted; a bare OK without an outstanding proof marking the peer proved
+- **Failure conditions:** TIMEOUT, FAILED, UNSUPPORTED
+- **Boundaries:** session down clears proved groups
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_two_simultaneous_initiations_share_one_proof`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_timeout_after_20_seconds`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_rate_limiter_blocks_excessive_failures`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_session_down_clears_proved_groups`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#r03_a_bare_ok_result_with_no_outstanding_proof_does_not_mark_the_peer_proved`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_relay_attack_mitm_tls_mismatch_fails`
+- **Category:** state-machine, concurrency, security
+- **Status:** COVERED
+- **Note:** moved to `commonTest` (2026-12-13), so both JVM/desktop and Android host targets now execute all 13 `GroupProofSessionsTest` cases.
+- **Mutation:** CAUGHT (`(current?.failures ?: 0) < maxFailures -> true` in `GroupProofSessions.kt:49` failed 1/13 in `GroupProofSessionsTest` on `:core:messaging:testAndroidHostTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:messaging:jvmTest` 477/0/0; `:core:messaging:testAndroidHostTest` 766/0/0)
+
+### TRUST-R-010 — A stranger asking about an unknown group gets the same answer as for a known one (no group-existence oracle)
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** GM-5 (dummy responder privacy)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessions.kt:352`
+- **Preconditions:** a peer that does not know the group
+- **Input:** a hello for a group id this device does not hold
+- **Expected output / state change:** a challenge indistinguishable from a real one; the proof then fails
+- **Prohibited:** an immediate "unknown group" answer
+- **Failure conditions:** FAILED after the dummy exchange
+- **Boundaries:** none
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/group/GroupProofSessionsTest.kt#test_stranger_unknown_group_dummy_responder_privacy`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 2026-12-13, PASS (`:core:messaging:jvmTest` 477/0/0; `:core:messaging:testAndroidHostTest` 766/0/0)
+
+---
+
+## XFER — 1:1 file transfer, resume, storage
+
+### XFER-R-001 — A chunk whose SHA-256 does not match is never written, never marked done, and is not acknowledged
+
+- **Priority:** P0
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** ADR-014, ADR-015; `ReceivePipeline` KDoc
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipeline.kt:519`
+- **Preconditions:** an accepted incoming transfer
+- **Input:** a chunk frame whose payload hash differs from its header
+- **Expected output / state change:** `Rejected(HASH_MISMATCH)`; the sink is not written; the done-set is unchanged
+- **Side effects:** no ack, so the sender repairs the chunk
+- **Prohibited:** writing any byte of the bad chunk; counting progress
+- **Failure conditions:** repeated mismatches end in the whole-file check failing (XFER-R-004)
+- **Boundaries:** last short chunk
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipelineTest.kt#corrupted chunk is rejected without write and NACKed via ack absence`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-002 — A duplicate chunk is acknowledged again but never rewritten or counted twice
+
+- **Priority:** P1
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** ADR-018 (multi-stream), ADR-019
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipeline.kt:470`
+- **Preconditions:** chunk i already written
+- **Input:** chunk i again
+- **Expected output / state change:** an immediate ack; progress and done-set unchanged; no second write
+- **Prohibited:** double-counted bytes; progress above 100 %
+- **Failure conditions:** none
+- **Boundaries:** retransmission after a lost ack
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipelineTest.kt#duplicate chunk idempotent - still acked immediately but never rewritten`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipelineTest.kt#retransmitted duplicate chunk emits immediate ack without double counting progress or done-set`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-003 — Chunks out of range, of the wrong size, for an unknown transfer or file, or in the wrong direction are rejected without a write
+
+- **Priority:** P0
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** docs/protocol.md "Chunk framing v2"; AGENTS.md §19 (validate received metadata)
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipeline.kt:464`, `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipeline.kt:466`, `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipeline.kt:132`
+- **Preconditions:** a receive pipeline
+- **Input:** index ≥ count, a wrong length, a foreign transfer id or file id, a malformed frame, a FILE_START with broken chunk math
+- **Expected output / state change:** `Rejected` with the matching reason; nothing written
+- **Prohibited:** a write outside the file's range
+- **Failure conditions:** the reject reasons `UNKNOWN_TRANSFER`, `FILE_ID_MISMATCH`, `MALFORMED_FRAME`
+- **Boundaries:** index = count − 1 with a short length
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipelineTest.kt#out-of-range and size-mismatched chunks are rejected without write`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipelineTest.kt#chunk for unknown transfer is rejected gracefully`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipelineTest.kt#wrong-direction and malformed frames are rejected`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipelineTest.kt#fileStart validation rejects broken chunk math and sizes`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-004 — A received file whose whole-file digest does not match fails the transfer, is deleted, and its confirmed chunks are forgotten
+
+- **Priority:** P0
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** FA-1, ADR-068
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/chunked/ReceivePipeline.kt:35`
+- **Preconditions:** the sender offered `fileSha256Hex`
+- **Input:** an assembled file with one flipped byte, or truncated, or extended
+- **Expected output / state change:** the row is Failed; the partial file is removed; the chunk rows are cleared; with no digest offered the old behaviour (Completed, flagged unverified) is kept
+- **Prohibited:** a damaged file shown as Completed; a mismatch for "nothing to compare"
+- **Failure conditions:** a read failure with a promised digest also fails and removes the file
+- **Boundaries:** hex case of the digest is ignored
+- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#a damaged file fails the transfer, is deleted, and its confirmed chunks are forgotten`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#one flipped byte is a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#a truncated or extended file is a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#nothing to compare against, or nothing to read, is unverifiable and never a mismatch`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/IncomingIntegrityTest.kt#read failure with a promised digest fails and removes the partial file`, `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopWholeFileIntegrityTest.kt#desktop receive fails deletes damaged file forgets chunks and sends verified false on whole-file mismatch`, `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopWholeFileIntegrityTest.kt#desktop receive completes verified and keeps file when whole-file digest matches`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Note:** `DesktopWholeFileIntegrityTest` (added 2026-12-13) covers the desktop receive path end-to-end (`ReceivePipeline` + `OkioRandomAccessSinkHandle` + `FlashInboundRouter` + `RealFlashTransferRepository`) on JVM alongside Android host `IncomingIntegrityTest`.
+- **Mutation:** CAUGHT (`wholeFile == WholeFileCheck.MISMATCH -> false` in `FlashInboundRouter.kt:741` failed 1/2 in `DesktopWholeFileIntegrityTest`)
+- **Last verified:** 2026-12-13, PASS (`:desktop:jvmTest` 392 tests, 5 Linux skips, `DesktopWholeFileIntegrityTest` 2/2 passed, unrelated flake `ERROR-1160` passed alone; `:core:transfer:testAndroidHostTest` 304/0/0)
+
+### XFER-R-005 — A resumed send whose source changed (size, first-64-KiB SHA-256, or mtime without a prefix) is refused
+
+- **Priority:** P0
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** ADR-352
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/SourceIdentity.kt:49`
+- **Preconditions:** a stored source identity
+- **Input:** a current identity with a changed size, prefix, or mtime
+- **Expected output / state change:** `Changed` for a size or prefix change even with the same mtime; a touch with the same prefix is conservatively refused; a stored size-only row is unverifiable
+- **Side effects:** the sender clears its chunks and sends cancel (ADR-352)
+- **Prohibited:** resuming into a different file
+- **Failure conditions:** unverifiable when nothing is stored
+- **Boundaries:** no prefix stored
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a prefix mismatch is a change even when size and mtime match`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a touch with the same prefix is conservatively refused`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#a size change is always a change`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/SourceIdentityTest.kt#no stored identity is unverifiable`
+- **Category:** unit
+- **Status:** COVERED
+- **Note:** moved to `commonTest` (2026-12-13), so both JVM/desktop and Android host targets run all 7 `SourceIdentityTest` cases.
+- **Mutation:** CAUGHT (`!storedPrefix.equals(...) -> false` in `SourceIdentity.kt:61` failed 1/7 in `SourceIdentityTest` on `:core:transfer:jvmTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:transfer:jvmTest` 186/0/0; Android host `SourceIdentityTest` passed in `:core:transfer:testAndroidHostTest`, unrelated flake `ERROR-1159`)
+
+### XFER-R-006 — A received name cannot escape the destination: `..`, leading slashes, drive letters and backslashes are neutralised
+
+- **Priority:** P0
+- **Area / module:** storage / `:core:engine`
+- **Source of the requirement:** AGENTS.md §19 (path traversal)
+- **Enforced at:** `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt:49`, `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt:98`
+- **Preconditions:** none
+- **Input:** `../../etc/passwd`, `/abs`, `C:\x`, `..\\..`, `.`, empty
+- **Expected output / state change:** a relative name inside the destination; empty or dot-only names become `unnamed`
+- **Prohibited:** any output containing a `..` segment or starting with a separator
+- **Failure conditions:** none (always a safe name)
+- **Boundaries:** nested relative paths keep their sub-directories
+- **Tests:** `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#pathTraversal_dotDotSegmentsStripped`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#pathTraversal_complexEscapeAttemptsStripped`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#leadingSlashes_trimmed`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#driveLetter_colonReplaced`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#emptyOrDotOnly_fallsBackToUnnamed`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#error1144_leadingWhitespaceAfterSlashOrDotDotIsTrimmedIdempotently`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerPropertyTest.kt#no sanitized path ever contains a parent segment or an absolute root`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerPropertyTest.kt#sanitizing is idempotent`
+- **Category:** unit, security, property, regression(ERROR-1158)
+- **Status:** COVERED
+- **Mutation:** CAUGHT (dropping `:` from `ILLEGAL_CHARS_REGEX` failed 2/3 in `FlashPathSanitizerPropertyTest`; property test also uncovered real bug `ERROR-1158`, fixed red → green)
+- **Last verified:** 2026-12-13, PASS (`:core:engine:jvmTest` 201/0/0, 1 Windows-only skip; `:core:engine:testAndroidHostTest` 141/0/0)
+
+### XFER-R-007 — Windows reserved device names, illegal characters, trailing dots and over-long names are made safe, keeping the extension
+
+- **Priority:** P1
+- **Area / module:** storage / `:core:engine`
+- **Source of the requirement:** AGENTS.md §19
+- **Enforced at:** `core/engine/src/commonMain/kotlin/com/transfer/flash/core/engine/FlashPathSanitizer.kt:19`
+- **Preconditions:** none
+- **Input:** `CON.txt`, `a<b>.txt`, `name. . `, a 400-character name
+- **Expected output / state change:** reserved names prefixed; illegal characters replaced with `_`; trailing dots and spaces trimmed; length truncated with the extension kept; Unicode and spaces preserved
+- **Prohibited:** creating a file Windows cannot open or delete
+- **Failure conditions:** none
+- **Boundaries:** reserved name with an extension and trailing spaces
+- **Tests:** `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#windowsReservedNames_prefixed`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#illegalCharacters_replacedWithUnderscores`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#longFileName_truncatesPreservingExtension`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#trailingDotsAndSpaces_trimmed`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/FlashPathSanitizerTest.kt#unicodeCharacters_preserved`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-008 — An incoming offer that does not fit the free space is refused by name, declined locally and cancelled to the sender
+
+- **Priority:** P1
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** FA-2, ADR-068
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepository.kt:2127`
+- **Preconditions:** a known free-space figure
+- **Input:** an offer larger than free space; one exactly fitting; unknown free space; a resume needing only the remainder
+- **Expected output / state change:** Failed with "not enough space" naming both amounts; an exact fit or unknown space is admitted; a resume needs only what is left
+- **Side effects:** a cancel frame to the sender
+- **Prohibited:** starting a receive that will fill the disk
+- **Failure conditions:** the sentence from `TransferFailureText.notEnoughSpace`
+- **Boundaries:** needed == free
+- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/TransferRefusalAndWordingTest.kt#an offer that does not fit is refused by name, declined locally and cancelled to the sender`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/TransferRefusalAndWordingTest.kt#an offer that exactly fits, or has no known free space, is admitted untouched`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/TransferRefusalAndWordingTest.kt#a resumed transfer only needs room for what is left`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-009 — Sending an empty file gives a visible Failed row with the empty-file sentence, never a send
+
+- **Priority:** P1
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** FA-6
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepository.kt:677`
+- **Preconditions:** none
+- **Input:** a 0-byte source; a negative size; Retry on such a row
+- **Expected output / state change:** Failed with `TransferFailureText.EMPTY_FILE` (or `UNREADABLE_FILE` for a negative size); Retry fails visibly again instead of throwing on the worker
+- **Prohibited:** an invisible failure; a crash on Retry
+- **Failure conditions:** as above
+- **Boundaries:** unknown size measured from the source first
+- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/TransferRefusalAndWordingTest.kt#an empty file or a negative size gives a visible Failed row, not a send`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/TransferRefusalAndWordingTest.kt#retrying a zero-byte failed row fails visibly instead of throwing on the worker`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-010 — A cancelled or declined transfer is never relaunched by resume, and nothing is sent to the peer
+
+- **Priority:** P1
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** ADR-219 (audit B-01)
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/model/FlashTransfer.kt:98`
+- **Preconditions:** a Cancelled row
+- **Input:** `resumeTransfer`
+- **Expected output / state change:** the row stays Cancelled; no frame is emitted
+- **Prohibited:** re-sending a file the user cancelled
+- **Failure conditions:** a refusal result
+- **Boundaries:** a declined (receiver-cancelled) row
+- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepositoryTest.kt#B-01 resume refuses a cancelled or declined row and emits nothing to the peer`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepositoryTest.kt#B-01 a cancelled send is not relaunched by resume`
+- **Category:** integration, regression(B-01)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-011 — A late remote control frame never rewrites a finished row (PAUSE after Completed/Cancelled/Failed; CANCEL or RESUME after Completed/Cancelled)
+
+- **Priority:** P1
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** ADR-219 (audit B-03)
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepository.kt:1522`
+- **Preconditions:** a finished row
+- **Input:** PAUSE, CANCEL or RESUME from the peer
+- **Expected output / state change:** the row keeps its state; a log line says the control was ignored
+- **Prohibited:** a Completed row turning Paused or Cancelled
+- **Failure conditions:** none
+- **Boundaries:** RESUME on a Failed send is allowed (the receiver's Retry)
+- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepositoryTest.kt#B-03 a late remote control frame does not rewrite a finished row`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepositoryTest.kt#a finished receive is not taken back to Downloading by a late sink open or progress tick`
+- **Category:** state-machine, regression(B-03)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-012 — `FlashTransfer.canRetry` is the one Retry predicate: never for Cancelled, and for a hub transfer only when Failed
+
+- **Priority:** P1
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** ADR-219 (B-06), ADR-220 (C-07)
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/model/FlashTransfer.kt:98`
+- **Preconditions:** none
+- **Input:** every state × viaHub
+- **Expected output / state change:** false for Cancelled; for viaHub true only for Failed; for a direct transfer true for every other state (see A-1)
+- **Prohibited:** Retry on a cancelled row; Retry on a hub row that continues by itself
+- **Failure conditions:** none
+- **Boundaries:** a direct Completed row (characterised, A-1)
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a cancelled transfer never offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a hub transfer offers Retry only when Failed`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a direct failed transfer offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a direct completed transfer reports canRetry_characterised`
+- **Category:** unit
+- **Status:** COVERED
+- **Note:** direct non-failed behaviour remains characterised pending owner decision A-1 (`_characterised` test).
+- **Mutation:** CAUGHT (dropping `state != FlashTransferState.Cancelled &&` failed 2/4 in `FlashTransferCanRetryTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:transfer:jvmTest` 186/0/0; `:core:transfer:testAndroidHostTest` 304/0/0)
+
+### XFER-R-013 — Failure reasons reach people as sentences; raw exception text and control tokens never do
+
+- **Priority:** P1
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** FA-3; ADR-219 (`displayReason`)
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/TransferFailureText.kt:163`
+- **Preconditions:** none
+- **Input:** known reasons, unknown or missing reasons, control reasons, swarm reasons
+- **Expected output / state change:** a known sentence; unknown becomes the generic sentence; sizes in decimal units
+- **Prohibited:** an exception message or `reason=...` token on a row
+- **Failure conditions:** none
+- **Boundaries:** null reason
+- **Tests:** `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/TransferRefusalAndWordingTest.kt#known reasons become a sentence and the raw text never reaches the user`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/TransferRefusalAndWordingTest.kt#an unknown or missing reason becomes the generic sentence, not the exception text`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/TransferFailureTextTest.kt#displayReasonTurnsControlReasonsIntoSentencesAndPassesOthersThrough`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-014 — The resume bit vector marks each chunk once, rejects foreign indexes, and its serialized form is stable
+
+- **Priority:** P0
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** ADR-019 (resume from the persisted done-set)
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/chunked/ResumeBitVector.kt:61`
+- **Preconditions:** a vector for N chunks
+- **Input:** marks, serialization, foreign indexes, payloads with padding bits set
+- **Expected output / state change:** `markReceived` true only for new marks; padding bits beyond N are cleared on load; invalid payloads rejected; byte-level vectors match
+- **Prohibited:** a resumed transfer skipping a chunk it never received
+- **Failure conditions:** `fromSerialized` returns null for structurally invalid input
+- **Boundaries:** word-aligned totals; the top bit of a word
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ResumeBitVectorTest.kt#markReceived returns true only for new marks and rejects out of range`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ResumeBitVectorTest.kt#fromSerialized clears padding bits beyond totalChunks`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ResumeBitVectorTest.kt#fromSerialized rejects structurally invalid payloads`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/chunked/ResumeBitVectorTest.kt#serialized bytes match the byte level vectors`
+- **Category:** unit, contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-015 — A multi-stream send resolves exactly once; a late receiver-complete is absorbed; all channels dead with gaps is Failed
+
+- **Priority:** P1
+- **Area / module:** transfer / `:core:transfer`
+- **Source of the requirement:** ADR-018
+- **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/multistream/TransferCompletionStateMachine.kt:41`
+- **Preconditions:** a completion state machine
+- **Input:** coverage, receiver-complete, grace expiry, all-channels-dead in different orders
+- **Expected output / state change:** one emission; resolution is absorbing; full coverage wins over a later channel death
+- **Prohibited:** a second completion; Failed after full coverage
+- **Failure conditions:** Failed when all channels die with incomplete coverage
+- **Boundaries:** zero grace
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/multistream/TransferCompletionStateMachineTest.kt#lateReceiverComplete_afterResolution_isAbsorbedWithNoSecondEmission`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/multistream/TransferCompletionStateMachineTest.kt#resolution_isAbsorbing_everyFurtherEventReturnsNone`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/multistream/TransferCompletionStateMachineTest.kt#allChannelsDead_withIncompleteCoverage_resolvesFailed`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/multistream/TransferCompletionStateMachineTest.kt#allChannelsDead_afterFullCoverage_isNoOp_becauseCoverageWinsTheRace`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### XFER-R-016 — Android's dataSync timeout pauses every transferring or verifying 1:1 row and never cancels one
+
+- **Priority:** P0
+- **Area / module:** transfer / `:app`, `:core:transfer`
+- **Source of the requirement:** ADR-219 (audit B-02)
+- **Enforced at:** `app/src/main/java/com/transfer/flash/debug/TimeoutStopPlan.kt:22`, `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepository.kt:1070`
+- **Preconditions:** the foreground service timeout fires
+- **Input:** rows in Transferring and Verifying
+- **Expected output / state change:** each becomes Paused with the "Paused by Android" sentence; chunks kept
+- **Prohibited:** cancelling a 1:1 transfer; `forgetChunks`
+- **Failure conditions:** none
+- **Boundaries:** an empty list gives an empty plan
+- **Tests:** `app/src/test/java/com/transfer/flash/debug/TimeoutStopPlanTest.kt#everyTransferringRowIsPausedNeverCancelled`, `app/src/test/java/com/transfer/flash/debug/TimeoutStopPlanTest.kt#verifyingRowIsAlsoPausedOnTimeout`, `core/transfer/src/androidHostTest/kotlin/com/transfer/flash/core/transfer/RealFlashTransferRepositoryTest.kt#B-02 pauseForSystem keeps a 1to1 row and says Android paused it`
+- **Category:** unit, integration, regression(B-02)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## HUB — Hub server and hub client
+
+### HUB-R-001 — The relay tells a sender "delivered" only after the recipient acknowledges, replays a queued message until acknowledged, and keeps order
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:messaging`
+- **Source of the requirement:** docs/protocol.md "Hub relay wire v2"; ADR-107
+- **Enforced at:** `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:200`, `server/messaging/src/main/kotlin/com/transfer/flash/server/mailbox/MailboxQueue.kt:398`
+- **Preconditions:** two enrolled devices, one offline
+- **Input:** a send to the offline device; its reconnect; its ack
+- **Expected output / state change:** the message is replayed on reconnect until acked, then deleted; the sender gets DELIVERED only then; a message arriving after the drain is still delivered in order
+- **Prohibited:** DELIVERED before the recipient's ack; loss or reordering across a reconnect
+- **Failure conditions:** none
+- **Boundaries:** a reconnect racing the old connection's cleanup
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#theSenderLearnsDeliveredOnlyWhenTheRecipientAcknowledges`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aQueuedMessageIsReplayedUntilAcknowledgedThenDeletedAndTheSenderIsTold`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aMessageThatArrivesAfterTheDeviceWasDrainedIsStillDeliveredInOrder`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aReconnectedDeviceIsNotKnockedOutByItsOldConnectionsCleanup`
+- **Category:** integration, contract
+- **Status:** COVERED
+- **Note:** ERROR-959 records this class as flaky under gate load.
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-002 — An acknowledgement removes only the acknowledging device's own rows from the named origin; a forged ack never reaches the peer
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:messaging`
+- **Source of the requirement:** REV-07 (mailbox ack by sender), ADR-127
+- **Enforced at:** `server/messaging/src/main/kotlin/com/transfer/flash/server/mailbox/MailboxQueue.kt:467`, `server/messaging/src/main/kotlin/com/transfer/flash/server/mailbox/MailboxQueue.kt:473`
+- **Preconditions:** queued rows for device B from A
+- **Input:** an ack from C for B's message; an ack from B naming the wrong origin
+- **Expected output / state change:** refused; B's rows stay
+- **Prohibited:** one device deleting another's mail
+- **Failure conditions:** REJECTED
+- **Boundaries:** a batch ack (at most 100 ids, RelayFrameCodec)
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aForgedAckIsRefusedAndNeverReachesThePeer`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-003 — A revoked device (by id or by certificate serial) is refused at the handshake and kicked at once when connected
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:messaging`, `:server:identity`
+- **Source of the requirement:** ADR-129 (revocation list v3); docs/security.md
+- **Enforced at:** `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:161`
+- **Preconditions:** an enrolled device
+- **Input:** revoke while connected; connect after revoke with a still-valid certificate
+- **Expected output / state change:** immediate kick; handshake refused
+- **Prohibited:** a revoked device sending or receiving one more frame
+- **Failure conditions:** connection closed
+- **Boundaries:** revoked by serial only
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#revokingAConnectedDeviceKicksItImmediately`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aDeviceRevokedByIdIsRefusedAtTheHandshakeEvenWithAValidCertificate`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aDeviceRevokedBySerialIsRefusedAtTheHandshake`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-004 — Revoking a device revokes its id and every certificate serial, survives a restart, and is monotonic and signed
+
+- **Priority:** P0
+- **Area / module:** hub / `:server`, `:server:identity`
+- **Source of the requirement:** ADR-129, REV-04
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/StepUpAuth.kt:252`
+- **Preconditions:** an enrolled device
+- **Input:** revoke, revoke twice, restart, re-enrol attempt, root revocation of the delegation
+- **Expected output / state change:** revoked after restart; a second revoke does not bump the version; re-enrolment refused until lifted; a root delegation revocation kills every certificate under it
+- **Prohibited:** a revocation lost on restart; an unsigned or older list installed
+- **Failure conditions:** without a signing right revocation is still enforced but flagged
+- **Boundaries:** unenrol frees the id but revokes the certificates
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#revokingADeviceRevokesItsIdAndEveryCertificateSerialAndSurvivesARestart`, `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#revokingTwiceChangesNothingAndDoesNotBumpTheVersion`, `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#aRevokedDeviceIdCanNotEnrolAgainUntilAnAdministratorLiftsTheRevocation`, `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#anOfflineRootSignedListIsAcceptedOnlyWhenSignedByTheRootAndNewer`, `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#aRootRevocationOfTheDelegationKillsEveryCertificateUnderItAndStopsTheHubIssuing`
+- **Category:** integration, security, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-005 — Relay abuse limits: a frame flood answers ERR_RATE_LIMIT, an oversized frame closes the socket, and connections per client address are capped
+
+- **Priority:** P1
+- **Area / module:** hub / `:server:messaging`
+- **Source of the requirement:** docs/protocol.md; REV-01
+- **Enforced at:** `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:287`
+- **Preconditions:** a connected device
+- **Input:** a burst of frames; a frame above the size limit; extra connections from one address
+- **Expected output / state change:** REJECTED with ERR_RATE_LIMIT; close on oversize; the excess connection refused
+- **Prohibited:** unbounded per-connection work
+- **Failure conditions:** as above
+- **Boundaries:** the cap counted per client address behind a trusted proxy (HUB-R-006)
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aFloodOfFramesIsAnsweredWithErrRateLimit`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#anOversizedWebSocketFrameClosesTheConnection`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#theConnectionCapPerAddressRefusesTheExcessWithErrRateLimit`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-006 — X-Forwarded-For is believed only from a trusted proxy, and then its right-most untrusted entry is the client
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:foundation`
+- **Source of the requirement:** REV-01 (one client-address resolver), ADR-127
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/ClientAddress.kt:45`
+- **Preconditions:** a trusted-proxy list
+- **Input:** a header from an untrusted peer; a chain with prepended forged entries; malformed entries; X-Forwarded-Proto
+- **Expected output / state change:** untrusted peers' headers ignored; the right-most untrusted entry wins; https believed only from a trusted proxy
+- **Prohibited:** a client escaping a rate limit by forging the header
+- **Failure conditions:** malformed entries fail fast
+- **Boundaries:** IPv6 counted by /64, mapped IPv4 by its IPv4
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#forwardedHeadersAreIgnoredFromAnUntrustedPeer`, `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#theRightmostUntrustedEntryWinsSoPrependedEntriesDoNotForge`, `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#withNoTrustedProxyNothingIsBelievedAndMalformedEntriesFailFast`, `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#httpsIsBelievedOnlyFromATrustedProxy`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#anUntrustedPeerCannotEscapeTheCapByForgingXForwardedFor`, `server/foundation/src/test/kotlin/com/transfer/flash/server/http/ClientAddressPropertyTest.kt#the resolved client is never a trusted proxy when an untrusted hop exists`
+- **Category:** unit, security, property
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`chain.asReversed()` -> `chain` in `ClientAddress.kt:48` failed 2/3 in `ClientAddressPropertyTest`)
+- **Last verified:** 2026-12-13, PASS (`:server:foundation:test` 57/0/0)
+
+### HUB-R-007 — Request paths are canonicalised before routing and authorisation; a path with no honest reading is refused
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:foundation`
+- **Source of the requirement:** REV-02 (canonical request paths)
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RequestPathGuard.kt:34`
+- **Preconditions:** none
+- **Input:** encoded letters, duplicate slashes, dot segments, encoded separators, NUL, overlong UTF-8, double encoding
+- **Expected output / state change:** the same path the router matches; refused (null) for traversal and encoded separators
+- **Prohibited:** `/api/%2e%2e/admin` reaching `/admin`
+- **Failure conditions:** null
+- **Boundaries:** `/`
+- **Tests:** `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathTest.kt#encodedLettersAndDuplicateSlashesFoldToTheSamePathTheRouterMatches`, `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathTest.kt#aPathWithNoHonestReadingIsRefused`, `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathPropertyTest.kt#a canonical path is a fixed point and never holds a dot segment, an empty segment or an escape`
+- **Category:** unit, security, property
+- **Status:** COVERED
+- **Note:** `%3F`/`%23` decoding remains characterised pending owner decision A-3 (`_characterised` test).
+- **Mutation:** CAUGHT (`".." -> out += decoded` in `RequestPathGuard.kt:47` failed 2/3 in `CanonicalPathPropertyTest`)
+- **Last verified:** 2026-12-13, PASS (`:server:foundation:test` 57/0/0)
+
+### HUB-R-008 — Mailbox rows that cannot be opened are quarantined, skipped, and do not count against either quota
+
+- **Priority:** P1
+- **Area / module:** hub / `:server:messaging`
+- **Source of the requirement:** ADR-223, RLY-01 (ADR-222)
+- **Enforced at:** `server/messaging/src/main/kotlin/com/transfer/flash/server/mailbox/MailboxQueue.kt:257`, `server/messaging/src/main/kotlin/com/transfer/flash/server/mailbox/MailboxQueue.kt:330`
+- **Preconditions:** rows with unreadable payloads
+- **Input:** a drain; a quota check; stats
+- **Expected output / state change:** the page is filled from rows behind them; the sender is told DROPPED; quotas exclude them; disk totals include them
+- **Prohibited:** a full page of bad rows ending the drain; a resend swallowed as a duplicate
+- **Failure conditions:** a failed quarantine write reaches the caller
+- **Boundaries:** a full page of unreadable rows
+- **Tests:** `server/messaging/src/test/kotlin/com/transfer/flash/server/mailbox/MailboxQuarantineTest.kt#quarantinedRowsDoNotCountAgainstTheRecipientQuota`, `server/messaging/src/test/kotlin/com/transfer/flash/server/mailbox/MailboxQuarantineTest.kt#quarantinedRowsDoNotCountAgainstTheSendersQuota`, `server/messaging/src/test/kotlin/com/transfer/flash/server/mailbox/MailboxQuarantineTest.kt#aFullPageOfUnreadableRowsDoesNotEndTheDrain`, `server/messaging/src/test/kotlin/com/transfer/flash/server/mailbox/MailboxQuarantineTest.kt#aResendOfAQuarantinedMessageIdIsNotSwallowedAsADuplicate`, `server/messaging/src/test/kotlin/com/transfer/flash/server/mailbox/MailboxQuarantineTest.kt#aFailedQuarantineWriteReachesTheCallerInsteadOfLoopingSilently`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-009 — A hub file above the plaintext limit is refused; the sealing tags do not count against it
+
+- **Priority:** P1
+- **Area / module:** hub / `:server:files`
+- **Source of the requirement:** ADR-215 (D8–D13)
+- **Enforced at:** `server/files/src/main/kotlin/com/transfer/flash/server/files/FileStore.kt:60`
+- **Preconditions:** limits (default 50 MB per file)
+- **Input:** a file of exactly the limit plus its tags; one byte more
+- **Expected output / state change:** the first is accepted, the second refused
+- **Prohibited:** a 50 MB file refused because of its tags
+- **Failure conditions:** a too-large refusal
+- **Boundaries:** exact limit
+- **Tests:** `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#aFileAboveTheLimitIsRefused`, `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#theLimitIsThePlaintextSizeSoTheSealingTagsDoNotCountAgainstIt`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-010 — Only a hub file's sender uploads or cancels it; a stranger is told nothing exists; a group roster is re-checked on every read
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:files`
+- **Source of the requirement:** ADR-215, ADR-217
+- **Enforced at:** `server/files/src/main/kotlin/com/transfer/flash/server/files/FileStore.kt:202`, `server/files/src/main/kotlin/com/transfer/flash/server/files/FileStore.kt:85`
+- **Preconditions:** an upload by A to B or to a group
+- **Input:** C uploads, cancels, reads metadata or a chunk; a member removed from the group reads
+- **Expected output / state change:** forbidden for C, without revealing the file; a removed member can no longer read
+- **Prohibited:** a recipient reading before the file is ready; an outsider learning a file id exists
+- **Failure conditions:** not found / forbidden
+- **Boundaries:** a cancelled upload still answers not found to the recipient
+- **Tests:** `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#onlyTheSenderMayUploadOrCancel`, `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#aStrangerToAnUploadingFileIsForbiddenNotToldItExists`, `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#anOutsiderCannotReadMetadataOrAChunk`, `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#aGroupFileIsReadableByItsMembersAndTheRosterIsCheckedLive`, `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#aRecipientCannotReadBeforeTheFileIsReady`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-011 — A file id that is not pure lower-case hex can never become a path; chunk size and hash are enforced
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:files`
+- **Source of the requirement:** ADR-215; AGENTS.md §19
+- **Enforced at:** `server/files/src/main/kotlin/com/transfer/flash/server/files/FileStore.kt:244`
+- **Preconditions:** none
+- **Input:** ids with `..`, separators, upper case; a chunk of the wrong size or hash; a replay with other bytes
+- **Expected output / state change:** refused; a byte-identical replay stores nothing; different bytes conflict
+- **Prohibited:** a write outside `<dataDir>/files/<fileId>/`
+- **Failure conditions:** refusal
+- **Boundaries:** last chunk length
+- **Tests:** `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#anIdThatIsNotPureLowerHexCannotBecomeAPath`, `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#aChunkOfTheWrongSizeOrHashIsRefused`, `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#aChunkReplayWithTheSameBytesStoresNothingAndDifferentBytesConflict`, `server/files/src/test/kotlin/com/transfer/flash/server/files/FileStoreTest.kt#theChunkArithmeticIsEnforced`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-012 — An announcement edit with a stale expectedSeq is refused with 409
+
+- **Priority:** P1
+- **Area / module:** hub / `:server:announcements`, `:server:admin`
+- **Source of the requirement:** Plan A3 (optimistic locking); docs/protocol.md
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/AnnouncementAdminRoutes.kt:296`
+- **Preconditions:** an announcement at seq n
+- **Input:** an update carrying seq n−1
+- **Expected output / state change:** 409; the stored item unchanged
+- **Prohibited:** a lost update
+- **Failure conditions:** 409 Conflict
+- **Boundaries:** concurrent updates
+- **Tests:** `server/announcements/src/test/kotlin/com/transfer/flash/server/announcements/AnnouncementStoreTest.kt#optimisticConcurrencyOnUpdate`, `server/announcements/src/test/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutesTest.kt#optimisticConcurrencyConflictReturns409`
+- **Category:** integration, concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-013 — At most 3 pinned announcements per scope (organisation, each department)
+
+- **Priority:** P1
+- **Area / module:** hub / `:server:announcements`, `:server:admin`
+- **Source of the requirement:** Plan A3; docs/protocol.md "409 ERR_PIN_LIMIT"
+- **Enforced at:** `server/announcements/src/main/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutes.kt:217`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/AnnouncementAdminRoutes.kt:242`
+- **Preconditions:** 3 pinned in a scope
+- **Input:** a 4th pin at creation or through `/pin`
+- **Expected output / state change:** refused with ERR_PIN_LIMIT; the device API answers 409, the console answers 400 (A-2)
+- **Prohibited:** a 4th pin stored
+- **Failure conditions:** ERR_PIN_LIMIT
+- **Boundaries:** pins in another department do not count
+- **Tests:** `server/announcements/src/test/kotlin/com/transfer/flash/server/announcements/AnnouncementStoreTest.kt#pinLimitsEnforcedPerScope`, `server/announcements/src/test/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutesTest.kt#pinLimitEnforcedAtMaxThree`
+- **Category:** integration
+- **Status:** AMBIGUOUS
+- **Note:** the limit is COVERED; the status code differs between the two route sets and only the device route's 409 is tested. See A-2.
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-014 — The admin audit log is hash-chained and signed; tampering, rewriting without the key, and truncating the tail are detected
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:admin`
+- **Source of the requirement:** REV-12 (audit chain v2), ADR-127
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/AuditLogger.kt:227`
+- **Preconditions:** a log with entries
+- **Input:** an edited record; a separator moved across a field; a chain rewritten without the key; a cut tail
+- **Expected output / state change:** `verifyChain` reports the break
+- **Prohibited:** a silent rewrite
+- **Failure conditions:** verification fails
+- **Boundaries:** records written before the length-prefixed hash still verify
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AuditLoggerTest.kt#entriesAreChainedAndATamperedRecordIsDetected`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AuditLoggerTest.kt#aSeparatorInsideAFieldCanNotBeMovedAcrossAFieldBoundary`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AuditLoggerTest.kt#anAttackerWhoRewritesTheChainWithoutTheKeyIsCaughtBySignatures`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AuditLoggerTest.kt#truncatingTheTailIsDetectedThroughASignedAnchor`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-015 — A step-up proof authorises exactly one action, for one target, administrator and console session, and is verified with the registry key
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:admin`
+- **Source of the requirement:** docs/security.md (admin step-up)
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/StepUpAuth.kt:178`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/StepUpAuth.kt:269`
+- **Preconditions:** an administrator with an enrolled device
+- **Input:** a valid proof reused; a proof for another action or target; from another session; with a client-supplied key; after revocation
+- **Expected output / state change:** one action authorised; every other use refused
+- **Prohibited:** a replayed or transplanted proof
+- **Failure conditions:** refusal; challenges expire
+- **Boundaries:** a revoked device stops working immediately
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/StepUpAuthTest.kt#aProofSignedByTheEnrolledDeviceAuthorisesExactlyOneAction`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/StepUpAuthTest.kt#theVerifyingKeyIsTheRegistryKeyNotAnythingTheClientSupplies`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/StepUpAuthTest.kt#aProofIsBoundToTheActionTheTargetAndTheAdministrator`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/StepUpAuthTest.kt#aProofMadeInOneConsoleSessionIsRefusedInAnother`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/StepUpAuthTest.kt#aRevokedOrUnenrolledDeviceStopsWorkingImmediately`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-016 — State-changing console requests need a matching CSRF token and an allowed Origin
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:foundation`
+- **Source of the requirement:** docs/security.md (console)
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/CsrfGuard.kt:43`
+- **Preconditions:** a signed-in console session
+- **Input:** a POST without the token, with a wrong token, from another Origin; a GET
+- **Expected output / state change:** safe methods pass; state changes need the matching token
+- **Prohibited:** cross-site state changes
+- **Failure conditions:** BAD_ORIGIN or missing-token refusal
+- **Boundaries:** a tenant console's cookie is scoped to its own path
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/auth/AbuseControlsTest.kt#safeMethodsPassAndStateChangesNeedAMatchingToken`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminCookieScopeTest.kt#aTenantConsoleHasItsOwnCookieScopedToItsOwnPath`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-017 — No setup token, password, TOTP seed, session id or recovery code is ever logged; secrets at rest are sealed and bound to their context
+
+- **Priority:** P0
+- **Area / module:** hub / `:server`, `:server:foundation`
+- **Source of the requirement:** REV-03, REV-11 (data at rest, log hygiene); AGENTS.md §24
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/security/SecretBox.kt:28`, `server/foundation/src/main/kotlin/com/transfer/flash/server/security/SecretBox.kt:39`
+- **Preconditions:** a hub run through setup and sign-in
+- **Input:** the captured logs; a sealed value opened under another context
+- **Expected output / state change:** none of the secrets appear in the logs; the box refuses another context; the key file is owner-only and never silently replaced
+- **Prohibited:** a secret in a log line or a plaintext TOTP seed in the database
+- **Failure conditions:** a missing password file refuses to start
+- **Boundaries:** legacy plaintext seeds are migrated
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/LogHygieneTest.kt#noSetupTokenPasswordSeedSessionOrRecoveryCodeIsEverLogged`, `server/src/test/kotlin/com/transfer/flash/server/auth/DataAtRestTest.kt#theSecretBoxSealsAuthenticatesAndBindsTheValueToItsContext`, `server/src/test/kotlin/com/transfer/flash/server/auth/DataAtRestTest.kt#theKeyFileIsCreatedOwnerOnlyReusedAndNeverSilentlyReplaced`, `server/src/test/kotlin/com/transfer/flash/server/auth/DataAtRestTest.kt#authenticatorSeedsAreSealedInTheDatabaseFileAndLegacyPlaintextIsMigrated`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### HUB-R-018 — Every REST route the hub answers is in docs/protocol-routes.txt, and the master-only routes are in docs/master-routes.txt
+
+- **Priority:** P1
+- **Area / module:** hub / `:server`
+- **Source of the requirement:** REV (route table contract)
+- **Enforced at:** `server/src/test/kotlin/com/transfer/flash/server/core/RouteTableContractTest.kt:33`
+- **Preconditions:** a running hub
+- **Input:** the server's route list
+- **Expected output / state change:** equal to the checked-in list
+- **Prohibited:** an undocumented route
+- **Failure conditions:** the test fails on any difference
+- **Boundaries:** routes only a master-run hub answers
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/core/RouteTableContractTest.kt#theCheckedInRouteListEqualsTheRoutesTheServerAnswers`, `server/src/test/kotlin/com/transfer/flash/server/core/RouteTableContractTest.kt#theRoutesOnlyAMasterRunHubAnswersAreListedInTheMasterRouteFile`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## MTEN — Master server and tenancy
+
+### MTEN-R-001 — Two organisations on one master never see each other's devices, messages or console
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server`, `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN D-5, §7
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:62`
+- **Preconditions:** two active organisations
+- **Input:** traffic and console calls for each
+- **Expected output / state change:** each hub answers only its own data; suspending one leaves the other running
+- **Prohibited:** a request for one organisation reaching another's database
+- **Failure conditions:** none
+- **Boundaries:** one organisation suspended
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/MasterTwoOrganisationsE2eTest.kt#twoOrganisationsOnOneMasterStayApartAndOneCanBeSuspended`
+- **Category:** e2e, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-002 — Each tenant owns its database; PUBLIC has no CONNECT; no other tenant role can connect
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §7.3
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:62`, `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:120`
+- **Preconditions:** a provisioned tenant
+- **Input:** connect as another tenant's role; inspect grants
+- **Expected output / state change:** refused; the master's role has exactly what it needs; a database left open to every role is named
+- **Prohibited:** cross-tenant connections
+- **Failure conditions:** a failure names the statement, never the password
+- **Boundaries:** a quote in the password stays inside the literal
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantDatabasesTest.kt#aTenantOwnsItsDatabaseAndNoOtherTenantCanConnectToIt`, `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantDatabasesTest.kt#aDatabaseLeftOpenToEveryRoleIsNamedAndATenantsIsNot`, `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantDatabasesTest.kt#aFailureNamesTheStatementButNeverThePassword`, `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantDatabasesTest.kt#theMastersRoleHasExactlyWhatItNeeds`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Note:** needs a real PostgreSQL (embedded in the tests); see TESTING.md
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-003 — The master refuses to start without `master.kek`, or when it is short, long or readable by others; it never replaces one
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §7.4
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterKek.kt:25`, `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterKek.kt:39`, `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterKek.kt:42`
+- **Preconditions:** a data directory
+- **Input:** missing, wrong-size, group-readable key; `master-init` over an existing key
+- **Expected output / state change:** start refused with a sentence naming the fix; init refuses to replace
+- **Prohibited:** a master running with a guessable or shared key
+- **Failure conditions:** MasterSetupException
+- **Boundaries:** exactly 32 bytes
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#theKeyIs32OwnerOnlyBytesAndIsNeverReplaced`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#aMissingShortLongOrSharedKeyStopsTheMaster`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Note:** the group-readable case is meaningful only on POSIX; check the test's assumptions in a build session
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-004 — A secret sealed by the master opens only in its own row with its own key
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §7.4
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterKek.kt:36`
+- **Preconditions:** a sealed organisation secret
+- **Input:** open it under another row's context or another key
+- **Expected output / state change:** refused
+- **Prohibited:** a secret moved between rows staying readable
+- **Failure conditions:** exception
+- **Boundaries:** NIST GCM vector layout
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#aSealedSecretOpensOnlyInItsOwnRowWithItsOwnKey`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#everyContextNamesItsRow`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterKekTest.kt#theSealedFormIsNonceCiphertextTagAsInTheNistGcmVectors`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-005 — Suspending an organisation stops its hub; resuming starts it; a resume whose hub fails leaves it active and reported
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §8 (status gates)
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgOperations.kt:57`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgOperations.kt:69`
+- **Preconditions:** an active organisation
+- **Input:** suspend, resume, restart
+- **Expected output / state change:** the hub stops and starts; a failed start is reported, not hidden
+- **Prohibited:** a suspended organisation still answering devices
+- **Failure conditions:** restart reports a failure
+- **Boundaries:** a resume whose hub cannot start
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgLifecycleTest.kt#aSuspendedOrganisationsHubStopsAndResumeStartsItAgain`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgLifecycleTest.kt#aResumedOrganisationWhoseHubFailsStaysActive`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgLifecycleTest.kt#restartStopsAndStartsTheHubAndReportsAFailure`
+- **Category:** integration, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-006 — An organisation is listed only when it is active, keyed, allowed by the operator and listed by itself
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** D-6; MASTER-MULTITENANT-PLAN §10
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgListing.kt:128`
+- **Preconditions:** organisations in every combination
+- **Input:** list
+- **Expected output / state change:** only the active, keyed, double-switched ones appear
+- **Prohibited:** listing a suspended or unkeyed organisation
+- **Failure conditions:** none
+- **Boundaries:** one switch off
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#onlyAnActiveKeyedOrganisationWithBothSwitchesOnIsListed`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgLifecycleTest.kt#theOrganisationIsListedOnlyWhenBothSwitchesAreOnAndItIsActive`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-007 — Every listing entry is signed now under the listing key, points at its hub, and binds its logo hash; logo bytes are served only while listed
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** D-6; §10.7
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgListing.kt:128`
+- **Preconditions:** a listed organisation with a logo
+- **Input:** list; fetch the logo; unlist; fetch again
+- **Expected output / state change:** signed entries; the hash in the entry matches the bytes; not served after unlisting
+- **Prohibited:** an unsigned entry; a logo of an unlisted organisation
+- **Failure conditions:** none
+- **Boundaries:** no logo
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#everyEntryIsSignedNowUnderTheListingKeyAndPointsAtItsHub`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#aLogosHashIsSignedIntoItsEntryAndItsBytesAreServedOnlyWhileListed`
+- **Category:** integration, contract, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-008 — Listing search matches name, slug or description case-insensitively, treats % _ \ ! literally, refuses bad input by name, and pages without repeats
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** §10
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgListing.kt:128`
+- **Preconditions:** 5,000 organisations
+- **Input:** searches with wildcards; bad cursors; paging
+- **Expected output / state change:** literal matching; each organisation exactly once in order
+- **Prohibited:** SQL wildcard injection; skipped or repeated entries
+- **Failure conditions:** a named refusal
+- **Boundaries:** page boundaries
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#searchMatchesNameSlugOrDescriptionCaseInsensitively`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#percentUnderscoreBackslashAndBangAreMatchedLiterally`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#badInputIsRefusedByName`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgListingTest.kt#pagingOverFiveThousandOrganisationsReturnsEachExactlyOnceInOrder`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-009 — A delegation with fewer than 30 days left is renewed as serial + 1, valid 90 days, same device limit; the serial never repeats
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §8; DelegationRenewer KDoc
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:29`
+- **Preconditions:** organisations with various end dates
+- **Input:** the renewal pass
+- **Expected output / state change:** renewed only inside 30 days; suspended ones renewed, ones being set up not; a failed write records nothing and the others still renew
+- **Prohibited:** a repeated serial; a lapse
+- **Failure conditions:** the failure is recorded, nothing half-written
+- **Boundaries:** the file ahead of the database
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#aDelegationIsRenewedWhenFewerThan30DaysAreLeftAndNotBefore`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#suspendedOrganisationsAreRenewedAndOnesBeingSetUpAreNot`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#aFailedWriteRecordsNothingKeepsWhatWasThereAndTheOthersAreStillRenewed`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#theSerialNeverRepeatsEvenWhenTheFileIsAheadOfTheDatabase`
+- **Category:** unit, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-010 — Changing an organisation's device limit signs a new delegation with the same end; nothing changes while its hub is stopped
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §8
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:43`
+- **Preconditions:** an active organisation
+- **Input:** a limit change; a change close to the end; a change while stopped
+- **Expected output / state change:** a new serial with the same end; close to the end it also renews; refused while stopped
+- **Prohibited:** a limit change that shortens the delegation
+- **Failure conditions:** none
+- **Boundaries:** close to the end
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#theDeviceLimitIsChangedBySigningANewDelegationWithTheSameEnd`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#aLimitChangeCloseToTheEndAlsoRenews`, `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#noLimitChangeWhileTheHubIsStopped`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-011 — Master sign-in: five failures lock the account for 15 minutes; a code works once; sessions end after 30 idle minutes or 12 hours; the CSRF token belongs to its session
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** D-5; MasterAuth KDoc
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/MasterAuth.kt:119`
+- **Preconditions:** an operator account
+- **Input:** wrong passwords, a reused code, idle time, a token from another session
+- **Expected output / state change:** locked even against the right answer; the second use of a code refused; sessions expire; foreign token refused; a wrong user/password/code all answer the same
+- **Prohibited:** credential enumeration; stored plaintext secrets
+- **Failure conditions:** Locked / Failed
+- **Boundaries:** a sixth sign-in ends the oldest session
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#fiveFailuresLockTheAccountFor15MinutesEvenAgainstTheRightAnswer`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#aCodeWorksOnceOnly`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#aSessionEndsAfter30IdleMinutesOr12HoursAndOnSignOut`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#theCsrfTokenBelongsToItsSession`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#aWrongPasswordCodeOrUserAnswersTheSameAndSaysNothingMore`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterAuthTest.kt#passwordAndCodeTogetherOpenASessionAndNeitherIsStoredInTheClear`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-012 — Only active organisations' hubs start, at most four at a time; a hub that cannot start is degraded alone
+
+- **Priority:** P1
+- **Area / module:** tenancy / `:server:master`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §7
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantRuntimeManager.kt:122`
+- **Preconditions:** organisations in several states
+- **Input:** master start
+- **Expected output / state change:** only active ones start; at most 4 in parallel; one failing hub does not stop the others
+- **Prohibited:** one bad organisation blocking all
+- **Failure conditions:** degraded
+- **Boundaries:** exactly four
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantRuntimeManagerTest.kt#onlyActiveOrganisationsStartAndAtMostFourAtATime`, `server/master/src/test/kotlin/com/transfer/flash/server/master/TenantRuntimeManagerTest.kt#aHubThatCannotStartIsDegradedAloneUntilItStarts`
+- **Category:** integration, concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MTEN-R-013 — The public front door never shows the master console or a hub's management paths
+
+- **Priority:** P0
+- **Area / module:** tenancy / `:server`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §9
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantRuntimeManager.kt:122`
+- **Preconditions:** a master with organisations
+- **Input:** requests for `/master/...` and hub admin paths through the public listener
+- **Expected output / state change:** not found
+- **Prohibited:** exposing the operator console publicly
+- **Failure conditions:** 404
+- **Boundaries:** a hub's base path
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/MasterTwoOrganisationsE2eTest.kt#theFrontDoorNeverShowsTheMasterConsoleOrAHubsManagementPaths`
+- **Category:** e2e, security
+- **Status:** COVERED
+- **Note:** the enforcing line cited is the runtime manager; the front-door routing class should be cited precisely in a build session
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## OJR — Organisation join requests
+
+### OJR-R-001 — A join request is refused unless the device key's proof covers every field as sent
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** MASTER-MULTITENANT-PLAN §11; docs/protocol.md (join requests)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:111`
+- **Preconditions:** a device key
+- **Input:** a request whose proof signs different fields, or garbage
+- **Expected output / state change:** refused, nothing stored
+- **Prohibited:** an unsigned request accepted
+- **Failure conditions:** Invalid
+- **Boundaries:** malformed fields are named
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aProofThatDoesNotCoverTheFieldsAsSentIsRefused`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#malformedFieldsAreNamed`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-002 — A join request's createdAtMs must be within five minutes of the hub clock, and each new request must be newer than the last (no replay)
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:108`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:123`
+- **Preconditions:** a device that asked before
+- **Input:** a request 6 min old; the same request again
+- **Expected output / state change:** refused; a fresh one keeps the id with a new token
+- **Prohibited:** replaying a captured request
+- **Failure conditions:** Invalid(createdAtMs)
+- **Boundaries:** exactly five minutes
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#createdAtMsMustBeWithinFiveMinutesOfTheHubClock`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aReplayedRequestIsRefusedAndAFreshOneKeepsTheIdWithANewToken`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-003 — An active member cannot ask to join, and a different key while a request waits is a conflict
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:118`
+- **Preconditions:** an active device; a waiting request
+- **Input:** a request from the member; one with another key
+- **Expected output / state change:** AlreadyMember; Conflict
+- **Prohibited:** a second identity for one device id
+- **Failure conditions:** as named
+- **Boundaries:** none
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anActiveMemberCannotAsk`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aDifferentKeyWhileARequestWaitsIsAConflict`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-004 — At most 500 requests wait at once; the 501st is refused (429 with its sentence) until one leaves
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:144`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:350`
+- **Preconditions:** 500 waiting
+- **Input:** one more
+- **Expected output / state change:** TooManyWaiting / 429
+- **Prohibited:** unbounded growth
+- **Failure conditions:** 429
+- **Boundaries:** exactly 500
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#theFiveHundredAndFirstWaitingRequestIsRefusedUntilOneLeaves`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#aFullWaitingListIsA429WithItsSentence`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-005 — An unknown request id and a wrong poll token get the same answer; the token is compared in constant time
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11 (the poll token is secret)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:314`
+- **Preconditions:** a request
+- **Input:** polls with a wrong id or token
+- **Expected output / state change:** identical answers
+- **Prohibited:** an oracle for valid ids
+- **Failure conditions:** not found
+- **Boundaries:** none
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anUnknownIdAndAWrongTokenAnswerTheSame`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#anUnknownIdAndAWrongTokenGetTheSameAnswer`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-006 — An accepted device enrols with its own key; no other key can spend the invite
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:241`
+- **Preconditions:** an accepted request
+- **Input:** enrol with the request's key; with another key
+- **Expected output / state change:** enrolled; refused
+- **Prohibited:** an invite stolen from the poll answer used by another device
+- **Failure conditions:** refused
+- **Boundaries:** an invite without a binding still takes any key
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anAcceptedDeviceEnrolsWithItsOwnKeyAndNoOtherKeyCanSpendTheInvite`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anInviteWithoutABindingStillTakesAnyKey`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#aDeviceWithoutACertificateAsksIsAcceptedAndEnrolsWithTheAnswer`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-007 — Join rate limits: 5 creations per address per hour, 3 per device per day, 120 polls per request per hour
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`, `:server:foundation`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RateLimiter.kt:138`, `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RateLimiter.kt:140`, `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RateLimiter.kt:142`
+- **Preconditions:** a client
+- **Input:** bursts above each limit
+- **Expected output / state change:** 429 with Retry-After
+- **Prohibited:** abuse of the public endpoint
+- **Failure conditions:** 429
+- **Boundaries:** exactly the limit
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#creationIsLimitedToFivePerAddressPerHour`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#creationIsLimitedToThreePerDevicePerDay`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#pollingIsLimitedTo120PerRequestPerHour`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-008 — A waiting request expires after 14 days and can no longer be decided; an accepted one expires after 7 days and the sweep revokes its invite
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:351`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:352`
+- **Preconditions:** a request
+- **Input:** time passes
+- **Expected output / state change:** expired; accept or reject refused
+- **Prohibited:** a decision on an expired request
+- **Failure conditions:** decision refused
+- **Boundaries:** exactly 14 days
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aWaitingRequestExpiresAndCanNoLongerBeDecided`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anAcceptedRequestThatIsNeverUsedExpiresAndItsInviteIsRevoked`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#anExpiredRequestThatWasNeverSweptDoesNotBlockANewOne`
+- **Category:** unit, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-009 — A rejection reaches the applicant with its reason, cleaned to one line
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`, `:server:foundation`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/text/OneLineText.kt:17`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:266`
+- **Preconditions:** a waiting request
+- **Input:** reject with a multi-line reason
+- **Expected output / state change:** the poll shows `rejected` and the one-line reason; the device may ask again
+- **Prohibited:** line breaks or control characters reaching the app
+- **Failure conditions:** none
+- **Boundaries:** the limit counts code points after cleaning
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aRejectionReachesTheApplicantWithItsReason`, `server/foundation/src/test/kotlin/com/transfer/flash/server/text/OneLineTextTest.kt#theLimitIsInclusiveAndCountsCodePointsAfterCleaning`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-010 — Accepting and cancelling at the same time leave exactly one winner
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:241`
+- **Preconditions:** a waiting request
+- **Input:** accept and cancel racing
+- **Expected output / state change:** exactly one succeeds; the state is consistent
+- **Prohibited:** an accepted request that was also cancelled
+- **Failure conditions:** the loser is refused
+- **Boundaries:** none
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#acceptAndCancelRacingLeaveExactlyOneWinner`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-011 — Join routes exist only on master-run hubs, refuse a call carrying an Authorization header, and the listing switch gates only new requests
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:52`
+- **Preconditions:** a standalone hub; a master-run hub
+- **Input:** calls to the join routes
+- **Expected output / state change:** 404 on a standalone hub; refused with a bearer; polls still work after unlisting
+- **Prohibited:** credentials sent to an unauthenticated route
+- **Failure conditions:** refusal
+- **Boundaries:** the gate opens only the join routes
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#aStandaloneHubHasNoJoinRoutes`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#aCallThatCarriesAnAuthorizationHeaderIsRefused`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#theListingGatesOnlyNewRequests`, `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#theGateOpensOnlyTheJoinRoutesThemselves`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-012 — Accepting a request refuses whatever a console invite would refuse (delegation scope, device limit)
+
+- **Priority:** P0
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** §11
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:241`
+- **Preconditions:** a delegation without the needed scope
+- **Input:** accept
+- **Expected output / state change:** refused with the same reason as the console
+- **Prohibited:** accepting beyond the organisation's delegation
+- **Failure conditions:** refusal
+- **Boundaries:** device limit reached
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#acceptingRefusesWhatAConsoleInviteWouldRefuse`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#aHubWithoutItsDataKeyCannotRunJoinRequests`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### OJR-R-013 — Each documented refusal answers its documented status and sentence
+
+- **Priority:** P1
+- **Area / module:** join / `:server:identity`
+- **Source of the requirement:** docs/protocol.md (join requests)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:65`
+- **Preconditions:** a master-run hub
+- **Input:** each refusal case
+- **Expected output / state change:** the documented status and sentence
+- **Prohibited:** an undocumented answer
+- **Failure conditions:** as documented
+- **Boundaries:** none
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#theAnswersForEachRefusalAreTheDocumentedOnes`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## LOGO — Logo processing
+
+### LOGO-R-001 — A logo upload over 1 MiB is refused whatever it holds
+
+- **Priority:** P1
+- **Area / module:** logo / `:server:admin`
+- **Source of the requirement:** §10.7
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:52`
+- **Preconditions:** none
+- **Input:** an upload of 1 MiB + 1
+- **Expected output / state change:** Refused(TOO_BIG)
+- **Prohibited:** decoding a huge upload
+- **Failure conditions:** refusal
+- **Boundaries:** exactly 1 MiB
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#anUploadOverOneMebibyteIsRefusedWhateverItHolds`
+- **Category:** unit, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### LOGO-R-002 — Only PNG and JPEG magic bytes are accepted; a broken file with the right magic is unreadable
+
+- **Priority:** P1
+- **Area / module:** logo / `:server:admin`
+- **Source of the requirement:** §10.7
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:116`
+- **Preconditions:** none
+- **Input:** GIF, WebP, SVG, a truncated PNG
+- **Expected output / state change:** refused or unreadable
+- **Prohibited:** decoding untrusted formats
+- **Failure conditions:** refusal
+- **Boundaries:** none
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#onlyPngAndJpegMagicBytesAreAccepted`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aBrokenFileWithTheRightMagicIsUnreadable`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### LOGO-R-003 — A side over 4096 pixels is refused (exactly 4096 is not), and a decompression bomb is refused from its header before any pixel is decoded
+
+- **Priority:** P0
+- **Area / module:** logo / `:server:admin`
+- **Source of the requirement:** §10.7
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:73`
+- **Preconditions:** none
+- **Input:** 4097 px; 4096 px; a tiny file declaring 60000 × 60000
+- **Expected output / state change:** refused; accepted; refused before decoding
+- **Prohibited:** memory exhaustion from a crafted header
+- **Failure conditions:** Refused(TOO_LARGE_PIXELS)
+- **Boundaries:** exactly 4096
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aSideOver4096PixelsIsRefusedAndExactly4096IsNot`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aDecompressionBombIsRefusedFromItsHeaderBeforeAnyPixelIsDecoded`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### LOGO-R-004 — Every logo is redrawn as a 256 × 256 PNG (centre-cropped), deterministically, with no metadata such as EXIF location
+
+- **Priority:** P0
+- **Area / module:** logo / `:server:admin`
+- **Source of the requirement:** §10.7; LOGO-02
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:24`
+- **Preconditions:** none
+- **Input:** PNG, JPEG with GPS EXIF, transparent PNG, a wide image
+- **Expected output / state change:** a 256 × 256 PNG; the same upload gives the same bytes and hash; no EXIF
+- **Prohibited:** publishing a member's location
+- **Failure conditions:** none
+- **Boundaries:** transparency kept
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aPngAJpegAndATransparentPngAreAllRedrawnAt256Square`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#aWideImageIsCroppedToItsCentredSquare`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#theSameUploadAlwaysGivesTheSameBytesAndHash`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#exifWithALocationInAJpegIsGoneFromTheStoredLogo`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## GRP — Groups, roster, membership, secrets
+
+### GRP-R-001 — A v2 group charter is valid only from a paired, pinned owner (or one admitted by an accepted invite), with the id derived from the owner key and the v2 prefix
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044; GM-4
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:24`
+- **Preconditions:** a received charter
+- **Input:** charters from unpaired owners, with a wrong id derivation, tampered, signed by another key, for a legacy id
+- **Expected output / state change:** only the honest charter is accepted
+- **Prohibited:** a member squatting the owner's group id
+- **Failure conditions:** a reason string (rejected)
+- **Boundaries:** an invite with a tampered signature
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCharterFromAPairedPinnedOwnerIsValid`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCharterWhoseOwnerIsNotPairedIsRejected`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCharterFromAnUnpairedOwnerWithAcceptedInviteIsValid`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCharterWithInviteButWrongIdDerivationIsRejected`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMemberCannotSquatTheOwnersGroupId`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aTamperedCharterFailsItsSignature`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#theGroupIdMatchesTheIndependentlyComputedVector`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-002 — Membership certs: only the owner and admins issue them; an admin cannot make or remove another admin or the owner; a member cannot add, promote or reactivate itself
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044; GM-9 (membersMayAdd)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:52`
+- **Preconditions:** a signed roster
+- **Input:** certs from members, admins and the owner in every role combination
+- **Expected output / state change:** only authorised issuance and removal are accepted
+- **Prohibited:** privilege escalation inside a group
+- **Failure conditions:** a reason string (rejected)
+- **Boundaries:** a member allowed to add (membersMayAdd) still cannot demote an admin or replace a known key
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMemberCannotAddAnyoneOrPromoteThemselves`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#anAdminCannotIssueAnotherAdminCert`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#anAdminCannotRemoveOwnerOrAdmin`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#r13AnAdminCannotDemoteAnotherAdminToMember`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMemberCannotReactivateThemselvesWithASelfSignedCert`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#f2AMemberWhoMayAddCannotDemoteAnAdmin`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#f2AMemberWhoMayAddCannotReplaceTheKeyOfAKnownMember`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#anUnauthorizedIssuerIsRejected`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-003 — A member's own leave is believed only when signed by a key known for that member; no one signs another member's leave
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:52`
+- **Preconditions:** a roster
+- **Input:** leave tombstones signed by the member, by another member, by the owner
+- **Expected output / state change:** the member's own and the owner's are accepted; another member's is refused
+- **Prohibited:** forging a member out of a group
+- **Failure conditions:** rejected
+- **Boundaries:** the owner leaving
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMembersOwnLeaveIsBelievedOnlyWhenSignedByAKeyWeKnowForThem`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMemberCannotSignAnotherMembersLeave`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#anOwnerMayLeaveAndTheTombstoneVerifiesWithTheOwnerKey`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-004 — Every signed group message binds all its fields and its group; it verifies only with its author's key
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:206`
+- **Preconditions:** a v2 group
+- **Input:** a message with a changed field, another key, or replayed into another group
+- **Expected output / state change:** refused
+- **Prohibited:** impersonating a member; cross-group replay
+- **Failure conditions:** false
+- **Boundaries:** every field
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#everySignedMessageFieldIsBoundToTheSignature`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aMessageDoesNotVerifyWithSomeoneElsesKeyOrABrokenSignature`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aSignedMessageCannotBeReplayedIntoAnotherGroup`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRulesTest.kt#aCertOfAnotherGroupCannotBeReplayedHere`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-005 — In a v2 group an unsigned or altered message from a member is dropped and not acknowledged; a relay may forward but not speak for another author
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:206`
+- **Preconditions:** a v2 group with three devices
+- **Input:** an unsigned message; text changed after signing; a relay re-signing as itself while naming another author
+- **Expected output / state change:** dropped, no ack; an honest relay is kept
+- **Prohibited:** a member speaking for another
+- **Failure conditions:** dropped
+- **Boundaries:** attachments carry the signature too
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#an unsigned message from an active member of a v2 group is dropped and not acknowledged`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a message whose text changed after signing is dropped`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a member cannot speak for another member`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a relay that names another author but signed the message itself is dropped, an honest relay is kept`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#sendGroupAttachment signs message and beginGroupAttachment propagates signature over wire in v2 group`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-006 — Group creation refuses an invitee that is offline or presents a key its pin does not vouch for, instead of silently making a legacy group
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-064 (ERROR-095)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:3023`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:3002`
+- **Preconditions:** capable invitees
+- **Input:** create with an offline invitee; a key mismatch; an invitee speaking only level 1
+- **Expected output / state change:** refused by name; a level-1 invitee makes the whole group legacy (which still works)
+- **Prohibited:** a silent downgrade to legacy
+- **Failure conditions:** create fails
+- **Boundaries:** a legacy and a v2 group coexist
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a group is not created as legacy for an invitee that is simply not connected`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#create fails instead of falling back to legacy when a capable invitee has no session key`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#create fails when the key a device presented is not the key its pin vouches for`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#an invitee that only speaks level 1 makes the whole group legacy and legacy still works`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-007 — A removed or departed member cannot send; its screen says so, it loses call actions, and nothing it types is stored or sent
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044 V2 (removal ripple)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:7001`
+- **Preconditions:** a member removed by the owner, or one that left
+- **Input:** sendText
+- **Expected output / state change:** selfMembership Removed/Left; no stored row; no outbound frame; no call buttons
+- **Prohibited:** a removed member's message reaching the group
+- **Failure conditions:** nothing stored
+- **Boundaries:** a member who left by choice gets no removal notice
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a removed member cannot send, its screen says so and it is out of the calls`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a member who leaves sees the group as left and cannot send`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a member who left by choice is not sent a removal notice`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-008 — Removing a member rotates the group secret with the tombstone; the removed device's request for the new secret is refused; a crash between them is recovered at start
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** GM-6, GINV-4
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/SignedGroups.kt:690`
+- **Preconditions:** a group with a removed member
+- **Input:** removal; the removed device asks for the secret; a crash after the tombstone
+- **Expected output / state change:** new epoch for the others only; refused for the removed device; recovery rotates on start
+- **Prohibited:** a removed device holding the new secret
+- **Failure conditions:** refused
+- **Boundaries:** an offline member gets the secret from a non-admin member
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#remove then rotate then offline member gets secret from non-admin member`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#removed device asks for secret and is refused`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#crash between tombstone and rotation is recovered on start`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#secret not matching commit is refused`
+- **Category:** integration, security, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-009 — Concurrent rotations converge: the smaller rotationId wins and the loser re-rotates on top
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** GM-6
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/SignedGroups.kt:595`
+- **Preconditions:** two admins
+- **Input:** both rotate at once
+- **Expected output / state change:** every device converges on one epoch with both removals
+- **Prohibited:** a split group with two secrets
+- **Failure conditions:** none
+- **Boundaries:** equal epochs
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#two admins rotate concurrently and both converge`
+- **Category:** concurrency, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-010 — After a rotation an old invite is refused and gives no notice; a manual rotation changes the group code and keeps every member
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** GM-6; ADR-076
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/SignedGroups.kt:690`
+- **Preconditions:** a rotated group
+- **Input:** an old invite link; a manual rotation
+- **Expected output / state change:** old invite refused silently; members intact
+- **Prohibited:** an old link admitting someone after a rotation
+- **Failure conditions:** refused
+- **Boundaries:** manual reason
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#old invite after rotation is refused and gives no notice`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupRotationTest.kt#admin manual rotation changes group code and keeps members intact`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-011 — Signed group settings: the highest valid version wins, a tie goes to the smaller opId, forged updates are refused, and concurrent updates are not lost
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-074 (GM-9)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSettings.kt:82`
+- **Preconditions:** a v2 group
+- **Input:** competing settings bundles; a forged one; concurrent local edits
+- **Expected output / state change:** deterministic winner; forged refused; no lost update
+- **Prohibited:** two devices disagreeing for good
+- **Failure conditions:** rejected
+- **Boundaries:** equal version and opId
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testSettingsVersionOrdering`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testTieBreakingOnEqualVersion`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testForgedUpdateRejection`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testConcurrentSettingsUpdatesAreNotLost`
+- **Category:** unit, concurrency, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-012 — Group settings are enforced: file serving obeys swarmServing and the device's preference, invite sharing obeys inviteSharers, adding obeys membersMayAdd, and maxMembers caps the roster
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-074
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/group/RosterGroupGate.kt:45`
+- **Preconditions:** a group with restrictive settings
+- **Input:** a file request; an invite share; an add; one member too many
+- **Expected output / state change:** each refused per the setting
+- **Prohibited:** settings that are only advisory
+- **Failure conditions:** refused
+- **Boundaries:** exactly maxMembers
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testGateRestrictionOnFileServe`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testInviteSharersRestriction`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testMembersMayAddRestriction`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#testMaxMembersEnforced`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-013 — Group size limits: legacy groups hold at most 6, v2 groups at most 20, and a 20-member mesh fits the session ceiling with headroom
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-044 V2; ADR-057
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicy.kt:90`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicy.kt:69`
+- **Preconditions:** none
+- **Input:** the constants and the dial budget
+- **Expected output / state change:** 6 and 20; 19 peers ≤ the dial budget
+- **Prohibited:** raising a limit without the session budget
+- **Failure conditions:** none
+- **Boundaries:** 20
+- **Tests:** `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/group/GroupSizeBudgetTest.kt#the number the plan states is the number the code has`, `core/engine/src/commonTest/kotlin/com/transfer/flash/core/engine/group/GroupSizeBudgetTest.kt#every other member of a full group fits the dial budget`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodecTest.kt#policyRequiresLocalMemberAndSixDeviceMaximum`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicyMemberLimitTest.kt#a v2 roster of exactly 20 is valid and 21 is not`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupPolicyMemberLimitTest.kt#a roster with a duplicate, a blank id, or without this device is invalid at any size`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** CAUGHT (`members.size in minMembers..(maxMembers + 1)` in `GroupPolicy.kt:100` failed 1/3 in `GroupPolicyMemberLimitTest`)
+- **Last verified:** 2026-12-13, PASS (`:core:messaging:jvmTest` 477/0/0; `:core:messaging:testAndroidHostTest` 766/0/0)
+
+### GRP-R-014 — A group's history ceiling is signed by the owner, cannot be moved onto another settings object, and older builds still apply every other setting
+
+- **Priority:** P1
+- **Area / module:** groups / `:core:messaging`
+- **Source of the requirement:** ADR-105
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSettings.kt:82`
+- **Preconditions:** a v2 group
+- **Input:** a tampered ceiling; a ceiling signature moved; an old build; a member changing it
+- **Expected output / state change:** tampered refused and the genuine applied; old builds keep other settings
+- **Prohibited:** a member widening history access
+- **Failure conditions:** refused
+- **Boundaries:** the default ceiling stays off the wire
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#theHistoryCeilingIsSignedByTheOwnerAndReachesMembers`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#aTamperedCeilingIsRefusedAndTheGenuineOneIsApplied`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#aCeilingSignatureCannotBeMovedOntoAnotherSettingsObject`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#aPlainMemberCannotChangeTheCeilingAndAnUnknownNameIsRefused`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupSettingsTest.kt#anOlderBuildThatDoesNotKnowTheCeilingStillAppliesEveryOtherSettingOfTheSameObject`
+- **Category:** unit, security, contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### GRP-R-015 — A group secret never appears in toString
+
+- **Priority:** P0
+- **Area / module:** groups / `:core:security`
+- **Source of the requirement:** GM-1; AGENTS.md §24
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/group/GroupSecret.kt:49`
+- **Preconditions:** a secret
+- **Input:** toString of the secret and of an invite holding it
+- **Expected output / state change:** `GroupSecret(redacted)`
+- **Prohibited:** a group secret in a log
+- **Failure conditions:** none
+- **Boundaries:** none
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/group/GroupSecretTest.kt#toStringNeverExposesSecretBytes`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## MSG — Chat repository, outbox, receipts, read state
+
+### MSG-R-001 — A failed outbox delivery backs off (1 s doubling, capped at 60 s), keeps retrying a young message, gives up only when the wall-clock budget expires, and flushes at once when the peer's session comes up
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-059
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:7713`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8854`
+- **Preconditions:** a queued message to an unreachable peer
+- **Input:** repeated failures; time passing; a session-up event
+- **Expected output / state change:** growing gaps up to 60 s; Failed only after the budget; an immediate flush on session up
+- **Prohibited:** retrying every tick; failing a young message after many quick tries
+- **Failure conditions:** Failed with the visible state
+- **Boundaries:** the budget boundary
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#failed outbox delivery backs off instead of retrying every tick`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#outbox keeps retrying a young message that has failed many times`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#outbox delivery gives up once the wall-clock budget expires and marks the message failed`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#notifyPeerSessionUp flushes a queued outbox message stuck in backoff`
+- **Category:** unit, state-machine, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-002 — A message's status never moves backwards: a delivery receipt or radio ack after READ leaves it READ; a delivery receipt still lifts a Failed row to Delivered
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`, `:core:persistence`
+- **Source of the requirement:** F34 (2026-10-22 review)
+- **Enforced at:** `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/MessageDao.kt:179`, `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/MessageDao.kt:191`
+- **Preconditions:** an outbound message
+- **Input:** receipts arriving out of order
+- **Expected output / state change:** READ is final; Failed → Delivered allowed
+- **Prohibited:** READ shown as Delivered
+- **Failure conditions:** none
+- **Boundaries:** radio acknowledgement after read
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a delivery receipt arriving after a read receipt leaves the row READ`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a radio acknowledgement arriving after a read receipt leaves the row READ`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a delivery receipt still turns a failed row into delivered`
+- **Category:** integration, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-003 — Sending, receiving or a group state frame never resets a chat's read cursor, pin, mute or archive; a new message moves the chat to the top
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-062 (ERROR-087)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:2215`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:6921`
+- **Preconditions:** a pinned, muted chat with a read cursor
+- **Input:** send, receive, a legacy group state frame
+- **Expected output / state change:** cursor, pin, mute kept; the chat moves up; an unknown chat is created
+- **Prohibited:** a chat showing unread after it was read; losing a pin
+- **Failure conditions:** none
+- **Boundaries:** a chat with no row yet
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#sending a text keeps the read cursor pin and mute of the chat`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#an inbound text keeps the chat pinned and muted and still moves it to the top`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#a legacy group state frame keeps the groups pin mute archive and read cursor`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#a closed chat keeps its read cursor when a new message arrives`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#an inbound text for a chat this device has no row for yet creates it`
+- **Category:** integration, regression(ERROR-087)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-004 — An open chat follows its newest message with the read cursor; closing or switching chats acknowledges what was shown
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-062 (ERROR-087)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:1886`
+- **Preconditions:** an open chat
+- **Input:** new messages; close; open another chat
+- **Expected output / state change:** read and acknowledged to the sender; a closed idle chat writes nothing
+- **Prohibited:** a shown message left unread
+- **Failure conditions:** none
+- **Boundaries:** close right after a message was shown
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#an open chat follows its newest message with the read cursor`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#closing a chat right after a message was shown still marks it read and tells the sender`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#opening another chat straight after the first acknowledges the first`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/ConversationReadStateTest.kt#a chat that is closed and has nothing outstanding writes nothing on close`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-005 — Direct text path order: LAN, then the hub only when it reports the peer online, then the radio, then the hub mailbox last
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-229 (ADR-122)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8894`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8986`
+- **Preconditions:** a peer reachable in different ways
+- **Input:** a send
+- **Expected output / state change:** the first live path carries it; the probe names it; a colleague the radio cannot reach still gets the mailbox
+- **Prohibited:** a mailbox deposit treated as a delivery while a live path exists
+- **Failure conditions:** the next path is tried
+- **Boundaries:** a radio carry with no ack is also deposited on retry
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#ADR229 without a LAN session the radio carries the text when the hub cannot deliver now`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#ADR229 a colleague the radio cannot reach still gets the mailbox`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#HUBC when the LAN delivers and the receipt comes the hub is never used`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#HUBC when the LAN write gets no receipt within the grace the hub also gets the message`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-006 — A chat whose radio policy is Never never transmits by radio; a paired radio whose link is down is not a live path
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-354 (RADIO-PATH-01)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:2350`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8948`
+- **Preconditions:** a radio pairing key
+- **Input:** send with policy Never; send with the link down
+- **Expected output / state change:** no radio transmission; the link-down radio is skipped
+- **Prohibited:** transmitting against the user's per-chat choice
+- **Failure conditions:** next path or queued
+- **Boundaries:** policy persisted per direct chat only
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#RADIO-PATH-01 a chat set to Never never transmits even when the radio is ready`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#RADIO-PATH-01 a paired radio with the link down is not treated as a live path`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#radio fallback policy is persisted per direct conversation only`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-007 — The same message delivered twice (for example by LAN and hub) is stored once
+
+- **Priority:** P0
+- **Area / module:** messaging / `:core:messaging`, `:core:persistence`
+- **Source of the requirement:** ADR-122 (dedup by message id)
+- **Enforced at:** `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/MessageDao.kt:20`
+- **Preconditions:** a received message
+- **Input:** the same id again over the hub
+- **Expected output / state change:** one stored row; one notification
+- **Prohibited:** duplicate messages
+- **Failure conditions:** none
+- **Boundaries:** LAN then hub
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#HUBC the same hub delivery twice stores one message`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-008 — Group traffic from an untrusted, non-member, inactive or spoofed sender is dropped without a notification (messages, state frames, typing, deletes)
+
+- **Priority:** P0
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** GM-5 (group gate); ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/group/RosterGroupGate.kt:28`
+- **Preconditions:** a group
+- **Input:** frames from strangers, removed members, or naming another author
+- **Expected output / state change:** dropped silently
+- **Prohibited:** a stranger writing into a group
+- **Failure conditions:** dropped
+- **Boundaries:** an active trusted member is accepted
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#untrusted or non-member group message is dropped without notification`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#state frame from an untrusted transport peer is dropped`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#group typing accepts trusted active member and drops inactive untrusted and spoofed senders`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#group delete fans out trusted active members and receiver drops spoof untrusted nonmember`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-009 — Only a message's author can delete it for everyone; the delete clears reply previews and leaves a tombstone
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** UI-020 (delete for everyone)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:2232`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8236`
+- **Preconditions:** a conversation
+- **Input:** delete for everyone by the author and by someone else
+- **Expected output / state change:** the author's delete propagates and leaves a tombstone; replies lose their preview; another sender's request is ignored
+- **Prohibited:** deleting another person's message
+- **Failure conditions:** no action
+- **Boundaries:** group delete from a non-member
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#delete for everyone sends direct action only for the local author`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#delete for everyone clears reply previews and inserts tombstone`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-010 — A group send fans out per member and its outbox row retires only at full quorum; a member removed after the send is not written to again
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-059
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:3002`
+- **Preconditions:** a group of several members
+- **Input:** a send; receipts arriving; a removal mid-way
+- **Expected output / state change:** the row retires when every current member has it; the removed member is dropped from the quorum
+- **Prohibited:** a stuck outbox row because of a removed member
+- **Failure conditions:** none
+- **Boundaries:** a receipt naming a message with no delivery rows changes nothing
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#group send fans out per member and full quorum retires the outbox`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a group receipt that names a message with no delivery rows changes nothing`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#a member removed after the send is not written to again and does not hold the row open`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-011 — A text sent from a notification reply waits for the message and outbox rows to commit before reporting success
+
+- **Priority:** P0
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-369 (inline reply)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:3776`
+- **Preconditions:** a real database
+- **Input:** an inline reply for a direct chat and a group
+- **Expected output / state change:** success only after commit; nothing lost if the process dies right after
+- **Prohibited:** a reply lost because the process was killed
+- **Failure conditions:** false when the write fails
+- **Boundaries:** group and direct
+- **Tests:** `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryRestartRealDbTest.kt#direct text from a notification waits for the message and outbox transaction to commit`, `core/messaging/src/jvmTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryRestartRealDbTest.kt#group text from a notification waits for the message and outbox transaction to commit`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-012 — History paging loads beyond 100 rows, deduplicates in-flight requests, and stops at exhaustion
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** P1 Wave 1 (loadMoreHistory)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:2417`
+- **Preconditions:** a chat with more than 100 messages
+- **Input:** repeated loadMoreHistory calls, some concurrent
+- **Expected output / state change:** each page once; no duplicates; stops at the oldest
+- **Prohibited:** duplicate rows; endless loading
+- **Failure conditions:** none
+- **Boundaries:** exactly 100
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryPagingAndIdentityTest.kt#loadMoreHistory paginates beyond 100 rows, deduplicates in-flight, and stops at exhaustion`
+- **Category:** integration, concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-013 — A relayed bundle never admits a device to a group whose owner it has not paired with, and such a device is told why once
+
+- **Priority:** P0
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-044
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupSignatureRules.kt:24`
+- **Preconditions:** a v2 group
+- **Input:** a roster bundle relayed by a member to a device unpaired with the owner
+- **Expected output / state change:** not admitted; one explanatory notice
+- **Prohibited:** admission by relay
+- **Failure conditions:** not admitted
+- **Boundaries:** repeated bundles give one notice
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a relayed bundle does not admit a device to a group whose owner it has not paired with`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a device added to a group whose owner it has not paired with is told why, once`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-014 — A delivery receipt for a hub message returns through the hub when there is no LAN session
+
+- **Priority:** P1
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-122
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:8894`
+- **Preconditions:** a message received through the hub
+- **Input:** the receipt
+- **Expected output / state change:** sent through the hub
+- **Prohibited:** a sender never learning delivery
+- **Failure conditions:** none
+- **Boundaries:** a LAN session appears later
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepositoryTest.kt#HUBC a delivery receipt for a hub message goes back through the hub when there is no LAN session`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### MSG-R-015 — Duplicate display names get a 4-character fingerprint suffix; unique names do not
+
+- **Priority:** P2
+- **Area / module:** messaging / `:core:messaging`
+- **Source of the requirement:** ADR-387 (name change)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/PeerNameDisambiguator.kt:21`
+- **Preconditions:** peers with equal names
+- **Input:** the people list and group member list
+- **Expected output / state change:** suffixes only on visible duplicates
+- **Prohibited:** two people indistinguishable
+- **Failure conditions:** none
+- **Boundaries:** exactly two equal names
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/NameDisambiguatorTest.kt#duplicate names get 4-char fingerprint suffix and unique names do not`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/NameDisambiguatorTest.kt#HubFacade People appends 4-char fingerprint suffix only on visible duplicate names`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## SWM — Group swarm file transfer
+
+### SWM-R-001 — Every received piece is hashed against the manifest before it is used; a corrupt server is struck and banned after 3 strikes and nothing corrupt is written
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-070..075; plan SW-6
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/driver/SwarmDriver.kt:471`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/StrikeBook.kt:32`
+- **Preconditions:** a download in progress
+- **Input:** pieces with flipped bytes from one peer
+- **Expected output / state change:** each bad piece rejected; the peer banned after 3; zero corrupt writes; pieces fetched elsewhere
+- **Prohibited:** writing an unverified piece; trusting a peer's bitfield over the hash
+- **Failure conditions:** strike and refetch
+- **Boundaries:** exactly 3 strikes
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/sim/SwarmScenariosBasicTest.kt#SIM-06 - corrupt server flips bytes banned after 3 strikes zero corrupt writes`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/StrikeBookTest.kt#strikes accumulate and trigger ban at threshold`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/StrikeBookTest.kt#strikes are isolated by peer and by root`
+- **Category:** unit, security, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-002 — A whole-file check runs at finalize: a failure refetches the bad pieces once and then fails as DAMAGED; an empty bad-piece list fails instead of deadlocking; a storage failure is reported as storage, not damage
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-071; ERROR-1052
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/TransferScheduler.kt:289`
+- **Preconditions:** a complete download
+- **Input:** finalize failing once, twice, with no bad pieces, or with a storage error
+- **Expected output / state change:** retry once then DAMAGED; FAILED (not stuck ACTIVE); a storage reason
+- **Prohibited:** a damaged file shown as complete; an endless ACTIVE row
+- **Failure conditions:** FAILED with a reason
+- **Boundaries:** the second failure
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4h - finalize failure retries bad pieces once and then fails DAMAGED`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4i2 - finalize failure with empty badPieces marks FAILED instead of deadlocking in ACTIVE`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4i3 - a finalize the storage layer could not run fails the row as a storage problem, not as damage`
+- **Category:** state-machine, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-003 — A full send queue drops piece frames but never a control frame, and frames leave in the order offered
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-320..324 (O08)
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/driver/SwarmSendQueue.kt:63`
+- **Preconditions:** a congested peer
+- **Input:** a burst of piece and control frames
+- **Expected output / state change:** pieces dropped and counted; controls kept and in order
+- **Prohibited:** losing a cancel, have or summary
+- **Failure conditions:** pieces dropped
+- **Boundaries:** exactly full
+- **Tests:** `core/swarm/src/jvmTest/kotlin/com/transfer/flash/core/swarm/driver/SwarmSendQueueTest.kt#a full queue drops piece frames but never a control frame`, `core/swarm/src/jvmTest/kotlin/com/transfer/flash/core/swarm/driver/SwarmSendQueueTest.kt#frames leave in the order they were offered`
+- **Category:** unit, concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-004 — Only a validly signed origin cancel cancels content everywhere; a forged cancel is ignored and strikes the sender (ban after 3)
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-073 (tombstones)
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/StrikeBook.kt:32`
+- **Preconditions:** content shared in a group
+- **Input:** a forged cancel; a valid origin cancel
+- **Expected output / state change:** forged ignored + strike; valid cancels with the tombstone reason
+- **Prohibited:** a member cancelling someone else's file
+- **Failure conditions:** strike
+- **Boundaries:** 3 forged cancels
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmCancelLifecycleTest.kt#forged cancel signature records strikes and bans peer after 3 strikes`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmCancelLifecycleTest.kt#a verified cancel publishes the Cancelled row with the tombstone reason (B-19)`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4j - forged cancel is ignored and strikes peer`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-005 — A receiver's local cancel is local only (no wire frames); the origin's cancel signs a tombstone and broadcasts it; a completed receiver keeps its file and stops serving
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-073
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ContentLifecycleHandler.kt:250`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ContentLifecycleHandler.kt:277`
+- **Preconditions:** content in progress or complete
+- **Input:** local cancel by receiver; origin cancel
+- **Expected output / state change:** receiver: no frames; origin: signed tombstone + CANCEL; a completed receiver keeps the file and rejects later requests
+- **Prohibited:** a receiver cancelling the file for everyone
+- **Failure conditions:** none
+- **Boundaries:** USER and DELETED reasons
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4j - receiver local cancel is local only without wire frames`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4j - origin local cancel signs tombstone and broadcasts CANCEL`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmCancelLifecycleTest.kt#completed receiver keeps file on cancel and rejects subsequent piece requests`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmCancelLifecycleTest.kt#origin cancel with USER and DELETED reasons emit corresponding SignTombstone`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-006 — A Summary carries at most 64 tombstones (the codec limit); expired tombstones are dropped on tick; cancelled content stays cancelled
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ERROR-963
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/codec/SwarmFrameCodec.kt:33`
+- **Preconditions:** a group with many cancelled files
+- **Input:** a summary after 65+ cancels; ticks past retention
+- **Expected output / state change:** ≤ 64 tombstones per summary; old ones dropped; cancelled stays cancelled
+- **Prohibited:** a group unable to send any summary
+- **Failure conditions:** none
+- **Boundaries:** 64 and 65
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmTombstoneRetentionTest.kt#a summary never carries more tombstones than the codec accepts`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmTombstoneRetentionTest.kt#a tick drops tombstones past their retention`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmTombstoneRetentionTest.kt#a cancelled content stays cancelled after an unrelated tick`
+- **Category:** unit, regression(ERROR-963)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-007 — Serving is guarded: a non-member gets NOT_MEMBER, unknown content UNKNOWN, tombstoned content CANCELLED, disabled serving or an exhausted byte budget BUSY
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-072; GM-5
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:85`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:105`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:115`
+- **Preconditions:** a serving member
+- **Input:** requests from non-members, for unknown or cancelled content, with serving off, beyond the budget
+- **Expected output / state change:** the matching reject reason; pieces beyond the budget answered BUSY, not dropped
+- **Prohibited:** serving a file to a non-member
+- **Failure conditions:** reject
+- **Boundaries:** a budget smaller than one piece
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#guard - allowed false rejects with NOT_MEMBER`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#guard - unknown content rejects with UNKNOWN`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#guard - tombstoned content rejects with CANCELLED`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#guard - serving disabled rejects with BUSY for 60s`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#rvw22 F5 - pieces that do not fit the remaining byte budget are answered BUSY, not dropped`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/ServePolicyTest.kt#rvw22 F5 - a budget smaller than one piece rejects the whole request BUSY`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-008 — Frames from a non-member apply nothing: a HaveAll is not a delivery and a Summary's tombstone is not applied; a cross-group node never gets another group's root; a node without sw1 never gets FSW1 frames
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-072
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:85`
+- **Preconditions:** a non-member or cross-group peer
+- **Input:** HaveAll, Summary, requests
+- **Expected output / state change:** nothing applied; nothing served
+- **Prohibited:** a non-member steering a group's downloads
+- **Failure conditions:** ignored
+- **Boundaries:** cross-group
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmNonMemberFramesTest.kt#a HaveAll from a non-member is not a delivery`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmNonMemberFramesTest.kt#a Summary from a non-member applies nothing, not even a tombstone it carries`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/sim/SwarmScenariosAdvancedTest.kt#SIM-15 - cross group node never serves G1 root to G2 only member`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/sim/SwarmScenariosAdvancedTest.kt#SIM-14 - node without sw1 never receives FSW1 frames`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-009 — The swarm codec never throws: random bytes, truncations, trailing bytes, duplicate request pieces, invalid UTF-8 and range overflow all decode as Malformed; every frame type round-trips; golden vectors are stable
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** protocol.md "Group swarm wire FSW1 v1"
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/codec/SwarmFrameCodec.kt:36`
+- **Preconditions:** none
+- **Input:** fuzzed and golden inputs
+- **Expected output / state change:** Malformed for bad input; equal frames for good; byte-exact golden frames
+- **Prohibited:** a crash on hostile input; a silent wire change
+- **Failure conditions:** Malformed
+- **Boundaries:** truncation at every byte
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#10000 random byte arrays never throw`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#every truncation of a valid frame gives malformed`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#trailing bytes produce malformed`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#duplicate request pieces produce malformed`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmPropertyTest.kt#all 12 frame types round trip through codec`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmGoldenVectorsTest.kt#golden SUMMARY frame vector`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/codec/SwarmGoldenVectorsTest.kt#golden 2-piece manifest canonical bytes and root vector`
+- **Category:** property, contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-010 — After a restart a partial download resumes from persisted bits; a tombstoned partial is deleted; a piece arriving after cancel neither writes nor revives the content; restoring twice keeps the first state
+
+- **Priority:** P0
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-071
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ContentLifecycleHandler.kt:83`
+- **Preconditions:** persisted swarm state
+- **Input:** restart; late pieces; double restore
+- **Expected output / state change:** resume; delete; no revive; idempotent restore
+- **Prohibited:** a cancelled file coming back; lost progress
+- **Failure conditions:** none
+- **Boundaries:** finalize interrupted before restart
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#receiver partial download resumes from the persisted bits and asks the holder for the rest`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#restored content with a persisted tombstone is cancelled and its partial deleted`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#a piece that lands after cancel does not write or revive the content`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#restoring the same content twice keeps the first state`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#complete receiver whose finalize never finished is finalized again`
+- **Category:** integration, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-011 — Losing group membership fails an unfinished download but leaves a finished one alone; a not-member reject backs the requester off
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-072
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt:404`
+- **Preconditions:** a member that is removed
+- **Input:** removal mid-download and after completion
+- **Expected output / state change:** unfinished → failed; finished kept; backoff instead of a request every tick
+- **Prohibited:** deleting a completed file on removal; request storms
+- **Failure conditions:** FAILED
+- **Boundaries:** removal exactly at completion
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#losing group membership still fails an unfinished download`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#losing group membership leaves a finished download alone`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmRestartRestoreTest.kt#a not-member reject backs the requester off instead of repeating every tick`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4k - removal drops all content and deletes partials`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-012 — An origin whose source file can no longer be read tells requesters GONE and signs a SourceStatus LOST once, sent to every member and remembered across restart; only the origin's status is believed
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-075
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt:219`, `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt:232`
+- **Preconditions:** an origin whose file was deleted
+- **Input:** requests; a later member connecting; a restart; a status from a non-origin
+- **Expected output / state change:** GONE; one signature; LOST to all; ignored from a non-origin
+- **Prohibited:** members waiting forever for a gone file; a member faking LOST
+- **Failure conditions:** none
+- **Boundaries:** a second failed read
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a requester is told GONE when the source cannot be read`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a signed SourceStatus LOST is requested once and then sent to every connected member`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a member that connects later is told the source is lost`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a restarted origin still knows its source is lost and signs the status again`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmOriginSourceLostTest.kt#a receiver ignores a SourceStatus from a member that is not the origin of that content`
+- **Category:** integration, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-013 — Android's system suspend pauses swarm transfers without writing tombstones; retention expiry fails a transfer as EXPIRED
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-219; plan SW-9
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngine.kt:435`
+- **Preconditions:** active swarm transfers
+- **Input:** system suspend; retention elapsed
+- **Expected output / state change:** suspended, no tombstone; FAILED EXPIRED
+- **Prohibited:** a system pause cancelling the file for everyone
+- **Failure conditions:** none
+- **Boundaries:** the retention boundary
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4n - system suspend suspends transfers with no tombstones`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4m - retention expiry marks transfer FAILED with EXPIRED`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-014 — The group swarm is ON by default on both hosts; an explicit opt-out is stored and wins
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:persistence`, `:desktop`
+- **Source of the requirement:** owner decision O-8 (2026-10-19), ADR-070 D7
+- **Enforced at:** `core/persistence/src/androidMain/kotlin/com/transfer/flash/core/persistence/settings/FlashSettingsDataStore.kt:260`
+- **Preconditions:** a fresh install
+- **Input:** read the setting; opt out; read again
+- **Expected output / state change:** true; then false kept
+- **Prohibited:** a default that silently flips
+- **Failure conditions:** none
+- **Boundaries:** an existing opt-out across upgrade
+- **Tests:** `core/persistence/src/androidHostTest/kotlin/com/transfer/flash/core/persistence/settings/FlashSettingsDataStoreTest.kt#groupSwarmEnabled defaults to TRUE and an explicit opt-out is stored`, `desktop/src/jvmTest/kotlin/com/transfer/flash/desktop/DesktopSettingsStoreTest.kt#groupSwarmDefaultsOnAndPersists`, `TEST-BACKLOG:SWM-46`
+- **Category:** unit
+- **Status:** COVERED
+- **Note:** corrected 2026-12-11 from WEAK: the desktop test exists; an earlier `grep` treated `DesktopSettingsStoreTest.kt` as binary and printed nothing. Use `grep -a` on test files.
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### SWM-R-015 — A request flood from one node is capped by serve slots so other nodes are not starved; an unsolicited or duplicate reject does not drain the request window
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-320..324
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ServePolicy.kt:141`
+- **Preconditions:** several requesting nodes
+- **Input:** one node flooding requests; duplicate rejects
+- **Expected output / state change:** others still served; in-flight bytes unchanged by a stray reject
+- **Prohibited:** one peer starving the group; a stuck window
+- **Failure conditions:** none
+- **Boundaries:** exactly the slot limit
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/sim/SwarmScenariosAdvancedTest.kt#SIM-16 - request flood from one node serve caps hold others unstarved`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmEngineStepTest.kt#step 4o - unsolicited or duplicate reject does not drain request window in flight bytes`
+- **Category:** concurrency, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## PERS — Local database, migrations, encryption at rest
+
+### PERS-R-001 — Room migrations form an unbroken chain from version 1 to the current version (24) on both hosts, and every step is registered
+
+- **Priority:** P0
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** ADR-352; C1.7 schema rules
+- **Enforced at:** `core/persistence/src/androidMain/kotlin/com/transfer/flash/core/persistence/db/FlashMigrations.kt:89`, `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrations.kt:18`, `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/FlashDatabase.kt:213`
+- **Preconditions:** an older database
+- **Input:** open with the current build
+- **Expected output / state change:** Room validates the upgraded schema; no destructive fallback
+- **Prohibited:** wiping a user's chats on upgrade
+- **Failure conditions:** the open fails loudly
+- **Boundaries:** every version from 1
+- **Tests:** `core/persistence/src/androidHostTest/kotlin/com/transfer/flash/core/persistence/db/FlashMigrationsChainTest.kt#migrations form an unbroken chain from version 1 to the current version`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#every JVM migration is registered and the chain reaches the current version`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#a v1 database upgrades to the current schema and Room validates it`
+- **Category:** integration, contract
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-002 — Rows written at v1 survive the whole migration chain with new columns defaulted; legacy group rows read as legacy
+
+- **Priority:** P0
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** ADR-044; ADR-352
+- **Enforced at:** `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrations.kt:18`
+- **Preconditions:** a v1/v5 database with rows
+- **Input:** upgrade
+- **Expected output / state change:** every row kept; defaults applied; v2 columns round-trip
+- **Prohibited:** data loss in a migration
+- **Failure conditions:** failed open
+- **Boundaries:** v5 legacy groups
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#rows written at v1 survive the whole chain with the new columns defaulted`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#a v5 database gains the v2 group columns and its legacy rows read as legacy`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashJvmMigrationsTest.kt#v2 group columns round trip through the DAOs and a rename skips signed rows`
+- **Category:** integration, regression
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-003 — The desktop database file is encrypted: not plaintext SQLite on disk, a wrong key fails loudly instead of showing an empty database, and an empty key is refused
+
+- **Priority:** P0
+- **Area / module:** persistence / `:core:persistence` (JVM)
+- **Source of the requirement:** ADR-131 (CDK); audit S4
+- **Enforced at:** `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriver.kt:47`
+- **Preconditions:** a file database
+- **Input:** write, reopen, open with a wrong key, open with an empty key
+- **Expected output / state change:** round-trip; ciphertext on disk; a loud failure; refusal
+- **Prohibited:** an empty database shown on a wrong key (silent data loss); a plaintext file
+- **Failure conditions:** exception
+- **Boundaries:** empty key
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriverTest.kt#an encrypted file database round-trips a row across reopen`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriverTest.kt#the file on disk is not plaintext SQLite`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriverTest.kt#the wrong key fails loudly rather than reporting an empty database`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriverTest.kt#the driver refuses an empty key`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-004 — Every encrypted connection runs with secure_delete on, so deleted rows are zeroed
+
+- **Priority:** P1
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** P0-4 (2026-11-29)
+- **Enforced at:** `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriver.kt:73`
+- **Preconditions:** an opened database
+- **Input:** read PRAGMA secure_delete on pooled connections
+- **Expected output / state change:** 1 on every connection
+- **Prohibited:** deleted messages recoverable from free pages
+- **Failure conditions:** none
+- **Boundaries:** pooled connections
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/FlashDatabaseOpenSeamTest.kt#opened encrypted connections enable PRAGMA secure_delete`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-005 — A shared JDBC statement survives reset, close and concurrent metadata reads without throwing
+
+- **Priority:** P1
+- **Area / module:** persistence / `:core:persistence` (JVM)
+- **Source of the requirement:** ERROR log (JDBC driver concurrency)
+- **Enforced at:** `core/persistence/src/jvmMain/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherSQLiteDriver.kt:47`
+- **Preconditions:** one prepared statement
+- **Input:** concurrent metadata reads; reset/close cycles
+- **Expected output / state change:** values held; no exception
+- **Prohibited:** a desktop crash under load
+- **Failure conditions:** none
+- **Boundaries:** many coroutines
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherStatementConcurrencyTest.kt#concurrent metadata reads on one shared statement never throw`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherStatementConcurrencyTest.kt#metadata survives reset and close via snapshot instead of throwing`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/JdbcCipherStatementConcurrencyTest.kt#sequential prepare-metadata-bind-step-read-reset cycles hold their values`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-006 — Keys, trust state, the device identity, the wrapped database passphrase and the database never leave the device through Auto Backup or device transfer
+
+- **Priority:** P0
+- **Area / module:** persistence / `:app`
+- **Source of the requirement:** audit S4 (2026-09-23)
+- **Enforced at:** `app/src/main/res/xml/data_extraction_rules.xml:19`, `app/src/main/res/xml/backup_rules.xml:8`, `app/src/main/AndroidManifest.xml:95`
+- **Preconditions:** `allowBackup="true"`
+- **Input:** the backup rule files
+- **Expected output / state change:** sharedpref, database, device_* domains, received files and logs excluded in cloud backup, device transfer and legacy backup
+- **Prohibited:** keys or the chat database in a cloud backup or a new phone
+- **Failure conditions:** none
+- **Boundaries:** device-transfer on OEMs that ignore allowBackup
+- **Tests:** `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#cloud backup on Android 12 and later excludes keys, database, received files and logs`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#device transfer on Android 12 and later excludes keys and database`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#Auto Backup on Android 11 and lower excludes keys, database and received files`, `app/src/test/java/com/transfer/flash/BackupExclusionRulesTest.kt#the manifest points at both rule files`
+- **Category:** contract, security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (removing `<exclude domain="sharedpref" path="." />` from `<device-transfer>` failed 1/4 in `BackupExclusionRulesTest`)
+- **Last verified:** 2026-12-13, PASS (`:app:testDebugUnitTest` 247/0/0)
+
+### PERS-R-007 — Hub file rows: a finished upload stores its ticket once, a winning cancel is not undone, a replayed ticket is ignored, and pruning keeps rows a visible message still shows
+
+- **Priority:** P1
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** ADR-216/217
+- **Enforced at:** `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/HubFileDao.kt:19`
+- **Preconditions:** hub_file rows
+- **Input:** finish, cancel, replay, prune
+- **Expected output / state change:** exactly one ticket; cancel kept; replay ignored; visible rows kept
+- **Prohibited:** double tickets; resurrecting a cancelled upload
+- **Failure conditions:** none
+- **Boundaries:** prune age boundary
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubFileDaoTest.kt#an upload that finishes stores its ticket once and a cancel that won is not undone`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubFileDaoTest.kt#a replayed ticket for the same received file id is ignored`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubFileDaoTest.kt#HUBFILE-P4-U02 prune removes only finished rows past the age and files that left the hub`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubFileDaoTest.kt#HUBFILE-P4-U05 a finished row that a visible message still shows is kept until the message is gone`
+- **Category:** integration
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### PERS-R-008 — Unenrolling wipes every announcement table; the org directory snapshot drops stale serials and hub group rosters are replaced as one set
+
+- **Priority:** P1
+- **Area / module:** persistence / `:core:persistence`
+- **Source of the requirement:** Plan A3; Plan B B1.3
+- **Enforced at:** `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/OrgDirectoryDao.kt:109`, `core/persistence/src/commonMain/kotlin/com/transfer/flash/core/persistence/db/dao/OrgDirectoryDao.kt:153`
+- **Preconditions:** an enrolled device
+- **Input:** unenrol; a sync batch with stale serials
+- **Expected output / state change:** announcements gone; stale rows filtered; rosters replaced atomically
+- **Prohibited:** a former organisation's data left behind
+- **Failure conditions:** none
+- **Boundaries:** partial batch
+- **Tests:** `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/HubAnnouncementDaoTest.kt#ANN-U25 unenrol wipes all announcement tables and state`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/OrgDirectoryDaoTest.kt#testApplySyncBatch_staleSerialFiltered`, `core/persistence/src/jvmTest/kotlin/com/transfer/flash/core/persistence/db/OrgDirectoryDaoTest.kt#hubGroupRostersAreReplacedAsOneSetAndWipedWithTheSnapshot`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## CALL — Calls and push-to-talk
+
+### CALL-R-001 — With relay-only on, an off-LAN call is placed only through TURN on a healthy hub; otherwise it is refused (never returned Ready with a direct path), and a revoked peer is refused first
+
+- **Priority:** P0
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-373 (relay-only privacy)
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/HubOffLanCalling.kt:146`, `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/HubOffLanCalling.kt:119`
+- **Preconditions:** relay-only switched on
+- **Input:** no TURN; hub down; peer unenrolled; hub without calls; revoked peer
+- **Expected output / state change:** refused with the relay-only cause; Ready and relayed only with TURN + hub; a LAN call keeps forced relay
+- **Prohibited:** leaking the user's IP address to a peer against their setting
+- **Failure conditions:** refused
+- **Boundaries:** LAN call with relay-only
+- **Tests:** `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a relay-only switch with no TURN refuses off-LAN eligibility even when the hub is healthy`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a relay-only off-LAN call to a disconnected hub is refused instead of returned Ready`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a relay-only off-LAN call with TURN and a healthy hub is Ready and relayed`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a relay-only LAN call keeps the forced relay and is not treated as off-LAN`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#a revoked peer is refused before the relay question`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/RelayOnlyPrivacyTest.kt#the refusal copy names the relay-only cause`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-002 — ENDED is terminal: a late status or refresh never turns an ended call live, a hang-up after the end reports nothing live, and later calls ring
+
+- **Priority:** P1
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-060 (ERROR-086)
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/FlashGroupCallSession.kt:2764`
+- **Preconditions:** an ended call
+- **Input:** late status frames; hangUp; a new invite
+- **Expected output / state change:** stays ENDED; a new call rings; the coordinator is freed
+- **Prohibited:** an unclosable call; a ghost live call
+- **Failure conditions:** none
+- **Boundaries:** an invite while the ended session still holds the slot
+- **Tests:** `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/FlashCallStatusTest.kt#an ended call is not turned live again by a late status`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupEndTest.kt#hangUp after a group call has ended does not report a live call and later calls ring`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupEndTest.kt#an invite that arrives while an ended group session still holds the slot rings instead of being declined busy`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupEndTest.kt#a ringing group call the caller hangs up on ends and frees the coordinator at once`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupEndTest.kt#an unanswered group call stops ringing by itself and the overlay clears`
+- **Category:** state-machine, regression(ERROR-086)
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-003 — Group call membership comes from the roster: invites naming or coming from a device outside the group are dropped, and a relayed join of an outsider is ignored
+
+- **Priority:** P0
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-061 (ERROR-088)
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/FlashGroupCallSession.kt:140`
+- **Preconditions:** a group call
+- **Input:** invites naming outsiders; an invite from an outsider; a relayed join
+- **Expected output / state change:** no tile; dropped; ignored
+- **Prohibited:** an outsider joining a group call
+- **Failure conditions:** dropped
+- **Boundaries:** a call where no listed device is a member
+- **Tests:** `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/FlashGroupCallMembershipFilterTest.kt#an invite naming a device outside the group gives it no tile`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/FlashGroupCallMembershipFilterTest.kt#a relayed join of a device outside the group is ignored`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/FlashGroupCallMembershipFilterTest.kt#an invite from a device outside the group is dropped`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupReachTest.kt#a group call is not started when none of the listed devices is a member`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/CallCoordinatorGroupReachTest.kt#a group call is not joined when none of the listed devices is a member`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-004 — Busy protection: a 1:1 call protects its peer, a group call its participants (not the group id, not left or only-invited members), and an ended call protects nobody
+
+- **Priority:** P1
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-060
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/model/FlashCallModels.kt:204`
+- **Preconditions:** calls in each state
+- **Input:** the busy set
+- **Expected output / state change:** exactly the protected peers
+- **Prohibited:** declining calls busy because of an ended or foreign call
+- **Failure conditions:** none
+- **Boundaries:** dialing and ringing states
+- **Tests:** `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#a one to one call protects its peer`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#an ended call protects nobody`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#a group call protects its participants and not the group id`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#in a live group call a member who is only invited or has left is not protected`, `core/calling/src/commonTest/kotlin/com/transfer/flash/core/calling/FlashCallBusyPeersTest.kt#while a group call is dialing or ringing the people it waits for are protected`
+- **Category:** unit, state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-005 — A refused or busy microphone ends the call with its own reason and no camera retry; a missing native library is not blamed on the device
+
+- **Priority:** P1
+- **Area / module:** calls / `:core:calling`
+- **Source of the requirement:** ADR-078 (ERROR-105)
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/FlashCallSession.kt:1514`
+- **Preconditions:** a call starting
+- **Input:** microphone refused; library missing
+- **Expected output / state change:** the matching end reason; no retry loop
+- **Prohibited:** a misleading failure message
+- **Failure conditions:** the call ends
+- **Boundaries:** voice calls never retry
+- **Tests:** `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/MediaAcquireTest.kt#a refused microphone ends the call without a pointless camera retry`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/MediaAcquireTest.kt#a voice call never retries and maps the microphone failure`, `core/calling/src/androidHostTest/kotlin/com/transfer/flash/core/calling/MediaAcquireTest.kt#a missing native library is not blamed on a device`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### CALL-R-006 — Push-to-talk floor: the lower device id wins a claim inside the 1.5 s collision window; an established talk does not yield to a late claim; only the holder's own stop ends a talk
+
+- **Priority:** P1
+- **Area / module:** PTT / `:core:ptt`
+- **Source of the requirement:** ADR-058
+- **Enforced at:** `core/ptt/src/commonMain/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachine.kt:279`, `core/ptt/src/commonMain/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachine.kt:306`
+- **Preconditions:** two devices pressing at once
+- **Input:** claims inside and outside the window; foreign stops
+- **Expected output / state change:** deterministic winner; talk kept; foreign stop ignored
+- **Prohibited:** two talkers at once; a stranger cutting a talk
+- **Failure conditions:** ignored
+- **Boundaries:** exactly 1,500 ms
+- **Tests:** `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#listenerSwitchesToTheLowerIdWhenItsClaimArrivesInsideTheCollisionWindow`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#listenerKeepsTheCurrentTalkerForAHigherIdOrALateClaim`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#higherIdLocalClaimYieldsToLowerIdRemoteClaim`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#establishedTalkDoesNotYieldToLateLowerIdStart`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/floor/PttFloorMachineTest.kt#foreignStopCannotEndOurTalk`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## RADIO — Radio data link
+
+### RADIO-R-001 — Radio frames are encrypted and authenticated: no plaintext on the air, every bit flip is rejected, a stranger's key is unknown and a reflected frame is not accepted by its author
+
+- **Priority:** P0
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** ADR-101; RADIO-WIRE-FORMAT.md
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:224`
+- **Preconditions:** two paired stations
+- **Input:** frames with flipped bits; from another key; reflected
+- **Expected output / state change:** only genuine frames accepted
+- **Prohibited:** forged or readable radio traffic
+- **Failure conditions:** rejected
+- **Boundaries:** every bit position
+- **Tests:** `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#noPlaintextOnTheAir`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#everyBitFlipIsRejected`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#aStrangerWithAnotherKeyIsUnknown`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#aReflectedFrameIsNotAcceptedByItsAuthor`
+- **Category:** unit, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-002 — A replayed radio frame is rejected, also after a restart, and an old captured frame is rejected once the window has moved on
+
+- **Priority:** P0
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** ADR-101
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:263`, `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:348`
+- **Preconditions:** a paired station
+- **Input:** a replayed frame; restart; an old capture
+- **Expected output / state change:** rejected
+- **Prohibited:** replaying a captured message
+- **Failure conditions:** rejected
+- **Boundaries:** window edge
+- **Tests:** `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#replayedFrameIsRejectedAndSurvivesARestart`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#anOldCapturedFrameIsRejectedOnceTheWindowMovedOn`
+- **Category:** unit, security, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-003 — A body larger than the limit is refused (not truncated); a large body is segmented with every frame within the budget; a lost segment never yields a message; out-of-order and duplicate segments reassemble
+
+- **Priority:** P1
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** RADIO-WIRE-FORMAT.md
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:168`
+- **Preconditions:** a paired station
+- **Input:** oversize body; segmented body with loss, reordering, duplicates
+- **Expected output / state change:** refused; frames within 28-byte overhead budget; no partial message; correct reassembly
+- **Prohibited:** a truncated or corrupted message delivered
+- **Failure conditions:** refused
+- **Boundaries:** 192-byte segment boundary
+- **Tests:** `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#tooLargeIsRefusedNotTruncated`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#bodyAbove192BytesIsSegmentedAndEveryFrameFitsTheBudget`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#aLostSegmentNeverYieldsAMessage`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioSessionTest.kt#segmentsMayArriveOutOfOrderAndDuplicated`
+- **Category:** unit, resilience
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-004 — The pending-ack table is bounded (oldest evicted), forgets entries past the TTL, and an expired entry cannot produce a delivery receipt
+
+- **Priority:** P1
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** ADR-229
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/chat/PendingAckTable.kt:54`
+- **Preconditions:** outstanding radio messages
+- **Input:** many sends; time passing; a late ack
+- **Expected output / state change:** bounded size; expiry; no receipt from an expired entry
+- **Prohibited:** a false Delivered tick
+- **Failure conditions:** none
+- **Boundaries:** exactly max entries
+- **Tests:** `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/chat/PendingAckTableTest.kt#keepsAtMostItsMaximumAndEvictsTheOldest`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/chat/PendingAckTableTest.kt#forgetsAnEntryOlderThanTheTtl`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/chat/PendingAckTableTest.kt#anExpiredEntryCannotProduceADeliveryReceipt`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/chat/PendingAckTableTest.kt#anUnknownCounterIsHarmless`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-005 — The radio crypto primitives match published test vectors (HKDF RFC 5869, HMAC RFC 4231, AES-256-GCM NIST) and a forged AEAD returns null instead of throwing
+
+- **Priority:** P0
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** ADR-101
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/wire/RadioSession.kt:98`
+- **Preconditions:** none
+- **Input:** published vectors; a forged tag
+- **Expected output / state change:** byte-exact results; null on forgery
+- **Prohibited:** a silently wrong primitive
+- **Failure conditions:** null
+- **Boundaries:** empty salt and info
+- **Tests:** `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#hkdfRfc5869TestCase1`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#hkdfRfc5869TestCase3EmptySaltAndInfo`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#hmacSha256Rfc4231TestCase2`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#aes256GcmNistTestCase16`, `core/radio/src/jvmTest/kotlin/com/transfer/flash/core/radio/wire/RadioCryptoVectorsTest.kt#aeadOpenReturnsNullOnForgeryInsteadOfThrowing`
+- **Category:** unit, contract, security
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+### RADIO-R-006 — KISS framing escapes FEND/FESC, round-trips every byte value, tolerates any fragmentation and ignores garbage before the first FEND
+
+- **Priority:** P1
+- **Area / module:** radio / `:core:radio`
+- **Source of the requirement:** KISS TNC spec; ADR-214
+- **Enforced at:** `core/radio/src/commonMain/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodec.kt:90`
+- **Preconditions:** none
+- **Input:** every byte value; fragmented streams; garbage
+- **Expected output / state change:** exact round trip; garbage counted and ignored
+- **Prohibited:** a corrupted frame on a serial link
+- **Failure conditions:** ignored
+- **Boundaries:** runs of FEND
+- **Tests:** `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodecTest.kt#decoderRoundTripEveryByteValue`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodecTest.kt#decoderToleratesAnyFragmentation`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodecTest.kt#fendInDataIsEscaped`, `core/radio/src/commonTest/kotlin/com/transfer/flash/core/radio/kiss/KissFrameCodecTest.kt#garbageBeforeFirstFendIsCountedAndIgnored`
+- **Category:** unit, property
+- **Status:** COVERED
+- **Mutation:** not run
+- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## Review findings 2026-12-10 (rules with no test yet)
+
+These rules come from the multi-tenant review of 2026-12-10. The reviewer read the code paths; nobody has run a reproduction. Each is NONE until a test reproduces it (plan §7 rule: a regression test must fail before the fix).
+
+### MTEN-R-014 — A backup must not open organisations without the master key: the delegate keys, listing key and hub sealing keys in the data archive must be sealed, or the docs must not promise it
+
+- **Priority:** P0
+- **Area / module:** master / ops `tools/master-test-server`
+- **Source of the requirement:** ADR-401 (backups); review finding J1
+- **Enforced at:** `tools/master-test-server/backup.sh:50`, `tools/master-test-server/backup.sh:51`, `tools/master-test-server/restore-drill.sh:40`
+- **Preconditions:** a master with organisations
+- **Input:** take a backup; read `data.tar.gz.enc` without `master.kek`
+- **Expected output / state change:** `./master.kek` is excluded; `data.tar.gz.enc` is encrypted with AES-256-CBC + PBKDF2 (600,000 iter) using `master.kek` on fd 3 (`chmod 600`); `restore-drill.sh` refuses plaintext `data.tar.gz` or exposed key files
+- **Prohibited:** a stolen backup equal to a stolen server
+- **Failure conditions:** `restore-drill.sh` fails if `data.tar.gz` exists or `data.tar.gz.enc` is plaintext gzip
+- **Boundaries:** each key file in the data directory (`*.pk8`, `data.key`, `join-links.key`)
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterBackupScriptContractTest.kt#backupScriptExcludesMasterKekAndEncryptsDataArchiveWithPbkdf2`, `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterBackupScriptContractTest.kt#restoreDrillRefusesPlaintextDataTarGzOrExposedKeysAndDecryptsWithMasterKek`, `TEST-BACKLOG:MTEN-13`
+- **Category:** contract, resilience, security
+- **Status:** COVERED
+- **Note:** finding J1 fixed in `backup.sh`/`restore-drill.sh` on `dev` (`d1350707`) and live-drilled on `myserver` (`backups/20261212T095102Z` -> `DRILL PASSED`); guarded on host by `MasterBackupScriptContractTest` (added 2026-12-13).
+- **Mutation:** CAUGHT (removing `--exclude=./master.kek` from `tools/master-test-server/backup.sh` failed 1/2 in `MasterBackupScriptContractTest`)
+- **Last verified:** 2026-12-13, PASS (`:server:master:test` 158/0/0)
+
+### MTEN-R-015 — Provisioning never adopts an existing tenant database, data directory or hub key: a reused organisation id after a master restore is refused
+
+- **Priority:** P1
+- **Area / module:** master / `:server:master`
+- **Source of the requirement:** ADR-394 (tenant databases); review finding 3
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/TenantDatabases.kt:70`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgProvisioner.kt:188`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgProvisioner.kt:198`
+- **Preconditions:** a restored, older `flash_master` whose id sequence is behind
+- **Input:** create an organisation
+- **Expected output / state change:** refused at `DIR` (non-empty directory) or `ROLE_DB` (`requireAbsent` refuses pre-existing role/database) without touching existing files or database
+- **Prohibited:** silently taking over an old organisation's data (cross-tenant exposure)
+- **Failure conditions:** provisioning stops at `DIR` or `ROLE_DB` with a clear reason
+- **Boundaries:** the first id after a restore; crash-retry after secrets row was inserted still succeeds
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgProvisionerTest.kt#createRefusesPreExistingNonEmptyDirectoryAndTouchesNothing`, `server/master/src/test/kotlin/com/transfer/flash/server/master/OrgProvisionerTest.kt#createRefusesPreExistingRoleOrDatabaseFromAnotherMaster`
+- **Category:** integration, security
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #3) and verified locally on `feature/test-infrastructure`.
+- **Mutation:** not run
+- **Last verified:** 2026-12-13, PASS (`:server:master:test` 158/0/0)
+
+### MTEN-R-016 — Changing an admin's email to an address another admin of the same organisation already holds is refused without removing that admin's console-email entry
+
+- **Priority:** P1
+- **Area / module:** master / `:server:master`
+- **Source of the requirement:** D-11 (email sign-in); review finding 4
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgAdmins.kt:81`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgAdmins.kt:89`
+- **Preconditions:** admins A and B in one organisation
+- **Input:** operator changes A's email to B's address
+- **Expected output / state change:** refused as taken (409); B's `master_console_logins` entry stays intact so B still signs in at `/console`
+- **Prohibited:** breaking another admin's sign-in; letting another organisation take the address
+- **Failure conditions:** refused
+- **Boundaries:** same organisation vs another
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/MasterConsoleWebTest.kt#changingAnAdminsEmailToAnotherAdminInTheSameOrgKeepsTheirReservation`
+- **Category:** integration
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #4) and verified locally on `feature/test-infrastructure`.
+- **Mutation:** not run
+- **Last verified:** 2026-12-13, PASS (`:server:master:test` 158/0/0)
+
+### MTEN-R-017 — A delegation renewal uses the organisation's current device limit, never a copy read before an operator change
+
+- **Priority:** P1
+- **Area / module:** master / `:server:master`
+- **Source of the requirement:** ADR-396 (renewal); review finding 5
+- **Enforced at:** `server/master/src/main/kotlin/com/transfer/flash/server/master/DelegationRenewer.kt:49`, `server/master/src/main/kotlin/com/transfer/flash/server/master/OrgDelegations.kt:50`
+- **Preconditions:** an organisation due for renewal
+- **Input:** operator changes the device limit while the daily run is in progress
+- **Expected output / state change:** `renew` passes `maxDevices = null` and `OrgDelegations.issue` reads current `max_devices` inside the write lock, so the renewed delegation carries the new limit
+- **Prohibited:** re-issuing the old limit
+- **Failure conditions:** renewal re-reads the row inside `db.immediate`
+- **Boundaries:** a change during the loop
+- **Tests:** `server/master/src/test/kotlin/com/transfer/flash/server/master/DelegationRenewerTest.kt#renewUsesTheCurrentMaxDevicesEvenWhenGivenAStaleOrgSnapshot`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #5) and verified locally on `feature/test-infrastructure`.
+- **Mutation:** not run
+- **Last verified:** 2026-12-13, PASS (`:server:master:test` 158/0/0)
+
+### OJR-R-014 — Join-request poll and cancel cannot be multiplied by random ids into a hub-wide load, and a poll never takes the hub's write lock
+
+- **Priority:** P1
+- **Area / module:** org join / `:server:identity`
+- **Source of the requirement:** D-6 (join requests); review finding 1
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:92`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRoutes.kt:105`, `server/identity/src/main/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequests.kt:175`
+- **Preconditions:** a hub with join requests open
+- **Input:** many polls with random request ids
+- **Expected output / state change:** bounded by a per-address limit (`orgJoinPollIp`) across distinct ids; `poll` uses `db.withConnection` (no advisory write lock); real applicants unaffected
+- **Prohibited:** an unauthenticated caller stalling hub writes or exhausting the limiter table
+- **Failure conditions:** 429
+- **Boundaries:** limiter table full; DELETE shares per-IP budget while having its own per-id budget
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/e2e/OrgJoinRoutesTest.kt#pollingAndCancelAreLimitedPerAddressAcrossDistinctIds`, `server/identity/src/test/kotlin/com/transfer/flash/server/orgjoin/OrgJoinRequestsTest.kt#pollDoesNotTakeTheAdvisoryWriteLock`
+- **Category:** security, resilience
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #1) and verified locally on `feature/test-infrastructure`.
+- **Mutation:** not run
+- **Last verified:** 2026-12-13, PASS (`:server:identity:test` 73/0/0; `:server:test --tests *OrgJoinRoutesTest*` 12/0/0)
+
+### LOGO-R-005 — A logo's decoded size is bounded, not only its file size and side length, so one upload cannot exhaust the master's memory
+
+- **Priority:** P1
+- **Area / module:** logos / `:server:admin`
+- **Source of the requirement:** ADR-398 (logos); review finding 2
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:27`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/LogoImage.kt:80`
+- **Preconditions:** a master running every tenant in one JVM
+- **Input:** a 4096×4096 16-bit PNG under 1 MiB; two at once
+- **Expected output / state change:** centred square is cropped and subsampled before inflating pixels (at most 1024×1024 raster, `MAX_CONCURRENT_DECODES = 1`), normalizing to 256×256 PNG within bounded memory
+- **Prohibited:** one organisation crashing every organisation (OOM exit)
+- **Failure conditions:** > 4096 px refused with the logo sentence
+- **Boundaries:** exactly 4096 px; 8 vs 16 bits; subsampling factor 1/2/4
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/LogoImageTest.kt#a4096Square16BitRgbaPngIsSubsampledAndNormalizedWithoutHighMemory`
+- **Category:** security, performance
+- **Status:** COVERED
+- **Note:** fixed and tested on `dev` (`d1350707`, finding #2) and verified locally on `feature/test-infrastructure`.
+- **Mutation:** not run
+- **Last verified:** 2026-12-13, PASS (`:server:admin:test` 223/0/0)
+
+### OJR-R-015 — A request the hub reports ENROLLED while this device has no credentials finishes as ENROLL_LOST (not Expired)
+
+- **Priority:** P1
+- **Area / module:** org join / `:core:enterprise`
+- **Source of the requirement:** OJR plan; review finding 8
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:347`
+- **Preconditions:** a waiting request; the app lost the enrol answer
+- **Input:** poll answers ENROLLED
+- **Expected output / state change:** current (`dev` `d1350707`): `OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null)`, clears pending request, no `Expired` notification
+- **Prohibited:** misleadingly telling the person the request expired
+- **Failure conditions:** —
+- **Boundaries:** credentials present → Enrolled
+- **Tests:** `core/enterprise/src/sharedTest/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlowTest.kt#aLostEnrolmentAnswerFinishesAsEnrollLostInsteadOfExpired`, `core/enterprise/src/sharedTest/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlowTest.kt#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow`
+- **Category:** state-machine
+- **Status:** AMBIGUOUS
+- **Note:** see §Ambiguities A-4. `dev` (`d1350707`, finding #8) changed this from `Expired` to `ENROLL_LOST`; kept `AMBIGUOUS` pending owner confirmation of A-4.
+- **Mutation:** not run
+- **Last verified:** 2026-12-13, PASS (`:core:enterprise:jvmTest` 381/0/0)
+
+---
+
+## Ambiguities
+
+Where the code, the docs and the tests disagree. **Nothing here is decided.** Until the owner answers (plan decision T-5),
+today's behaviour stays and any test that pins it is named `_characterised`: it records what happens, not what is required.
+
+### A-1 — Is `canRetry` meant for finished direct transfers? (XFER-R-012)
+
+- **Code:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/model/FlashTransfer.kt:99`.
+  `canRetry` is true for every direct row that is not Cancelled, including Completed, Queued and Active.
+- **Docs:** ADR-219 / ADR-220 call it "the one Retry predicate". The KDoc above it explains only the hub case.
+- **Tests:** `FlashTransferCanRetryTest#a direct completed transfer reports canRetry_characterised` (verified 2026-12-13) pins today's result.
+  `TransfersUiMapperTest` only compares the UI flag to `canRetry`.
+- **Why it matters:** every caller seen so far also checks for Failed, so nothing is wrong on screen today. A new caller
+  that trusts the name would offer Retry on a finished file.
+- **Question for the owner:** should `canRetry` be false for Completed (and Queued/Active), or is "the caller also checks
+  Failed" the intended contract?
+
+### A-2 — Fourth pin: 409 or 400? (HUB-R-013)
+
+- **Code:**
+  - the device API answers 409 (`server/announcements/src/main/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutes.kt:217`);
+  - the console admin route answers 400 (`server/admin/src/main/kotlin/com/transfer/flash/server/admin/AnnouncementAdminRoutes.kt:242`).
+- **Docs:** `docs/protocol.md` lines 1503 and 1514 say `409 ERR_PIN_LIMIT`.
+- **Tests:** only the device route is tested (`AnnouncementRoutesTest#pinLimitEnforcedAtMaxThree`). Nothing pins the console's 400.
+- **Question for the owner:** should the console also answer 409, as the protocol says? The console JS reads the error
+  code, not the status, so changing it to 409 looks safe; check `admin-ui/js/views/announcements.js` before changing it.
+
+### A-3 — Should `%3F` and `%23` survive canonicalisation as literal `?` and `#`? (HUB-R-007)
+
+- **Code:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RequestPathGuard.kt:34` (`CanonicalPath.of`).
+  `/a%3fb` becomes `/a?b`, so the canonical path is not a fixed point for those inputs.
+- **Docs:** ADR-127 REV-03 says "canonical request paths" and does not cover encoded query or fragment characters.
+- **Tests:** `CanonicalPathPropertyTest#an encoded question mark becomes part of the segment_characterised` (verified 2026-12-13).
+- **Why it matters:** if a later layer re-parses the canonical path as a URL, `?` would split it there. No such layer was
+  found, so this is a latent risk, not a known bug.
+- **Question for the owner:** keep the decoded character, refuse the path, or re-encode `?` and `#`?
+
+### A-4 — ENROLLED with no local credentials: ENROLL_LOST vs retry? (OJR-R-015)
+
+- **Code:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:347`.
+  Updated on `dev` (`d1350707`, multi-tenant review finding #8): when the hub reports `ENROLLED` but this device holds no
+  credentials, the flow now ends as `OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null)` with no `Expired` notification
+  (previously it ended as `Expired`).
+- **Docs:** the OJR plan says a used request is over; `docs/audit/2026-12-10-multitenant-review.md` finding #8 proposed
+  the `ENROLL_LOST` failure message ("Ask your admin to remove this device and accept you again").
+- **Tests:** `OrgJoinFlowTest#aLostEnrolmentAnswerFinishesAsEnrollLostInsteadOfExpired` and
+  `OrgJoinFlowTest#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow` pin `ENROLL_LOST`.
+- **Question for the owner:** confirm whether `dev`'s `ENROLL_LOST` behaviour closes A-4, or whether the app should behave
+  differently. Kept `AMBIGUOUS` until owner confirms.
