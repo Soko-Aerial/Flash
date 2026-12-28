@@ -38,7 +38,7 @@ All finished feature work is on `feature/test-infrastructure` (worktree `Flash.w
 
 **Next.** Continue the test-infrastructure stream in `Flash.worktrees/test-infra`. Device checks for the merged work are in `docs/testing/TEST-BACKLOG.md` under 2026-12-18 and 2026-12-28.
 
-**Test-infrastructure stream (TQ).** Stage 1 is done (156 rules: 154 covered, 2 ambiguous). Stage 2 waits for owner decisions T-1 (Kover, kotest-property, Turbine, PIT) and T-5 (A-1..A-4 in `docs/testing/BUSINESS-RULES.md`).
+**Test-infrastructure stream (TQ).** Stage 1 is done (156 rules: 154 covered, 2 ambiguous). Stage 2 trials are done (`ADR-410`, report in §9 of `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`). Next is Stage 3, which waits for owner decision T-1 (use the four tools everywhere). T-5 (A-1..A-4 in `docs/testing/BUSINESS-RULES.md`) is also open.
 
 ## 2026-12-18 · Review 2026-12-17 fixes (branch `fix/review-2026-12-17`)
 

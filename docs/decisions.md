@@ -9940,3 +9940,26 @@ Meshtastic's `.proto` files are GPL-3.0, and Flash is Apache-2.0. The Meshtastic
 **Clean room.** Telegram's settings were studied for ideas only (short index, values on rows, search that opens the right page). No code, assets, icons or text were used (ADR-003).
 
 **Revisit when** a hidden device should also search less, which needs the two to be separate in `DiscoveryModePolicy` and `ConnectionModePolicy`.
+
+## ADR-410 · Test tools: property tests, Flow tests, coverage and mutation testing (PROPOSED, 2026-12-28)
+
+**Status.** Trial only. The four tools are applied to four modules. Using them anywhere else waits for the owner's decision T-1 in `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`.
+
+**Decision proposed.**
+
+| Tool | Version | Used for | Trial module |
+|---|---|---|---|
+| Kotest `kotest-property` | 6.0.5 | Generated inputs that shrink to the smallest failing one. The Kotest runner and assertions are not used. | `:core:hub-protocol` |
+| Turbine | 1.2.1 | Waiting for Flow emissions one by one, in virtual time. New or rewritten Flow tests only. | `:core:enterprise` |
+| Kover | 0.9.11 | Coverage, on JVM and Android host tests. Off unless `-Pcoverage` is given. | `:core:transfer`, `:server:identity` |
+| PIT (`info.solidsoft.pitest` 1.19.0, engine 1.22.1) | | Mutation testing of plain JVM server modules. Run by hand, never part of `test`. | `:server:identity` |
+
+**Checked.** Published versions and release notes on Maven Central, the Gradle Plugin Portal and GitHub, 2026-12-28. kotest-property 6.0.5 is the last release built against Kotlin 2.2.0; 6.0.6 and later ask for a standard library newer than this build's 2.2.10. The build still resolves 2.2.10. Kover supports AGP 9 since 0.9.4 and host tests of the multiplatform Android library since 0.9.3.
+
+**Cost.** 122 new checksums for 65 components, none changed or removed. kotest-property brings the Kotest framework engine, mordant and JNA to the test classpath; Kover and PIT bring report writers to the build classpath. None is on a shipped classpath. Kotest, Turbine, Kover and PIT are Apache-2.0.
+
+**Not adopted.** MockK (the code uses fakes on purpose), Testcontainers (embedded PostgreSQL covers it), Espresso (needs a phone), JUnit 5 (would touch every test for no gain here). jqwik and JaCoCo were the alternatives for property tests and coverage; both know less about Kotlin multiplatform.
+
+**Limits.** PIT sees only the tests of its own module: `DelegationManager` is tested in `:server` and shows as uncovered. Kotlin's compiler-made null checks are excluded from mutation because they are not our code.
+
+**Revisit when** Kotlin moves past 2.2.10, or the owner answers T-1.

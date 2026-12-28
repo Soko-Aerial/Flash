@@ -72,7 +72,7 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **156 catal
 
 ## 3. Tooling & Infrastructure Limits
 
-- **Stage 2 dependencies gated on owner decision `T-1`:** no Gradle dependency (Kover, Kotest-property, Turbine, PIT) has been added yet. Stage 2 Task 1 version research is complete (`TESTING.md` §1 / `TESTING-INFRASTRUCTURE-PLAN.md` §9).
+- **Stage 2 tools are on trial in four modules** (`ADR-410`): Kover, `kotest-property`, Turbine and PIT. Rolling them out waits for `T-1`.
 - **Bulk mutation coverage:** all 8 Stage-1 new tests + `MTEN-R-014`, `XFER-R-004` (desktop), `XFER-R-005`, and `TRUST-R-009` (Android host) have verified manual mutation results; older Stage-0 rules remain `Mutation: not run` until Stage 8 (PIT + `mutate.py`).
 - **Hardware-bound rules** (radio over the air, calls between phones, background limits) stay in [`TEST-BACKLOG.md`](TEST-BACKLOG.md). Their host tests cover the logic only.
 
@@ -81,6 +81,6 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **156 catal
 ## 4. Next Steps
 
 1. **Owner decisions:**
-   - **T-1:** approve adding Stage 2 pilot dependencies (Kover `0.9.9`, `kotest-property` `5.9.1`/`6.0.x`, Turbine `1.2.1`, PIT `1.19.0+` server-only) under strict `verification-metadata.xml`;
+   - **T-1:** adopt the four trialled tools beyond the trial modules (`ADR-410`);
    - **T-5 / A-1..A-4:** answer `BUSINESS-RULES.md` §Ambiguities A-1..A-4 (including confirming whether `dev`'s `ENROLL_LOST` fix closes A-4).
-2. **Stage 2 pilots** once `T-1` is approved, then Stage 3 coverage baseline and Stage 4+ rule expansion (UI logic, enterprise client sync, CALL/RADIO rules) + Stage 6 flaky-test audit (`ERROR-1159`, `ERROR-1160`).
+2. **Stage 3 coverage baseline** once `T-1` is answered, then Stage 4+ rule expansion (UI logic, enterprise client sync, CALL/RADIO rules, sign-in tokens). `ERROR-1160` stays open for the Stage 6 flaky-test audit.

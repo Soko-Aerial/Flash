@@ -7,6 +7,16 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 ## Unreleased
 
+- Settings is a short list of pages with search, on Android and desktop. Notifications have their own page with a switch for each kind.
+
+- Muting a chat now silences its messages and files. Calls and requests to join a group still alert.
+
+- Hiding the device and showing it again keeps the chosen search effort, from Settings, the Android tile and the desktop tray.
+
+- Desktop: "Search less to save battery" reads announcements less often, and "Automatic" performance looks at the computer's memory and processor.
+
+- Fixed: a transfer could keep showing an old state when two updates arrived together.
+
 - Reduce visual effects with the system battery saver or below 15%.
 
 - Suggest a chat look to a trusted direct peer and choose whether to apply it.

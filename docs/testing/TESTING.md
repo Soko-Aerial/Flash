@@ -2,17 +2,17 @@
 
 > **Status:** Skeleton created in Stage 0 (stream TQ, `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`). Sections beyond the measured baseline will be filled as Stages 1–11 complete.
 
-## 1. Architecture & Frameworks (Stage 2 Task 1 research done 2026-12-13; no new deps added pending `T-1`)
+## 1. Architecture & Frameworks (Stage 2 trials done 2026-12-28; `T-1` open)
 
 - Test runner: JUnit 4 (`4.13.2`) + `kotlin.test`
 - Coroutines: `kotlinx-coroutines-test` (`1.10.2`)
 - Android host tests: Robolectric (`4.16.1`)
 - Server integration: Ktor `testApplication` + embedded PostgreSQL (`18.7.0`)
-- Candidate Stage 2 additions (researched 2026-12-13 for Kotlin `2.2.10`, AGP `9.3.1`, Gradle `9.5.0`, coroutines `1.10.2`; **not added yet, awaiting `T-1`**):
-  - Kover Gradle plugin `0.9.9` (`org.jetbrains.kotlinx.kover`, *reported* compatible with Gradle 9 + AGP 9 + Android multiplatform library plugin; source: `https://github.com/Kotlin/kotlinx-kover/releases`, checked 2026-12-13)
-  - Kotest Property `5.9.1` (Kotlin 1.9–2.1 metadata, safe below frozen `2.2.10`) or `6.0.x` (requires `kotlin-stdlib >= 2.2.0`; verify exact patch stdlib `<= 2.2.10` before adding; source: `https://github.com/kotest/kotest/releases`, checked 2026-12-13, *reported*)
-  - Turbine `1.2.1` (`app.cash.turbine:turbine`, Apache-2.0, KMP + coroutines 1.10; source: `https://github.com/cashapp/turbine/releases`, checked 2026-12-13, *reported*)
-  - PIT Gradle plugin `1.19.0+` (`info.solidsoft.pitest`, Gradle 9 + Java 17+ + built-in JUnit 4 support; server JVM modules only; source: `https://github.com/szpak/gradle-pitest-plugin/releases`, checked 2026-12-13, *reported*)
+- Tools on trial since 2026-12-28 (`ADR-410`; wider use waits for `T-1`):
+  - **Property tests** (`kotest-property` 6.0.5): `RelayFrameCodecPropertyTest` in `:core:hub-protocol`. Give `PropTestConfig` a fixed seed.
+  - **Flow tests** (Turbine 1.2.1): `HubGroupPolicyMonitorFlowTest` in `:core:enterprise`.
+  - **Coverage** (Kover 0.9.11), only when asked for: `:core:transfer:koverHtmlReport -Pcoverage`, `:server:identity:koverHtmlReport -Pcoverage`.
+  - **Mutation testing** (PIT), by hand: `:server:identity:pitest`, then open `server/identity/build/reports/pitest/index.html`. It sees only the tests of its own module.
 
 ## 2. Source-Set Rules (to be filled in Stage 11)
 

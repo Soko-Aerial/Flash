@@ -3,7 +3,7 @@
 **Written:** 2026-12-10. The owner pasted a full brief ("Comprehensive Kotlin Testing and Business Logic Verification") and asked
 for *"a multi stage plan so i will use a different AI to implement it"*, made *"comprehensive"*, with *"what u expect"*.
 
-**Status:** PLANNED. Nothing in this plan is built. No dependency is added, no CI is changed, and no test is written yet.
+**Status (2026-12-28):** Stages 0 and 1 done. Stage 2 trials done; adopting the tools waits for T-1. CI is unchanged. See §9 for the stage reports.
 
 **Branch:** `feature/test-infrastructure`, in its own worktree `C:\Users\KaliOxygen\Downloads\Flash.worktrees\test-infra`.
 - It was created from `feature/master-server` at `634ef279`, which already contains all of `dev`.
@@ -1015,6 +1015,45 @@ Clearly separate:
 
 #### Next
 - After owner approves `T-1`, run Stage 2 pilot spikes under strict `verification-metadata.xml` and write the Testing Frameworks ADR.
+
+### Stage 2 Gate Report — 2026-12-28 — TQ Stage 2: Tooling trials — PARTIAL (T-1 open)
+
+#### Gate
+- [x] Each trial ran.
+  - Kotest property: `RelayFrameCodecPropertyTest`, 1,000 generated cases per property, on JVM and Android host.
+  - Turbine: `HubGroupPolicyMonitorFlowTest`, on JVM and Android host.
+  - Kover: `core/transfer/build/reports/kover/report.xml`, lines 84.1% (2,966 of 3,527), branches 68.5%, JVM and Android host together. `server/identity/build/reports/kover/report.xml`, lines 49.1%, branches 31.1%; many of its classes are tested from `:server` and are not counted here.
+  - PIT: `server/identity/build/reports/pitest/index.html`. First run 147 faults in 88 s. After tuning and new tests, all 51 faults in tested code are caught, with no false time-outs; 69 faults are in code this module does not test itself, 67 of them in `DelegationManager`.
+- [x] No existing test count changed except by the added tests (`:core:enterprise` Android host 260 to 262, `:core:hub-protocol` Android host 148 to 150, `:server:identity` 73 to 78).
+- [x] The `verification-metadata.xml` diff is additions only (496 lines, 122 artifacts).
+- [x] `:app:assembleDebug` and `:desktop:compileKotlinJvm` build.
+
+#### New tests and their proof of failing
+| Test | Evidence |
+|---|---|
+| `RelayFrameCodecPropertyTest` | Failed when the codec changed one character, and when a piece could be cut inside a character. Both shrank to a short input. |
+| `HubGroupPolicyMonitorFlowTest` | Both cases failed when the policy was no longer withdrawn before a new answer. |
+| `BearerTokenStoreTest` (5 cases) and the longest-validity case in `DelegationIssuerTest` | Written for faults PIT showed were not caught; PIT now reports them caught. |
+
+#### Bugs found
+- `ERROR-1159`: the flaky transfer test had found a real lost update in the app. Fixed, with a test that forces the order.
+- `ERROR-1160`: not reproduced in 35 targeted rounds. Still open; the assertion now names the sockets on the port.
+
+#### Dependencies added
+See ADR-410 for versions, licences and reasons.
+
+#### Decisions needed
+- **T-1:** adopt the four tools beyond the trial modules?
+- **T-5:** A-1 to A-4 in `docs/testing/BUSINESS-RULES.md`.
+
+#### Not done / limits
+- The rules for sign-in tokens have tests now but no row in `BUSINESS-RULES.md`. That belongs to Stage 4.
+- CI has not run with the new libraries yet, so their checksums are proven on this PC only.
+
+#### Next
+- After T-1: Stage 3, coverage for every module and a baseline file.
+
+---
 
 ## 10. Final report (Stage 11) must contain
 

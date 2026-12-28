@@ -1,5 +1,16 @@
 # Flash progress | 18 August – 18 December 2026
 
+## 2026-12-28 · TQ stage 2: test tools on trial, and a real bug behind a flaky test
+
+- **Trials (`ADR-410`, proposed).** Kotest property tests in `:core:hub-protocol`, Turbine in `:core:enterprise`, Kover in `:core:transfer` and `:server:identity`, PIT in `:server:identity`. All four work. The full report is in §9 of `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`.
+- **`ERROR-1159` was a bug in the app.** Two updates of the transfer list could publish in the wrong order, so a row could keep an old state. Fixed.
+- **`ERROR-1160` stays open.** It did not fail in 35 targeted rounds; its message now names what holds the port.
+- **New tests** for when a hub sign-in token stops working and for the longest allowed delegation, written for faults that PIT showed no test noticed.
+
+**Verification.** Linux, 2026-12-28. `:core:transfer` 192 + 317, `:core:enterprise` 393 + 262, `:core:hub-protocol` 158 + 150 (JVM + Android host), `:server:identity` 78, `:desktop` 449 (6 skipped): 0 failed. `:app:assembleDebug` builds and `:app:lintDebug` reports 0 errors. GitHub has not built the new libraries yet.
+
+**Waiting for the owner.** T-1 (use the four tools everywhere) and T-5 (A-1 to A-4).
+
 ## 2026-12-28 · The four settings that did not fully work
 
 The owner asked to finish the gaps the settings map left open.
