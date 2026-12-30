@@ -14,9 +14,7 @@ import kotlin.test.assertTrue
  * A seeded generator joins fragments that have bypassed path checks elsewhere (dot segments plain and encoded, encoded
  * separators, double encoding, overlong UTF-8, NUL, backslashes). The oracle is plain string checks on the output.
  *
- * One behaviour is characterised, not approved (A-3 in BUSINESS-RULES.md): `%3F` and `%23` decode to a literal `?` or
- * `#` inside a segment, and a second `of` call then cuts the path there, so the output is not a fixed point for those
- * inputs. The fixed-point property is asserted for every other output.
+ * `%3F` and `%23` are refused like `%2f` (owner decision A-3, 2026-12-30), so the fixed point holds for every output.
  *
  * Written 2026-12-10 without a build (TQ Stage 4). Status WRITTEN until it has run and been mutation-checked
  * (mutations: let `..` through as a segment; drop `"%2f" in lower`).
@@ -50,9 +48,7 @@ class CanonicalPathPropertyTest {
                 assertFalse(segments.any { it.isEmpty() }, "empty segment: $out from $input")
                 assertFalse(segments.any { it == "." || it == ".." }, "dot segment: $out from $input")
             }
-            if ('?' !in out && '#' !in out) {
-                assertEquals(out, CanonicalPath.of(out), "not a fixed point: $out from $input")
-            }
+            assertEquals(out, CanonicalPath.of(out), "not a fixed point: $out from $input")
         }
     }
 
@@ -66,12 +62,5 @@ class CanonicalPathPropertyTest {
 
             assertNull(CanonicalPath.of(input), "accepted $input")
         }
-    }
-
-    @Test
-    fun `an encoded question mark becomes part of the segment_characterised`() {
-        // Characterised (A-3): today "/a%3fb" is accepted as "/a?b". Whether it should be refused like %2f is the owner's call.
-        assertEquals("/a?b", CanonicalPath.of("/a%3fb"))
-        assertEquals("/a", CanonicalPath.of(CanonicalPath.of("/a%3fb")!!))
     }
 }

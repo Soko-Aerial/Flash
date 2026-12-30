@@ -26,17 +26,20 @@ fun ApplicationCall.canonicalPath(): String =
 
 object CanonicalPath {
 
+    private val REFUSED_ESCAPES = listOf("%2f", "%5c", "%00", "%25", "%3f", "%23")
+
     /**
      * The canonical form of the path part of [requestTarget], or null when the path must be refused: no leading slash,
-     * a backslash, a control character, an encoded slash / backslash / NUL (`%2f %5c %00`), a double-encoded percent
-     * (`%25`), a malformed escape, or a `..` segment.
+     * a backslash, a control character, an encoded slash / backslash / NUL (`%2f %5c %00`), an encoded `?` or `#`
+     * (`%3f %23`, which would read as the end of the path if anything parsed the result again), a double-encoded percent
+     * (`%25`), a malformed escape, or a `..` segment. The canonical form of a canonical path is therefore itself.
      */
     fun of(requestTarget: String): String? {
         val raw = requestTarget.substringBefore('?').substringBefore('#')
         if (!raw.startsWith("/")) return null
         if (raw.any { it == '\\' || it.code < 0x20 || it.code == 0x7F }) return null
         val lower = raw.lowercase()
-        if ("%2f" in lower || "%5c" in lower || "%00" in lower || "%25" in lower) return null
+        if (REFUSED_ESCAPES.any { it in lower }) return null
         val out = ArrayList<String>()
         for (segment in raw.split('/')) {
             if (segment.isEmpty()) continue

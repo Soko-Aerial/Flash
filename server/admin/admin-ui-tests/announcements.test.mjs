@@ -80,14 +80,21 @@ test('Department head scoping: cannot select org scope in composer', () => {
   assert.ok(annView.includes('if (!isHead)'));
 });
 
+const { ApiError } = await import('../src/main/resources/admin-ui/js/api.js');
+const { announcementProblem } = await import('../src/main/resources/admin-ui/js/announcement-errors.js');
+
 test('Pin limit feedback: ERR_PIN_LIMIT is handled with distinct message', () => {
-  assert.ok(annView.includes("e.code === 'ERR_PIN_LIMIT'"));
+  // The hub answers a full pin list with 409 too (owner decision A-2): it must not read as somebody else's edit.
+  assert.equal(announcementProblem(new ApiError({ status: 409, code: 'ERR_PIN_LIMIT' })), 'pin');
+  assert.equal(annView.split('announcementProblem(e)').length - 1, 2, 'both the composer and the pin button ask');
   assert.ok(annView.includes("t('announcements.pin.limit')"));
   assert.equal(en['announcements.pin.limit'], 'You can pin up to 3 announcements here. Unpin one first.');
 });
 
 test('Optimistic concurrency: 409 conflict prompts reload confirmation', () => {
-  assert.ok(annView.includes('e.status === 409'));
+  assert.equal(announcementProblem(new ApiError({ status: 409, code: 'ERR_CONFLICT' })), 'conflict');
+  assert.equal(announcementProblem(new ApiError({ status: 400, code: 'ERR_BAD_REQUEST' })), 'other');
+  assert.equal(announcementProblem(new ApiError({})), 'other', 'no answer at all');
   assert.ok(annView.includes("t('announcements.conflict.title')"));
   assert.ok(annView.includes("t('announcements.conflict.reload')"));
 });

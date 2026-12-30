@@ -15,6 +15,7 @@ class CanonicalPathTest {
         assertEquals("/api/v1/directory/members", CanonicalPath.of("/api/./v1/directory/members?x=1"))
         assertEquals("/admin", CanonicalPath.of("/%41dmin".lowercase().replace("%41", "%61")))
         assertEquals("/", CanonicalPath.of("/"))
+        assertEquals("/a", CanonicalPath.of("/a?next=%3Fx%3D1%23top"), "a query may carry them")
     }
 
     @Test
@@ -22,6 +23,8 @@ class CanonicalPathTest {
         val bad = listOf(
             "api/v1", "/api/../admin", "/api/%2e%2e/admin", "/api/%2E%2e/admin", "/a%2fb", "/a%2Fb", "/a%5cb", "/a\b", "/a%00b", "/a\u0000b",
             "/%2561pi", "/api/%zz", "/api/%4", "/api/%c0%af", "/a\nb",
+            // Owner decision A-3.
+            "/a%3fb", "/a%3Fb", "/a%23b", "/a%3f?x=1",
         )
         for (path in bad) assertNull(CanonicalPath.of(path), "must be refused: $path")
     }

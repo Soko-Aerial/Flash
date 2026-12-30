@@ -239,7 +239,7 @@ fun Route.announcementAdminRoutes(d: AdminApiDeps) {
                     expiresAtMs = req.expiresAtMs,
                 )
             } catch (e: AnnouncementPinLimitException) {
-                call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_PIN_LIMIT, e.message ?: "Pin limit reached (max 3)")
+                call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_PIN_LIMIT, e.message ?: "Pin limit reached (max 3)")
                 return@post
             } catch (e: IllegalStateException) {
                 val msg = e.message.orEmpty()
@@ -336,7 +336,7 @@ fun Route.announcementAdminRoutes(d: AdminApiDeps) {
             } catch (_: AnnouncementNotFoundException) {
                 return@put call.notFound()
             } catch (e: AnnouncementPinLimitException) {
-                call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_PIN_LIMIT, e.message ?: "Pin limit reached (max 3)")
+                call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_PIN_LIMIT, e.message ?: "Pin limit reached (max 3)")
                 return@put
             } catch (_: AnnouncementConflictException) {
                 call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_CONFLICT, "Concurrent edit conflict")
@@ -445,7 +445,7 @@ fun Route.announcementAdminRoutes(d: AdminApiDeps) {
             } catch (_: AnnouncementNotFoundException) {
                 return@post call.notFound()
             } catch (e: AnnouncementPinLimitException) {
-                call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_PIN_LIMIT, e.message ?: "Pin limit reached (max 3)")
+                call.respondError(HttpStatusCode.Conflict, HubErrorCodes.ERR_PIN_LIMIT, e.message ?: "Pin limit reached (max 3)")
                 return@post
             } catch (e: IllegalStateException) {
                 val msg = e.message.orEmpty()

@@ -91,12 +91,13 @@ public data class FlashTransfer(
     /**
      * Whether a Retry control can do anything for this row. One predicate for every surface (the Transfers screen and
      * the notification), so none of them guesses (audit 2026-10-20 B-06). A cancelled or declined transfer is a
-     * decision, not a fault. A hub transfer normally continues by itself — a dropped network leaves it Queued or Paused
+     * decision, not a fault, and a completed one has nothing left to do (owner decision A-1). A hub transfer normally continues by itself — a dropped network leaves it Queued or Paused
      * and it resumes from disk — but when the hub's own limits end it (the 24 h upload window, an expired ticket) the row
      * is Failed and Retry is the only way back, so exactly that one hub state offers it (ADR-220, open item C-07).
      */
     public val canRetry: Boolean
-        get() = state != FlashTransferState.Cancelled && (!viaHub || state == FlashTransferState.Failed)
+        get() = state != FlashTransferState.Cancelled && state != FlashTransferState.Completed &&
+            (!viaHub || state == FlashTransferState.Failed)
 }
 
 /** One member's copy of a file being sent to a group (see [FlashTransfer.recipients]). */

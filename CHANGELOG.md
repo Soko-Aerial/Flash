@@ -17,6 +17,10 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 - Fixed: a transfer could keep showing an old state when two updates arrived together.
 
+- Hub: the admin console answers a fourth pinned announcement with 409, as the protocol says, and still explains the limit of three.
+
+- Hub: a web address with an encoded `?` or `#` in its path is refused.
+
 - Reduce visual effects with the system battery saver or below 15%.
 
 - Suggest a chat look to a trusted direct peer and choose whether to apply it.

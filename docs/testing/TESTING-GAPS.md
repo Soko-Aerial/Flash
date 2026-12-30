@@ -6,9 +6,9 @@ Device and manual tests remain in [`TEST-BACKLOG.md`](TEST-BACKLOG.md); this doc
 
 ---
 
-## 1. Risk-Ranked Rule Gaps (updated 2026-12-13 after full local verification)
+## 1. Risk-Ranked Rule Gaps (updated 2026-12-30)
 
-Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **156 catalogued rules**: **154 `COVERED`**, **2 `AMBIGUOUS`** (`A-2`, `A-4`), **0 `NONE`**, **0 `WEAK`**, **0 `WRITTEN`**.
+Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **156 catalogued rules**: **156 `COVERED`**, **0 `AMBIGUOUS`**, **0 `NONE`**, **0 `WEAK`**, **0 `WRITTEN`**.
 
 ### P0 — Security or data loss
 
@@ -20,12 +20,11 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **156 catal
 
 | Rule | Status | Gap | Proposed / written test |
 |---|---|---|---|
-| HUB-R-013 | AMBIGUOUS (A-2) | Console answers 400 while device API and `docs/protocol.md` say 409 | Console route test once owner answers A-2 |
-| OJR-R-015 | AMBIGUOUS (A-4) | `dev` `d1350707` changed `ENROLLED` without credentials from `Expired` to `OrgJoinFailure.ENROLL_LOST` (verified locally in `:core:enterprise:jvmTest` 381/0/0); awaiting owner confirmation of A-4 | Close A-4 once owner confirms `ENROLL_LOST` |
+| — | — | No P1 rule gap open (`HUB-R-013` and `OJR-R-015` closed by the owner's answers A-2 and A-4, 2026-12-30) | — |
 
 ### Closed in 2026-12-13 verification & mutation sessions
 
-- **Stage-1 WRITTEN → COVERED (all 8 compiled, passed, mutation-checked):** `SEC-R-001` (was `WEAK`), `SEC-R-002`, `SEC-R-004`, `XFER-R-006` (also caught and fixed real bug `ERROR-1158`), `XFER-R-012` (A-1 still flagged `_characterised`), `HUB-R-006`, `HUB-R-007` (A-3 still flagged `_characterised`), `GRP-R-013`, `PERS-R-006`.
+- **Stage-1 WRITTEN → COVERED (all 8 compiled, passed, mutation-checked):** `SEC-R-001` (was `WEAK`), `SEC-R-002`, `SEC-R-004`, `XFER-R-006` (also caught and fixed real bug `ERROR-1158`), `XFER-R-012`, `HUB-R-006`, `HUB-R-007`, `GRP-R-013`, `PERS-R-006`.
 - **Reconciled & locally verified `dev` (`d1350707`) multi-tenant fixes:** `MTEN-R-014` (`MasterBackupScriptContractTest`, mutation-checked), `MTEN-R-015`, `MTEN-R-016`, `MTEN-R-017` (`:server:master:test` 158/0/0), `OJR-R-014` (`:server:identity:test` 73/0/0 + `OrgJoinRoutesTest` 12/0/0), `LOGO-R-005` (`:server:admin:test` 223/0/0).
 - **Host-only gaps closed & mutation-checked:** `XFER-R-005` (`SourceIdentityTest` moved to `commonTest`, JVM 186/0/0 + mutation caught), `TRUST-R-009` & `TRUST-R-010` (`GroupProofSessionsTest` moved to `commonTest`, JVM 477/0/0 + Android host 766/0/0 + Android host mutation caught), `XFER-R-004` (`DesktopWholeFileIntegrityTest` in `:desktop:jvmTest`, 2/2 passed + mutation caught).
 

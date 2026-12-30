@@ -607,24 +607,23 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
 
-### XFER-R-012 — `FlashTransfer.canRetry` is the one Retry predicate: never for Cancelled, and for a hub transfer only when Failed
+### XFER-R-012 — `FlashTransfer.canRetry` is the one Retry predicate: never for Cancelled or Completed, and for a hub transfer only when Failed
 
 - **Priority:** P1
 - **Area / module:** transfer / `:core:transfer`
-- **Source of the requirement:** ADR-219 (B-06), ADR-220 (C-07)
+- **Source of the requirement:** ADR-219 (B-06), ADR-220 (C-07); owner answer A-1 (2026-12-30)
 - **Enforced at:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/model/FlashTransfer.kt:98`
 - **Preconditions:** none
 - **Input:** every state × viaHub
-- **Expected output / state change:** false for Cancelled; for viaHub true only for Failed; for a direct transfer true for every other state (see A-1)
-- **Prohibited:** Retry on a cancelled row; Retry on a hub row that continues by itself
+- **Expected output / state change:** false for Cancelled and Completed; for viaHub true only for Failed; for a direct transfer true for Queued, Active, Paused and Failed
+- **Prohibited:** Retry on a cancelled or finished row; Retry on a hub row that continues by itself
 - **Failure conditions:** none
-- **Boundaries:** a direct Completed row (characterised, A-1)
-- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a cancelled transfer never offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a hub transfer offers Retry only when Failed`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a direct failed transfer offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a direct completed transfer reports canRetry_characterised`
+- **Boundaries:** a direct row that is still running reports true; every caller asks only about Failed rows
+- **Tests:** `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a cancelled transfer never offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a hub transfer offers Retry only when Failed`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a direct failed transfer offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a completed transfer never offers Retry`, `core/transfer/src/commonTest/kotlin/com/transfer/flash/core/transfer/model/FlashTransferCanRetryTest.kt#a direct transfer that has not ended can still be retried`
 - **Category:** unit
 - **Status:** COVERED
-- **Note:** direct non-failed behaviour remains characterised pending owner decision A-1 (`_characterised` test).
-- **Mutation:** CAUGHT (dropping `state != FlashTransferState.Cancelled &&` failed 2/4 in `FlashTransferCanRetryTest`)
-- **Last verified:** 2026-12-13, PASS (`:core:transfer:jvmTest` 186/0/0; `:core:transfer:testAndroidHostTest` 304/0/0)
+- **Mutation:** CAUGHT (dropping `state != FlashTransferState.Completed &&` failed 2/5; dropping `state != FlashTransferState.Cancelled &&` failed 2/4 in `FlashTransferCanRetryTest`)
+- **Last verified:** 2026-12-30, PASS (`:core:transfer:jvmTest` 193/0/0; `:core:transfer:testAndroidHostTest` 318/0/0)
 
 ### XFER-R-013 — Failure reasons reach people as sentences; raw exception text and control tokens never do
 
@@ -815,20 +814,19 @@ Each rule says what the application must do, where the code enforces it, and whi
 
 - **Priority:** P0
 - **Area / module:** hub / `:server:foundation`
-- **Source of the requirement:** REV-02 (canonical request paths)
-- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RequestPathGuard.kt:34`
+- **Source of the requirement:** REV-02 (canonical request paths); owner answer A-3 (2026-12-30)
+- **Enforced at:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RequestPathGuard.kt:42`
 - **Preconditions:** none
-- **Input:** encoded letters, duplicate slashes, dot segments, encoded separators, NUL, overlong UTF-8, double encoding
-- **Expected output / state change:** the same path the router matches; refused (null) for traversal and encoded separators
+- **Input:** encoded letters, duplicate slashes, dot segments, encoded separators, encoded `?` and `#`, NUL, overlong UTF-8, double encoding
+- **Expected output / state change:** the same path the router matches; refused (null) for traversal, encoded separators and an encoded `?` or `#`; the result of a result is itself
 - **Prohibited:** `/api/%2e%2e/admin` reaching `/admin`
 - **Failure conditions:** null
 - **Boundaries:** `/`
 - **Tests:** `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathTest.kt#encodedLettersAndDuplicateSlashesFoldToTheSamePathTheRouterMatches`, `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathTest.kt#aPathWithNoHonestReadingIsRefused`, `server/foundation/src/test/kotlin/com/transfer/flash/server/http/CanonicalPathPropertyTest.kt#a canonical path is a fixed point and never holds a dot segment, an empty segment or an escape`
 - **Category:** unit, security, property
 - **Status:** COVERED
-- **Note:** `%3F`/`%23` decoding remains characterised pending owner decision A-3 (`_characterised` test).
-- **Mutation:** CAUGHT (`".." -> out += decoded` in `RequestPathGuard.kt:47` failed 2/3 in `CanonicalPathPropertyTest`)
-- **Last verified:** 2026-12-13, PASS (`:server:foundation:test` 57/0/0)
+- **Mutation:** CAUGHT (accepting `%3f` and `%23` failed 1/3 in `CanonicalPathTest` and 1/2 in `CanonicalPathPropertyTest`; `".." -> out += decoded` in `RequestPathGuard.kt:47` failed 2/3 in `CanonicalPathPropertyTest`)
+- **Last verified:** 2026-12-30, PASS (`:server:foundation:test` 56/0/0)
 
 ### HUB-R-008 — Mailbox rows that cannot be opened are quarantined, skipped, and do not count against either quota
 
@@ -924,20 +922,20 @@ Each rule says what the application must do, where the code enforces it, and whi
 
 - **Priority:** P1
 - **Area / module:** hub / `:server:announcements`, `:server:admin`
-- **Source of the requirement:** Plan A3; docs/protocol.md "409 ERR_PIN_LIMIT"
+- **Source of the requirement:** Plan A3; docs/protocol.md "409 ERR_PIN_LIMIT"; owner answer A-2 (2026-12-30)
 - **Enforced at:** `server/announcements/src/main/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutes.kt:217`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/AnnouncementAdminRoutes.kt:242`
 - **Preconditions:** 3 pinned in a scope
-- **Input:** a 4th pin at creation or through `/pin`
-- **Expected output / state change:** refused with ERR_PIN_LIMIT; the device API answers 409, the console answers 400 (A-2)
+- **Input:** a 4th pin at creation or through `/pin`, or an edit that pins
+- **Expected output / state change:** refused with 409 ERR_PIN_LIMIT by the device API and by the console; the console page says the list is full, not that somebody else edited it
 - **Prohibited:** a 4th pin stored
 - **Failure conditions:** ERR_PIN_LIMIT
 - **Boundaries:** pins in another department do not count
-- **Tests:** `server/announcements/src/test/kotlin/com/transfer/flash/server/announcements/AnnouncementStoreTest.kt#pinLimitsEnforcedPerScope`, `server/announcements/src/test/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutesTest.kt#pinLimitEnforcedAtMaxThree`
+- **Tests:** `server/announcements/src/test/kotlin/com/transfer/flash/server/announcements/AnnouncementStoreTest.kt#pinLimitsEnforcedPerScope`, `server/announcements/src/test/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutesTest.kt#pinLimitEnforcedAtMaxThree`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AnnouncementAdminRoutesTest.kt#aFourthPinIsRefusedWith409AndTheLimitCode`
 - **Category:** integration
-- **Status:** AMBIGUOUS
-- **Note:** the limit is COVERED; the status code differs between the two route sets and only the device route's 409 is tested. See A-2.
-- **Mutation:** not run
-- **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+- **Status:** COVERED
+- **Note:** the page's wording is covered by `server/admin/admin-ui-tests/announcements.test.mjs` (Node, not run by Gradle).
+- **Mutation:** CAUGHT (answering 400 in the three console routes failed the new test; ignoring the code in `announcement-errors.js` failed the Node test)
+- **Last verified:** 2026-12-30, PASS (`:server:admin:test` 224/0/0; `:server:announcements:test` 55/0/0; console Node tests 149/0)
 
 ### HUB-R-014 — The admin audit log is hash-chained and signed; tampering, rewriting without the key, and truncating the tail are detected
 
@@ -2903,69 +2901,32 @@ These rules come from the multi-tenant review of 2026-12-10. The reviewer read t
 
 - **Priority:** P1
 - **Area / module:** org join / `:core:enterprise`
-- **Source of the requirement:** OJR plan; review finding 8
-- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:347`
+- **Source of the requirement:** OJR plan; review finding 8; owner answer A-4 (2026-12-30)
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:358`
 - **Preconditions:** a waiting request; the app lost the enrol answer
 - **Input:** poll answers ENROLLED
-- **Expected output / state change:** current (`dev` `d1350707`): `OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null)`, clears pending request, no `Expired` notification
+- **Expected output / state change:** `OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null)`, clears pending request, no `Expired` notification
 - **Prohibited:** misleadingly telling the person the request expired
 - **Failure conditions:** —
 - **Boundaries:** credentials present → Enrolled
 - **Tests:** `core/enterprise/src/sharedTest/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlowTest.kt#aLostEnrolmentAnswerFinishesAsEnrollLostInsteadOfExpired`, `core/enterprise/src/sharedTest/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlowTest.kt#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow`
 - **Category:** state-machine
-- **Status:** AMBIGUOUS
-- **Note:** see §Ambiguities A-4. `dev` (`d1350707`, finding #8) changed this from `Expired` to `ENROLL_LOST`; kept `AMBIGUOUS` pending owner confirmation of A-4.
-- **Mutation:** not run
-- **Last verified:** 2026-12-13, PASS (`:core:enterprise:jvmTest` 381/0/0)
+- **Status:** COVERED
+- **Note:** the message asks the person to have their administrator remove this device and accept it again. Changed from `Expired` in `d1350707`; the owner confirmed it (A-4).
+- **Mutation:** CAUGHT (ending as `Expired` again failed 2/19 in `OrgJoinFlowTest`)
+- **Last verified:** 2026-12-30, PASS (`:core:enterprise:jvmTest` 393/0/0)
 
 ---
 
 ## Ambiguities
 
-Where the code, the docs and the tests disagree. **Nothing here is decided.** Until the owner answers (plan decision T-5),
-today's behaviour stays and any test that pins it is named `_characterised`: it records what happens, not what is required.
+Where the code, the docs and the tests disagreed. The owner answered all four on 2026-12-30 (plan decision T-5). **None is open.**
+A new one goes here with its evidence and a question; until it is answered, today's behaviour stays and any test that pins it is
+named `_characterised`: it records what happens, not what is required.
 
-### A-1 — Is `canRetry` meant for finished direct transfers? (XFER-R-012)
-
-- **Code:** `core/transfer/src/commonMain/kotlin/com/transfer/flash/core/transfer/model/FlashTransfer.kt:99`.
-  `canRetry` is true for every direct row that is not Cancelled, including Completed, Queued and Active.
-- **Docs:** ADR-219 / ADR-220 call it "the one Retry predicate". The KDoc above it explains only the hub case.
-- **Tests:** `FlashTransferCanRetryTest#a direct completed transfer reports canRetry_characterised` (verified 2026-12-13) pins today's result.
-  `TransfersUiMapperTest` only compares the UI flag to `canRetry`.
-- **Why it matters:** every caller seen so far also checks for Failed, so nothing is wrong on screen today. A new caller
-  that trusts the name would offer Retry on a finished file.
-- **Question for the owner:** should `canRetry` be false for Completed (and Queued/Active), or is "the caller also checks
-  Failed" the intended contract?
-
-### A-2 — Fourth pin: 409 or 400? (HUB-R-013)
-
-- **Code:**
-  - the device API answers 409 (`server/announcements/src/main/kotlin/com/transfer/flash/server/announcements/AnnouncementRoutes.kt:217`);
-  - the console admin route answers 400 (`server/admin/src/main/kotlin/com/transfer/flash/server/admin/AnnouncementAdminRoutes.kt:242`).
-- **Docs:** `docs/protocol.md` lines 1503 and 1514 say `409 ERR_PIN_LIMIT`.
-- **Tests:** only the device route is tested (`AnnouncementRoutesTest#pinLimitEnforcedAtMaxThree`). Nothing pins the console's 400.
-- **Question for the owner:** should the console also answer 409, as the protocol says? The console JS reads the error
-  code, not the status, so changing it to 409 looks safe; check `admin-ui/js/views/announcements.js` before changing it.
-
-### A-3 — Should `%3F` and `%23` survive canonicalisation as literal `?` and `#`? (HUB-R-007)
-
-- **Code:** `server/foundation/src/main/kotlin/com/transfer/flash/server/http/RequestPathGuard.kt:34` (`CanonicalPath.of`).
-  `/a%3fb` becomes `/a?b`, so the canonical path is not a fixed point for those inputs.
-- **Docs:** ADR-127 REV-03 says "canonical request paths" and does not cover encoded query or fragment characters.
-- **Tests:** `CanonicalPathPropertyTest#an encoded question mark becomes part of the segment_characterised` (verified 2026-12-13).
-- **Why it matters:** if a later layer re-parses the canonical path as a URL, `?` would split it there. No such layer was
-  found, so this is a latent risk, not a known bug.
-- **Question for the owner:** keep the decoded character, refuse the path, or re-encode `?` and `#`?
-
-### A-4 — ENROLLED with no local credentials: ENROLL_LOST vs retry? (OJR-R-015)
-
-- **Code:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/orgs/OrgJoinFlow.kt:347`.
-  Updated on `dev` (`d1350707`, multi-tenant review finding #8): when the hub reports `ENROLLED` but this device holds no
-  credentials, the flow now ends as `OrgJoinState.Failed(OrgJoinFailure.ENROLL_LOST, null)` with no `Expired` notification
-  (previously it ended as `Expired`).
-- **Docs:** the OJR plan says a used request is over; `docs/audit/2026-12-10-multitenant-review.md` finding #8 proposed
-  the `ENROLL_LOST` failure message ("Ask your admin to remove this device and accept you again").
-- **Tests:** `OrgJoinFlowTest#aLostEnrolmentAnswerFinishesAsEnrollLostInsteadOfExpired` and
-  `OrgJoinFlowTest#theEndingsClearTheRequestAndNotifyWhenThePersonMustKnow` pin `ENROLL_LOST`.
-- **Question for the owner:** confirm whether `dev`'s `ENROLL_LOST` behaviour closes A-4, or whether the app should behave
-  differently. Kept `AMBIGUOUS` until owner confirms.
+| Id | Question | Owner's answer | Done in |
+|---|---|---|---|
+| A-1 (XFER-R-012) | `canRetry` was true for a finished direct transfer. Is that meant? | No. A finished transfer cannot be retried. | `FlashTransfer.canRetry`. No screen offered it, so nothing visible changes. Queued, Active and Paused direct rows still report true: they were not part of the answer, and callers ask only about Failed rows. |
+| A-2 (HUB-R-013) | The device API answered a fourth pin with 409, the console with 400. Which? | 409, as `docs/protocol.md` says. | The three console routes. The console page now reads the error code before the status, because an edit that lost a race is a 409 too. |
+| A-3 (HUB-R-007) | An encoded `?` or `#` in a path became a plain character. Keep, refuse or re-encode? | Refuse. | `CanonicalPath.of`. Ids and user names cannot contain either character, so no valid address is refused. |
+| A-4 (OJR-R-015) | The hub says this device was accepted, but the device never got its credentials. Ended as "expired" or as "lost"? | Keep "lost": tell the person to ask their administrator to remove the device and accept it again. | No change; it already did this. |

@@ -5,7 +5,6 @@
 import { h, mount } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../app.js';
-import { ApiError } from '../api.js';
 import { session, isOrgAdmin } from '../state.js';
 import { formatDateTime } from '../format.js';
 import { pageHeader, button, badge, emptyState, errorState, textInput, selectInput, field, banner } from '../ui/widgets.js';
@@ -15,6 +14,7 @@ import { toast, toastError } from '../ui/toast.js';
 import { setActiveTable } from '../shortcuts.js';
 import { icon } from '../icons.js';
 import { expiryFields, toLocalInput } from '../announcement-expiry.js';
+import { announcementProblem } from '../announcement-errors.js';
 
 export function canManageAnnouncement(item, orgAdmin, headDepts = []) {
   if (orgAdmin) return true;
@@ -290,7 +290,7 @@ export function mountAnnouncements(container, ctx) {
             toast(t('common.done'), { kind: 'success' });
             reload();
           } catch (e) {
-            if (e instanceof ApiError && e.code === 'ERR_PIN_LIMIT') {
+            if (announcementProblem(e) === 'pin') {
               toast(t('announcements.pin.limit'), { kind: 'error' });
             } else {
               toastError(e);
@@ -511,7 +511,8 @@ export function mountAnnouncements(container, ctx) {
             toast(t('common.done'), { kind: 'success' });
             reload();
           } catch (e) {
-            if (e instanceof ApiError && e.status === 409) {
+            const problem = announcementProblem(e);
+            if (problem === 'conflict') {
               const reloadConfirm = await confirmDialog({
                 title: t('announcements.conflict.title'),
                 text: t('announcements.conflict.text'),
@@ -521,7 +522,7 @@ export function mountAnnouncements(container, ctx) {
                 dlg.close();
                 reload();
               }
-            } else if (e instanceof ApiError && e.code === 'ERR_PIN_LIMIT') {
+            } else if (problem === 'pin') {
               toast(t('announcements.pin.limit'), { kind: 'error' });
             } else {
               toastError(e);

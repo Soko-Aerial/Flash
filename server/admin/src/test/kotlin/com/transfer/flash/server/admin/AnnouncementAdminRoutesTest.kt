@@ -280,6 +280,34 @@ class AnnouncementAdminRoutesTest {
         assertEquals(HttpStatusCode.BadRequest, client.getA("/announcements?beforeId=missing-time", boss).status)
     }
 
+    /** HUB-R-013, owner decision A-2: the console answers like the device API, whichever way the fourth pin arrives. */
+    @Test
+    fun aFourthPinIsRefusedWith409AndTheLimitCode() = testApplication {
+        val r = Realm()
+        mount(r)
+        val boss = client.loginAs(r, "boss", bossPassword, r.bossTotp)
+        suspend fun create(title: String, pinned: Boolean, scope: String = "org", dept: String? = null) =
+            client.postA("/announcements", boss, PostAnnouncementRequestDto(scope, dept, title, "Body", pinned = pinned))
+        suspend fun assertPinLimit(way: String, response: HttpResponse) {
+            assertEquals(HttpStatusCode.Conflict, response.status, "$way: ${response.bodyAsText()}")
+            assertEquals(HubErrorCodes.ERR_PIN_LIMIT, HubRestCodec.decode<ErrorBody>(response.bodyAsText()).code, way)
+        }
+        repeat(3) { assertEquals(HttpStatusCode.Created, create("Pinned $it", pinned = true).status) }
+        val plain = HubRestCodec.decode<AnnouncementItemDto>(create("Plain", pinned = false).bodyAsText())
+
+        assertPinLimit("create", create("Fourth", pinned = true))
+        assertPinLimit("pin", client.postA("/announcements/${plain.id}/pin", boss, ""))
+        assertPinLimit(
+            "edit",
+            client.put("/admin/api/v1/announcements/${plain.id}") {
+                withSession(boss)
+                contentType(ContentType.Application.Json)
+                setBody(HubRestCodec.encode(UpdateAnnouncementRequestDto(expectedSeq = plain.seq, pinned = true)))
+            },
+        )
+        assertEquals(HttpStatusCode.Created, create("Department", pinned = true, "department", "dept-a").status, "another scope has its own three")
+    }
+
     @Test
     fun concurrentDeleteReturns404InsteadOf500AcrossModifyRoutes() = testApplication {
         val r = Realm()
