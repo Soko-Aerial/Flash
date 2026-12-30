@@ -9,6 +9,7 @@ import com.transfer.flash.core.hubprotocol.relay.AckStatus
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
 import com.transfer.flash.core.hubprotocol.relay.RelayFrameCodec
 import com.transfer.flash.core.enterprise.relay.KtorRelayTransport
+import com.transfer.flash.core.enterprise.relay.RelayIdentity
 import com.transfer.flash.core.enterprise.relay.RelaySessionState
 import com.transfer.flash.server.admin.AdminAuthService
 import com.transfer.flash.server.auth.generateEcKeyPair
@@ -33,10 +34,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -139,6 +143,55 @@ class RelayHandshakeContractTest {
 
         t.disconnect()
         scope.cancel()
+    }
+
+    /**
+     * ERROR-1173: preparing the answer to the challenge cannot be interrupted (a slow key store), so an attempt that was given
+     * up can end after the next one has connected. It must not take the new session down with it.
+     */
+    @Test
+    fun anAttemptThatEndsLateLeavesTheNewSessionAlone() = testApplication {
+        val fixture = HubTestFixture()
+        val engine = hub(fixture)
+        val good = fixture.identity(fixture.enrol("alice"))
+        val reached = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = RelayIdentity(
+            deviceId = good.deviceId,
+            friendlyName = good.friendlyName,
+            deviceCert = good.deviceCert,
+            delegationChain = good.delegationChain,
+            expectedServerId = good.expectedServerId,
+            signer = good.signer,
+            nonceSource = {
+                reached.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                good.nonceSource()
+            },
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val t = transport(wsClient())
+        val frames = collect(scope, t)
+        try {
+            val givenUp = scope.launch { t.connect("http://localhost", slow) }
+            awaitUntil("the slow answer") { reached.count == 0L }
+            givenUp.cancelAndJoin()
+            t.disconnect()
+            assertEquals(RelaySessionState.DISCONNECTED, t.state.value)
+
+            assertTrue(t.connect("http://localhost", good), "the next attempt connects: ${t.lastFailure}")
+            release.countDown()
+            withContext(Dispatchers.IO) { Thread.sleep(500) } // time for the old attempt to end
+
+            assertEquals(RelaySessionState.CONNECTED, t.state.value, "still connected: ${t.lastFailure}")
+            assertTrue(t.sendFrame(RelayFrame.Ping(ts = 7L)), "and still able to send")
+            awaitUntil("PONG") { frames.any { it is RelayFrame.Pong } }
+            assertTrue(engine.connectionPool.isConnected("alice"))
+        } finally {
+            release.countDown()
+            t.disconnect()
+            scope.cancel()
+        }
     }
 
     /** RVW22 F14: a second connect() during the first one's handshake waits for it; it is not told "true" early. */

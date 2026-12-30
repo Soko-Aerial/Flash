@@ -106,7 +106,7 @@ public class FlashRelayClient(
                 // before it dials the new hub; a bare launch could finish after the new handshake and kill the fresh session (ERROR-397).
                 withRelayLock(lifecycleLock) {
                     if (running) {
-                        pendingDisconnect = scope.launch { runCatching { transport.disconnect("Hub address changed") } }
+                        disconnectLater("Hub address changed")
                         wake.trySend(Unit)
                     }
                 }
@@ -223,12 +223,19 @@ public class FlashRelayClient(
         loopJob = null
         _nextRetryAtMs.value = null
 
+        disconnectLater("Client stopped")
+    }
+
+    /**
+     * Closes the connection on the side; the next connection loop waits for [pendingDisconnect]. Each close waits for the one
+     * before it, so waiting for the last is waiting for all of them: with two quick stop() and start() pairs the first close
+     * was forgotten and could run after the new handshake (ERROR-1173). Call with [lifecycleLock] held.
+     */
+    private fun disconnectLater(reason: String) {
+        val earlier = pendingDisconnect
         pendingDisconnect = scope.launch {
-            try {
-                transport.disconnect("Client stopped")
-            } catch (_: Throwable) {
-                // Ignore disconnect error
-            }
+            earlier?.join()
+            runCatching { transport.disconnect(reason) }
         }
     }
 

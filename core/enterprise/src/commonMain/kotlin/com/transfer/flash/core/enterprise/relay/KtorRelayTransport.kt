@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -85,9 +86,31 @@ public class KtorRelayTransport(
     private val deliveryChannel = Channel<RelayFrame.Deliver>(deliveryBuffer)
     override val deliveries: Flow<RelayFrame.Deliver> = deliveryChannel.receiveAsFlow()
 
-    private var activeSession: DefaultClientWebSocketSession? = null
-    private var connectionJob: Job? = null
-    private var closing: Boolean = false
+    /** One [connect]: its job and its socket. */
+    private class Attempt {
+        @kotlin.concurrent.Volatile
+        var job: Job? = null
+
+        @kotlin.concurrent.Volatile
+        var session: DefaultClientWebSocketSession? = null
+
+        /** This device is closing it, so its end is not a network failure. */
+        @kotlin.concurrent.Volatile
+        var closing: Boolean = false
+    }
+
+    /**
+     * The attempt that [state] describes. An older one can still be ending after the next has connected (signing the hub's
+     * challenge cannot be interrupted), so only the current attempt may change what this transport reports (ERROR-1173).
+     */
+    @kotlin.concurrent.Volatile
+    private var current: Attempt? = null
+    private val attemptLock = Any()
+
+    /** Runs [change] if [attempt] is still the current one, and says whether it was. */
+    private fun ifCurrent(attempt: Attempt?, change: () -> Unit): Boolean = withRelayLock(attemptLock) {
+        (current === attempt).also { if (it) change() }
+    }
 
     private val _failure = MutableStateFlow<RelayFailure?>(null)
     override val failure: StateFlow<RelayFailure?> = _failure.asStateFlow()
@@ -124,7 +147,7 @@ public class KtorRelayTransport(
     private suspend fun connectLocked(hubUrl: String, identity: RelayIdentity): Boolean = withContext(ioDispatcher) {
         if (_state.value == RelaySessionState.CONNECTED) return@withContext true
         // A caller that gave up (cancelled) leaves its attempt running: end it before starting the next one.
-        connectionJob?.takeIf { it.isActive }?.cancelAndJoin()
+        current?.job?.takeIf { it.isActive }?.cancelAndJoin()
 
         val welcomeDeferred = CompletableDeferred<Boolean>()
         val url = normalizeRelayUrl(hubUrl)
@@ -133,16 +156,15 @@ public class KtorRelayTransport(
         // Until the new hub says otherwise in its WELCOME nothing is announced; the bridge then uses the default window.
         _limits.value = null
         _serverTimeOffsetMs.value = null
-        closing = false
         // A new attempt starts here: the REVOKED state of an earlier session no longer applies (the device may have
         // enrolled again; the hub answers a still-revoked certificate with REVOKED once more).
-        _state.value = RelaySessionState.CONNECTING
-
-        connectionJob = scope.launch {
+        val attempt = Attempt()
+        // Lazy, so a disconnect() that sees the attempt always finds a job to cancel.
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 client.webSocket(urlString = url) {
-                    activeSession = this
-                    _state.value = RelaySessionState.AUTHENTICATING
+                    attempt.session = this
+                    ifCurrent(attempt) { _state.value = RelaySessionState.AUTHENTICATING }
 
                     val welcome = handshake(identity)
                     if (welcome == null) {
@@ -151,9 +173,12 @@ public class KtorRelayTransport(
                         return@webSocket
                     }
 
-                    _state.value = RelaySessionState.CONNECTED
-                    _limits.value = welcome.limits
-                    _serverTimeOffsetMs.value = if (welcome.serverTime > 0L) welcome.serverTime - clock() else null
+                    val isCurrent = ifCurrent(attempt) {
+                        _state.value = RelaySessionState.CONNECTED
+                        _limits.value = welcome.limits
+                        _serverTimeOffsetMs.value = if (welcome.serverTime > 0L) welcome.serverTime - clock() else null
+                    }
+                    if (!isCurrent) return@webSocket
                     welcomeDeferred.complete(true)
                     _incomingFrames.tryEmit(welcome)
 
@@ -167,25 +192,37 @@ public class KtorRelayTransport(
             } catch (_: CancellationException) {
                 welcomeDeferred.complete(false)
             } catch (error: Throwable) {
-                _lastFailure.value = _lastFailure.value ?: "transport: ${error::class.simpleName}"
-                recordFailure(RelayFailureKind.NETWORK)
+                ifCurrent(attempt) {
+                    _lastFailure.value = _lastFailure.value ?: "transport: ${error::class.simpleName}"
+                    recordFailure(RelayFailureKind.NETWORK)
+                }
                 welcomeDeferred.complete(false)
             } finally {
-                welcomeDeferred.complete(false)
-                activeSession = null
-                // A session that simply ended (socket closed, no frame said why) is a network drop.
-                if (!closing && _failure.value == null) recordFailure(RelayFailureKind.NETWORK)
-                if (_state.value != RelaySessionState.REVOKED) {
-                    _state.value = RelaySessionState.SUSPENDED
+                attempt.session = null
+                ifCurrent(attempt) {
+                    // A session that simply ended (socket closed, no frame said why) is a network drop.
+                    if (!attempt.closing && _failure.value == null) recordFailure(RelayFailureKind.NETWORK)
+                    if (_state.value != RelaySessionState.REVOKED) {
+                        _state.value = RelaySessionState.SUSPENDED
+                    }
                 }
+                welcomeDeferred.complete(false)
             }
         }
+        // Also when it was cancelled before it began and none of the above ran.
+        job.invokeOnCompletion { welcomeDeferred.complete(false) }
+        attempt.job = job
+        withRelayLock(attemptLock) {
+            current = attempt
+            _state.value = RelaySessionState.CONNECTING
+        }
+        job.start()
 
         val result = withTimeoutOrNull(handshakeTimeoutMs + connectTimeoutMs) { welcomeDeferred.await() }
         if (result == null) {
             _lastFailure.value = _lastFailure.value ?: "handshake timeout"
             recordFailure(RelayFailureKind.HANDSHAKE_TIMEOUT)
-            connectionJob?.cancel()
+            job.cancel()
             return@withContext false
         }
         result
@@ -322,7 +359,7 @@ public class KtorRelayTransport(
     }
 
     override suspend fun sendRaw(rawText: String): Boolean = withContext(ioDispatcher) {
-        val session = activeSession ?: return@withContext false
+        val session = current?.session ?: return@withContext false
         if (!_state.value.canSend) return@withContext false
 
         return@withContext try {
@@ -334,18 +371,20 @@ public class KtorRelayTransport(
     }
 
     override suspend fun disconnect(reason: String): Unit = withContext(ioDispatcher) {
-        closing = true
+        val attempt = current
+        attempt?.closing = true
         try {
-            activeSession?.close(CloseReason(CloseReason.Codes.NORMAL, reason))
+            attempt?.session?.close(CloseReason(CloseReason.Codes.NORMAL, reason))
         } catch (_: Throwable) {
             // Ignore close exceptions
         } finally {
-            activeSession = null
-            connectionJob?.cancel()
-            connectionJob = null
-            if (_state.value != RelaySessionState.REVOKED) {
-                _state.value = RelaySessionState.DISCONNECTED
+            ifCurrent(attempt) {
+                current = null
+                if (_state.value != RelaySessionState.REVOKED) {
+                    _state.value = RelaySessionState.DISCONNECTED
+                }
             }
+            attempt?.job?.cancel()
         }
     }
 

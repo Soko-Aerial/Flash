@@ -196,13 +196,19 @@ class E2eRelayContractTest {
         val hub = newHub()
         val a = newDevice(hub, "dev-a").enrolAndConnect()
         val b = newDevice(hub, "dev-b").enrolAndConnect()
+        val pool = hub.services.engine.connectionPool
+        val before = pool.get("dev-a")
         repeat(20) {
             a.client.relay.stop()
             a.client.relay.start()
         }
+        // Not awaitConnected(): stop() closes on the side, so for a moment the session from before the storm still answers
+        // to both checks (CI run 52781915931, ERROR-1173).
+        val stormEnded = System.currentTimeMillis()
+        assertTrue(eventually(10_000L) { (a.client.relay.lastConnectedAtMs.value ?: 0L) >= stormEnded }, "no connection after the storm: ${a.client.relay.failure.value}")
         a.awaitConnected()
-        val pool = hub.services.engine.connectionPool
         assertTrue(eventually { pool.getAllActive().count { it.deviceId == "dev-a" } == 1 && pool.activeCount == 2 }, "one session per device, none leaked: ${pool.getAllActive().map { it.deviceId }}")
+        assertTrue(pool.get("dev-a") !== before, "the hub holds the session from after the storm")
         // And the surviving session is a working one.
         assertTrue(a.client.relay.sendEnvelope("dev-b", envelope("after-storm", "dev-a")))
         assertNotNull(awaitItem(b.received) { it.id == "after-storm" })

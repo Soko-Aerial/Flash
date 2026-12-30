@@ -67,8 +67,9 @@ class FlashRelayClientStartRaceTest {
         }
     }
 
-    /** Records the order of connects and disconnects; the disconnect is slow, like a socket close on a bad network. */
-    private class OrderingTransport : RelayTransport {
+    /** Records the order of connects and disconnects; a disconnect is slow, like a socket close on a bad network. */
+    private class OrderingTransport(private val disconnectMs: (Int) -> Long = { 300L }) : RelayTransport {
+        private val disconnects = AtomicInteger()
         val events = java.util.concurrent.CopyOnWriteArrayList<String>()
         private val s = MutableStateFlow(RelaySessionState.DISCONNECTED)
         override val state: StateFlow<RelaySessionState> = s
@@ -86,7 +87,7 @@ class FlashRelayClientStartRaceTest {
         override suspend fun sendRaw(rawText: String): Boolean = true
         override suspend fun disconnect(reason: String) {
             events += "disconnect-begin"
-            delay(300)
+            delay(disconnectMs(disconnects.incrementAndGet()))
             s.value = RelaySessionState.DISCONNECTED
             events += "disconnect-end"
         }
@@ -115,6 +116,35 @@ class FlashRelayClientStartRaceTest {
             val secondConnect = transport.events.withIndex().filter { it.value == "connect" }[1].index
             assertTrue(lastDisconnectEnd in 0 until secondConnect, "the old disconnect finished before the new connect: ${transport.events}")
             assertEquals(RelaySessionState.CONNECTED, transport.state.value, "the fresh session stays up: ${transport.events}")
+        } finally {
+            client.stop()
+        }
+    }
+
+    @Test
+    fun aStartAfterTwoQuickStopsWaitsForBothDisconnects() = runBlocking<Unit> {
+        // ERROR-1173: only the last disconnect was remembered, so a slow first one could still close the new session.
+        val transport = OrderingTransport(disconnectMs = { nth -> if (nth == 1) 400L else 0L })
+        val client = FlashRelayClient(
+            deviceId = "dev-1",
+            friendlyName = "Phone",
+            hubUrl = "ws://127.0.0.1:1/flash-relay",
+            identityProvider = { testIdentity() },
+            transport = transport,
+            jitter = { 0L },
+        )
+        try {
+            client.start()
+            while (transport.events.count { it == "connect" } < 1) delay(10)
+            client.stop()
+            while ("disconnect-begin" !in transport.events) delay(1)
+            client.start()
+            client.stop()
+            client.start()
+            delay(1_000)
+            assertEquals(2, transport.events.count { it == "disconnect-end" }, "${transport.events}")
+            assertEquals("connect", transport.events.last(), "both disconnects finished before the new connect: ${transport.events}")
+            assertEquals(RelaySessionState.CONNECTED, transport.state.value)
         } finally {
             client.stop()
         }
