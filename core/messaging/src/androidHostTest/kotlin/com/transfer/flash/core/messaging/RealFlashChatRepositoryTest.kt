@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -67,19 +68,23 @@ class RealFlashChatRepositoryTest {
 
     // In-memory fake DAOs for deterministic JVM testing
     private class FakeMessageDao : MessageDao {
+        // SQLite runs one write at a time, so every write here holds one lock: with a read and a write in two steps, a status
+        // update could undo a deletion made in between (ERROR-1174).
         val messages = ConcurrentHashMap<String, MessageEntity>()
         val flow = MutableStateFlow<List<MessageEntity>>(emptyList())
 
         override suspend fun insert(message: MessageEntity): Long {
-            // Room's `@Insert(onConflict = IGNORE)` is atomic; a check-then-put is not, and this
-            // harness runs on a 4-thread pool (see `executor`). Two group-media paths mint the same
-            // bubble concurrently (the GMEDIA early-mint branch and the accept path), so a racy fake
-            // reported BOTH inserts as wins - i.e. it invented a duplicate callback that production's
-            // IGNORE would have rejected. Found while chasing a 1-in-3 flake in
-            // `group media callback supplies stored title and attachment metadata`.
-            if (messages.putIfAbsent(message.localId, message) != null) return -1L
-            flow.value = messages.values.filter { it.deletedAt == null }.sortedByDescending { it.sentAt }
-            return 1L
+            synchronized(messages) {
+                // Room's `@Insert(onConflict = IGNORE)` is atomic; a check-then-put is not, and this
+                // harness runs on a 4-thread pool (see `executor`). Two group-media paths mint the same
+                // bubble concurrently (the GMEDIA early-mint branch and the accept path), so a racy fake
+                // reported BOTH inserts as wins - i.e. it invented a duplicate callback that production's
+                // IGNORE would have rejected. Found while chasing a 1-in-3 flake in
+                // `group media callback supplies stored title and attachment metadata`.
+                if (messages.putIfAbsent(message.localId, message) != null) return -1L
+                flow.value = messages.values.filter { it.deletedAt == null }.sortedByDescending { it.sentAt }
+                return 1L
+            }
         }
 
         override fun observeConversation(conversationId: String): Flow<List<MessageEntity>> = flow
@@ -125,27 +130,33 @@ class RealFlashChatRepositoryTest {
             mime: String,
             size: Long,
         ): Int {
-            val row = messages[localId] ?: return 0
-            if (row.attachmentTransferId != null || row.deletedAt != null || row.senderId != senderId || row.conversationId != groupId) return 0
-            messages[localId] = row.copy(attachmentTransferId = transferId, attachmentName = name, attachmentMime = mime, attachmentSize = size)
-            return 1
+            synchronized(messages) {
+                val row = messages[localId] ?: return 0
+                if (row.attachmentTransferId != null || row.deletedAt != null || row.senderId != senderId || row.conversationId != groupId) return 0
+                messages[localId] = row.copy(attachmentTransferId = transferId, attachmentName = name, attachmentMime = mime, attachmentSize = size)
+                return 1
+            }
         }
 
         override suspend fun updateStatus(localId: String, status: String) {
-            messages[localId]?.let {
-                val updated = it.copy(status = status)
-                messages[localId] = updated
-                flow.value = messages.values.filter { message -> message.deletedAt == null }
-                    .sortedByDescending { m -> m.sentAt }
+            synchronized(messages) {
+                messages[localId]?.let {
+                    val updated = it.copy(status = status)
+                    messages[localId] = updated
+                    flow.value = messages.values.filter { message -> message.deletedAt == null }
+                        .sortedByDescending { m -> m.sentAt }
+                }
             }
         }
 
         /** Mirrors the SQL guard `AND status NOT IN ('DELIVERED','READ')` (ERROR-031). */
         override suspend fun updateStatusIfUnacknowledged(localId: String, status: String) {
-            val current = messages[localId] ?: return
-            if (current.status == "DELIVERED" || current.status == "READ") return
-            messages[localId] = current.copy(status = status)
-            flow.value = messages.values.filter { it.deletedAt == null }.sortedByDescending { m -> m.sentAt }
+            synchronized(messages) {
+                val current = messages[localId] ?: return
+                if (current.status == "DELIVERED" || current.status == "READ") return
+                messages[localId] = current.copy(status = status)
+                flow.value = messages.values.filter { it.deletedAt == null }.sortedByDescending { m -> m.sentAt }
+            }
         }
 
         override suspend fun newestLocalId(conversationId: String): String? =
@@ -175,24 +186,32 @@ class RealFlashChatRepositoryTest {
             ).asStateFlow()
 
         override suspend fun markEdited(localId: String, editedAt: Long) {
-            messages[localId]?.let { messages[localId] = it.copy(editedAt = editedAt) }
+            synchronized(messages) {
+                messages[localId]?.let { messages[localId] = it.copy(editedAt = editedAt) }
+            }
         }
 
         override suspend fun markDeleted(localId: String, deletedAt: Long) {
-            messages[localId]?.takeIf { it.deletedAt == null }
-                ?.let { messages[localId] = it.copy(deletedAt = deletedAt, text = "") }
-            flow.value = messages.values.filter { it.deletedAt == null }.sortedByDescending { it.sentAt }
+            synchronized(messages) {
+                messages[localId]?.takeIf { it.deletedAt == null }
+                    ?.let { messages[localId] = it.copy(deletedAt = deletedAt, text = "") }
+                flow.value = messages.values.filter { it.deletedAt == null }.sortedByDescending { it.sentAt }
+            }
         }
 
         override suspend fun clearReplyPreviews(localId: String) {
-            messages.values.filter { it.replyToId == localId }.forEach {
-                messages[it.localId] = it.copy(replyToPreview = "")
+            synchronized(messages) {
+                messages.values.filter { it.replyToId == localId }.forEach {
+                    messages[it.localId] = it.copy(replyToPreview = "")
+                }
             }
         }
 
         override suspend fun deleteByConversations(ids: List<String>) {
-            messages.values.filter { it.conversationId in ids }.forEach { messages.remove(it.localId) }
-            flow.value = messages.values.filter { it.deletedAt == null }.sortedByDescending { it.sentAt }
+            synchronized(messages) {
+                messages.values.filter { it.conversationId in ids }.forEach { messages.remove(it.localId) }
+                flow.value = messages.values.filter { it.deletedAt == null }.sortedByDescending { it.sentAt }
+            }
         }
 
         /** Mirrors the SQL text filter: an internal marker row (`vmsg:`/`cmsg:`) never matches by `text` (F36). */
@@ -230,15 +249,17 @@ class RealFlashChatRepositoryTest {
             messages.values.any { it.attachmentTransferId == transferId }
 
         override suspend fun updateAttachmentPath(transferId: String, path: String): Int {
-            // Mirrors the SQL guard: only rows whose stored path actually differs are counted.
-            val stale = messages.values.filter {
-                it.attachmentTransferId == transferId && it.attachmentPath != path
+            synchronized(messages) {
+                // Mirrors the SQL guard: only rows whose stored path actually differs are counted.
+                val stale = messages.values.filter {
+                    it.attachmentTransferId == transferId && it.attachmentPath != path
+                }
+                stale.forEach { messages[it.localId] = it.copy(attachmentPath = path) }
+                if (stale.isNotEmpty()) {
+                    flow.value = messages.values.toList().sortedByDescending { it.sentAt }
+                }
+                return stale.size
             }
-            stale.forEach { messages[it.localId] = it.copy(attachmentPath = path) }
-            if (stale.isNotEmpty()) {
-                flow.value = messages.values.toList().sortedByDescending { it.sentAt }
-            }
-            return stale.size
         }
 
         override suspend fun updateGroupContext(
@@ -248,31 +269,35 @@ class RealFlashChatRepositoryTest {
             senderId: String,
             senderName: String,
         ): Int {
-            val matching = messages.values.filter { it.attachmentTransferId == transferId }
-            matching.forEach {
-                messages.remove(it.localId)
-                messages[messageId] = it.copy(
-                    localId = messageId,
-                    conversationId = groupId,
-                    senderId = senderId,
-                    senderName = senderName,
-                )
+            synchronized(messages) {
+                val matching = messages.values.filter { it.attachmentTransferId == transferId }
+                matching.forEach {
+                    messages.remove(it.localId)
+                    messages[messageId] = it.copy(
+                        localId = messageId,
+                        conversationId = groupId,
+                        senderId = senderId,
+                        senderName = senderName,
+                    )
+                }
+                if (matching.isNotEmpty()) {
+                    flow.value = messages.values.toList().sortedByDescending { it.sentAt }
+                }
+                return matching.size
             }
-            if (matching.isNotEmpty()) {
-                flow.value = messages.values.toList().sortedByDescending { it.sentAt }
-            }
-            return matching.size
         }
 
         override suspend fun markReadUpTo(conversationId: String, selfId: String, upToMessageId: String) {
-            val threshold = messages[upToMessageId]?.sentAt ?: return
-            messages.values
-                .filter {
-                    it.conversationId == conversationId && it.senderId == selfId &&
-                        it.status != "READ" && it.sentAt <= threshold
-                }
-                .forEach { messages[it.localId] = it.copy(status = "READ") }
-            flow.value = messages.values.toList().sortedByDescending { it.sentAt }
+            synchronized(messages) {
+                val threshold = messages[upToMessageId]?.sentAt ?: return
+                messages.values
+                    .filter {
+                        it.conversationId == conversationId && it.senderId == selfId &&
+                            it.status != "READ" && it.sentAt <= threshold
+                    }
+                    .forEach { messages[it.localId] = it.copy(status = "READ") }
+                flow.value = messages.values.toList().sortedByDescending { it.sentAt }
+            }
         }
     }
 
@@ -707,7 +732,7 @@ class RealFlashChatRepositoryTest {
         val recentSearchDao = FakeRecentSearchDao()
         val reactionDao = FakeReactionDao()
 
-        val sentFrames = mutableListOf<MessageWireFrame>()
+        val sentFrames = java.util.concurrent.CopyOnWriteArrayList<MessageWireFrame>()
         val transportSink = MessageTransportSink { _, frame ->
             sentFrames.add(frame)
             true
@@ -774,8 +799,8 @@ class RealFlashChatRepositoryTest {
         val recentSearchDao = FakeRecentSearchDao()
         val reactionDao = FakeReactionDao()
 
-        val replyFrames = mutableListOf<MessageWireFrame>()
-        val replyTargets = mutableListOf<String>()
+        val replyFrames = java.util.concurrent.CopyOnWriteArrayList<MessageWireFrame>()
+        val replyTargets = java.util.concurrent.CopyOnWriteArrayList<String>()
         val transportSink = MessageTransportSink { target, frame ->
             replyTargets.add(target)
             replyFrames.add(frame)
@@ -1572,7 +1597,7 @@ class RealFlashChatRepositoryTest {
     fun `notifyPeerSessionUp flushes a queued outbox message stuck in backoff`() = runBlocking {
         val messageDao = FakeMessageDao()
         val outboxDao = FakeOutboxDao()
-        val sentFrames = mutableListOf<MessageWireFrame>()
+        val sentFrames = java.util.concurrent.CopyOnWriteArrayList<MessageWireFrame>()
 
         val repository = RealFlashChatRepository(
             localDeviceId = "my-device-id",
@@ -2096,11 +2121,19 @@ class RealFlashChatRepositoryTest {
 
     @Test
     fun `chat list reports hasLoaded once Room answers, even when empty`() = runBlocking {
-        val repository = newRepository()
+        // Room answers only when told to: on a busy machine it could answer before the first check below.
+        val roomAnswers = CompletableDeferred<Unit>()
+        val conversationDao = FakeConversationDao()
+        val repository = newRepository(
+            conversationDao = object : ConversationDao by conversationDao {
+                override fun observeAll(): Flow<List<ConversationEntity>> = conversationDao.observeAll().onStart { roomAnswers.await() }
+            },
+        )
         assertFalse(
             "before the first emission an empty list means 'not known yet'",
             repository.chatListState.value.hasLoaded,
         )
+        roomAnswers.complete(Unit)
 
         val state = kotlinx.coroutines.withTimeout(5_000) {
             repository.chatListState.first { it.hasLoaded }
@@ -2262,12 +2295,14 @@ class RealFlashChatRepositoryTest {
 
         private fun publishCounts() {
             version.update { it + 1 }
-            counts.value = rows.values.groupBy { it.messageId }.map { (messageId, deliveries) ->
-                GroupDeliveryCount(
-                    messageId = messageId,
-                    deliveredTo = deliveries.count { it.state == "DELIVERED" },
-                    deliveredTotal = deliveries.size,
-                )
+            counts.update {
+                rows.values.groupBy { it.messageId }.map { (messageId, deliveries) ->
+                    GroupDeliveryCount(
+                        messageId = messageId,
+                        deliveredTo = deliveries.count { it.state == "DELIVERED" },
+                        deliveredTotal = deliveries.size,
+                    )
+                }
             }
         }
 
@@ -2288,23 +2323,29 @@ class RealFlashChatRepositoryTest {
             conversationId: String,
             selfId: String,
         ): Flow<List<GroupDeliveryCount>> = counts
+        // The next three follow the SQL: one step per row, and a row that is already delivered is never touched again.
         override suspend fun markDelivered(messageId: String, memberId: String, deliveredAt: Long): Int {
-            val key = messageId to memberId
-            val row = rows[key] ?: return 0
-            if (row.state == "DELIVERED") return 0
-            rows[key] = row.copy(state = "DELIVERED", deliveredAt = deliveredAt)
-            publishCounts()
-            return 1
+            var changed = 0
+            rows.computeIfPresent(messageId to memberId) { _, row ->
+                if (row.state == "DELIVERED") row else row.copy(state = "DELIVERED", deliveredAt = deliveredAt).also { changed = 1 }
+            }
+            if (changed > 0) publishCounts()
+            return changed
         }
+
         override suspend fun reschedule(messageId: String, memberId: String, state: String, nextAttemptAt: Long) {
-            val key = messageId to memberId
-            rows[key]?.let { rows[key] = it.copy(state = state, attempts = it.attempts + 1, nextAttemptAt = nextAttemptAt) }
+            rows.computeIfPresent(messageId to memberId) { _, row ->
+                if (row.state == "DELIVERED") row else row.copy(state = state, attempts = row.attempts + 1, nextAttemptAt = nextAttemptAt)
+            }
             publishCounts()
         }
+
         override suspend fun makePendingDueForMember(memberId: String, now: Long) {
-            rows.values.filter { it.memberId == memberId && it.state != "DELIVERED" }
-                .forEach { rows[it.messageId to it.memberId] = it.copy(attempts = 0, nextAttemptAt = now) }
+            rows.keys.filter { it.second == memberId }.forEach { key ->
+                rows.computeIfPresent(key) { _, row -> if (row.state == "DELIVERED") row else row.copy(attempts = 0, nextAttemptAt = now) }
+            }
         }
+
         override suspend fun deleteForMessage(messageId: String) {
             rows.keys.removeAll { it.first == messageId }
             publishCounts()
@@ -2639,7 +2680,7 @@ class RealFlashChatRepositoryTest {
     fun `group media intro uses explicit identity and rejects inactive member`() = runBlocking {
         val memberDao = FakeGroupMemberDao()
         val messageDao = FakeMessageDao()
-        val frames = mutableListOf<Pair<String, GroupWireFrame.GroupMedia>>()
+        val frames = java.util.concurrent.CopyOnWriteArrayList<Pair<String, GroupWireFrame.GroupMedia>>()
         val repository = newRepository(
             messageDao = messageDao,
             groupMemberDao = memberDao,
@@ -3319,7 +3360,11 @@ class RealFlashChatRepositoryTest {
             groupDeliveryDao = deliveryDao,
             trustedPeers = setOf("peer-a", "peer-b"),
             groupSink = { target, frame ->
-                if (frame is GroupWireFrame.Message) framesTo.add(target)
+                if (frame is GroupWireFrame.Message) {
+                    framesTo.add(target)
+                    // The acknowledgement below arrives before this send has returned, as it can on a fast network.
+                    kotlinx.coroutines.delay(100)
+                }
                 true
             },
         )
@@ -3647,7 +3692,7 @@ class RealFlashChatRepositoryTest {
         messageDao.insert(msg("own", "peer-a", "mine").copy(senderId = "my-device-id"))
         messageDao.insert(msg("theirs", "peer-a", "theirs").copy(senderId = "peer-a"))
         outboxDao.enqueue(OutboxEntity("own", attempts = 0, nextAttemptAt = 0L, payloadJson = "mine", createdAt = System.currentTimeMillis()))
-        val sent = mutableListOf<Pair<String, MessageWireFrame>>()
+        val sent = java.util.concurrent.CopyOnWriteArrayList<Pair<String, MessageWireFrame>>()
         val repository = newRepository(
             messageDao = messageDao,
             conversationDao = conversationDao,
@@ -3704,7 +3749,7 @@ class RealFlashChatRepositoryTest {
         val messageDao = FakeMessageDao()
         val conversationDao = FakeConversationDao()
         val outboxDao = FakeOutboxDao()
-        val sent = mutableListOf<Pair<String, GroupWireFrame>>()
+        val sent = java.util.concurrent.CopyOnWriteArrayList<Pair<String, GroupWireFrame>>()
         val repository = newRepository(
             messageDao = messageDao,
             conversationDao = conversationDao,
@@ -4017,7 +4062,7 @@ class RealFlashChatRepositoryTest {
         val memberDao = FakeGroupMemberDao()
         val conversationDao = FakeConversationDao()
         val reactionDao = FakeReactionDao()
-        val sentFrames = mutableListOf<Pair<String, MessageWireFrame>>()
+        val sentFrames = java.util.concurrent.CopyOnWriteArrayList<Pair<String, MessageWireFrame>>()
         val repository = newRepository(
             conversationDao = conversationDao,
             groupMemberDao = memberDao,
@@ -4710,9 +4755,9 @@ class RealFlashChatRepositoryTest {
         val threads = FakeConversationDao()
         threads.upsert(ConversationEntity("peer", "Peer", false))
         val outbox = FakeOutboxDao()
-        val accepted = mutableListOf<String>()
+        val accepted = java.util.concurrent.CopyOnWriteArrayList<String>()
         val sent = CompletableDeferred<MessageWireFrame.Look>()
-        val receiptsTo = mutableListOf<String>()
+        val receiptsTo = java.util.concurrent.CopyOnWriteArrayList<String>()
         var trusted = false
         val features = MutableStateFlow(emptySet<String>())
         val repo = RealFlashChatRepository(

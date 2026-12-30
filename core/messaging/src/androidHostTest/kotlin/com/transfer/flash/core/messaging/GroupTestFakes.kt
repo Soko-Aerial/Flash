@@ -50,6 +50,8 @@ import kotlinx.coroutines.flow.update
 // chat-only DAOs (receipt/reaction/search/draft) are inert because no group test touches them.
 
 internal class InMemoryMessageDao : MessageDao {
+    // SQLite runs one write at a time, so every write here holds one lock: with a read and a write in two steps, a status
+    // update could undo a deletion made in between (ERROR-1174).
     val messages = ConcurrentHashMap<String, MessageEntity>()
     private val flow = MutableStateFlow<List<MessageEntity>>(emptyList())
 
@@ -60,10 +62,12 @@ internal class InMemoryMessageDao : MessageDao {
     }
 
     override suspend fun insert(message: MessageEntity): Long {
-        if (messages.containsKey(message.localId)) return -1L
-        messages[message.localId] = message
-        publish()
-        return 1L
+        synchronized(messages) {
+            if (messages.containsKey(message.localId)) return -1L
+            messages[message.localId] = message
+            publish()
+            return 1L
+        }
     }
 
     override fun observeConversation(conversationId: String): Flow<List<MessageEntity>> =
@@ -121,10 +125,12 @@ internal class InMemoryMessageDao : MessageDao {
         mime: String,
         size: Long,
     ): Int {
-        val row = messages[localId] ?: return 0
-        if (row.attachmentTransferId != null || row.deletedAt != null || row.senderId != senderId || row.conversationId != groupId) return 0
-        messages[localId] = row.copy(attachmentTransferId = transferId, attachmentName = name, attachmentMime = mime, attachmentSize = size)
-        return 1
+        synchronized(messages) {
+            val row = messages[localId] ?: return 0
+            if (row.attachmentTransferId != null || row.deletedAt != null || row.senderId != senderId || row.conversationId != groupId) return 0
+            messages[localId] = row.copy(attachmentTransferId = transferId, attachmentName = name, attachmentMime = mime, attachmentSize = size)
+            return 1
+        }
     }
 
     override suspend fun attachmentInMutedChat(transferId: String): Boolean = false
@@ -142,14 +148,18 @@ internal class InMemoryMessageDao : MessageDao {
     ): Int = 0
 
     override suspend fun updateStatus(localId: String, status: String) {
-        messages[localId]?.let { messages[localId] = it.copy(status = status); publish() }
+        synchronized(messages) {
+            messages[localId]?.let { messages[localId] = it.copy(status = status); publish() }
+        }
     }
 
     override suspend fun updateStatusIfUnacknowledged(localId: String, status: String) {
-        val current = messages[localId] ?: return
-        if (current.status == "DELIVERED" || current.status == "READ") return
-        messages[localId] = current.copy(status = status)
-        publish()
+        synchronized(messages) {
+            val current = messages[localId] ?: return
+            if (current.status == "DELIVERED" || current.status == "READ") return
+            messages[localId] = current.copy(status = status)
+            publish()
+        }
     }
 
     /**
@@ -157,13 +167,15 @@ internal class InMemoryMessageDao : MessageDao {
      * named message. A name that resolves to no row bounds nothing (SQL `sentAt <= NULL` is never true).
      */
     override suspend fun markReadUpTo(conversationId: String, selfId: String, upToMessageId: String) {
-        val bound = messages[upToMessageId]?.sentAt ?: return
-        messages.values
-            .filter {
-                it.conversationId == conversationId && it.senderId == selfId && it.status != "READ" && it.sentAt <= bound
-            }
-            .forEach { messages[it.localId] = it.copy(status = "READ") }
-        publish()
+        synchronized(messages) {
+            val bound = messages[upToMessageId]?.sentAt ?: return
+            messages.values
+                .filter {
+                    it.conversationId == conversationId && it.senderId == selfId && it.status != "READ" && it.sentAt <= bound
+                }
+                .forEach { messages[it.localId] = it.copy(status = "READ") }
+            publish()
+        }
     }
 
     override suspend fun newestLocalId(conversationId: String): String? =
@@ -181,26 +193,34 @@ internal class InMemoryMessageDao : MessageDao {
         MutableStateFlow(emptyList())
 
     override suspend fun markEdited(localId: String, editedAt: Long) {
-        messages[localId]?.let { messages[localId] = it.copy(editedAt = editedAt) }
+        synchronized(messages) {
+            messages[localId]?.let { messages[localId] = it.copy(editedAt = editedAt) }
+        }
     }
 
     override suspend fun markDeleted(localId: String, deletedAt: Long) {
-        messages[localId]?.takeIf { it.deletedAt == null }?.let {
-            messages[localId] = it.copy(deletedAt = deletedAt, text = "")
-            publish()
+        synchronized(messages) {
+            messages[localId]?.takeIf { it.deletedAt == null }?.let {
+                messages[localId] = it.copy(deletedAt = deletedAt, text = "")
+                publish()
+            }
         }
     }
 
     override suspend fun clearReplyPreviews(localId: String) {
-        messages.values.filter { it.replyToId == localId }.forEach {
-            messages[it.localId] = it.copy(replyToPreview = "")
+        synchronized(messages) {
+            messages.values.filter { it.replyToId == localId }.forEach {
+                messages[it.localId] = it.copy(replyToPreview = "")
+            }
+            publish()
         }
-        publish()
     }
 
     override suspend fun deleteByConversations(ids: List<String>) {
-        messages.values.filter { it.conversationId in ids }.forEach { messages.remove(it.localId) }
-        publish()
+        synchronized(messages) {
+            messages.values.filter { it.conversationId in ids }.forEach { messages.remove(it.localId) }
+            publish()
+        }
     }
 
     /** Mirrors the SQL text filter: an internal marker row (`vmsg:`/`cmsg:`) never matches by `text` (F36). */
@@ -373,12 +393,14 @@ internal class InMemoryGroupDeliveryDao : GroupDeliveryDao {
 
     private fun publish() {
         version.update { it + 1 }
-        counts.value = rows.values.groupBy { it.messageId }.map { (messageId, deliveries) ->
-            GroupDeliveryCount(
-                messageId = messageId,
-                deliveredTo = deliveries.count { it.state == "DELIVERED" },
-                deliveredTotal = deliveries.size,
-            )
+        counts.update {
+            rows.values.groupBy { it.messageId }.map { (messageId, deliveries) ->
+                GroupDeliveryCount(
+                    messageId = messageId,
+                    deliveredTo = deliveries.count { it.state == "DELIVERED" },
+                    deliveredTotal = deliveries.size,
+                )
+            }
         }
     }
 
@@ -404,26 +426,27 @@ internal class InMemoryGroupDeliveryDao : GroupDeliveryDao {
         selfId: String,
     ): Flow<List<GroupDeliveryCount>> = counts
 
+    // The next three follow the SQL: one step per row, and a row that is already delivered is never touched again.
     override suspend fun markDelivered(messageId: String, memberId: String, deliveredAt: Long): Int {
-        val key = messageId to memberId
-        val row = rows[key] ?: return 0
-        if (row.state == "DELIVERED") return 0
-        rows[key] = row.copy(state = "DELIVERED", deliveredAt = deliveredAt)
-        publish()
-        return 1
+        var changed = 0
+        rows.computeIfPresent(messageId to memberId) { _, row ->
+            if (row.state == "DELIVERED") row else row.copy(state = "DELIVERED", deliveredAt = deliveredAt).also { changed = 1 }
+        }
+        if (changed > 0) publish()
+        return changed
     }
 
     override suspend fun reschedule(messageId: String, memberId: String, state: String, nextAttemptAt: Long) {
-        val key = messageId to memberId
-        rows[key]?.let {
-            rows[key] = it.copy(state = state, attempts = it.attempts + 1, nextAttemptAt = nextAttemptAt)
+        rows.computeIfPresent(messageId to memberId) { _, row ->
+            if (row.state == "DELIVERED") row else row.copy(state = state, attempts = row.attempts + 1, nextAttemptAt = nextAttemptAt)
         }
         publish()
     }
 
     override suspend fun makePendingDueForMember(memberId: String, now: Long) {
-        rows.values.filter { it.memberId == memberId && it.state != "DELIVERED" }
-            .forEach { rows[it.messageId to it.memberId] = it.copy(attempts = 0, nextAttemptAt = now) }
+        rows.keys.filter { it.second == memberId }.forEach { key ->
+            rows.computeIfPresent(key) { _, row -> if (row.state == "DELIVERED") row else row.copy(attempts = 0, nextAttemptAt = now) }
+        }
     }
 
     override suspend fun deleteForMessage(messageId: String) {

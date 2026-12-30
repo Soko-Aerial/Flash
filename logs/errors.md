@@ -14065,6 +14065,8 @@ NOT diagnosed. Suspect: a late kick for an older session of the same device appl
 ### Status
 OPEN (not caused by the 2026-10-14 directory changes as far as seen; the earlier integration gate was green once). Avoid fast hub toggling in the demo.
 
+**Update 2026-12-30.** Two faults that fit these symptoms were found and fixed in the client, and the test no longer accepts the old session: see `ERROR-1173`.
+
 ## ERROR-400 — Hub refused a department-head enrolment as "forbidden" (verifier DEFECT-017)
 
 ### Date
@@ -20314,3 +20316,21 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Still alerts:** calls, and requests to join a group, because they need an answer. Unread counts do not change.
 - **Tests:** `RealFlashChatRepositoryTest`, `MutedAttachmentJvmTest`, `DesktopNotificationManagerTest`, `QuietTransferNotificationTest`.
 - **Status:** FIXED in source. Device check `SET-09`.
+
+## ERROR-1173 — Turning the hub connection off and on twice quickly could close the new session
+
+- **Date / area:** 2026-12-30, hub relay client (`:core:enterprise`), both hosts. Seen as a failed CI run (52781915931, `dev` at `31edb893`): `E2eRelayContractTest.aReconnectStormLeavesExactlyOneLiveSession`, line 207.
+- **What failed on CI:** the test, not the app. The hub logged only the two sessions from before the storm: 20 `stop()`/`start()` pairs took less than 25 ms, so "connected" and "one session" were both still true of the old connection. The message was sent on it as it closed.
+- **Found while tracing it, both in the app:**
+  1. `FlashRelayClient` remembered only its latest disconnect (the fix of `ERROR-397`). With two quick pairs the first disconnect was forgotten and could run after the new handshake.
+  2. `KtorRelayTransport` kept its session and job in shared fields. An attempt that was given up while it was preparing its answer to the hub could end after the next attempt had connected; its clean-up then cleared the new session. The app looked connected and could not send until the keep-alive noticed.
+- **Fix:** each disconnect waits for the one before it. Each attempt owns its job and socket, and only the current attempt may change what the transport reports. The test waits for a connection made after the storm.
+- **Tests:** `FlashRelayClientStartRaceTest.aStartAfterTwoQuickStopsWaitsForBothDisconnects`, `RelayHandshakeContractTest.anAttemptThatEndsLateLeavesTheNewSessionAlone`. Both failed on the old code and pass now.
+- **Status:** FIXED in source. `HUBR-10` and `EXTR-01` exercise reconnects on a phone.
+
+## ERROR-1174 — Three chat repository tests failed on a busy computer
+
+- **Date / area:** 2026-12-30, `RealFlashChatRepositoryTest` (`:core:messaging`, Android host), during a run of every module with coverage.
+- **Cause, both in the tests:** `chat list reports hasLoaded once Room answers, even when empty` checked for "not loaded" without holding the answer back. `a member removed after the send...` used a stand-in for the delivery table that let a late "sent" overwrite "delivered"; the real SQL never touches a delivered row (`FlashDatabaseInvariantTest`). `delete for everyone sends direct action only for the local author` used a stand-in message table that read a row and wrote it back in two steps, so a status update could undo the deletion, and a plain list that two threads added to. This is the case `ERROR-873` put down to a sleep; the sleep was replaced on 2026-10-31.
+- **Fix:** the first test decides when the database answers. Both stand-ins (`GroupTestFakes`, `RealFlashChatRepositoryTest`) now follow the SQL in one step per row, and the second test makes the acknowledgement arrive before the send returns. Writes to the stand-in message tables hold one lock, as SQLite does, and lists filled by the app's threads are safe to share. That test failed every time with the old stand-in and passes now.
+- **Status:** FIXED. The ten runs of `PERF-A07` are still open.
