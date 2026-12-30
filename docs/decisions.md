@@ -9941,17 +9941,17 @@ Meshtastic's `.proto` files are GPL-3.0, and Flash is Apache-2.0. The Meshtastic
 
 **Revisit when** a hidden device should also search less, which needs the two to be separate in `DiscoveryModePolicy` and `ConnectionModePolicy`.
 
-## ADR-410 · Test tools: property tests, Flow tests, coverage and mutation testing (PROPOSED, 2026-12-28)
+## ADR-410 · Test tools: property tests, Flow tests, coverage and mutation testing (ACCEPTED, 2026-12-30)
 
-**Status.** Trial only. The four tools are applied to four modules. Using them anywhere else waits for the owner's decision T-1 in `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`.
+**Status.** Proposed on 2026-12-28 after a trial in four modules. The owner accepted all four for the whole project on 2026-12-30 (T-1 in `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`).
 
-**Decision proposed.**
+**Decision.**
 
-| Tool | Version | Used for | Trial module |
+| Tool | Version | Used for | First used in |
 |---|---|---|---|
 | Kotest `kotest-property` | 6.0.5 | Generated inputs that shrink to the smallest failing one. The Kotest runner and assertions are not used. | `:core:hub-protocol` |
 | Turbine | 1.2.1 | Waiting for Flow emissions one by one, in virtual time. New or rewritten Flow tests only. | `:core:enterprise` |
-| Kover | 0.9.11 | Coverage, on JVM and Android host tests. Off unless `-Pcoverage` is given. | `:core:transfer`, `:server:identity` |
+| Kover | 0.9.11 | Coverage, on JVM and Android host tests. Applied only when `-Pcoverage` is given, to every module with tests, from the root `build.gradle.kts`. | `:core:transfer`, `:server:identity` |
 | PIT (`info.solidsoft.pitest` 1.19.0, engine 1.22.1) | | Mutation testing of plain JVM server modules. Run by hand, never part of `test`. | `:server:identity` |
 
 **Checked.** Published versions and release notes on Maven Central, the Gradle Plugin Portal and GitHub, 2026-12-28. kotest-property 6.0.5 is the last release built against Kotlin 2.2.0; 6.0.6 and later ask for a standard library newer than this build's 2.2.10. The build still resolves 2.2.10. Kover supports AGP 9 since 0.9.4 and host tests of the multiplatform Android library since 0.9.3.
@@ -9962,4 +9962,6 @@ Meshtastic's `.proto` files are GPL-3.0, and Flash is Apache-2.0. The Meshtastic
 
 **Limits.** PIT sees only the tests of its own module: `DelegationManager` is tested in `:server` and shows as uncovered. Kotlin's compiler-made null checks are excluded from mutation because they are not our code.
 
-**Revisit when** Kotlin moves past 2.2.10, or the owner answers T-1.
+**How far each one goes.** Coverage covers every module now. Property and Flow tests come with the tests that need them, module by module; existing tests are not rewritten for them. PIT is added to a server module when its rules are being closed (stage 8).
+
+**Revisit when** Kotlin moves past 2.2.10.

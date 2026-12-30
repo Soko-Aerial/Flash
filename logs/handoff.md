@@ -38,7 +38,7 @@ All finished feature work is on `feature/test-infrastructure` (worktree `Flash.w
 
 **Next.** Continue the test-infrastructure stream in `Flash.worktrees/test-infra`. Device checks for the merged work are in `docs/testing/TEST-BACKLOG.md` under 2026-12-18 and 2026-12-28.
 
-**Test-infrastructure stream (TQ).** Stage 1 is done (156 rules: 154 covered, 2 ambiguous). Stage 2 trials are done (`ADR-410`, report in §9 of `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`). Next is Stage 3, which waits for owner decision T-1 (use the four tools everywhere). T-5 (A-1..A-4 in `docs/testing/BUSINESS-RULES.md`) is also open.
+**Test-infrastructure stream (TQ), updated 2026-12-30.** Stages 0 to 3 are done: 156 of 156 rules covered, tools adopted (`ADR-410`), coverage measured for every module with a baseline and a check (`docs/testing/TESTING.md` §6). T-1 and T-5 are answered. T-2 (coverage targets) waits for the owner. Next is Stage 4, starting with rules for hub sign-in tokens. The machine restarted on 2026-12-29 and cleared `/tmp`; the batch runner for the `ERROR-1150` namespace now lives in `~/.cache/flash-batch/run-batch.sh`.
 
 ## 2026-12-18 · Review 2026-12-17 fixes (branch `fix/review-2026-12-17`)
 

@@ -3,7 +3,7 @@
 **Written:** 2026-12-10. The owner pasted a full brief ("Comprehensive Kotlin Testing and Business Logic Verification") and asked
 for *"a multi stage plan so i will use a different AI to implement it"*, made *"comprehensive"*, with *"what u expect"*.
 
-**Status (2026-12-28):** Stages 0 and 1 done. Stage 2 trials done; adopting the tools waits for T-1. CI is unchanged. See §9 for the stage reports.
+**Status (2026-12-30):** Stages 0 to 3 done. The owner accepted T-1 and answered T-5. T-2 (coverage targets) is proposed in the Stage 3 report. CI is unchanged. See §9 for the stage reports.
 
 **Branch:** `feature/test-infrastructure`, in its own worktree `C:\Users\KaliOxygen\Downloads\Flash.worktrees\test-infra`.
 - It was created from `feature/master-server` at `634ef279`, which already contains all of `dev`.
@@ -1052,6 +1052,36 @@ See ADR-410 for versions, licences and reasons.
 
 #### Next
 - After T-1: Stage 3, coverage for every module and a baseline file.
+
+**Update 2026-12-30.** The owner accepted T-1 (all four tools, whole project) and all four proposals of T-5. A-1 to A-4 are closed in `docs/testing/BUSINESS-RULES.md`; 156 of 156 rules are COVERED.
+
+### Stage 3 Gate Report — 2026-12-30 — TQ Stage 3: Coverage baseline — DONE (T-2 open)
+
+#### Gate
+- [x] The numbers come from Kover's XML. The script's total equals the total in the merged report: 87,006 of 151,411 lines (57.5%).
+- [x] `tools/testing/coverage-baseline.json` is committed: 31 modules, with their own tests and with all tests.
+- [x] `tools/testing/coverage.py check` passes on the real baseline. It fails when a baseline number is 0.6 or 1 point above the measurement, when a module is missing from the baseline, when a report is missing (`--all`) and when every report is stale.
+
+#### How it is set up
+- One block at the end of the root `build.gradle.kts`, applied only with `-Pcoverage`. An ordinary build does not know the coverage tasks.
+- Left out: generated code (Room, serialization, Compose, Android and Hilt, with the reason beside each) and test helpers in `testFixtures`. No hand-written code. The script reports any measured file it cannot match to the repository; there is none.
+- Numbers and commands: `docs/testing/TESTING.md` §6.
+
+#### Test runs
+- With hardware tests, 12,020 tests: 6 failed, 10 skipped. Four of the failures are the webcam cases known on this computer; two were faults in chat tests (`ERROR-1174`).
+- After the fixes, with `CI=true`: 0 failed in every module.
+
+#### Bugs found
+- `ERROR-1173`: two faults in the hub relay client, found while tracing a failed CI run. Fixed, each with a test that failed on the old code.
+- `ERROR-1174`: three chat tests that failed on a busy computer. Fixed.
+
+#### Decision needed: T-2, coverage targets (proposal)
+1. **No module may drop** by more than 0.5 points. This is the check that exists now; running it on GitHub is part of T-3.
+2. **90% of lines in the code that keeps P0 rules**, reached during Stage 4. 14 of 28 packages are there and 10 more are above 80%. In the four large mixed packages, count the files that keep the rule and not the whole package.
+3. **No percentage for screens.** They are half of the code and mostly drawing. Their behaviour is covered by rules, state tests and device checks.
+
+#### Next
+- Stage 4: rules that are not in the catalogue yet (hub sign-in tokens first), then the P0 packages below 90%.
 
 ---
 

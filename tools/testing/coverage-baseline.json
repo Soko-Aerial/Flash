@@ -1,0 +1,319 @@
+{
+  "measured": {
+    "date": "2026-12-30",
+    "commit": "c360be7b",
+    "system": "Linux"
+  },
+  "modules": {
+    ":app": {
+      "all": {
+        "line": 18.5,
+        "branch": 13.4
+      },
+      "own": {
+        "line": 18.5,
+        "branch": 13.4
+      }
+    },
+    ":core:calling": {
+      "all": {
+        "line": 65.4,
+        "branch": 47.9
+      },
+      "own": {
+        "line": 65.3,
+        "branch": 47.6
+      }
+    },
+    ":core:common": {
+      "all": {
+        "line": 90.3,
+        "branch": 73.4
+      },
+      "own": {
+        "line": 75.0,
+        "branch": 58.1
+      }
+    },
+    ":core:discovery": {
+      "all": {
+        "line": 71.0,
+        "branch": 55.0
+      },
+      "own": {
+        "line": 66.9,
+        "branch": 51.8
+      }
+    },
+    ":core:engine": {
+      "all": {
+        "line": 65.1,
+        "branch": 50.0
+      },
+      "own": {
+        "line": 61.3,
+        "branch": 47.1
+      }
+    },
+    ":core:enterprise": {
+      "all": {
+        "line": 87.0,
+        "branch": 67.8
+      },
+      "own": {
+        "line": 78.6,
+        "branch": 60.7
+      }
+    },
+    ":core:hub-protocol": {
+      "all": {
+        "line": 96.2,
+        "branch": 60.6
+      },
+      "own": {
+        "line": 79.9,
+        "branch": 43.9
+      }
+    },
+    ":core:messaging": {
+      "all": {
+        "line": 87.5,
+        "branch": 66.2
+      },
+      "own": {
+        "line": 86.7,
+        "branch": 65.5
+      }
+    },
+    ":core:network": {
+      "all": {
+        "line": 79.6,
+        "branch": 61.6
+      },
+      "own": {
+        "line": 77.1,
+        "branch": 58.8
+      }
+    },
+    ":core:persistence": {
+      "all": {
+        "line": 79.2,
+        "branch": 60.2
+      },
+      "own": {
+        "line": 70.1,
+        "branch": 57.1
+      }
+    },
+    ":core:ptt": {
+      "all": {
+        "line": 80.3,
+        "branch": 66.8
+      },
+      "own": {
+        "line": 80.2,
+        "branch": 66.7
+      }
+    },
+    ":core:radio": {
+      "all": {
+        "line": 73.1,
+        "branch": 59.1
+      },
+      "own": {
+        "line": 72.0,
+        "branch": 58.8
+      }
+    },
+    ":core:security": {
+      "all": {
+        "line": 88.1,
+        "branch": 66.9
+      },
+      "own": {
+        "line": 85.3,
+        "branch": 64.7
+      }
+    },
+    ":core:swarm": {
+      "all": {
+        "line": 90.3,
+        "branch": 72.7
+      },
+      "own": {
+        "line": 86.1,
+        "branch": 68.7
+      }
+    },
+    ":core:transfer": {
+      "all": {
+        "line": 89.5,
+        "branch": 74.1
+      },
+      "own": {
+        "line": 84.1,
+        "branch": 68.5
+      }
+    },
+    ":desktop": {
+      "all": {
+        "line": 39.2,
+        "branch": 26.7
+      },
+      "own": {
+        "line": 39.2,
+        "branch": 26.7
+      }
+    },
+    ":server": {
+      "all": {
+        "line": 87.1,
+        "branch": 65.2
+      },
+      "own": {
+        "line": 87.1,
+        "branch": 65.2
+      }
+    },
+    ":server:admin": {
+      "all": {
+        "line": 92.3,
+        "branch": 63.3
+      },
+      "own": {
+        "line": 90.0,
+        "branch": 61.7
+      }
+    },
+    ":server:announcements": {
+      "all": {
+        "line": 87.1,
+        "branch": 75.0
+      },
+      "own": {
+        "line": 86.2,
+        "branch": 72.3
+      }
+    },
+    ":server:calls": {
+      "all": {
+        "line": 90.9,
+        "branch": 62.5
+      },
+      "own": {
+        "line": 88.1,
+        "branch": 60.3
+      }
+    },
+    ":server:directory": {
+      "all": {
+        "line": 92.9,
+        "branch": 71.0
+      },
+      "own": {
+        "line": 83.1,
+        "branch": 60.4
+      }
+    },
+    ":server:files": {
+      "all": {
+        "line": 91.7,
+        "branch": 66.2
+      },
+      "own": {
+        "line": 84.9,
+        "branch": 60.7
+      }
+    },
+    ":server:foundation": {
+      "all": {
+        "line": 91.5,
+        "branch": 72.6
+      },
+      "own": {
+        "line": 38.8,
+        "branch": 40.2
+      }
+    },
+    ":server:identity": {
+      "all": {
+        "line": 94.5,
+        "branch": 77.2
+      },
+      "own": {
+        "line": 49.3,
+        "branch": 31.5
+      }
+    },
+    ":server:mail": {
+      "all": {
+        "line": 93.8,
+        "branch": 74.1
+      },
+      "own": {
+        "line": 84.1,
+        "branch": 71.1
+      }
+    },
+    ":server:master": {
+      "all": {
+        "line": 94.8,
+        "branch": 62.3
+      },
+      "own": {
+        "line": 91.1,
+        "branch": 61.4
+      }
+    },
+    ":server:messaging": {
+      "all": {
+        "line": 92.0,
+        "branch": 74.9
+      },
+      "own": {
+        "line": 80.4,
+        "branch": 63.9
+      }
+    },
+    ":ui:callui": {
+      "all": {
+        "line": 40.7,
+        "branch": 36.1
+      },
+      "own": {
+        "line": 40.7,
+        "branch": 36.1
+      }
+    },
+    ":ui:chat": {
+      "all": {
+        "line": 29.0,
+        "branch": 30.3
+      },
+      "own": {
+        "line": 20.1,
+        "branch": 23.3
+      }
+    },
+    ":ui:platform-shims": {
+      "all": {
+        "line": 57.6,
+        "branch": 41.2
+      },
+      "own": {
+        "line": 56.4,
+        "branch": 40.9
+      }
+    },
+    ":ui:theme": {
+      "all": {
+        "line": 73.1,
+        "branch": 58.6
+      },
+      "own": {
+        "line": 54.1,
+        "branch": 40.3
+      }
+    }
+  }
+}

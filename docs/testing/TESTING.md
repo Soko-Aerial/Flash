@@ -2,17 +2,17 @@
 
 > **Status:** Skeleton created in Stage 0 (stream TQ, `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`). Sections beyond the measured baseline will be filled as Stages 1–11 complete.
 
-## 1. Architecture & Frameworks (Stage 2 trials done 2026-12-28; `T-1` open)
+## 1. Architecture & Frameworks
 
 - Test runner: JUnit 4 (`4.13.2`) + `kotlin.test`
 - Coroutines: `kotlinx-coroutines-test` (`1.10.2`)
 - Android host tests: Robolectric (`4.16.1`)
 - Server integration: Ktor `testApplication` + embedded PostgreSQL (`18.7.0`)
-- Tools on trial since 2026-12-28 (`ADR-410`; wider use waits for `T-1`):
-  - **Property tests** (`kotest-property` 6.0.5): `RelayFrameCodecPropertyTest` in `:core:hub-protocol`. Give `PropTestConfig` a fixed seed.
-  - **Flow tests** (Turbine 1.2.1): `HubGroupPolicyMonitorFlowTest` in `:core:enterprise`.
-  - **Coverage** (Kover 0.9.11), only when asked for: `:core:transfer:koverHtmlReport -Pcoverage`, `:server:identity:koverHtmlReport -Pcoverage`.
-  - **Mutation testing** (PIT), by hand: `:server:identity:pitest`, then open `server/identity/build/reports/pitest/index.html`. It sees only the tests of its own module.
+- Adopted for the whole project on 2026-12-30 (`ADR-410`, owner decision `T-1`). Add them to a module when a test there needs them:
+  - **Property tests** (`kotest-property` 6.0.5, `libs.kotest.property`): for codecs, parsers and validators. Give `PropTestConfig` a fixed seed. Example: `RelayFrameCodecPropertyTest` in `:core:hub-protocol`.
+  - **Flow tests** (Turbine 1.2.1, `libs.turbine`): for new or rewritten Flow tests. Example: `HubGroupPolicyMonitorFlowTest` in `:core:enterprise`.
+  - **Coverage** (Kover 0.9.11): every module with tests, only when asked for. See §6.
+  - **Mutation testing** (PIT), by hand, on the plain JVM server modules: `:server:identity:pitest`, then open `server/identity/build/reports/pitest/index.html`. It sees only the tests of its own module.
 
 ## 2. Source-Set Rules (to be filled in Stage 11)
 
@@ -156,3 +156,98 @@ python tools/testing/junit_summary.py --since <unix_epoch_or_iso8601> --details
 - **WRITTEN** means a test was written in a session that could not build. It is not evidence. A build session must run it,
   mutation-check it, and only then change it to COVERED, recording the commit and date in "Last verified".
 - When you change a rule's code, update its `Enforced at` line and rerun both scripts.
+
+## 6. Coverage (Stage 3)
+
+Coverage is measured only with `-Pcoverage`. Without it the plugin is not applied at all, so ordinary builds and CI are unchanged.
+The setup is one block at the end of the root `build.gradle.kts`; it lists the modules without tests and the generated code that is left out.
+
+```bash
+./tools/flash-gradle.sh --no-daemon -Pcoverage :core:transfer:koverXmlReport     # one module, its own tests
+./tools/flash-gradle.sh --no-daemon -Pcoverage :core:transfer:koverHtmlReport    # the same as pages: which lines are not covered
+./tools/flash-gradle.sh --no-daemon -Pcoverage :koverXmlReport                   # every module together; runs every test
+python tools/testing/coverage.py table      # numbers per module
+python tools/testing/coverage.py critical   # packages that enforce a P0 rule
+python tools/testing/coverage.py check      # fails when a module dropped more than 0.5 points below the baseline
+python tools/testing/coverage.py write      # new baseline, tools/testing/coverage-baseline.json
+```
+
+- **Own tests** is what a module's own test tasks cover. **All tests** adds the tests of every other module. The server modules differ most: much of `:server:identity` is tested from `:server`.
+- Set `CI=true` for these runs. Tests that need a camera or sound hardware then skip themselves, as they do on GitHub, so the numbers do not depend on the computer. One failed test leaves its module, and the merged report, without a number.
+- `check` compares whatever has been measured. `check --all` also fails when a number in the baseline was not measured.
+- Raise the baseline in the same commit as the tests that raised it. Lower it only with the reason in that commit. Never leave out hand-written code to raise a number.
+- A covered line was run by a test, not necessarily checked by one. `BUSINESS-RULES.md` and mutation testing answer that second question.
+
+### Measured 2026-12-30 (Linux, `CI=true`, Kover 0.9.11)
+
+| Module | Lines of code | Lines, own tests | Branches, own tests | Lines, all tests | Branches, all tests |
+|---|---:|---:|---:|---:|---:|
+| `:app` | 12,282 | 18.5% | 13.4% | 18.5% | 13.4% |
+| `:core:calling` | 6,828 | 65.3% | 47.6% | 65.4% | 47.9% |
+| `:core:common` | 1,311 | 75.0% | 58.1% | 90.3% | 73.4% |
+| `:core:discovery` | 2,520 | 66.9% | 51.8% | 71.0% | 55.0% |
+| `:core:engine` | 4,325 | 61.3% | 47.1% | 65.1% | 50.0% |
+| `:core:enterprise` | 5,709 | 78.6% | 60.7% | 87.0% | 67.8% |
+| `:core:hub-protocol` | 1,576 | 79.9% | 43.9% | 96.2% | 60.6% |
+| `:core:messaging` | 12,033 | 86.7% | 65.5% | 87.5% | 66.2% |
+| `:core:network` | 5,034 | 77.1% | 58.8% | 79.6% | 61.6% |
+| `:core:persistence` | 1,419 | 70.1% | 57.1% | 79.2% | 60.2% |
+| `:core:ptt` | 1,583 | 80.2% | 66.7% | 80.3% | 66.8% |
+| `:core:radio` | 5,352 | 72.0% | 58.8% | 73.1% | 59.1% |
+| `:core:security` | 2,952 | 85.3% | 64.7% | 88.1% | 66.9% |
+| `:core:swarm` | 4,121 | 86.1% | 68.7% | 90.3% | 72.7% |
+| `:core:transfer` | 3,528 | 84.1% | 68.5% | 89.5% | 74.1% |
+| `:desktop` | 10,283 | 39.2% | 26.7% | 39.2% | 26.7% |
+| `:server` | 1,524 | 87.1% | 65.2% | 87.1% | 65.2% |
+| `:server:admin` | 3,654 | 90.0% | 61.7% | 92.3% | 63.3% |
+| `:server:announcements` | 861 | 86.2% | 72.3% | 87.1% | 75.0% |
+| `:server:calls` | 982 | 88.1% | 60.3% | 90.9% | 62.5% |
+| `:server:directory` | 1,904 | 83.1% | 60.4% | 92.9% | 71.0% |
+| `:server:files` | 663 | 84.9% | 60.7% | 91.7% | 66.2% |
+| `:server:foundation` | 1,607 | 38.8% | 40.2% | 91.5% | 72.6% |
+| `:server:identity` | 2,127 | 49.3% | 31.5% | 94.5% | 77.2% |
+| `:server:mail` | 290 | 84.1% | 71.1% | 93.8% | 74.1% |
+| `:server:master` | 2,576 | 91.1% | 61.4% | 94.8% | 62.3% |
+| `:server:messaging` | 1,432 | 80.4% | 63.9% | 92.0% | 74.9% |
+| `:ui:callui` | 2,917 | 40.7% | 36.1% | 40.7% | 36.1% |
+| `:ui:chat` | 45,192 | 20.1% | 23.3% | 29.0% | 30.3% |
+| `:ui:platform-shims` | 2,553 | 56.4% | 40.9% | 57.6% | 41.2% |
+| `:ui:theme` | 2,273 | 54.1% | 40.3% | 73.1% | 58.6% |
+| **Total** | 151,411 | | | 57.5% | 47.7% |
+
+Together: server 92.1% of lines (17,620), core 80.7% (58,291), screens and hosts (`:app`, `:desktop`, `:ui:*`) 31.4% (75,500).
+
+### Packages that enforce a P0 rule, all tests
+
+Four of these are large packages where only a few files keep the rule: `com.transfer.flash.debug`, `core.calling`, `core.engine` and `persistence.db.dao`.
+
+| Module | Package | P0 rules | Lines | Branches |
+|---|---|---:|---:|---:|
+| `:app` | `com.transfer.flash.debug` | 1 | 12.1% | 8.4% |
+| `:core:calling` | `com.transfer.flash.core.calling` | 2 | 59.5% | 44.4% |
+| `:core:engine` | `com.transfer.flash.core.engine` | 1 | 44.4% | 40.5% |
+| `:core:enterprise` | `com.transfer.flash.core.enterprise` | 3 | 84.2% | 67.1% |
+| `:core:messaging` | `com.transfer.flash.core.messaging` | 7 | 85.3% | 64.1% |
+| `:core:messaging` | `com.transfer.flash.core.messaging.group` | 3 | 86.5% | 55.0% |
+| `:core:messaging` | `com.transfer.flash.core.messaging.protocol` | 6 | 95.4% | 72.9% |
+| `:core:persistence` | `com.transfer.flash.core.persistence.db` | 3 | 81.6% | 55.4% |
+| `:core:persistence` | `com.transfer.flash.core.persistence.db.dao` | 1 | 54.2% | 84.2% |
+| `:core:radio` | `com.transfer.flash.core.radio.wire` | 3 | 96.4% | 72.4% |
+| `:core:security` | `com.transfer.flash.core.security.crypto` | 2 | 80.3% | 61.2% |
+| `:core:security` | `com.transfer.flash.core.security.enterprise` | 3 | 86.5% | 63.6% |
+| `:core:security` | `com.transfer.flash.core.security.group` | 2 | 91.9% | 64.5% |
+| `:core:security` | `com.transfer.flash.core.security.identity` | 1 | 91.7% | 75.0% |
+| `:core:security` | `com.transfer.flash.core.security.pairing` | 3 | 93.9% | 69.6% |
+| `:core:swarm` | `com.transfer.flash.core.swarm.codec` | 1 | 87.4% | 59.7% |
+| `:core:swarm` | `com.transfer.flash.core.swarm.driver` | 2 | 82.1% | 64.0% |
+| `:core:swarm` | `com.transfer.flash.core.swarm.engine` | 6 | 95.0% | 82.1% |
+| `:core:transfer` | `com.transfer.flash.core.transfer` | 2 | 87.0% | 71.7% |
+| `:core:transfer` | `com.transfer.flash.core.transfer.chunked` | 4 | 94.1% | 75.5% |
+| `:server:admin` | `com.transfer.flash.server.admin` | 5 | 92.3% | 63.3% |
+| `:server:files` | `com.transfer.flash.server.files` | 2 | 91.7% | 66.2% |
+| `:server:foundation` | `com.transfer.flash.server.http` | 3 | 95.3% | 75.8% |
+| `:server:foundation` | `com.transfer.flash.server.security` | 1 | 82.7% | 69.4% |
+| `:server:identity` | `com.transfer.flash.server.orgjoin` | 7 | 99.3% | 90.7% |
+| `:server:master` | `com.transfer.flash.server.master` | 8 | 94.8% | 62.3% |
+| `:server:messaging` | `com.transfer.flash.server.mailbox` | 2 | 92.7% | 76.2% |
+| `:server:messaging` | `com.transfer.flash.server.relay` | 2 | 91.5% | 74.3% |

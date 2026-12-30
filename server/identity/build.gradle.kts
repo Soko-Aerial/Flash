@@ -2,7 +2,6 @@
 // invite landing pages. Depends only on `:server:foundation` (MASTER-MULTITENANT-PLAN §6b.2).
 plugins {
     kotlin("jvm")
-    alias(libs.plugins.kover)
     alias(libs.plugins.pitest)
 }
 
@@ -49,11 +48,6 @@ pitest {
     jvmArgs.set(listOf("-Xmx1024m"))
     outputFormats.set(listOf("XML", "HTML"))
     timestampedReports.set(false)
-}
-
-// Coverage is measured only when asked for (-Pcoverage), so ordinary and CI test runs are unchanged.
-kover {
-    currentProject { instrumentation { disabledForAll.set(!providers.gradleProperty("coverage").isPresent) } }
 }
 
 dependencies {

@@ -1,5 +1,20 @@
 # Flash progress | 18 August – 18 December 2026
 
+## 2026-12-30 · Owner's answers, coverage for every module, and two relay faults
+
+- **Four rules settled** (T-5). A finished transfer cannot be retried. The admin console answers a fourth pinned announcement with 409; its page reads the code first, so it does not mistake the limit for somebody else's edit. The hub refuses an encoded `?` or `#` in a path. A lost join reply keeps its message. Each rule's tests failed on the old behaviour.
+- **Test tools adopted** (T-1, `ADR-410` accepted). Coverage is measured for all 31 modules with tests, only with `-Pcoverage`. Baseline and check: `tools/testing/coverage.py`. Server 92.1% of lines, core 80.7%, screens and hosts 31.4%.
+- **Relay client** (`ERROR-1173`). Turning the hub connection off and on twice quickly could close the new session, and an attempt that ended late could leave the app looking connected but unable to send. Found while tracing the CI failure below.
+- **Chat tests** (`ERROR-1174`). Three failed on a busy computer because of their stand-in databases, not the app.
+
+**Verification.** Linux, 2026-12-30, in the `ERROR-1150` namespace. Every module's tests: 12,020 run with hardware tests on, 6 failed (four known webcam cases, two of the chat tests above). After the fixes, with `CI=true`, 0 failed. Console Node tests 149 of 149. Without `-Pcoverage` the coverage tasks do not exist, `:app:assembleDebug` builds, and `:app:lintDebug` reports 0 errors and 155 warnings.
+
+**CI.** `dev` at `31edb893` failed on GitHub (run 52781915931): one test of 328 in `:server`, the reconnect storm. The test looked at the session from before the storm. The new test libraries passed dependency verification there. Lint did not run.
+
+**Not done.** No device checks. The two server changes (409 and the refused paths) need the test server before any deployment (D-16).
+
+**Waiting for the owner.** T-2 (coverage targets; proposal in §9 of the plan).
+
 ## 2026-12-28 · TQ stage 2: test tools on trial, and a real bug behind a flaky test
 
 - **Trials (`ADR-410`, proposed).** Kotest property tests in `:core:hub-protocol`, Turbine in `:core:enterprise`, Kover in `:core:transfer` and `:server:identity`, PIT in `:server:identity`. All four work. The full report is in §9 of `docs/plans/TESTING-INFRASTRUCTURE-PLAN.md`.

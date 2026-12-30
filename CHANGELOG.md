@@ -17,6 +17,8 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 - Fixed: a transfer could keep showing an old state when two updates arrived together.
 
+- Fixed: turning the company hub connection off and on quickly could close the new connection, or leave the app looking connected but unable to send.
+
 - Hub: the admin console answers a fourth pinned announcement with 409, as the protocol says, and still explains the limit of three.
 
 - Hub: a web address with an encoded `?` or `#` in its path is refused.

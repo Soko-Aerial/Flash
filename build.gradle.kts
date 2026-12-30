@@ -63,7 +63,7 @@ plugins {
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.hilt) apply false
     alias(libs.plugins.aboutlibraries) apply false
-    // Stream TQ pilots (ADR-410): applied by :core:transfer and :server:identity only.
+    // Test tools (ADR-410). Kover is applied at the end of this file, only with -Pcoverage; PIT by the server modules that use it.
     alias(libs.plugins.kover) apply false
     alias(libs.plugins.pitest) apply false
     // NOTE (Phase 3 Task 3.1, ADR-023): the kotlinx binary-compatibility-validator
@@ -73,4 +73,38 @@ plugins {
     // here. Removed. The published ABI is instead enforced at the compiler by
     // `explicitApi()` (strict) in every `core/*` module — no symbol reaches the ABI
     // without a deliberate public/internal/@FlashInternalApi decision.
+}
+
+// Test coverage (ADR-410, TQ stage 3). Applied only with -Pcoverage, so ordinary builds, releases and CI do not change.
+// How to run it and what the numbers mean: docs/testing/TESTING.md. Reports are read by tools/testing/coverage.py.
+if (providers.gradleProperty("coverage").isPresent) {
+    // These have no tests of Flash code. Every other module is measured, whatever its number.
+    val withoutTests = setOf(":benchmark", ":sample:consumer", ":sample:consumer-granular", ":sample:consumer-desktop", ":ui:hub-competition-claude")
+    // Code that tools write. Hand-written code is never listed here, however low its coverage.
+    val generated = listOf(
+        "*_Impl", "*_Impl$*", // Room: databases and DAOs
+        "*$\$serializer", // kotlinx.serialization
+        "*ComposableSingletons$*", // Compose compiler: lambdas it lifts out
+        "*.generated.resources.*", // Compose resources: names of the bundled pictures and fonts
+        "*.BuildConfig", "*.R", "*.R$*", // Android Gradle plugin
+        "*.Hilt_*", "*.Dagger*", "*_Factory", "*_Factory$*", "*_Provides*Factory", "*_Provides*Factory$*", "*_HiltModules*", "*_MembersInjector", "*_GeneratedInjector", "hilt_aggregated_deps.*", "dagger.*", // Hilt
+    )
+    // Kover tells modules apart by group and name, and there is a :core:messaging and a :server:messaging.
+    subprojects.filter { it.path.startsWith(":server:") }.forEach { it.group = "com.transfer.flash.server" }
+    fun Project.measureCoverage() {
+        apply(plugin = "org.jetbrains.kotlinx.kover")
+        extensions.configure<kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension> {
+            // The release build type has the same unit tests as debug; running them twice adds nothing.
+            currentProject {
+                instrumentation { disabledForTestTasks.add("testReleaseUnitTest") }
+                sources { excludedSourceSets.add("testFixtures") } // helpers for tests, not code that ships
+            }
+            reports { filters { excludes { classes(generated) } } }
+        }
+    }
+    measureCoverage()
+    subprojects.filter { it.path !in withoutTests && it.buildFile.exists() }.forEach { module ->
+        module.measureCoverage()
+        dependencies.add("kover", dependencies.project(mapOf("path" to module.path)))
+    }
 }

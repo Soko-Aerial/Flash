@@ -65,13 +65,16 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **156 catal
 
 ### Fixed flakes
 
+- **`ERROR-1173`** (`E2eRelayContractTest`, the reconnect storm) checked the session from before the storm. Fixed 2026-12-30, with two faults in the app's relay client found on the way.
+- **`ERROR-1174`** (three `RealFlashChatRepositoryTest` cases) had stand-in databases that lost updates. Fixed 2026-12-30.
 - **`ERROR-1159`** (`ExternalSourcesAndInterceptorTest`) was a lost update in the transfer list of the app itself. Fixed 2026-12-28 with a test that forces the order.
 
 ---
 
 ## 3. Tooling & Infrastructure Limits
 
-- **Stage 2 tools are on trial in four modules** (`ADR-410`): Kover, `kotest-property`, Turbine and PIT. Rolling them out waits for `T-1`.
+- **Coverage is low in screens and hosts** (31.4% of lines in `:app`, `:desktop` and `:ui:*`, against 80.7% in the core and 92.1% on the server). Numbers per module: `TESTING.md` §6. The largest gap is `:ui:chat`: 29.0% of 45,192 lines.
+- **Coverage counts lines that ran**, not lines that were checked. Compose code also has branches the compiler adds, which lowers its branch numbers.
 - **Bulk mutation coverage:** all 8 Stage-1 new tests + `MTEN-R-014`, `XFER-R-004` (desktop), `XFER-R-005`, and `TRUST-R-009` (Android host) have verified manual mutation results; older Stage-0 rules remain `Mutation: not run` until Stage 8 (PIT + `mutate.py`).
 - **Hardware-bound rules** (radio over the air, calls between phones, background limits) stay in [`TEST-BACKLOG.md`](TEST-BACKLOG.md). Their host tests cover the logic only.
 
@@ -80,6 +83,5 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **156 catal
 ## 4. Next Steps
 
 1. **Owner decisions:**
-   - **T-1:** adopt the four trialled tools beyond the trial modules (`ADR-410`);
-   - **T-5 / A-1..A-4:** answer `BUSINESS-RULES.md` §Ambiguities A-1..A-4 (including confirming whether `dev`'s `ENROLL_LOST` fix closes A-4).
-2. **Stage 3 coverage baseline** once `T-1` is answered, then Stage 4+ rule expansion (UI logic, enterprise client sync, CALL/RADIO rules, sign-in tokens). `ERROR-1160` stays open for the Stage 6 flaky-test audit.
+   - **T-2:** coverage targets, proposed in the Stage 3 report of the plan. Until then only the no-regression check applies.
+2. **Stage 4+** rule expansion (UI logic, enterprise client sync, CALL/RADIO rules, sign-in tokens). `ERROR-1160` stays open for the Stage 6 flaky-test audit.
