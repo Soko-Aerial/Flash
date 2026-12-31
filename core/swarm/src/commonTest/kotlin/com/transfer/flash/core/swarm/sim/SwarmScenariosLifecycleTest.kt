@@ -103,6 +103,29 @@ class SwarmScenariosLifecycleTest {
     }
 
     @Test
+    fun `SIM-08b - a cancel among five connected nodes reaches everyone once and then stops`() {
+        val sim = SwarmSimulation(seed = 56L)
+        val (manifest, canonicalBytes) = sim.createManifest(pieceCount = 20, pieceSize = 65536)
+        val origin = sim.addNode("origin", isOrigin = true, manifest = manifest, canonicalBytes = canonicalBytes)
+        val receivers = List(4) {
+            sim.addNode("rx$it", isOrigin = false, manifest = manifest, canonicalBytes = canonicalBytes, seedOffset = it + 1L)
+        }
+        sim.connectAll()
+        sim.announceContent("g1", "m1", "origin", manifest, canonicalBytes)
+
+        origin.processCommands(
+            origin.engine.handle(SwarmEvent.LocalCancel("g1", manifest.root, asOrigin = true, nowMs = sim.clock.nowMs))
+        )
+        fun cancelsSent() = sim.nodes.values.sumOf { node -> node.sentFrames.count { it.second is SwarmFrame.Cancel } }
+        // The guard on the count keeps a runaway from filling the memory: it grows with every hop.
+        sim.queue.runUntil(sim.clock.nowMs + 60_000L) { cancelsSent() > 200 }
+
+        assertTrue(receivers.all { it.cancelled }, "every node cancels")
+        // The owner tells 4 nodes, and each of them passes it on at most once to the 3 it did not hear it from.
+        assertTrue(cancelsSent() <= 4 + 4 * 3, "a cancel must stop travelling, ${cancelsSent()} were sent")
+    }
+
+    @Test
     fun `SIM-09 - non-origin forges cancel ignored and transfer completes`() {
         val sim = SwarmSimulation(seed = 66L)
         val pieceCount = 20
@@ -116,9 +139,11 @@ class SwarmScenariosLifecycleTest {
         sim.announceContent("g1", "m1", "origin", manifest, canonicalBytes)
         sim.startPeriodicTicks(250L)
 
-        // Attacker sends forged cancel (signature invalid)
-        val forgedCancel = SwarmFrame.Cancel("g1", manifest.root, originId = "rxAttacker", messageId = "m1", reason = SwarmTombstoneReason.USER, cancelledAtMs = sim.clock.nowMs, signature = ByteArray(64))
-        rxGood.receiveFrame("rxAttacker", forgedCancel)
+        // One cancel in the owner's name with the attacker's signature, and one the attacker signs correctly as itself.
+        for (claimedOrigin in listOf("origin", "rxAttacker")) {
+            val forgedCancel = SwarmFrame.Cancel("g1", manifest.root, originId = claimedOrigin, messageId = "m1", reason = SwarmTombstoneReason.USER, cancelledAtMs = sim.clock.nowMs, signature = SimNode.simSignature("rxAttacker"))
+            rxGood.receiveFrame("rxAttacker", forgedCancel)
+        }
 
         // Assert rxGood did not cancel
         assertFalse(rxGood.cancelled, "rxGood must not cancel on forged cancel frame")

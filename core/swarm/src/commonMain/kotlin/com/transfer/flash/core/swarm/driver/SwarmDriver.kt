@@ -19,6 +19,8 @@ import com.transfer.flash.core.swarm.codec.SwarmStatement
 import com.transfer.flash.core.swarm.engine.SwarmCommand
 import com.transfer.flash.core.swarm.engine.SwarmEngine
 import com.transfer.flash.core.swarm.engine.SwarmEvent
+import com.transfer.flash.core.swarm.engine.TombstoneKey
+import com.transfer.flash.core.swarm.engine.key
 import com.transfer.flash.core.swarm.model.ContentRoot
 import com.transfer.flash.core.swarm.model.PieceMath
 import com.transfer.flash.core.swarm.model.PieceReadStatus
@@ -111,6 +113,9 @@ public class SwarmDriver(
     private val contentRecords = SyncMap<Pair<String, ContentRoot>, SwarmContentRecord>()
     private val transferIdToKey = SyncMap<String, Pair<String, ContentRoot>>()
     private val keyToTransferId = SyncMap<Pair<String, ContentRoot>, String>()
+
+    /** Further messages that shared the same bytes while they were here or on their way ([SwarmCommand.ShowAlsoAs]). */
+    private val alsoShownAs = SyncMap<Pair<String, ContentRoot>, List<String>>()
 
     private val cachedManifests = SyncMap<ContentRoot, SwarmManifest>()
     private val manifestFragments = SyncMap<ContentRoot, List<ByteArray>>()
@@ -330,7 +335,10 @@ public class SwarmDriver(
         val normalized = record.copy(partialKey = partialKeyFor(record.root, record.groupId))
         contentRecords[normalized.groupId to normalized.root] = normalized
         transferIdToKey[normalized.localTransferId] = normalized.groupId to normalized.root
-        keyToTransferId[normalized.groupId to normalized.root] = normalized.localTransferId
+        val key = normalized.groupId to normalized.root
+        // Another owner means the bytes were shared anew: the rows of the share that ended keep what they showed last.
+        if (keyToTransferId[key] != normalized.localTransferId) alsoShownAs.remove(key)
+        keyToTransferId[key] = normalized.localTransferId
         normalized.manifestBytes?.let { raw ->
             ManifestCodec.decode(raw, normalized.root)?.let { manifest ->
                 cachedManifests[normalized.root] = manifest
@@ -414,7 +422,7 @@ public class SwarmDriver(
                     // OPT-O08-08: a tombstone this device already accepted is not verified again — the Ed25519 check
                     // cost 0.5 ms each and every reconnect re-sent the whole history. The key is only claimed after a
                     // successful signature check, so a forged one cannot shadow the real cancellation.
-                    val key = tb.groupId + "/" + tb.messageId
+                    val key = tb.key()
                     if (verifiedTombstoneKeys.contains(key)) return@filter false
                     val authorKey = groupContext.authorKey(tb.groupId, tb.originId)
                     val stmt = SwarmStatement.cancel(
@@ -694,8 +702,14 @@ public class SwarmDriver(
                     stateStore.putTombstone(cmd.tombstone)
                 }
             }
+            is SwarmCommand.ShowAlsoAs -> {
+                val key = cmd.groupId to cmd.root
+                alsoShownAs[key] = alsoShownAs[key].orEmpty() - cmd.transferId + cmd.transferId
+            }
             is SwarmCommand.PublishRow -> {
-                updateTransferRow(cmd)
+                val key = cmd.groupId to cmd.root
+                updateTransferRow(cmd, keyToTransferId[key] ?: cmd.root.hex)
+                for (transferId in alsoShownAs[key].orEmpty()) updateTransferRow(cmd, transferId)
             }
             is SwarmCommand.Log -> FlashLog.i("SWARM", cmd.line.removePrefix("SWARM: "))
         }
@@ -809,8 +823,8 @@ public class SwarmDriver(
         else -> cmd::class.simpleName ?: "command"
     }
 
-    /** Tombstones this device already verified, keyed `groupId/messageId`; bounded, memory only (OPT-O08-08). */
-    private val verifiedTombstoneKeys = SyncSet<String>()
+    /** Tombstones this device already verified, by announcement and writer; bounded, memory only (OPT-O08-08). */
+    private val verifiedTombstoneKeys = SyncSet<TombstoneKey>()
 
     private fun pruneVerifiedTombstoneKeys() {
         if (verifiedTombstoneKeys.toList().size <= VERIFIED_TOMBSTONE_CAP) return
@@ -847,8 +861,7 @@ public class SwarmDriver(
         return identity.sizeBytes == record.totalSize
     }
 
-    private fun updateTransferRow(cmd: SwarmCommand.PublishRow) {
-        val transferId = keyToTransferId[cmd.groupId to cmd.root] ?: cmd.root.hex
+    private fun updateTransferRow(cmd: SwarmCommand.PublishRow, transferId: String) {
         val record = contentRecords[cmd.groupId to cmd.root]
         val direction = if (record?.role == SwarmRole.ORIGIN) FlashTransferDirection.Sending else FlashTransferDirection.Receiving
 
@@ -1108,7 +1121,6 @@ public class SwarmDriver(
     public suspend fun announceContent(event: SwarmEvent.Announced) {
         restored.await()
         transferIdToKey[event.messageId] = event.groupId to event.root
-        keyToTransferId[event.groupId to event.root] = event.messageId
         // A group's peers must be classified before anything about it is announced to them.
         if (knownGroups.add(event.groupId)) emitMembership(event.groupId, recheckInactive = false)
         rememberGroupTitle(event.groupId)

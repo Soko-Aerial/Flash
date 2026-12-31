@@ -30,7 +30,7 @@ public class SwarmEngine(
 
     private val contents = LinkedHashMap<Pair<String, ContentRoot>, ContentState>()
     private val peers = LinkedHashMap<String, PeerConnectionState>()
-    private val tombstones = LinkedHashMap<Pair<String, String>, SwarmTombstone>()
+    private val tombstones = LinkedHashMap<TombstoneKey, SwarmTombstone>()
 
     /** Contents whose wait reason and row a HAVE touched while the request window was full (OPT-O08-07). */
     private val deferredWaitReasons = HashSet<Pair<String, ContentRoot>>()
@@ -65,7 +65,7 @@ public class SwarmEngine(
         val commands = ArrayList<SwarmCommand>()
         when (event) {
             is SwarmEvent.Announced -> {
-                contentLifecycleHandler.handleAnnounced(event, contents, tombstones, commands) { content ->
+                contentLifecycleHandler.handleAnnounced(event, contents, tombstones, commands, { publishRow(it, commands) }) { content ->
                     publishRow(content, commands)
                     if (content.state == SwarmLifecycleState.ACTIVE) {
                         updateWaitReason(content)
@@ -97,7 +97,7 @@ public class SwarmEngine(
                 }
             }
             is SwarmEvent.TombstonesRestored -> {
-                for (tb in event.tombstones) tombstones.putIfAbsent(tb.groupId to tb.messageId, tb)
+                for (tb in event.tombstones) tombstones.putIfAbsent(tb.key(), tb)
             }
             is SwarmEvent.Restored -> {
                 contentLifecycleHandler.handleRestored(event, contents, tombstones, commands) { content ->
@@ -197,9 +197,7 @@ public class SwarmEngine(
             }
             is SwarmEvent.PieceRead -> {
                 contents[event.groupId to event.root]?.let { content ->
-                    val isTombstoned = (content.groupId to content.messageId) in tombstones ||
-                        isTombstoned(content.groupId, content.root) ||
-                        content.state == SwarmLifecycleState.CANCELLED
+                    val isTombstoned = isTombstoned(content)
                     val isAllowed = isPeerAllowed(content.groupId, event.peerId)
                     serveHandler.handlePieceRead(event, content, isTombstoned, isAllowed, commands) {
                         updateWaitReason(it)
@@ -323,9 +321,8 @@ public class SwarmEngine(
             }
             is SwarmEvent.RequestArrived -> {
                 val content = contents[event.frame.groupId to event.frame.root]
-                val isTombstoned = (event.frame.groupId to (content?.messageId ?: "")) in tombstones ||
-                    isTombstoned(event.frame.groupId, event.frame.root) ||
-                    content?.state == SwarmLifecycleState.CANCELLED
+                val isTombstoned =
+                    if (content != null) isTombstoned(content) else isTombstoned(event.frame.groupId, event.frame.root)
                 serveHandler.handleRequestArrived(
                     e = event,
                     content = content,
@@ -702,19 +699,30 @@ public class SwarmEngine(
                 totalSize = content.totalSize,
                 failReason = content.failReason,
                 cancelReason = if (content.state == SwarmLifecycleState.CANCELLED) {
-                    tombstones[content.groupId to content.messageId]?.reason
+                    tombstones[content.tombstoneKey()]?.reason
                 } else null,
             )
         )
     }
 
-    private fun applyTombstone(tombstone: SwarmTombstone, commands: MutableList<SwarmCommand>) {
-        val key = tombstone.groupId to tombstone.messageId
-        if (key in tombstones) return
+    /**
+     * Applies a cancel whose signature was already checked. The signature only says who wrote it, so it is compared with
+     * the owner of the announcement here (INV-6). A cancel that arrives before its file is kept, under its writer's name.
+     */
+    private fun applyTombstone(tombstone: SwarmTombstone, commands: MutableList<SwarmCommand>): TombstoneOutcome {
+        val announced = contents.values.firstOrNull {
+            it.groupId == tombstone.groupId && it.messageId == tombstone.messageId
+        }
+        if (announced != null && announced.originId != tombstone.originId) {
+            commands.add(SwarmCommand.Log("SWARM: cancel for ${tombstone.root} ignored, its writer did not share the file"))
+            return TombstoneOutcome.NOT_THE_OWNER
+        }
+        val key = tombstone.key()
+        if (key in tombstones) return TombstoneOutcome.ALREADY_KNOWN
         tombstones[key] = tombstone
         commands.add(SwarmCommand.PersistTombstone(tombstone))
 
-        val content = contents[tombstone.groupId to tombstone.root] ?: return
+        val content = contents[tombstone.groupId to tombstone.root] ?: return TombstoneOutcome.NEW
         if (content.messageId == tombstone.messageId) {
             content.activeRequesters.clear()
             content.outstandingServeBytes.clear()
@@ -728,8 +736,13 @@ public class SwarmEngine(
                 publishRow(content, commands)
             }
         }
+        return TombstoneOutcome.NEW
     }
 
+    private fun isTombstoned(content: ContentState): Boolean =
+        content.state == SwarmLifecycleState.CANCELLED || content.tombstoneKey() in tombstones
+
+    /** For bytes this device holds no content of: it can only say that some announcement of them was cancelled. */
     private fun isTombstoned(groupId: String, root: ContentRoot): Boolean {
         return tombstones.values.any { it.groupId == groupId && it.root == root }
     }

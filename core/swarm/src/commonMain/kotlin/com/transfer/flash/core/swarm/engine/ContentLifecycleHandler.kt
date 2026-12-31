@@ -23,18 +23,28 @@ internal class ContentLifecycleHandler(
     fun handleAnnounced(
         e: SwarmEvent.Announced,
         contents: MutableMap<Pair<String, ContentRoot>, ContentState>,
-        tombstones: Map<Pair<String, String>, SwarmTombstone>,
+        tombstones: MutableMap<TombstoneKey, SwarmTombstone>,
         commands: MutableList<SwarmCommand>,
+        onHeldAlready: (ContentState) -> Unit,
         onContentCreated: (ContentState) -> Unit,
     ) {
-        val tombstoneKey = e.groupId to e.messageId
-        if (tombstoneKey in tombstones) {
+        if (TombstoneKey(e.groupId, e.messageId, e.originId) in tombstones) {
             commands.add(SwarmCommand.Log("SWARM: announced content already tombstoned: ${e.root}"))
             return
         }
 
         val key = e.groupId to e.root
-        if (key in contents) return
+        val held = contents[key]
+        if (held != null) {
+            if (held.messageId == e.messageId) return
+            if (held.state != SwarmLifecycleState.CANCELLED && held.state != SwarmLifecycleState.FAILED) {
+                // The same bytes are here or on their way: the second message shows this transfer, nothing starts over.
+                commands.add(SwarmCommand.ShowAlsoAs(e.groupId, e.root, e.messageId))
+                onHeldAlready(held)
+                return
+            }
+            // That share is over. A cancel ends one share of a file, not the file for ever (ADR-072 point 5): start anew.
+        }
 
         val role = if (e.isOrigin || e.originId == localDeviceId) SwarmRole.ORIGIN else SwarmRole.RECEIVER
         val autoAccept = e.autoAccept ?: config.autoAcceptIncoming
@@ -71,6 +81,7 @@ internal class ContentLifecycleHandler(
             content.bytesDone = content.totalSize
         }
         contents[key] = content
+        tombstones.dropWrittenByOthers(content)
 
         commands.add(SwarmCommand.PersistRecord(content.toRecord(e.nowMs)))
         onContentCreated(content)
@@ -83,7 +94,7 @@ internal class ContentLifecycleHandler(
     fun handleRestored(
         e: SwarmEvent.Restored,
         contents: MutableMap<Pair<String, ContentRoot>, ContentState>,
-        tombstones: Map<Pair<String, String>, SwarmTombstone>,
+        tombstones: MutableMap<TombstoneKey, SwarmTombstone>,
         commands: MutableList<SwarmCommand>,
         onRestored: (ContentState) -> Unit,
     ) {
@@ -149,9 +160,10 @@ internal class ContentLifecycleHandler(
             content.bytesDone = done
         }
         contents[key] = content
+        tombstones.dropWrittenByOthers(content)
 
         var changed = restoredState != r.state
-        val tombstoned = (r.groupId to r.messageId) in tombstones
+        val tombstoned = content.tombstoneKey() in tombstones
         if (tombstoned && content.state != SwarmLifecycleState.COMPLETE && content.state != SwarmLifecycleState.CANCELLED) {
             content.state = SwarmLifecycleState.CANCELLED
             commands.add(SwarmCommand.DeletePartial(content.groupId, content.root))
@@ -278,7 +290,7 @@ internal class ContentLifecycleHandler(
         e: SwarmEvent.CancelArrived,
         peers: Map<String, PeerConnectionState>,
         isPeerAllowed: (String, String) -> Boolean,
-        applyTombstone: (SwarmTombstone) -> Unit,
+        applyTombstone: (SwarmTombstone) -> TombstoneOutcome,
         commands: MutableList<SwarmCommand>,
     ) {
         if (!e.signatureValid) {
@@ -287,8 +299,12 @@ internal class ContentLifecycleHandler(
             return
         }
 
-        val tombstone = e.frame.toTombstone()
-        applyTombstone(tombstone)
+        val outcome = applyTombstone(e.frame.toTombstone())
+        if (outcome == TombstoneOutcome.NOT_THE_OWNER) {
+            // Whoever wrote it is struck; a member that only passed it on may not have known the file yet.
+            if (e.peerId == e.frame.originId) strikeBook.recordStrike(e.peerId, e.frame.root)
+            return
+        }
 
         commands.add(
             SwarmCommand.Send(
@@ -297,6 +313,8 @@ internal class ContentLifecycleHandler(
             )
         )
 
+        // Passed on the first time only: every member does the same, so repeating it would never end.
+        if (outcome != TombstoneOutcome.NEW) return
         for ((peerId, peer) in peers) {
             if (peerId != e.peerId && peer.isConnected && peer.hasSw1Feature && isPeerAllowed(e.frame.groupId, peerId)) {
                 commands.add(SwarmCommand.Send(peerId, e.frame))

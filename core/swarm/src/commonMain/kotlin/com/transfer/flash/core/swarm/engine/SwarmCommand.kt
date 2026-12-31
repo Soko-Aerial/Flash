@@ -133,6 +133,13 @@ public sealed interface SwarmCommand {
         public val tombstone: SwarmTombstone,
     ) : SwarmCommand
 
+    /** The same bytes were shared in another message: from now on that message shows this content's row too. */
+    public data class ShowAlsoAs(
+        public val groupId: String,
+        public val root: ContentRoot,
+        public val transferId: String,
+    ) : SwarmCommand
+
     /** Updates UI state row via bridge. */
     public data class PublishRow(
         public val groupId: String,

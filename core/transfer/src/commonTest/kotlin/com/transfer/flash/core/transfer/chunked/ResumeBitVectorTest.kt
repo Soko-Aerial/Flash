@@ -109,6 +109,33 @@ class ResumeBitVectorTest {
         assertEquals(3, local.receivedCount)
     }
 
+    /** A larger vector must not add chunks past the end: the count would then say "complete" with chunks still missing. */
+    @Test
+    fun `merging another vector unions it and ignores chunks past the end of this one`() {
+        val local = vector(70, 0, 65)
+        local.reconcile(vector(128, 65, 69, 70, 71, 127))
+        assertEquals(listOf(0, 65, 69), local.doneIndexes())
+        assertEquals(3, local.receivedCount)
+
+        val nearlyDone = vector(3, 0, 1)
+        nearlyDone.reconcile(vector(8, 5))
+        assertFalse(nearlyDone.isComplete(), "chunk 2 is still missing")
+
+        val wide = vector(200, 199)
+        wide.reconcile(vector(10, 3))
+        assertEquals(listOf(3, 199), wide.doneIndexes())
+        assertEquals(2, wide.receivedCount)
+    }
+
+    @Test
+    fun `visiting the missing chunks gives the same ones as the list`() {
+        val v = vector(130, 0, 64, 129)
+        val visited = mutableListOf<Int>()
+        v.forEachMissingIndex { visited.add(it) }
+        assertEquals(v.missingIndexes(), visited)
+        assertEquals(127, visited.size)
+    }
+
     @Test
     fun `receivedIndexesNotIn returns only the delta and never mutates either vector`() {
         val confirmed = ResumeBitVector(200)

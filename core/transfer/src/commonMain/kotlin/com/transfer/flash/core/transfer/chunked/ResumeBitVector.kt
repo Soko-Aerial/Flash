@@ -177,17 +177,10 @@ public class ResumeBitVector(public val totalChunks: Int) {
      * avoiding boxed Collection<Int> allocations.
      */
     public fun reconcile(other: ResumeBitVector) {
-        val wordLimit = minOf(words.size, other.words.size)
-        var newReceived = 0
-        for (w in 0 until wordLimit) {
-            val combined = words[w] or other.words[w]
-            words[w] = combined
-            newReceived += combined.countOneBits()
-        }
-        for (w in wordLimit until words.size) {
-            newReceived += words[w].countOneBits()
-        }
-        received = newReceived
+        for (w in 0 until minOf(words.size, other.words.size)) words[w] = words[w] or other.words[w]
+        // A longer vector shares this one's last word. Its extra chunks would count as received here and hide missing ones.
+        clearPaddingBits()
+        recount()
     }
 
     /**

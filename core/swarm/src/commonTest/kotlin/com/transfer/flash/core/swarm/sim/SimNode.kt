@@ -145,8 +145,8 @@ class SimNode(
                 processCommands(cmds)
             }
             is SwarmFrame.Cancel -> {
-                // In simulation, verify against declared originId in frame
-                val sigValid = frame.originId == "origin" || frame.originId == id
+                // As in the real driver: valid means "written by the member it names", not "written by the file's owner".
+                val sigValid = frame.signature.contentEquals(simSignature(frame.originId))
                 val cmds = engine.handle(SwarmEvent.CancelArrived(senderId, frame, sigValid, clock.nowMs))
                 processCommands(cmds)
             }
@@ -264,7 +264,7 @@ class SimNode(
                         messageId = cmd.messageId,
                         reason = cmd.reason,
                         cancelledAtMs = cmd.cancelledAtMs,
-                        signature = ByteArray(64) { 1 },
+                        signature = simSignature(id),
                     )
                     queue.schedule(0L) {
                         val nextCmds = engine.handle(
@@ -297,6 +297,9 @@ class SimNode(
                     if (cmd.state == SwarmLifecycleState.FAILED) failed = true
                     if (cmd.state == SwarmLifecycleState.CANCELLED) cancelled = true
                 }
+                is SwarmCommand.ShowAlsoAs -> {
+                    // One row per node is enough for the simulation.
+                }
                 is SwarmCommand.RequestSession -> {
                     // Host session request - simulated direct link handles it
                 }
@@ -305,6 +308,11 @@ class SimNode(
                 }
             }
         }
+    }
+
+    companion object {
+        /** Stands in for a signature by [memberId]'s own key. */
+        fun simSignature(memberId: String): ByteArray = Sha256.digest(memberId.encodeToByteArray())
     }
 
     private fun getPeerNode(peerId: String): SimNode? = network.getNode(peerId)

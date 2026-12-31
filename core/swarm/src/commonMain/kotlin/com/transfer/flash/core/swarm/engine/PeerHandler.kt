@@ -15,7 +15,7 @@ import com.transfer.flash.core.swarm.model.SwarmTombstone
 internal class PeerHandler(
     private val peers: MutableMap<String, PeerConnectionState>,
     private val contents: MutableMap<Pair<String, ContentRoot>, ContentState>,
-    private val tombstones: MutableMap<Pair<String, String>, SwarmTombstone>,
+    private val tombstones: MutableMap<TombstoneKey, SwarmTombstone>,
     private val sharesContent: (ContentState) -> Boolean,
     private val applyTombstone: (SwarmTombstone, MutableList<SwarmCommand>) -> Unit,
 ) {
