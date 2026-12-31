@@ -31,6 +31,7 @@ import com.transfer.flash.core.network.resilience.ConnectionHealthAggregator
 import com.transfer.flash.core.network.resilience.DuplicateSessionDecision
 import com.transfer.flash.core.common.resilience.ReconnectPolicy
 import com.transfer.flash.core.network.resilience.ReconnectStagger
+import com.transfer.flash.core.network.resilience.RedialJobs
 import com.transfer.flash.core.network.resilience.SessionHardeningPolicy
 import com.transfer.flash.core.network.tls.TlsOptions
 import java.security.cert.CertificateException
@@ -165,7 +166,7 @@ public class WsFlashNetwork(
     private val reconnectTargets = ConcurrentHashMap<String, Endpoint>()
 
     /** deviceId -> in-flight reconnect loop (one per peer). */
-    private val reconnectJobs = ConcurrentHashMap<String, Job>()
+    private val reconnectJobs = RedialJobs(scope)
 
     /** deviceId -> its backoff counter; reset on a stable (re)connect. */
     private val reconnectPolicies = ConcurrentHashMap<String, ReconnectPolicy>()
@@ -271,8 +272,7 @@ public class WsFlashNetwork(
         // onSessionDisconnected from scheduling new attempts; clearing targets/jobs makes it explicit
         // and stops the network watcher from kicking redials against a stopped network.
         stopNetworkWatcher()
-        reconnectJobs.values.forEach { it.cancel() }
-        reconnectJobs.clear()
+        reconnectJobs.cancelAll()
         reconnectTargets.clear()
         reconnectPolicies.clear()
         localDisconnects.clear()
@@ -283,7 +283,9 @@ public class WsFlashNetwork(
         earlyFrames.clear()
         pendingPeerFrames.clear()
 
-        sessionsById.values.forEach { it.disconnect("Network stopped") }
+        // Under the lock: a session registered before this line is closed here, a later one is refused (ERROR-1178).
+        val open = synchronized(registryLock) { sessionsById.values.toList() }
+        open.forEach { it.disconnect("Network stopped") }
         sessionsById.clear()
         sessionByConnection.clear()
 
@@ -320,7 +322,7 @@ public class WsFlashNetwork(
         val old = reconnectTargets[deviceId] ?: return
         if (old == fresh || !reconnectTargets.replace(deviceId, old, fresh)) return
         reconnectPolicies.remove(deviceId)
-        if (reconnectJobs.containsKey(deviceId)) scheduleReconnect(deviceId, immediate = true)
+        if (reconnectJobs.isRunning(deviceId)) scheduleReconnect(deviceId, immediate = true)
     }
 
     /**
@@ -545,7 +547,7 @@ public class WsFlashNetwork(
         localDisconnects.add(deviceId.value)
         reconnectTargets.remove(deviceId.value)
         reconnectPolicies.remove(deviceId.value)
-        reconnectJobs.remove(deviceId.value)?.cancel()
+        reconnectJobs.cancel(deviceId.value)
 
         val session = synchronized(registryLock) {
             val s = sessionsById.remove(deviceId)
@@ -681,6 +683,11 @@ public class WsFlashNetwork(
         // line below is I/O (stderr + a file sink on desktop), and the registry lock is shared with
         // every other registration. A `null` here means the session was admitted.
         val rejected = synchronized(registryLock) {
+            // ERROR-1178: stop() may have run since this connection finished its greeting.
+            if (!running.get()) return@synchronized "the network has stopped"
+            // ERROR-1188: the other device may have hung up since its greeting. Nobody would take a dead session off the
+            // list again, and it must not take the place of a working one.
+            if (!session.connection.isOpen) return@synchronized "the connection has already closed"
             val existing = sessionsById[session.peerDeviceId]
             val isReplacement = existing != null
             if (!isReplacement && !hardeningPolicy.canAcceptSession(sessionsById.size)) {
@@ -758,6 +765,11 @@ public class WsFlashNetwork(
             "features" to session.peer.features.sorted().joinToString(",").ifEmpty { null },
             "adopted" to (superseded != null),
         )
+        // ERROR-1188: it may also close between the check above and its entry in the list. `onConnectionClosed` then found
+        // no session, so the close is reported here. Whoever removes the entry reports it, so it happens once.
+        if (!session.connection.isOpen && sessionByConnection.remove(session.connection) != null) {
+            session.onClosed("Closed while it was being listed")
+        }
         refreshState()
         refreshHealthFromSessions()
         return true
@@ -925,7 +937,7 @@ public class WsFlashNetwork(
         localDisconnects.add(deviceId)
         reconnectTargets.remove(deviceId)
         reconnectPolicies.remove(deviceId)
-        reconnectJobs.remove(deviceId)?.cancel()
+        reconnectJobs.cancel(deviceId)
     }
 
     private fun onSessionDisconnected(session: WsSession, reason: String = "") {
@@ -988,57 +1000,51 @@ public class WsFlashNetwork(
      *   floor so the original dialer's faster loop usually wins the race.
      */
     private fun scheduleReconnect(deviceId: String, immediate: Boolean, backup: Boolean = false) {
-        reconnectJobs.remove(deviceId)?.cancel()
         // Read when the loop is scheduled: a storm that has ended must not delay a later loop.
         val staggerMs = synchronized(registryLock) { reconnectStagger.firstAttemptDelayMs(deviceId, nowMs()) }
-        val job = scope.launch {
-            try {
-                var first = true
-                // ERROR-031: the exit condition is a LIVE session, not a session-shaped map entry. A
-                // socket that died without the watchdog noticing used to end this loop on its first
-                // iteration, and [registerSession]'s same-direction supersede — the thing that would
-                // have replaced it — was never reached.
-                while (isActive &&
-                    running.get() &&
-                    redialTargetOf(deviceId, backup) != null &&
-                    !hasLiveSession(deviceId)
-                ) {
-                    val policy = reconnectPolicies.getOrPut(deviceId) {
-                        ReconnectPolicy(
-                            // PC5: the connection mode sets the dialer's floor (ECO 2 s, BOOST 250 ms).
-                            baseMs = if (backup) backupRedialBaseMs else transportProfile().reconnectBaseMs,
-                            // ERROR-033: the single most load-bearing number for "does this device come
-                            // back". A device that needs seconds to reassociate on a mesh roam is
-                            // exactly the device that must not then wait out a 30 s ceiling before its
-                            // next attempt — two seconds of radio outage used to become half a minute
-                            // of "offline". Read at loop start, so a tier pinned mid-outage applies to
-                            // the loop that is still running.
-                            capMs = transportProfile().reconnectCapMs,
-                            random01 = { ThreadLocalRandom.current().nextDouble() },
-                        )
-                    }
-                    if (!(first && immediate)) {
-                        delay(policy.nextDelay() + if (first) staggerMs else 0L)
-                    } else if (staggerMs > 0L) {
-                        delay(staggerMs)
-                    }
-                    first = false
-
-                    // Re-check after the sleep: state may have changed while we backed off.
-                    if (!running.get() || hasLiveSession(deviceId)) break
-                    val target = redialTargetOf(deviceId, backup) ?: break
-
-                    val result = runSuspendCatching { connectManual(target.host, target.port, deviceId) }.getOrNull()
-                    if (result is FlashResult.Success) {
-                        // connectManual already reset the policy on success; nothing more to do.
-                        break
-                    }
+        reconnectJobs.replace(deviceId) {
+            var first = true
+            // ERROR-031: the exit condition is a LIVE session, not a session-shaped map entry. A
+            // socket that died without the watchdog noticing used to end this loop on its first
+            // iteration, and [registerSession]'s same-direction supersede — the thing that would
+            // have replaced it — was never reached.
+            while (isActive &&
+                running.get() &&
+                redialTargetOf(deviceId, backup) != null &&
+                !hasLiveSession(deviceId)
+            ) {
+                val policy = reconnectPolicies.getOrPut(deviceId) {
+                    ReconnectPolicy(
+                        // PC5: the connection mode sets the dialer's floor (ECO 2 s, BOOST 250 ms).
+                        baseMs = if (backup) backupRedialBaseMs else transportProfile().reconnectBaseMs,
+                        // ERROR-033: the single most load-bearing number for "does this device come
+                        // back". A device that needs seconds to reassociate on a mesh roam is
+                        // exactly the device that must not then wait out a 30 s ceiling before its
+                        // next attempt — two seconds of radio outage used to become half a minute
+                        // of "offline". Read at loop start, so a tier pinned mid-outage applies to
+                        // the loop that is still running.
+                        capMs = transportProfile().reconnectCapMs,
+                        random01 = { ThreadLocalRandom.current().nextDouble() },
+                    )
                 }
-            } finally {
-                coroutineContext[Job]?.let { thisJob -> reconnectJobs.remove(deviceId, thisJob) }
+                if (!(first && immediate)) {
+                    delay(policy.nextDelay() + if (first) staggerMs else 0L)
+                } else if (staggerMs > 0L) {
+                    delay(staggerMs)
+                }
+                first = false
+
+                // Re-check after the sleep: state may have changed while we backed off.
+                if (!running.get() || hasLiveSession(deviceId)) break
+                val target = redialTargetOf(deviceId, backup) ?: break
+
+                val result = runSuspendCatching { connectManual(target.host, target.port, deviceId) }.getOrNull()
+                if (result is FlashResult.Success) {
+                    // connectManual already reset the policy on success; nothing more to do.
+                    break
+                }
             }
         }
-        reconnectJobs[deviceId] = job
     }
 
     /**
@@ -1061,7 +1067,7 @@ public class WsFlashNetwork(
      * would otherwise redundantly dial at the same moment, cutting connect-glare re-entry
      * (ERROR-023).
      */
-    public fun isReconnectInFlight(deviceId: String): Boolean = reconnectJobs.containsKey(deviceId)
+    public fun isReconnectInFlight(deviceId: String): Boolean = reconnectJobs.isRunning(deviceId)
 
     /**
      * Starts the [AndroidNetworkWatcher] (no-op when [context] is null, e.g. JVM tests). On a fresh

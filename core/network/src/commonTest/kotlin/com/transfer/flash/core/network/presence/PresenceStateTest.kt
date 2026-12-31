@@ -128,6 +128,17 @@ class PresenceStateTest {
         assertTrue(b.state.reachable(config.refreshMs, b.view()).isEmpty())
     }
 
+    /** The one above ends early: B asks for nobody. Here B does ask, for someone else, and still hears nothing about C. */
+    @Test
+    fun aContactTheReceiverDidNotAskForIsNotReportedWhenItAsksForOthers() {
+        val (a, b, c) = triangle()
+        b.trusted = setOf("A", "D") // B has never met C
+        settle(0, a, b, c)
+        settle(config.refreshMs, a, b, c)
+        assertTrue(wire.any { it.first == "B" && it.second == "A" && (it.third as? PresenceFrame.Want)?.hashes?.size == 1 })
+        assertFalse("C" in reportedTo("B"))
+    }
+
     @Test
     fun aGhostDeviceIsNeverLeaked() {
         val (a, b, c) = triangle()
@@ -148,6 +159,19 @@ class PresenceStateTest {
         c.ghost = true
         settle(2_000, a, b, c)
         assertTrue(b.state.reachable(2_000, b.view()).isEmpty())
+    }
+
+    @Test
+    fun aReporterThatGoesGhostWithdrawsItsReportsAndSendsNoMore() {
+        val (a, b, c) = triangle()
+        settle(0, a, b, c)
+        assertEquals(setOf("C"), b.state.reachable(0, b.view()))
+        wire.clear()
+        a.ghost = true
+        settle(2_000, a, b, c)
+        assertTrue(b.state.reachable(2_000, b.view()).isEmpty())
+        settle(2_000 + config.refreshMs, a, b, c)
+        assertEquals(emptySet(), reportedTo("B"))
     }
 
     @Test

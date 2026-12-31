@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -383,10 +384,10 @@ class WsFlashNetworkTest {
                 "Endpoint memory must still hold the route, or the veto is untested",
                 serverNetwork!!.endpointOf(clientId),
             )
-            assertFalse(
-                "A locally disconnected peer must not be backup-redialed",
-                serverNetwork!!.isReconnectInFlight(clientId),
-            )
+            // Watched, not sampled: the redial is scheduled just after the session leaves the list, so one look could
+            // come too early. 500 ms covers the 150 ms backup delay and ends before the client's own redial.
+            val redialled = withTimeoutOrNull(500L) { while (!serverNetwork!!.isReconnectInFlight(clientId)) delay(5); true }
+            assertEquals("A locally disconnected peer must not be backup-redialed", null, redialled)
         }
     }
 
@@ -412,12 +413,8 @@ class WsFlashNetworkTest {
 
             // The old network is gone: the host stops, the client's session drops and its redial loop starts.
             serverNetwork!!.stop()
-            withTimeout(10_000L) {
-                while (clientNetwork!!.activeSessions.value.isNotEmpty()) delay(25)
-            }
-            withTimeout(5_000L) {
-                while (!clientNetwork!!.isReconnectInFlight(hostId)) delay(25)
-            }
+            eventually("the old session to drop") { clientNetwork!!.activeSessions.value.isEmpty() }
+            eventually("the redial loop to start") { clientNetwork!!.isReconnectInFlight(hostId) }
 
             // The host is back, somewhere else, and discovery says so. The test must move the host to a port the stale
             // route cannot reach, otherwise a redial to the dead address would also "work" and prove nothing. Asking for
@@ -438,9 +435,7 @@ class WsFlashNetworkTest {
             assertTrue("the test needs a different port (got $oldPort ten times)", newPort != oldPort)
             clientNetwork!!.rememberEndpoint(hostId, "127.0.0.1", newPort)
 
-            withTimeout(10_000L) {
-                while (clientNetwork!!.activeSessions.value[FlashDeviceId(hostId)] == null) delay(25)
-            }
+            eventually("a session on the new route") { clientNetwork!!.activeSessions.value[FlashDeviceId(hostId)] != null }
         }
     }
 
@@ -668,5 +663,10 @@ class WsFlashNetworkTest {
                 while (serverNetwork!!.hasLiveSession(clientId)) delay(25)
             }
         }
+    }
+
+    /** Waits for [condition], and says what it waited for when it does not come. */
+    private suspend fun eventually(what: String, timeoutMs: Long = 10_000L, condition: () -> Boolean) {
+        withTimeoutOrNull(timeoutMs) { while (!condition()) delay(25) } ?: throw AssertionError("timed out waiting for $what")
     }
 }

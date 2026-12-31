@@ -135,7 +135,13 @@ public class WsTransferServer(
                 continue
             }
             inFlightSockets.add(client)
-            launch {
+            // The admission slot must come back even when this coroutine never starts (the accept loop's scope can
+            // be cancelled between tryAdmit and launch), so it is released from the job's completion handler rather
+            // than a finally inside the body. A socket whose handler never ran is closed here; one that ran leaves
+            // its socket to the WsConnection that owns it.
+            val started = java.util.concurrent.atomic.AtomicBoolean(false)
+            val sessionJob = launch {
+                started.set(true)
                 var activeSocket: Socket = client
                 // Audit S1: the client's TLS leaf, captured when the (lazy) server handshake runs inside
                 // handshake() below, then carried on the WsConnection for the post-HELLO binding.
@@ -177,10 +183,13 @@ public class WsTransferServer(
                         runCatching { activeSocket.close() }
                     }
                 } finally {
-                    handshakeAdmission.release(remoteHost)
                     inFlightSockets.remove(client)
                     inFlightSockets.remove(activeSocket)
                 }
+            }
+            sessionJob.invokeOnCompletion {
+                handshakeAdmission.release(remoteHost)
+                if (!started.get()) runCatching { client.close() }
             }
         }
     }

@@ -28,6 +28,7 @@ import com.transfer.flash.core.network.remembered.RouteObserver
 import com.transfer.flash.core.network.resilience.ConnectionHealthAggregator
 import com.transfer.flash.core.common.resilience.ReconnectPolicy
 import com.transfer.flash.core.network.resilience.ReconnectStagger
+import com.transfer.flash.core.network.resilience.RedialJobs
 import com.transfer.flash.core.network.resilience.SessionHardeningPolicy
 import com.transfer.flash.core.network.tls.TlsOptions
 import java.security.cert.CertificateException
@@ -39,7 +40,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
@@ -140,7 +140,7 @@ public class JvmWsFlashNetwork(
     // get the slower backup loop off knownEndpoints. Only dialers redial on Android — here every
     // peer can be either.
     private val reconnectTargets = ConcurrentHashMap<String, Endpoint>()
-    private val reconnectJobs = ConcurrentHashMap<String, Job>()
+    private val reconnectJobs = RedialJobs(scope)
     private val reconnectPolicies = ConcurrentHashMap<String, ReconnectPolicy>()
     private val localDisconnects = ConcurrentHashMap.newKeySet<String>()
 
@@ -206,8 +206,7 @@ public class JvmWsFlashNetwork(
         server?.stop()
         server = null
 
-        reconnectJobs.values.forEach { it.cancel() }
-        reconnectJobs.clear()
+        reconnectJobs.cancelAll()
         reconnectTargets.clear()
         reconnectPolicies.clear()
         localDisconnects.clear()
@@ -217,7 +216,9 @@ public class JvmWsFlashNetwork(
         earlyFrames.clear()
         pendingPeerFrames.clear()
 
-        sessionsById.values.forEach { it.disconnect("Network stopped") }
+        // Under the lock: a session registered before this line is closed here, a later one is refused (ERROR-1178).
+        val open = synchronized(registryLock) { sessionsById.values.toList() }
+        open.forEach { it.disconnect("Network stopped") }
         sessionsById.clear()
         sessionByConnection.clear()
 
@@ -250,7 +251,7 @@ public class JvmWsFlashNetwork(
         val old = reconnectTargets[deviceId] ?: return
         if (old == fresh || !reconnectTargets.replace(deviceId, old, fresh)) return
         reconnectPolicies.remove(deviceId)
-        if (reconnectJobs.containsKey(deviceId)) scheduleReconnect(deviceId, immediate = true)
+        if (reconnectJobs.isRunning(deviceId)) scheduleReconnect(deviceId, immediate = true)
     }
 
     override fun forgetEndpoint(deviceId: String) {
@@ -454,7 +455,7 @@ public class JvmWsFlashNetwork(
         localDisconnects.add(deviceId.value)
         reconnectTargets.remove(deviceId.value)
         reconnectPolicies.remove(deviceId.value)
-        reconnectJobs.remove(deviceId.value)?.cancel()
+        reconnectJobs.cancel(deviceId.value)
 
         val session = synchronized(registryLock) {
             val s = sessionsById.remove(deviceId)
@@ -561,6 +562,11 @@ public class JvmWsFlashNetwork(
         // line below is I/O (stderr + a file sink on desktop), and the registry lock is shared with
         // every other registration. A `null` here means the session was admitted.
         val rejected = synchronized(registryLock) {
+            // ERROR-1178: stop() may have run since this connection finished its greeting.
+            if (!running.get()) return@synchronized "the network has stopped"
+            // ERROR-1188: the other device may have hung up since its greeting. Nobody would take a dead session off the
+            // list again, and it must not take the place of a working one.
+            if (!session.connection.isOpen) return@synchronized "the connection has already closed"
             val existing = sessionsById[session.peerDeviceId]
             val isReplacement = existing != null
             if (!isReplacement && !hardeningPolicy.canAcceptSession(sessionsById.size)) {
@@ -624,6 +630,11 @@ public class JvmWsFlashNetwork(
             "features" to session.peer.features.sorted().joinToString(",").ifEmpty { null },
             "adopted" to (superseded != null),
         )
+        // ERROR-1188: it may also close between the check above and its entry in the list. `onConnectionClosed` then found
+        // no session, so the close is reported here. Whoever removes the entry reports it, so it happens once.
+        if (!session.connection.isOpen && sessionByConnection.remove(session.connection) != null) {
+            session.onClosed("Closed while it was being listed")
+        }
         refreshState()
         refreshHealthFromSessions()
         return true
@@ -746,7 +757,7 @@ public class JvmWsFlashNetwork(
         localDisconnects.add(deviceId)
         reconnectTargets.remove(deviceId)
         reconnectPolicies.remove(deviceId)
-        reconnectJobs.remove(deviceId)?.cancel()
+        reconnectJobs.cancel(deviceId)
     }
 
     private fun onSessionDisconnected(session: WsSession, reason: String = "") {
@@ -782,45 +793,39 @@ public class JvmWsFlashNetwork(
     // ------------------------------------------------------------------
 
     private fun scheduleReconnect(deviceId: String, immediate: Boolean, backup: Boolean = false) {
-        reconnectJobs.remove(deviceId)?.cancel()
         // Read when the loop is scheduled: a storm that has ended must not delay a later loop.
         val staggerMs = synchronized(registryLock) { reconnectStagger.firstAttemptDelayMs(deviceId, nowMs()) }
-        val job = scope.launch {
-            try {
-                var first = true
-                while (isActive &&
-                    running.get() &&
-                    redialTargetOf(deviceId, backup) != null &&
-                    !hasLiveSession(deviceId)
-                ) {
-                    val policy = reconnectPolicies.getOrPut(deviceId) {
-                        ReconnectPolicy(
-                            // PC5: the connection mode sets the dialer's floor (ECO 2 s, BOOST 250 ms).
-                            baseMs = if (backup) backupRedialBaseMs else transportProfile().reconnectBaseMs,
-                            capMs = transportProfile().reconnectCapMs,
-                            random01 = { ThreadLocalRandom.current().nextDouble() },
-                        )
-                    }
-                    if (!(first && immediate)) {
-                        delay(policy.nextDelay() + if (first) staggerMs else 0L)
-                    } else if (staggerMs > 0L) {
-                        delay(staggerMs)
-                    }
-                    first = false
-
-                    if (!running.get() || hasLiveSession(deviceId)) break
-                    val target = redialTargetOf(deviceId, backup) ?: break
-
-                    val result = runSuspendCatching { connectManual(target.host, target.port, deviceId) }.getOrNull()
-                    if (result is FlashResult.Success) {
-                        break
-                    }
+        reconnectJobs.replace(deviceId) {
+            var first = true
+            while (isActive &&
+                running.get() &&
+                redialTargetOf(deviceId, backup) != null &&
+                !hasLiveSession(deviceId)
+            ) {
+                val policy = reconnectPolicies.getOrPut(deviceId) {
+                    ReconnectPolicy(
+                        // PC5: the connection mode sets the dialer's floor (ECO 2 s, BOOST 250 ms).
+                        baseMs = if (backup) backupRedialBaseMs else transportProfile().reconnectBaseMs,
+                        capMs = transportProfile().reconnectCapMs,
+                        random01 = { ThreadLocalRandom.current().nextDouble() },
+                    )
                 }
-            } finally {
-                coroutineContext[Job]?.let { thisJob -> reconnectJobs.remove(deviceId, thisJob) }
+                if (!(first && immediate)) {
+                    delay(policy.nextDelay() + if (first) staggerMs else 0L)
+                } else if (staggerMs > 0L) {
+                    delay(staggerMs)
+                }
+                first = false
+
+                if (!running.get() || hasLiveSession(deviceId)) break
+                val target = redialTargetOf(deviceId, backup) ?: break
+
+                val result = runSuspendCatching { connectManual(target.host, target.port, deviceId) }.getOrNull()
+                if (result is FlashResult.Success) {
+                    break
+                }
             }
         }
-        reconnectJobs[deviceId] = job
     }
 
     private fun redialTargetOf(deviceId: String, backup: Boolean): Endpoint? = when {
@@ -829,7 +834,7 @@ public class JvmWsFlashNetwork(
         else -> reconnectTargets[deviceId] ?: knownEndpoints[deviceId]
     }
 
-    public fun isReconnectInFlight(deviceId: String): Boolean = reconnectJobs.containsKey(deviceId)
+    public fun isReconnectInFlight(deviceId: String): Boolean = reconnectJobs.isRunning(deviceId)
 
     private fun refreshHealthFromSessions() {
         val sessions = sessionsById.values
