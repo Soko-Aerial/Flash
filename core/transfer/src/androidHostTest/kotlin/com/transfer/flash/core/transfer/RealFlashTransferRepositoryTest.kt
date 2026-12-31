@@ -10,6 +10,7 @@ import com.transfer.flash.core.transfer.model.FlashTransferId
 import com.transfer.flash.core.transfer.model.FlashTransferState
 import com.transfer.flash.core.transfer.multistream.StreamChannel
 import com.transfer.flash.core.transfer.multistream.StreamChannelFactory
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -422,6 +423,92 @@ class RealFlashTransferRepositoryTest {
         assertEquals(8, chunksOnWire.get())
         assertNull("the pause notice must not outlive the resume", repo.snapshot(transferId).errorMessage)
         Unit
+    }
+
+    /** One connection after another. Each holds its first chunk until it is released; a cut one refuses everything, as a closed socket does. */
+    private class Connections(private val acknowledge: (ByteArray) -> Unit) : StreamChannelFactory {
+        class Wire {
+            val reached = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+
+            @Volatile var open = true
+        }
+
+        val wires = CopyOnWriteArrayList<Wire>()
+
+        override suspend fun open(channelId: Int, peerDeviceId: String?): StreamChannel {
+            val wire = Wire().also { wires += it }
+            return object : StreamChannel {
+                override val id: Int = channelId
+                override val isOpen: Boolean get() = wire.open
+                override suspend fun sendFrame(frameBytes: ByteArray): Boolean {
+                    if (!wire.open) return false
+                    val chunk = ChunkFrame.parse(frameBytes) as? ChunkFrame.Chunk ?: return true
+                    wire.reached.complete(Unit)
+                    wire.release.await()
+                    acknowledge(ChunkFrame.serialize(ChunkFrame.AckBatch(chunk.transferId, chunk.fileId, listOf(chunk.index))))
+                    return true
+                }
+            }
+        }
+    }
+
+    private fun pausedAndCut(pause: suspend RealFlashTransferRepository.(FlashTransferId) -> Unit): Triple<RealFlashTransferRepository, FlashTransferId, Connections> =
+        runBlocking {
+            lateinit var repo: RealFlashTransferRepository
+            val connections = Connections { repo.onInboundFrame(it) }
+            repo = RealFlashTransferRepository(
+                chunker = Chunker(),
+                streamChannelFactory = connections,
+                fileSourceOpener = { Buffer().write(eightChunkPayload) },
+                repositoryScope = newScope(),
+                workerDispatcher = testDispatcher,
+                defaultStreams = 1,
+            )
+            val id = (repo.sendFile(peer, "content://media/cut.bin", "cut.bin", eightChunkPayload.size.toLong()) as FlashResult.Success).value
+            awaitUntil(describe = { "the first connection was never used" }) { connections.wires.firstOrNull()?.reached?.isCompleted == true }
+            repo.pause(id)
+            connections.wires.single().release.complete(Unit)
+            awaitUntil(describe = { "the chunk on its way was never confirmed" }) { repo.snapshot(id).bytesDone > 0L }
+            assertEquals(FlashTransferState.Paused, repo.snapshot(id).state)
+            connections.wires.single().open = false
+            Triple(repo, id, connections)
+        }
+
+    private fun RealFlashTransferRepository.awaitEnd(id: FlashTransferId) {
+        awaitUntil(describe = { snapshot(id).toString() }) { snapshot(id).state in setOf(FlashTransferState.Completed, FlashTransferState.Failed) }
+        assertEquals(snapshot(id).errorMessage, FlashTransferState.Completed, snapshot(id).state)
+    }
+
+    @Test(timeout = 60_000)
+    fun `a paused send whose connection was replaced continues on the new one`() = runBlocking {
+        val (repo, id, connections) = pausedAndCut { assertTrue(pauseTransfer(it) is FlashResult.Success) }
+
+        assertTrue(repo.resumeTransfer(id) is FlashResult.Success)
+        awaitUntil(describe = { "no new connection: " + repo.snapshot(id) }) {
+            connections.wires.size == 2 || repo.snapshot(id).state == FlashTransferState.Failed
+        }
+        connections.wires.last().release.complete(Unit)
+
+        repo.awaitEnd(id)
+        assertEquals("one new attempt", 2, connections.wires.size)
+    }
+
+    @Test(timeout = 60_000)
+    fun `a receiver that resumes after a new connection gets the file, and the new attempt can be paused again`() = runBlocking {
+        val (repo, id, connections) = pausedAndCut { onRemoteTransferControl(it.value, RealFlashTransferRepository.ACTION_PAUSE) }
+
+        repo.onRemoteTransferControl(id.value, RealFlashTransferRepository.ACTION_RESUME)
+        awaitUntil(describe = { "no new connection: " + repo.snapshot(id) }) {
+            (connections.wires.size == 2 && connections.wires[1].reached.isCompleted) || repo.snapshot(id).state == FlashTransferState.Failed
+        }
+        repo.onRemoteTransferControl(id.value, RealFlashTransferRepository.ACTION_PAUSE)
+        assertEquals(repo.snapshot(id).errorMessage, FlashTransferState.Paused, repo.snapshot(id).state)
+        connections.wires.last().release.complete(Unit)
+        repo.onRemoteTransferControl(id.value, RealFlashTransferRepository.ACTION_RESUME)
+
+        repo.awaitEnd(id)
+        assertEquals("the second pause and resume used the attempt that was running", 2, connections.wires.size)
     }
 
     @Test(timeout = 60_000)

@@ -27,6 +27,13 @@ public interface StreamChannel {
     public val id: Int
 
     /**
+     * False once the connection under this channel is closed, so [sendFrame] can only fail. A paused send does not notice that
+     * by itself, because nothing is written while it waits; resuming asks here first. An implementation that cannot tell keeps
+     * the default, and then a resumed send finds out at its next frame.
+     */
+    public val isOpen: Boolean get() = true
+
+    /**
      * Sends one serialized FLSH v2 frame. Suspending is expected (socket writes); returning
      * `false`/throwing signals permanent death of THIS channel only.
      */

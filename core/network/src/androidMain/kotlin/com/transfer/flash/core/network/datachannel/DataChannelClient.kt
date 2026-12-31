@@ -34,6 +34,9 @@ public object DataChannelClient {
         /** Writes one frame; false on failure (channel dead). */
         public suspend fun send(payload: ByteArray): Boolean
 
+        /** False once the channel is closed, by either side. */
+        public val isOpen: Boolean get() = true
+
         public fun close()
     }
 
@@ -84,6 +87,8 @@ public object DataChannelClient {
             val channel = object : DataSendChannel {
                 private val writeLock = Any()
                 private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+                override val isOpen: Boolean get() = !closed.get()
 
                 override suspend fun send(payload: ByteArray): Boolean =
                     withContext(Dispatchers.IO) {

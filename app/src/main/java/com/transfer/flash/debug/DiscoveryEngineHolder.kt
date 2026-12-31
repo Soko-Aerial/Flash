@@ -1372,6 +1372,7 @@ object DiscoveryEngineHolder {
                     }
                     return object : StreamChannel {
                         override val id: Int = channelId
+                        override val isOpen: Boolean get() = wsSession.connection.isOpen
                         override suspend fun sendFrame(frameBytes: ByteArray): Boolean {
                             val toSend = if (sessionKey != null) {
                                 SecureBinaryFrameCodec.encrypt(frameBytes, sessionKey)
@@ -1446,6 +1447,7 @@ object DiscoveryEngineHolder {
                 channel?.let { dc ->
                     object : StreamChannel {
                         override val id: Int = channelId
+                        override val isOpen: Boolean get() = dc.isOpen
                         override suspend fun sendFrame(frameBytes: ByteArray): Boolean {
                             val toSend = if (sessionKey != null) {
                                 SecureBinaryFrameCodec.encrypt(frameBytes, sessionKey)

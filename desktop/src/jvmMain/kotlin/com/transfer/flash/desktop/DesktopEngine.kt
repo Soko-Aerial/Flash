@@ -2890,6 +2890,7 @@ public class DesktopEngine(
 
         return object : StreamChannel {
             override val id: Int = channelId
+            override val isOpen: Boolean get() = (session as? WsSession)?.connection?.isOpen != false
             override suspend fun sendFrame(frameBytes: ByteArray): Boolean {
                 val toSend = if (sessionKey != null) {
                     SecureBinaryFrameCodec.encrypt(frameBytes, sessionKey)

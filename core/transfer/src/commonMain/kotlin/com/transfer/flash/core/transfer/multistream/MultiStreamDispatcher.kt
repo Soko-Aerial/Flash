@@ -159,6 +159,9 @@ internal class MultiStreamDispatcher(
     /** Streams actually opened for this session (set in send()); used for all-dead checks. */
     @Volatile private var plannedStreams: Int = 0
 
+    /** The streams [send] opened, by slot; null until then. */
+    @Volatile private var openedStreams: List<StreamChannel>? = null
+
     /**
      * Voice-call quiet hint, set by the host via [RealFlashTransferRepository.voiceCallActive].
      * While true the progress watcher below polls at [WATCH_QUIET_POLL_MS] instead of
@@ -194,6 +197,18 @@ internal class MultiStreamDispatcher(
 
     /** True while transmission is cooperatively paused (diagnostics / host-side reconciliation). */
     val isPaused: Boolean get() = externallyPaused
+
+    /**
+     * False once every stream of this attempt is gone, because its connection closed. Nothing is sent during a pause, so a
+     * paused attempt does not notice; waking it could only fail, and the caller starts a new attempt instead (ERROR-1192).
+     * True while the streams are still being opened.
+     */
+    val hasOpenStream: Boolean
+        get() {
+            val streams = openedStreams ?: return true
+            val dead = deadChannelsSnapshot()
+            return streams.withIndex().any { (slot, stream) -> slot !in dead && stream.isOpen }
+        }
 
     /**
      * Parks the caller while paused. Returns early once the transfer has resolved: `send()` joins
@@ -424,6 +439,7 @@ internal class MultiStreamDispatcher(
                 }
                 Pair(channel, startOk)
             }
+            openedStreams = channels.map { it.first }
             val workers = channels.mapIndexed { idx, (channel, startOk) ->
                 launch(workerDispatcher) {
                     runWorker(idx, feeds[idx], shared, ownFeedsOpen, deferred, channel, startOk)

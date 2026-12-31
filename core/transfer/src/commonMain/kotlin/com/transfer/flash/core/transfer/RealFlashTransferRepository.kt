@@ -35,6 +35,7 @@ import com.transfer.flash.core.transfer.store.TransferStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -1184,8 +1185,10 @@ public class RealFlashTransferRepository(
         // isActive, not mere presence: executeSend's finally only retires its OWN dispatcher/job
         // pair, so a send that died before registering a dispatcher leaves a completed Job behind.
         // Treating that as a live sender turns Retry into setPaused(false) on nothing — a no-op.
+        // A worker whose connection closed while it was paused is not live either (ERROR-1192).
         val liveSender = transfer.direction == FlashTransferDirection.Sending &&
             dispatcher != null &&
+            dispatcher.hasOpenStream &&
             registryLock.withLock { runningJobs[transferId.value] }?.isActive == true
         // `isPaused` is a plain @Volatile read on the dispatcher, but it is still a call-out and
         // stays outside [registryLock]; only the intent probe is guarded.
@@ -1229,11 +1232,12 @@ public class RealFlashTransferRepository(
         // Outbound with no live worker — a Failed or stalled transfer being retried, or a resume
         // issued after executeSend already retired its registrations.
         if (transfer.direction == FlashTransferDirection.Sending && !liveSender) {
+            // First: a parked worker with a dead connection must not stay behind when the source is refused.
+            val oldJob = registryLock.withLock { runningJobs.remove(transferId.value) }
+            oldJob?.cancelAndJoin()
             if (!verifySendSourceBeforeResume(transfer)) {
                 return FlashResult.Success(Unit)
             }
-            val oldJob = registryLock.withLock { runningJobs.remove(transferId.value) }
-            oldJob?.cancelAndJoin()
             val fallback = routeFallback
             if (fallback != null && fallback.tryHandoverToHub(transfer, transfer.bytesDone)) {
                 return FlashResult.Success(Unit)
@@ -1336,7 +1340,11 @@ public class RealFlashTransferRepository(
         if (notifyPeer && !waitingForAcceptance) {
             emitOutgoing(transferId, transfer.peerDeviceId, ACTION_RESUME)
         }
-        val job = repositoryScope.launch(workerDispatcher) {
+        // A worker whose connection closed can still be parked in a pause. It has to let go before the new one starts, and it
+        // must not retire the new one's registration when it does, so both are swapped in one step.
+        var previous: Job? = null
+        val job = repositoryScope.launch(workerDispatcher, start = CoroutineStart.LAZY) {
+            previous?.cancelAndJoin()
             // A retry of a row whose size was never known must measure the source again. Passing
             // `bytesTotal = 0` straight to `executeSend` crashed the process on 2026-11-03; this
             // path either recovers the real size or leaves a Failed row with a sentence.
@@ -1366,7 +1374,11 @@ public class RealFlashTransferRepository(
                 peerDeviceId = transfer.peerDeviceId,
             )
         }
-        registryLock.withLock { runningJobs[transferId] = job }
+        registryLock.withLock {
+            runningDispatchers.remove(transferId)
+            previous = runningJobs.put(transferId, job)
+        }
+        job.start()
     }
 
     private fun SourceIdentity.formatFingerprint(): String =
@@ -1666,7 +1678,9 @@ public class RealFlashTransferRepository(
                     // `isActive`, not mere presence: a send that died before registering a
                     // dispatcher leaves a completed Job behind (executeSend's finally only retires
                     // its own registration pair), and a stale entry must not block the relaunch.
-                    if (registryLock.withLock { runningJobs[transferId] }?.isActive == true) {
+                    // One whose connection closed during the pause cannot be woken (ERROR-1192); that is a relaunch too.
+                    val (job, worker) = registryLock.withLock { runningJobs[transferId] to runningDispatchers[transferId] }
+                    if (job?.isActive == true && worker?.hasOpenStream != false) {
                         // Live worker — streaming, or parked on the #5 offer gate waiting for this
                         // very RESUME (the receiver's accept). Unpausing is all that is needed, and
                         // the null-safe call covers the accept arriving before the dispatcher has

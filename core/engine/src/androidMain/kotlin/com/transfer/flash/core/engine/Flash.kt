@@ -1374,6 +1374,7 @@ private class Wiring(
             if (wsSession == null) return null
             return object : StreamChannel {
                 override val id: Int = channelId
+                override val isOpen: Boolean get() = wsSession.connection.isOpen
                 override suspend fun sendFrame(frameBytes: ByteArray): Boolean {
                     val toSend = if (sessionKey != null) {
                         SecureBinaryFrameCodec.encrypt(frameBytes, sessionKey)
@@ -1413,6 +1414,7 @@ private class Wiring(
                 dataPortCache[peerDeviceId] = offset
                 return object : StreamChannel {
                     override val id: Int = channelId
+                    override val isOpen: Boolean get() = candidate.isOpen
                     override suspend fun sendFrame(frameBytes: ByteArray): Boolean {
                         val toSend = if (sessionKey != null) {
                             SecureBinaryFrameCodec.encrypt(frameBytes, sessionKey)
