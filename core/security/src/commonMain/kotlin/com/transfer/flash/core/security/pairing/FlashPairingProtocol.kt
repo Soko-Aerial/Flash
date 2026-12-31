@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 
 /**
  * UI-facing pairing lifecycle events consumed by the Nearby tab and the
@@ -150,7 +152,7 @@ public class DefaultFlashPairingProtocol(
         val now = timeSource.nowMs()
         val localEpk = ephemeralPublicKeyProvider()
         val nonce = PairingV2.newNonce()
-        reduceSession(
+        val begun = reduceSession(
             PairingSessionEvent.BeginRequested(
                 requestId = requestId,
                 peerDeviceId = peerDeviceId,
@@ -161,8 +163,11 @@ public class DefaultFlashPairingProtocol(
                 localNonce = nonce,
             ),
         )
-        if (_session.value.phase == PairingPhase.Failed) {
-            val reason = _session.value.failureReason ?: "request-failed"
+        if (begun.before.phase != PairingPhase.Idle) {
+            return FlashResult.Failure(FlashError.Unknown("Pairing already in progress", null))
+        }
+        if (begun.after.phase == PairingPhase.Failed) {
+            val reason = begun.after.failureReason ?: "request-failed"
             emit(FlashPairingEvent.Failed(requestId, reason))
             return FlashResult.Failure(FlashError.Unknown(reason, null))
         }
@@ -189,20 +194,19 @@ public class DefaultFlashPairingProtocol(
     }
 
     override suspend fun respondAccept(): FlashResult<Unit> {
-        val state = _session.value
-        val requestId = state.requestId
+        val step = reduceSession(PairingSessionEvent.LocalAccept)
+        val requestId = step.after.requestId
             ?: return FlashResult.Failure(FlashError.Unknown("No pairing request", null))
-        if (!state.isActivePhase()) {
+        // Accepting moves the phase on, so only one of two taps gets past this line.
+        if (step.before.phase == step.after.phase) {
             return FlashResult.Failure(FlashError.Unknown("Not awaiting local decision", null))
         }
-        val initiator = state.isInitiator
-        reduceSession(PairingSessionEvent.LocalAccept)
         return try {
-            if (initiator) {
+            if (step.after.isInitiator) {
                 // SEC-D03-01: the initiator accepts too, but has nothing to tell the responder with PAIR_ACCEPT; its
                 // answer is PAIR_CONFIRM, which the host sends once BOTH sides have accepted. If the responder was
                 // faster, its acceptance is reported now.
-                if (_session.value.peerAccepted) emit(FlashPairingEvent.PeerAccepted(requestId))
+                if (step.after.peerAccepted) emit(FlashPairingEvent.PeerAccepted(requestId))
             } else {
                 sendFrame(FlashPairingFrame.PairAccept(requestId))
             }
@@ -233,10 +237,9 @@ public class DefaultFlashPairingProtocol(
                     )
                     return
                 }
-                val before = _session.value
                 val localEpk = ephemeralPublicKeyProvider()
                 val nonce = PairingV2.newNonce()
-                reduceSession(
+                val (before, s) = reduceSession(
                     PairingSessionEvent.RequestReceived(
                         requestId = frame.requestId,
                         peerDeviceId = frame.senderDeviceId,
@@ -251,7 +254,6 @@ public class DefaultFlashPairingProtocol(
                         localNonce = nonce,
                     ),
                 )
-                val s = _session.value
                 when {
                     before.phase != PairingPhase.Idle || s.requestId != frame.requestId ->
                         emit(FlashPairingEvent.Failed(frame.requestId, "request-rejected"))
@@ -275,17 +277,15 @@ public class DefaultFlashPairingProtocol(
             }
 
             is FlashPairingFrame.PairNonce -> {
-                val before = _session.value
-                reduceSession(
+                val (before, after) = reduceSession(
                     PairingSessionEvent.PeerNonce(
                         requestId = frame.requestId,
                         responderFingerprintHex = frame.responderFingerprintHex,
                         responderEphemeralPublicKey = frame.responderEphemeralPublicKey,
                         nonce = frame.nonce,
-                        pinnedPeerFingerprintHex = before.peerDeviceId?.let(peerIdentityPin),
+                        pinnedPeerFingerprintHex = _session.value.peerDeviceId?.let(peerIdentityPin),
                     ),
                 )
-                val after = _session.value
                 if (after.phase == PairingPhase.AwaitingLocalDecision && before.phase == PairingPhase.AwaitingPeerNonce) {
                     after.localNonce?.let { sendOrFail(FlashPairingFrame.PairReveal(frame.requestId, it)) }
                 } else {
@@ -294,9 +294,7 @@ public class DefaultFlashPairingProtocol(
             }
 
             is FlashPairingFrame.PairReveal -> {
-                val before = _session.value
-                reduceSession(PairingSessionEvent.PeerReveal(frame.requestId, frame.nonce))
-                val s = _session.value
+                val (before, s) = reduceSession(PairingSessionEvent.PeerReveal(frame.requestId, frame.nonce))
                 if (s.phase == PairingPhase.RequestReceived && before.phase == PairingPhase.AwaitingPeerReveal) {
                     emit(
                         FlashPairingEvent.RequestReceived(
@@ -312,21 +310,20 @@ public class DefaultFlashPairingProtocol(
                 }
             }
 
-            is FlashPairingFrame.PairAccept -> reduceSession(PairingSessionEvent.PeerAccepted(frame.requestId)).also {
+            is FlashPairingFrame.PairAccept -> {
+                val (_, after) = reduceSession(PairingSessionEvent.PeerAccepted(frame.requestId))
                 // Reported (and PAIR_CONFIRM sent) only once the local user has accepted as well (SEC-D03-01); until
                 // then respondAccept() reports it.
-                if (_session.value.peerAccepted && _session.value.phase == PairingPhase.AwaitingPeerConfirmation) {
+                if (after.peerAccepted && after.phase == PairingPhase.AwaitingPeerConfirmation) {
                     emit(FlashPairingEvent.PeerAccepted(frame.requestId))
                 }
             }
 
             is FlashPairingFrame.PairConfirm -> {
-                val before = _session.value
-                reduceSession(PairingSessionEvent.PeerConfirmed(frame.codeHashHex))
-                val after = _session.value
+                val (before, after) = reduceSession(PairingSessionEvent.PeerConfirmed(frame.codeHashHex))
                 if (after.phase == PairingPhase.Confirmed && before.phase != PairingPhase.Confirmed) {
                     after.requestId?.let { rid ->
-                        sendPairedAndEmit(rid)
+                        sendPairedAndEmit(rid, after)
                     }
                 } else if (after.phase == PairingPhase.Failed && before.phase != PairingPhase.Failed) {
                     after.peerDeviceId?.let {
@@ -342,14 +339,12 @@ public class DefaultFlashPairingProtocol(
             }
 
             is FlashPairingFrame.Paired -> {
-                val before = _session.value
-                reduceSession(
+                val (before, after) = reduceSession(
                     PairingSessionEvent.Paired(
                         frame.peerFingerprintHex,
                         frame.peerEphemeralPublicKey,
                     ),
                 )
-                val after = _session.value
                 if (after.phase == PairingPhase.Confirmed && before.phase != PairingPhase.Confirmed) {
                     after.peerDeviceId?.let { PairingAttemptLimiter.recordSuccess(it) }
                     after.requestId?.let { rid ->
@@ -373,15 +368,13 @@ public class DefaultFlashPairingProtocol(
     }
 
     override fun onTick(nowMs: Long) {
-        val before = _session.value.phase
-        reduceSession(PairingSessionEvent.Tick(nowMs))
-        if (before != PairingPhase.Expired && _session.value.phase == PairingPhase.Expired) {
-            emit(FlashPairingEvent.Expired(_session.value.requestId))
+        val (before, after) = reduceSession(PairingSessionEvent.Tick(nowMs))
+        if (before.phase != PairingPhase.Expired && after.phase == PairingPhase.Expired) {
+            emit(FlashPairingEvent.Expired(after.requestId))
         }
     }
 
-    private suspend fun sendPairedAndEmit(requestId: String) {
-        val confirmed = _session.value
+    private suspend fun sendPairedAndEmit(requestId: String, confirmed: PairingSessionState) {
         runCatching {
             sendFrame(
                 FlashPairingFrame.Paired(
@@ -393,10 +386,7 @@ public class DefaultFlashPairingProtocol(
         }.onFailure { reason ->
             // The reducer already marked the phase Confirmed (terminal, absorbs
             // events) — override with Failed so state and UI event stay consistent.
-            _session.value = _session.value.copy(
-                phase = PairingPhase.Failed,
-                failureReason = "paired-send-failed",
-            )
+            _session.update { it.copy(phase = PairingPhase.Failed, failureReason = "paired-send-failed") }
             confirmed.peerDeviceId?.let {
                 PairingAttemptLimiter.recordFailure(it, timeSource.nowMs())
             }
@@ -418,8 +408,8 @@ public class DefaultFlashPairingProtocol(
     /** Sends [frame]; a send failure fails the session rather than leaving it waiting forever. */
     private suspend fun sendOrFail(frame: FlashPairingFrame) {
         runCatching { sendFrame(frame) }.onFailure { reason ->
-            _session.value = _session.value.copy(phase = PairingPhase.Failed, failureReason = "send-failed")
-            _session.value.peerDeviceId?.let {
+            val failed = _session.updateAndGet { it.copy(phase = PairingPhase.Failed, failureReason = "send-failed") }
+            failed.peerDeviceId?.let {
                 PairingAttemptLimiter.recordFailure(it, timeSource.nowMs())
             }
             emit(FlashPairingEvent.Failed(frame.requestId, reason.message ?: "send-failed"))
@@ -443,22 +433,29 @@ public class DefaultFlashPairingProtocol(
      * Reduces the current session by [event]. Side effect: emits a
      * [FlashPairingEvent.PeerDeclined] UI event when the reduction lands in
      * [PairingPhase.DeclinedByPeer] (the machine itself stays pure).
+     *
+     * The user's tap, the peer's frames and the clock arrive on different threads. The step is taken only from the state it
+     * was worked out from, and tried again when another one came first: a plain write undid that other one (ERROR-1189).
+     * Callers decide from the returned [Step], never by reading the session again.
      */
-    private fun reduceSession(event: PairingSessionEvent): PairingSessionState =
-        PairingSessionStateMachine.reduce(_session.value, event, timeouts, localFingerprintHex)
-            .also { _session.value = it }
-            .also { updated ->
-                if (updated.phase == PairingPhase.DeclinedByPeer) {
-                    emit(FlashPairingEvent.PeerDeclined(updated.requestId))
-                }
+    private fun reduceSession(event: PairingSessionEvent): Step {
+        while (true) {
+            val before = _session.value
+            val after = PairingSessionStateMachine.reduce(before, event, timeouts, localFingerprintHex)
+            if (!_session.compareAndSet(before, after)) continue
+            if (after.phase == PairingPhase.DeclinedByPeer) {
+                emit(FlashPairingEvent.PeerDeclined(after.requestId))
             }
+            return Step(before, after)
+        }
+    }
+
+    /** One event's effect on the session. */
+    private data class Step(val before: PairingSessionState, val after: PairingSessionState)
 
     private fun emit(event: FlashPairingEvent) {
         _events.tryEmit(event)
     }
-
-    private fun PairingSessionState.isActivePhase(): Boolean =
-        phase == PairingPhase.RequestReceived || phase == PairingPhase.AwaitingLocalDecision
 
     /**
      * `<uuid>-<random uint32>`. Unchanged in shape from the pre-KMP version, which used
@@ -477,12 +474,6 @@ public class DefaultFlashPairingProtocol(
             value = (value shl 8) or (b.toInt() and 0xFF)
         }
         return value.toUInt()
-    }
-
-    private inline fun MutableStateFlow<PairingSessionState>.update(
-        transform: (PairingSessionState) -> PairingSessionState,
-    ) {
-        value = transform(value)
     }
 
     private companion object {
