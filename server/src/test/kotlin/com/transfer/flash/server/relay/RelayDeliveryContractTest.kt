@@ -326,10 +326,9 @@ class RelayDeliveryContractTest {
         mallory.transport.sendRaw("x".repeat(HubContract.MAX_FRAME_BYTES + 1024))
 
         awaitUntil("mallory dropped") { !hub.engine.connectionPool.isConnected("mallory") }
-        assertNotEquals(RelaySessionState.CONNECTED, mallory.transport.state.value)
+        // The hub forgets the device before the close has reached it (ERROR-1195).
+        awaitUntil("mallory notices") { mallory.transport.state.value != RelaySessionState.CONNECTED }
     }
-
-    private fun assertNotEquals(unexpected: Any?, actual: Any?) = assertTrue(unexpected != actual, "unexpected $actual")
 
     @Test
     fun theConnectionCapPerAddressRefusesTheExcessWithErrRateLimit() = testApplication {
@@ -462,7 +461,7 @@ class RelayDeliveryContractTest {
         now.addAndGet(120_000L)
         dave.send(text("late", "erin"))
         awaitUntil("dave cut off", timeoutMs = 12_000L) { !hub.engine.connectionPool.isConnected("dave") }
-        assertTrue(dave.all<RelayFrame.Error>().any { it.code == HubErrorCodes.ERR_EXPIRED })
+        awaitUntil("dave told why") { dave.all<RelayFrame.Error>().any { it.code == HubErrorCodes.ERR_EXPIRED } }
     }
 
     // ---- expiry notifications (REL-11) -----------------------------------------------------------------

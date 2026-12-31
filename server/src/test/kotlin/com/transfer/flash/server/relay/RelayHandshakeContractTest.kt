@@ -451,6 +451,7 @@ class RelayHandshakeContractTest {
         t.connect("http://localhost", fixture.identity(alice))
         awaitUntil("the old connection to end") { frames.any { it is RelayFrame.Kick && it.reason == "department_changed" } }
         awaitUntil("the hub to forget it") { !engine.connectionPool.isConnected("alice") }
+        awaitUntil("alice to notice") { t.state.value != RelaySessionState.CONNECTED }
 
         assertTrue(t.connect("http://localhost", fixture.identity(alice)), "${t.lastFailure}")
         awaitUntil("the new connection") { engine.connectionPool.get("alice")?.principal?.departmentId == "sales" }

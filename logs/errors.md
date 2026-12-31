@@ -20512,3 +20512,11 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Fix:** the state changes first and the queue is emptied after it. The sender looks at the state again once its frame is queued. A frame that was already refused is not sent later.
 - **Tests:** one test for a lost link and one for stopping, both at the exact moment. Both failed on the old code.
 - **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,311 tests in 31 modules, 0 failed, 25 skipped. Never seen on a device; no device check, because the moment cannot be hit by hand.
+
+## ERROR-1195 — Three hub tests looked at the device before it had noticed the close
+
+- **Date / area:** 2026-12-31, tests only, `:server`. Found by a local run of GitHub's test command on four processors, before a push.
+- **Cause:** when the hub ends a connection it forgets the device first, and the close reaches the device a moment later. `RelayDeliveryContractTest` "an oversized frame closes the connection" waited for the hub and then checked the device at once.
+- **Also:** "an expired session that keeps talking is cut off" checked in the same way for the reason it was sent. In `RelayHandshakeContractTest`, a device that was moved connected again without waiting; a transport that still counts as connected answers "connected" without dialling. Neither had failed yet.
+- **Fix:** all three wait for the device. The hub was right each time. Both classes then passed ten times in a row on two processors.
+- **Status:** FIXED.

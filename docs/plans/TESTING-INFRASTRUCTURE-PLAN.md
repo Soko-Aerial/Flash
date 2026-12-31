@@ -1102,7 +1102,7 @@ See ADR-410 for versions, licences and reasons.
 - Group files: `ERROR-1180`, `1181`, `1190`.
 - Transfers: `ERROR-1192` (Resume failed when the connection had been replaced during the pause).
 - Radio and queues: `ERROR-1193` (data that arrived in the instant a wait ended was dropped), `ERROR-1194` (a radio frame handed over as the link ended could wait for ever).
-- Tests only: `ERROR-1174`, `1177`, `1183`, `1191`.
+- Tests only: `ERROR-1174`, `1177`, `1183`, `1191`, `1195`.
 
 #### Not done / limits
 - 128 older rules still have no deliberate fault (Stage 8).

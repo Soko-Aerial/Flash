@@ -75,6 +75,7 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **276 catal
 
 - **`ERROR-1190`** (`SwarmHostLifecycleTest`) showed a real fault: work started in a constructor could run before the class was complete. Fixed 2026-12-31 after it failed on GitHub.
 - **`ERROR-1191`** (`BoundedSendQueueTest`, `TransferContinuityTest`, `RelayDeliveryContractTest`) assumed an order nobody promises. Fixed 2026-12-31.
+- **`ERROR-1195`** (`RelayDeliveryContractTest`, `RelayHandshakeContractTest`) checked the device in the moment the hub had closed its connection. Fixed 2026-12-31.
 - **`ERROR-1177`** (four chat repository test classes on JVM) closed the database while a query was still running. Fixed 2026-12-30 after it failed on GitHub.
 - **`ERROR-1178`** (`WsFlashNetworkTest`) showed a real fault: a connection that finished while Flash stopped was kept. Fixed 2026-12-30.
 - **`ERROR-1173`** (`E2eRelayContractTest`, the reconnect storm) checked the session from before the storm. Fixed 2026-12-30, with two faults in the app's relay client found on the way.
