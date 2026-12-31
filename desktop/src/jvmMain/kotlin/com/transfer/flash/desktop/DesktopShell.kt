@@ -69,7 +69,8 @@ import com.transfer.flash.core.discovery.core.FlashDiscoveryMode
 import com.transfer.flash.core.enterprise.DeviceNameSyncState
 import com.transfer.flash.core.hubprotocol.HubNames
 import com.transfer.flash.core.messaging.PeerNameDisambiguator
-import com.transfer.flash.ui.shims.rememberFlashFilePickerLauncher
+import com.transfer.flash.ui.shims.FlashFileType
+import com.transfer.flash.ui.shims.LocalFlashFileDialogs
 import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DnDConstants
 import java.awt.dnd.DropTarget
@@ -513,6 +514,8 @@ public fun DesktopShell(
         }
     }
 
+    val fileSender = remember(engine, scope) { ChatFileSender.of(engine, scope) }
+
     fun sendFileToPeer(
         peerId: String,
         peerName: String,
@@ -524,107 +527,9 @@ public fun DesktopShell(
         voiceDurationMs: Long = 0L,
         voiceAmplitudes: List<Int> = emptyList(),
     ) {
-        val transfers = engine.transfers ?: return
-        val currentDiscovered = engine.discovery?.discoveredEndpoints?.value.orEmpty()
-        if (isGroup) {
-            val groupFileSender = GroupFileSender(
-                localDeviceId = { engine.localDeviceId },
-                groupMembers = { groupId -> chatRepository.groupMembers(groupId) },
-                deviceFor = { memberId, memberName ->
-                    val endpoint = currentDiscovered.firstOrNull { it.deviceId.value == memberId }
-                    FlashDevice(
-                        id = FlashDeviceId(memberId),
-                        friendlyName = memberName,
-                        transportType = endpoint?.transportType ?: FlashTransportType.LAN,
-                    )
-                },
-                announce = { groupId, recipientDeviceId, messageId, transferId, wireFileId, fileName, mime, sizeBytes, root, pieceSize, swarm, rootSig ->
-                    chatRepository.beginGroupAttachment(
-                        groupId = groupId,
-                        recipientDeviceId = recipientDeviceId,
-                        messageId = messageId,
-                        transferId = transferId,
-                        wireFileId = wireFileId,
-                        fileName = fileName,
-                        mimeType = mime,
-                        sizeBytes = sizeBytes,
-                        root = root,
-                        pieceSize = pieceSize,
-                        swarm = swarm,
-                        rootSig = rootSig,
-                    )
-                },
-                sendFile = { targetDevice, fileUri, fileName, sizeBytes, transferId, wireFileId ->
-                    transfers.sendFile(
-                        targetDevice,
-                        fileUri,
-                        fileName,
-                        sizeBytes,
-                        transferId = transferId,
-                        wireFileId = wireFileId,
-                    )
-                },
-                sendGroupAttachment = { groupId, messageId, transferId, fileName, mime, sizeBytes, localPath, dur, amps ->
-                    chatRepository.sendGroupAttachment(
-                        conversationId = groupId,
-                        messageId = messageId,
-                        transferId = transferId,
-                        fileName = fileName,
-                        mimeType = mime,
-                        sizeBytes = sizeBytes,
-                        localPath = localPath,
-                        voiceDurationMs = dur,
-                        voiceAmplitudes = amps,
-                    )
-                },
-                idFactory = { java.util.UUID.randomUUID().toString() },
-                isV2Group = { groupId -> chatRepository.isV2Group(groupId) },
-                peerFeatures = { id -> engine.peerFeatures(id) },
-                ensureSession = { id -> engine.ensurePeerSession(id) },
-                prepareSwarmOrigin = { groupId, messageId, fileName, mime, sizeBytes, fileUri ->
-                    engine.prepareSwarmOrigin(groupId, messageId, fileName, mime, sizeBytes, fileUri)
-                },
-                recordSwarmOffer = { messageId, root, pieceSize, rootSig ->
-                    chatRepository.recordSwarmOffer(messageId, root, pieceSize, rootSig)
-                },
-                hubGroupFile = { groupId, messageId, fileUri, fileName, _, sizeBytes, recipients ->
-                    engine.sendGroupFileThroughHub(groupId, messageId, fileUri, fileName, sizeBytes, recipients)
-                },
-            )
-            scope.launch(Dispatchers.IO) {
-                groupFileSender.send(
-                    groupId = peerId,
-                    uri = uri,
-                    displayName = displayName,
-                    sizeBytes = size,
-                    mimeType = mimeType,
-                    voiceDurationMs = voiceDurationMs,
-                    voiceAmplitudes = voiceAmplitudes,
-                )
-            }
-        } else {
-            val endpoint = currentDiscovered.firstOrNull { it.deviceId.value == peerId }
-            val targetDevice = FlashDevice(
-                id = FlashDeviceId(peerId),
-                friendlyName = peerName,
-                transportType = endpoint?.transportType ?: FlashTransportType.LAN,
-            )
-            scope.launch(Dispatchers.IO) {
-                val sendResult = transfers.sendFile(targetDevice, uri, displayName, size)
-                if (sendResult is com.transfer.flash.core.common.result.FlashResult.Success) {
-                    chatRepository.sendAttachment(
-                        conversationId = peerId,
-                        transferId = sendResult.value.value,
-                        fileName = displayName,
-                        mimeType = mimeType,
-                        sizeBytes = size,
-                        localPath = uri,
-                        voiceDurationMs = voiceDurationMs,
-                        voiceAmplitudes = voiceAmplitudes,
-                    )
-                }
-            }
-        }
+        fileSender.send(
+            peerId, peerName, isGroup, uri, displayName, size, mimeType, voiceDurationMs, voiceAmplitudes,
+        )
     }
 
     fun forwardToChats(targets: List<FlashShareRecipientUi>, payload: FlashSharePayloadUi) {
@@ -645,7 +550,7 @@ public fun DesktopShell(
                         ?: DesktopHelpers.guessMimeType(item.name),
                 )
             }
-            payload.text?.takeIf { it.isNotBlank() }?.let { chatRepository.sendTextTo(target.id, it) }
+            payload.text?.takeIf { it.isNotBlank() }?.let { engine.chats.sendTextTo(target.id, it) }
         }
         if (unpaired.isNotEmpty()) {
             scope.launch {
@@ -733,36 +638,20 @@ public fun DesktopShell(
         }
     }
 
-    val generalFilePicker = rememberFlashFilePickerLauncher { picked ->
-        val peerId = activeConversationId
-        if (peerId != null) {
-            sendFileToPeer(
-                peerId = peerId,
-                peerName = activeConversationHeaderRef.title,
-                isGroup = activeConversationHeaderRef.isGroup,
-                uri = picked.uri,
-                displayName = picked.name,
-                size = picked.size,
-            )
-        }
-    }
+    val fileDialogs = LocalFlashFileDialogs.current
 
-    var nearbySendFileTarget by remember { mutableStateOf<NearbyPeerUi?>(null) }
-    val nearbyFilePicker = rememberFlashFilePickerLauncher { picked ->
-        val target = nearbySendFileTarget ?: return@rememberFlashFilePickerLauncher
-        sendFileToPeer(
-            peerId = target.id,
-            peerName = target.name,
-            isGroup = false,
-            uri = picked.uri,
-            displayName = picked.name,
-            size = picked.size,
-        )
+    // The app stays usable while the file window is open, so who the files are for is settled before it opens.
+    fun pickFilesFor(peerId: String, peerName: String, isGroup: Boolean, announce: Boolean) {
         scope.launch {
-            snackbarHostState.showSnackbar(
-                message = "Sending ${picked.name} to ${target.name}",
-                duration = SnackbarDuration.Short,
-            )
+            val title = if (peerName.isBlank()) "Send files" else "Send files to $peerName"
+            val files = fileDialogs.openFiles(title, multiple = true, owner = window).filter { it.isFile }
+            files.forEach { file ->
+                sendFileToPeer(peerId, peerName, isGroup, file.toURI().toString(), file.name, file.length())
+            }
+            if (announce && files.isNotEmpty()) {
+                val what = files.singleOrNull()?.name ?: "${files.size} files"
+                snackbarHostState.showSnackbar("Sending $what to $peerName", duration = SnackbarDuration.Short)
+            }
         }
     }
 
@@ -773,7 +662,6 @@ public fun DesktopShell(
     val currentNav by rememberUpdatedState(nav.current)
     val currentTwoPane by rememberUpdatedState(twoPane)
     val currentSelectedChatId by rememberUpdatedState(selectedChatConversationId)
-    val currentDropSender by rememberUpdatedState(::sendFileToPeer)
 
     DisposableEffect(window) {
         val comp = window ?: return@DisposableEffect onDispose {}
@@ -820,6 +708,9 @@ public fun DesktopShell(
                             )
                             // D2: the drop completes now; folders are expanded off the AWT thread, without following links.
                             dtde.dropComplete(true)
+                            // Read now, like the id above: another chat may be open once the folders are expanded.
+                            val targetTitle = activeConversationHeaderRef.title
+                            val targetIsGroup = activeConversationHeaderRef.isGroup
                             scope.launch {
                                 val expansion = withContext(Dispatchers.IO) { DroppedFiles.expand(fileList) }
                                 val allFiles = expansion.entries
@@ -834,10 +725,8 @@ public fun DesktopShell(
                                     return@launch
                                 }
                                 if (activePeerId != null) {
-                                    val targetTitle = activeConversationHeaderRef.title
-                                    val targetIsGroup = activeConversationHeaderRef.isGroup
                                     allFiles.forEach { entry ->
-                                        currentDropSender(
+                                        fileSender.send(
                                             activePeerId,
                                             targetTitle,
                                             targetIsGroup,
@@ -1112,7 +1001,12 @@ public fun DesktopShell(
                 scope = scope,
                 activeHeaderRef = activeConversationHeaderRef,
                 onBack = { closeActiveConversation() },
-                onAttachmentClick = { generalFilePicker.launch(listOf("*/*")) },
+                onAttachmentClick = {
+                    activeConversationId?.let { id ->
+                        val header = activeConversationHeaderRef
+                        pickFilesFor(id, header.title, header.isGroup, announce = false)
+                    }
+                },
                 onStartCall = { id, title, isGroup, members ->
                     placeVoiceCall(id, title, isGroup = isGroup, knownMemberIds = members)
                 },
@@ -1420,12 +1314,7 @@ public fun DesktopShell(
             onSendFile = if (peer.isTrusted && engine.transfers != null) {
                 {
                     if (closeSheetOnAction) selectedNearbyPeerId = null
-                    nearbySendFileTarget = peer
-                    try {
-                        nearbyFilePicker.launch(listOf("*/*"))
-                    } finally {
-                        nearbySendFileTarget = null
-                    }
+                    pickFilesFor(peer.id, peer.name, isGroup = false, announce = true)
                 }
             } else null,
         )
@@ -4890,6 +4779,7 @@ private fun DesktopSettingsDestination(
     osReduceMotion: Boolean = false,
     orgController: com.transfer.flash.ui.orgs.FlashOrgOnboardingController? = null,
 ) {
+    val fileDialogs = LocalFlashFileDialogs.current
     // UI-080: the waiting card's rows, and the 20 s poll while this tab shows the card.
     val orgSettings = com.transfer.flash.ui.orgs.rememberFlashOrgSettings(orgController, enterpriseCredentials != null)
     DesktopOrgCardVisibility(engine, "settings", isActive && orgSettings?.card?.kind == com.transfer.flash.ui.orgs.FlashOrgCardUi.Kind.WAITING)
@@ -5201,43 +5091,34 @@ private fun DesktopSettingsDestination(
             scope.launch { engine.updateSettings { it.copy(reduceMotionOverride = preference.token) } }
         },
         onPickThemeFile = {
-            val chooser = javax.swing.JFileChooser().apply {
-                dialogTitle = "Import a Flash theme"
-                fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
-                    "Flash theme (*.flashtheme)",
-                    "flashtheme",
-                    "json",
-                )
-            }
-            if (chooser.showOpenDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) {
-                val file = chooser.selectedFile
+            scope.launch {
+                val type = FlashFileType("Flash theme (*.flashtheme)", listOf("flashtheme", "json"))
+                val file = fileDialogs.openFiles("Import a Flash theme", type, owner = window).firstOrNull()
                 if (file != null) {
-                    scope.launch {
-                        val text = withContext(Dispatchers.IO) {
-                            // Fix 8 (2026-12-01): read at most MAX_BYTES + 1 bytes whatever
-                            // `file.length()` claims (a FIFO, a device or a growing file lies).
-                            runCatching {
-                                file.inputStream().use { input ->
-                                    val limit = FlashThemePresetCodec.MAX_BYTES + 1
-                                    val buffer = ByteArray(limit)
-                                    var read = 0
-                                    while (read < limit) {
-                                        val n = input.read(buffer, read, limit - read)
-                                        if (n < 0) break
-                                        read += n
-                                    }
-                                    if (read > FlashThemePresetCodec.MAX_BYTES) null else buffer.decodeToString(0, read)
+                    val text = withContext(Dispatchers.IO) {
+                        // Fix 8 (2026-12-01): read at most MAX_BYTES + 1 bytes whatever
+                        // `file.length()` claims (a FIFO, a device or a growing file lies).
+                        runCatching {
+                            file.inputStream().use { input ->
+                                val limit = FlashThemePresetCodec.MAX_BYTES + 1
+                                val buffer = ByteArray(limit)
+                                var read = 0
+                                while (read < limit) {
+                                    val n = input.read(buffer, read, limit - read)
+                                    if (n < 0) break
+                                    read += n
                                 }
-                            }.getOrNull()
-                        }
-                        if (text == null) {
-                            snackbarHostState.showSnackbar(
-                                "That file is too large or unreadable",
-                                duration = SnackbarDuration.Short,
-                            )
-                        } else {
-                            importThemePresetText(text)
-                        }
+                                if (read > FlashThemePresetCodec.MAX_BYTES) null else buffer.decodeToString(0, read)
+                            }
+                        }.getOrNull()
+                    }
+                    if (text == null) {
+                        snackbarHostState.showSnackbar(
+                            "That file is too large or unreadable",
+                            duration = SnackbarDuration.Short,
+                        )
+                    } else {
+                        importThemePresetText(text)
                     }
                 }
             }
@@ -5250,28 +5131,17 @@ private fun DesktopSettingsDestination(
                 }
             } else {
                 val safeName = presetToExport.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val chooser = javax.swing.JFileChooser().apply {
-                    dialogTitle = "Export Flash theme"
-                    selectedFile = File("flash-theme-$safeName.flashtheme")
-                    fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
-                        "Flash theme (*.flashtheme)",
-                        "flashtheme",
-                    )
-                }
-                if (chooser.showSaveDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) {
-                    val target = chooser.selectedFile
+                scope.launch {
+                    val type = FlashFileType("Flash theme (*.flashtheme)", listOf("flashtheme"))
+                    val target = fileDialogs.saveFile("Export Flash theme", "flash-theme-$safeName.flashtheme", type, window)
                     if (target != null) {
                         val text = FlashThemePresetCodec.encode(presetToExport)
-                        scope.launch {
-                            // File I/O never runs on the Compose/AWT UI thread.
-                            val written = withContext(Dispatchers.IO) {
-                                runCatching { target.writeText(text) }.isSuccess
-                            }
-                            snackbarHostState.showSnackbar(
-                                if (written) "Theme saved" else "Can't write that file",
-                                duration = SnackbarDuration.Short,
-                            )
-                        }
+                        // File I/O never runs on the Compose/AWT UI thread.
+                        val written = withContext(Dispatchers.IO) { runCatching { target.writeText(text) }.isSuccess }
+                        snackbarHostState.showSnackbar(
+                            if (written) "Theme saved" else "Can't write that file",
+                            duration = SnackbarDuration.Short,
+                        )
                     }
                 }
             }
@@ -5330,20 +5200,11 @@ private fun DesktopSettingsDestination(
             scope.launch { engine.updateSettings { it.copy(launchAnimation = next) } }
         },
         onPickSaveLocation = {
-            val chooser = javax.swing.JFileChooser().apply {
-                fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
-                dialogTitle = "Select Received Files Folder"
-                currentDirectory = engine.canonicalRoot
-            }
-            if (chooser.showOpenDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) {
-                val selectedFile = chooser.selectedFile
-                if (selectedFile != null && selectedFile.isDirectory) {
-                    scope.launch {
-                        engine.updateSettings { it.copy(saveLocation = selectedFile.absolutePath) }
-                        receivedBytes = withContext(Dispatchers.IO) {
-                            DesktopHelpers.receivedFilesBytes(engine)
-                        }
-                    }
+            scope.launch {
+                val folder = fileDialogs.chooseFolder("Choose the folder for received files", engine.canonicalRoot, window)
+                if (folder != null && folder.isDirectory) {
+                    engine.updateSettings { it.copy(saveLocation = folder.absolutePath) }
+                    receivedBytes = withContext(Dispatchers.IO) { DesktopHelpers.receivedFilesBytes(engine) }
                 }
             }
         },

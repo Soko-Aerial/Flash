@@ -328,6 +328,8 @@ permissions library for one call site.
   become all-files with no warning). No dependency was added, so PHASE-19's Step 14 (`libs.versions.toml`
   FileKit alias) is a no-op and R10 is untouched.
 
+  **Updated 2026-12-31 (ADR-411):** desktop now opens the system's own window and keeps `JFileChooser` only as the fallback.
+
   One objection to FileKit **was** cleared and is recorded so it is not re-raised: it auto-initialises
   from `LocalActivityResultRegistryOwner`, so adopting it would not have required an `:app` change.
   **Revisit after a Kotlin bump** — at a current CMP, only objections 2 and 3 remain, and both are

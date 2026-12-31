@@ -3,14 +3,16 @@ package com.transfer.flash.ui.chat
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import java.awt.FileDialog
-import java.awt.Frame
+import com.transfer.flash.ui.shims.FlashFileType
+import com.transfer.flash.ui.shims.LocalFlashFileDialogs
+import com.transfer.flash.ui.shims.LocalFlashHostWindow
 import java.awt.image.BufferedImage
 import java.io.DataInputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.imageio.ImageIO
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -18,16 +20,14 @@ import kotlinx.coroutines.withContext
 @Composable
 internal actual fun rememberPhotoPicker(host: FlashPhotoHost, onResult: (FlashPhoto?) -> Unit, onCancel: () -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
+    val dialogs = LocalFlashFileDialogs.current
+    val owner = LocalFlashHostWindow.current
     return {
         scope.launch {
             val file = try {
-                val dialog = FileDialog(null as Frame?, "Choose a photo", FileDialog.LOAD)
-                try {
-                    dialog.isVisible = true
-                    dialog.files.firstOrNull()
-                } finally {
-                    dialog.dispose()
-                }
+                dialogs.openFiles("Choose a photo", PHOTO_FILES, owner = owner).firstOrNull()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 onResult(null)
                 return@launch
@@ -36,6 +36,9 @@ internal actual fun rememberPhotoPicker(host: FlashPhotoHost, onResult: (FlashPh
         }
     }
 }
+
+/** What `ImageIO` reads without a plug-in. */
+private val PHOTO_FILES = FlashFileType("Photos", listOf("jpg", "jpeg", "png", "gif", "bmp"))
 
 /** Inspect JPEG metadata only, before the scan. APP1 length is an unsigned short. */
 private fun photoOrientation(file: File): Int = runCatching {

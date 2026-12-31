@@ -9965,3 +9965,28 @@ Meshtastic's `.proto` files are GPL-3.0, and Flash is Apache-2.0. The Meshtastic
 **How far each one goes.** Coverage covers every module now. Property and Flow tests come with the tests that need them, module by module; existing tests are not rewritten for them. PIT is added to a server module when its rules are being closed (stage 8).
 
 **Revisit when** Kotlin moves past 2.2.10.
+
+## ADR-411 · Desktop opens the system's own file windows (2026-12-31)
+
+**Decision.** Choosing files, folders and save places on desktop goes through one seam, `FlashFileDialogs` (`:ui:platform-shims`, given to the screens as `LocalFlashFileDialogs`). `:desktop` installs the system's own window:
+
+| System | Window | How |
+|---|---|---|
+| Linux | The desktop's own (KDE, GNOME and others) | XDG Desktop Portal over D-Bus, `PortalFileDialogs` |
+| Windows | The Explorer window | `IFileOpenDialog` / `IFileSaveDialog` over JNA, `WindowsFileDialogs` |
+| Others, or when the system offers none | Java's `JFileChooser`, as before | `FlashSwingFileDialogs` |
+
+It covers attachments, sending from Nearby, the profile and wallpaper photo, importing and exporting a theme, and the folder for received files.
+
+**Why.** The owner found the old windows out of place on both systems (2026-12-31). Phase 19 chose `JFileChooser` because `java.awt.FileDialog` ignores the file type filter on Windows. That reason still holds against `FileDialog`; both windows chosen here do filter. No dependency was added: D-Bus and JNA were already in `:desktop`.
+
+**Later work must preserve:**
+
+- **Settle who the files are for before the window opens.** On Linux Flash stays usable behind it, so the open chat can change. Reading "the current chat" when the answer arrives would send a file to the wrong person.
+- **A cancelled window never opens a second one.** Only a system window that could not be opened at all falls back to Java's.
+- **A library user of `:ui:chat` who installs nothing gets Java's window**, so the published modules need nothing new.
+- **Portal patterns are case-sensitive.** `.JPG` from a camera must match `jpg`.
+
+**Alternatives.** FileKit: still needs a newer Kotlin (see D7b in `docs/migration/DECISIONS.md`). Calling `kdialog` or `zenity`: not installed everywhere, and names with line breaks do not survive. LWJGL's native file dialogs: a new native library for each system.
+
+**Revisit when** Kotlin moves past 2.2.10, for FileKit, or when macOS becomes a target.

@@ -584,7 +584,7 @@ fun FlashContextMenuCard(
 /** The menu item that copies a received file out of Flash's private folder. */
 internal const val SAVE_FILE_LABEL: String = "Save to Downloads"
 
-/** Pure action visibility used by common tests and the context menu. */
+/** The rows of [FlashContextMenuCard] by name, for tests. `FlashMessageMenuTest` taps the real card and checks the two agree. */
 internal fun messageActionLabels(
     isMine: Boolean,
     hasMessageInfo: Boolean = false,

@@ -12,7 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 
 /**
  * `ActivityResultContracts.OpenMultipleDocuments()` — multi-pick SAF document picker matching
- * desktop `JFileChooser(isMultiSelectionEnabled = true)`, with persistable read grants and
+ * the desktop window, with persistable read grants and
  * metadata resolution for each selected URI.
  */
 @Composable

@@ -2,64 +2,52 @@ package com.transfer.flash.ui.shims
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import java.io.File
-import javax.swing.JFileChooser
-import javax.swing.filechooser.FileNameExtensionFilter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * `javax.swing.JFileChooser` — deliberately not AWT's `java.awt.FileDialog`.
+ * Opens the host's own file window ([LocalFlashFileDialogs], ADR-411).
  *
- * `FileDialog` renders the OS-native chooser, which sounds preferable, but its only filtering hook is
- * `setFilenameFilter`, and **Windows ignores it outright**. On the platform this repo is developed on
- * that would turn the composer's Gallery and Audio filters into "all files" with no warning — the
- * same class of silent regression that ruled FileKit out. `JFileChooser` filters correctly on every
- * platform, at the cost of a Swing-styled dialog.
+ * Never `java.awt.FileDialog`: its only filter hook is `setFilenameFilter`, which **Windows ignores outright**, so the
+ * composer's Gallery and Audio filters would turn into "all files" with no warning.
+ *
+ * The window belongs to the screen that opened it. Leaving the screen drops the answer, so a file can never be added to
+ * a chat opened in the meantime.
  */
 @Composable
 public actual fun rememberFlashFilePickerLauncher(
     onPicked: (FlashPickedFile) -> Unit,
-): FlashFilePickerLauncher = remember(onPicked) {
-    object : FlashFilePickerLauncher {
-        override fun launch(mimeTypes: List<String>) {
-            // Runs on the calling thread, which under Compose Desktop is the AWT event thread — the
-            // only thread Swing permits this on. `showOpenDialog` pumps its own event loop while
-            // modal, so blocking here is how a Swing dialog is supposed to behave.
-            val chooser = JFileChooser().apply {
-                isMultiSelectionEnabled = true
-                fileSelectionMode = JFileChooser.FILES_ONLY
-                extensionFilterFor(mimeTypes)?.let {
-                    addChoosableFileFilter(it)
-                    fileFilter = it
-                    // Leave the "All Files" entry in the dropdown: the Android picker's MIME filter
-                    // is advisory too (a provider may offer anything), and a user whose file has an
-                    // unusual extension must not be stuck.
-                    isAcceptAllFileFilterUsed = true
+): FlashFilePickerLauncher {
+    val dialogs = LocalFlashFileDialogs.current
+    val owner = LocalFlashHostWindow.current
+    val scope = rememberCoroutineScope()
+    return remember(onPicked, dialogs, owner, scope) {
+        object : FlashFilePickerLauncher {
+            override fun launch(mimeTypes: List<String>) {
+                scope.launch {
+                    val type = fileTypeFor(mimeTypes)
+                    val title = type?.let { "Choose ${it.label.lowercase()}" } ?: "Choose files"
+                    dialogs.openFiles(title, type, multiple = true, owner = owner).toPicked().forEach(onPicked)
                 }
-            }
-            if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return
-            val chosen = chooser.selectedFiles?.filter { it.isFile && it.exists() }
-            val files: List<File> = if (!chosen.isNullOrEmpty()) {
-                chosen
-            } else {
-                listOfNotNull(chooser.selectedFile?.takeIf { it.isFile && it.exists() })
-            }
-            for (file in files) {
-                onPicked(
-                    FlashPickedFile(
-                        // `File.toURI()` yields `file:/C:/…`, the same shape `FlashVoiceRecorder` produces
-                        // from `Uri.fromFile` on Android, so both sides of the seam speak URIs.
-                        uri = file.toURI().toString(),
-                        name = file.name,
-                        size = file.length(),
-                    ),
-                )
             }
         }
     }
 }
 
+/** The ordinary files of an answer, as the chat takes them. */
+internal suspend fun List<File>.toPicked(): List<FlashPickedFile> = withContext(Dispatchers.IO) {
+    filter { it.isFile }.map { file ->
+        // `File.toURI()` yields `file:/C:/…`, the same shape `FlashVoiceRecorder` produces from `Uri.fromFile` on
+        // Android, so both sides of the seam speak URIs.
+        FlashPickedFile(uri = file.toURI().toString(), name = file.name, size = file.length())
+    }
+}
+
 /**
- * Translates the Android MIME filter into the extension list Swing understands.
+ * Translates the Android MIME filter into the file name extensions a desktop file window filters by.
  *
  * Returns `null` when everything is acceptable — the all-files MIME type, an empty list, or a MIME
  * type this mapping does not recognise. Returning `null` (no filter) rather than an empty filter is
@@ -67,7 +55,7 @@ public actual fun rememberFlashFilePickerLauncher(
  *
  * `internal` so `jvmTest` can assert the mapping without opening a modal dialog.
  */
-internal fun extensionFilterFor(mimeTypes: List<String>): FileNameExtensionFilter? {
+internal fun fileTypeFor(mimeTypes: List<String>): FlashFileType? {
     if (mimeTypes.isEmpty() || mimeTypes.any { it == "*/*" }) return null
     val extensions = LinkedHashSet<String>()
     for (mimeType in mimeTypes) {
@@ -79,11 +67,17 @@ internal fun extensionFilterFor(mimeTypes: List<String>): FileNameExtensionFilte
         extensions += mapped
     }
     if (extensions.isEmpty()) return null
-    return FileNameExtensionFilter(
-        mimeTypes.joinToString(", "),
-        *extensions.toTypedArray(),
-    )
+    val label = LABELS[mimeTypes.map { it.lowercase() }.toSet()] ?: extensions.joinToString(", ") { "*.$it" }
+    return FlashFileType(label, extensions.toList())
 }
+
+/** What the person reads in the window's type list. */
+private val LABELS: Map<Set<String>, String> = mapOf(
+    setOf("image/*", "video/*") to "Photos and videos",
+    setOf("image/*") to "Photos",
+    setOf("video/*") to "Videos",
+    setOf("audio/*") to "Audio files",
+)
 
 /**
  * The three wildcard families the composer asks for. Kept explicit rather than derived from

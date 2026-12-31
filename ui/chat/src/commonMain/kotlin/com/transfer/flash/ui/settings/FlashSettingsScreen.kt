@@ -615,7 +615,7 @@ fun FlashSettingsScreen(
     onImportThemePreset: ((String) -> Unit)? = null,
     onCreateThemePreset: ((String) -> Unit)? = null,
     /**
-     * Task 7a (F6): opens a real file picker (SAF `OpenDocument` on Android, `JFileChooser` on
+     * Task 7a (F6): opens a real file picker (SAF `OpenDocument` on Android, the system's window on
      * Desktop) and feeds the chosen file through [onImportThemePreset]. Null keeps the dialog
      * paste-only, which is what a host without a picker wants.
      */

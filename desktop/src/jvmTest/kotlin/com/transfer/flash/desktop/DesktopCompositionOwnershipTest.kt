@@ -14,13 +14,19 @@ class DesktopCompositionOwnershipTest {
         return File(base, "desktop/src/jvmMain/kotlin/com/transfer/flash/desktop/$name.kt").readText()
     }
 
+    /**
+     * ERROR-1187. References to a local function are equal whatever they captured, so `rememberUpdatedState(::localFunction)`
+     * never lets go of the first one. What the sender does with the chats of the moment is `ChatFileSenderTest`.
+     */
     @Test
-    fun `window scoped drop target invokes updated whole sender not boot time repository closure`() {
+    fun `window scoped drop target uses the sender that asks for the chats at every send`() {
         val shell = source("DesktopShell")
-        assertTrue(shell.contains("val currentDropSender by rememberUpdatedState(::sendFileToPeer)"))
         val drop = shell.substringAfter("DisposableEffect(window)").substringBefore("// ──", "")
-        assertTrue(drop.contains("currentDropSender("))
-        assertFalse(drop.contains("sendFileToPeer("), "a long-lived DropTarget must read the updated sender")
+        assertTrue(drop.contains("fileSender.send("))
+        assertFalse(drop.contains("sendFileToPeer("), "a long-lived DropTarget must not keep a local function")
+        for (file in listOf("DesktopShell", "DesktopMain")) {
+            assertFalse(source(file).contains("rememberUpdatedState(::"), "$file: this never updates")
+        }
     }
 
     @Test
