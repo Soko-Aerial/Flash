@@ -3,7 +3,7 @@
 **Written:** 2026-12-10. The owner pasted a full brief ("Comprehensive Kotlin Testing and Business Logic Verification") and asked
 for *"a multi stage plan so i will use a different AI to implement it"*, made *"comprehensive"*, with *"what u expect"*.
 
-**Status (2026-12-31):** Stages 0 to 3 done. Stage 4 under way: 49 new rules, 205 in all; what is left is in `docs/testing/TESTING-GAPS.md`. Of Stage 5 the text and JSON formats are pinned. The owner accepted T-1 and answered T-5. T-2 (coverage targets) is proposed in the Stage 3 report. CI is unchanged. See §9 for the stage reports.
+**Status (2026-12-31):** Stages 0 to 4 done; 276 rules, all covered. Stage 5 under way: formats, error answers, the database across a restart and two desktop apps end to end are tested. Of stage 6, four state machines are tested in full. The owner accepted T-1 and answered T-5. T-2 (coverage targets) is proposed in the Stage 3 report. CI is unchanged. See §9 for the stage reports.
 
 **Branch:** `feature/test-infrastructure`, in its own worktree `C:\Users\KaliOxygen\Downloads\Flash.worktrees\test-infra`.
 - It was created from `feature/master-server` at `634ef279`, which already contains all of `dev`.
@@ -1082,6 +1082,36 @@ See ADR-410 for versions, licences and reasons.
 
 #### Next
 - Stage 4: rules that are not in the catalogue yet (hub sign-in tokens first), then the P0 packages below 90%.
+
+### Stage 4 Gate Report — 2026-12-31 — TQ Stage 4: Rule gaps — DONE
+
+#### Gate
+- [x] All 152 P0 rules are COVERED, and so are the 116 P1 and 8 P2 rules.
+- [x] Every new test has a recorded deliberate fault. Faults that no test noticed led to a stronger test, which then noticed them.
+- [x] Every module's tests are green: 12,311 tests, 0 failed, 25 skipped.
+- [x] Coverage did not drop in any module (`coverage.py check`). The first full run showed `:server:messaging` 0.6 points below its baseline. Two more measurements of the same code were above it: one path there is reached only in some runs (see `TESTING-GAPS.md`).
+- [x] The matrix is current and `check_matrix.py` exits 0.
+
+#### What was added
+- 120 rules on top of 156, for every area that had none: hub sign-in, the app's side of the hub, connections, formats, calls, push-to-talk, radio and screen logic.
+
+#### Bugs found and fixed
+- Hub: `ERROR-1175` (a change during sign-in was missed), `ERROR-1186` (an error answer without its id). Both need the test server before any deployment (D-16).
+- Connections and pairing: `ERROR-1173`, `1176`, `1178`, `1188`, `1189`.
+- Messages and groups: `ERROR-1179`, `1184`, `1185`, `1190`.
+- Group files: `ERROR-1180`, `1181`, `1190`.
+- Transfers: `ERROR-1192` (Resume failed when the connection had been replaced during the pause).
+- Radio and queues: `ERROR-1193` (data that arrived in the instant a wait ended was dropped), `ERROR-1194` (a radio frame handed over as the link ended could wait for ever).
+- Tests only: `ERROR-1174`, `1177`, `1183`, `1191`.
+
+#### Not done / limits
+- 128 older rules still have no deliberate fault (Stage 8).
+- Screen rules test the logic behind the screens, not the pictures.
+- No device checks; they are in `docs/testing/TEST-BACKLOG.md`.
+- T-2 (coverage targets) is open. The proposal of the Stage 3 report stands.
+
+#### Next
+- Stage 5: what is left of parts working together. Then Stage 6.
 
 ---
 

@@ -1,12 +1,12 @@
 # Flash handoff | 18 December 2026
 
-## 2026-12-31 · Test plan stage 4 under way, and two desktop fixes
+## 2026-12-31 · Test plan stage 4 done, and two desktop fixes
 
-- **State.** Branch `feature/test-infrastructure`; the owner approved committing and pushing to `dev` on 2026-12-31. Stage 4 has 49 new rules (205 in all); the rest is listed in `docs/testing/TESTING-GAPS.md`.
+- **State.** Branch `feature/test-infrastructure`. `dev` on GitHub is at `b6801b7f`, whose build failed (`ERROR-1190`, `1191`); the fixes, and those for `ERROR-1192` to `1194`, are committed here and wait for the owner's approval to push. Stage 4 is done: 276 rules, all covered. Report: §9 of the plan.
 - **Desktop.** Dropped files appear in the chat (`ERROR-1187`) and the system's own file windows open (ADR-411). The owner tries both with the Samsung: `DROP-01`, `DLG-01`. `DLG-02` needs a real Windows computer.
 - **Server.** `ERROR-1175` and `ERROR-1186` change the hub. Run them on the test server before any deployment (D-16).
-- **Verification.** Linux, 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped (webcam, Windows and picture captures). Coverage is at or above the baseline in every module. `:app:assembleDebug` builds and lint shows no errors.
-- **Next.** Rules for the app's side of the hub, calls, push-to-talk, radio and screen logic, then the rest of stage 5 (database restart and rollback, migrations run twice, two engines over loopback).
+- **Verification.** Linux, 2026-12-31: 12,311 tests in 31 modules, 0 failed, 25 skipped (webcam, Windows and picture captures). Coverage is at or above the baseline in every module. `:app:assembleDebug` builds and lint shows no errors.
+- **Next.** What is left of stage 5, then stage 6 (state machines, order of events, flaky tests).
 - **Open for the owner.** T-2 (coverage targets), T-3, T-4, T-6, T-7, the release number, server-based group calls and the light theme colours.
 
 ## 2026-12-28 · Settings rebuilt as short pages (ADR-409)

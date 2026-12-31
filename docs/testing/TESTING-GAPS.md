@@ -8,7 +8,7 @@ Device and manual tests remain in [`TEST-BACKLOG.md`](TEST-BACKLOG.md); this doc
 
 ## 1. Risk-Ranked Rule Gaps (updated 2026-12-31)
 
-Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **205 catalogued rules** (117 P0, 85 P1, 3 P2): **205 `COVERED`**, **0 `AMBIGUOUS`**, **0 `NONE`**, **0 `WEAK`**, **0 `WRITTEN`**.
+Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **276 catalogued rules** (152 P0, 116 P1, 8 P2): **276 `COVERED`**, **0 `AMBIGUOUS`**, **0 `NONE`**, **0 `WEAK`**, **0 `WRITTEN`**.
 
 ### P0 — Security or data loss
 
@@ -22,11 +22,13 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **205 catal
 |---|---|---|---|
 | — | — | No P1 rule gap open (`HUB-R-013` and `OJR-R-015` closed by the owner's answers A-2 and A-4, 2026-12-30) | — |
 
-### Added in Stage 4 so far (2026-12-30 and 31)
+### Added in Stage 4 (2026-12-30 and 31)
 
-- **49 new rules**, each with a deliberate fault its tests caught: hub sign-in, tokens, invites and the admin console (`AUTH`, 18), connections between devices (`LINK`, 11), formats between versions (`WIRE`, 10), older messages in groups (`GRP-R-016` to `023`), sharing a group file again (`SWM-R-016`), and pairing (`TRUST-R-011`).
-- **Still to be written:** the app's side of the hub, off-LAN and group calls, push-to-talk, radio and screen logic. Their tests exist or are drafted; their faults have not all run.
+- **120 new rules**, each with a deliberate fault its tests caught: hub sign-in, tokens, invites and the admin console (`AUTH`, 18), the app's side of the hub (`HUBC`, 16), connections between devices (`LINK`, 12), formats between versions (`WIRE`, 11), calls (`CALL-R-007` to `017`), push-to-talk (`PTT`, 10), radio (`RADIO-R-007` to `018`), screen logic (`SCRN`, 15), older messages in groups (`GRP-R-016` to `023`), sharing a group file again (`SWM-R-016`), pairing (`TRUST-R-011` and `012`), the proof of a group key (`SEC-R-011`), resuming on a new connection (`XFER-R-017`) and the database after a restart (`PERS-R-009` and `010`).
+- **128 older rules have no deliberate fault yet.** Their tests passed, but nobody has seen them fail. Stage 8.
 - **Not run on a device:** formats between this build and a released one are pinned by text, not by two real versions talking.
+- **Only tested by chance:** what the hub does when it cannot read a device's mailbox for a moment (`RelayFrameRouter.runDrain`). Some runs reach it and some do not, which moves the coverage of `:server:messaging` by up to 0.7 points. It needs a test of its own.
+- **Known and small:** the database keeps one cancel per message and group. If two members send a cancel for a file this device does not know yet, the later one replaces the owner's on disk, and after a restart the file could start until another member repeats the owner's cancel. A fix needs a schema step.
 
 ### Closed in 2026-12-13 verification & mutation sessions
 
@@ -71,6 +73,8 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **205 catal
 
 ### Fixed flakes
 
+- **`ERROR-1190`** (`SwarmHostLifecycleTest`) showed a real fault: work started in a constructor could run before the class was complete. Fixed 2026-12-31 after it failed on GitHub.
+- **`ERROR-1191`** (`BoundedSendQueueTest`, `TransferContinuityTest`, `RelayDeliveryContractTest`) assumed an order nobody promises. Fixed 2026-12-31.
 - **`ERROR-1177`** (four chat repository test classes on JVM) closed the database while a query was still running. Fixed 2026-12-30 after it failed on GitHub.
 - **`ERROR-1178`** (`WsFlashNetworkTest`) showed a real fault: a connection that finished while Flash stopped was kept. Fixed 2026-12-30.
 - **`ERROR-1173`** (`E2eRelayContractTest`, the reconnect storm) checked the session from before the storm. Fixed 2026-12-30, with two faults in the app's relay client found on the way.
@@ -92,4 +96,4 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **205 catal
 
 1. **Owner decisions:**
    - **T-2:** coverage targets, proposed in the Stage 3 report of the plan. Until then only the no-regression check applies.
-2. **Stage 4**, the rest: rules for the app's side of the hub, calls, push-to-talk, radio and screen logic. `ERROR-1160` stays open for the Stage 6 flaky-test audit.
+2. **Stage 5**, the rest, then **Stage 6**: state machines, order of events and the flaky-test audit. `ERROR-1160` stays open for it.

@@ -20467,3 +20467,48 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Fix:** a step is taken only from the state it was worked out from, and tried again if another came first. What is sent next is decided from that step, not by reading the state again.
 - **Tests:** `PairingRaceTest`, 20,000 collisions in each of three tests. All three failed within three rounds on the old code.
 - **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped. Device check `PAIRTAP-01` is open.
+
+## ERROR-1190 — An unfinished group file could be missing from Transfers after a restart
+
+- **Date / area:** 2026-12-31, `:core:swarm`, `:core:messaging`, `:core:radio`, `:core:engine`, both hosts. Found when `SwarmHostLifecycleTest` timed out on GitHub (run 52958739484 on `b6801b7f`).
+- **Cause:** the classes start background work in their constructor, in an `init` block that stood above some of their own fields. Kotlin sets fields in the order they are written. On a busy device the background work could run first and find a field that was not set yet.
+- **Effect:** in the group file driver, restoring the stored files stopped at the first unfinished one, so it was missing from Transfers and did not continue until the next start. In the chat repository, the first attempt to send waiting messages failed and was repeated five seconds later. The radio chat and the group file host had the same order; no failure of theirs was seen.
+- **Fix:** the fields that this work can reach are declared above the `init` block, in all four classes. Nothing else changed.
+- **Tests:** `SwarmDriverControlTest` "an unfinished file is listed even when the restore overtakes the rest of the start" and `RealFlashChatRepositoryTest` "a message left from before a restart goes out on the first pass". Both run the background work inside the constructor, the earliest it can run, and both failed on the old code. The radio chat has no such test: its incoming stream cannot deliver anything that early in a test.
+- **Status:** FIXED in source, both hosts. Host run 2026-12-31 with GitHub's command on four processors: 12,270 tests, 0 failed, 25 skipped. Device check `GRESTART-01` is open.
+
+## ERROR-1191 — Three tests failed on GitHub because of what they assumed
+
+- **Date / area:** 2026-12-31, tests only, run 52958739484 on `b6801b7f`. The fourth failure of that run was `ERROR-1190`.
+- **`BoundedSendQueueTest`:** the test read the queue from two threads, but the order is promised to one reader. It now has one reader, on both hosts.
+- **`TransferContinuityTest`:** it assumed that no later part of a file arrives before the part that fails. Parts are fetched side by side, so one can. There are now two tests: one with only the first part stored, one with a later part stored too.
+- **`RelayDeliveryContractTest`:** it expected `DELIVERED` for a message sent just after a device connected. The hub first hands over that device's waiting messages and answers `QUEUED` until then, as intended. The test now waits for that. `RelayHandshakeContractTest` and `E2eRelayContractTest` had the same assumption and wait too.
+- **Also:** a new local run uses GitHub's test command on four processors, to show such failures before a push.
+- **Status:** FIXED. Same host run as `ERROR-1190`.
+
+## ERROR-1192 — Resuming a paused file failed when the connection had been replaced in the meantime
+
+- **Date / area:** 2026-12-31, `:core:transfer` and the three hosts. Found by the new test of two desktop apps, in which the receiver restarts while a file is paused.
+- **Cause:** a paused send keeps its worker, and the worker keeps the connection it started with. Nothing is sent during a pause, so nobody noticed when that connection closed. Resume woke the old worker, whose every write then failed.
+- **Effect:** a few seconds after Resume the file stood at "The other device stopped responding. Try again.", although the devices were connected. The same happened when the receiver tapped Resume. A second tap started a new attempt. Any lost connection during the pause was enough, for example a phone that went to sleep.
+- **Fix:** a stream now says whether its connection is still open. When no stream of a paused send is, Resume starts a new attempt on the present connection, from what the receiver has. The old worker has ended before the new one starts, and cannot take the new one off the list. The format between devices is unchanged.
+- **Tests:** two tests in `RealFlashTransferRepositoryTest`, one for each side that can resume, and `TwoDesktopsJourneyTest`. All three failed on the old code with the sentence above.
+- **Status:** FIXED in source, Android and desktop. Full host run 2026-12-31: 12,311 tests in 31 modules, 0 failed, 25 skipped. Device check `XRESUME-01` is open.
+
+## ERROR-1193 — What arrived in the instant a wait ended was thrown away
+
+- **Date / area:** 2026-12-31, `:core:radio`, `:core:messaging`, `:core:network`, all hosts. Found when `RadioChatEngineTest` "a retransmission is acknowledged again" failed once in a full run.
+- **Cause:** `withTimeoutOrNull { channel.receive() }`. If an element arrives in the same instant as the time-out, it is taken off the channel and then dropped with the cancelled wait. Five places waited for data like this: the Bluetooth radio links on Android and Windows, the simulated radio link, the hub messages in the chat repository while another one waits for a retry, and the connection-mode and presence frames.
+- **Effect:** rare, and mostly repaired by a retry: a damaged radio frame, a hub message that only came with the next connection, a request to close an idle connection that got no answer. No loss was reported from a device.
+- **Fix:** these places now use `receiveWithin`, a small helper in each module, in which either the element or the time-out wins and the other one stays. Waits for a mere wake-up signal are unchanged, because the same work follows either way.
+- **Tests:** `InMemoryLinkTest` and `ConnectionModeControllerTest` "a park request that arrives as the regular check begins is still answered"; both failed on the old code. The radio chat test, repeated 6,000 times with a varied clock, failed 108 times before and never after. The hub messages, the presence frames and the two Bluetooth links use the same helper but have no test of their own for this instant.
+- **Status:** FIXED in source. Full host run 2026-12-31: 12,311 tests in 31 modules, 0 failed, 25 skipped.
+
+## ERROR-1194 — A radio message handed over as the link ended could wait for ever
+
+- **Date / area:** 2026-12-31, `:core:radio`, both hosts. Found while reading the driver for its transition table.
+- **Cause:** when a link ended, the driver emptied its queue first and changed its state afterwards. A frame handed over in between was queued although nobody would empty the queue again.
+- **Effect:** after a lost link the frame waited for the reconnect instead of being reported. After switching radio off, the send never answered.
+- **Fix:** the state changes first and the queue is emptied after it. The sender looks at the state again once its frame is queued. A frame that was already refused is not sent later.
+- **Tests:** one test for a lost link and one for stopping, both at the exact moment. Both failed on the old code.
+- **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,311 tests in 31 modules, 0 failed, 25 skipped. Never seen on a device; no device check, because the moment cannot be hit by hand.

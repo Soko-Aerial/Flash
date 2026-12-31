@@ -35,6 +35,12 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 - Fixed: when both people accepted a pairing at the same moment, one tap could be lost and the prompt stayed open.
 
+- Fixed: a radio message sent in the moment the radio link ended could stay on "sending", and in rare cases data that arrived just as a wait ended was lost.
+
+- Fixed: a paused file failed a few seconds after Resume when the connection had been lost and made again during the pause.
+
+- Fixed: after a restart, a group file that was still on its way could be missing from Transfers and not continue, and waiting messages could go out five seconds late.
+
 - Fixed: a device that hung up while it was connecting could be shown as online, and could push out a working connection.
 
 - Fixed: after a very short reconnect attempt, Flash could stop reconnecting to that device by itself.

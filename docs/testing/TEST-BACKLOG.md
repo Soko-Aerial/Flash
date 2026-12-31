@@ -11286,3 +11286,17 @@ Host tests draw every page and press every setting. These need real devices.
 - **Pass:** As in `DLG-01`, with the Explorer window, and Flash cannot be used behind it. The second export asks before replacing. The window is sharp and follows the system's dark mode. The test passes.
 - **Source:** ADR-411.
 - **Status:** TODO. The Windows calls ran only in Wine so far.
+
+### XRESUME-01 — Resume after the connection was lost during a pause (ERROR-1192)
+- **Setup:** A phone and a computer, paired, both with this version, and a file of about 500 MB.
+- **Steps:** 1. Send the file from the computer and pause it there at about a third. Switch Wi-Fi on the phone off for a minute and on again, wait until the phone is shown as connected, and tap Resume on the computer. 2. The same, but tap Resume on the phone. 3. The same as 1, but close Flash on the phone and open it again instead of switching Wi-Fi. 4. Repeat 1 to 3 sending from the phone.
+- **Pass:** Each time the file continues within a few seconds of the first tap, from about where it was, and opens correctly at the end. "The other device stopped responding" never appears.
+- **Source:** `ERROR-1192`, `XFER-R-017`.
+- **Status:** TODO.
+
+### GRESTART-01 — An unfinished group file after a restart (ERROR-1190)
+- **Setup:** A signed group of three devices with this version, one of them an older or slower phone, and a file of about 500 MB.
+- **Steps:** Share the file from the first device. When the slow phone has about a third of it, close Flash there from the list of open apps and open it again. Do this five times. Repeat once on the desktop. Also write a message in a chat while the phone is offline, close Flash, go online and open it.
+- **Pass:** After every start the file is in Transfers with the progress it had, and it continues. The waiting message goes out as soon as the other device is connected.
+- **Source:** `ERROR-1190`, `SWM-R-010`.
+- **Status:** TODO.

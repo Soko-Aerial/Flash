@@ -1,5 +1,16 @@
 # Flash progress | 18 August – 18 December 2026
 
+## 2026-12-31 · Stage 4 of the test plan finished, and a start-up fault found on GitHub
+
+- **GitHub.** Run 52958739484 on `b6801b7f` failed four tests, so lint was skipped. One showed a real fault (`ERROR-1190`): a class could start its background work before all of its fields were set. An unfinished group file could then be missing after a restart, and waiting messages went out five seconds late. The other three were wrong expectations in the tests (`ERROR-1191`).
+- **Rules.** The catalogue holds 276, all covered. New since the first part: `HUBC` (16), `CALL-R-007` to `017`, `PTT` (10), `RADIO-R-007` to `018`, `SCRN` (15), `WIRE-R-011`, `LINK-R-012`, `SEC-R-011`, `TRUST-R-012`, `XFER-R-017`, `PERS-R-009` and `010`. Tests of older rules that had never failed were checked with 21 more deliberate faults; all were noticed.
+- **Stage 5.** New tests read the encrypted database after a second start, break off a colleague sync at its last step, and take two whole desktop apps through pairing, chat, and a file cut off by a restart. That last one found `ERROR-1192`: Resume failed when the connection had been replaced during the pause. Fixed for Android and desktop.
+- **Two more faults, from one test that failed once.** Data that arrived in the instant a wait ended was dropped (`ERROR-1193`), and a radio frame handed over as the link ended could wait for ever (`ERROR-1194`). Both are rare and both are fixed.
+- **Stage 6, first part.** Pairing, finding a radio, push-to-talk and the proof of a group key are tested with every event in every state.
+- **A run like GitHub's.** Its test command can now be run here on four processors, to find such failures before a push.
+- **Verified.** Linux, 2026-12-31: 12,311 tests in 31 modules, 0 failed, 25 skipped (webcam, Windows and picture captures). Coverage is at or above the baseline in every module. The first full run showed `:server:messaging` 0.6 points below its baseline. Two more measurements of the same code were above it: one path there is reached only in some runs (see `TESTING-GAPS.md`). `:app:assembleDebug` builds and lint shows no errors.
+- **Remaining.** Stage 5 and later. Device checks: `XRESUME-01` and `GRESTART-01` are new.
+
 ## 2026-12-31 · Dropped files in the chat, and the system's file windows on desktop
 
 - **Drop (`ERROR-1187`).** The owner dropped a file into a new chat on the desktop: it was sent, but the desktop chat stayed empty. The window's drop target kept the stand-in for the chats from before the engine was ready. Sending is now `ChatFileSender`, which asks for the chats at every send. With the old behaviour put back, its tests fail for a person and for a group.
