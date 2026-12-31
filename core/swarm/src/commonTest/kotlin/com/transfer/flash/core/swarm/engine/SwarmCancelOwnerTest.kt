@@ -152,6 +152,11 @@ class SwarmCancelOwnerTest {
             after.handle(SwarmEvent.Restored(record, 2_000L))
 
             assertEquals(expected, after.stateOfFile(), "a cancel written by $author")
+            // What this device tells a member who connects next: a cancel that does not count must not travel on.
+            val told = after.handle(SwarmEvent.PeerUp("late", setOf("sw1"), 2_100L)).sent().filterIsInstance<SwarmFrame.Summary>()
+            assertTrue(told.isNotEmpty(), "a member who connects gets a summary")
+            val writers = told.flatMap { it.tombstones }.map { it.originId }.distinct()
+            assertEquals(listOf(author).filter { it == "owner" }, writers, "cancels passed on after a restart")
         }
     }
 

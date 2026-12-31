@@ -43,6 +43,8 @@ class E2eRelayContractTest {
         val a = newDevice(hub, "dev-a").enrolAndConnect()
         val b = newDevice(hub, "dev-b").enrolAndConnect()
         b.autoAck = false
+        // A device that just connected is caught up from its mailbox first; until then the hub queues for it.
+        assertTrue(eventually { hub.services.engine.connectionPool.get("dev-b")?.draining == false }, "B is caught up")
 
         assertTrue(a.client.relay.sendEnvelope("dev-b", envelope("m-1", "dev-a")))
 

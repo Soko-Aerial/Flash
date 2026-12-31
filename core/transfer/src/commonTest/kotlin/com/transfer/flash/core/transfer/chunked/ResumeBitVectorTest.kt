@@ -134,6 +134,10 @@ class ResumeBitVectorTest {
         v.forEachMissingIndex { visited.add(it) }
         assertEquals(v.missingIndexes(), visited)
         assertEquals(127, visited.size)
+
+        val ends = mutableListOf<Int>()
+        vector(3, 1).forEachMissingIndex { ends.add(it) }
+        assertEquals(listOf(0, 2), ends, "the first and the last chunk count too")
     }
 
     @Test

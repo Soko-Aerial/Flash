@@ -379,6 +379,23 @@ class PttSessionEngineSessionTest {
     }
 
     @Test
+    fun `a talk from a stranger or in another device's name is never heard`() = runTest {
+        withEngine { engine ->
+            fun start(from: String, sessionId: String) =
+                PttSessionCodec.encode(PttSessionFrame.Start(sessionId, from, "Mallory", 1L, 16_000, 20))
+            assertTrue(engine.onInboundText("untrusted-peer", start("untrusted-peer", "stranger")), "consumed all the same")
+            assertTrue(engine.onInboundText(PEER, start("someone-else", "forged")), "consumed all the same")
+
+            // Frames are handled in order, so the first talk that is heard must be the genuine one behind them.
+            listenTo(engine)
+
+            val listening = assertIs<PttFloorState.Listening>(engine.state.value)
+            assertEquals(SESSION, listening.sessionId)
+            assertEquals(PEER, listening.holderId)
+        }
+    }
+
+    @Test
     fun `a Stop that arrives right behind its Start never leaves the listener stuck`() = runTest {
         withEngine { engine ->
             repeat(40) { i ->

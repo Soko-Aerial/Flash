@@ -126,6 +126,13 @@ class RelayDeliveryContractTest {
         }
     }
 
+    /**
+     * A device that just connected is first caught up from its mailbox; until that is done a message for it is queued, so
+     * that it cannot overtake older ones. WELCOME is sent before the catch-up.
+     */
+    private suspend fun Hub.takesMessagesDirectly(id: String) =
+        awaitUntil("$id caught up") { engine.connectionPool.get(id)?.draining == false }
+
     private fun text(id: String, to: String, payload: String = "{\"text\":\"$id\"}") =
         RelayFrame.Send(to = to, id = id, type = "MSG_TEXT", sentAt = now.get(), payload = payload)
 
@@ -148,6 +155,7 @@ class RelayDeliveryContractTest {
 
         assertTrue(hub.engine.connectionPool.isConnected("bob"), "REL-01: bob2 must still be registered")
         assertEquals(RelaySessionState.CONNECTED, bob2.transport.state.value)
+        hub.takesMessagesDirectly("bob")
         alice.send(text("after-race", "bob"))
         awaitUntil("bob2 receives") { bob2.all<RelayFrame.Deliver>().any { it.id == "after-race" } }
         // The hub hands the message to bob2 and answers alice on separate writes: wait for the ack instead of assuming it already arrived.
@@ -160,12 +168,14 @@ class RelayDeliveryContractTest {
     @Test
     fun theSenderLearnsDeliveredOnlyWhenTheRecipientAcknowledges() = testApplication {
         val fixture = HubTestFixture()
-        hub(fixture)
+        val hub = hub(fixture)
         val alice = connect(fixture, "alice")
         val bob = connect(fixture, "bob")
+        hub.takesMessagesDirectly("bob")
 
         alice.send(text("m1", "bob"))
         awaitUntil("bob gets it") { bob.all<RelayFrame.Deliver>().any { it.id == "m1" } }
+        awaitUntil("alice is acknowledged") { alice.all<RelayFrame.Ack>().any { it.id == "m1" } }
         assertEquals(AckStatus.DELIVERED, alice.all<RelayFrame.Ack>().first { it.id == "m1" }.status)
         Thread.sleep(200)
         assertTrue(alice.all<RelayFrame.QueueState>().isEmpty(), "a hand-off is not a confirmation")

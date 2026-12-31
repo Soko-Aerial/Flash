@@ -21,6 +21,9 @@ class RadioServicePolicyTest {
 
         // 1. Off state
         assertFalse(RadioServicePolicy.shouldServiceRun(RadioGatewayState(isEnabled = false)))
+        // Switched off while the link is still up or coming up: the service stops at once.
+        assertFalse(RadioServicePolicy.shouldServiceRun(RadioGatewayState(isEnabled = false, connectState = RadioConnectState.Connected(radio))))
+        assertFalse(RadioServicePolicy.shouldServiceRun(RadioGatewayState(isEnabled = false, connectState = RadioConnectState.Connecting(candidate))))
 
         // 2. Enabled but in checklist / detecting / scanning / pairing / failed
         assertFalse(RadioServicePolicy.shouldServiceRun(RadioGatewayState(isEnabled = true, connectState = RadioConnectState.ChecklistShown)))

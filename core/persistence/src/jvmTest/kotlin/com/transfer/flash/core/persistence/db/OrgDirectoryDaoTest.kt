@@ -1,6 +1,8 @@
 package com.transfer.flash.core.persistence.db
 
 import androidx.room.Room
+import androidx.room.execSQL
+import androidx.room.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.text.foldForSearch
@@ -13,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -264,5 +267,45 @@ class OrgDirectoryDaoTest {
         assertNull(dao.groupRoster("g2"))
         dao.clearAll()
         assertTrue(dao.allGroupRosters().isEmpty(), "leaving the organisation wipes the rosters too")
+    }
+
+    /** Names, removals, departments, groups and the place to go on from belong together: half of them is a wrong list of colleagues. */
+    @Test
+    fun aSyncThatFailsAtItsLastStepLeavesTheOldListWhole() = runBlocking<Unit> {
+        fun member(id: String, serial: Long) = OrgDirectoryMemberEntity(
+            deviceId = id, displayName = "$id-$serial", displayNameFolded = "$id-$serial", departmentId = "a", role = "member",
+            subjectPublicKeyFingerprint = "FP-$id", statementBytes = byteArrayOf(1), statementSerial = serial, statementIssuedAtMs = 1L,
+            statementDelegationSerial = 1L, lastSyncedAtMs = 1L,
+        )
+        fun department(id: String) = OrgDepartmentEntity(id = id, name = id, memberCount = 1, headDeviceIdsJson = "[]", hidden = false)
+        fun state(version: Long) = OrgSyncStateEntity(
+            directoryEpoch = "e1", lastSyncedVersion = version, offlineGraceDays = 7, lastSyncSuccessMs = version, lastSyncAttemptMs = version,
+        )
+        val dao = db.orgDirectoryDao()
+        suspend fun stored() = listOf(
+            dao.listAllMembers().map { it.displayName }.sorted(), dao.listDepartments().map { it.id }.sorted(),
+            dao.getSyncState()?.lastSyncedVersion, dao.allGroupRosters().map { "${it.groupId}-${it.version}" },
+        )
+        suspend fun sync(full: Boolean) = dao.applySyncBatchWithRosters(
+            fullResync = full, membersToUpsert = listOf(member("dev-2", 2L), member("dev-3", 2L)), memberIdsToDelete = listOf("dev-1"),
+            departmentsToUpsert = listOf(department("b")), departmentIdsToDelete = listOf("a"), newState = state(6L),
+            rosters = listOf(HubGroupRosterEntity("g1", 2L, "{}", "[]", 9L)),
+        )
+        dao.applySyncBatchWithRosters(
+            true, listOf(member("dev-1", 1L), member("dev-2", 1L)), emptyList(), listOf(department("a")), emptyList(), state(5L),
+            listOf(HubGroupRosterEntity("g1", 1L, "{}", "[]", 9L)),
+        )
+        val before = stored()
+        assertEquals(listOf(listOf("dev-1-1", "dev-2-1"), listOf("a"), 5L, listOf("g1-1")), before)
+
+        db.useWriterConnection { it.execSQL("CREATE TRIGGER no_space BEFORE INSERT ON hub_group_roster BEGIN SELECT RAISE(ABORT, 'no space'); END") }
+        for (full in listOf(false, true)) {
+            assertFailsWith<Exception> { sync(full) }
+            assertEquals(before, stored(), "full=$full")
+        }
+
+        db.useWriterConnection { it.execSQL("DROP TRIGGER no_space") }
+        sync(full = false)
+        assertEquals(listOf(listOf("dev-2-2", "dev-3-2"), listOf("b"), 6L, listOf("g1-2")), stored(), "the next try stores all of it")
     }
 }

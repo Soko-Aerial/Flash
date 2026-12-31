@@ -380,6 +380,42 @@ class OrgDirectorySyncTest {
     }
 
     @Test
+    fun `ORGT-U12c a page where no member can be proven fails the sync and keeps what is stored`() = runBlocking {
+        val fakeApi = FakeDirectorySyncApi()
+        val dao = FakeOrgDirectoryDao()
+        val sync = OrgDirectorySync(
+            directoryClient = fakeApi,
+            orgDirectoryDao = dao,
+            credentialsProvider = { creds },
+            verifier = verifier,
+            scope = this,
+            clock = { nowMs },
+        )
+        fun page(version: Long, deviceId: String, statement: OrgMemberStatement) = DirectorySyncDto(
+            directoryEpoch = "epoch-1",
+            version = version,
+            fromVersion = 0L,
+            fullResync = true,
+            nextCursor = null,
+            serverTimeMs = nowMs,
+            delegationChain = listOf(testOrg.delegation()),
+            members = listOf(DirectoryMemberSyncDto(deviceId = deviceId, displayName = deviceId, departmentId = "dept-1", statement = statement)),
+        )
+        val (good, _) = createStatement(deviceId = "dev-valid", serial = 1)
+        val (forged, _) = createStatement(deviceId = "dev-bad", serial = 1, signerCrypto = TestCrypto())
+        fakeApi.pages.add(DirectorySyncPageResult.Success(page(10L, "dev-valid", good)))
+        assertTrue(sync.syncOnce() is OrgSyncOutcome.Success)
+
+        // A full resync replaces everybody. Taken as a success, this page would empty the list of colleagues.
+        fakeApi.pages.add(DirectorySyncPageResult.Success(page(11L, "dev-bad", forged)))
+        val outcome = sync.syncOnce()
+
+        assertTrue(outcome is OrgSyncOutcome.ServerError, "outcome: $outcome")
+        assertNotNull(dao.findMemberByDeviceId("dev-valid"), "the colleague known before stays")
+        assertNull(dao.findMemberByDeviceId("dev-bad"))
+    }
+
+    @Test
     fun `ORGT-U12b statement with valid delegation but invalid scope is rejected by verifyStatus`() = runBlocking {
         val fakeApi = FakeDirectorySyncApi()
         val dao = FakeOrgDirectoryDao()

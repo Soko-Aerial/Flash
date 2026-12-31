@@ -115,13 +115,9 @@ class BoundedSendQueueTest {
         }
 
         assertTrue(done.await(20, TimeUnit.SECONDS))
-        // Give the consumer a moment to finish draining the tail.
-        val deadline = System.currentTimeMillis() + 5_000
-        while (consumed.size < producerCount * perProducer && System.currentTimeMillis() < deadline) {
-            q.drainInto { consumed.add(it) }
-            Thread.sleep(1)
-        }
-        consumer.cancel(true)
+        // The consumer ends by itself once it has everything. Draining here as well would make two consumers, and the
+        // queue promises its order to one.
+        consumer.get(20, TimeUnit.SECONDS)
 
         assertEquals(producerCount * perProducer, consumed.size)
         // Global uniqueness: no accepted item was ever dropped or duplicated.

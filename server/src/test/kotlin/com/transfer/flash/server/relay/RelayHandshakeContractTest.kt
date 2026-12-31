@@ -333,7 +333,7 @@ class RelayHandshakeContractTest {
     @Test
     fun theHubStampsTheAuthenticatedSenderAndIgnoresAClaimedOne() = testApplication {
         val fixture = HubTestFixture()
-        hub(fixture)
+        val engine = hub(fixture)
         val alice = fixture.enrol("alice")
         val bob = fixture.enrol("bob")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -344,6 +344,8 @@ class RelayHandshakeContractTest {
         val aliceFrames = collect(scope, aliceTransport)
         assertTrue(bobTransport.connect("http://localhost", fixture.identity(bob)), "bob: ${bobTransport.lastFailure}")
         assertTrue(aliceTransport.connect("http://localhost", fixture.identity(alice)), "alice: ${aliceTransport.lastFailure}")
+        // A device that just connected is caught up from its mailbox first; until then the hub queues for it.
+        awaitUntil("bob caught up") { engine.connectionPool.get("bob")?.draining == false }
 
         // 1. An honest send.
         assertTrue(

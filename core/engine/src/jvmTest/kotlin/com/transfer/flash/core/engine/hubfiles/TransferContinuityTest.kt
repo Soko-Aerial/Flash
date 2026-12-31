@@ -26,7 +26,6 @@ import com.transfer.flash.core.transfer.chunked.WholeFileDigestProvider
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -38,7 +37,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.ForwardingFileSystem
@@ -120,7 +121,15 @@ class TransferContinuityTest {
     }
 
     @Test
-    fun `HR8 end-to-end Hub interrupted download resumes over LAN ReceivePipeline with single completion`(): Unit = runBlocking<Unit> {
+    fun `HR8 end-to-end Hub interrupted download resumes over LAN ReceivePipeline with single completion`() =
+        interruptedHubDownloadResumesOverLan(arrived = setOf(0), covered = (0..14).toSet())
+
+    @Test
+    fun `HR8 a later Hub chunk that arrived before the interruption is not sent again over LAN`() =
+        interruptedHubDownloadResumesOverLan(arrived = setOf(0, 2), covered = (0..14).toSet() + (32..36))
+
+    /** Chunks are fetched side by side, so the failing one waits until those in [arrived] are stored; the others never come. */
+    private fun interruptedHubDownloadResumesOverLan(arrived: Set<Int>, covered: Set<Int>): Unit = runBlocking<Unit> {
         val payload = testPayload(2_400_000) // > 2 Hub chunks (chunk 0 = 1,048,560, chunk 1 = 1,048,560, chunk 2 = 302,880)
         val sha256 = Sha256.digestHex(payload)
         val ticket = uploadToHub(payload)
@@ -136,25 +145,27 @@ class TransferContinuityTest {
         val coordinator = TransferRouteCoordinator()
         val hubClaim = assertNotNull(coordinator.tryAcquireRoute(identity, RouteOwner.HUB))
 
-        // Simulate interrupted Hub download that stopped after downloading chunk 0 cleanly.
+        // Simulate a Hub download interrupted once the chunks in [arrived] were stored.
         val baseApi = FakeHubFilesApi(server, "dev-b", hubUrl)
-        val failOnceOnChunk1 = object : HubFilesApi by baseApi {
-            private val seenChunk1 = AtomicInteger(0)
+        val stored = arrived.associateWith { CompletableDeferred<Unit>() }
+        val offlineAfterArrived = object : HubFilesApi by baseApi {
             override suspend fun readChunk(hubUrl: String, fileId: String, index: Int, expectedBytes: Int): HubFileResult<ByteArray> {
-                if (index == 1 && seenChunk1.incrementAndGet() <= 5) {
+                if (index !in arrived) {
+                    stored.values.awaitAll()
                     return HubFileResult.Err(HubFileError.Offline)
                 }
                 return baseApi.readChunk(hubUrl, fileId, index, expectedBytes)
             }
         }
         val hubStorage = DiskHubFileStorage(File(tempDir, "bob-hub-down").path)
-        val hubTransfers = HubFileTransfers(failOnceOnChunk1, hubStorage, fastPolicy, Dispatchers.Default)
+        val hubTransfers = HubFileTransfers(offlineAfterArrived, hubStorage, fastPolicy, Dispatchers.Default)
         val interrupted = hubTransfers.download(
             HubDownloadRequest(hubUrl = hubUrl, ticket = ticket, senderDeviceId = "dev-a", plainSha256 = sha256),
+            onChunkVerified = { index -> stored[index]?.complete(Unit) },
         )
         assertIs<HubDownloadOutcome.Interrupted>(interrupted)
 
-        // Export verified Hub chunk 0 and handover ownership to LAN route.
+        // Export the verified Hub chunks and hand over ownership to the LAN route.
         val lanClaim = assertNotNull(coordinator.handoverRoute(ticket.fileId, hubClaim.epoch, RouteOwner.HUB, RouteOwner.LAN))
         val lanChunkSize = 65_536
         val lanSink = MemoryChunkSink(payload.size.toLong(), lanChunkSize)
@@ -173,7 +184,7 @@ class TransferContinuityTest {
             },
         )
         assertTrue(plan.compatible)
-        assertEquals((0..14).toSet(), plan.coveredTargetChunks)
+        assertEquals(covered, plan.coveredTargetChunks)
 
         val receivePipeline = ReceivePipeline(
             sink = lanSink,
@@ -196,7 +207,7 @@ class TransferContinuityTest {
         )
         receivePipeline.onFrame(fileStartBytes)
 
-        // Send only LAN chunks NOT already covered by Hub chunk 0 adoption!
+        // Send only LAN chunks NOT already covered by the Hub chunks!
         var completedCount = 0
         for (idx in 0 until totalLanChunks) {
             if (idx in plan.coveredTargetChunks) continue
