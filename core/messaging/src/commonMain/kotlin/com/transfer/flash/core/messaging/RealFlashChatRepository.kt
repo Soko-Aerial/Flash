@@ -1927,7 +1927,7 @@ public class RealFlashChatRepository(
                         incoming.receiveCatching().also { lastRetry = Monotonic.markNow() }
                     } else {
                         val waitMs = (retryIntervalMs - lastRetry.elapsedNow().inWholeMilliseconds).coerceAtLeast(1L)
-                        withTimeoutOrNull(waitMs) { incoming.receiveCatching() } ?: continue
+                        incoming.receiveWithin(waitMs) ?: continue
                     }
                     val item = received.getOrNull() ?: return@launch
                     val key = item.from to item.id

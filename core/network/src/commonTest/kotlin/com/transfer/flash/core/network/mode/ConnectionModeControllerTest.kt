@@ -6,6 +6,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -271,6 +273,21 @@ class ConnectionModeControllerTest {
         r.controller.onInboundText("m", LinkCodec.encode(LinkFrame.ParkOk))
         runCurrent()
         assertTrue(r.closed.isEmpty())
+    }
+
+    /** ERROR-1193: the frame was taken off the queue and thrown away with the wait that ended in the same instant. */
+    @Test
+    fun `a park request that arrives as the regular check begins is still answered`() = runTest {
+        val (_, p) = pair(ConnectionStrategy.ECO, ConnectionStrategy.ECO)
+        // Started first, so in that instant it comes before the end of the wait.
+        backgroundScope.launch {
+            delay(ConnectionModeController.DEFAULT_CHECK_INTERVAL_MS)
+            p.controller.onInboundText("c", LinkCodec.encode(LinkFrame.Park))
+        }
+        wire(p)
+        advanceTimeBy(ConnectionModeController.DEFAULT_CHECK_INTERVAL_MS + 1)
+        runCurrent()
+        assertEquals(listOf(LinkCodec.encode(LinkFrame.ParkOk)), p.sent)
     }
 
     @Test

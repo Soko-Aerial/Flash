@@ -2,6 +2,7 @@
 
 package com.transfer.flash.core.network.presence
 
+import com.transfer.flash.core.network.resilience.receiveWithin
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.result.runSuspendCatching
 import com.transfer.flash.core.network.planner.ConnectionPlanner
@@ -17,7 +18,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Presence sharing on one host (PC4, plan §3.2, ADR-046): the same class on the app holder,
@@ -99,7 +99,7 @@ public class PresenceExchange(
         if (edges != null) launch { edges.collect { events.trySend(Event.Wake) } }
         var waitMs = 0L
         while (isActive) {
-            val first = if (waitMs <= 0L) null else withTimeoutOrNull(waitMs) { events.receive() }
+            val first = if (waitMs <= 0L) null else events.receiveWithin(waitMs)?.getOrNull()
             val batch = ArrayList<Event>()
             first?.let(batch::add)
             while (true) batch += events.tryReceive().getOrNull() ?: break

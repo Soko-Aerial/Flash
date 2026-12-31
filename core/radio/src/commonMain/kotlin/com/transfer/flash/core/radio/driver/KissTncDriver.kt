@@ -222,8 +222,8 @@ public class KissTncDriver(
         job = null
         j?.cancel()
         j?.join()
-        drainQueue()
         stateFlow.value = TncLinkState.Stopped
+        drainQueue() // after the state, see [refuseIfLinkEnded]
     }
 
     /** Queues an AX.25 frame (already encoded, no FCS) for paced transmission. */
@@ -236,6 +236,7 @@ public class KissTncDriver(
         if (!admitted) return TxResult.QueueFull
         try {
             if (queue.trySend(item).isFailure) return TxResult.QueueFull
+            refuseIfLinkEnded(item)
             return item.result.await()
         } finally {
             withRadioLock(lock) { pendingFrames-- }
@@ -247,6 +248,7 @@ public class KissTncDriver(
         if (stateFlow.value !is TncLinkState.Connected) return TxResult.LinkDown
         val item = TxItem(KissFrameCodec.encodeParameter(command, value, config.port), 0, false, label, clock.nowMs())
         if (queue.trySend(item).isFailure) return TxResult.QueueFull
+        refuseIfLinkEnded(item)
         return item.result.await()
     }
 
@@ -297,6 +299,7 @@ public class KissTncDriver(
             }
             val wait = backoff.nextDelay()
             stateFlow.value = TncLinkState.Waiting(attempt + 1, wait, reason, upMs = upMs)
+            drainQueue() // after the state, see [refuseIfLinkEnded]
             delay(wait)
         }
     }
@@ -372,6 +375,7 @@ public class KissTncDriver(
 
     private suspend fun txLoop(link: ByteLink) {
         for (item in queue) {
+            if (item.result.isCompleted) continue // refused in the meantime; its caller keeps it and sends it again
             try {
                 if (item.paced) {
                     val wait = pacer.waitMs(clock.nowMs())
@@ -417,6 +421,14 @@ public class KissTncDriver(
                 "fullDuplex" to config.fullDuplex,
             )
         }
+    }
+
+    /**
+     * The link may have ended between the caller's look at the state and its item reaching the queue. The state changes
+     * first and the queue is emptied after it, so an item is either emptied out there or refused here, and never left waiting.
+     */
+    private fun refuseIfLinkEnded(item: TxItem) {
+        if (stateFlow.value !is TncLinkState.Connected) item.result.complete(TxResult.LinkDown)
     }
 
     private fun drainQueue() {

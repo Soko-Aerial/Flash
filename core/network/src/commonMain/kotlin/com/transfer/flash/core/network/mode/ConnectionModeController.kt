@@ -2,6 +2,7 @@
 
 package com.transfer.flash.core.network.mode
 
+import com.transfer.flash.core.network.resilience.receiveWithin
 import com.transfer.flash.core.common.annotation.FlashInternalApi
 import com.transfer.flash.core.common.result.runSuspendCatching
 import com.transfer.flash.core.network.resilience.SessionHardeningPolicy
@@ -17,7 +18,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Applies the connection mode on one host (PC5, plan §3.4, ADR-048). The app holder, `Flash.create`
@@ -99,7 +99,7 @@ public class ConnectionModeController(
         if (edges != null) launch { edges.collect { events.trySend(Event.Wake) } }
         var first = true
         while (isActive) {
-            val head = if (first) null else withTimeoutOrNull(checkIntervalMs) { events.receive() }
+            val head = if (first) null else events.receiveWithin(checkIntervalMs)?.getOrNull()
             first = false
             val batch = ArrayList<Event>()
             head?.let(batch::add)

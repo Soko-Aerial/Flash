@@ -6,6 +6,7 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.transfer.flash.core.radio.link.ByteLink
 import com.transfer.flash.core.radio.link.LinkException
+import com.transfer.flash.core.radio.link.receiveWithin
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -15,7 +16,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The few Winsock calls an RFCOMM client needs (`ws2_32.dll`). A SOCKET is pointer sized, so this needs a 64-bit JVM
@@ -162,7 +162,7 @@ internal class WinsockRfcommLink(
     override suspend fun read(buffer: ByteArray, timeoutMs: Long): Int {
         if (closed.get()) return -1
         leftover?.let { return drain(it, buffer) }
-        val received = withTimeoutOrNull(timeoutMs) { chunks.receiveCatching() } ?: return 0
+        val received = chunks.receiveWithin(timeoutMs) ?: return 0
         val chunk = received.getOrNull()
         if (chunk == null) {
             val cause = received.exceptionOrNull()

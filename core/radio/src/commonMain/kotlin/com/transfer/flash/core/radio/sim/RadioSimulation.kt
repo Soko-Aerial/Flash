@@ -5,12 +5,12 @@ import com.transfer.flash.core.radio.kiss.KissFrameCodec
 import com.transfer.flash.core.radio.kiss.KissStreamDecoder
 import com.transfer.flash.core.radio.link.ByteLink
 import com.transfer.flash.core.radio.link.LinkException
+import com.transfer.flash.core.radio.link.receiveWithin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 
@@ -39,7 +39,7 @@ public class InMemoryLink internal constructor(
     override suspend fun read(buffer: ByteArray, timeoutMs: Long): Int {
         if (leftover.isEmpty()) {
             if (closed) return -1
-            val got = withTimeoutOrNull(timeoutMs) { incoming.receiveCatching() } ?: return if (closed) -1 else 0
+            val got = incoming.receiveWithin(timeoutMs) ?: return if (closed) -1 else 0
             val chunk = got.getOrNull() ?: return -1
             leftover = chunk
         }

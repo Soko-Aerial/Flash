@@ -6,7 +6,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Turns a blocking [InputStream] with no read timeout (a `BluetoothSocket`'s) into a timed read that still
@@ -44,7 +43,7 @@ internal class BlockingStreamReader(
         if (started.compareAndSet(false, true)) startPump()
         val pending = leftover
         if (pending != null) return drain(pending, buffer)
-        val result = withTimeoutOrNull(timeoutMs) { chunks.receiveCatching() } ?: return 0
+        val result = chunks.receiveWithin(timeoutMs) ?: return 0
         val chunk = result.getOrNull()
         if (chunk == null) {
             val cause = result.exceptionOrNull()

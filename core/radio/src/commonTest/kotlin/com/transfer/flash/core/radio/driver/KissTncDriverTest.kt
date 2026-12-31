@@ -1,6 +1,8 @@
 package com.transfer.flash.core.radio.driver
 
 import com.transfer.flash.core.common.time.FlashTimeSource
+import com.transfer.flash.core.radio.RadioEvidence
+import com.transfer.flash.core.radio.DumpDirection
 import com.transfer.flash.core.radio.RadioEvidenceLog
 import com.transfer.flash.core.radio.kiss.Ax25Address
 import com.transfer.flash.core.radio.kiss.Ax25FrameCodec
@@ -13,6 +15,7 @@ import com.transfer.flash.core.radio.sim.FakeTnc
 import com.transfer.flash.core.radio.sim.InMemoryLink
 import com.transfer.flash.core.radio.sim.inMemoryLinkPair
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -189,8 +192,8 @@ class KissTncDriverTest {
         val f = ui(ByteArray(10))
         val results = (1..6).map { async { r.driver.sendAx25(f) } }
         val done = results.map { it.await() }
-        assertTrue(done.any { it is TxResult.QueueFull }, "results=$done")
-        assertTrue(done.any { it is TxResult.Sent })
+        assertEquals(4, done.count { it is TxResult.QueueFull }, "all but maxQueue are refused: $done")
+        assertEquals(2, done.count { it is TxResult.Sent }, "maxQueue frames go out: $done")
     }
 
     @Test
@@ -277,6 +280,29 @@ class KissTncDriverTest {
         assertEquals(TncLinkState.Stopped, r.driver.state.value)
         assertIs<TxResult.Sent>(first.await())
         assertEquals(TxResult.LinkDown, second.await())
+    }
+
+    /** ERROR-1194: the queue had been emptied before the state said that the link was gone. */
+    @Test
+    fun aFrameHandedOverWhileTheLinkGoesDownIsRefusedAtOnce() = runTest {
+        lateinit var driver: KissTncDriver
+        var result: TxResult? = null
+        val link = inMemoryLinkPair("t").first
+        val duringTheLoss = object : RadioEvidence {
+            override fun note(atMs: Long, name: String, fields: List<Pair<String, Any?>>) {
+                if (name != "radio.link.down" || result != null) return
+                backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { result = driver.sendAx25(ui(byteArrayOf(1))) }
+            }
+
+            override fun dump(atMs: Long, direction: DumpDirection, data: ByteArray, label: String) {}
+        }
+        driver = KissTncDriver(backgroundScope, { link }, pacing = TxPacingPolicy.NONE, clock = clock(), evidence = duringTheLoss)
+        driver.start()
+        driver.awaitConnected()
+        link.breakLink()
+        withTimeout(10_000) { driver.state.first { it is TncLinkState.Waiting } }
+        testScheduler.runCurrent()
+        assertEquals(TxResult.LinkDown, result)
     }
 
     @Test
