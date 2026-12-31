@@ -48,6 +48,24 @@ class BearerTokenStore(
         return token to expiresAt
     }
 
+    /**
+     * Issues a token that says what [refreshed] says once the token can be found. The console writes a change and then calls [revokeDevice],
+     * so either that call finds this token or [refreshed] sees the change. Null when the device may no longer sign in.
+     */
+    fun issueCurrent(verified: HubPrincipal, refreshed: (HubPrincipal) -> HubPrincipal?): Issued? {
+        var principal = verified
+        repeat(MAX_ISSUE_ATTEMPTS) {
+            val (token, expiresAt) = issue(principal)
+            val now = refreshed(principal)
+            if (now == principal) return Issued(token, expiresAt, principal)
+            entries.remove(hash(token))
+            principal = now ?: return null
+        }
+        return null
+    }
+
+    data class Issued(val token: String, val expiresAt: Long, val principal: HubPrincipal)
+
     /** The principal for [token], or null when it is unknown or expired. */
     fun resolve(token: String, nowMs: Long = System.currentTimeMillis()): HubPrincipal? {
         val key = hash(token)
@@ -76,6 +94,7 @@ class BearerTokenStore(
 
     private companion object {
         const val MAX_TOKENS_PER_DEVICE = 8
+        const val MAX_ISSUE_ATTEMPTS = 3
     }
 
     private fun hash(token: String): String {

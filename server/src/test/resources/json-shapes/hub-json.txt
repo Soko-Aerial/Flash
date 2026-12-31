@@ -1,0 +1,101 @@
+AckStatus: (DELIVERED|QUEUED|OFFLINE_UNDELIVERABLE|DUPLICATE_QUEUED|QUOTA_EXCEEDED|REJECTED|ERROR)
+AnnouncementFeedDto: epoch string, seq long, fullResync boolean optional, items [AnnouncementItemDto] optional, nextCursor string? optional
+AnnouncementItemDto: id string, scope string, departmentId string? optional, title string optional, body string optional, authorKind string optional, authorRef string optional, authorName string optional, authorRole string optional, createdAt long optional, updatedAt long optional, edited boolean optional, pinned boolean optional, pinnedAt long? optional, expiresAt long? optional, deleted boolean optional, seq long optional, kind string optional, flags int optional
+AnnouncementLimitsDto: maxTitleChars int optional, maxBodyChars int optional, maxPinsPerScope int optional
+AnnouncementPreviewRequestDto: scope string, departmentId string? optional, title string, body string
+AnnouncementPreviewResponseDto: title string, body string, titleCodePoints int, bodyCodePoints int, links [string] optional, audienceScope string, departmentName string? optional, estimatedRecipients int optional, honestyNotice string
+AnnouncementSearchResponseDto: items [AnnouncementItemDto] optional, total int optional, nextBefore long? optional
+ApprovalDto: challengeId string, action string, admin string, target string, nonce string, code string, expiresAtMs long
+ApprovalSubmitBody: signature string
+AuthChallengeResponse: serverId string, serverNonce string, issuedAt long, ttlSeconds long optional
+AuthVerifyRequest: serverNonce string, clientNonce string, deviceId string, deviceCert DeviceCert, delegationChain [DelegationCert] optional, signature string
+AuthVerifyResponse: status string optional, token string, expiresAt long, ttlSeconds long optional, principal HubPrincipal
+CreateDepartmentBody: id string, name string, adminDeviceIds [string] optional
+CreateFileRequestDto: fileId string, totalBytes long, chunkSize int, chunkCount int, sha256 string, toDeviceId string? optional, groupId string? optional, nameHint string? optional
+CreateGroupBody: id string, name string, departmentId string optional, visibility string optional, joinMode string optional, adminDeviceIds [string] optional
+CreateGroupJoinLinkBody: groupId string, maxUses int? optional
+CreateGroupWithMembersBody: id string, name string, departmentId string optional, memberDeviceIds [string] optional
+DelegationCert: rootPublicKey string, delegatePublicKey string, scopes [string], validFrom long, validTo long, maxDevices int, serial long, signature string
+DepartmentDto: id string, name string, adminDeviceIds [string] optional, memberCount int optional, groupCount int optional, hidden boolean optional
+DepartmentSyncDto: id string, name string, headDeviceIds [string] optional, memberCount int optional, hidden boolean optional
+DeviceCert: deviceId string, subjectPublicKey string, role string, department string? optional, validFrom long, validTo long, serial long, issuerPublicKey string, issuerSignature string
+DeviceNameRequest: name string
+DeviceNameResponse: name string, locked boolean optional
+DirectoryMemberSyncDto: deviceId string, displayName string optional, departmentId string optional, role string optional, statement OrgMemberStatement, online boolean? optional
+DirectorySyncDto: directoryEpoch string, version long, fromVersion long, fullResync boolean, nextCursor string? optional, serverTimeMs long, offlineGraceDays int optional, delegationChain [DelegationCert] optional, members [DirectoryMemberSyncDto] optional, removedDeviceIds [string] optional, departments [DepartmentSyncDto] optional, removedDepartmentIds [string] optional, groupRosters [GroupRosterDto] optional, removedGroupIds [string] optional, rostersTruncated boolean optional
+EnrollRequest: token string, deviceId string, subjectPublicKey string, friendlyName string? optional, proof string optional
+EnrollResponse: status string optional, serverId string optional, rootFingerprint string optional, rootPublicKey string optional, deviceCert DeviceCert, delegationChain [DelegationCert] optional, hubName string? optional
+ErrorBody: code string, message string optional, correlationId string optional
+FileStatsDto: uploading int optional, ready int optional, uploadingBytes long optional, readyBytes long optional, devices [FileUsageRowDto] optional
+FileStatusDto: fileId string, state string, totalBytes long, chunkSize int, chunkCount int, sha256 string, senderDeviceId string, recipients [string] optional, createdAtMs long optional, expiresAtMs long optional, receivedChunks int optional
+FileTicketDto: fileId string, uploadExpiresAtMs long, maxChunkBytes int optional
+FileUsageRowDto: deviceId string, files int optional, bytes long optional
+GroupDto: id string, name string, departmentId string optional, visibility string optional, joinMode string optional, adminDeviceIds [string] optional, memberDeviceIds [string] optional, memberCount int optional, onlineCount int? optional, pendingCount int? optional
+GroupJoinLinkTarget: groupId string, name string
+GroupJoinLinkToken: token string
+GroupMemberBody: groupId string, deviceId string, add boolean optional
+GroupRosterDto: groupId string, version long optional, statement string optional, validUntilMs long optional
+GroupRosterStatement: groupId string, groupName string optional, departmentId string optional, version long, memberDeviceIds [string], adminDeviceIds [string] optional, issuedAtMs long, validUntilMs long, issuerSignature string optional
+HealthLite: status string optional
+HubIceConfigDto: offLanCallingSupported boolean optional, mediaPolicy string optional, ttlSeconds long optional, iceServers [HubIceServerDto] optional, sfuSupported boolean optional
+HubIceServerDto: urls [string], username string optional, credential string optional
+HubInfo: serverId string, name string optional, relayWireVersion int optional, restApiVersion int optional, maxFrameBytes int optional, maxPayloadBytes int optional, serverTime long optional, announcementLimits AnnouncementLimitsDto? optional, maxFileBytes long optional, serverVersion string? optional, offLanCallingSupported boolean optional, sfuSupported boolean optional, allowPersonalHubLink boolean optional, groupE2eeMode string optional, logoSha256 string? optional
+HubPrincipal: deviceId string, role string, departmentId string? optional, certSerial long optional
+JoinDecisionBody: requestId string, approve boolean, reason string? optional
+JoinRequestBody: groupId string, message string? optional
+JoinRequestDto: requestId string, groupId string, deviceId string, displayName string optional, requestedAt long optional, message string? optional
+JoinResponse: status string, groupId string? optional, name string? optional, requestId string? optional, reason string? optional
+MeDto: deviceId string, role string optional, departmentId string optional, displayName string optional, groupIds [string] optional, adminOfDepartments [string] optional, certSerial long optional, certExpiresAt long optional, nameLocked boolean optional
+MemberDto: deviceId string, departmentId string optional, displayName string optional, role string optional, online boolean optional, subjectPublicKey string? optional, sealingPublicKey string? optional, sealingSignature string? optional
+OkResponse: ok boolean optional
+OrgJoinRequestCreateDto: deviceId string, subjectPublicKey string, displayName string, note string optional, createdAtMs long, proof string
+OrgJoinRequestCreatedDto: requestId string, pollToken string, status string optional, expiresAtMs long
+OrgJoinRequestStatusDto: status string, expiresAtMs long, enrolToken string? optional, rejectReason string? optional
+OrgListingEntryDto: slug string, name string, description string, hubUrl string, rootFingerprint string, logoSha256 string? optional, issuedAtMs long, signature string optional
+OrgListingPageDto: entries [OrgListingEntryDto] optional, nextCursor string? optional
+OrgMemberStatement: deviceId string, subjectPublicKey string, departmentId string optional, role string optional, issuedAtMs long, statementSerial long, issuerSignature string
+PeoplePageDto: people [PersonDto] optional, nextCursor string? optional
+PersonDto: deviceId string, displayName string optional, departmentId string optional, departmentName string optional, role string optional, online boolean? optional
+PostAnnouncementRequestDto: scope string, departmentId string? optional, title string optional, body string optional, pinned boolean optional, expiresAtMs long? optional, clientRequestId string optional
+QueueEvent: (DELIVERED|EXPIRED|DROPPED|UNKNOWN)
+RelayFrame.Ack as "FLASH_ACK": id string, to string optional, status (DELIVERED|QUEUED|OFFLINE_UNDELIVERABLE|DUPLICATE_QUEUED|QUOTA_EXCEEDED|REJECTED|ERROR) optional, ts long optional, reason string? optional, delivered int optional, queued int optional, failed int optional
+RelayFrame.AnnouncementEvent as "FLASH_ANNOUNCEMENT": id string, seq long, scope string, departmentId string? optional, change string, epoch string
+RelayFrame.CallSignal as "FLASH_CALL_SIGNAL": to string optional, from string optional, callId string, signalId string, seq long optional, issuedAt long optional, ttlMs long optional, payload string, capabilities [string] optional
+RelayFrame.Challenge as "FLASH_HUB_CHALLENGE": v int optional, serverId string, serverNonce string, issuedAt long
+RelayFrame.Deliver as "FLASH_DELIVER": from string, id string, type string optional, sentAt long, payload string, replay boolean optional, group string? optional
+RelayFrame.Error as "FLASH_ERROR": code string, message string optional
+RelayFrame.Hello as "FLASH_HUB_HELLO": v int optional, deviceId string, clientNonce string, name string optional, deviceCert DeviceCert, delegationChain [DelegationCert] optional, signature string, features [string] optional
+RelayFrame.Kick as "FLASH_KICK": reason string optional
+RelayFrame.Meta as "FLASH_META": action string, conversationId string optional, to string? optional, from string? optional, ts long optional, pad string optional
+RelayFrame.Ping as "FLASH_PING": ts long optional
+RelayFrame.Pong as "FLASH_PONG": ts long optional
+RelayFrame.QueueState as "FLASH_QUEUE_STATE": id string, to string optional, state (DELIVERED|EXPIRED|DROPPED|UNKNOWN) optional, ts long optional
+RelayFrame.RecvAck as "FLASH_RECV_ACK": msgId string optional, from string? optional, ids [string]? optional
+RelayFrame.Revoked as "FLASH_REVOKED": reason string optional, serial long? optional
+RelayFrame.Send as "FLASH_RELAY": to string optional, id string, type string optional, sentAt long, payload string, group string? optional
+RelayFrame.Welcome as "FLASH_HUB_WELCOME": v int optional, principal HubPrincipal, serverTime long, limits RelayLimits optional, resumeToken string? optional
+RelayFrame: one of its kinds
+RelayLimits: maxFrameBytes int optional, maxPayloadBytes int optional, mailboxTtlMs long optional
+RenewRequest: serverNonce string, clientNonce string, deviceId string, deviceCert DeviceCert, delegationChain [DelegationCert] optional, signature string, friendlyName string? optional
+RevocationList: version long, revokedSerials [long] optional, revokedDeviceIds [string] optional, revokedDelegationSerials [long] optional, issuerPublicKey string, signature string, audience string optional, revokedDeviceHashes [string] optional
+SealingKeyRequest: sealingPublicKey string, signature string
+SfuLeaveRequest: generation int optional
+SfuLeaveResponse: ok boolean optional, closedTracks int optional
+SfuPublishRequest: generation int optional, sessionDescription SfuSessionDescriptionDto, tracks [SfuPublishTrackSpecDto]
+SfuPublishResponse: generation int, sessionDescription SfuSessionDescriptionDto? optional, requiresImmediateRenegotiation boolean optional, tracks [SfuTrackResultDto] optional
+SfuPublishTrackSpecDto: mid string, kind string
+SfuPublishedTrackInfoDto: publisherDeviceId string, kind string, generation int optional
+SfuRenegotiateRequest: generation int optional, sessionDescription SfuSessionDescriptionDto
+SfuRenegotiateResponse: ok boolean optional, generation int
+SfuSessionCreateRequest: groupId string? optional, generation int optional, video boolean optional
+SfuSessionCreateResponse: callId string, cfSessionId string, generation int, publishedTracks [SfuPublishedTrackInfoDto] optional
+SfuSessionDescriptionDto: type string, sdp string
+SfuSubscribeRequest: generation int optional, tracks [SfuSubscribeTrackSpecDto]
+SfuSubscribeResponse: generation int, sessionDescription SfuSessionDescriptionDto? optional, requiresImmediateRenegotiation boolean optional, tracks [SfuTrackResultDto] optional
+SfuSubscribeTrackSpecDto: publisherDeviceId string, kind string
+SfuTrackResultDto: mid string optional, kind string optional, trackName string optional, publisherDeviceId string optional, errorCode string? optional, errorDescription string? optional
+SfuUnsubscribeRequest: generation int optional, mids [string], sessionDescription SfuSessionDescriptionDto? optional, force boolean optional
+SfuUnsubscribeResponse: generation int, sessionDescription SfuSessionDescriptionDto? optional, requiresImmediateRenegotiation boolean optional, tracks [SfuTrackResultDto] optional
+StoredEnrollment: hubUrl string, rootFingerprint string optional, rootPublicKey string, enrolledAtMs long optional, deviceCert DeviceCert, delegationChain [DelegationCert] optional, hubName string optional
+UpdateAnnouncementRequestDto: title string optional, body string optional, expectedSeq long optional, pinned boolean? optional, expiresAtMs long? optional, clearExpiry boolean optional
+UpdateGroupBody: name string? optional, visibility string? optional, joinMode string? optional, revokeJoinLinks boolean optional, revokeLinkId string? optional

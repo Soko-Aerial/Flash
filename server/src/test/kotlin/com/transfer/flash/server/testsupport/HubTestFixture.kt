@@ -55,7 +55,8 @@ class HubTestFixture(
     var revocationList: com.transfer.flash.core.hubprotocol.certs.RevocationList? = null
 
     val auth = ChallengeResponseAuth(rootPublicKey, revocationListProvider = { revocationList })
-    val enrollment = EnrollmentService(rootPublicKey, serverKey.private, delegation, store = IdentityStore.open(PostgresTestDatabase.fresh()))
+    val identities: IdentityStore = IdentityStore.open(PostgresTestDatabase.fresh())
+    val enrollment = EnrollmentService(rootPublicKey, serverKey.private, delegation, store = identities)
     val serverId: String get() = auth.serverId
 
     /** A device enrolled through the real service. */

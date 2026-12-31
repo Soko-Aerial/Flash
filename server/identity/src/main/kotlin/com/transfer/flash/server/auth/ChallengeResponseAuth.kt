@@ -274,6 +274,16 @@ class ChallengeResponseAuth(
         )
     }
 
+    /**
+     * [principal] as the registry has it now, or null when the device may no longer sign in. For the caller that has just made a token or a
+     * session findable: a department move that finished between [verifyIdentity] and that moment found nothing to end (ERROR-1175).
+     */
+    fun refreshed(principal: HubPrincipal): HubPrincipal? {
+        val registry = deviceRegistry ?: return principal
+        val record = registry(principal.deviceId)?.takeIf { it.status == DeviceStatus.ACTIVE } ?: return null
+        return principal.copy(role = record.role, departmentId = record.department)
+    }
+
     private fun cleanExpired(currentTimeMs: Long) {
         val iterator = activeChallenges.entries.iterator()
         while (iterator.hasNext()) {

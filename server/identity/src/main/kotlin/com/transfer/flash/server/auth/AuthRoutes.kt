@@ -190,11 +190,12 @@ fun Route.authRoutes(
 
                 result.fold(
                     onSuccess = { principal ->
-                        val hubPrincipal = principal.toHubPrincipal()
-                        val (token, expiresAt) = bearerTokens.issue(hubPrincipal)
-                        call.respondJson(
-                            AuthVerifyResponse(token = token, expiresAt = expiresAt, principal = hubPrincipal),
-                        )
+                        val issued = bearerTokens.issueCurrent(principal.toHubPrincipal(), challengeAuth::refreshed)
+                        if (issued == null) {
+                            call.respondError(statusFor(HubErrorCodes.ERR_AUTH), HubErrorCodes.ERR_AUTH, MESSAGE_AUTH_FAILED)
+                        } else {
+                            call.respondJson(AuthVerifyResponse(token = issued.token, expiresAt = issued.expiresAt, principal = issued.principal))
+                        }
                     },
                     onFailure = { error ->
                         val code = (error as? AuthRejected)?.code ?: HubErrorCodes.ERR_AUTH

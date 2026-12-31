@@ -1,0 +1,82 @@
+AccountEmailBody: newEmail string
+AccountPasswordBody: current string, new string
+AdminCreateBody: username string, password string, role string? optional, displayName string? optional, departments [string] optional, linkedDeviceId string? optional
+AdminCredentialsDto: username string, password string? optional, totpSecret string, otpAuthUri string, recoveryCodes [string], qrSvg string optional
+AdminDepartmentDto: id string, name string, adminDeviceIds [string], memberCount int, groupCount int, hidden boolean optional, externalContact boolean optional
+AdminDto: username string, role string, disabled boolean, enrolledDeviceId string? optional, createdAtMs long, createdBy string? optional, recoveryCodesRemaining int optional, approverDeviceId string? optional, displayName string optional, departments [string] optional, linkedDeviceId string? optional, email string? optional, totpEnabled boolean optional, lastLoginMs long? optional
+AdminGroupDto: id string, name string, departmentId string, visibility string, joinMode string, adminDeviceIds [string], memberDeviceIds [string], onlineCount int, pendingCount int
+AdminInvitedDto: username string, email string, mailSent boolean, message string, link string? optional
+AdminJoinRequestDto: requestId string, groupId string, deviceId string, displayName string, status string, requestedAt long, message string? optional
+ApproverBindBody: deviceId string, code string optional
+ApproverRemoveBody: code string
+AuditEntryDto: index long, timestampMs long, actor string, action string, details string, hash string, signed boolean
+AuditHeadDto: index long? optional, hash string? optional, entries int optional
+AuditPageDto: total long, entries [AuditEntryDto]
+AuditVerifyDto: ok boolean, entries long, anchors long, firstBadIndex long? optional, reason string? optional
+BindDeviceBody: deviceId string, code string
+BulkInviteBody: csv string, ttlMinutes long? optional, role string optional
+BulkInviteDto: rows [BulkInviteRowDto]
+BulkInviteRowDto: line int, name string, created InviteCreatedDto? optional, error string? optional
+ConsoleKeyDto: keyId string
+ConsoleKeyEnrolBody: publicKey string, proof string, code string, label string? optional
+ConsoleKeyProof: publicKey string, proof string, label string? optional
+DelegationDto: status string, serial long? optional, validFrom long? optional, validTo long? optional, daysLeft long? optional, maxDevices int? optional, scopes [string] optional, rootFingerprint string? optional, delegatePublicKey string? optional, error string? optional, warning string? optional, hubPublicKey string? optional
+DepartmentBody: id string? optional, name string? optional, adminDeviceIds [string]? optional, hidden boolean? optional, externalContact boolean? optional
+DepartmentRefDto: id string, name string optional
+DeviceDto: deviceId string, name string, department string? optional, role string, status string, serial long, enrolledAt long, certExpiry long, lastSeenAt long? optional, online boolean optional, subjectPublicKey string optional, inviteId string? optional, replacementState string? optional, replacementInviteId string? optional, nameLocked boolean optional
+DeviceReplaceBody: department string? optional, role string? optional, allowedGroups [string] optional, autoJoinGroups [string] optional, reason string optional, ttlMinutes long? optional, note string? optional
+DeviceReplaceResultDto: oldDevice DeviceDto, invite InviteCreatedDto
+DeviceUpdateBody: name string? optional, department string? optional, moveToDepartment boolean optional
+EmailLoginBody: email string, password string, code string optional
+ForgotPasswordBody: email string
+FreshCodeBody: code string
+GroupBody: id string? optional, name string? optional, departmentId string? optional, visibility string? optional, joinMode string? optional, adminDeviceIds [string]? optional, revokeJoinLinks boolean optional, revokeLinkId string? optional
+GroupMemberAddBody: deviceId string
+HeadDepartmentsBody: departments [string] optional
+HeadDepartmentsDto: username string, departments [string]
+InviteCountsDto: pending int optional, used int optional, expired int optional, revoked int optional
+InviteCreateBody: department string? optional, role string optional, allowedGroups [string] optional, autoJoinGroups [string] optional, ttlMinutes long? optional, maxUses int? optional, note string? optional
+InviteCreatedDto: invite InviteDto, token string, link string, qrSvg string
+InviteDto: inviteId string, state string, department string? optional, role string, allowedGroups [string] optional, autoJoinGroups [string] optional, createdAt long, expiresAt long, maxUses int, uses int, note string? optional, createdBy string? optional
+LinkPasswordBody: token string, newPassword string
+LinkTokenBody: token string
+LoginBody: username string, password string, code string
+LoginDto: username string, role string, csrfToken string, expiresAtMs long, recoveryCodeUsed boolean optional, recoveryCodesRemaining int optional
+MessageDto: message string, email string? optional
+MetricsDto: serverTimeMs long, uptimeSeconds long, onlineDevices int, queueDepth long, queueBytes long, oldestWaitingMs long? optional, messagesDelivered long optional, messagesQueued long optional, messagesRejected long optional, redeliveries long optional, framesIn long optional, framesOut long optional, bytesIn long optional, bytesOut long optional, rateLimitHits long optional, handshakesOk long optional, handshakesRefused long optional, mailboxDelivered long optional, mailboxExpired long optional, mailboxDropped long optional, mailboxQuarantined long optional
+OkDto: ok boolean optional
+OrgDescriptionBody: description string
+OrgJoinAcceptBody: departmentId string? optional, role string? optional
+OrgJoinBulkRejectDto: rejected int
+OrgJoinRejectBody: reason string? optional
+OrgJoinRequestDto: id string, deviceId string, displayName string, note string, status string, createdAtMs long, expiresAtMs long, decidedAtMs long? optional, decidedBy string? optional, departmentId string? optional, rejectReason string? optional
+OrgJoinRequestPageDto: items [OrgJoinRequestDto], nextCursor string? optional
+OrgListedBody: listed boolean
+OrgListingSettingsDto: allowedByMaster boolean, listedByOrg boolean, active boolean, visible boolean, description string, maxDescriptionChars int optional
+OrgLogoDto: sha256 string?
+OverviewDto: hubName string, serverId string, devicesByStatus {string: long}, onlineDevices int, invites InviteCountsDto, departments int, groups int, pendingJoinRequests int, queueDepth long, queueBytes long, delegation DelegationDto, revocations RevocationStatusDto?, audit AuditHeadDto, deviceQuota int, serverVersion string optional, waitingToJoin int optional
+PasswordChangeBody: oldPassword string, newPassword string
+PasswordResetBody: newPassword string
+RecoveryCodesDto: recoveryCodes [string]
+RejectBody: reason string? optional
+RevocationEntryDto: kind string, subject string, reason string, revokedAt long, revokedBy string
+RevocationStatusDto: listVersion long, revokedSerials int, revokedDeviceIds int, unpublishedChanges boolean, canSign boolean, revokedDelegations [long] optional
+RevocationsDto: status RevocationStatusDto, entries [RevocationEntryDto]
+RevokeBody: reason string optional
+RevokeSerialBody: serial long, reason string optional
+SessionDto: username string, role string, csrfToken string, expiresAtMs long, stepUpAvailable boolean, enrolledDeviceId string? optional, sessionId string optional, serverTimeMs long optional, approverDeviceId string? optional, displayName string optional, departments [DepartmentRefDto] optional, email string? optional, totpEnabled boolean optional
+SessionRowDto: sessionId string, username string, createdAtMs long, lastSeenMs long, expiresAtMs long
+SettingChangeBody: key string, value string
+SettingsDto: hubName string, externalUrl string, tlsMode string, port int, adminPort int, adminOnPublicPort boolean, deviceQuota int, mailboxTtlDays int, challengeTimeoutMs long, trustedProxies int, allowInsecure boolean, inviteDefaultTtlMinutes long, inviteDefaultMaxUses int, delegationFile string, maxFileBytes long optional, fileRetentionDays int optional, deviceStoredBytes long optional, globalStoredBytes long optional, allowPersonalHubLink boolean optional, groupE2eeMode string optional
+SetupBeginBody: token string
+SetupBeginDto: setupId string, totpSecret string, otpAuthUri string, qrSvg string optional
+SetupCompleteBody: setupId string, token string, username string, password string, confirmCode string, consoleKey ConsoleKeyProof? optional
+SetupCompleteDto: username string, recoveryCodes [string]
+SetupLinkDoneDto: username string, role string, csrfToken string, expiresAtMs long, email string, firstAdmin boolean
+SetupStatusDto: setupOpen boolean, hasAdmins boolean, delegationStatus string optional
+SimpleAdminCreateBody: email string, role string optional, departmentId string? optional
+StepUpChallengeBody: action string, target string optional
+StepUpChallengeDto: challengeId string, action string, target string, deviceId string, nonce string, expiresAtMs long, proofBytes string, approvalRequired boolean optional, approvalCode string optional, browserKeyRequired boolean optional
+StepUpStatusDto: verified boolean, approvalRequired boolean, approved boolean, expiresAtMs long
+StepUpVerifyBody: challengeId string, signature string
+TotpEnrolmentDto: secret string, otpAuthUri string, qrSvg string

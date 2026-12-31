@@ -1,6 +1,8 @@
 package com.transfer.flash.server.auth
 
 import com.transfer.flash.core.hubprotocol.relay.HubPrincipal
+import java.security.MessageDigest
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -57,5 +59,17 @@ class BearerTokenStoreTest {
         val store = BearerTokenStore(maxTokens = 8)
         val tokens = (1..20).map { store.issue(principal("phone-$it"), nowMs = 1_000L * it).first }
         assertEquals(List(12) { false } + List(8) { true }, tokens.map { store.resolve(it, nowMs = 20_000L) != null })
+    }
+
+    @Test
+    fun aTokenIs32RandomBytesAndTheStoreHoldsOnlyItsHash() {
+        val store = BearerTokenStore()
+        val tokens = List(50) { store.issue(principal("phone-$it"), nowMs = 1_000L).first }
+        assertEquals(50, tokens.toSet().size)
+        assertEquals(setOf(32), tokens.map { Base64.getUrlDecoder().decode(it).size }.toSet())
+        val held = BearerTokenStore::class.java.getDeclaredField("entries").apply { isAccessible = true }.get(store) as Map<*, *>
+        val hashes = tokens.map { Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(it.encodeToByteArray())) }
+        assertEquals(hashes.toSet(), held.keys)
+        assertEquals(emptyList(), tokens.filter { it in held.toString() })
     }
 }

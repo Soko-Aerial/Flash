@@ -1,0 +1,35 @@
+MasterAdminActionDto: link MasterLinkDto? optional
+MasterAdminDto: username string, displayName string, role string, totpEnabled boolean, disabled boolean, locked boolean, createdAtMs long, email string? optional, lastLoginMs long? optional
+MasterAuditEntryDto: id long, atMs long, actor string, action string, target string, details string
+MasterAuditPageDto: entries [MasterAuditEntryDto], total long, chainOk boolean, firstBrokenId long? optional
+MasterCfAccountDto: cfId long, label string, accountIdShort string, active boolean, includedGb long, warnPercent long, lastCheckAtMs long? optional, lastCheckError string? optional, egressBytes long, ingressBytes long, percentUsed int? optional, warn boolean, otherEgressBytes long, orgs [MasterCfAssignedDto]
+MasterCfAddRequest: label string optional, accountId string optional, apiToken string optional, includedGb long optional
+MasterCfAssignedDto: orgId long, slug string, displayName string, role string, egressBytes long, ingressBytes long
+MasterCfChoiceDto: cfId long, label string, active boolean
+MasterCfEditRequest: label string? optional, includedGb long? optional, warnPercent long? optional, active boolean? optional, apiToken string? optional
+MasterCfMonthDto: month string, egressBytes long, ingressBytes long
+MasterCfOverviewDto: month string, accounts [MasterCfAccountDto], totalEgressBytes long, totalIngressBytes long, warnings int
+MasterCreateOrgRequest: displayName string optional, slug string optional, maxDevices long optional, adminEmail string optional
+MasterEmailRequest: email string optional
+MasterFieldErrorDto: code string, field string, message string
+MasterLinkDto: email string, link string, expiresAtMs long, mailSent boolean
+MasterListingRequest: allowed boolean optional
+MasterLoginRequest: username string optional, password string optional, code string optional
+MasterMailDto: configured boolean, host string? optional, port int? optional, rows [MasterMailRowDto]
+MasterMailRowDto: id long, orgId long? optional, to string, template string, status string, attempts int, lastError string? optional, createdAtMs long, nextAttemptAtMs long, sentAtMs long? optional
+MasterMaxDevicesRequest: maxDevices long optional
+MasterMessageDto: message string
+MasterMonitorDatabaseDto: connections int? optional, maxConnections int? optional, masterBytes long? optional
+MasterMonitorDto: generatedAtMs long, host MasterMonitorHostDto, database MasterMonitorDatabaseDto, mail MasterMonitorMailDto, orgs [MasterMonitorOrgDto]
+MasterMonitorHostDto: uptimeMs long, heapUsedBytes long, heapMaxBytes long, threads int, processors int, loadAverage double? optional, processCpu double? optional, diskFreeBytes long? optional, diskTotalBytes long? optional, version string
+MasterMonitorMailDto: configured boolean, queued int, failed int, sent int
+MasterMonitorOrgDto: orgId long, slug string, displayName string, status string, runtime string, runtimeError string? optional, answers boolean optional, probeMs long? optional, maxDevices int, activeDevices long? optional, revokedDevices long? optional, onlineDevices int? optional, waitingToJoin int? optional, pendingInvites int? optional, departments int? optional, groups int? optional, queuedMessages long? optional, queuedBytes long? optional, consoleAdmins int? optional, delegationValidToMs long? optional, databaseBytes long? optional, listed boolean optional
+MasterOrgCfDto: primaryCfId long? optional, backupCfId long? optional, accounts [MasterCfChoiceDto], months [MasterCfMonthDto]
+MasterOrgCfRequest: primaryCfId long? optional, backupCfId long? optional
+MasterOrgCreatedDto: org MasterOrgDto, firstAdmin MasterLinkDto? optional
+MasterOrgDetailDto: org MasterOrgDto, suspendedReason string? optional, rootFingerprint string? optional, delegationSerial long? optional, delegationValidToMs long? optional, firstAdminNeeded boolean optional, admins [MasterAdminDto]? optional
+MasterOrgDto: orgId long, slug string, displayName string, status string, step string? optional, runtime string, runtimeError string? optional, devices long? optional, maxDevices int, listingAllowed boolean, listedByOrg boolean, createdAtMs long, address string
+MasterOrgListDto: orgs [MasterOrgDto], publicUrl string
+MasterOrgStoppedDto: code string, org MasterOrgDto, step string, message string
+MasterSessionDto: username string, csrf string, expiresAtMs long
+MasterSuspendRequest: reason string optional

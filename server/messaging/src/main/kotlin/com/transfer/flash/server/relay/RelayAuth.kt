@@ -40,6 +40,9 @@ fun interface RelayAuthenticator {
      * @param nowMs server time used for every validity-window check.
      */
     suspend fun authenticate(challenge: RelayFrame.Challenge, hello: RelayFrame.Hello, nowMs: Long): AuthResult
+
+    /** False when the device's role or department is no longer what [principal] says, or it may no longer sign in. Asked once its session can be found. */
+    suspend fun isCurrent(principal: HubPrincipal): Boolean = true
 }
 
 /**
@@ -77,6 +80,8 @@ class CertChainRelayAuthenticator(private val auth: ChallengeResponseAuth) : Rel
             },
         )
     }
+
+    override suspend fun isCurrent(principal: HubPrincipal): Boolean = auth.refreshed(principal) == principal
 
     private companion object {
         /** Root -> delegate -> leaf is the only shape this version issues; a longer chain is never valid. */

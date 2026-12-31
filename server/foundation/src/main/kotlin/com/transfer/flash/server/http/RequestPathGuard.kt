@@ -1,13 +1,11 @@
 package com.transfer.flash.server.http
 
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
-import io.ktor.server.response.respondText
 import io.ktor.util.AttributeKey
 
 /*
@@ -98,11 +96,7 @@ fun Application.installRequestPathGuard() {
         val canonical = CanonicalPath.of(call.request.local.uri)
         if (canonical == null) {
             BaselineHeaders.apply(call)
-            call.respondText(
-                """{"code":"${HubErrorCodes.ERR_BAD_REQUEST}","message":"Bad request path."}""",
-                ContentType.Application.Json,
-                HttpStatusCode.BadRequest,
-            )
+            call.respondError(HttpStatusCode.BadRequest, HubErrorCodes.ERR_BAD_REQUEST, "Bad request path.")
             finish()
             return@intercept
         }

@@ -845,10 +845,22 @@ public class RelayFrameRouter(
         )
         metrics.inc(RelayMetrics.HANDSHAKES, 1, "result" to "ok")
         register(relaySession)
-        requestDrain(relaySession)
-        scheduleExpiry(relaySession)
 
         try {
+            // ERROR-1175: a revocation or a department move that finished since step 3 found no session to close. Now it would, so look again,
+            // before anything is delivered.
+            if (isRevoked(relaySession)) {
+                kickRevoked(relaySession, "revoked")
+                return
+            }
+            if (!auth.isCurrent(principal)) {
+                offerFrame(relaySession, RelayFrame.Kick(reason = "department_changed"))
+                relaySession.closeGracefully("department_changed", CloseReason.Codes.NORMAL)
+                return
+            }
+            requestDrain(relaySession)
+            scheduleExpiry(relaySession)
+
             for (frame in session.incoming) {
                 when (frame) {
                     is Frame.Text -> {

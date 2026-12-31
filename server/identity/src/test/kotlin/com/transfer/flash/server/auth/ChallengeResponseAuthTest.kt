@@ -567,4 +567,64 @@ class ChallengeResponseAuthTest {
         assertEquals(HttpStatusCode.TooManyRequests, limited.status)
         assertEquals(HubErrorCodes.ERR_RATE_LIMIT, HubRestCodec.decode<ErrorBody>(limited.bodyAsText()).code)
     }
+
+    /** A device with a valid certificate, and the answers it gives to a hub. */
+    private inner class Signer {
+        private val keys = setupTestKeys()
+        val now = System.currentTimeMillis()
+        val key: KeyPair = FlashCrypto.generateEcKeyPair()
+        val cert = DeviceCert.issue(
+            issuerPrivateKey = keys.second.private,
+            issuerPublicKey = keys.second.toBase64Spki(),
+            deviceId = "phone",
+            subjectPublicKey = key.toBase64Spki(),
+            validFrom = now - 1_000,
+            validTo = now + 500_000,
+            serial = 301L,
+        )
+        val auth = ChallengeResponseAuth(keys.first.toBase64Spki())
+
+        fun answer(nonce: String, signed: ByteArray, at: Long = now, deviceId: String = "phone") =
+            auth.verifyChallenge(nonce, "client-nonce", deviceId, FlashCrypto.sign(key.private, signed), cert, keys.third, at)
+
+        fun bytes(nonce: String, realm: String = auth.serverId, client: String = "client-nonce", device: String = "phone", serial: Long = 301L) =
+            HubAuth.authSigningBytes(realm, nonce, client, device, serial)
+    }
+
+    @Test
+    fun aChallengeWorksForSixtySecondsAndNotAMillisecondLonger() {
+        val s = Signer()
+        val inTime = s.auth.generateChallenge(s.now).serverNonce
+        val late = s.auth.generateChallenge(s.now).serverNonce
+        assertTrue(s.answer(inTime, s.bytes(inTime), at = s.now + 60_000).isSuccess)
+        assertTrue(s.answer(late, s.bytes(late), at = s.now + 60_001).isFailure)
+    }
+
+    @Test
+    fun aChallengeIs32RandomBytesAndNeverRepeats() {
+        val s = Signer()
+        val nonces = List(50) { s.auth.generateChallenge(s.now).serverNonce }
+        assertEquals(50, nonces.toSet().size)
+        assertEquals(setOf(32), nonces.map { java.util.Base64.getUrlDecoder().decode(it).size }.toSet())
+    }
+
+    /** The key and the certificate are right in every case; only what was signed is not for this hub, this challenge or this certificate. */
+    @Test
+    fun aSignatureMadeForSomethingElseIsRefused() {
+        val s = Signer()
+        fun refused(what: String, signed: (String) -> ByteArray) {
+            val nonce = s.auth.generateChallenge(s.now).serverNonce
+            val error = s.answer(nonce, signed(nonce)).exceptionOrNull()
+            assertEquals(HubErrorCodes.ERR_AUTH, (error as? AuthRejected)?.code, what)
+        }
+        refused("another organisation") { s.bytes(it, realm = "A".repeat(64)) }
+        refused("another challenge") { s.bytes(s.auth.newNonce()) }
+        refused("another client nonce") { s.bytes(it, client = "client-nonce-2") }
+        refused("another device") { s.bytes(it, device = "tablet") }
+        refused("another certificate") { s.bytes(it, serial = 302L) }
+        val nonce = s.auth.generateChallenge(s.now).serverNonce
+        val other = s.answer(nonce, s.bytes(nonce, device = "tablet"), deviceId = "tablet").exceptionOrNull()
+        assertEquals(HubErrorCodes.ERR_AUTH, (other as? AuthRejected)?.code, "somebody else's certificate")
+        assertTrue(s.auth.generateChallenge(s.now).serverNonce.let { s.answer(it, s.bytes(it)) }.isSuccess, "the right one works")
+    }
 }

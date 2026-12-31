@@ -7,9 +7,25 @@ import com.transfer.flash.core.hubprotocol.HubErrorCodes
 import com.transfer.flash.core.hubprotocol.certs.DelegationCert
 import com.transfer.flash.core.hubprotocol.certs.DeviceCert
 import com.transfer.flash.core.hubprotocol.certs.HubAuth
+import com.transfer.flash.core.hubprotocol.rest.AuthVerifyRequest
+import com.transfer.flash.core.hubprotocol.rest.AuthVerifyResponse
+import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.security.crypto.FlashCrypto
+import com.transfer.flash.server.http.HubRateLimits
+import com.transfer.flash.server.identity.DeviceStatus
 import com.transfer.flash.server.identity.IdentityStore
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
 import java.security.KeyPair
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -100,5 +116,47 @@ class RegistryPrincipalTest {
         store.setStatus("dev-g", com.transfer.flash.server.identity.DeviceStatus.UNENROLLED, now)
         assertEquals(HubErrorCodes.ERR_REVOKED, (verify(auth(), revoked).exceptionOrNull() as AuthRejected).code)
         assertEquals(HubErrorCodes.ERR_AUTH, (verify(auth(), gone).exceptionOrNull() as AuthRejected).code)
+    }
+
+    /**
+     * Signs [d] in over REST while the console changes the device: [change] runs right after the hub has read the registry, and drops the
+     * device's tokens as the console does. Nothing has been issued yet, so there is no token to drop.
+     */
+    private suspend fun ApplicationTestBuilder.signInDuring(d: Enrolled, tokens: BearerTokenStore, change: () -> Unit): HttpResponse {
+        val changed = AtomicBoolean()
+        val auth = ChallengeResponseAuth(root.toBase64Spki(), deviceRegistry = { id ->
+            store.device(id).also {
+                if (changed.compareAndSet(false, true)) {
+                    change()
+                    tokens.revokeDevice(id)
+                }
+            }
+        })
+        routing { authRoutes(auth, enrollment, bearerTokens = tokens, limits = HubRateLimits.unlimited()) }
+        val nonce = auth.generateChallenge().serverNonce
+        val signature = FlashCrypto.sign(d.key.private, HubAuth.authSigningBytes(auth.serverId, nonce, "cn", d.deviceId, d.cert.serial))
+        return client.post("/api/v1/auth/verify") {
+            contentType(ContentType.Application.Json)
+            setBody(HubRestCodec.encode(AuthVerifyRequest(nonce, "cn", d.deviceId, d.cert, listOf(delegation), signature)))
+        }
+    }
+
+    @Test
+    fun aMoveDuringASignInGivesATokenForTheNewDepartment() = testApplication {
+        val tokens = BearerTokenStore()
+        val answer = signInDuring(enrol("dev-a", "eng"), tokens) { store.setDepartment("dev-a", "sales") }
+        assertEquals(HttpStatusCode.OK, answer.status)
+        val body = HubRestCodec.decode<AuthVerifyResponse>(answer.bodyAsText())
+        assertEquals("sales", tokens.resolve(body.token)?.departmentId)
+        assertEquals("sales", body.principal.departmentId)
+        assertEquals(1, tokens.size, "no token for the old department is left")
+    }
+
+    @Test
+    fun aDeviceThatLeavesDuringASignInGetsNoToken() = testApplication {
+        val tokens = BearerTokenStore()
+        val answer = signInDuring(enrol("dev-a", "eng"), tokens) { store.setStatus("dev-a", DeviceStatus.UNENROLLED, now) }
+        assertEquals(HttpStatusCode.Unauthorized, answer.status)
+        assertEquals(0, tokens.size)
     }
 }

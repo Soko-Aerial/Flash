@@ -12,6 +12,8 @@ import com.transfer.flash.core.enterprise.relay.KtorRelayTransport
 import com.transfer.flash.core.enterprise.relay.RelayIdentity
 import com.transfer.flash.core.enterprise.relay.RelaySessionState
 import com.transfer.flash.server.admin.AdminAuthService
+import com.transfer.flash.server.auth.ChallengeResponseAuth
+import com.transfer.flash.server.auth.RevocationService
 import com.transfer.flash.server.auth.generateEcKeyPair
 import com.transfer.flash.server.auth.issue
 import com.transfer.flash.server.config.ServerConfig
@@ -36,11 +38,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -66,10 +70,13 @@ class RelayHandshakeContractTest {
         fixture: HubTestFixture,
         handshakeTimeoutMs: Long = HubContract.HANDSHAKE_TIMEOUT_MS,
         mailboxTtlDays: Int = 7,
+        auth: ChallengeResponseAuth = fixture.auth,
+        revocation: RevocationService = RevocationService.None,
     ): FlashServerEngine {
         val engine = FlashServerEngine(
             config = ServerConfig(),
-            challengeAuth = fixture.auth,
+            challengeAuth = auth,
+            revocationService = revocation,
             enrollmentService = fixture.enrollment,
             adminAuthService = AdminAuthService(printSetupTokenToConsole = false, db = PostgresTestDatabase.fresh()),
             revocationListProvider = { fixture.revocationList },
@@ -384,6 +391,67 @@ class RelayHandshakeContractTest {
         t.sendFrame(RelayFrame.Send(to = "bob", id = "m-q", type = "MSG_TEXT", sentAt = fixture.now, payload = "{}"))
         awaitUntil("ACK m-q") { frames.any { it is RelayFrame.Ack && it.id == "m-q" } }
         assertEquals(AckStatus.QUEUED, frames.filterIsInstance<RelayFrame.Ack>().first { it.id == "m-q" }.status)
+
+        t.disconnect()
+        scope.cancel()
+    }
+
+    /** Revokes the device right after the hub's check. The connection is not in the pool yet, so the kick finds nothing to close. */
+    private class RevokedAfterTheCheck : RevocationService {
+        private val revoked = AtomicBoolean()
+        private val handlers = CopyOnWriteArrayList<suspend (String, Long?, String) -> Unit>()
+
+        override fun isRevoked(serial: Long?, deviceId: String): Boolean {
+            if (!revoked.compareAndSet(false, true)) return true
+            runBlocking { handlers.forEach { it(deviceId, serial, "lost") } }
+            return false
+        }
+
+        override fun current() = null
+        override fun onRevoked(handler: suspend (deviceId: String, serial: Long?, reason: String) -> Unit) {
+            handlers += handler
+        }
+    }
+
+    @Test
+    fun aDeviceRevokedWhileItSignsInIsDisconnectedWithoutSendingAnything() = testApplication {
+        val fixture = HubTestFixture()
+        val engine = hub(fixture, revocation = RevokedAfterTheCheck())
+        val alice = fixture.enrol("alice")
+        val t = transport(wsClient())
+
+        t.connect("http://localhost", fixture.identity(alice))
+
+        awaitUntil("alice to be told") { t.state.value == RelaySessionState.REVOKED }
+        awaitUntil("the hub to forget her") { !engine.connectionPool.isConnected("alice") }
+    }
+
+    @Test
+    fun aDeviceMovedWhileItSignsInReconnectsUnderItsNewDepartment() = testApplication {
+        val fixture = HubTestFixture()
+        val alice = fixture.enrol("alice")
+        val moved = AtomicBoolean()
+        lateinit var engine: FlashServerEngine
+        // The console writes the registry and then kicks. Both happen right after the hub has read the old department.
+        val auth = ChallengeResponseAuth(fixture.rootPublicKey, deviceRegistry = { id ->
+            fixture.identities.device(id).also {
+                if (moved.compareAndSet(false, true)) {
+                    fixture.identities.setDepartment(id, "sales")
+                    runBlocking { engine.relayFrameRouter.kick(id, "department_changed") }
+                }
+            }
+        })
+        engine = hub(fixture, auth = auth)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val t = transport(wsClient())
+        val frames = collect(scope, t)
+
+        t.connect("http://localhost", fixture.identity(alice))
+        awaitUntil("the old connection to end") { frames.any { it is RelayFrame.Kick && it.reason == "department_changed" } }
+        awaitUntil("the hub to forget it") { !engine.connectionPool.isConnected("alice") }
+
+        assertTrue(t.connect("http://localhost", fixture.identity(alice)), "${t.lastFailure}")
+        awaitUntil("the new connection") { engine.connectionPool.get("alice")?.principal?.departmentId == "sales" }
 
         t.disconnect()
         scope.cancel()

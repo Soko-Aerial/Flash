@@ -451,6 +451,16 @@ class RevocationAndEnrolmentTest {
     }
 
     @Test
+    fun aRevokedCertificateCannotRenewWhileItsDeviceIsStillEnrolled() {
+        val hub = Hub()
+        val cert = hub.enrol("dev-a").getOrThrow().deviceCert
+        val nearExpiry = cert.validTo - 3_600_000
+        hub.revocations.revokeSerial(cert.serial, "copied key", "boss")
+        assertEquals(DeviceStatus.ACTIVE, hub.identities.device("dev-a")?.status, "only the certificate was revoked")
+        assertTrue(hub.enrollment.renew(cert, nearExpiry).isFailure, "a revoked certificate can not renew itself")
+    }
+
+    @Test
     fun anInviteLinkForAPlainHttpHubIsRefusedUnlessInsecureIsAllowed() {
         val strict = Hub(requireHttps = true)
         assertFailsWith<IllegalStateException> {
