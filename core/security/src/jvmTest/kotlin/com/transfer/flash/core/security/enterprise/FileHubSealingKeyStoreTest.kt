@@ -117,6 +117,18 @@ class FileHubSealingKeyStoreTest {
         assertTrue(FileHubSealingPinStore(File(tmp.root, "none.txt")).load().isEmpty())
     }
 
+    /** "No pins" would make the app accept a changed key as if it were seen for the first time (SCH-02). */
+    @Test
+    fun aPinFileThatIsDamagedOrCannotBeReadIsAnErrorAndNotAnEmptyList() = runBlocking {
+        val damaged = File(tmp.root, "damaged.txt").also { it.writeText("this is not a pin list\u0000") }
+        assertFailsWith<HubSealingPinsUnavailableException> { FileHubSealingPinStore(damaged).load() }
+        assertEquals("the file is left as it is", "this is not a pin list\u0000", damaged.readText())
+
+        val unreadable = tmp.newFolder("a-folder-where-the-file-should-be")
+        assertFailsWith<HubSealingPinsUnavailableException> { FileHubSealingPinStore(unreadable).load() }
+        Unit
+    }
+
     private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
         outer@ for (i in 0..haystack.size - needle.size) {
             for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer

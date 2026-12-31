@@ -8,6 +8,8 @@ import com.transfer.flash.core.common.time.FlashTimeSource
 import com.transfer.flash.core.enterprise.relay.FlashRelayClient
 import com.transfer.flash.core.enterprise.relay.RelayIdentity
 import com.transfer.flash.core.enterprise.relay.ScriptedRelayTransport
+import com.transfer.flash.core.enterprise.relay.scopeThatEndsWithTheTest
+import com.transfer.flash.core.enterprise.relay.stoppedWith
 import com.transfer.flash.core.enterprise.relay.testIdentity
 import com.transfer.flash.core.hubprotocol.HubContract
 import com.transfer.flash.core.hubprotocol.HubErrorCodes
@@ -44,7 +46,7 @@ import kotlin.test.assertTrue
 class EnterpriseHubNameTest {
 
     private class Rig(
-        testScope: TestScope,
+        private val testScope: TestScope,
         val store: MemoryEnterpriseTrustStore = MemoryEnterpriseTrustStore(),
         initialName: String = "Phone",
         val onLocked: (String) -> Unit = {},
@@ -56,7 +58,7 @@ class EnterpriseHubNameTest {
         var localName: String = initialName
         val dispatcher = StandardTestDispatcher(testScope.testScheduler)
         val transport = ScriptedRelayTransport { now }
-        val scope = CoroutineScope(dispatcher)
+        val scope = testScope.scopeThatEndsWithTheTest(dispatcher)
         var token = 0
         val lockedCallbacks = mutableListOf<String>()
 
@@ -87,9 +89,9 @@ class EnterpriseHubNameTest {
                     transport = newTransport,
                     timeSource = object : FlashTimeSource { override fun nowMs(): Long = now },
                     ioDispatcher = dispatcher,
-                    scope = CoroutineScope(dispatcher),
+                    scope = testScope.scopeThatEndsWithTheTest(dispatcher),
                     jitter = { it },
-                )
+                ).stoppedWith(testScope)
             },
             hubPresencePollMs = 0L,
             tickMs = 3_600_000L,
@@ -234,7 +236,7 @@ class EnterpriseHubNameTest {
         r1.hub.shutdown()
         r1.scope.cancel()
 
-        val scope2 = CoroutineScope(r1.dispatcher)
+        val scope2 = scopeThatEndsWithTheTest(r1.dispatcher)
         val transport2 = ScriptedRelayTransport { r1.now }
         val hub2 = r1.createHub(newScope = scope2, newTransport = transport2)
         extraHubs += hub2 to scope2
@@ -473,9 +475,9 @@ class EnterpriseHubNameTest {
             transport = directTransport,
             timeSource = object : FlashTimeSource { override fun nowMs(): Long = r.now },
             ioDispatcher = r.dispatcher,
-            scope = CoroutineScope(r.dispatcher),
+            scope = scopeThatEndsWithTheTest(r.dispatcher),
             jitter = { 0L },
-        )
+        ).stoppedWith(this)
         directClient.start()
         runCurrent()
         directName = "Desktop Live"

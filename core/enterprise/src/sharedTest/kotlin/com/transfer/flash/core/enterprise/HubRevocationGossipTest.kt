@@ -66,6 +66,42 @@ class HubRevocationGossipTest {
         }
     }
 
+    /** The list is genuine and signed by the same organisation, so only "nobody asked for it" keeps it out. */
+    @Test
+    fun aGenuineListOtherThanTheOneAskedForIsNotTaken() = runTest {
+        val dir = createTempDirectory().toFile()
+        try {
+            val org = TestOrg()
+            fun cache(id: String): HubRevocationCache {
+                val creds = org.credentialsFor(id, TestCrypto())
+                return HubRevocationCache(dir.resolve(id).path, { creds }, FlashCryptoEcdsaVerifier(org.rootCrypto), { TestOrg.T0 })
+            }
+            fun frame(op: String, version: Int) =
+                FlashTextFraming.encodeFields("FLASH_RVG", listOf("op" to op, "root" to org.fingerprint, "v" to "$version"))
+            val a = cache("a")
+            assertEquals(HubRevocationCache.Acceptance.APPLIED, a.accept(org.hashedRevocations(ids = setOf("c"), version = 1), org.fingerprint))
+            val fromAFrames = mutableListOf<String>()
+            val aSession = HubRevocationGossip(a).session("b", true, { true }) { fromAFrames.add(it) }
+            aSession.announce()
+            aSession.receive(frame("request", 1))
+            val genuineList = fromAFrames.last()
+            assertTrue("list" in genuineList)
+
+            val b = cache("b")
+            assertTrue(b.load())
+            val asked = mutableListOf<String>()
+            val bSession = HubRevocationGossip(b).session("a", true, { true }) { asked.add(it) }
+            bSession.receive(genuineList)
+            assertNull(b.current())
+            bSession.receive(frame("offer", 3))
+            assertEquals(listOf(frame("request", 3)), asked)
+            bSession.receive(genuineList)
+            assertNull(b.current())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun wrongRootUnnegotiatedUnauthenticatedOversizeAndUnsolicitedFramesDoNotMutate() = runTest {
         val dir = createTempDirectory().toFile()

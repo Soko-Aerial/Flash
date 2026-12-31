@@ -4,7 +4,6 @@ package com.transfer.flash.core.enterprise.relay
 
 import com.transfer.flash.core.common.time.FlashTimeSource
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -37,9 +36,9 @@ class FlashRelayClientRecoveryTest {
             transport = transport,
             timeSource = object : FlashTimeSource { override fun nowMs(): Long = scope.currentTime },
             ioDispatcher = dispatcher,
-            scope = CoroutineScope(dispatcher),
+            scope = scope.scopeThatEndsWithTheTest(dispatcher),
             jitter = jitter,
-        )
+        ).stoppedWith(scope)
     }
 
     @Test
@@ -47,16 +46,22 @@ class FlashRelayClientRecoveryTest {
         val rig = Rig(this)
         rig.client.start()
         // Each session lasts 1 s: far below the healthy threshold, so the backoff must keep growing.
-        repeat(4) {
-            runCurrent()
+        // The clock moves in small steps until the client dials, so the gaps are the client's own.
+        runCurrent()
+        repeat(3) {
+            val dials = rig.transport.connectTimes.size
             advanceTimeBy(1_000L)
+            runCurrent()
             rig.transport.dropSession()
             runCurrent()
-            advanceTimeBy(70_000L.coerceAtMost(1_000L * (1L shl it) + 1))
+            var steps = 0
+            while (rig.transport.connectTimes.size == dials && steps++ < 700) {
+                advanceTimeBy(100L)
+                runCurrent()
+            }
         }
         val gaps = rig.transport.connectTimes.zipWithNext { a, b -> b - a }
-        assertTrue(gaps.size >= 3, "expected several reconnects, got ${rig.transport.connectTimes}")
-        assertTrue(gaps[1] > gaps[0] && gaps[2] > gaps[1], "gaps must grow while sessions are short: $gaps")
+        assertEquals(listOf(2_000L, 3_000L, 5_000L), gaps, "1 s connected, then a wait of 1, 2 and 4 s")
         rig.client.stop()
     }
 

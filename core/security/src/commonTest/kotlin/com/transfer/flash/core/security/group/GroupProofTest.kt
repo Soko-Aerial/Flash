@@ -253,4 +253,86 @@ class GroupProofTest {
             responder.receiveHello(hello)
         }
     }
+
+    private fun initiator(epoch: Long = testEpoch, group: String = testGroupId) =
+        GroupProofInitiator(group, epoch, authKey, localTlsFingerprint = fpI, remoteTlsFingerprint = fpR, nonceSource = { fixedNonceI })
+
+    private fun responder(epoch: Long = testEpoch, group: String = testGroupId) =
+        GroupProofResponder(group, epoch, authKey, localTlsFingerprint = fpR, remoteTlsFingerprint = fpI, nonceSource = { fixedNonceR })
+
+    /** The answer is right in everything but one field; the proof then ends, and even the right answer is too late. */
+    @Test
+    fun aChallengeForAnotherGroupOrEpochOrWithACutFieldEndsTheProof() {
+        val genuine = responder().receiveHello(GroupProofHello(testGroupId, testEpoch, fixedNonceI))
+        val wrong = mapOf(
+            "another group" to GroupProofChallenge("g2-other", testEpoch, genuine.nonce, genuine.mac),
+            "the next epoch" to GroupProofChallenge(testGroupId, testEpoch + 1, genuine.nonce, genuine.mac),
+            "a short nonce" to GroupProofChallenge(testGroupId, testEpoch, genuine.nonce.copyOf(15), genuine.mac),
+            "a short code" to GroupProofChallenge(testGroupId, testEpoch, genuine.nonce, genuine.mac.copyOf(31)),
+        )
+        for ((what, challenge) in wrong) {
+            val initiator = initiator()
+            initiator.createHello()
+            assertFailsWith<GroupProofException>(what) { initiator.receiveChallenge(challenge) }
+            assertEquals(GroupProofInitiator.State.FAILED, initiator.state, what)
+            assertFailsWith<IllegalStateException>(what) { initiator.receiveChallenge(genuine) }
+        }
+    }
+
+    @Test
+    fun aProofForAnotherGroupOrEpochOrWithACutCodeIsRefusedAndEndsTheProof() {
+        fun waiting() = responder().also { it.receiveHello(GroupProofHello(testGroupId, testEpoch, fixedNonceI)) }
+        val initiator = initiator()
+        initiator.createHello()
+        val genuine = initiator.receiveChallenge(responder().receiveHello(GroupProofHello(testGroupId, testEpoch, fixedNonceI)))
+        assertTrue(waiting().receiveProof(genuine), "the unchanged proof is accepted")
+
+        val wrong = mapOf(
+            "another group" to GroupProofMac("g2-other", testEpoch, genuine.mac),
+            "the next epoch" to GroupProofMac(testGroupId, testEpoch + 1, genuine.mac),
+            "a short code" to GroupProofMac(testGroupId, testEpoch, genuine.mac.copyOf(31)),
+        )
+        for ((what, proof) in wrong) {
+            val responder = waiting()
+            assertFalse(responder.receiveProof(proof), what)
+            assertEquals(GroupProofResponder.State.FAILED, responder.state, what)
+            assertFailsWith<IllegalStateException>(what) { responder.receiveProof(genuine) }
+        }
+    }
+
+    @Test
+    fun aHelloWithACutNonceIsRefused() {
+        val responder = responder()
+        assertFailsWith<GroupProofException> { responder.receiveHello(GroupProofHello(testGroupId, testEpoch, fixedNonceI.copyOf(15))) }
+        assertEquals(GroupProofResponder.State.FAILED, responder.state)
+    }
+
+    @Test
+    fun aProofCannotStartWithoutAGroupAnEpochAndFullLengthKeys() {
+        for (epoch in listOf(0L, -1L, 0x1_0000_0000L)) {
+            assertFailsWith<IllegalArgumentException>("epoch $epoch") { initiator(epoch = epoch) }
+            assertFailsWith<IllegalArgumentException>("epoch $epoch") { responder(epoch = epoch) }
+        }
+        assertEquals(0xFFFF_FFFFL, initiator(epoch = 0xFFFF_FFFFL).epoch, "the last epoch is usable")
+        assertFailsWith<IllegalArgumentException> { initiator(group = "") }
+        assertFailsWith<IllegalArgumentException> { responder(group = "") }
+        val short = ByteArray(31)
+        assertFailsWith<IllegalArgumentException> { GroupProofInitiator(testGroupId, 1L, short, fpI, fpR) }
+        assertFailsWith<IllegalArgumentException> { GroupProofInitiator(testGroupId, 1L, authKey, short, fpR) }
+        assertFailsWith<IllegalArgumentException> { GroupProofInitiator(testGroupId, 1L, authKey, fpI, short) }
+        assertFailsWith<IllegalArgumentException> { GroupProofResponder(testGroupId, 1L, short, fpR, fpI) }
+        assertFailsWith<IllegalArgumentException> { GroupProofResponder(testGroupId, 1L, authKey, short, fpI) }
+        assertFailsWith<IllegalArgumentException> { GroupProofResponder(testGroupId, 1L, authKey, fpR, short) }
+    }
+
+    /** These objects travel through logs; a printed one must not carry the nonce or the code. */
+    @Test
+    fun printingAProofMessageShowsNeitherItsNonceNorItsCode() {
+        val hello = GroupProofHello(testGroupId, testEpoch, ByteArray(16) { 77 })
+        val challenge = GroupProofChallenge(testGroupId, testEpoch, ByteArray(16) { 77 }, ByteArray(32) { 88 })
+        val proof = GroupProofMac(testGroupId, testEpoch, ByteArray(32) { 88 })
+        for (text in listOf(hello.toString(), challenge.toString(), proof.toString())) {
+            assertFalse("77" in text || "88" in text || "4d4d" in text || "5858" in text, text)
+        }
+    }
 }

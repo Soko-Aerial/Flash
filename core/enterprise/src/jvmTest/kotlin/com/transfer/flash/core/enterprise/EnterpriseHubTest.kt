@@ -13,10 +13,11 @@ import com.transfer.flash.core.enterprise.relay.FlashRelayClient
 import com.transfer.flash.core.enterprise.relay.RelayFailure
 import com.transfer.flash.core.enterprise.relay.RelayFailureKind
 import com.transfer.flash.core.enterprise.relay.ScriptedRelayTransport
+import com.transfer.flash.core.enterprise.relay.scopeThatEndsWithTheTest
+import com.transfer.flash.core.enterprise.relay.stoppedWith
 import com.transfer.flash.core.security.enterprise.EnterpriseTrustStore
 import com.transfer.flash.core.security.enterprise.MemoryEnterpriseTrustStore
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -44,7 +45,7 @@ class EnterpriseHubTest {
         var now = TestOrg.T0
         val dispatcher = StandardTestDispatcher(testScope.testScheduler)
         val transport = ScriptedRelayTransport { now }
-        val scope = CoroutineScope(dispatcher)
+        val scope = testScope.scopeThatEndsWithTheTest(dispatcher)
         var token = 0
 
         val hub = EnterpriseHub(
@@ -61,8 +62,8 @@ class EnterpriseHubTest {
                 FlashRelayClient(
                     deviceId = "dev-1", friendlyName = "Phone", hubUrl = "", identityProvider = idp, transport = transport,
                     timeSource = object : FlashTimeSource { override fun nowMs(): Long = now },
-                    ioDispatcher = dispatcher, scope = CoroutineScope(dispatcher), jitter = { it },
-                )
+                    ioDispatcher = dispatcher, scope = testScope.scopeThatEndsWithTheTest(dispatcher), jitter = { it },
+                ).stoppedWith(testScope)
             },
             tickMs = 60_000L,
             maintenanceEveryMs = 1_000L,
@@ -338,7 +339,7 @@ class EnterpriseHubTest {
     @Test
     fun callIceConfigRecoversFromInitialTransientFailureAndRenewsBeforeTtlExpiryWhileConnected() = hubTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val scope = CoroutineScope(dispatcher)
+        val scope = scopeThatEndsWithTheTest(dispatcher)
         val org = TestOrg()
         val device = TestCrypto()
         val fake = FakeHub()
@@ -390,9 +391,9 @@ class EnterpriseHubTest {
                     transport = transport,
                     timeSource = object : FlashTimeSource { override fun nowMs(): Long = now },
                     ioDispatcher = dispatcher,
-                    scope = CoroutineScope(dispatcher),
+                    scope = scopeThatEndsWithTheTest(dispatcher),
                     jitter = { it },
-                )
+                ).stoppedWith(this)
             },
             hubPresencePollMs = 0L,
             tickMs = 60_000L,
@@ -441,7 +442,7 @@ class EnterpriseHubTest {
     @Test
     fun hubPresenceToleratesOneTransientFailureAndClearsAfterConsecutiveFailures() = hubTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val scope = CoroutineScope(dispatcher)
+        val scope = scopeThatEndsWithTheTest(dispatcher)
         val org = TestOrg()
         val device = TestCrypto()
         val fake = FakeHub()
@@ -494,9 +495,9 @@ class EnterpriseHubTest {
                     transport = transport,
                     timeSource = object : FlashTimeSource { override fun nowMs(): Long = now },
                     ioDispatcher = dispatcher,
-                    scope = CoroutineScope(dispatcher),
+                    scope = scopeThatEndsWithTheTest(dispatcher),
                     jitter = { it },
-                )
+                ).stoppedWith(this)
             },
             hubPresencePollMs = 1_000L,
             tickMs = 60_000L,

@@ -46,6 +46,8 @@ import kotlinx.coroutines.withTimeout
  */
 class RealFlashChatRepositoryRestartRealDbTest {
 
+    private val scopes = RepositoryScopes()
+
     private lateinit var tempDir: File
     private lateinit var dbFile: File
     private val encryptionKey = "test-encryption-key-real-db-u28"
@@ -138,7 +140,7 @@ class RealFlashChatRepositoryRestartRealDbTest {
             isOrgPeer = { it == colleagueAlice },
             orgPeerResolver = resolver,
             transportSink = { _, _ -> false }, // Transport sinks return false (unreachable)
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            scope = scopes.open(Dispatchers.Unconfined),
             ioDispatcher = Dispatchers.Unconfined,
             runInTransaction = { block -> db1.runInWriteTransaction(block) },
         )
@@ -165,6 +167,7 @@ class RealFlashChatRepositoryRestartRealDbTest {
 
         // Step 3: Simulate process kill and restart: close repository and close database connection
         repo1.close()
+        scopes.cancelAndJoin()
         db1.close()
 
         // Step 4: Re-open the database from the same file with the same encryption key
@@ -194,7 +197,7 @@ class RealFlashChatRepositoryRestartRealDbTest {
             isOrgPeer = { it == colleagueAlice },
             orgPeerResolver = resolver,
             transportSink = { _, _ -> false },
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            scope = scopes.open(Dispatchers.Unconfined),
             ioDispatcher = Dispatchers.Unconfined,
             runInTransaction = { block -> db2.runInWriteTransaction(block) },
         )
@@ -223,6 +226,7 @@ class RealFlashChatRepositoryRestartRealDbTest {
         assertTrue(outboxAfterDelivery.isEmpty(), "Outbox on disk must be empty after receipt commits delivery")
 
         repo2.close()
+        scopes.cancelAndJoin()
         db2.close()
     }
 

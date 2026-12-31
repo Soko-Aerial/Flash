@@ -52,6 +52,7 @@ class RealFlashChatRepositoryHubFileTest {
     private lateinit var tempDir: File
     private val dbs = mutableListOf<FlashDatabase>()
     private val repos = mutableListOf<RealFlashChatRepository>()
+    private val scopes = RepositoryScopes()
 
     @BeforeTest
     fun setUp() {
@@ -61,6 +62,7 @@ class RealFlashChatRepositoryHubFileTest {
     @AfterTest
     fun tearDown() {
         repos.forEach { it.close() }
+        scopes.cancelAndJoin()
         dbs.forEach { it.close() }
         tempDir.deleteRecursively()
     }
@@ -120,6 +122,7 @@ class RealFlashChatRepositoryHubFileTest {
             hubPeers = HubPeerDirectory(directory, hubUrl = { "https://hub.example.test" }, minRefreshMs = 0L),
             hubSealing = sealing,
             hubFileDao = if (takesHubFiles) db.hubFileDao() else null,
+            scope = scopes.open(),
         ).also { repos += it }
         return Device(id, db, relay, repo, sealing, notified, trust, groupFrames)
     }

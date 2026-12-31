@@ -31,6 +31,7 @@ class RealFlashChatRepositorySearchMarkersTest {
     private lateinit var tempDir: File
     private val dbs = mutableListOf<FlashDatabase>()
     private val repos = mutableListOf<RealFlashChatRepository>()
+    private val scopes = RepositoryScopes()
 
     @BeforeTest
     fun setUp() {
@@ -40,6 +41,7 @@ class RealFlashChatRepositorySearchMarkersTest {
     @AfterTest
     fun tearDown() {
         repos.forEach { it.close() }
+        scopes.cancelAndJoin()
         dbs.forEach { it.close() }
         tempDir.deleteRecursively()
     }
@@ -59,6 +61,7 @@ class RealFlashChatRepositorySearchMarkersTest {
             isTrustedPeer = { false },
             transportSink = MessageTransportSink { _, _ -> false },
             runInTransaction = { block -> db.runInWriteTransaction(block) },
+            scope = scopes.open(),
         ).also { repos += it }
         return db to repo
     }

@@ -25,6 +25,7 @@ import com.transfer.flash.core.enterprise.RealOrgPeerResolver
 import com.transfer.flash.core.hubprotocol.certs.DeviceCert
 import com.transfer.flash.core.messaging.MessageTransportSink
 import com.transfer.flash.core.messaging.RealFlashChatRepository
+import com.transfer.flash.core.messaging.RepositoryScopes
 import com.transfer.flash.core.messaging.model.FlashHubNoticeKind
 import com.transfer.flash.core.messaging.protocol.GroupWireFrame
 import com.transfer.flash.core.messaging.protocol.MessageWireFrame
@@ -81,6 +82,7 @@ class HubSealingAutoRotationTest {
     private val tempDirs = mutableListOf<File>()
     private val openDbs = mutableListOf<FlashDatabase>()
     private val openRepos = mutableListOf<RealFlashChatRepository>()
+    private val scopes = RepositoryScopes()
 
     @BeforeTest
     fun setUp() {
@@ -96,6 +98,7 @@ class HubSealingAutoRotationTest {
     @AfterTest
     fun tearDown() {
         openRepos.forEach { it.close() }
+        scopes.cancelAndJoin()
         openDbs.forEach { it.close() }
         tempDirs.forEach { it.deleteRecursively() }
         FlashLog.setMinLevel(previousLevel)
@@ -903,6 +906,7 @@ class HubSealingAutoRotationTest {
             enterpriseDirectoryClient = dir,
             hubPeers = peers,
             hubSealing = sealing,
+            scope = scopes.open(),
         ).also { openRepos += it }
 
         db.conversationDao().upsert(ConversationEntity(id = bob.id, title = "Bob", isGroup = false))

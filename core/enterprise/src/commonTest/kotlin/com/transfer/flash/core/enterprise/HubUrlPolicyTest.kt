@@ -35,6 +35,36 @@ class HubUrlPolicyTest {
     }
 
     @Test
+    fun onlyThisMachineItselfMayBeReachedInTheClear() {
+        for (host in listOf("127.0.0.1", "127.255.0.9", "LOCALHOST", "[::1]", "[::1]:8443")) {
+            assertEquals(HubUrlPolicy.Verdict.OK, check("http://$host"), host)
+        }
+        // Each of these only looks like this machine.
+        for (host in listOf("127.0.0.1.example.test", "127.0.0", "127.0.0.256", "128.0.0.1", "localhost.example.test", "[::2]", "0.0.0.0")) {
+            assertEquals(HubUrlPolicy.Verdict.CLEARTEXT_REFUSED, check("http://$host"), host)
+        }
+    }
+
+    @Test
+    fun anAddressWithABrokenHostOrPortIsInvalid() {
+        for (url in listOf(
+            "https://hub.example.test:0", "https://hub.example.test:65536", "https://hub.example.test:", "https://hub.example.test:80a",
+            "https://:8443", "https://[::1", "https://[::1]8443", "https://[]", "https://hub example.test", "https://?x", "hub.example.test",
+        )) {
+            assertEquals(HubUrlPolicy.Verdict.INVALID, check(url), url)
+        }
+        assertEquals(HubUrlPolicy.Verdict.OK, check("https://hub.example.test:65535"))
+        assertEquals(HubUrlPolicy.Parsed("https", "2001:db8::1", 8443, "/o/acme"), HubUrlPolicy.parse("https://[2001:DB8::1]:8443/o/acme"))
+    }
+
+    @Test
+    fun anInvalidAddressIsNeverTheSameHubAsAnything() {
+        assertFalse(HubUrlPolicy.sameHub("", ""))
+        assertFalse(HubUrlPolicy.sameHub("https://hub.example.test", "hub.example.test"))
+        assertFalse(HubUrlPolicy.sameHub("hub.example.test", "https://hub.example.test"))
+    }
+
+    @Test
     fun baseUrlStripsTheRelayPathAndMapsWebSocketSchemes() {
         assertEquals("https://hub.example.test:8443", HubUrlPolicy.baseUrl("wss://hub.example.test:8443/flash-relay"))
         assertEquals("http://127.0.0.1:8443", HubUrlPolicy.baseUrl("ws://127.0.0.1:8443"))

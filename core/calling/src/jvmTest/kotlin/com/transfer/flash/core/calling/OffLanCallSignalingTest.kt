@@ -289,6 +289,14 @@ class OffLanCallSignalingTest {
                     nowMs = now + 50L,
                 ),
             )
+            // A call that ended refuses its own late signals anyway. A new call must be refused because of who sends it.
+            val newCall = groupInvite.replace("grp-call-rev-1", "grp-call-rev-2")
+            assertFalse(
+                coordinator.onInboundOffLanSignal(
+                    InboundOffLanCallSignal("gsig-3", "grp-call-rev-2", "bob", seq = 1L, issuedAtMs = now + 60L, ttlMs = 15_000L, payloadText = newCall),
+                    nowMs = now + 60L,
+                ),
+            )
         } finally {
             scope.cancel()
         }

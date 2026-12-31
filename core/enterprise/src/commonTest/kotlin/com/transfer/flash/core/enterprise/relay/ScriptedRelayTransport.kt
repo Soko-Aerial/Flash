@@ -6,6 +6,10 @@ import com.transfer.flash.core.hubprotocol.certs.DeviceCert
 import com.transfer.flash.core.hubprotocol.relay.HubPrincipal
 import com.transfer.flash.core.hubprotocol.relay.RelayFrame
 import com.transfer.flash.core.hubprotocol.relay.RelayLimits
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -14,6 +18,27 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.test.TestScope
+
+/**
+ * A scope for a hub or relay client under test. It ends with the test, also when a check fails before the line that stops
+ * the client: its timers would otherwise keep the virtual clock busy for ever, and the test would hang instead of failing.
+ */
+fun TestScope.scopeThatEndsWithTheTest(dispatcher: CoroutineDispatcher): CoroutineScope =
+    CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job) + dispatcher)
+
+/**
+ * Stops this client when [test] ends, also when a check failed before the line that stops it. Its connection loop and its
+ * keepalive run in a scope of their own, which [scopeThatEndsWithTheTest] cannot reach: without this a failed check became
+ * a test that never ended (ERROR-1183).
+ */
+fun FlashRelayClient.stoppedWith(test: TestScope): FlashRelayClient = also { client ->
+    test.backgroundScope.coroutineContext.job.invokeOnCompletion { client.stop() }
+}
+
+/** How often [ScriptedRelayTransport] answers in one test: far above what any test needs. */
+private const val MOST_DIALS = 5_000
 
 /** What the scripted hub does with one connection attempt. */
 sealed interface ConnectScript {
@@ -61,6 +86,9 @@ class ScriptedRelayTransport(private val now: () -> Long = { 0L }) : RelayTransp
     var sendResult: Boolean = true
 
     override suspend fun connect(hubUrl: String, identity: RelayIdentity): Boolean {
+        // A client that dials again and again without a pause would fill the memory while the virtual clock stands still.
+        // It gets no answer from here on, so the test can go on and fail.
+        if (connectTimes.size >= MOST_DIALS) awaitCancellation()
         connectTimes += now()
         connectUrls += hubUrl
         connectSerials += identity.deviceCert.serial

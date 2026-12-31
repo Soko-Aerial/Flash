@@ -9,11 +9,12 @@ import com.transfer.flash.core.hubprotocol.rest.HubRestCodec
 import com.transfer.flash.core.hubprotocol.rest.SealingKeyRequest
 import com.transfer.flash.core.enterprise.relay.FlashRelayClient
 import com.transfer.flash.core.enterprise.relay.ScriptedRelayTransport
+import com.transfer.flash.core.enterprise.relay.scopeThatEndsWithTheTest
+import com.transfer.flash.core.enterprise.relay.stoppedWith
 import com.transfer.flash.core.security.enterprise.HubSealingKeyPair
 import com.transfer.flash.core.security.enterprise.MemoryEnterpriseTrustStore
 import com.transfer.flash.core.security.enterprise.MemoryHubSealingKeyStore
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -42,7 +43,7 @@ class EnterpriseHubSealingLifecycleTest {
         var now = TestOrg.T0
         val dispatcher = StandardTestDispatcher(testScope.testScheduler)
         val transport = ScriptedRelayTransport { now }
-        val scope = CoroutineScope(dispatcher)
+        val scope = testScope.scopeThatEndsWithTheTest(dispatcher)
         var token = 0
         val puts get() = fake.requests.filter { it.method == "PUT" && it.path == HubContract.PATH_DEVICE_SEALING_KEY }
         val deletes get() = fake.requests.filter { it.method == "DELETE" && it.path == HubContract.PATH_DEVICE_SEALING_KEY }
@@ -55,8 +56,8 @@ class EnterpriseHubSealingLifecycleTest {
                 FlashRelayClient(
                     deviceId = "dev-1", friendlyName = "Phone", hubUrl = "", identityProvider = idp, transport = transport,
                     timeSource = object : FlashTimeSource { override fun nowMs(): Long = now },
-                    ioDispatcher = dispatcher, scope = CoroutineScope(dispatcher), jitter = { it },
-                )
+                    ioDispatcher = dispatcher, scope = testScope.scopeThatEndsWithTheTest(dispatcher), jitter = { it },
+                ).stoppedWith(testScope)
             },
             tickMs = 3_600_000L, maintenanceEveryMs = 1_000L,
         )
